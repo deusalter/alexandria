@@ -100,7 +100,7 @@ async function ebook(archiveDir, msId, options, night) {
   const spine = [...opf.matchAll(/<itemref idref="([^"]+)"([^>]*)\/>/g)].filter((m) => !/linear="no"/.test(m[2])).map((m) => m[1]);
   const cover = `data:image/svg+xml;base64,${Buffer.from(read('images/cover.svg')).toString('base64')}`;
   const docs = spine.map((id) => { const x = read(hrefs.get(id)), title = /<title>([\s\S]*?)<\/title>/.exec(x)?.[1] || ''; return id === 'cover' ? `<div class="doc" data-kind="cover"><img alt="" src="${cover}"></div>` : `<div class="doc" data-kind="${/^ch\d|^bib/.test(id) ? 'chapter' : 'front'}" data-title="${title}">${/<body[^>]*>([\s\S]*)<\/body>/.exec(x)?.[1] || ''}</div>`; });
-  const css = `${face('Literata', 'literata/Literata-VF.ttf')}${face('Literata', 'literata/Literata-Italic-VF.ttf', 'italic')}
+  const css = `${face('Literata', 'literata/Literata-VF.woff2')}${face('Literata', 'literata/Literata-Italic-VF.woff2', 'italic')}
 ${read('styles/book.css').replace(/(^|\n)(html|body)(?=[\s.{])/g, '$1.none')}
 .doc { width: 384px; height: 620px; columns: 384px; column-gap: 40px; column-fill: auto; font: 17px/1.5 Literata, Georgia, serif; color: #1d1a16; font-variant-numeric: oldstyle-nums proportional-nums; widows: 2; orphans: 2; } .doc a { color: inherit; } .doc * { max-width: 100%; }
 .screen { position: relative; width: 480px; height: 720px; overflow: hidden; } .screen > .doc { position: absolute; left: 48px; top: 50px; } .screen > img { width: 100%; height: 100%; object-fit: cover; display: block; }`;

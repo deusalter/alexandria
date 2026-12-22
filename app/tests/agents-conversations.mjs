@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { createAnnotation, createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import {
   setExclusion,
   listOutbound,
@@ -15,6 +16,8 @@ import {
   resetConversationRunner,
   runConversationTurn,
   stopConversation,
+  computeCrux,
+  deleteConversation,
   getConversation,
   listConversations,
   previewConversationOutbound,
@@ -658,6 +661,329 @@ async function main() {
       } finally {
         resetConversationRunner();
         await started.close();
+      }
+    });
+
+    await check('Follow-up and crux re-exclude earlier turns whose material was later marked private, and deleted crux returns 404', async () => {
+      const privDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-conv-priv-'));
+      try {
+        await seedFixtureArchive(privDir);
+
+        // Turn 1 (claude) quotes a line from w-inland while w-inland is still public.
+        const r1 = await runConversationTurn(privDir, {
+          agent: 'claude',
+          prompt: 'Compare the harbor dawn with Inland Journal.',
+          anchor: { textId: 't-sea-log-1', block: '1' },
+          place: 'reader',
+          runner: async ({ onDelta }) => {
+            onDelta('Notice the parallel with "The first frost held the meadow before sunrise."');
+          },
+        });
+        const threadId = r1.thread.id;
+        const turn2Id = r1.turn.id;
+
+        // Blind second answer (codex) stays strictly on w-sea-log.
+        await runConversationTurn(privDir, {
+          threadId,
+          agent: 'codex',
+          blind: true,
+          skipCrux: true,
+          runner: async ({ onDelta }) => {
+            onDelta('The harbor mist marks a quiet pause before the voyage.');
+          },
+        });
+
+        // Now the person marks w-inland private.
+        await setExclusion(privDir, 'w-inland', { label: 'Inland Journal' });
+
+        // Preview reports the tainted earlier turn as excluded.
+        const preview = await previewConversationOutbound(privDir, {
+          agent: 'claude',
+          threadId,
+          prompt: 'Go further on the harbor.',
+          place: 'reader',
+        });
+        assert.equal(preview.allowed, true, 'Public anchor follow-up remains allowed');
+        assert.ok(
+          preview.excluded.some((e) => e.ref === `${threadId}:${turn2Id}`),
+          'Preview must report excluded earlier turn'
+        );
+
+        // Crux on a thread whose compared answer quotes now-private material is refused with 403.
+        let cruxCalled = false;
+        await assert.rejects(
+          () => computeCrux(privDir, threadId, {
+            agent: 'codex',
+            runner: async () => { cruxCalled = true; return '{"crux":"nope"}'; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        assert.equal(cruxCalled, false);
+
+        // Follow-up omits the tainted turn from prompt and outbound items, while keeping the clean codex turn.
+        let followUpPrompt = '';
+        const r3 = await runConversationTurn(privDir, {
+          threadId,
+          agent: 'claude',
+          prompt: 'Go further on the harbor.',
+          place: 'reader',
+          runner: async ({ prompt, onDelta }) => {
+            followUpPrompt = prompt;
+            onDelta('The harbor calm foreshadows the open sea.');
+          },
+        });
+        assert.ok(!followUpPrompt.includes('first frost held the meadow'), 'Tainted turn must not be re-sent in follow-up prompt');
+        assert.ok(followUpPrompt.includes('quiet pause before the voyage'), 'Clean prior turn must stay in follow-up prompt');
+        assert.ok(
+          !r3.outbound.items.some((it) => it.ref === `${threadId}:${turn2Id}`),
+          'Tainted turn must not appear in outbound items'
+        );
+        assert.ok(
+          r3.outbound.excluded.some((e) => e.ref === `${threadId}:${turn2Id}`),
+          'Tainted turn must be recorded in outbound excluded list'
+        );
+
+        // Replying directly to the tainted turn is refused with 403 and sends nothing.
+        let replyCalled = false;
+        await assert.rejects(
+          () => runConversationTurn(privDir, {
+            threadId,
+            agent: 'codex',
+            replyToTurnId: turn2Id,
+            prompt: 'Respond to that comparison.',
+            place: 'reader',
+            runner: async () => { replyCalled = true; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        assert.equal(replyCalled, false);
+
+        // Concurrent delete during computeCrux returns 404 instead of the deleted conversation.
+        const c1 = await runConversationTurn(privDir, {
+          agent: 'claude',
+          prompt: 'What does the harbor mist mean?',
+          anchor: { textId: 't-sea-log-1', block: '1' },
+          place: 'reader',
+          runner: async ({ onDelta }) => { onDelta('It signals hesitation.'); },
+        });
+        await runConversationTurn(privDir, {
+          threadId: c1.thread.id,
+          agent: 'codex',
+          blind: true,
+          skipCrux: true,
+          runner: async ({ onDelta }) => { onDelta('It signals calm resolve.'); },
+        });
+        await assert.rejects(
+          () => computeCrux(privDir, c1.thread.id, {
+            agent: 'codex',
+            runner: async () => {
+              await deleteConversation(privDir, c1.thread.id);
+              return '{"crux":"Hesitation versus calm resolve."}';
+            },
+          }),
+          (err) => err && err.statusCode === 404
+        );
+      } finally {
+        await fs.rm(privDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('Reused private question (blind invite, retry, empty follow-up), long books, many exclusions, and all:* scopes are all held back', async () => {
+      const deepDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-conv-deep-'));
+      try {
+        await seedFixtureArchive(deepDir);
+        const secretLine = 'Orla buried the iron key beneath the elder tree before dawn.';
+
+        // 1. Reused question quoting a book later marked private: blind invite, retry, empty follow-up, and preview must all block.
+        const q1 = await runConversationTurn(deepDir, {
+          agent: 'claude',
+          prompt: `What does "${secretLine}" suggest?`,
+          place: 'library',
+          runner: async ({ onDelta }) => { onDelta('It suggests secrecy.'); },
+        });
+        // Add a second book holding secretLine in chapter 10 after >250k chars of earlier chapters.
+        const bigBookDir = path.join(deepDir, 'books', 'w-long-priv', 'text');
+        await fs.mkdir(bigBookDir, { recursive: true });
+        await fs.writeFile(
+          path.join(deepDir, 'books', 'w-long-priv', 'meta.json'),
+          JSON.stringify({ id: 'w-long-priv', title: 'Long Secret Book', author: 'S. Author', anchorTexts: Array.from({ length: 10 }, (_, i) => `t-long-priv-${i + 1}`) }),
+          'utf8'
+        );
+        const filler = 'Ordinary harbor chronicle prose repeated for length. '.repeat(550);
+        for (let i = 1; i <= 9; i++) {
+          await fs.writeFile(
+            path.join(bigBookDir, `${String(i).padStart(3, '0')}.json`),
+            JSON.stringify({ id: `t-long-priv-${i}`, title: `Chapter ${i}`, blocks: [{ id: `t-long-priv-${i}:1`, n: 1, text: filler }] }),
+            'utf8'
+          );
+        }
+        await fs.writeFile(
+          path.join(bigBookDir, '010.json'),
+          JSON.stringify({ id: 't-long-priv-10', title: 'Chapter 10', blocks: [{ id: 't-long-priv-10:1', n: 1, text: secretLine }] }),
+          'utf8'
+        );
+        // Add 30 earlier exclusions sorting before w-long-priv to verify there is no 25-exclusion cap.
+        for (let i = 1; i <= 30; i++) {
+          await setExclusion(deepDir, `h-2026-01-${String(i).padStart(2, '0')}`, { label: `Day ${i}` });
+        }
+        await setExclusion(deepDir, 'w-long-priv', { label: 'Long Secret Book' });
+
+        // Preview with empty prompt (reused question) must report allowed: false.
+        const prevReuse = await previewConversationOutbound(deepDir, {
+          agent: 'codex',
+          threadId: q1.thread.id,
+          prompt: '',
+          place: 'library',
+        });
+        assert.equal(prevReuse.allowed, false, 'Preview must block reused question quoting private book');
+
+        let leaked = false;
+        // "Ask Codex too" (blind: true, prompt: '')
+        await assert.rejects(
+          () => runConversationTurn(deepDir, {
+            threadId: q1.thread.id,
+            agent: 'codex',
+            prompt: '',
+            blind: true,
+            place: 'library',
+            runner: async () => { leaked = true; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        // Empty follow-up (prompt: '')
+        await assert.rejects(
+          () => runConversationTurn(deepDir, {
+            threadId: q1.thread.id,
+            agent: 'claude',
+            prompt: '',
+            place: 'library',
+            runner: async () => { leaked = true; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        // Failed turn retry (retry: true, prompt: '')
+        const qFail = await runConversationTurn(deepDir, {
+          agent: 'claude',
+          prompt: `Interpret "${secretLine}" briefly.`,
+          place: 'library',
+          runner: async () => { throw new Error('simulated cli failure'); },
+        }).catch((e) => e);
+        assert.ok(qFail && qFail.thread);
+        await assert.rejects(
+          () => runConversationTurn(deepDir, {
+            threadId: qFail.thread.id,
+            agent: 'claude',
+            prompt: '',
+            retry: true,
+            place: 'library',
+            runner: async () => { leaked = true; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        assert.equal(leaked, false, 'Runner must never be invoked for blocked reused questions');
+
+        // 2. Scope switches (`all:manuscripts`, whole manuscript, single chapter, and `all:linked-notes`) hold back quoted earlier turns.
+        const msLine = 'The lantern glass cracked during the second winter squall.';
+        const noteLine = 'Never mention the hidden cellar ledger under the boathouse.';
+        const { manuscript: createdMs } = await createManuscript(deepDir, { title: 'My Draft', kind: 'essay' });
+        await saveManuscriptChapter(deepDir, createdMs.id, 1, { title: 'Opening', text: msLine });
+        await fs.mkdir(path.join(deepDir, 'memory', 'notes', 'journal'), { recursive: true });
+        await fs.writeFile(path.join(deepDir, 'memory', 'notes', 'journal', 'cellar.md'), '# Cellar\n\n' + noteLine + '\n', 'utf8');
+
+        for (const msRef of ['all:manuscripts', createdMs.id, `${createdMs.id}/01`]) {
+          const sMs = await runConversationTurn(deepDir, {
+            agent: 'claude',
+            prompt: `What do you think of "${msLine}"?`,
+            place: 'library',
+            runner: async ({ onDelta }) => { onDelta(`Draft says "${msLine}".`); },
+          });
+          await setExclusion(deepDir, msRef, true, { label: msRef });
+          let msReuseLeaked = false;
+          await assert.rejects(
+            () => runConversationTurn(deepDir, {
+              threadId: sMs.thread.id,
+              agent: 'codex',
+              prompt: '',
+              blind: true,
+              place: 'library',
+              runner: async () => { msReuseLeaked = true; },
+            }),
+            (err) => err && err.statusCode === 403
+          );
+          assert.equal(msReuseLeaked, false, `${msRef} must block blind invite reusing private manuscript question`);
+          let afterMsPrompt = '';
+          await runConversationTurn(deepDir, {
+            threadId: sMs.thread.id,
+            agent: 'claude',
+            prompt: 'And the rhythm?',
+            place: 'library',
+            runner: async ({ prompt, onDelta }) => { afterMsPrompt = prompt; onDelta('Continuing cleanly.'); },
+          });
+          assert.ok(!afterMsPrompt.includes(msLine), `${msRef} must hold back turns quoting the real manuscript`);
+          await setExclusion(deepDir, msRef, false);
+        }
+
+        // Linked-notes scope switch
+        const sNote = await runConversationTurn(deepDir, {
+          agent: 'claude',
+          prompt: 'Check cellar note.',
+          place: 'library',
+          runner: async ({ onDelta }) => { onDelta(`Your note says "${noteLine}".`); },
+        });
+        await setExclusion(deepDir, 'all:linked-notes', { label: 'All folders' });
+        let afterNotePrompt = '';
+        await runConversationTurn(deepDir, {
+          threadId: sNote.thread.id,
+          agent: 'claude',
+          prompt: 'More?',
+          place: 'library',
+          runner: async ({ prompt, onDelta }) => { afterNotePrompt = prompt; onDelta('Nothing private sent.'); },
+        });
+        assert.ok(!afterNotePrompt.includes(noteLine), 'all:linked-notes must hold back turn quoting a linked note');
+
+        // Margin notes created via createAnnotation (notes/<workId>.jsonl): all:notes, a-..., and w-...
+        const marginLine = 'My private margin reflection about the compass bearing at midnight.';
+        const createdAnn = await createAnnotation(deepDir, {
+          textId: 't-sea-log-1',
+          block: 1,
+          quote: 'The harbor mist rose at dawn',
+          note: marginLine,
+          kind: 'note',
+        });
+        for (const annScope of ['all:notes', createdAnn.annotation.id, 'w-sea-log']) {
+          const sAnn = await runConversationTurn(deepDir, {
+            agent: 'claude',
+            prompt: `Reflect on "${marginLine}" briefly.`,
+            place: 'library',
+            runner: async ({ onDelta }) => { onDelta(`Your margin note says "${marginLine}".`); },
+          });
+          await setExclusion(deepDir, annScope, true, { label: annScope });
+          let annReuseLeaked = false;
+          await assert.rejects(
+            () => runConversationTurn(deepDir, {
+              threadId: sAnn.thread.id,
+              agent: 'codex',
+              prompt: '',
+              blind: true,
+              place: 'library',
+              runner: async () => { annReuseLeaked = true; },
+            }),
+            (err) => err && err.statusCode === 403
+          );
+          assert.equal(annReuseLeaked, false, `${annScope} must block blind invite reusing private margin note question`);
+          let afterAnnPrompt = '';
+          await runConversationTurn(deepDir, {
+            threadId: sAnn.thread.id,
+            agent: 'claude',
+            prompt: 'Say more without the note.',
+            place: 'library',
+            runner: async ({ prompt, onDelta }) => { afterAnnPrompt = prompt; onDelta('Clean follow-up.'); },
+          });
+          assert.ok(!afterAnnPrompt.includes(marginLine), `${annScope} must hold back turns quoting margin note`);
+          await setExclusion(deepDir, annScope, false);
+        }
+      } finally {
+        await fs.rm(deepDir, { recursive: true, force: true }).catch(() => {});
       }
     });
   } finally {

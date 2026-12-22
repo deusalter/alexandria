@@ -21,9 +21,9 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/source.epub        the file as imported
   books/<work-id>/cover.<ext>        extracted cover image, when present
   books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
-  books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, tags, collections, note
+  books/<work-id>/meta.json          title, author, year, language, acquired (the day it was added to this archive), spine colour and size, state, tags, collections, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
-  notes/<work-id>.jsonl              your marks and notes, one JSON object per line
+  notes/<work-id>.jsonl              your marks and notes, one JSON object per line; `uids` says which note it is across removals and syncs
   manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
   manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
@@ -34,6 +34,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
   memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
+  templates/<kind>/<name>.md           user-authored Markdown templates for a note, a day, a book, or a chapter (`for`, `default` front matter)
   memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
   imports/obsidian.json                Obsidian vault import state (content hashes for incremental sync) and saved import reports
   privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides
@@ -52,13 +53,14 @@ Plain files a person or a coding agent can read without the app. Every write is 
   trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
   history/days/<id>.json               plain-file day snapshots (`<YYYY-MM-DD>-<machine>.json`) and named checkpoints (`<YYYY-MM-DD>T<HH-MM-SS>Z-<machine>.json`); bounded by GFS retention and byte cap. Book source files (`books/*/source.*`) are recorded by path and hash only (never copied). Emptying the trash does not purge history; use `POST /api/history/forget` to remove a page from every earlier day for good.
   history/objects/<hh>/<sha256><ext>   content-addressed plain files shared across days and synced computers (each version stored once)
-  state.json                         interface state (theme, last place, reading positions)
+  state.json                         interface state (theme, last place, reading positions, how the last sixty morning pages stood)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
   .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
   .alexandria/connections-notes-cache.json  rebuildable linked-notes paragraph & link cache (safe to delete anytime)
   .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
+  .alexandria/starters-left.json       starter books still to be added, kept while they are copied in; if a copy is cut short they are offered again (safe to delete)
 ```
 
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
@@ -77,7 +79,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/history/page` | `?path=<relPath>` or `?ref=<id>` | Unified history of one page across daily snapshots, manuscript versions, and `.trash/`: `{ path, domain, title, openRoute, currentExists, currentWords, currentRev, versions }`. |
 | `GET /api/history/page/version` | `?path=&versionId=` (or `?ref=&versionId=`) | Reads one historical version of a page alongside the current file in the same `{ current, other, diff }` two-version shape used for sync conflicts. |
 | `POST /api/history/page/restore` | `{ path?\|ref?, versionId, mode?: 'replace'\|'keep-both', expectedCurrentRev?, keepBothName? }` | Brings back one page from any snapshot, manuscript version, or `.trash/` copy (`409` on stale `expectedCurrentRev`). `replace` always keeps the current page in `.trash/`, manuscript versions, and a pre-restore checkpoint first; `keep-both` writes the earlier version beside it. |
-| `POST /api/history/forget` | `{ path?\|ref?, paths?: [...] }` | Removes the named page(s) from every day snapshot manifest and deletes any unreferenced blobs from `history/objects/` (`{ ok, paths, updatedSnapshots, removedEntries, removedObjects, freedBytes }`). Emptying trash does not purge history by itself. |
+| `POST /api/history/forget` | `{ path?\|ref?, paths?: [...] }` | Removes the named page(s) from every day snapshot manifest and deletes any unreferenced blobs from `history/objects/` (`{ ok, paths, updatedSnapshots, removedEntries, removedObjects, freedBytes, unreadableDays }`). Days whose manifest cannot be read are counted in `unreadableDays`: they may still name the page, and unrelated orphans are kept while there is one. Emptying trash does not purge history by itself. |
 | `GET /api/sync/status` | | Live multi-computer sync status: `{ machineId, multipleOpen, peers, conflictsCount, placeholders, incomplete, nameIssues, autoMerged, cacheCleaned, lastReconcileAt }`. Runs safe auto-merges on append-only `.jsonl` files and `state.json` (honoring `_rev` tombstones and never resurrecting stepped-back arrangements). |
 | `POST /api/sync/scan` | | Runs an immediate sync reconciliation pass (including cleaning disposable `.alexandria/` cache conflict copies) and returns `{ status, conflicts }`. |
 | `GET /api/sync/conflicts` | | Unresolved sync conflicts (`file-copy`, `git-markers`, `name-collision`, `jsonl-record`) across Syncthing, Dropbox, OneDrive, iCloud, git, and Alexandria copies: `{ conflicts, count }`. |
@@ -92,6 +94,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/texts?ids=a,b` | | Batch fetch of up to 20 chapters (`{ texts: [...] }`) for neighbour prefetching, OR `?q=<words>&limit=40` for accent-insensitive chapter lookup by book/chapter title (`{ texts: [{ id, workId, title, short }] }`). |
 | `GET /api/works/:id/texts` | | Ordered chapter list for a work (`{ workId, texts: [...] }`), without chapter text unless `?include=blocks`. |
 | `GET /api/graph` | | Cached real-archive graph (<= 36 groups, <= 6,000 nodes, <= 20,000 edges, `rule`, `left: { chapters, notes }`). Includes linked notes (`note:<relPath>`) in pure `kind: 'folder'` clusters (at most 12, laid out first around the center, never mixed with books), `kind: 'links'` edges for `[[wikilinks]]`, and rare-term `echoes` ties to chapters and manuscripts. Pass `?group=<id>` for full unthinned contents of one group (book or folder), `?notesOffset=<n>&notesLimit=<m>` to page additional linked notes (ranked most-linked then most-recent), or `?seed=<n>` for a deterministic rotation. |
+| `GET /api/graph/timeline` | | The graph of `GET /api/graph` (same `?seed=` and `?group=`) with `day: "YYYY-MM-DD" \| null` on every node and edge, and `timeline: { days, firstDay, lastDay, datedNodes, unknownNodes, datedEdges, unknownEdges }` (`days` sorted, only days on which something came). `null` means the day is not known: show it from the start. A node's day is its own record's date (a book's `acquired`; a linked note's `created` or `date`, else a file name that begins with a day), else the first daily copy in `history/days/` that holds its file (a chapter of a draft always goes by the copies). What the oldest copy already holds was there before, so it stays `null`, and so does a date still to come. A date the app only filled in because none was written is never given, nor the day something was last changed. A tie made by a mark, an entry, an agent or a discovery has that record's day, any other the later day of its two ends; it is never earlier than an end with a known day. |
 | `GET /api/links?ref=<id>` | | Up to 50 non-`"chapter of"` links touching `ref` (chapters, blocks, notes, manuscripts, or linked notes `note:<relPath>`), best first: `[{ id, kind, why, provenance, discovery?, here: { ref, start, end, quote }, there: { ref, start, end, quote } }]`. |
 | `GET /api/starters` | — | `{ books: [{ name, title, short, author, year, yearLabel, heightMm, spineMm, spineColor, workId }] }`: the ten classics that ship with the app; `workId` is null until one is added |
 | `POST /api/starters/:name` | — | `{ work, texts }`, with the corrections in `starter-library/library.json`; one that is there already is not added again |
@@ -166,7 +169,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/export/options` | | `{ formats, citationStyles, citationFormats, draftImportFormats }` (plain option definitions for Studio) |
 | `GET /api/export/preview/:msId?format=…` | the same options as an export, `night=1`, `ticket` | One HTML page for a frame, showing the pages of that export. A frame sends no header: it needs a ticket from `POST /api/session/ticket?target=preview`, good for one look |
 | `POST /api/export/manuscript/:msId` | `{ format: 'docx'\|'epub'\|'pdf'\|'markdown', ...options }` | Binary download (`Content-Disposition: attachment`, `X-Export-Word-Count`, `X-Export-Page-Count` for PDF) |
-| `POST /api/export/citation` | `{ textId?, blockId?, workId?, quote?, style?: 'chicago'\|'mla'\|'apa'\|'plain', format?, page?, chapter?, locator? }` | `{ style, quote, citation, citeTag, text, markdown, html, source }` |
+| `POST /api/export/citation` | `{ sourceId?, textId?, blockId?, workId?, start?, quote?, style?, manuscriptId?, page?, chapter?, locator? }` | `{ style, quote, citation, citeTag, text, markdown, html, source }` formatted via `server/scholar` (built-in or added `.csl`, plus `plain`) |
 | `POST /api/drafts/preview` | raw file upload (`x-filename`: `.docx`, `.md`, `.txt`, `.scriv.zip`) or `{ path, splitMode?, title?, kind? }` | `{ title, subtitle, byline, kind, parts, chapters: [{ title, part, firstWords, words, text }], warnings }` without writing to disk |
 | `POST /api/drafts/import` | raw file upload (`x-filename`), `{ path, ... }`, or edited split `{ title, subtitle?, byline?, kind?, parts?, chapters }` (JSON at most 64 MB) | `201 { manuscript, chapters, warnings }` |
 | `POST /api/backup` | `{ save?: boolean, destDir?, includeTrash?, includeHistory?, thin?: boolean }` (optional; `includeHistory` defaults to `true`) | `.zip` binary download, or `{ ok, path, filename, size, fileCount, totalBytes, manifest, thinned? }` when saving to a folder (`manifest.includeHistory` records whether `history/` was included) |
@@ -189,6 +192,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/scholar/projects/:projectId/table/propose/preview`, `POST .../propose`, `POST .../propose/:runId/stop` | `{ agent, cells: [{ rowKey, questionId }], confirm? }` | Previews exact outbound disclosure (`{ allowed, cells, excluded, totalChars, estimatedTokens }`) / streams verified proposals (`text/event-stream` or JSON with `?stream=0`, saving each cell atomically and signing honest empty checks) / stops an active run while keeping what arrived |
 | `GET /api/scholar/projects/:projectId/table/export` | `?format=docx\|csv&style=&includeProposed=0\|1` | Downloads a landscape Word table (repeating heading row, short citations with pages, bibliography beneath) or formula-guarded RFC 4180 CSV |
 | `GET /api/scholar/lookup/info`, `POST /api/scholar/lookup` | `?doi=` or `?isbn=` / `{ doi?, isbn?, confirm: true, save? }` | Offline service disclosure (`Crossref` / `Open Library`) / opt-in CSL-JSON lookup (400 unless `confirm: true`) |
+| `GET /api/scholar/returns`, `GET /api/scholar/returns/let-go` | `?for=today\|chapter&limit=&textId=&manuscriptId=&chapter=&recordShown=0\|1` | Marks and notes returning at good moments for today (morning page) or for an open chapter (Reader margin), in their place in the book; append-only `scholar/returns.jsonl`, never overdue, never modifying `notes/*.jsonl` (see Returning Marks below) |
+| `POST /api/scholar/returns/shown`, `POST /api/scholar/returns/:annotationId/action` | `{ surface, contextRef?, items }` / `{ action: 'keep'\|'let-go'\|'answer'\|'restore', text?, title?, projectId?, questionId?, relation? }` | Records shown returns (cooling them down and rotating the lead) or acts on a mark (`keep` rests it, `let-go` stops it returning without deleting it, `answer` writes a verbatim reflection to Your memory or an open question, `restore` brings a let-go mark back) |
 | `GET /api/discoveries` | `?status=&q=&limit=&cursor=` | `{ items, nextCursor, total, counts: { new, kept, contested, dismissed } }` backed by plain `discoveries/d-*.json` files and rebuildable `.alexandria/discoveries-index.json` |
 | `GET /api/discoveries/settings`, `PUT /api/discoveries/settings` | `{ mode?: 'off'\|'ask'\|'daily', perDay?, ceiling?, agent?, respectBattery?, idleSeconds?, localEmbeddings? }` | Current discovery limits, `usedToday`, `remainingToday`, `foundToday`, `supportedAgents`, `answerAgents`, `pausedReason`, `onBattery`, and `busy` (strictly `mode: 'off'` by default) |
 | `POST /api/discoveries/activity` | `{}` | Records typing/reading activity to defer unasked daily background checks (`{ ok, lastActivityAt }`) |
@@ -197,6 +202,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, alreadyLinked?, ceilingReached?, modeOff?, localOnly? }` (passages under `note:` / `note-folder:` exclusions are never sent to any agent, nor their title or folder) |
 | `GET /api/discoveries/:id`, `DELETE /api/discoveries/:id` | | Read one discovery (`{ discovery }`) or move it to `trash/discoveries/` (`{ ok, id, trashedTo }`) |
 | `POST /api/discoveries/:id/verdict`, `POST /api/discoveries/:id/answer` | `{ verdict: 'kept'\|'contested'\|'dismissed'\|'new', reason?, answer?, agent? }` / `{ agent?, reason?, stream? }` | Saves your verdict and verbatim reason, updates preference learning (undone cleanly by `'new'`), and lets the agent that made a contested discovery answer in place (`answers[]`), streaming `started` / `delta` / `done` / `error` SSE events when `Accept: text/event-stream` or `stream: true` (or returning JSON otherwise) |
+| `GET /api/templates`, `GET/PUT/DELETE /api/templates/file`, `POST /api/templates`, `POST /api/templates/render` | `?kind=note\|day\|book\|chapter` / `?id=` / `{ name, kind, content, isDefault? }` / `{ id?, kind?, vars }` | Plain-file user templates under `<archive>/templates/` (atomic writes, trash on delete, single-pass safe `{{token}}` expansion keeping unknown tokens verbatim) |
 
 ## Reading table (`/api/scholar/projects/:projectId/table`)
 
@@ -241,6 +247,65 @@ Sources stand against your project's questions in one table projected directly f
 - **`GET /api/scholar/projects/:projectId/table/export?format=docx|csv&style=&includeProposed=0|1`** — Example response:
   Binary attachment (`application/vnd.openxmlformats-officedocument.wordprocessingml.document` landscape `.docx` with repeating heading row, short citations + pages, and bibliography beneath; or `text/csv; charset=utf-8` with UTF-8 BOM and `'`-prefixed formula guard on cells starting with `=`, `+`, `-`, `@`, tab, or CR).
 
+## What you marked comes back (`/api/scholar/returns`)
+
+Returns a small handful (default 3, max 5) of your marks and notes from `notes/*.jsonl` at good moments—for today (morning page) or for the chapter open in the Reader margin—without scores, streaks, or an overdue queue. State lives in one append-only event log (`scholar/returns.jsonl`, unique non-sequential `id` per line for clean two-computer union merge) and never edits or deletes `notes/*.jsonl`. The same book does not lead twice in a row while another one qualifies. A mark you let go is never returned or used as a reason for anything again; only `restore` brings it back, not a later `keep` or `answer` from a computer that had not heard of it.
+
+Each event names the note it is about by the note's `uids`, and applies to every note that has all of them. A note made in the app gets one `uid` that never changes, while its id can be given again after a removal and can change in a sync. A sync that joins two notes joins their `uids`; "Keep both" gives each version one more, so they share the history from before and nothing after. A note without `uids` is known by its id and passage. After a sync two books can hold the same id: send the item's `work.id` as `workId` with `shown` and `action` (without it such an id answers 409).
+
+- **`GET /api/scholar/returns?for=today&limit=3`** (morning page; also supports `?for=chapter&textId=<id>` for the Reader margin, optional `manuscriptId`, `chapter`, `recordShown=1`) — Example answer:
+  ```json
+  {
+    "surface": "today",
+    "generatedAt": "2026-12-22T21:10:00.000Z",
+    "context": {
+      "reading": { "workId": "w-phaedrus", "textId": "t-phaedrus-2", "title": "Speech of Socrates" },
+      "writing": { "manuscriptId": "ms-essay", "chapterId": "ms-essay/01", "title": "External Memory" }
+    },
+    "items": [
+      {
+        "annotationId": "a-001",
+        "kind": "note",
+        "date": "2026-10-12",
+        "quote": "this discovery of yours will create forgetfulness",
+        "note": "Thamus warns against mistaking reminders for wisdom",
+        "motifs": [],
+        "work": { "id": "w-phaedrus", "title": "Phaedrus", "author": "Plato", "year": -370 },
+        "chapter": { "id": "t-phaedrus-2", "title": "The Myth of Theuth", "n": 2, "page": "275a" },
+        "place": {
+          "workId": "w-phaedrus",
+          "textId": "t-phaedrus-2",
+          "blockId": "t-phaedrus-2:358",
+          "start": 102,
+          "end": 152,
+          "page": "275a",
+          "route": "#reader/t-phaedrus-2?at=t-phaedrus-2:358",
+          "context": {
+            "before": "Theuth praised letters as an elixir of memory.",
+            "block": "For this discovery of yours will create forgetfulness in the learners' souls.",
+            "after": "They will trust to the external written characters."
+          }
+        },
+        "reason": {
+          "kind": "writing",
+          "label": "Echoes your draft “External Memory”",
+          "ref": "ms-essay/01",
+          "title": "External Memory",
+          "route": "#studio/ms-essay/01",
+          "sharedWords": ["forgetfulness", "thamus"]
+        },
+        "history": { "lastShownAt": null, "lastActedAt": null, "lastAction": null, "answersCount": 0 }
+      }
+    ]
+  }
+  ```
+- **`POST /api/scholar/returns/shown`** (`{ surface: 'today'|'chapter', contextRef?, items: [{ annotationId, workId?, lead?, reasonKind? }] }`) — Example answer:
+  `{ "ok": true, "recorded": 1, "events": [{ "id": "ret-1766437800000-a1b2c3d4", "at": "2026-12-22T21:10:00.000Z", "type": "shown", "annotationId": "a-001", "workId": "w-phaedrus", "uids": ["5b0c7a1e-3f64-4d0e-9a51-7c2f8e6d1b90"], "surface": "today", "lead": true, "reasonKind": "writing", "contextRef": "ms-essay/01", "restUntil": "2026-12-29T21:10:00.000Z" }] }`
+- **`POST /api/scholar/returns/:annotationId/action`** (`{ action: 'keep'|'let-go'|'answer'|'restore', workId?, text?, title?, projectId?, questionId?, relation? }`) — Example answer (`action: 'answer'` to Your memory):
+  `{ "ok": true, "action": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "answer": { "kind": "memory", "entry": { "id": "h-2026-12-22", "title": "On Phaedrus", "kind": "reflection" } }, "event": { "id": "ret-1766437805000-d4e5f6a7", "at": "2026-12-22T21:10:05.000Z", "type": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "uids": ["5b0c7a1e-3f64-4d0e-9a51-7c2f8e6d1b90"], "answerKind": "memory", "answerRef": "h-2026-12-22", "restUntil": "2027-02-05T21:10:05.000Z" }, "state": { "annotationId": "a-001", "workId": "w-phaedrus", "letGo": false, "lastAction": "answer" } }`
+- **`GET /api/scholar/returns/let-go`** — Example answer:
+  `{ "items": [{ "annotationId": "a-002", "kind": "mark", "date": "2026-09-01", "quote": "...", "note": "", "work": { "id": "w-walden", "title": "Walden", "author": "Henry David Thoreau" }, "place": { "workId": "w-walden", "textId": "t-walden-1", "blockId": "t-walden-1:10", "route": "#reader/t-walden-1?at=t-walden-1:10" }, "letGoAt": "2026-12-22T21:12:00.000Z" }] }`
+
 ## Rules both sides keep
 
 - Your words are never changed by the server or by an agent. An agent run by `/api/summon` gets read-only access to the archive folder.
@@ -282,3 +347,17 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - `POST /api/import/calibre/dry-run` (`{ folder }`) copies `metadata.db` to a temporary folder (never opening or modifying the Calibre library), inspects all books, selects the best readable format (`EPUB > KEPUB > PDF > DOCX > HTML > MD > TXT`), and returns `{ folder, libraryName, totalBooks, readyCount, alreadyInArchiveCount, unsupportedCount, missingFileCount, series, tags, formats, books }`, where each book has `{ id, title, author, series, seriesIndex, tags, format, cover, state: 'ready' | 'here' | 'unsupported' | 'missing', workId }`.
 - `GET /api/import/calibre/cover?folder=...&id=...` serves a book's cover image read-only from strictly inside the validated Calibre folder for dry-run previews.
 - `POST /api/import/calibre/run` (`{ folder, bookIds?, collection?, skipAlreadyHere? }`) enqueues selected books into the archive's import queue with Calibre details (`series`, `seriesIndex`, `tags`, `publisher`, `isbn`, `year`, `language`, `description`) and covers (`cover.jpg`), returning `202 { folder, libraryName, enqueued, skipped, items }`.
+
+### Imported highlights from other readers
+
+- `POST /api/import/queue` and `POST /api/import` accept Kindle `My Clippings.txt`, Kindle HTML notebook exports, Kobo `KoboReader.sqlite` (always read from a temporary copy, never the device's file), and Readwise CSV exports. Example completed queue item:
+  `{ "id": "imp-1", "filename": "My Clippings.txt", "state": "done", "highlights": { "format": "kindle-clippings", "source": "kindle", "total": 12, "placed": 9, "waiting": 3, "duplicates": 0, "works": ["w-moby-dick"] } }`
+- Highlights are placed into `notes/<workId>.jsonl` by matching their words (never by location numbers) and deduplicated by `importKey`. Highlights whose book or passage cannot yet be placed wait in `highlights/waiting.jsonl` and are placed automatically when a matching book is imported.
+- **`GET /api/import/highlights/waiting`** — Example answer:
+  `{ "total": 1, "books": [{ "key": "hb-4a9c2e10b7d1", "title": "Middlemarch", "author": "George Eliot", "source": "kindle", "matchedWorkId": null, "items": [{ "id": "wh-001", "quote": "Miss Brooke had that kind of beauty...", "note": "", "date": "2024-06-03", "location": "40-42", "reason": "book-not-in-library", "source": "kindle" }] }], "items": [{ "id": "wh-001", "key": "hb-4a9c2e10b7d1", "bookTitle": "Middlemarch", "bookAuthor": "George Eliot", "source": "kindle", "quote": "Miss Brooke had that kind of beauty...", "note": "", "date": "2024-06-03", "location": "40-42", "reason": "book-not-in-library", "matchedWorkId": null }] }`
+- **`POST /api/import/highlights/reconcile`** (`{}` or `{ key, workId }`) — Example answer:
+  `{ "placed": 1, "remaining": 0, "works": ["w-middlemarch"] }`
+- **`DELETE /api/import/highlights/waiting/:id`** — Moves a waiting highlight to `trash/highlights/`. Example answer:
+  `{ "ok": true, "id": "wh-001" }`
+- **`POST /api/import/highlights/waiting/:id/restore`** — Brings a trashed waiting highlight back. Example answer:
+  `{ "ok": true, "item": { "id": "wh-001", "bookTitle": "Middlemarch", "bookAuthor": "George Eliot", "quote": "Miss Brooke had that kind of beauty..." } }`
