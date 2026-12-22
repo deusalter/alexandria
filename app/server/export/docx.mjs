@@ -224,6 +224,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
       if (cite.isNoteStyle && !cite.inFootnote && allowFootnotes) {
         const noteInlines = cslRunsToInlines(cite.noteRuns || cite.runs || []);
         const fnId = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }]);
+        xml = xml.replace(/ +(<\/w:t><\/w:r>)$/, '$1');
         xml += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
       } else {
         const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });

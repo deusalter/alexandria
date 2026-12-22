@@ -187,21 +187,48 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
     };
 
     if (isNoteStyle && !c.inFootnote && !c.inText) {
-      // Trim horizontal space immediately before `[...]` (unless at line start)
+      // Trim horizontal space immediately before `[...]`, and collapse a soft line break
+      // (including matching blockquote `>` prefixes) onto the previous prose line so
+      // `> Long words\n> [@plato, 3]` attaches the note mark directly without a space.
       let leftEnd = c.start;
       let scan = leftEnd;
       while (scan > 0 && (out[scan - 1] === ' ' || out[scan - 1] === '\t')) {
         scan--;
       }
-      if (scan > 0 && out[scan - 1] !== '\n' && out[scan - 1] !== '\r') {
+      const lineStart = scan > 0 ? out.lastIndexOf('\n', scan - 1) + 1 : 0;
+      const linePrefix = out.slice(lineStart, c.start);
+      const isLineStartOrQuotePrefix = /^[ \t]*(?:>[ \t]*)*$/.test(linePrefix);
+      if (!isLineStartOrQuotePrefix) {
         leftEnd = scan;
+      } else if (lineStart > 0) {
+        const prevBreakEnd = out[lineStart - 1] === '\n' && out[lineStart - 2] === '\r' ? lineStart - 2 : lineStart - 1;
+        const prevLineStart = out.lastIndexOf('\n', prevBreakEnd - 1) + 1;
+        const prevLine = out.slice(prevLineStart, prevBreakEnd);
+        const curQuotes = (linePrefix.match(/>/g) || []).length;
+        const prevQuoteMatch = /^([ \t]*(?:>[ \t]*)*)(.*)$/.exec(prevLine);
+        const prevQuotes = prevQuoteMatch ? (prevQuoteMatch[1].match(/>/g) || []).length : 0;
+        const prevBody = prevQuoteMatch ? prevQuoteMatch[2] : '';
+        if (
+          prevQuotes === curQuotes &&
+          prevBody.trim() &&
+          !/^#{1,6}\s/.test(prevBody) &&
+          !/^(`{3,}|~{3,})/.test(prevBody) &&
+          !/^\s*(\*\s*\*\s*\*|-\s*-\s*-|_\s*_\s*_)\s*$/.test(prevBody) &&
+          !/\\$|  $/.test(prevBody)
+        ) {
+          leftEnd = prevLineStart + prevLine.replace(/[ \t]+$/, '').length;
+        }
       }
 
-      // Move note mark after immediately following closing punctuation (and closing quote)
+      // Move note mark after immediately following closing punctuation (looking past any
+      // inline HTML comment such as `<!-- ax-quote ... -->` placed right after the citation).
       const after = out.slice(c.end);
-      const punctMatch = /^([.,;:!?]+(?:["'\u201D\u2019)\]]*)?)/.exec(after);
+      const commentPrefixMatch = /^((?:<!--[\s\S]*?-->)+)/.exec(after);
+      const commentPrefix = commentPrefixMatch ? commentPrefixMatch[1] : '';
+      const afterComments = after.slice(commentPrefix.length);
+      const punctMatch = /^([.,;:!?]+(?:["'\u201D\u2019)\]]*)?)/.exec(afterComments);
       const punct = punctMatch ? punctMatch[1] : '';
-      out = out.slice(0, leftEnd) + punct + token + out.slice(c.end + punct.length);
+      out = out.slice(0, leftEnd) + punct + token + commentPrefix + afterComments.slice(punct.length);
     } else if (isNoteStyle && !c.inFootnote && c.inText) {
       // Narrative note citation (e.g. `@plato-phaedrus [275a]` -> `Plato¹`)
       const authorPrefix = String(c.label || '').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '');

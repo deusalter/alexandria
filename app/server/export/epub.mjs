@@ -531,7 +531,10 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
         const num = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }]);
         const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
         if (inLink && deferredNotes) deferredNotes.push(mark);
-        else out += mark;
+        else {
+          out = out.replace(/ +$/, '');
+          out += mark;
+        }
       } else {
         const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
         out += renderInlinesHtml(inlineRuns, ctx, chapterFootnotes, false, inLink, deferredNotes);

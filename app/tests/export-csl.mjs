@@ -326,6 +326,58 @@ try {
     const fnNums = [...wordPre.html.matchAll(/data-fn-id="\d+">(\d+)<\/span>/g)].map((m) => Number(m[1]));
     assert.deepEqual(fnNums, [1, 2, 3, 1, 2], `Word preview must restart footnotes per chapter: got ${JSON.stringify(fnNums)}`);
   });
+
+  await check('Note marks look past <!-- ax-quote --> markers and drop preceding line-break space across all formats', async () => {
+    const { manuscript: qMs } = await createManuscript(archiveDir, {
+      title: 'Quoted Marks',
+      kind: 'essay',
+      byline: 'A. Writer',
+    });
+    await saveManuscriptChapter(archiveDir, qMs.id, 1, {
+      title: 'Quotes',
+      text: 'Marked "bravo" [@plato-phaedrus, 2]<!-- ax-quote id="q-1" book="b1" -->. And on.\n\n> Long words\n> [@plato-phaedrus, 3]<!-- ax-quote id="q-2" book="b1" -->\n',
+    });
+
+    const styleOpts = { citationStyle: 'chicago-note-bibliography', preset: 'essay' };
+
+    // Word
+    const qDocx = await exportManuscriptDocx(archiveDir, qMs.id, styleOpts);
+    const qDocXml = new AdmZip(qDocx.buffer).getEntry('word/document.xml').getData().toString('utf8');
+    assert.ok(
+      /bravo\u201D\.<\/w:t><\/w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:footnoteReference/.test(qDocXml),
+      `DOCX must move full stop before note mark past ax-quote comment: ${qDocXml}`
+    );
+    assert.ok(
+      /Long words<\/w:t><\/w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:footnoteReference/.test(qDocXml),
+      `DOCX must drop line-break space before blockquote note mark: ${qDocXml}`
+    );
+    assert.ok(!qDocXml.includes('ax-quote'), 'DOCX must strip ax-quote comments');
+
+    // EPUB 3
+    const qEpub = await exportManuscriptEpub(archiveDir, qMs.id, styleOpts);
+    const qEpubCh1 = new AdmZip(qEpub.buffer).getEntry('OEBPS/ch001.xhtml').getData().toString('utf8');
+    assert.ok(
+      qEpubCh1.includes('bravo\u201D.<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-1" href="#fn-1">1</a></sup> And on.'),
+      `EPUB must move full stop before note mark past ax-quote comment: ${qEpubCh1}`
+    );
+    assert.ok(
+      qEpubCh1.includes('Long words<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-2" href="#fn-2">2</a></sup>'),
+      `EPUB must drop line-break space before blockquote note mark: ${qEpubCh1}`
+    );
+    assert.ok(!qEpubCh1.includes('ax-quote'), 'EPUB must strip ax-quote comments');
+
+    // Print PDF HTML
+    const qPdf = await buildBook(archiveDir, qMs.id, { ...styleOpts, hyphenate: false, includeHalfTitle: false, smallCapsLeadIn: false });
+    assert.ok(
+      qPdf.html.includes('bravo\u201D.&#8288;<sup class="fn-ref" data-fn-id="fn-1">1</sup> And on.'),
+      `PDF HTML must move full stop before note mark past ax-quote comment`
+    );
+    assert.ok(
+      qPdf.html.includes('Long words&#8288;<sup class="fn-ref" data-fn-id="fn-2">2</sup>'),
+      `PDF HTML must drop line-break space before blockquote note mark`
+    );
+    assert.ok(!qPdf.html.includes('ax-quote'), 'PDF HTML must strip ax-quote comments');
+  });
 } finally {
   if (srv) await srv.close().catch(() => {});
   await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
