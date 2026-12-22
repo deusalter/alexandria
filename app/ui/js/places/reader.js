@@ -59,10 +59,10 @@ const lay = {
   at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reveal(P, el); },
 };
 const choose = { label: 'Choose a book', onclick: () => go('#library') };
-// Taken out of the archive while it was open.
+// Taken out of the archive while it was open: the list of books may have forgotten it already, the open book has not.
 async function missing(id, e) {
   if (e.message !== 'Chapter not found.') throw e;
-  const work = A.get(id)?.workId, gone = work && await api('GET', '/api/works/' + encodeURIComponent(work) + '/texts').then(() => false, x => x.status === 404);
+  const work = A.get(id)?.workId || now?.reader?.work, gone = work && await api('GET', '/api/works/' + encodeURIComponent(work) + '/texts').then(() => false, x => x.status === 404);
   throw new Error(gone ? 'This book is not in the archive any more.' : 'This chapter is not in the archive any more.');
 }
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
