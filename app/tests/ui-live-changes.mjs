@@ -44,6 +44,12 @@ try {
     await onPage('Fog Over Skerries');
   });
 
+  await check('what was added while the page was being opened, before it listened, is there too', async () => {
+    let go; const held = new Promise(r => { go = r; }); await page.route('**/api/session/ticket?target=events', async r => { await held; await r.continue(); });
+    await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library'); await onPage('Fog Over Skerries');
+    await importEpubApi(srv.baseUrl, book('Between Tides'), 'between.epub'); go(); await onPage('Between Tides'); await page.unroute('**/api/session/ticket?target=events');
+  });
+
   await check('a menu you have open stays open, and the shelf is drawn again after it', async () => {
     const order = page.getByRole('button', { name: /^Order/ });
     await order.click();
@@ -381,27 +387,25 @@ try {
 
   await check('a note you write in takes in what another editor wrote, wherever your block goes, and never writes over it', async () => {
     const dir = path.join(srv.archiveDir, 'memory', 'notes', 'Tides'), box = page.locator('.sheet textarea.md-edit'); fs.mkdirSync(dir, { recursive: true });
-    let saving = 0; const isSave = r => r.method() !== 'GET' && r.url().includes('/api/notes/'), more = r => { if (isSave(r)) saving++; }, less = r => { if (isSave(r)) saving--; };
-    page.on('request', more); page.on('requestfinished', less); page.on('requestfailed', less); const saved = () => waitForCondition(() => !saving, 'The save is done');
-    const text = f => fs.readFileSync(path.join(dir, f), 'utf8'), write = async (f, t) => { await saved(); fs.writeFileSync(path.join(dir, f), t); }, has = (f, t, what) => waitForCondition(() => text(f) === t, what);
-    const begin = async (f, t, last) => { await write(f, t); await start('#human-memory/n/Tides/' + f); await onPage(last); };
+    const text = f => fs.readFileSync(path.join(dir, f), 'utf8'), write = (f, t) => fs.writeFileSync(path.join(dir, f), t), has = (f, t, what) => waitForCondition(() => text(f) === t, what);
+    const begin = async (f, t, last) => { write(f, t); await start('#human-memory/n/Tides/' + f); await onPage(last); };
     // Written at the end and taken out again, after a change above it.
     await begin('End.md', 'First line.\n\nSecond line.\n', 'Second line.'); await page.click('.sheet-end'); await page.keyboard.type('xyz'); await has('End.md', 'First line.\n\nSecond line.\n\nxyz', 'Yours');
-    await write('End.md', 'Their line.\n\nSecond line.\n\nxyz'); await onPage('Their line.'); for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+    write('End.md', 'Their line.\n\nSecond line.\n\nxyz'); await onPage('Their line.'); for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
     await has('End.md', 'Their line.\n\nSecond line.\n', 'Theirs, without yours'); equal(await box.evaluate(b => b === document.activeElement), true, 'The keyboard');
     // Nothing written there yet.
-    await write('End.md', 'Their line.\n\nSecond line.\n\nThird.\n'); await onPage('Third.'); await page.keyboard.type('end'); await has('End.md', 'Their line.\n\nSecond line.\n\nThird.\n\nend', 'Yours at the new end');
+    write('End.md', 'Their line.\n\nSecond line.\n\nThird.\n'); await onPage('Third.'); await page.keyboard.type('end'); await has('End.md', 'Their line.\n\nSecond line.\n\nThird.\n\nend', 'Yours at the new end');
     // Your block has moved.
     await begin('Move.md', 'Alpha.\n\nBeta.\n\nMine.\n', 'Mine.'); await page.locator('.sheet .md-block', { hasText: 'Mine.' }).click(); await page.keyboard.press('End');
-    await write('Move.md', 'Mine.\n\nAlpha.\n\nBeta.\n'); await page.waitForFunction(() => document.querySelector('.sheet').firstElementChild.matches('.md-edit')); await page.keyboard.type(' Still.'); await has('Move.md', 'Mine. Still.\n\nAlpha.\n\nBeta.\n', 'Your caret went with it');
+    write('Move.md', 'Mine.\n\nAlpha.\n\nBeta.\n'); await page.waitForFunction(() => document.querySelector('.sheet').firstElementChild.matches('.md-edit')); await page.keyboard.type(' Still.'); await has('Move.md', 'Mine. Still.\n\nAlpha.\n\nBeta.\n', 'Your caret went with it');
     // Two paragraphs under your hands.
     await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('And two.'); await has('Move.md', 'Mine. Still.\n\nAnd two.\n\nAlpha.\n\nBeta.\n', 'Two');
-    await write('Move.md', 'Mine. Still.\n\nAnd two.\n\nAlpha.\n\nGamma.\n'); await onPage('Gamma.'); await page.keyboard.type(' Yes.'); await has('Move.md', 'Mine. Still.\n\nAnd two. Yes.\n\nAlpha.\n\nGamma.\n', 'Followed');
+    write('Move.md', 'Mine. Still.\n\nAnd two.\n\nAlpha.\n\nGamma.\n'); await onPage('Gamma.'); await page.keyboard.type(' Yes.'); await has('Move.md', 'Mine. Still.\n\nAnd two. Yes.\n\nAlpha.\n\nGamma.\n', 'Followed');
     // The same words twice: a change in yours is not taken for the other.
     await begin('Twice.md', 'Same.\n\nMiddle.\n\nSame.\n\nLast.\n', 'Last.'); await page.locator('.sheet .md-block', { hasText: 'Same.' }).nth(1).click();
-    await write('Twice.md', 'Same.\n\nMiddle.\n\nOther.\n\nLast.\n'); await page.waitForTimeout(1500); equal(await box.evaluate(b => [b === document.activeElement, [...b.parentNode.children].indexOf(b)]), [true, 2], 'Yours stays where it is');
-    await write('Twice.md', 'Same.\n\nNew.\n\nMiddle.\n\nSame.\n\nLast.\n'); await onPage('New.'); equal(await box.evaluate(b => [b === document.activeElement, [...b.parentNode.children].indexOf(b)]), [true, 3], 'And follows');
-    equal(fs.readdirSync(dir).filter(f => /^(End|Move|Twice) \(yours/.test(f)), [], 'No copies'); page.off('request', more); page.off('requestfinished', less); page.off('requestfailed', less);
+    write('Twice.md', 'Same.\n\nMiddle.\n\nOther.\n\nLast.\n'); await page.waitForTimeout(1500); equal(await box.evaluate(b => [b === document.activeElement, [...b.parentNode.children].indexOf(b)]), [true, 2], 'Yours stays where it is');
+    write('Twice.md', 'Same.\n\nNew.\n\nMiddle.\n\nSame.\n\nLast.\n'); await onPage('New.'); equal(await box.evaluate(b => [b === document.activeElement, [...b.parentNode.children].indexOf(b)]), [true, 3], 'And follows');
+    equal(fs.readdirSync(dir).filter(f => /^(End|Move|Twice) \(yours/.test(f)), [], 'No copies');
   });
 
   await check('an objection you are writing in Discoveries stays, and what became of the others is there after it', async () => {

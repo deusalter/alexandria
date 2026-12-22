@@ -229,7 +229,7 @@ export async function note(P, at) {
     } catch (e) {
       return; // it is gone: yours stays on the page, and is kept when you write in it
     }
-    if (left || body.text() !== saved || now.content == null) return;
+    if (left || body.text() !== saved || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
     const sel = getSelection(),
       chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
     if (now.content !== saved && (chosen || !body.follow(now.content))) return void (later = setTimeout(() => inTurn(catchUp), 1000));

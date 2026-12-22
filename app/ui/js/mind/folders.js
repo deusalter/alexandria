@@ -63,11 +63,12 @@ async function afresh() {
   }
   drawing = false;
 }
-on('elsewhere', ({ changes }) => {
+on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(c => c.kind === 'note-doc');
   if (notes && !notes.length) return;
   const P = openPage;
-  if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.();
+  if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
+  if (own) return;
   clearTimeout(heard);
   heard = setTimeout(afresh, 300); // many files may change at once
 });

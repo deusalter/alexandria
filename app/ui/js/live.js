@@ -74,7 +74,7 @@ async function read() {
 }
 const soon = () => { if (!timer) timer = setTimeout(read, GATHER); };
 
-let heard = null;  // the last change told of: which run of the server, and its number there
+let heard = window.ALEXANDRIA?.meta?.heard || null;  // the last change told of, first the last one before this page was made: which run of the server, and its number there
 let pause = 1000;
 
 /** Listens, and goes on listening: each ticket opens the stream once, so a new one is asked for when it breaks off,
@@ -96,8 +96,9 @@ export async function listen() {
   });
   told('change', (c, id) => {
     heard = id; revision = c.revision;
-    if (c.clientId === WINDOW) return;
-    emit('elsewhere', { changes: c.changes });
+    const own = c.clientId === WINDOW;
+    emit('elsewhere', { changes: c.changes, own });
+    if (own) return;
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });

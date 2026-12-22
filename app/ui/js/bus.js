@@ -3,7 +3,8 @@
      theme            the theme or the light changed                                  { id, light, chosen?, draw? }
      archive:changed  something was written to the archive or read from it again       { changes: [{ kind, action, id, workId, textId }] }
      elsewhere        another window, an agent or an editor wrote to the archive; told at once, before
-                      anything is read again. changes: null when some were missed     { changes: [{ kind, action, id, relPath }] }
+                      anything is read again. changes: null when some were missed.
+                      own: this window wrote it, though another may have in the same moment  { changes: [{ kind, action, id, relPath }], own? }
      archive:named    a chapter only its id was known of is here now                   { id }
      selection        you selected words on a page, or let them go                     { page, quote } */
 const listeners = new Map();
