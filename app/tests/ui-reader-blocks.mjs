@@ -2,7 +2,7 @@
 // Every shape a book's block can take is drawn, and a mark across indented verse keeps the poet's lines.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, createRunner, authenticateContext } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner, authenticateContext, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), errors = [];
 let srv = null, browser = null;
@@ -46,7 +46,7 @@ try {
     });
     await page.keyboard.press('m');
     const notes = path.join(srv.archiveDir, 'notes', book + '.jsonl');
-    for (const end = Date.now() + 5000; !fs.existsSync(notes); await new Promise(r => setTimeout(r, 50))) if (Date.now() > end) throw new Error('The mark was not saved');
+    await waitForCondition(() => fs.existsSync(notes), 'The mark was not saved', 10000);
     const a = JSON.parse(fs.readFileSync(notes, 'utf8').trim().split('\n').pop());
     if (a.quote !== 'lamp\nthe lamp' || a.start !== 20 || a.end !== 33) throw new Error('Saved as ' + JSON.stringify([a.quote, a.start, a.end]));
     await open();

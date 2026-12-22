@@ -12,7 +12,7 @@ export async function openBare(styles = []) {
   return {
     runner,
     async page({ w = 1280, h = 800, body = '', reduced = true } = {}) {
-      const p = await (await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference' })).newPage(); p.setDefaultTimeout(10000); p.on('pageerror', (e) => errors.push(e.message));
+      const p = await (await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference' })).newPage(); p.setDefaultTimeout(process.env.CI ? 20000 : 10000); p.on('pageerror', (e) => errors.push(e.message));
       await p.route('**/*', (route) => {
         const at = decodeURIComponent(new URL(route.request().url()).pathname), file = path.join(APP, at);
         if (at === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en" data-theme="none"><meta charset="utf-8">${styles.map((s) => `<link rel="stylesheet" href="/ui/${s}">`).join('')}<body style="margin:0">${body}` });

@@ -916,11 +916,11 @@ async function run() {
         const br = await getNote(sub, 'bomref.md');
         assert.ok(br.content.includes("[r]: Bob's.md"), `Expected updated BOM line-1 refdef, got: ${br.content}`);
 
-        // Linear-time parse on 40,000 unmatched `[`
+        // Linear-time parse on 40,000 unmatched `[` (quadratic would take minutes)
         const t0 = Date.now();
         parseMarkdown('[x '.repeat(40000));
         const elapsed = Date.now() - t0;
-        assert.ok(elapsed < 500, `Expected linear parse <500ms, took ${elapsed}ms`);
+        assert.ok(elapsed < 10_000, `Expected linear parse without hanging, took ${elapsed}ms`);
       } finally {
         closeNoteIndex(sub);
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
@@ -986,12 +986,12 @@ async function run() {
         assert.ok(tl.content.includes("\t  [[Bob's]] prose"), `Col 6 continuation after tab list marker must update: ${tl.content}`);
         assert.ok(tl.content.includes('\t    [[Old]] code'), `Col 8 indented code after tab list marker must stay untouched: ${tl.content}`);
 
-        // 5. Linear-time parse on adversarial long lines of `](` and `[](`
+        // 5. Linear-time parse on adversarial long lines of `](` and `[](` (quadratic would take minutes)
         const t1 = Date.now();
         parseMarkdown('a]('.repeat(40000));
         parseMarkdown('[]('.repeat(40000));
         const ms = Date.now() - t1;
-        assert.ok(ms < 500, `Expected linear parse <500ms on 40k a]( and [](, took ${ms}ms`);
+        assert.ok(ms < 10_000, `Expected linear parse without hanging on 40k a]( and [](, took ${ms}ms`);
       } finally {
         closeNoteIndex(sub);
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});

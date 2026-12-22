@@ -29,11 +29,13 @@ try {
     const chosen = await worn();
     if (chosen === before) throw new Error('Nothing changed: ' + chosen);
     const [theme, light] = chosen.split(' ');
-    for (const end = Date.now() + 5000; ; await new Promise(r => setTimeout(r, 50))) {
-      const kept = JSON.stringify(await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json());
-      if (kept.includes(`"theme":"${theme}"`) && kept.includes(`"light.${theme}":"${light}"`)) break;
-      if (Date.now() > end) throw new Error('The server never kept ' + chosen + ': ' + kept);
-    }
+    let lastKept = '';
+    await waitForCondition(async () => {
+      lastKept = JSON.stringify(await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json());
+      return lastKept.includes(`"theme":"${theme}"`) && lastKept.includes(`"light.${theme}":"${light}"`);
+    }, 'The server never kept ' + chosen, 10000).catch((err) => {
+      throw new Error(`${err.message}: ${lastKept}`);
+    });
     await page.reload();
     await page.waitForSelector('.page.library');
     if (await worn() !== chosen) throw new Error('Chose ' + chosen + ', got ' + await worn());

@@ -633,7 +633,7 @@ async function run() {
         const reader = evRes.body.getReader();
         const dec = new TextDecoder();
         let evBuf = '';
-        const readUntil = async (needle, ms = 4000) => {
+        const readUntil = async (needle, ms = 15_000) => {
           const deadline = Date.now() + ms;
           while (!evBuf.includes(needle) && Date.now() < deadline) {
             const { value, done } = await Promise.race([

@@ -196,21 +196,38 @@ async function main() {
       assert.ok(agyInv.args.includes('stream-json'));
     });
 
-    await check('Conversations: streaming starts <1s, persists plain JSON thread, and supports follow-ups', async () => {
-      let firstDeltaMs = Infinity;
-      const startedAt = Date.now();
+    await check('Conversations: deltas stream before the turn finishes, persist plain JSON thread, and support follow-ups', async () => {
+      const events = [];
+      const chunks = FIXTURES.replies.answerOnly.chunks;
       const first = await runConversationTurn(archiveDir, {
         agent: 'claude',
         prompt: 'Why does the narrator begin with restlessness?',
         anchor: { textId: 't-sea-log-1', block: '1', quote: 'harbor mist rose at dawn' },
         place: 'reader',
-        runner: makeFixtureRunner('answerOnly'),
-        onDelta: () => {
-          if (firstDeltaMs === Infinity) firstDeltaMs = Date.now() - startedAt;
+        runner: async ({ onDelta }) => {
+          for (let i = 0; i < chunks.length; i++) {
+            events.push(`emit:${i}`);
+            onDelta(chunks[i]);
+            await new Promise((r) => setImmediate(r));
+          }
+          events.push('runner:done');
+        },
+        onDelta: (delta) => {
+          events.push(`delta:${delta}`);
         },
       });
 
-      assert.ok(firstDeltaMs < 1000, `First delta took ${firstDeltaMs}ms, expected <1000ms`);
+      const firstDeltaIdx = events.findIndex((e) => e.startsWith('delta:'));
+      const secondEmitIdx = events.indexOf('emit:1');
+      const doneIdx = events.indexOf('runner:done');
+      assert.ok(
+        firstDeltaIdx !== -1 && firstDeltaIdx < secondEmitIdx,
+        `Expected first delta before second chunk emitted, got: ${events.join(', ')}`
+      );
+      assert.ok(
+        firstDeltaIdx < doneIdx,
+        `Expected deltas to stream before runner finished, got: ${events.join(', ')}`
+      );
       assert.equal(first.thread.id, 's-01');
       assert.equal(first.thread.turns.length, 2);
       assert.equal(first.thread.turns[0].by, 'you');

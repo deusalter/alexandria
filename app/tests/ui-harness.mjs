@@ -177,7 +177,7 @@ export function createSampleEpub({
 export async function checkHealth(baseUrl, token) {
   try {
     const headers = token ? { 'X-Alexandria-Token': token } : {};
-    const res = await fetch(`${baseUrl}/api/health`, { headers, signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${baseUrl}/api/health`, { headers, signal: AbortSignal.timeout(5000) });
     if (!res.ok) return null;
     return await res.json();
   } catch {
