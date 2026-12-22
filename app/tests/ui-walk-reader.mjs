@@ -11,6 +11,7 @@ import {
   selectSubstringInBlock,
   pressShortcut,
   waitForCondition,
+  authenticateContext,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -69,6 +70,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 
@@ -245,7 +247,7 @@ try {
         return [...document.querySelectorAll('.page.reader .column [data-block]')].find((b) => b.getBoundingClientRect().bottom > top + 4)?.dataset.block;
       });
       head = await seen();
-      const res = await fetch(`${srv.baseUrl}/api/state`);
+      const res = await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers });
       if (!res.ok) return false;
       const data = await res.json(), kept = (data.state || data)['place.' + workId];
       return head === await seen() && kept?.textId === ch1Id && kept.block === head;

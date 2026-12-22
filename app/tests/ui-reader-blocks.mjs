@@ -2,13 +2,13 @@
 // Every shape a book's block can take is drawn, and a mark across indented verse keeps the poet's lines.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner, authenticateContext } from './ui-harness.mjs';
 
 const runner = createRunner(), errors = [];
 let srv = null, browser = null;
 try {
   srv = await startRealServer();
-  const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { 'content-type': 'application/epub+zip', 'x-filename': 'shapes.epub' }, body: createSampleEpub() });
+  const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { 'content-type': 'application/epub+zip', 'x-filename': 'shapes.epub', ...srv.headers }, body: createSampleEpub() });
   if (!res.ok) throw new Error('import failed: ' + res.status);
   const books = path.join(srv.archiveDir, 'books'), book = fs.readdirSync(books)[0], dir = path.join(books, book, 'text');
   const file = path.join(dir, fs.readdirSync(dir).sort()[0]), text = JSON.parse(fs.readFileSync(file, 'utf8')), id = n => `${text.id}:${n}`;
@@ -21,11 +21,13 @@ try {
     { id: id(6), kind: 'table', caption: 'Soundings', headers: [['Day', 'Depth']], rows: [['Monday', '4']] },
     { id: id(7), kind: 'break', text: '' },
     { id: id(8), kind: 'p', text: 'שלום', dir: 'rtl', lang: 'he' },
-    { id: id(9), kind: 'image', alt: 'A chart', caption: 'The chart' },
+    { id: id(9), kind: 'image', src: 'assets/chart.png', alt: 'A chart', caption: 'The chart' },
   ];
-  fs.writeFileSync(file, JSON.stringify(text));
+  fs.writeFileSync(file, JSON.stringify(text)); fs.mkdirSync(path.join(books, book, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(books, book, 'assets', 'chart.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
   browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(page.context(), srv);
   page.on('pageerror', e => errors.push(e.message));
   const open = async () => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#reader/${text.id}`); await page.waitForSelector('.book .blk.table'); };
   await open();
@@ -35,6 +37,8 @@ try {
       'blockquote .attribution', '.blk.letter', '.blk.table th', '.blk.table td', '.blk.break[role=separator]', '.blk[dir=rtl][lang=he]', '.blk.plate figcaption'].filter(s => !document.querySelector('.column ' + s)));
     if (missing.length) throw new Error('Not drawn: ' + missing.join(', '));
   });
+
+  await runner.check('a picture of the book is brought', () => page.waitForFunction(() => document.querySelector('.blk.plate img').naturalWidth > 0, null, { timeout: 5000 }));
 
   await runner.check('a mark over two indented lines is kept with its line break, and shown on both', async () => {
     await page.evaluate(() => {

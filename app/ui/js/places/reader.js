@@ -39,7 +39,7 @@ const context = shell => ({
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
   foldLeft: () => hand.layout.glosses === 'folded',
-  asset: (work, src) => (src && src.startsWith('/') ? src : `/api/works/${encodeURIComponent(work)}/assets/${src}`),
+  asset: (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`, // a picture is written down as assets/<name>
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
   opened(P) { if (now) { now.page = P; if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },

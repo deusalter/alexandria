@@ -91,7 +91,8 @@ export function setBlock(b, o = {}) {
     for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; el.append(put(h('span', { class: 'line ' + cls }), from, from + p.length)); from += p.length + 1; }
     beside('signature');
   } else if (kind === 'image' || kind === 'pdf-page') {
-    const pic = h('img', { src: o.asset ? o.asset(b.src) : b.src, alt: b.alt || '', width: b.width, height: b.height, loading: 'lazy', decoding: 'async' });
+    const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
+    const pic = h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }); bring?.(pic, src);
     el = h('figure', { class: 'blk plate' + (kind === 'pdf-page' ? ' pdf-page' : '') }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
   } else if (kind === 'table') {
     const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, null, c)));

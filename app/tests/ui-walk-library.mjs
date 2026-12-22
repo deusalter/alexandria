@@ -11,6 +11,7 @@ import {
   UI_SELECTORS,
   pressShortcut,
   waitForCondition,
+  authenticateContext,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -45,6 +46,7 @@ try {
   srv = await startRealServer();
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 
@@ -71,7 +73,7 @@ try {
       undefined,
       { timeout: 10000 }
     );
-    const health = await (await fetch(`${srv.baseUrl}/api/health`)).json();
+    const health = await (await fetch(`${srv.baseUrl}/api/health`, { headers: srv.headers })).json();
     if (health.counts.works !== 1) throw new Error(`Expected 1 work on disk, got ${health.counts.works}`);
   });
 
@@ -180,7 +182,7 @@ try {
   await runner.check('Library: manuscripts are listed and can be opened in Studio', async () => {
     const res = await fetch(`${srv.baseUrl}/api/manuscripts`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...srv.headers },
       body: JSON.stringify({ title: 'Field Notes on Ice', kind: 'essay' }),
     });
     if (!res.ok) throw new Error('Failed to create manuscript fixture');

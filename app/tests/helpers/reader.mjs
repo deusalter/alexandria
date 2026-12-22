@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startRealServer, launchBrowser, createRunner } from '../ui-harness.mjs';
+import { authenticateContext, startRealServer, launchBrowser, createRunner } from '../ui-harness.mjs';
 export { equal, ok } from './bare.mjs';
 
 const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dev-archive', 'books');
@@ -18,7 +18,7 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
     async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk' } = {}) {
       const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
-      const p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', (e) => errors.push(e.message));
+      await authenticateContext(c, srv); const p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', (e) => errors.push(e.message));
       await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
       return p;
     },
