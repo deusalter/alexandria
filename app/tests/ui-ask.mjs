@@ -223,10 +223,19 @@ try {
   await runner.check('a new theme leaves the dialogue open where it was, though the Reader has written its address meanwhile', async () => {
     const address = hash => page.evaluate(async to => (await import('/ui/js/router.js')).replace(to), hash);
     await address('#reader');
+    // On a busy computer the list of conversations is older than the margin, and what the server has kept comes late.
+    await page.evaluate(() => window.ALEXANDRIA.summons.forEach(s => s.followups?.splice(1)));
+    let kept = () => {};
+    const late = new Promise(done => (kept = done)),
+      hold = async route => (await late, await route.continue().catch(() => {}));
+    await page.route('**/api/conversations/*', hold);
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
     await address('#reader/' + book.text);
     const before = await page.locator('.dl-said').innerText();
+    must(/It goes on/.test(before), 'the last answer is not there at once');
+    kept();
+    await page.unroute('**/api/conversations/*', hold);
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
     const back = () => page.evaluate(async () => (await import('/ui/js/ask.js')).askOpen());
     for (let i = 0; i < 100 && !(await back()); i++) await page.waitForTimeout(50);
