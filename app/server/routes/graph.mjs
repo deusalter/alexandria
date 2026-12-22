@@ -10,7 +10,11 @@ export const routes = [
         ? Math.trunc(Number(rawSeed))
         : 1;
       const group = url.searchParams.get('group') || null;
-      const graph = await getCachedGraph(archiveDir, { seed, group });
+      const rawNotesOffset = url.searchParams.get('notesOffset');
+      const rawNotesLimit = url.searchParams.get('notesLimit');
+      const notesOffset = rawNotesOffset !== null && rawNotesOffset !== '' ? Number(rawNotesOffset) : null;
+      const notesLimit = rawNotesLimit !== null && rawNotesLimit !== '' ? Number(rawNotesLimit) : null;
+      const graph = await getCachedGraph(archiveDir, { seed, group, notesOffset, notesLimit });
       if (!graph) {
         sendJson(res, 404, { error: 'Graph group not found.' });
         return;
