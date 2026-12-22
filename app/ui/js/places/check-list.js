@@ -15,14 +15,19 @@ export function checkList(host) {
 
   const read = () => api('GET', '/api/archive/check').then(x => draw(x.items), e => console.error(e));
 
-  async function send(body, button) {
+  // By keyboard, you are put on Undo, and after it back in the list.
+  const toUndo = () => document.querySelector('#toast button')?.focus();
+
+  async function send(body, button, keys = false) {
     if (busy) return;
     busy = true;
     if (button) button.disabled = true;
     try {
       const done = await api('POST', '/api/archive/check/resolve', body);
       draw(done.items);
-      toast(done.done, 8000, done.undo ? { label: 'Undo', run: () => send({ undo: done.undo }) } : null);
+      toast(done.done, 8000, done.undo ? { label: 'Undo', run: () => send({ undo: done.undo }, null, keys) } : null);
+      if (keys && done.undo) toUndo();
+      else if (keys) list.querySelector('.word')?.focus({ preventScroll: true });
     } catch (e) {
       if (button) button.disabled = false;
       if (e.status === 409) { draw(e.data.items); toast('It has just changed. Look again.', 6000); }
@@ -33,7 +38,7 @@ export function checkList(host) {
 
   const action = it => (it.fix.href
     ? h('a', { class: 'word', href: it.fix.href }, it.fix.label)
-    : h('button', { type: 'button', class: 'word', onclick: e => send({ id: it.id }, e.currentTarget) }, it.fix.label));
+    : h('button', { type: 'button', class: 'word', onclick: e => send({ id: it.id }, e.currentTarget, e.detail === 0) }, it.fix.label));
 
   const line = (name, problem, where, what, title) => h('div', { class: 'set-line' }, name,
     h('div', { class: 'set-what' }, h('div', { class: 'set-wrong-said', title }, problem ? h('span', null, problem) : null, where ? h('span', { class: 'set-path set-soft' }, where) : null), what));
@@ -44,7 +49,7 @@ export function checkList(host) {
     said ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, action(it), it.detail || null);
 
   const all = group => (group.every(it => it.fix.kind === 'bring' || it.fix.kind === 'restore')
-    ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget) }, 'Bring all back')
+    ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget, e.detail === 0) }, group.every(it => it.fix.mend) ? 'Mend all' : 'Bring all back')
     : null);
 
   function rows() {
@@ -54,7 +59,7 @@ export function checkList(host) {
       if (group.length <= MANY) return group.map(it => row(it));
       const shown = open.has(code);
       const more = h('button', { type: 'button', class: 'word', 'aria-expanded': String(shown), 'data-code': code, onclick: () => { if (!open.delete(code)) open.add(code); draw(items); } }, shown ? 'Fold away' : 'Show');
-      return [line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} files`), group[0].problem, null, h('div', { class: 'set-wrong-acts' }, all(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
+      return [line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} files`), group[0].many || group[0].problem, null, h('div', { class: 'set-wrong-acts' }, all(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
     });
   }
 

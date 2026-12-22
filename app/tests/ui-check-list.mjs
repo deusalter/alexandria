@@ -35,16 +35,19 @@ try {
     ok(await rows() === 2, 'one line for the lost page, one for the five');
     await page.getByRole('button', { name: 'Show' }).press('Enter');
     ok(await rows() === 7, 'opened');
+    ok((await page.locator('.set-wrong').textContent()).includes('They cannot be read.'), 'said of one, for five');
     ok(await page.locator('.set-wrong .set-wrong-said > span:not(.set-path)').count() === 2, 'said again under its own line');
     ok((await page.locator('.set-wrong').textContent()).includes('“Question 3 about the sea”'), 'called by its number');
     ok(await page.evaluate(() => document.activeElement?.textContent) === 'Fold away', 'the keyboard stays on it');
   });
   await runner.check('bring it back does it, and Undo takes it back', async () => {
-    await page.getByRole('button', { name: 'Bring it back' }).click();
+    await page.getByRole('button', { name: 'Bring it back' }).press('Enter');
     await waitForCondition(() => there(back), 'not brought back');
     await page.waitForFunction(() => !document.querySelector('.set-wrong').textContent.includes('Harbour'));
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Undo', null, { timeout: 5000 });
+    await page.keyboard.press('Enter');
     await waitForCondition(() => there(lost), 'not taken back');
+    await page.waitForFunction(() => document.activeElement?.closest('.set-wrong'), null, { timeout: 5000 });
     await page.waitForFunction(() => document.querySelector('.set-wrong').textContent.includes('Harbour'));
     ok(!(await there(back)), 'left behind');
   });

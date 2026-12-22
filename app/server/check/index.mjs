@@ -11,6 +11,7 @@ import { atomicWriteFile, copyToTrash, todayIso } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
 import { statOrNull } from './files.mjs';
+import { mend } from './mend.mjs';
 import { dayName } from './names.mjs';
 import { ASIDE_DIRS, byRisk, readState, writeState } from './scan.mjs';
 
@@ -118,7 +119,7 @@ function shown({ stamp, ...item }) {
   const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const y = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
   const whose = item.fix.day === todayIso() ? 'today’s' : item.fix.day === y ? 'yesterday’s' : `${dayName(item.fix.day)}’s`;
-  return { ...item, fix: { kind: 'restore', label: `Bring back ${whose}` } };
+  return { ...item, fix: item.fix.mend ? { kind: 'restore', mend: true, label: `Mend from ${whose}` } : { kind: 'restore', label: `Bring back ${whose}` } };
 }
 
 /** Move a file without ever writing over another. */
@@ -159,9 +160,16 @@ async function act(a, item) {
     const { loadPageVersionBytes } = await import('../history/engine.mjs');
     const earlier = await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null);
     if (!earlier) return null; // that day has since been let go: the next reading offers another
+    let next = earlier.buf;
+    let left = 0;
+    if (item.fix.mend) {
+      const made = mend(await fs.readFile(from), earlier.buf);
+      if (!made.mended) return null;
+      ({ text: next, left } = made);
+    }
     const kept = await copyToTrash(a.dir, from);
-    await atomicWriteFile(from, earlier.buf);
-    return { item, from, kept, put: sha(earlier.buf) };
+    await atomicWriteFile(from, next);
+    return { item, from, kept, put: sha(next), left };
   }
   const to = item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
   try {
@@ -199,12 +207,14 @@ async function tell(a, done) {
 
 function said(done, asked) {
   if (asked === 1) {
-    const [{ item, to, dir }] = done;
+    const [{ item, to, dir, left }] = done;
     if (item.fix.kind === 'keep') return `It is in the ${path.relative(dir, to).split(path.sep)[0]} folder of your archive.`;
+    if (item.fix.mend) return left ? 'Part of it is mended. The rest is still listed.' : 'It is mended. The broken one is in the trash.';
     return item.fix.kind === 'restore' ? 'It is back. The broken one is in the trash.' : 'It is back.';
   }
   const left = asked - done.length;
-  return `${done.length.toLocaleString('en')} ${done.length === 1 ? 'file is' : 'files are'} back.${left ? ` ${left.toLocaleString('en')} changed meanwhile and ${left === 1 ? 'is' : 'are'} still listed.` : ''}`;
+  const how = done.every((d) => d.item.fix.mend) ? 'mended' : 'back';
+  return `${done.length.toLocaleString('en')} ${done.length === 1 ? 'file is' : 'files are'} ${how}.${left ? ` ${left.toLocaleString('en')} could not be, and ${left === 1 ? 'is' : 'are'} still listed.` : ''}`;
 }
 
 /** Do the one thing offered for an entry (or for several at once), or take back what was just done. */
@@ -217,31 +227,53 @@ export async function resolveCheck(archiveDir, body) {
     if (typeof body.undo === 'string') {
       const back = [];
       const done = [];
+      const stuck = []; // could not be moved just now: they can be taken back later
+      let failure = null;
       for (const was of a.undo.get(body.undo) || []) {
-        const item = await unact(was);
-        if (item) { back.push(item); done.push(was); }
+        try {
+          const item = await unact(was);
+          if (item) { back.push(item); done.push(was); }
+        } catch (err) {
+          failure = err;
+          stuck.push(was);
+        }
       }
-      if (!back.length) throw await changedSince(a, state);
-      a.undo.delete(body.undo);
+      if (!back.length) {
+        if (failure) throw failure;
+        throw await changedSince(a, state);
+      }
+      if (stuck.length) a.undo.set(body.undo, stuck);
+      else a.undo.delete(body.undo);
       state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id)), ...back].sort(byRisk);
       await writeState(a.dir, state);
       await tell(a, done);
-      return { items: state.items.map(shown), done: 'Taken back.', undo: null };
+      const words = stuck.length ? `Taken back, but for ${stuck.length.toLocaleString('en')}.` : 'Taken back.';
+      return { items: state.items.map(shown), done: words, undo: stuck.length ? body.undo : null };
     }
     const wanted = new Set(ids);
     const items = state.items.filter((i) => wanted.has(i.id) && DOABLE.has(i.fix.kind));
     if (!items.length) throw httpError(404, 'There is nothing to do for that entry.');
     const done = [];
+    let failure = null;
     for (const item of items) {
-      const did = await act(a, item);
-      if (did) done.push(did);
+      // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
+      try {
+        const did = await act(a, item);
+        if (did) done.push(did);
+      } catch (err) {
+        failure = err;
+      }
     }
-    if (!done.length) throw await changedSince(a, state);
+    if (!done.length) {
+      if (failure) throw failure;
+      throw await changedSince(a, state);
+    }
     const token = crypto.randomBytes(8).toString('hex');
     a.undo.set(token, done);
     state.items = state.items.filter((i) => !done.some((d) => d.item.id === i.id));
     await writeState(a.dir, state);
     await tell(a, done);
+    if (done.some((d) => d.left)) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
     return { items: state.items.map(shown), done: said(done, items.length), undo: token };
   });
 }

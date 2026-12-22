@@ -239,7 +239,7 @@ await check('a broken file is called what you call it, and brought back from the
   const yesterday = [then.getFullYear(), String(then.getMonth() + 1).padStart(2, '0'), String(then.getDate()).padStart(2, '0')].join('-');
   await captureArchiveSnapshot(dir, { auto: true, day: yesterday });
   const broken = {
-    'manuscripts/m/01-tides.md': 'The tide' + '\0'.repeat(64),
+    'manuscripts/m/01-tides.md': '\0'.repeat(64),
     'memory/yours/2026-03-04.json': '',
     'summons/s-01.json': '{"id":"s-01","turns":[{"by":"you","text":"Why does the whale matter so much to him","at"',
     'summons/s-02.json': '{"id":"s-02","createdAt":"2026-01-12T10:00:00.000Z",',
@@ -274,6 +274,46 @@ await check('setting aside works with a file of your own in the way, and is take
   await fs.rm(path.join(dir, 'summons'), { recursive: true });
   await resolveCheck(dir, { undo: done.undo });
   assert.equal(await fs.readFile(save, 'utf8'), '{"id":"s-1","more":true}');
+});
+
+await check('bringing back never takes away what can still be read', async () => {
+  const mark = (id, note) => JSON.stringify({ id, workId: 'w', note }) + '\n';
+  const dir = await archive('torn', { 'notes/w.jsonl': mark('a-1', 'first') + mark('a-2', 'second'), 'manuscripts/m/01-a.md': 'Yesterday.' });
+  const then = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  await captureArchiveSnapshot(dir, { auto: true, day: [then.getFullYear(), String(then.getMonth() + 1).padStart(2, '0'), String(then.getDate()).padStart(2, '0')].join('-') });
+  // A torn line with a whole mark written straight after it, another torn line no day has, and a page that gained words.
+  const torn = mark('a-1', 'first') + '{"id":"a-2","workId":"w","no' + mark('a-3', 'third') + '{"id":"a-4","no\n' + mark('a-5', 'fifth');
+  const page = 'Yesterday. And today.' + '\0'.repeat(64);
+  await put(dir, 'notes/w.jsonl', torn);
+  await put(dir, 'manuscripts/m/01-a.md', page);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const at = async () => Object.fromEntries((await getCheck(dir)).items.map((i) => [i.file, i]));
+  let items = await at();
+  assert.deepEqual(items['notes/w.jsonl'].fix, { kind: 'restore', mend: true, label: 'Mend from yesterday’s' });
+  assert.equal(items['manuscripts/m/01-a.md'].fix.kind, 'open', 'a page with words in it is not traded for an older one');
+  const done = await resolveCheck(dir, { id: items['notes/w.jsonl'].id });
+  assert.equal(done.done, 'Part of it is mended. The rest is still listed.');
+  assert.equal(await fs.readFile(path.join(dir, 'notes/w.jsonl'), 'utf8'), mark('a-1', 'first') + mark('a-2', 'second') + mark('a-3', 'third') + '{"id":"a-4","no\n' + mark('a-5', 'fifth'));
+  await runCheck(dir, { retryMs: 0, synced: false });
+  items = await at();
+  assert.equal(items['notes/w.jsonl'].fix.kind, 'open', 'no day has the other line');
+  assert.equal(await fs.readFile(path.join(dir, 'manuscripts/m/01-a.md'), 'utf8'), page);
+  await resolveCheck(dir, { undo: done.undo });
+  assert.equal(await fs.readFile(path.join(dir, 'notes/w.jsonl'), 'utf8'), torn);
+  closeArchiveIndex(dir);
+});
+
+await check('when one of several cannot be done, the others are, and can be taken back', async () => {
+  const dir = await archive('stuck', { 'summons/s-1.json': '{"id":"s-1"}', 'notes/w.jsonl': '{"id":"a"}\n', 'unfinished/summons': 'in the way of the folder' });
+  const stuck = await put(dir, `summons/${tmp('s-1.json')}`, '{"id":"s-1","more":true}', DAY);
+  const goes = await put(dir, `notes/${tmp('w.jsonl')}`, '{"id":"b"}\n', DAY);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const { items } = await getCheck(dir);
+  const done = await resolveCheck(dir, { ids: items.map((i) => i.id) });
+  assert.deepEqual(done.items.map((i) => i.file), [`summons/${tmp('s-1.json')}`]);
+  assert.ok(await there(stuck) && !(await there(goes)));
+  await resolveCheck(dir, { undo: done.undo });
+  assert.ok(await there(goes));
 });
 
 await check('a broken cache is set aside, built again, and only then let go', async () => {

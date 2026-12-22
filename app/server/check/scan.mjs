@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { atomicWriteFile, moveToTrash } from '../fs-atomic.mjs';
 import { classifyArchiveFile, isSyncTempFile, parsePlaceholderFilename } from '../sync/names.mjs';
+import { hasWords, mend } from './mend.mjs';
 import { nameFor } from './names.mjs';
 import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, processIsGone, statOrNull, weighUnfinished } from './files.mjs';
 
@@ -29,12 +30,12 @@ const CACHES = ['connections-cache.json', 'connections-notes-cache.json', 'disco
 // Sorted so that what may be lost comes first.
 export const KINDS = {
   restore: { rank: 0, problem: 'Bringing back a backup stopped partway.', fix: { kind: 'open', label: 'Put it back', href: '#settings/backup' } },
-  alone: { rank: 1, problem: 'Only an unfinished save of this is left.', fix: { kind: 'bring', label: 'Bring it back' } },
-  unreadable: { rank: 2, problem: 'It cannot be read.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  part: { rank: 2, problem: 'Part of it cannot be read.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  empty: { rank: 2, problem: 'It is empty.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  blank: { rank: 2, problem: 'Part of it is blank, as if the writing stopped.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  differs: { rank: 3, problem: 'A second version of it was never finished saving.', fix: { kind: 'keep', label: 'Set it aside' } },
+  alone: { rank: 1, problem: 'Only an unfinished save of this is left.', many: 'Only unfinished saves of these are left.', fix: { kind: 'bring', label: 'Bring it back' } },
+  unreadable: { rank: 2, problem: 'It cannot be read.', many: 'They cannot be read.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
+  part: { rank: 2, problem: 'Part of it cannot be read.', many: 'Part of each cannot be read.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
+  empty: { rank: 2, problem: 'It is empty.', many: 'They are empty.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
+  blank: { rank: 2, problem: 'Part of it is blank, as if the writing stopped.', many: 'Part of each is blank, as if the writing stopped.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
+  differs: { rank: 3, problem: 'A second version of it was never finished saving.', many: 'A second version of each was never finished saving.', fix: { kind: 'keep', label: 'Set it aside' } },
 };
 
 export const byRisk = (a, b) => KINDS[a.code].rank - KINDS[b.code].rank || a.file.localeCompare(b.file);
@@ -46,7 +47,7 @@ export function makeItem(code, rel, extra = {}) {
   const name = path.posix.basename(target).replace(/\.(md|markdown|txt|json|jsonl)$/i, '');
   return {
     id: itemId(code, rel), code, file: rel, name, href: classifyArchiveFile(target).openRoute,
-    problem: KINDS[code].problem, fix: { ...KINDS[code].fix }, ...extra,
+    problem: KINDS[code].problem, ...(KINDS[code].many ? { many: KINDS[code].many } : {}), fix: { ...KINDS[code].fix }, ...extra,
   };
 }
 
@@ -144,20 +145,29 @@ async function checkCaches(base, databases, inCloud) {
   return bad;
 }
 
-// A file that cannot be read is offered back from the last day it was whole, when the history has one.
+// A file that cannot be read is offered back from the last day it was whole, when the history has one. What you can
+// still read is never traded for it: a page with words in it is not offered, and a file of lines has only its broken
+// lines made good.
 async function offerEarlier(base, found, inCloud) {
-  const broken = found.filter((i) => ['unreadable', 'part', 'empty', 'blank'].includes(i.code));
-  if (!broken.length) return;
+  const now = new Map();
+  for (const item of found) {
+    if (!['unreadable', 'part', 'empty', 'blank'].includes(item.code)) continue;
+    const buf = await fs.readFile(path.join(base, item.file)).catch(() => null);
+    if (!buf || (TEXT.has(path.posix.extname(item.file).toLowerCase()) && hasWords(buf))) continue;
+    const lines = item.code === 'part' && mend(buf, Buffer.alloc(0)).whole > 0;
+    now.set(item.file, { item, buf, lines });
+  }
+  if (!now.size) return;
   const { findSoundVersions } = await import('../history/engine.mjs');
   const here = async (file) => {
     const stat = await statOrNull(file);
     return Boolean(stat) && !isOnlineOnly(stat, inCloud);
   };
-  const sound = (rel, buf) => buf.length > 0 && !faultOf(rel, buf);
-  const earlier = await findSoundVersions(base, broken.map((i) => i.file), { sound, here }).catch(() => new Map());
-  for (const item of broken) {
-    const was = earlier.get(item.file);
-    if (was) item.fix = { kind: 'restore', ...was };
+  const sound = (rel, buf) => buf.length > 0 && !faultOf(rel, buf) && (!now.get(rel).lines || mend(now.get(rel).buf, buf).mended > 0);
+  const earlier = await findSoundVersions(base, [...now.keys()], { sound, here }).catch(() => new Map());
+  for (const [rel, { item, lines }] of now) {
+    const was = earlier.get(rel);
+    if (was) item.fix = { kind: 'restore', ...was, ...(lines ? { mend: true } : {}) };
   }
 }
 

@@ -38,4 +38,5 @@
 .set-wrong .set-line { padding: var(--s-2) 0; } .set-wrong .set-name { color: var(--ground-ink); min-width: 0; overflow-wrap: anywhere; }
 .set-wrong a.set-name { margin: 0; padding: 0; justify-self: start; height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; }
 .set-wrong .set-what { justify-content: space-between; min-width: 0; } .set-wrong-said { display: flex; flex-direction: column; min-width: 0; } .set-wrong .set-what > .word { flex: none; margin-right: 0; }
+.set-wrong .set-line > .set-name { margin-right: var(--s-4); }
 .set-wrong-acts { display: flex; flex: none; gap: var(--s-4); } .set-wrong-acts > .word { margin-right: 0; }
