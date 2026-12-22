@@ -544,6 +544,19 @@ function clothOf(title) {
   return { spineColor, heightMm };
 }
 
+/** The cover of a book in Calibre, and its best format that can be read and is there. */
+async function locateBookFiles(folder, b) {
+  const readable = b.formats
+    .filter((f) => FORMAT_RANK.has(f.format))
+    .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
+  const coverPath = await locateCoverFile(folder, b.relPath);
+  for (const candidate of readable) {
+    const chosenFile = await locateFormatFile(folder, b.relPath, candidate);
+    if (chosenFile) return { readable, coverPath, chosenFormat: candidate.format, chosenFile };
+  }
+  return { readable, coverPath, chosenFormat: null, chosenFile: null };
+}
+
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
   const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
   const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
@@ -559,7 +572,11 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
   let unsupportedCount = 0;
   let missingFileCount = 0;
 
-  for (const b of rawBooks) {
+  // Where each book's files are: many are looked for at a time, for a library can hold thousands.
+  const located = [];
+  for (let i = 0; i < rawBooks.length; i += 32) located.push(...await Promise.all(rawBooks.slice(i, i + 32).map((b) => locateBookFiles(folder, b))));
+
+  for (const [i, b] of rawBooks.entries()) {
     if (b.series) seriesCounts.set(b.series, (seriesCounts.get(b.series) || 0) + 1);
     for (const t of b.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
 
@@ -568,20 +585,13 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       formatCounts[fmt] = (formatCounts[fmt] || 0) + 1;
     }
 
-    // Choose best readable format by priority rank
-    const readable = b.formats
-      .filter((f) => FORMAT_RANK.has(f.format))
-      .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
-
     const fp = computeWorkFingerprint(b.title, b.author);
     const existingWorkId =
       existing.byCalibreKey.get(b.calibreKey) ||
       (fp && fp !== '::' ? existing.byFingerprint.get(fp) : null) ||
       null;
 
-    const coverPath = await locateCoverFile(folder, b.relPath);
-    let chosenFormat = null;
-    let chosenFile = null;
+    const { readable, coverPath, chosenFormat, chosenFile } = located[i];
     let state = 'unsupported';
     let reason = null;
 
@@ -592,14 +602,6 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
         : 'No book file listed in Calibre.';
       unsupportedCount++;
     } else {
-      for (const candidate of readable) {
-        const located = await locateFormatFile(folder, b.relPath, candidate);
-        if (located) {
-          chosenFormat = candidate.format;
-          chosenFile = located;
-          break;
-        }
-      }
       if (!chosenFile) {
         state = 'missing';
         reason = 'The book file listed in Calibre is missing from its folder.';
