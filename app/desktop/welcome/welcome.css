@@ -42,6 +42,23 @@ button {
   outline-offset: 2px;
 }
 
+.drag-strip {
+  display: none;
+}
+
+html.desktop-mac .drag-strip {
+  display: block;
+  position: fixed;
+  inset: 0 0 auto;
+  height: 40px;
+  z-index: 10;
+  -webkit-app-region: drag;
+}
+
+html.desktop-mac .sheet {
+  padding-top: max(var(--s-6), 48px);
+}
+
 .sheet {
   max-width: calc(var(--dialog-w) + var(--edge) * 2);
   margin: 0 auto;

@@ -18,6 +18,7 @@ const ALLOWED_MENU_ACTIONS = new Set([
   'open-settings',
   'new-manuscript',
   'focus-mode-changed',
+  'fullscreen-changed',
   'import-status',
   'command',
 ]);
@@ -633,10 +634,25 @@ window.addEventListener('drop', (e) => {
 });
 
 // ---------- 5. Focus Full Screen & Menu actions ----------
+function applyMacPlatformClass() {
+  if (process.platform !== 'darwin') return;
+  const root = document.documentElement;
+  if (root) root.classList.add('desktop-mac');
+}
+applyMacPlatformClass();
+window.addEventListener('DOMContentLoaded', applyMacPlatformClass);
+
 function applyFocusModeClass(active) {
   const root = document.documentElement;
   if (!root) return;
   root.classList.toggle('desktop-focus-mode', Boolean(active));
+  window.dispatchEvent(new Event('resize'));
+}
+
+function applyFullscreenClass(active) {
+  const root = document.documentElement;
+  if (!root) return;
+  root.classList.toggle('desktop-fullscreen', Boolean(active));
   window.dispatchEvent(new Event('resize'));
 }
 
@@ -696,6 +712,10 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
     }
     case 'focus-mode-changed': {
       applyFocusModeClass(Boolean(payload.active));
+      break;
+    }
+    case 'fullscreen-changed': {
+      applyFullscreenClass(Boolean(payload.active));
       break;
     }
     case 'import-status': {
