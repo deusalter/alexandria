@@ -50,6 +50,18 @@ function escapeHtml(s) {
 
 const NON_ASCII_RE = /[^\x00-\x7f]/;
 const NEEDS_MAP_RE = /[^\x00-\x7f\u2013\u2014\u2018-\u201f]/;
+const LATIN_CHAR_RE = /\p{Script=Latin}/u;
+const COMBINING_MARK_RE = /\p{M}/u;
+const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
+
+function normalizeCharLower(cluster) {
+  // Only strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61),
+  // composing non-Latin NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が, Greek) to NFC lowercase.
+  if (LATIN_CHAR_RE.test(cluster)) {
+    return cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+  return cluster.normalize('NFC').toLowerCase();
+}
 
 /**
  * Normalize text for accent- & curly-quote-insensitive matching while preserving exact UTF-16
@@ -74,30 +86,38 @@ function normalizeTextForMatch(str) {
   const mapEnd = [];
 
   for (let i = 0; i < raw.length; ) {
-    const code = raw.charCodeAt(i);
-    if (code < 128) {
-      norm += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : raw[i];
-      mapStart.push(i);
-      mapEnd.push(i + 1);
-      i += 1;
+    const start = i;
+    const cp = raw.codePointAt(i);
+    let end = i + (cp > 0xffff ? 2 : 1);
+    // Attach any following combining marks (NFD decomposed Latin, Cyrillic, Greek, Kana) to the base char.
+    while (end < raw.length) {
+      const ncp = raw.codePointAt(end);
+      const nStep = ncp > 0xffff ? 2 : 1;
+      const nch = raw.slice(end, end + nStep);
+      if (!COMBINING_MARK_RE.test(nch)) break;
+      end += nStep;
+    }
+
+    if (end === start + 1 && cp < 128) {
+      norm += cp >= 65 && cp <= 90 ? String.fromCharCode(cp + 32) : raw[start];
+      mapStart.push(start);
+      mapEnd.push(end);
+      i = end;
       continue;
     }
 
-    const cp = raw.codePointAt(i);
-    const step = cp > 0xffff ? 2 : 1;
-    let ch = raw.slice(i, i + step);
+    let cluster = raw.slice(start, end);
+    if (cluster === '\u2018' || cluster === '\u2019' || cluster === '\u201a' || cluster === '\u201b') cluster = "'";
+    else if (cluster === '\u201c' || cluster === '\u201d' || cluster === '\u201e' || cluster === '\u201f') cluster = '"';
+    else if (cluster === '\u2013' || cluster === '\u2014') cluster = '-';
 
-    if (ch === '\u2018' || ch === '\u2019' || ch === '\u201a' || ch === '\u201b') ch = "'";
-    else if (ch === '\u201c' || ch === '\u201d' || ch === '\u201e' || ch === '\u201f') ch = '"';
-    else if (ch === '\u2013' || ch === '\u2014') ch = '-';
-
-    const stripped = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const stripped = normalizeCharLower(cluster);
     for (let k = 0; k < stripped.length; k++) {
       norm += stripped[k];
-      mapStart.push(i);
-      mapEnd.push(i + step);
+      mapStart.push(start);
+      mapEnd.push(end);
     }
-    i += step;
+    i = end;
   }
 
   return { norm, ascii: false, mapStart, mapEnd };
@@ -106,12 +126,25 @@ function normalizeTextForMatch(str) {
 function normalizeSimple(str) {
   const raw = String(str || '');
   if (!NON_ASCII_RE.test(raw)) return raw.toLowerCase();
-  return raw
+  const mapped = raw
     .replace(/[\u2018\u2019\u201a\u201b]/g, "'")
     .replace(/[\u201c\u201d\u201e\u201f]/g, '"')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+    .replace(/[\u2013\u2014]/g, '-')
+    .normalize('NFC');
+  let out = '';
+  for (let i = 0; i < mapped.length; ) {
+    const cp = mapped.codePointAt(i);
+    let end = i + (cp > 0xffff ? 2 : 1);
+    while (end < mapped.length) {
+      const ncp = mapped.codePointAt(end);
+      const nStep = ncp > 0xffff ? 2 : 1;
+      if (!COMBINING_MARK_RE.test(mapped.slice(end, end + nStep))) break;
+      end += nStep;
+    }
+    out += normalizeCharLower(mapped.slice(i, end));
+    i = end;
+  }
+  return out;
 }
 
 function tokenizeWords(str) {
@@ -137,6 +170,7 @@ export function parseSearchQuery(rawQuery) {
 
   const phrases = [];
   const terms = [];
+  let lastUnquotedKind = null;
   let i = 0;
   const n = clipped.length;
 
@@ -156,6 +190,7 @@ export function parseSearchQuery(rawQuery) {
             text: words.join(' '),
             re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc})(?![\\p{L}\\p{N}])`, 'gu'),
           });
+          lastUnquotedKind = null;
         }
         i = close + 1;
         continue;
@@ -170,26 +205,51 @@ export function parseSearchQuery(rawQuery) {
     const chunk = clipped.slice(i, j);
     const explicitPrefix = chunk.endsWith('*');
     const words = tokenizeWords(chunk);
-    for (let wIdx = 0; wIdx < words.length; wIdx++) {
-      terms.push({
-        word: words[wIdx],
-        prefix: explicitPrefix && wIdx === words.length - 1,
+    if (words.length > 1) {
+      // Keep contractions (don't, we're) and hyphenated compounds (well-known) as an adjacent phrase
+      // rather than loose terms so `don't` never highlights standalone `t` and `we're` never matches `We read`.
+      const isHyphenCompound = chunk.includes('-');
+      const sepPattern = isHyphenCompound ? '[^\\p{L}\\p{N}]+' : '[^\\p{L}\\p{N}\\s]+';
+      const reSrc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(sepPattern);
+      const allowPrefix = explicitPrefix && words[words.length - 1].length >= 2;
+      const tailBoundary = allowPrefix ? '[\\p{L}\\p{N}]*' : '(?![\\p{L}\\p{N}])';
+      phrases.push({
+        words,
+        text: words.join(' '),
+        prefix: allowPrefix,
+        compound: true,
+        hyphen: isHyphenCompound,
+        reSrc,
+        re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc}${tailBoundary})`, 'gu'),
       });
+      lastUnquotedKind = 'compound';
+    } else if (words.length === 1) {
+      terms.push({
+        word: words[0],
+        prefix: explicitPrefix,
+      });
+      lastUnquotedKind = 'term';
     }
     i = j;
   }
 
-  // Last unquoted word matches as a prefix (when length >= 2) so partial words match as you type.
-  if (terms.length > 0) {
+  // Last unquoted word (or last piece of a trailing hyphenated compound like `well-kno`) matches as a prefix when length >= 2.
+  if (lastUnquotedKind === 'term' && terms.length > 0) {
     const last = terms[terms.length - 1];
     if (last.word.length >= 2) {
       last.prefix = true;
+    }
+  } else if (lastUnquotedKind === 'compound' && phrases.length > 0) {
+    const lastPh = phrases[phrases.length - 1];
+    if (lastPh.hyphen && lastPh.words[lastPh.words.length - 1].length >= 2 && !lastPh.prefix) {
+      lastPh.prefix = true;
+      lastPh.re = new RegExp(`(?<![\\p{L}\\p{N}])(${lastPh.reSrc}[\\p{L}\\p{N}]*)`, 'gu');
     }
   }
 
   const ftsParts = [];
   for (const ph of phrases) {
-    ftsParts.push(`"${ph.words.join(' ')}"`);
+    ftsParts.push(ph.prefix ? `"${ph.words.join(' ')}"*` : `"${ph.words.join(' ')}"`);
   }
   for (const t of terms) {
     ftsParts.push(t.prefix ? `"${t.word}"*` : `"${t.word}"`);
@@ -215,6 +275,35 @@ function isWordCharAt(str, idx) {
     return (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || (c >= 65 && c <= 90);
   }
   return /[\p{L}\p{N}]/u.test(str[idx]);
+}
+
+function textMatchesAllParsed(rawText, parsed) {
+  if (!rawText) return false;
+  const norm = normalizeSimple(rawText);
+  if (!norm) return false;
+  for (const ph of parsed.phrases) {
+    if (norm.indexOf(ph.words[0]) === -1) return false;
+    ph.re.lastIndex = 0;
+    if (!ph.re.test(norm)) return false;
+  }
+  for (const t of parsed.terms) {
+    const w = t.word;
+    const isCjk = CJK_RE.test(w);
+    let pos = 0;
+    let found = false;
+    while ((pos = norm.indexOf(w, pos)) !== -1) {
+      const beforeOk = isCjk || pos === 0 || !isWordCharAt(norm, pos - 1);
+      const endPos = pos + w.length;
+      const afterOk = isCjk || t.prefix || endPos >= norm.length || !isWordCharAt(norm, endPos);
+      if (beforeOk && afterOk) {
+        found = true;
+        break;
+      }
+      pos += w.length;
+    }
+    if (!found) return false;
+  }
+  return true;
 }
 
 function findMatchRangesInText(rawText, parsed) {
@@ -243,19 +332,20 @@ function findMatchRangesInText(rawText, parsed) {
     }
   }
 
-  // 2. Individual terms (exact word or prefix)
+  // 2. Individual terms (exact word or prefix; CJK/Kana match as unspaced substrings)
   for (const t of parsed.terms) {
     const w = t.word;
+    const isCjk = CJK_RE.test(w);
     let pos = 0;
     while ((pos = norm.indexOf(w, pos)) !== -1) {
-      const beforeOk = pos === 0 || !isWordCharAt(norm, pos - 1);
+      const beforeOk = isCjk || pos === 0 || !isWordCharAt(norm, pos - 1);
       const endPos = pos + w.length;
       if (beforeOk) {
         let matchEnd = endPos;
-        if (t.prefix) {
+        if (t.prefix && !isCjk) {
           while (matchEnd < norm.length && isWordCharAt(norm, matchEnd)) matchEnd++;
         }
-        const afterOk = t.prefix || matchEnd >= norm.length || !isWordCharAt(norm, matchEnd);
+        const afterOk = isCjk || t.prefix || matchEnd >= norm.length || !isWordCharAt(norm, matchEnd);
         if (afterOk) {
           if (ascii) {
             spans.push({ start: pos, end: matchEnd, isPhrase: false });
@@ -749,31 +839,37 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
   const isManuscript = Boolean(manuscriptId) || Boolean(msRow);
   const allHits = [];
 
+  const scanAllCjk = CJK_RE.test(parsed.raw);
+
   if (isManuscript) {
     const allowMs = !allowedKindCodes || allowedKindCodes.has(DB_KIND_TO_CODE.manuscript);
     if (msRow && allowMs && !authorFilter) {
       let matchedTextIds;
-      try {
-        matchedTextIds = new Set(
-          idx.db
-            .prepare(
-              `SELECT d.text_id FROM search_fts
-               JOIN search_docs d ON d.doc_id = search_fts.rowid
-               WHERE search_fts MATCH ? AND d.kind = 'manuscript' AND d.work_id = ? AND d.text_id IS NOT NULL`
-            )
-            .all(parsed.ftsMatch, msRow.id)
-            .map((r) => r.text_id)
-        );
-      } catch {
-        matchedTextIds = new Set();
+      if (scanAllCjk) {
+        matchedTextIds = null;
+      } else {
+        try {
+          matchedTextIds = new Set(
+            idx.db
+              .prepare(
+                `SELECT d.text_id FROM search_fts
+                 JOIN search_docs d ON d.doc_id = search_fts.rowid
+                 WHERE search_fts MATCH ? AND d.kind = 'manuscript' AND d.work_id = ? AND d.text_id IS NOT NULL`
+              )
+              .all(parsed.ftsMatch, msRow.id)
+              .map((r) => r.text_id)
+          );
+        } catch {
+          matchedTextIds = new Set();
+        }
       }
 
-      if (matchedTextIds.size > 0) {
+      if (matchedTextIds === null || matchedTextIds.size > 0) {
         const chRows = idx.db
           .prepare('SELECT id, title, raw_text, seq FROM manuscript_chapters WHERE dir_name = ? ORDER BY seq ASC')
           .all(msRow.dir_name);
         for (const ch of chRows) {
-          if (!matchedTextIds.has(ch.id)) continue;
+          if (matchedTextIds !== null && !matchedTextIds.has(ch.id)) continue;
           const paragraphs = splitParagraphs(ch.raw_text || '');
           for (let pi = 0; pi < paragraphs.length; pi++) {
             const para = paragraphs[pi];
@@ -817,26 +913,30 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
   const authorOk = !authorFilter || (wRow && normalizeSimple(wRow.author || '').includes(authorFilter));
   if (wRow && allowBook && authorOk) {
     let matchedTextIds;
-    try {
-      matchedTextIds = new Set(
-        idx.db
-          .prepare(
-            `SELECT d.text_id FROM search_fts
-             JOIN search_docs d ON d.doc_id = search_fts.rowid
-             WHERE search_fts MATCH ? AND d.kind = 'book' AND d.work_id = ? AND d.text_id IS NOT NULL`
-          )
-          .all(parsed.ftsMatch, wRow.id)
-          .map((r) => r.text_id)
-      );
-    } catch {
-      matchedTextIds = new Set();
+    if (scanAllCjk) {
+      matchedTextIds = null;
+    } else {
+      try {
+        matchedTextIds = new Set(
+          idx.db
+            .prepare(
+              `SELECT d.text_id FROM search_fts
+               JOIN search_docs d ON d.doc_id = search_fts.rowid
+               WHERE search_fts MATCH ? AND d.kind = 'book' AND d.work_id = ? AND d.text_id IS NOT NULL`
+            )
+            .all(parsed.ftsMatch, wRow.id)
+            .map((r) => r.text_id)
+        );
+      } catch {
+        matchedTextIds = new Set();
+      }
     }
 
-    if (matchedTextIds.size > 0) {
+    if (matchedTextIds === null || matchedTextIds.size > 0) {
       const chRows = idx.db
         .prepare('SELECT id, dir_name, file_name, short, title, seq FROM texts WHERE dir_name = ? ORDER BY seq ASC')
         .all(wRow.dir_name)
-        .filter((ch) => matchedTextIds.has(ch.id));
+        .filter((ch) => matchedTextIds === null || matchedTextIds.has(ch.id));
 
       const chapterMap = await readChaptersParallel(
         idx,
@@ -1027,9 +1127,60 @@ export async function searchArchive(archiveDir, opts = {}) {
       };
     }
 
+    // For CJK/Japanese queries, always merge substring matches across CJK-bearing documents
+    // (including full book chapters past the 520-char search_docs excerpt) so an exact hit
+    // in one kind never hides unspaced substring hits anywhere in the archive.
+    if (CJK_RE.test(parsed.raw)) {
+      try {
+        const cjkRows = idx.db
+          .prepare('SELECT doc_id, kind, text_id, title, author, content FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC')
+          .all();
+        if (cjkRows.length > 0) {
+          const seen = new Set(ftsRows.map((r) => r.doc_id));
+          const bookCjkCandidates = [];
+          for (const row of cjkRows) {
+            if (seen.has(row.doc_id)) continue;
+            const quickText = `${row.title || ''}\n${row.author || ''}\n${row.content || ''}`;
+            if (textMatchesAllParsed(quickText, parsed)) {
+              seen.add(row.doc_id);
+              ftsRows.push({ doc_id: row.doc_id, rank: 0 });
+            } else if (row.kind === 'book' && row.text_id) {
+              bookCjkCandidates.push(row);
+            }
+          }
+          if (bookCjkCandidates.length > 0) {
+            const cjkChapterMap = await readChaptersParallel(
+              idx,
+              bookCjkCandidates.map((r) => r.text_id)
+            );
+            for (const row of bookCjkCandidates) {
+              const body = cjkChapterMap.get(row.text_id);
+              if (!body) continue;
+              const parts = [row.title || '', row.author || ''];
+              for (const b of body.blocks) {
+                const txt = blockPlainText(b);
+                if (txt) parts.push(txt);
+              }
+              for (const fn of body.footnotes) {
+                const txt = Array.isArray(fn.paragraphs)
+                  ? fn.paragraphs.join('\n')
+                  : (typeof fn.text === 'string' ? fn.text : '');
+                if (txt) parts.push(txt);
+              }
+              if (textMatchesAllParsed(parts.join('\n'), parsed)) {
+                seen.add(row.doc_id);
+                ftsRows.push({ doc_id: row.doc_id, rank: 0 });
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore CJK scan failure
+      }
+    }
+
     const counts = emptyCounts();
     let total = 0;
-    const useWindow = offset + limit <= DIVERSITY_WINDOW;
     const candidates = [];
     const deepIds = [];
 
@@ -1062,11 +1213,11 @@ export async function searchArchive(archiveDir, opts = {}) {
 
       if (allowedKindCodes && !allowedKindCodes.has(kc)) continue;
 
-      if (useWindow) {
-        if (candidates.length < DIVERSITY_WINDOW) {
+      if (total < DIVERSITY_WINDOW) {
+        if (offset < DIVERSITY_WINDOW) {
           candidates.push({ docId, kindCode: kc, workIdx: wi });
         }
-      } else if (total >= offset && deepIds.length < limit) {
+      } else if (total >= offset && total < offset + limit) {
         deepIds.push(docId);
       }
       total += 1;
@@ -1082,9 +1233,15 @@ export async function searchArchive(archiveDir, opts = {}) {
       };
     }
 
-    const pageIds = useWindow
-      ? interleaveByWork(candidates).slice(offset, offset + limit).map((c) => c.docId)
-      : deepIds;
+    let pageIds;
+    if (offset >= DIVERSITY_WINDOW) {
+      pageIds = deepIds;
+    } else if (offset + limit <= DIVERSITY_WINDOW) {
+      pageIds = interleaveByWork(candidates).slice(offset, offset + limit).map((c) => c.docId);
+    } else {
+      const head = interleaveByWork(candidates).slice(offset).map((c) => c.docId);
+      pageIds = head.concat(deepIds.slice(0, Math.max(0, limit - head.length)));
+    }
 
     if (pageIds.length === 0) {
       return {
