@@ -2,7 +2,7 @@
 // UI test: Agents' memory. Three agents side by side, one claim with what speaks for and against it, your answer to it,
 // forgetting and undoing, an agent's arrangement, and letting an agent read you. The archive's own routes answer;
 // only the agent itself is a stand-in.
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -17,7 +17,7 @@ try {
   const sent = async (method, route, body) => {
     const res = await fetch(srv.baseUrl + route, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body),
     });
     if (!res.ok) throw new Error(`${method} ${route}: ${await res.text()}`);
@@ -26,13 +26,15 @@ try {
   const stored = async id => (await sent('GET', '/api/agent-memory')).items.find(c => c.id === id);
   const res = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
+    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
     body: createSampleEpub(),
   });
   if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
 
   browser = await launchBrowser();
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   await page.route(/\/api\/agents$/, r => r.fulfill({ json: ['claude', 'codex'].map(id => ({ id, installed: true })) }));
