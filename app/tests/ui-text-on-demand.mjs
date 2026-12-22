@@ -179,6 +179,7 @@ try {
 
   await check('Go to finds a chapter by its name', async () => {
     await start('#library');
+    await page.waitForSelector('.page.library');
     await page.keyboard.press('g');
     await page.locator('.go-input').fill('soundings skerries');
     await page.locator('.go-item', { hasText: 'Skerries' }).first().click();
