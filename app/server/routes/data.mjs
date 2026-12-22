@@ -1,3 +1,4 @@
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import {
   getArchiveHealth,
@@ -10,7 +11,9 @@ import {
 import { buildCorpusData, buildCorpusScript } from '../corpus.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 
+const gzipAsync = promisify(zlib.gzip);
 const MAX_BATCH_TEXT_IDS = 20;
+const MAX_FULL_CORPUS_TEXTS = 2000;
 const GZIP_MIN_BYTES = 16384;
 
 export const routes = [
@@ -25,11 +28,24 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/corpus.js',
-    async handler(req, res, { archiveDir, query }) {
+    async handler(req, res, { archiveDir, query, sendJson }) {
       const mode = (query.get('mode') || '').toLowerCase();
       const isGraphMode = mode === 'graph';
       const isLeanMode = mode === 'lean';
       const includeBlocks = !isLeanMode && !isGraphMode;
+      if (includeBlocks && query.get('force') !== '1') {
+        const health = await getArchiveHealth(archiveDir);
+        const totalTexts = Number(health?.counts?.texts || 0);
+        if (totalTexts > MAX_FULL_CORPUS_TEXTS) {
+          sendJson(res, 413, {
+            error: `Archive has ${totalTexts} chapters; full /api/corpus.js is capped at ${MAX_FULL_CORPUS_TEXTS} chapters. Use /api/corpus.js?mode=lean (or ?mode=graph for graphs) and fetch chapters via GET /api/texts/:id.`,
+            counts: health.counts,
+            leanUrl: '/api/corpus.js?mode=lean',
+            graphUrl: '/api/corpus.js?mode=graph',
+          });
+          return;
+        }
+      }
       const script = await buildCorpusScript(archiveDir, {
         mode: isGraphMode ? 'graph' : (isLeanMode ? 'lean' : 'full'),
         includeBlocks,
@@ -49,7 +65,7 @@ export const routes = [
       };
       const acceptEnc = String(req.headers['accept-encoding'] || '');
       if (body.length >= GZIP_MIN_BYTES && /\bgzip\b/i.test(acceptEnc)) {
-        body = zlib.gzipSync(body, { level: 1 });
+        body = await gzipAsync(body, { level: 1 });
         headers['Content-Encoding'] = 'gzip';
       }
       headers['Content-Length'] = String(body.length);

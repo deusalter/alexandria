@@ -169,7 +169,8 @@ export function makeNotes(o) {
     get held() { return held; }, get showing() { return !bar.hidden; },
     // What was left behind by a closed window goes into the archive, and stands on its page.
     async recover() {
-      for (const a of await safe.recover()) {
+      const { done, refused } = await safe.recover(); if (refused && !dead) o.say(refused > 1 ? `${refused} of your notes are not in the archive yet.` : 'A note of yours is not in the archive yet.', { word: 'Try again', fn: () => this.recover() });
+      for (const a of done) {
         const page = !dead && flow().pageOf?.(a.textId); if (!page) continue; const m = (page.chapter.marks || []).find((x) => x.id === a.id);
         if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date }); flow().add(page, 'right', item(page, n)); }
         else if (m._words !== document.activeElement) { m.note = a.note; if (m._words) m._words.textContent = a.note; else flow().add(page, 'right', item(page, m)); }

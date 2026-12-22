@@ -378,8 +378,11 @@ function findOpenUnsavedComposers() {
 }
 
 // The page's unsaved words are copied here too: its own storage belongs to the port, which is another one each time.
-function copyUnsaved(sync = false) {
-  const now = new Set();
+// 'now': the copy is written before this returns. 'last': the window is closing; it resolves when the copy is as the page is.
+async function copyUnsaved(how = 'soon') {
+  clearTimeout(copying);
+  copying = null;
+  const now = new Set(), last = [];
   for (let i = 0; i < window.localStorage.length; i++) {
     const name = window.localStorage.key(i);
     if (!name || !name.startsWith(UNSAVED)) continue;
@@ -389,41 +392,59 @@ function copyUnsaved(sync = false) {
     if (!Object.keys(words).length) continue;
     now.add(key);
     const payload = { key, title: '', text, route: window.location.hash || '', capturedAt: Date.now() };
-    if (sync) ipcRenderer.sendSync('desktop:save-draft-sync', payload);
+    if (how === 'now') ipcRenderer.sendSync('desktop:save-draft-sync', payload);
+    else if (how === 'last') last.push(ipcRenderer.invoke('desktop:keep-draft', payload));
     else ipcRenderer.send('desktop:save-draft', payload);
   }
-  for (const key of keptUnsaved) if (!now.has(key)) ipcRenderer.send('desktop:clear-draft', { key });
+  for (const key of keptUnsaved) if (!now.has(key)) {
+    if (how === 'last') last.push(ipcRenderer.invoke('desktop:keep-draft', { key }));
+    else ipcRenderer.send('desktop:clear-draft', { key });
+  }
   keptUnsaved.clear();
   now.forEach((key) => keptUnsaved.add(key));
+  await Promise.all(last).catch(() => {});
 }
 let copying = null;
 window.addEventListener('ax:unsaved', () => {
-  if (!copying) copying = setTimeout(() => { copying = null; copyUnsaved(); }, DRAFT_DEBOUNCE_MS);
+  if (!copying) copying = setTimeout(copyUnsaved, DRAFT_DEBOUNCE_MS, 'soon');
 });
 
-/** Asks the Studio to save its last words. False if it has none. */
-function closeStudio() {
-  const root = document.documentElement;
+/** Asks the Studio to save its last words, and tells whether the archive has them. Null if it has none. */
+function studioSaved() {
+  const root = document.documentElement, until = Date.now() + 2000;
   root.removeAttribute('data-saved');
   window.dispatchEvent(new Event('ax:save'));
-  if (root.dataset.saved !== 'no') return false;
-  const deadline = Date.now() + 2000;
-  const wait = () => {
-    if (root.dataset.saved === 'no' && Date.now() < deadline) { setTimeout(wait, 25); return; }
-    const saved = root.dataset.saved === 'yes';
-    copyUnsaved(true);
-    ipcRenderer.send('desktop:close-ready', { saved, dirty: !saved });
-  };
-  wait();
-  return true;
+  if (root.dataset.saved !== 'no') return null;
+  return new Promise((resolve) => {
+    const look = () => {
+      if (root.dataset.saved === 'no' && Date.now() < until) setTimeout(look, 25);
+      else resolve(root.dataset.saved === 'yes');
+    };
+    look();
+  });
+}
+
+// A note is out of the page's storage as soon as the archive has it. One the archive refuses stays there, and in the copy.
+function notesSettled() {
+  const until = Date.now() + 1000, name = UNSAVED + '-notes';
+  return new Promise((resolve) => {
+    const look = () => {
+      if (window.localStorage.getItem(name) === null || document.querySelector('.nt[data-unsaved]') || Date.now() > until) resolve();
+      else setTimeout(look, 20);
+    };
+    look();
+  });
 }
 
 // Flush pending saves cleanly before window closes or switches archive.
-ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
+ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   // A note in a margin is saved when it is left.
   if (document.activeElement && document.activeElement.matches('.nt')) document.activeElement.blur();
-  copyUnsaved(true);
-  if (closeStudio()) return;
+  copyUnsaved('now');
+  const studio = studioSaved(), notes = document.querySelector('.nt') && notesSettled(), saved = await studio;
+  await notes;
+  if (keptUnsaved.size) await copyUnsaved('last');
+  if (studio) { ipcRenderer.send('desktop:close-ready', { saved, dirty: !saved }); return; }
   const freeze = Boolean(opts && opts.freeze);
   const info = syncTrackedEditor();
   if (freeze && info) {

@@ -487,7 +487,7 @@ async function run() {
         await page1.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}`, {
           waitUntil: 'load',
         });
-        await page1.waitForSelector('.lib-first, .live-empty', { timeout: 8000 });
+        await page1.waitForSelector('.lib-start, .live-empty', { timeout: 8000 });
 
         const info = await page1.evaluate(async () => {
           const urlHasToken = window.location.href.includes('token=');
@@ -540,12 +540,12 @@ async function run() {
         await page2.goto(`http://127.0.0.1:${srv2.port}/?token=${encodeURIComponent(srv2.token)}`, {
           waitUntil: 'load',
         });
-        await page2.waitForSelector('.lib-first, .live-empty', { timeout: 8000 });
+        await page2.waitForSelector('.lib-start, .live-empty', { timeout: 8000 });
 
         // First Alexandria copy must STILL work: refreshCorpus() and full reload both succeed
         await page1.evaluate(() => window.AX.live.refreshCorpus());
         await page1.reload({ waitUntil: 'load' });
-        await page1.waitForSelector('.lib-first, .live-empty', { timeout: 8000 });
+        await page1.waitForSelector('.lib-start, .live-empty', { timeout: 8000 });
         const stillLive = await page1.evaluate(() => Boolean(window.ALEXANDRIA?.meta?.live));
         assert.equal(stillLive, true, 'First copy lost its session after opening second copy');
 
@@ -557,7 +557,7 @@ async function run() {
         await tabAfterRestart.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}`, {
           waitUntil: 'load',
         });
-        await tabAfterRestart.waitForSelector('.lib-first, .live-empty', { timeout: 8000 });
+        await tabAfterRestart.waitForSelector('.lib-start, .live-empty', { timeout: 8000 });
         await tabAfterRestart.close();
 
         const saveAfterRestart = await page1.evaluate(async () => {
