@@ -31,7 +31,8 @@ const checks = [
     await put(p, 'Line 7.12'); await settle(p); await sight();
     const at = () => p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc; let l = d.lineAt(v.lineBlockAtHeight(v.scrollDOM.getBoundingClientRect().top + 90 - v.documentTop).from); while (!l.text.trim() && l.number < d.lines) l = d.line(l.number + 1); return l.text.slice(0, 9); }); const was = await at(); ok(/^Line 7/.test(was), 'opened at ' + was);
     const near = async (theme) => { const x = await at(), n = (l) => Number(/^Line 7\.(\d+)/.exec(l)?.[1] ?? NaN); ok(Math.abs(n(x) - n(was)) <= 1, `${theme}: ${x} instead of ${was}`); };   // another face breaks its lines elsewhere
-    for (const theme of ['glossa', 'proof', 'mordant']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForTimeout(350); await near(theme); } equal(await caret(p), 'ine 7.12', 'the caret');
+    for (const theme of ['glossa', 'proof', 'mordant']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForTimeout(350); await near(theme); }
+    await p.evaluate(() => { AX.state.page.view.scrollDOM.dispatchEvent(new Event('scroll')); requestAnimationFrame(() => document.fonts.dispatchEvent(new Event('loadingdone'))); AX.userSetTheme('glossa'); }); await settle(p); await p.waitForTimeout(200); await near('a face that comes while the page is set anew'); equal(await caret(p), 'ine 7.12', 'the caret');
     await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); await p.keyboard.press('Alt+ArrowLeft'); await here(p); await p.waitForTimeout(200); equal(await caret(p), 'ine 7.12', 'after the Library'); ok(await p.evaluate(() => { const v = AX.state.page.view, r = v.coordsAtPos(v.state.selection.main.head); return r && r.top > 60 && r.top < 700; }), 'and in sight');
   }),
   () => check('a number key brings you here and the next one takes you on; once you write, numbers are words', async () => {
