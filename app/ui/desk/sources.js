@@ -4,17 +4,20 @@
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { match, rowsFrom } from './find-source.js';
-import { KINDS, kindOf, makeEntry, missingIn } from './entry.js';
+import { KINDS, kindOf, makeEntry, missingIn, wordsOf } from './entry.js';
 
 const DOI = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/\S+)$/i, ISBN = /^(?:isbn[:\s-]*)?((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dxX])$/i;
 const REFS = /^\s*(?:@\w+\s*\{|TY {2}-|\[\s*\{|\{\s*")/, STORE = '/api/scholar/sources';
+// Still true when the page has been drawn anew: what is being kept, and what was written and could not be.
+let keeping = Promise.resolve(); const unsent = new Map();
+const keep = (what) => { const next = keeping.then(what); keeping = next.catch(() => {}); return next; };
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
 // On a page of its own: { host, A, api, page: true, read(workId) }. Beside a piece, also:
 // { width(), style(), styles(), restyle(id), works() -> [{ id }], missing() -> [key], uses(key) -> [{ from, to }], see(place), cite(key), read(workId), changed(), say(text, act), onClose(from) }
 export function makeSources(given) {
   const o = { works: () => [], missing: () => [], uses: () => [], changed: async () => {}, onClose() {}, say: tell, ...given };
-  let open = false, unfinished = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false;
+  let open = false, unfinished = false, busy = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false;
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find or add a source', placeholder: 'Find, or paste a DOI or ISBN', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'src-list' });
   const styled = h('div', { class: 'src-style' }), top = h('div', { class: 'pp-top' }, field, styled), rows = h('div', { class: 'pp-list', id: 'src-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Sources' });
   const file = h('input', { type: 'file', multiple: true, hidden: true, accept: '.bib,.ris,.json,.zip,.csl,.txt', onchange: () => { bring([...file.files]); file.value = ''; } });
@@ -23,9 +26,10 @@ export function makeSources(given) {
   const el = o.page ? h('div', { class: 'page sources even' }, h('aside', { class: 'src-side', 'aria-label': 'Sources' }, h('h1', null, 'Sources'), top, lacking, foot, said), rows)
     : h('aside', { class: 'page-panel even desk-panel src-panel', 'aria-label': 'Sources', hidden: true }, top, rows, foot);
   o.host.append(el);
-  function tell(text, then) { said.replaceChildren(text, then ? h('button', { type: 'button', class: 'word', onclick: () => { said.replaceChildren(); then.fn(); } }, then.word) : ''); }
+  function tell(text, then) { said.replaceChildren(text + (then ? ' ' : ''), then ? h('button', { type: 'button', class: 'word', onclick: () => { said.replaceChildren(); then.fn(); } }, then.word) : ''); }
 
-  const load = async () => { list = (await o.api('GET', STORE)).sources; };
+  const once = (fn) => async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } }; // a second press while the first is at work does nothing
+  const load = async () => { await keeping; list = (await o.api('GET', STORE)).sources; };
   const row = (s) => ({ s, key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: s.issued?.['date-parts']?.[0]?.[0] ?? s.issued?.literal ?? '', title: s.title || '', workId: s['x-alexandria']?.workId || null });
   const who = (a) => { const l = a.split(', ').filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
 
@@ -60,28 +64,29 @@ export function makeSources(given) {
     if (chosen === id && entry && focus) { entry.open(); return; } for (const x of shown) if (x.el.classList.contains('open')) { x.el.classList.remove('open'); x.el.querySelector('.src-open')?.remove(); }
     const it = shown.find((x) => x.id === id && x.r); if (!it) return; chosen = id; const s = it.r.s, uses = o.uses(it.r.key), work = it.r.workId; let at = -1;
     entry = makeEntry(s, { change: (f, v) => mend(s, { [f]: v }), done: () => field.focus({ preventScroll: true }) });
+    for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
     const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), (type) => mend(s, { type }))), act('Remove', () => remove(s)));
     it.el.classList.add('open'); it.el.append(h('div', { class: 'src-open' }, entry.el, acts)); near(it.el); if (focus && missingIn(s).length) entry.open();
   }
   async function mend(s, what) {
-    const next = rows.contains(document.activeElement) && document.activeElement.dataset?.field; let r; try { r = await o.api('PATCH', STORE + '/' + encodeURIComponent(s.id), what); } catch (e) { o.say('It could not be changed. ' + e.message); return false; }
+    const next = rows.contains(document.activeElement) && document.activeElement.dataset?.field; let r; try { r = await keep(() => o.api('PATCH', STORE + '/' + encodeURIComponent(s.id), what)); } catch (e) { const [f, v] = Object.entries(what)[0]; if (dead && f !== 'type') unsent.set(s.id, [...unsent.get(s.id) || [], [f, wordsOf({ ...s, [f]: v }, f)]]); o.say('It could not be changed. ' + e.message); return false; }
     list = list.map((x) => x.id === s.id ? r.source : x); if (dead) return; await o.changed(); const now = rows.contains(document.activeElement) && document.activeElement.dataset?.field, typed = now && document.activeElement.textContent; draw(s.id);
     if ((now || next) && entry) { const x = entry.el.querySelector(`[data-field="${now || next}"]`); if (x) { x.focus({ preventScroll: true }); if (typed && typed !== x.textContent) x.textContent = typed; getSelection().selectAllChildren(x); getSelection().collapseToEnd(); } }
   }
-  async function add(what) { try { const { source } = await o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true }); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } }
-  async function take(workId) { try { const { source } = await o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {}); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } }
+  const add = once(async (what) => { try { const { source } = await o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true }); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
+  const take = once(async (workId) => { try { const { source } = await o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {}); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } });
   const fresh = (what = {}) => add({ title: '', ...what });
-  async function remove(s) {
+  const remove = once(async (s) => {
     try { await o.api('DELETE', STORE + '/' + encodeURIComponent(s.id)); } catch (e) { return o.say('It could not be removed. ' + e.message); }
     list = list.filter((x) => x.id !== s.id); chosen = null; await o.changed(); draw(); field.focus({ preventScroll: true });
-    o.say('Removed.', { word: 'Undo', fn: async () => { await o.api('POST', STORE, s).catch(() => o.say('It could not be put back.')); await load(); await o.changed(); draw(s.id); } });
-  }
+    const undo = { word: 'Undo', fn: once(async () => { try { await o.api('POST', STORE, s); } catch (e) { o.say('It could not be put back. ' + e.message, undo); return; } await load(); await o.changed(); draw(s.id); }) }; o.say('Removed.', undo);
+  })
 
   // ---- bringing them in ----
-  async function ask(what, service) {
+  const ask = once(async (what, service) => {
     const it = shown[on]; it?.el.classList.add('working'); try { const r = await o.api('POST', '/api/scholar/lookup', { ...what, confirm: true, save: true, onDuplicate: 'skip' }), s = r.saved?.source || r.saved || r.source; await load(); field.value = ''; await o.changed(); draw(s?.id); }
     catch (e) { it?.el.classList.remove('working'); it?.el.querySelector('.pp-t')?.replaceChildren(e.status === 404 ? `${service} does not have it.` : e.message); }
-  }
+  });
   const told = (r) => { const n = r.imported?.length ?? 0, had = r.skipped?.length ?? 0, bad = r.errors?.length ?? 0; o.say([n || !had ? count(n, 'source', 'sources') + ' added' : '', had ? count(had, 'was', 'were') + ' here already' : '', bad ? count(bad, 'could not be read', 'could not be read') : ''].filter(Boolean).join(', ') + '.'); };
   async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'skip' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
   async function bring(files) {
@@ -104,7 +109,7 @@ export function makeSources(given) {
     if (d) { e.preventDefault(); e.stopPropagation(); if (shown.length) select(Math.max(0, Math.min(shown.length - 1, on + d))); } else if (e.key === 'Enter' && shown[on]) { e.preventDefault(); e.stopPropagation(); shown[on].go(); }
   });
   function resize() { if (open && !o.page) el.style.width = o.width() + 'px'; }
-  async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; draw(id); if (id) entry?.open(); }
+  async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); draw(id); if (id) entry?.open(); }
   function close() { if (!open || o.page) return; if (el.contains(document.activeElement)) document.activeElement.blur(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
-  return { el, show, close, resize, focus: () => field.focus({ preventScroll: true }), draw: () => open && !el.contains(document.activeElement) && draw(chosen), get open() { return open; }, destroy() { dead = true; el.remove(); } };
+  return { el, show, close, resize, focus: () => field.focus({ preventScroll: true }), draw: () => open && !el.contains(document.activeElement) && draw(chosen), get open() { return open; }, destroy() { dead = true; const at = document.activeElement; if (el.contains(at)) at.blur(); el.remove(); } };
 }

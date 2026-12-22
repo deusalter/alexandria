@@ -37,7 +37,7 @@ const has = (s, f) => !!wordsOf(s, f).trim();
 // An editor stands in for an author, as in print.
 export const missingIn = (s) => { const k = kindOf(s); return KINDS[k].need.filter((f) => !has(s, f) && !(f === 'author' && has(s, 'editor'))).map((f) => partName(k, f)); };
 
-// change(field, value): a part was written, or emptied (null). -> { el, open(field) }
+// change(field, value): a part was written, or emptied (null). -> { el, open(field), write(field, text) }
 export function makeEntry(source, { change, done }) {
   const kind = kindOf(source), form = KINDS[kind], el = h('div', { class: 'src-entry', role: 'group', 'aria-label': 'The source' }), asked = new Set();
   const part = (f) => {
@@ -60,5 +60,6 @@ export function makeEntry(source, { change, done }) {
     const more = form.more.filter((f) => !has(source, f) && !asked.has(f)); el.replaceChildren(line, more.length ? h('div', { class: 'src-more' }, more.map((f) => h('button', { type: 'button', onclick: () => { asked.add(f); draw(); open(f); } }, partName(kind, f)))) : '');
   }
   function open(f) { const x = (f && el.querySelector(`[data-field="${f}"]`)) || el.querySelector('.gap') || el.querySelector('.part'); x?.focus({ preventScroll: true }); if (x?.textContent) getSelection().selectAllChildren(x); }
-  draw(); return { el, open };
+  const write = (f, text) => { if (!el.querySelector(`[data-field="${f}"]`)) { asked.add(f); draw(); } const x = el.querySelector(`[data-field="${f}"]`); if (x) { x.textContent = text; x.classList.toggle('gap', !text); } };
+  draw(); return { el, open, write };
 }
