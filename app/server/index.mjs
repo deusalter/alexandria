@@ -17,6 +17,7 @@ import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
 import {
   API_SECURITY_HEADERS,
+  PREVIEW_ENDPOINT,
   createTicketStore,
   generateToken,
   isValidConfiguredToken,
@@ -26,10 +27,24 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
+import {
+  ensureDiscoveryScheduler,
+  recordArchiveActivity,
+  stopDiscoveryScheduler,
+} from './connections/scheduler.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
 const BIND_HOST = '127.0.0.1';
+
+function isLongRunningAgentRoute(pathname) {
+  return (
+    pathname === '/api/summon' ||
+    pathname.startsWith('/api/summon/') ||
+    pathname === '/api/arrange' ||
+    pathname.startsWith('/api/arrange/')
+  );
+}
 
 function resolveServerToken(explicitToken) {
   if (explicitToken !== undefined && explicitToken !== null) {
@@ -42,7 +57,7 @@ function resolveServerToken(explicitToken) {
 }
 
 function mutationScopeForPath(pathname) {
-  if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return ['arrangements'];
+  if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
   if (pathname === '/api/drafts' || pathname.startsWith('/api/drafts/')) return ['manuscripts'];
@@ -51,6 +66,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/state' || pathname.startsWith('/api/state/')) return ['state.json'];
   if (pathname === '/api/summon' || pathname.startsWith('/api/summon/')) return ['summons'];
   if (pathname === '/api/agents' || pathname.startsWith('/api/agents/')) return ['memory/agents'];
+  if (pathname === '/api/discoveries' || pathname.startsWith('/api/discoveries/')) return ['discoveries'];
   if (pathname === '/api/works' || pathname.startsWith('/api/works/') || pathname === '/api/import' || pathname.startsWith('/api/import/') || pathname === '/api/trash' || pathname.startsWith('/api/trash/')) {
     return ['books:meta'];
   }
@@ -64,6 +80,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   let loadedRoutes = routes || null;
   let routesPromise = null;
   const inFlightMutations = new Set();
+  const inFlightAgentMutations = new Set();
 
   async function getRoutes() {
     if (loadedRoutes) return loadedRoutes;
@@ -141,8 +158,8 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             sendJson(res, 405, { error: 'Method not allowed.' }, { Allow: 'POST' });
             return;
           }
-          const target = parsedUrl.searchParams.get('target') === 'events' ? '/api/events' : '/api/corpus.js';
-          const ticket = ticketStore.issue({ pathname: target, uses: target === '/api/events' ? 1 : 4 });
+          const target = { events: '/api/events', preview: PREVIEW_ENDPOINT }[parsedUrl.searchParams.get('target')] || '/api/corpus.js';
+          const ticket = ticketStore.issue({ pathname: target, uses: target === '/api/corpus.js' ? 4 : 1 });
           sendJson(res, 200, { ticket });
           return;
         }
@@ -151,14 +168,23 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
         const bypassGate =
           parsedUrl.pathname === '/api/events' ||
           parsedUrl.pathname === '/api/backup/restore' ||
-          parsedUrl.pathname === '/api/backup/recover';
+          parsedUrl.pathname === '/api/backup/recover' ||
+          parsedUrl.pathname === '/api/discoveries/activity';
         const releaseGate = bypassGate ? null : await enterArchiveRequest(resolvedArchiveDir);
         try {
-          const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+          const isMutation =
+            (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
+            parsedUrl.pathname !== '/api/discoveries/activity';
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
-          if (isMutation) {
+          if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
+            recordArchiveActivity(resolvedArchiveDir);
+          }
+          const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
+          const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
+          const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
+          if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
             beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
           }
@@ -166,18 +192,23 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           let mutationToken = null;
           if (isMutation) {
             mutationToken = new Promise((resolve) => { settleMutation = resolve; });
-            inFlightMutations.add(mutationToken);
+            mutationPool.add(mutationToken);
           }
           try {
             await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
           } finally {
-            if (isMutation) {
+            if (tracksIndexMutation) {
               try {
                 await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
               } finally {
-                inFlightMutations.delete(mutationToken);
-                settleMutation();
+                if (isMutation) {
+                  mutationPool.delete(mutationToken);
+                  settleMutation();
+                }
               }
+            } else if (isMutation) {
+              mutationPool.delete(mutationToken);
+              settleMutation();
             }
           }
         } finally {
@@ -217,6 +248,15 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
     while (inFlightMutations.size > 0) {
       await Promise.allSettled([...inFlightMutations]);
     }
+    if (inFlightAgentMutations.size > 0) {
+      await Promise.race([
+        Promise.allSettled([...inFlightAgentMutations]),
+        new Promise((resolve) => {
+          const t = setTimeout(resolve, 2000);
+          if (typeof t.unref === 'function') t.unref();
+        }),
+      ]);
+    }
   };
 
   return server;
@@ -236,27 +276,31 @@ export async function startServer({
   }
 
   const serverToken = resolveServerToken(token);
-  await ensureArchiveLayout(resolvedArchiveDir);
+  const routesPromise = loadRoutes(routesDir);
+  await ensureArchiveLayout(resolvedArchiveDir, { deferTempCleanup: true });
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
-  await archiveIndex.warmStart({ watch: true });
+  let routes;
+  try {
+    [, routes] = await Promise.all([
+      archiveIndex.warmStart({ watch: true }),
+      routesPromise,
+    ]);
+  } catch (err) {
+    releaseArchiveIndex(resolvedArchiveDir);
+    throw err;
+  }
   attachArchiveEvents(resolvedArchiveDir);
   ensureBackupScheduler(resolvedArchiveDir);
+  ensureDiscoveryScheduler(resolvedArchiveDir);
   let releasedIndex = false;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     closeEventStreams(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
   };
-
-  let routes;
-  try {
-    routes = await loadRoutes(routesDir);
-  } catch (err) {
-    releaseIndexOnce();
-    throw err;
-  }
 
   const server = createAppServer({
     archiveDir: resolvedArchiveDir,

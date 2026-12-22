@@ -1,0 +1,171 @@
+/* A shelf of standing books, for a theme that draws them with elements and style sheets. shelf-plan.js decides
+   where each stands and which face you; this measures the titles, puts the books there, follows the chosen one
+   and draws a row when it comes near. The theme says how a book is bound.
+
+     stand(el, ctx, { spine, cover, dress, air, apart, bend, row, lit })
+     grid(el, ctx, { least, most, tall, grow, good, across, down, head, middle, title, spine, draw, row, lit })   books in equal cells, as large as the room allows
+       spine, cover   the faces titles are set in: { font: 'italic 400 "IM Fell"', caps, track (em) }
+       dress(book, w, b, look)  colours one: book is its element, b its place { w, h, face, px }, look { u, night, small, measure(text, px) along a spine }
+       air, apart     the room above the books and between two groups, in units
+       bend           a shelf that is an arc: its radius in widths of the page; look.arc(below) is that arc as a path
+       row(at, look)  adds to a row what stands behind its books or under them; look also has floor, top, wide and runs [{ x, end }], one for a group
+       lit(books, look)  after books were drawn or another was chosen: [{ el, w, b }] of those on the page
+       title(w, h)    the room a title has in a cell, in units: { wide, high, sizes, leading, lines }; look.size(book) is then its size, the same for nearly all of a page
+       draw(w, b, look)  what is in a cell b.w by b.h
+   Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
+import { h, picture } from './dom.js';
+import { beside, layGrid, plan } from './shelf-plan.js';
+
+const pen = document.createElement('canvas').getContext('2d');
+const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+/** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page, small and large, says how far it is off. */
+export function ruler({ font, caps = false, track = 0 }, el) {
+  const cut = font.search(/"/), known = new Map(), at = font.slice(0, cut) + '100px ' + font.slice(cut); let off = null;
+  const wide = text => { pen.font = at; return pen.measureText(caps ? text.toUpperCase() : text).width / 100; };
+  return (text, px) => {
+    if (!off) {
+      const say = 'The Anatomy of Melancholy, and other handsome books', at = size => {
+        const line = h('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: font.slice(0, cut) + size + 'px ' + font.slice(cut), fontSizeAdjust: '.47', textTransform: caps ? 'uppercase' : 'none', letterSpacing: '0' } }, say);
+        el.append(line); const ratio = line.getBoundingClientRect().width / size / wide(say) * 1.02 || 1; line.remove(); return ratio;
+      };
+      off = [at(17), at(57)];
+    }
+    let w = known.get(text);
+    if (w == null) known.set(text, w = wide(text));
+    return (w * (off[0] + (off[1] - off[0]) * Math.max(0, Math.min(1, (px - 17) / 40))) + text.length * track) * px;
+  };
+}
+const titleOf = w => w.short || w.title || 'Untitled';
+export const hasPicture = w => !!w.cover && w.binding !== 'cloth' && !w.offered;
+
+/** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
+export const sizesFor = (width, low = 13) => { const top = Math.round(Math.max(15, Math.min(24, width / 8.5))); return Array.from({ length: Math.max(1, top - low + 1) }, (_, i) => top - i); };
+/** The largest of the sizes at which every word of a title fits a width and it takes three lines at most; a very long one is smaller. */
+export function fitTitle(title, room, height, u, measure, sizes = [40, 34, 28, 24, 21, 18, 16, 14], leading = 1.12, most = 3) {
+  const words = title.split(/\s+/); room *= .97; // letters are cut a little differently at every size
+  for (const px of sizes) {
+    let x = 0, lines = 1;
+    for (const w of words) { const m = measure(w, px * u), gap = .26 * px * u; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
+    if ((lines <= most || px < 21) && lines * px * leading * u <= height && words.every(w => measure(w, px * u) <= room)) return px * u;
+  }
+  return sizes.at(-1) * u;
+}
+
+export function grid(el, ctx, { least, most, tall, grow, good, across, down, head, middle, title, ...how }) {
+  // One size for a page of titles: the largest that all but the longest can have. Those are set smaller.
+  const sizing = (p, look, all) => {
+    const b = p.rows[0].books[0], { u } = look, at = title(b.w / u, b.h / u), own = w => fitTitle(titleOf(w), at.wide * u, at.high * u, u, look.measure, at.sizes || sizesFor(b.w / u), at.leading, at.lines);
+    const sizes = all.map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
+    look.size = w => Math.min(usual, own(w));
+  };
+  const low = o => (ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
+  stand(el, ctx, { ...how, ready: title && sizing, lay: o => layGrid({ ...o, least, most, tall, grow, good, across, down, head, middle, ...low(o) }) });
+}
+
+export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dress = () => {}, air = 60, apart, bend = 0, lay = plan, ready, draw: inside, row: behind = () => {}, lit = () => {} }) {
+  el.classList.add('stand', 'even');
+  const stage = h('div', { class: 'st-stage' }); el.append(stage);
+  const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el);
+  let now = ctx, p = null, look = null, size = '', rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
+  const night = () => document.documentElement.dataset.light === 'night';
+  const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
+  const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
+  const sizeNow = () => [width(), roomNow().row, roomNow().case, units(), night()].join();
+
+  // On a bent shelf x is measured along the arc.
+  const bent = x => { const W = look.width, r = bend * W, a = (x - W / 2) / r; return { x: W / 2 + r * Math.sin(a), y: r * (1 - Math.cos(a)), deg: a * 180 / Math.PI }; };
+  const place = (b, floor) => { if (!bend) return `translate(${b.x}px, ${floor - b.h}px)`; const q = bent(b.x + b.w / 2); return `translate(${q.x - b.w / 2}px, ${floor - b.h + q.y}px) rotate(${q.deg}deg)`; };
+  const arcOf = floor => (below, from = 0, to = look.width) => { const a = bent(from), b = bent(to), r = bend * look.width - below, at = q => `${(q.x - below * Math.sin(-q.deg * Math.PI / 180) * -1).toFixed(1)} ${(floor + q.y + below * Math.cos(q.deg * Math.PI / 180)).toFixed(1)}`; return `M${at(a)}A${r} ${r} 0 0 1 ${at(b)}`; };
+
+  function layout() {
+    const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
+    const books = now.all.map(w => ({ id: w.id, title: titleOf(w), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
+    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, chosen: now.selected, still: now.still, air, apart, measure: onSpine });
+    let across = W; p = at(W);
+    if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }
+    if (bend && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, (across - r.end) / 2); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
+    look = { u, night: night(), small: p.mode === 'case', width: across, measure: onSpine, sag, bent };
+    if (ready && books.length) ready(p, look, now.all);
+    size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px');
+  }
+  const workOf = id => now.all.find(w => w.id === id);
+  const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, w.cover && w.cover.file, w.progress, w.annotationCount].join('|');
+  function book(w, b) {
+    const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
+      style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
+    if (inside) it.append(...[inside(w, b, look)].flat());
+    else if (b.face && hasPicture(w)) it.append(picture(`/api/works/${encodeURIComponent(w.workId || w.id)}/cover`, { draggable: 'false' }));
+    else if (b.face) it.append(h('span', { class: 'st-title', style: { fontSize: fitTitle(titleOf(w), b.w - 48 * u, b.h - 110 * u, u, onCover) + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'st-author' }, w.author || ''));
+    else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px' } }, h('span', {}, titleOf(w))));
+    dress(it, w, b, look);
+    return it;
+  }
+  const names = (r, under) => {
+    if (!now.groups || now.groups.length < 2) return [];
+    return r.names.map(n => { const q = bend ? bent(n.x) : { x: n.x, y: 0, deg: 0 }; return h('span', { class: 'st-group', style: { left: q.x + 'px', top: (p.nameY ?? under) + q.y + 'px', transform: q.deg ? `rotate(${q.deg}deg)` : '' } }, n.name); });
+  };
+  const mark = () => { for (const [id, s] of shown) { const on = id === now.selected; s.el.setAttribute('aria-selected', String(on)); s.el.classList.toggle('dim', !on && !!now.matches && !now.matches.has(id)); } lit([...shown.values()], look, now.selected); };
+
+  // One row: a book keeps its element, so that it can move when another turns to face you.
+  function drawRow() {
+    const floor = p.rowH - p.base, keep = new Map(), r = p.rows[0];
+    stage.style.height = p.rowH + look.sag + 'px';
+    stage.querySelectorAll('.st-group, .st-behind').forEach(n => n.remove());
+    const back = h('div', { class: 'st-behind', style: { width: look.width + 'px', height: p.rowH + 'px' } }); stage.prepend(back); behind(back, { ...look, arc: arcOf(floor), floor, top: floor - Math.max(...r.books.map(b => b.h)), wide: r.end, runs: r.runs });
+    stage.append(...names(r, floor + 9 * look.u));
+    for (const b of r.books) {
+      const w = workOf(b.id), key = keyOf(w, b); let s = shown.get(b.id);
+      if (!s || s.key !== key) { const it = book(w, b); if (s) { it.classList.add('turned'); it.style.transform = s.el.style.transform; s.el.replaceWith(it); it.getBoundingClientRect(); } else stage.append(it); s = { el: it, key }; }
+      s.w = w; s.b = b; s.el.style.transform = place(b, floor); keep.set(b.id, s);
+    }
+    for (const [id, s] of shown) if (!keep.has(id)) s.el.remove();
+    shown = keep; mark();
+  }
+  // A case: the books of a row are drawn when it comes near.
+  function fill(row) {
+    const floor = p.rowH - p.base, back = h('div', { class: 'st-behind', style: { width: look.width + 'px', height: p.rowH + 'px' } });
+    behind(back, { ...look, arc: arcOf(floor), floor, top: floor - Math.max(...row.plan.books.map(b => b.h)), wide: row.plan.end, runs: row.plan.runs, last: row.i === rows.length - 1 });
+    row.el.replaceChildren(back, ...row.plan.books.map(b => { const w = workOf(b.id), it = book(w, b); it.style.transform = place(b, floor); shown.set(b.id, { el: it, w, b }); return it; }), ...names(row.plan, floor + 7 * look.u));
+    row.done = true;
+  }
+  function drawCase() {
+    if (watch) watch.disconnect();
+    stage.style.height = ''; shown.clear();
+    rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'st-row', style: { height: p.rowH + 'px' } }) }));
+    stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
+    watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rows.find(x => x.el === s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '600px 0px' });
+    rows.forEach(r => watch.observe(r.el));
+    rows.filter(r => r.i * p.rowH < el.scrollTop + el.clientHeight + 100 && (r.i + 1) * p.rowH > el.scrollTop - 100).forEach(fill); mark();
+  }
+  function bringIn(id, smooth, first) { // a long way is a jump: nobody can read what flies past
+    if (!p.scrolls) return;
+    const r = rows.find(x => x.plan.books.some(b => b.id === id)); if (!r) return;
+    const top = r.i * p.rowH, foot = top + p.rowH + (p.over || 0) + look.sag, s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!first && top >= s && foot <= s + H) return;
+    const to = first || top < s ? top : foot - H;
+    el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
+  }
+  function draw(first) {
+    const mode = p && p.mode;
+    layout();
+    if (p.mode === 'case') { drawCase(); bringIn(now.selected); }
+    else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); }
+    const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
+  }
+  el._update = c => {
+    const same = c.all === now.all && c.groups === now.groups; now = c;
+    if (!p) return;
+    if (p.mode === 'case' && same) { mark(); bringIn(c.selected, true, c.first); } else draw();
+  };
+  el._beside = (id, by) => (p ? beside(p, id, by) : null);
+  el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
+
+  const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2'));
+  Promise.all(faces.map(f => document.fonts.load(f))).catch(() => {}).then(() => {
+    if (!el.isConnected) return;
+    draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
+    let wait = 0;
+    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(); }, 90); });
+    measure.observe(el);
+  });
+}
