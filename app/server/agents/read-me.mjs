@@ -54,50 +54,90 @@ function parseClaimsJson(raw) {
   return { claims, noneReason };
 }
 
+function computeEvidenceYours(ev, { annotationById, memoryById } = {}) {
+  if (!ev || typeof ev !== 'object') return false;
+  const ref = typeof ev.ref === 'string' ? ev.ref.trim() : '';
+  if (!ref) return false;
+  if (ref.startsWith('ms-') || ref.startsWith('note:') || ref.startsWith('note-folder:')) {
+    return true;
+  }
+  if (ref.startsWith('h-')) {
+    const mem = memoryById?.get(ref);
+    if (!mem) return false;
+    const voice = typeof mem.voice === 'string' ? mem.voice.trim().toLowerCase() : '';
+    return !voice || voice === 'human' || voice === 'you';
+  }
+  if (ref.startsWith('a-')) {
+    const ann = annotationById?.get(ref);
+    if (!ann) return false;
+    const noteText = typeof ann.note === 'string' ? ann.note.trim() : '';
+    if (!noteText) return false; // Plain highlight or mark: only book words exist here.
+    const evQuote = typeof ev.quote === 'string' ? ev.quote.trim() : '';
+    if (!evQuote) return true;
+    if (noteText.includes(evQuote)) return true;
+    const bookQuote = typeof ann.quote === 'string' ? ann.quote.trim() : '';
+    if (bookQuote && bookQuote.includes(evQuote)) return false;
+    return false;
+  }
+  return false;
+}
+
 /**
  * Enrich evidence items with a human-readable `title` (book/chapter title or date)
+ * and `yours: true|false` (whether the quoted words are the person's own rather than a book's)
  * so Agents' memory cards always know what to print under a quote.
  */
 export async function enrichMemoryEvidenceTitles(archiveDir, items) {
   if (!Array.isArray(items) || items.length === 0) return items;
-  const needsLookup = items.some(
-    (it) => Array.isArray(it.evidence) && it.evidence.some((ev) => ev && ev.ref && !ev.title)
+  const needsArchiveLookup = items.some(
+    (it) =>
+      Array.isArray(it.evidence) &&
+      it.evidence.some((ev) => {
+        if (!ev || !ev.ref) return false;
+        if (!ev.title) return true;
+        if (typeof ev.yours !== 'boolean' && (ev.ref.startsWith('a-') || ev.ref.startsWith('h-'))) return true;
+        return false;
+      })
   );
-  if (!needsLookup) return items;
 
-  const archive = await loadArchive(archiveDir);
   const titleByRef = new Map();
-
-  const workById = new Map(archive.works.map((w) => [w.id, w]));
-  for (const w of archive.works) {
-    titleByRef.set(w.id, w.title || w.id);
-    for (const p of w.passages || []) {
-      titleByRef.set(p.id, `${w.title || w.id}${p.loc ? ` · ${p.loc}` : ''}`);
+  const annotationById = new Map();
+  const memoryById = new Map();
+  if (needsArchiveLookup) {
+    const archive = await loadArchive(archiveDir);
+    const workById = new Map(archive.works.map((w) => [w.id, w]));
+    for (const w of archive.works) {
+      titleByRef.set(w.id, w.title || w.id);
+      for (const p of w.passages || []) {
+        titleByRef.set(p.id, `${w.title || w.id}${p.loc ? ` · ${p.loc}` : ''}`);
+      }
     }
-  }
-  for (const t of archive.texts) {
-    const wTitle = workById.get(t.workId)?.title || t.workId;
-    const chTitle = t.title ? `${wTitle} · ${t.title}` : wTitle;
-    titleByRef.set(t.id, chTitle);
-    for (const b of t.blocks || []) {
-      titleByRef.set(b.id, chTitle);
+    for (const t of archive.texts) {
+      const wTitle = workById.get(t.workId)?.title || t.workId;
+      const chTitle = t.title ? `${wTitle} · ${t.title}` : wTitle;
+      titleByRef.set(t.id, chTitle);
+      for (const b of t.blocks || []) {
+        titleByRef.set(b.id, chTitle);
+      }
+      for (const fn of t.footnotes || []) {
+        titleByRef.set(fn.id, chTitle);
+      }
     }
-    for (const fn of t.footnotes || []) {
-      titleByRef.set(fn.id, chTitle);
+    for (const ms of archive.manuscripts) {
+      titleByRef.set(ms.id, ms.title || ms.id);
+      for (const ch of ms.chapters || []) {
+        titleByRef.set(ch.id, `${ms.title || ms.id} · ${ch.title || ch.id}`);
+      }
     }
-  }
-  for (const ms of archive.manuscripts) {
-    titleByRef.set(ms.id, ms.title || ms.id);
-    for (const ch of ms.chapters || []) {
-      titleByRef.set(ch.id, `${ms.title || ms.id} · ${ch.title || ch.id}`);
+    for (const a of archive.annotations) {
+      annotationById.set(a.id, a);
+      const targetTitle = titleByRef.get(a.target) || titleByRef.get(a.textId) || titleByRef.get(a.workId);
+      titleByRef.set(a.id, a.date ? `${a.date}${targetTitle ? ` · ${targetTitle}` : ''}` : (targetTitle || a.id));
     }
-  }
-  for (const a of archive.annotations) {
-    const targetTitle = titleByRef.get(a.target) || titleByRef.get(a.textId) || titleByRef.get(a.workId);
-    titleByRef.set(a.id, a.date ? `${a.date}${targetTitle ? ` · ${targetTitle}` : ''}` : (targetTitle || a.id));
-  }
-  for (const m of archive.memories) {
-    titleByRef.set(m.id, m.date ? `${m.date} · ${m.title || ''}`.trim() : (m.title || m.id));
+    for (const m of archive.memories) {
+      memoryById.set(m.id, m);
+      titleByRef.set(m.id, m.date ? `${m.date} · ${m.title || ''}`.trim() : (m.title || m.id));
+    }
   }
 
   return items.map((item) => {
@@ -105,9 +145,16 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
     return {
       ...item,
       evidence: item.evidence.map((ev) => {
-        if (!ev || ev.title || !ev.ref) return ev;
-        const found = titleByRef.get(ev.ref) || titleByRef.get(ev.ref.split(/[:#]/)[0]);
-        return found ? { ...ev, title: found } : ev;
+        if (!ev) return ev;
+        const found = ev.ref ? (ev.title || titleByRef.get(ev.ref) || titleByRef.get(ev.ref.split(/[:#]/)[0])) : null;
+        const yours = typeof ev.yours === 'boolean'
+          ? ev.yours
+          : computeEvidenceYours(ev, { annotationById, memoryById });
+        return {
+          ...ev,
+          ...(found ? { title: found } : {}),
+          yours,
+        };
       }),
     };
   });
@@ -359,9 +406,10 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
         evidence: validEvidence,
         note: 'Observed during Read me.',
       });
+      const [enriched] = await enrichMemoryEvidenceTitles(resolvedArchiveDir, [saved]);
       existingLower.add(claim.toLowerCase());
-      added.push(saved);
-      sendSse('claim', { item: saved });
+      added.push(enriched);
+      sendSse('claim', { item: enriched });
     }
 
     if (added.length === 0) {
