@@ -1,6 +1,7 @@
 // main.js — Cloisonné: camera, seams, semantic zoom, inscriptions, the glazier's ticket, ambient light.
 import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_NAMES, PROV_NAMES } from './build.js';
 import { createRenderer } from './render.js';
+import { createRest } from '../../rest.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -31,7 +32,7 @@ const FRAME = (PARAM.embed || PARAM.hosted) ? { top: 0, bottom: 0, side: 0 } : {
 const state = {
   W: innerWidth, H: innerHeight, dpr: Math.min(devicePixelRatio || 1, 2),
   cx: 0, cy: 0, zoom: 1, logZ: 0, targetLogZ: 0, vx: 0, vy: 0, anchor: null, dragging: false, moved: 0,
-  time: 0, decor: PARAM.decor ? 1 : 0, decorTarget: PARAM.decor ? 1 : 0,
+  time: 0, decoTime: 0, decor: PARAM.decor ? 1 : 0, decorTarget: PARAM.decor ? 1 : 0,
   year: PARAM.year ?? YEAR_END, yearTarget: PARAM.year ?? YEAR_END, yearRate: 0,
   hover: -1, hoverCand: -1, hoverSince: 0, hoverMoved: false, hoverDim: false, lastMouse: [-1, -1], selected: -1, fly: null, ambient: false, hud: PARAM.hud, legend: false,
   keys: new Set(), mouse: [-1, -1], sun: [0, 0], lastInput: 0,
@@ -124,26 +125,27 @@ function finish(world, tb) {
   }
   // glazing: the panes light in the year each thing entered the archive (data); on deep links or embed the glass is already in
   const glaze = !reduced && !PARAM.embed && !PARAM.hosted && PARAM.intro && PARAM.year === null && !PARAM.zoom && !PARAM.focus && !PARAM.ambient;
-  if (glaze) { state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; }, 900); }
+  if (glaze) { state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; sched.wake(); }, 900); }
   if (PARAM.zoom === 'mid') setView(...midView(PARAM.focus));
   if (PARAM.zoom === 'near') setView(...nearView(PARAM.focus));
   if (PARAM.zoom === 'far') setView(...farView());
   if (PARAM.focus && !PARAM.zoom) enterFrom(PARAM.focus);
   if (PARAM.ambient) startAmbient();
   cartoon.handOver(glaze ? 'glazing the archive' : '');
+  cartoon.ownLoop = false;
   ready = true;
   if (readyResolve) readyResolve();
-  requestAnimationFrame(frame);
+  sched.loop(frame);
 }
 
 // the cartoon: chalk on the ground, in the same world coordinates the glass will be cut in
 const cartoon = {
   el: null, ctx: null, N: 0, r: null, cl: null, real: null, tx: null, ty: null, dx: null, dy: null,
-  view: null, goal: null, alpha: 1, fading: false, running: false, last: 0, text: '', C: 0,
+  view: null, goal: null, alpha: 1, fading: false, running: false, ownLoop: false, last: 0, text: '', C: 0,
   start() {
-    this.el = $('#cartoon'); this.ctx = this.el.getContext('2d'); this.running = true; this.last = performance.now();
+    this.el = $('#cartoon'); this.ctx = this.el.getContext('2d'); this.running = true; this.ownLoop = true; this.last = performance.now();
     this.stage('drawing the cartoon');
-    const loop = (now) => { if (!this.running) return; this.draw(now); requestAnimationFrame(loop); };
+    const loop = (now) => { if (!this.running || !this.ownLoop) return; if (!sched.isHidden()) this.draw(now); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
   },
   stop() { this.running = false; if (this.el) this.el.remove(); const ld = $('#loading'); if (ld) ld.remove(); },
@@ -270,6 +272,7 @@ function weatherVec(name, lamp) {
 function craftVec(name) {
   return (CRAFT_PRESETS[name] || [0, 0, 0, 0]).slice();
 }
+let hourReadAt = Date.now();   // by the clock, so the light is right again after a long rest
 function nowHour() { const d = new Date(); return d.getHours() + d.getMinutes() / 60; }
 function setHour(h, say, weatherName) {
   state.hour = ((h % 24) + 24) % 24; state.hourFixed = true;
@@ -348,6 +351,7 @@ function initFigsCanvas() {
   }
 }
 function resize() {
+  if (innerWidth <= 0 || innerHeight <= 0) return;
   state.W = innerWidth; state.H = innerHeight; state.dpr = Math.min(devicePixelRatio || 1, 2);
   canvas.style.width = state.W + 'px'; canvas.style.height = state.H + 'px';
   R.resize(Math.round(state.W * state.dpr), Math.round(state.H * state.dpr));
@@ -390,7 +394,6 @@ canvas.addEventListener('pointerup', (e) => {
 });
 canvas.addEventListener('pointerleave', () => { state.mouse = [-1, -1]; state.hoverMoved = false; });
 canvas.addEventListener('dblclick', (e) => { if (!ready) return; const s = pickAt(e.clientX, e.clientY); if (s >= 0) flyToCell(s, 1.0); });
-addEventListener('resize', () => { if (ready) resize(); });
 addEventListener('keydown', (e) => {
   if (!ready) return;
   if (e.target.tagName === 'INPUT') { if (e.key === 'Escape') closeSearch(); else if (e.key === 'Enter') goResult(); else if (e.key === 'ArrowDown') { resultSel = Math.min(results.length - 1, resultSel + 1); drawResults(); e.preventDefault(); } else if (e.key === 'ArrowUp') { resultSel = Math.max(0, resultSel - 1); drawResults(); e.preventDefault(); } return; }
@@ -457,7 +460,9 @@ function updateCamera(dt) {
     return;
   }
   const k = reduced ? 1 : 1 - Math.exp(-dt / 0.1);
-  state.logZ += (state.targetLogZ - state.logZ) * k; state.zoom = Math.exp(state.logZ);
+  if (Math.abs(state.targetLogZ - state.logZ) < 1e-4 || reduced) state.logZ = state.targetLogZ;
+  else state.logZ += (state.targetLogZ - state.logZ) * k;
+  state.zoom = Math.exp(state.logZ);
   if (state.anchor) {
     state.cx = state.anchor.w[0] - (state.anchor.sx - state.W / 2) / state.zoom;
     state.cy = state.anchor.w[1] + (state.anchor.sy - state.H / 2) / state.zoom;
@@ -469,10 +474,14 @@ function updateCamera(dt) {
   if (state.keys.has('ArrowUp') || state.keys.has('w')) ky += 1; if (state.keys.has('ArrowDown') || state.keys.has('s')) ky -= 1;
   if (kx || ky) { state.cx += kx * sp; state.cy += ky * sp; state.vx = state.vy = 0; }
   if (reduced && !state.dragging) { state.vx = state.vy = 0; }
-  if (!state.dragging) { state.cx += state.vx * dt; state.cy += state.vy * dt; const dec = Math.exp(-dt / 0.33); state.vx *= dec; state.vy *= dec; }
+  if (!state.dragging) {
+    state.cx += state.vx * dt; state.cy += state.vy * dt;
+    const dec = Math.exp(-dt / 0.33); state.vx *= dec; state.vy *= dec;
+    if (Math.abs(state.vx) + Math.abs(state.vy) <= 1.5 / state.zoom) { state.vx = 0; state.vy = 0; }
+  }
   clampPan();
 }
-const cameraMoving = () => !!state.fly || state.dragging || Math.abs(state.vx) + Math.abs(state.vy) > 2 / state.zoom || Math.abs(state.targetLogZ - state.logZ) > 1e-3;
+const cameraMoving = () => !!state.fly || state.dragging || state.keys.size > 0 || Math.abs(state.vx) + Math.abs(state.vy) > 1.5 / state.zoom || Math.abs(state.targetLogZ - state.logZ) > 1e-4;
 
 // ------------------------------------------------------------------------------ meta: names, texts
 function buildMeta() {
@@ -605,21 +614,24 @@ function applyFocus() {
   }
   focusDirty = true;
 }
+let stateTexBusy = false;
 function updateStateTex(dt) {
   const k = 1 - Math.exp(-dt / 0.14);
   let changed = focusDirty; focusDirty = false;
+  let easing = false;
   const d = R.stateData;
   for (let i = 0; i < W.S; i++) {
-    let a = W.fS[i], b = W.fT[i]; if (a !== b) { a += (b - a) * k; if (Math.abs(b - a) < 0.004) a = b; W.fS[i] = a; changed = true; }
-    let c = W.inkS[i], e = W.inkT[i]; if (c !== e) { c += (e - c) * k; if (Math.abs(e - c) < 0.004) c = e; W.inkS[i] = c; changed = true; }
-    let r = W.rimS[i], rt = W.rimT[i]; if (r !== rt) { r += (rt - r) * k; if (Math.abs(rt - r) < 0.004) r = rt; W.rimS[i] = r; changed = true; }
+    let a = W.fS[i], b = W.fT[i]; if (a !== b) { a += (b - a) * k; if (Math.abs(b - a) < 0.004) a = b; else easing = true; W.fS[i] = a; changed = true; }
+    let c = W.inkS[i], e = W.inkT[i]; if (c !== e) { c += (e - c) * k; if (Math.abs(e - c) < 0.004) c = e; else easing = true; W.inkS[i] = c; changed = true; }
+    let r = W.rimS[i], rt = W.rimT[i]; if (r !== rt) { r += (rt - r) * k; if (Math.abs(rt - r) < 0.004) r = rt; else easing = true; W.rimS[i] = r; changed = true; }
   }
+  stateTexBusy = easing;
   if (!changed) return;
   for (let i = 0; i < W.S; i++) { d[i * 4] = Math.round(W.fS[i] * 255); d[i * 4 + 1] = Math.round(W.inkS[i] * 255); d[i * 4 + 3] = Math.round(W.rimS[i] * 255); }
   R.uploadState();
 }
 function updateHover(now) {
-  if (state.ambient || state.mouse[0] < 0 || cameraMoving() || !$('#search').hidden || overChrome()) { if (state.hover >= 0 && !state.ambient) setHover(-1); return; }
+  if (state.ambient || state.mouse[0] < 0 || cameraMoving() || !$('#search').hidden || overChrome()) { state.hoverCand = -1; if (state.hover >= 0 && !state.ambient) setHover(-1); return; }
   const s = pickAt(state.mouse[0], state.mouse[1]);
   if (s !== state.hoverCand) { state.hoverCand = s; state.hoverSince = now; state.hoverDim = false; }
   const zf = fitZoom ? state.zoom / fitZoom : 1;
@@ -825,32 +837,50 @@ function planChrome() {
 function writeChrome() {
   // statistics and honesty rule live in the key (L); the frame carries only the title, L key, and the year scale
 }
+let _panelEls = null;
 function openPanelRects(includeTopOverlays = false) {
+  if (!_panelEls) {
+    _panelEls = {
+      detail: $('#detail'), legend: $('#legend'), record: $('#record'),
+      proposal: $('#proposal'), search: $('#search'), caption: $('#caption'),
+      plaque: $('#plaque'), flash: $('#flash'),
+    };
+  }
   const out = [];
-  const add = (sel, pad = 8, activeCheck = null) => {
-    const el = $(sel); if (!el || el.hidden) return;
-    if (activeCheck && !activeCheck(el)) return;
+  const add = (el, pad = 8, active = true) => {
+    if (!el || el.hidden || !active) return;
     const r = el.getBoundingClientRect();
     if (r.width > 1 && r.height > 1) out.push([r.left - pad, r.top - pad, r.right + pad, r.bottom + pad]);
   };
-  add('#detail', 8, (el) => el.classList.contains('on'));
-  add('#legend', 8, () => state.legend);
-  add('#record', 8, () => rest.open);
-  add('#proposal', 8, () => !!rest.proposal);
-  add('#search', 8);
-  add('#caption', 10, (el) => el.classList.contains('on'));
-  if (includeTopOverlays || PARAM.embed) add('#plaque', 8, (el) => el.classList.contains('on'));
-  if (includeTopOverlays) add('#flash', 8, (el) => el.classList.contains('on'));
+  add(_panelEls.detail, 8, _panelEls.detail && _panelEls.detail.classList.contains('on'));
+  add(_panelEls.legend, 8, state.legend);
+  add(_panelEls.record, 8, rest.open);
+  add(_panelEls.proposal, 8, !!rest.proposal);
+  add(_panelEls.search, 8, true);
+  add(_panelEls.caption, 10, _panelEls.caption && _panelEls.caption.classList.contains('on'));
+  if (includeTopOverlays || PARAM.embed) add(_panelEls.plaque, 8, _panelEls.plaque && _panelEls.plaque.classList.contains('on'));
+  if (includeTopOverlays) add(_panelEls.flash, 8, _panelEls.flash && _panelEls.flash.classList.contains('on'));
   return out;
 }
 function overlaps(r, list) { for (const q of list) if (r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]) return true; return false; }
 const measCtx = document.createElement('canvas').getContext('2d');
-function textW(s, font) { measCtx.font = font; return measCtx.measureText(s).width; }
+const textWCache = new Map();
+let lastMeasFont = '';
+function textW(s, font) {
+  const key = font + '|' + s;
+  let w = textWCache.get(key);
+  if (w !== undefined) return w;
+  if (textWCache.size > 8000) textWCache.clear();
+  if (lastMeasFont !== font) { measCtx.font = font; lastMeasFont = font; }
+  w = measCtx.measureText(s).width;
+  textWCache.set(key, w);
+  return w;
+}
 
 // bloom nameplates at far zoom: engraved pewter tablets soldered into the leading, never colliding or clipping
 const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [];
-let nameFontsReady = false;
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { nameFontsReady = true; nameRef.length = 0; });
+let nameFontsReady = false, namesFading = false;
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { nameFontsReady = true; nameRef.length = 0; textWCache.clear(); if (sched) sched.nudge(); });
 
 function splitTwoLines(s) {
   const words = String(s).trim().split(/\s+/);
@@ -895,9 +925,15 @@ function placeNames(occupied, alpha, panels = []) {
   const k = reduced ? 1 : 1 - Math.exp(-frameDt / 0.16);
   if (alpha <= 0.01) {
     state.nameRects = [];
+    namesFading = false;
     for (let c = 0; c < W.C; c++) {
-      nameA[c] += (0 - nameA[c]) * k;
-      nameEls[c].style.opacity = nameA[c] < 0.01 ? 0 : nameA[c].toFixed(3);
+      if (nameA[c] > 0) {
+        nameA[c] += (0 - nameA[c]) * k;
+        if (nameA[c] < 0.01) nameA[c] = 0;
+        else namesFading = true;
+      }
+      const op = nameA[c] < 0.01 ? '0' : nameA[c].toFixed(3);
+      if (nameEls[c]._op !== op) { nameEls[c].style.opacity = op; nameEls[c]._op = op; }
       if (nameA[c] > 0.01 && nameBox[c] && !state.ambient) state.nameRects.push([...nameBox[c], Math.min(1, nameA[c] * 1.25)]);
     }
     return [];
@@ -965,16 +1001,24 @@ function placeNames(occupied, alpha, panels = []) {
       nameWrap[c] = ok.wrap;
       el.querySelector('.n').textContent = ok.wrap ? ref.two : ref.one;
     }
-    el.style.fontSize = ok.fs.toFixed(1) + 'px';
-    el.style.transform = `translate3d(${ok.x}px, ${ok.y}px, 0)`;
+    const fsStr = ok.fs.toFixed(1) + 'px';
+    if (el._fs !== fsStr) { el.style.fontSize = fsStr; el._fs = fsStr; }
+    const trStr = `translate3d(${ok.x}px, ${ok.y}px, 0)`;
+    if (el._tr !== trStr) { el.style.transform = trStr; el._tr = trStr; }
     // exact soldered nameplate box for sharp seam/bloom cutout (no soft halo spillover)
     nameBox[c] = [ok.x - 1, ok.y - 1, ok.x + ok.w + 1, ok.y + ok.h + 1];
   }
   state.nameRects = [];
+  namesFading = false;
   for (let c = 0; c < W.C; c++) {
-    nameA[c] += ((nameGoal[c] || 0) - nameA[c]) * k;
-    if (!nameGoal[c] && nameA[c] < 0.01) nameA[c] = 0;
-    nameEls[c].style.opacity = nameA[c].toFixed(3);
+    const goal = nameGoal[c] || 0;
+    if (nameA[c] !== goal) {
+      nameA[c] += (goal - nameA[c]) * k;
+      if (Math.abs(goal - nameA[c]) < 0.006 || (!goal && nameA[c] < 0.01)) nameA[c] = goal;
+      else namesFading = true;
+    }
+    const op = nameA[c] === 0 ? '0' : nameA[c].toFixed(3);
+    if (nameEls[c]._op !== op) { nameEls[c].style.opacity = op; nameEls[c]._op = op; }
     if (nameA[c] > 0.005 && nameBox[c] && !state.ambient) state.nameRects.push([...nameBox[c], Math.min(1, nameA[c] * 1.25)]);
   }
   return placed;
@@ -984,12 +1028,10 @@ function placeNames(occupied, alpha, panels = []) {
 const insPool = []; const insShown = new Map(); const insFading = new Map();
 function inscriptionCaps() { return state.ambient ? 60 : 160; }
 function hideInsInstant(el) {
-  el.style.transition = 'none';
+  el.style.visibility = 'hidden';
   el.classList.remove('on');
-  el.style.opacity = '0';
-  void el.offsetWidth;
-  el.style.transition = '';
-  el.style.opacity = '';
+  el._w = el._h = el._tfs = el._qfs = el._ql = el._pt = el._tr = null;
+  el._hdim = false;
   insPool.push(el);
 }
 function placeInscriptions(nameAlpha, panels = []) {
@@ -1016,7 +1058,7 @@ function placeInscriptions(nameAlpha, panels = []) {
     cand.push(i);
     if (cand.length >= inscriptionCaps()) break;
   }
-  const keep = new Set(); const occupied = [];
+  const keep = new Set(); const occupied = []; const newlyAdded = [];
   let quotes = 0;
   for (const i of cand) {
     const rpx = W.incR[i] * z;
@@ -1053,27 +1095,35 @@ function placeInscriptions(nameAlpha, panels = []) {
     if (!el && insFading.has(i)) { el = insFading.get(i).el; insFading.delete(i); insShown.set(i, el); el.classList.add('on'); }
     const mode = q ? 'q' : 't';
     if (!el || el._mode !== mode) {
-      if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); insShown.set(i, el); }
+      if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); el.style.visibility = ''; insShown.set(i, el); }
       el._mode = mode;
       const pv = W.prov[i];
       el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
       el._q = !!q;
-      requestAnimationFrame(() => { if (insShown.get(i) === el) el.classList.add('on'); });
+      el._hdim = false;
+      newlyAdded.push([i, el]);
     }
-    el.classList.toggle('hdim', !!(hoverDimming && W.fT && W.fT[i] < 0.45));
-    el.style.width = boxW.toFixed(1) + 'px';
-    el.style.height = boxH.toFixed(1) + 'px';
-    el.style.setProperty('--tfs', tfs.toFixed(1) + 'px');
+    const hdim = !!(hoverDimming && W.fT && W.fT[i] < 0.45);
+    if (el._hdim !== hdim) { el.classList.toggle('hdim', hdim); el._hdim = hdim; }
+    const wStr = boxW.toFixed(1) + 'px', hStr = boxH.toFixed(1) + 'px', tfsStr = tfs.toFixed(1) + 'px';
+    if (el._w !== wStr) { el.style.width = wStr; el._w = wStr; }
+    if (el._h !== hStr) { el.style.height = hStr; el._h = hStr; }
+    if (el._tfs !== tfsStr) { el.style.setProperty('--tfs', tfsStr); el._tfs = tfsStr; }
     if (q) {
       const qfs = Math.max(13 * vps, Math.min(16 * vps, rpx * 0.088));
       const avail = boxH - (lines * tfs * 1.18) - 10 - (real ? rpx * 0.12 : 0);
       const ql = Math.max(1, Math.floor(avail / (qfs * 1.36)));
-      el.style.setProperty('--qfs', qfs.toFixed(1) + 'px');
-      el.style.setProperty('--ql', ql);
-      el.style.paddingTop = (real ? rpx * 0.12 : 0).toFixed(1) + 'px';
-    } else el.style.paddingTop = (real ? Math.min(rpx * 0.16, 14 * vps) : 0).toFixed(1) + 'px';
-    el.style.transform = `translate3d(${(sx - boxW / 2).toFixed(1)}px, ${(sy - boxH / 2).toFixed(1)}px, 0)`;
+      const qfsStr = qfs.toFixed(1) + 'px', ptStr = (real ? rpx * 0.12 : 0).toFixed(1) + 'px';
+      if (el._qfs !== qfsStr) { el.style.setProperty('--qfs', qfsStr); el._qfs = qfsStr; }
+      if (el._ql !== ql) { el.style.setProperty('--ql', ql); el._ql = ql; }
+      if (el._pt !== ptStr) { el.style.paddingTop = ptStr; el._pt = ptStr; }
+    } else {
+      const ptStr = (real ? Math.min(rpx * 0.16, 14 * vps) : 0).toFixed(1) + 'px';
+      if (el._pt !== ptStr) { el.style.paddingTop = ptStr; el._pt = ptStr; }
+    }
+    const trStr = `translate3d(${(sx - boxW / 2).toFixed(1)}px, ${(sy - boxH / 2).toFixed(1)}px, 0)`;
+    if (el._tr !== trStr) { el.style.transform = trStr; el._tr = trStr; }
     el._rect = rect;
     keep.add(i);
     occupied.push(rect);
@@ -1101,6 +1151,11 @@ function placeInscriptions(nameAlpha, panels = []) {
       f.el.style.transform = `translate3d(${(sx - boxW / 2).toFixed(1)}px, ${(sy - boxH / 2).toFixed(1)}px, 0)`;
     }
   }
+  if (newlyAdded.length) {
+    requestAnimationFrame(() => {
+      for (const [i, el] of newlyAdded) if (insShown.get(i) === el) el.classList.add('on');
+    });
+  }
   return occupied;
 }
 
@@ -1115,12 +1170,16 @@ function updateTip() {
   const crumb = lotHeadNm.toLowerCase() !== clName.toLowerCase() ? `${esc(clName)} › ${esc(lotHeadNm)}` : esc(clName);
   el.innerHTML = `<div class="tt ${pv >= 2 ? 'agent a' + pv : ''}">${esc(nd.label)}</div><div class="mm">${realTypeName(i)} · ${PROV_LONG[pv]}${yr ? ' · ' + esc(yr) : ''}</div><div class="mm">${crumb} · ${W.deg[i]} relation${W.deg[i] === 1 ? '' : 's'}</div>`;
   el.classList.add('on');
+  const r = el.getBoundingClientRect();
+  el._tw = r.width; el._th = r.height; el._tr = '';
 }
 function positionTip() {
   const el = $('#tip'); if (!el.classList.contains('on')) return;
-  const [mx, my] = state.mouse; const r = el.getBoundingClientRect();
-  let x = mx + 16, y = my + 18; if (x + r.width > state.W - 12) x = mx - r.width - 16; if (y + r.height > state.H - 12) y = my - r.height - 16;
-  el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  const [mx, my] = state.mouse;
+  const w = el._tw || el.offsetWidth, h = el._th || el.offsetHeight;
+  let x = mx + 16, y = my + 18; if (x + w > state.W - 12) x = mx - w - 16; if (y + h > state.H - 12) y = my - h - 16;
+  const tr = `translate3d(${x}px, ${y}px, 0)`;
+  if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
 }
 
 // ------------------------------------------------------------------------------ the glazier's ticket (detail)
@@ -1377,12 +1436,22 @@ function buildLegend() {
   track.addEventListener('pointerup', () => { drag = false; });
   track.addEventListener('dblclick', () => { state.yearTarget = YEAR_END; state.yearRate = 3; });
 })();
+let _scrubEls = null, _scrubPct = '', _scrubTxt = null;
 function updateScrub() {
+  if (!_scrubEls) _scrubEls = { knob: $('#scrub .knob'), fill: $('#scrub .fill'), now: $('#scrub .now') };
   const t = (Math.min(state.year, YEAR_END) - 2011) / (YEAR_END - 2011);
-  $('#scrub .knob').style.left = (Math.max(0, Math.min(1, t)) * 100).toFixed(2) + '%';
-  $('#scrub .fill').style.width = (Math.max(0, Math.min(1, t)) * 100).toFixed(2) + '%';
+  const pct = (Math.max(0, Math.min(1, t)) * 100).toFixed(2) + '%';
+  if (pct !== _scrubPct) {
+    _scrubPct = pct;
+    if (_scrubEls.knob) _scrubEls.knob.style.left = pct;
+    if (_scrubEls.fill) _scrubEls.fill.style.width = pct;
+  }
   const y = Math.floor(state.year);
-  $('#scrub .now').textContent = state.year >= YEAR_END - 0.01 ? '' : (y < 2011 ? '' : String(y));
+  const txt = state.year >= YEAR_END - 0.01 ? '' : (y < 2011 ? '' : String(y));
+  if (txt !== _scrubTxt) {
+    _scrubTxt = txt;
+    if (_scrubEls.now) _scrubEls.now.textContent = txt;
+  }
 }
 
 // ------------------------------------------------------------------------------ ambient: the sun moves, the window travels, seams are laid
@@ -1512,7 +1581,7 @@ function enterFrom(f) {
   const r = resolveFocus(f); if (!r) return;
   if (r.bloom !== undefined) { setView(...bloomFrame(r.bloom)); return; }
   const i = r.cell; setView(W.incX[i], W.incY[i], cellZoom(i, 260));
-  setTimeout(() => { if (!state.ambient && state.lastInput === 0) { const v = bloomFrame(W.cl[i]); flyTo(W.incX[i], W.incY[i], v[2] * 1.6, 1.4); } }, 1800);
+  setTimeout(() => { if (!state.ambient && state.lastInput === 0) { const v = bloomFrame(W.cl[i]); flyTo(W.incX[i], W.incY[i], v[2] * 1.6, 1.4); sched.wake(); } }, 1800);
 }
 
 // ============================================================================== round three: the agents' hand
@@ -1589,10 +1658,14 @@ function initRestoration() {
     recEl.addEventListener('pointerleave', () => { rest.recordHover = false; });
   }
   window.graph = {
-    direct, context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
-    ask: (id, agent) => ask(id, agentOf(agent) || 1), propose: (agent, id) => propose(agent ? agentOf(agent) : 0, id),
-    record: () => rest.log.map(entryJSON), untouched: (on) => setUntouched(on === undefined ? !rest.untouched : !!on),
-    stepBack, revert: revertAll, keep: (name) => keepView(name), views: listViews, restore: restoreView,
+    direct: (list, opts) => { sched.wake(); return direct(list, opts); },
+    context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
+    ask: (id, agent) => { sched.wake(); return ask(id, agentOf(agent) || 1); },
+    propose: (agent, id) => { sched.wake(); return propose(agent ? agentOf(agent) : 0, id); },
+    record: () => rest.log.map(entryJSON), untouched: (on) => { sched.wake(); return setUntouched(on === undefined ? !rest.untouched : !!on); },
+    stepBack: () => { sched.wake(); return stepBack(); }, revert: () => { sched.wake(); return revertAll(); },
+    keep: (name) => { sched.wake(); return keepView(name); }, views: listViews,
+    restore: (name) => { sched.wake(); return restoreView(name); },
     verbs: () => DIRECTIVES.map(([verb, does]) => ({ verb, does })),
   };
   paintPlaque(); renderRecord();
@@ -2888,15 +2961,18 @@ function measureContrast() {
   out.sort((a, b) => a.ratio - b.ratio);
   return out;
 }
-function frame(now) {
-  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now; frameDt = dt; state.time += dt;
+let lastNodecor = null, arrEasing = false, figAnimating = false;
+function frame(now, dt, wind) {
+  lastT = now; frameDt = dt; state.time += dt; state.decoTime += dt * wind;
+  if (cartoon.running) cartoon.draw(now);
   if (!W.fT) initFocus();
   updateCamera(dt);
   updateAmbient(dt);
   updateHover(now);
   // decoration toggle eases (a visible event)
   state.decor += (state.decorTarget - state.decor) * (reduced ? 1 : 1 - Math.exp(-dt / 0.28)); if (Math.abs(state.decor - state.decorTarget) < 0.002) state.decor = state.decorTarget;
-  document.body.classList.toggle('nodecor', state.decorTarget < 0.5);
+  const nodecor = state.decorTarget < 0.5;
+  if (nodecor !== lastNodecor) { lastNodecor = nodecor; document.body.classList.toggle('nodecor', nodecor); }
   // the year
   if (state.yearRate) { if (state.year < state.yearTarget) state.year = Math.min(state.yearTarget, state.year + dt * state.yearRate); else state.year = Math.max(state.yearTarget, state.year - dt * state.yearRate); if (state.year === state.yearTarget) state.yearRate = state.yearTarget >= YEAR_END - 1e-3 ? 0 : state.yearRate; }
   updateScrub();
@@ -2904,27 +2980,31 @@ function frame(now) {
   // the hour (decoration): the real clock, or a time-lapse in ambient (an hour every 25 s); held still under reduced motion
   if (!reduced) {
     if (state.ambient) { const nightH = state.hour > 21.5 || state.hour < 5; state.hour = (state.hour + dt / (nightH ? 8 : 25)) % 24; arr.hourCur = arr.hourGoal = state.hour; }
-    else if (!state.hourFixed && Math.floor(state.time) % 30 === 0) { state.hour = nowHour(); arr.hourGoal = state.hour; }
-    state.glint += dt * 0.55 * state.decor;
+    else if (!state.hourFixed && Math.abs(Date.now() - hourReadAt) > 30000) { hourReadAt = Date.now(); state.hour = nowHour(); arr.hourGoal = state.hour; }
+    state.glint += dt * 0.55 * state.decor * wind;
   }
   // smooth transitions for hour, weather behind the glass, room lamp, and lantern
   if (arr.hourCur === null) arr.hourCur = state.hour;
   if (arr.hourGoal === null) arr.hourGoal = state.hour;
   const lk = reduced ? 1 : 1 - Math.exp(-dt / 0.42);
+  let easing = false;
   let dh = arr.hourGoal - arr.hourCur;
   if (dh > 12) dh -= 24; else if (dh < -12) dh += 24;
   if (Math.abs(dh) < 0.005) arr.hourCur = arr.hourGoal;
-  else arr.hourCur = ((arr.hourCur + dh * lk) % 24 + 24) % 24;
+  else { arr.hourCur = ((arr.hourCur + dh * lk) % 24 + 24) % 24; easing = true; }
   state.hour = arr.hourCur;
   for (let k = 0; k < 4; k++) {
     arr.weatherCur[k] += (arr.weatherGoal[k] - arr.weatherCur[k]) * lk;
-    if (Math.abs(arr.weatherGoal[k] - arr.weatherCur[k]) < 0.002) arr.weatherCur[k] = arr.weatherGoal[k];
+    if (Math.abs(arr.weatherGoal[k] - arr.weatherCur[k]) < 0.002) arr.weatherCur[k] = arr.weatherGoal[k]; else easing = true;
     arr.craftCur[k] += (arr.craftGoal[k] - arr.craftCur[k]) * lk;
-    if (Math.abs(arr.craftGoal[k] - arr.craftCur[k]) < 0.002) arr.craftCur[k] = arr.craftGoal[k];
+    if (Math.abs(arr.craftGoal[k] - arr.craftCur[k]) < 0.002) arr.craftCur[k] = arr.craftGoal[k]; else easing = true;
   }
   for (let k = 0; k < 3; k++) {
     if (arr.spotCur[2] < 1e-3 && arr.spotGoalPos[2] > 0) arr.spotCur[k] = arr.spotGoalPos[k];
-    else arr.spotCur[k] += (arr.spotGoalPos[k] - arr.spotCur[k]) * lk;
+    else {
+      arr.spotCur[k] += (arr.spotGoalPos[k] - arr.spotCur[k]) * lk;
+      if (Math.abs(arr.spotGoalPos[k] - arr.spotCur[k]) < 1e-3) arr.spotCur[k] = arr.spotGoalPos[k]; else easing = true;
+    }
   }
   state.sun = sunAt(state.hour);
   // semantic zoom: set alphas
@@ -2951,17 +3031,41 @@ function frame(now) {
   updateStateTex(dt);
   updateSweep(dt);
   arr.spotOn = reduced ? arr.spotGoal : arr.spotOn + (arr.spotGoal - arr.spotOn) * (1 - Math.exp(-dt / 0.35));
+  if (Math.abs(arr.spotGoal - arr.spotOn) < 0.003) arr.spotOn = arr.spotGoal; else easing = true;
+  arrEasing = easing;
   drawFigures(placedNames, occ);
+  figAnimating = !reduced && rest.cur && !rest.untouched && rest.cur.figures.some((f) => f.born && (now - f.born) < 880);
   updateProposals(now);
   if (rest.open && rest.ctxOpen && now - (rest.ctxT || 0) > 1000) { rest.ctxT = now; const pre = document.querySelector("#ctx pre"); if (pre) pre.textContent = context(); }
   const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) : state.year;
   const sw = arr.sweep;
   const sweepU = sw ? [(sw.t * sw.t * (3 - 2 * sw.t)) * sw.maxD, sw.origin[0], sw.origin[1], sw.agent] : [-1, 0, 0, 0];
-  lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.time, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(state.hour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
+  lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(state.hour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
   R.draw(lastView);
   updateHud(dt);
-  requestAnimationFrame(frame);
 }
+
+function isBusy() {
+  if (cartoon.running || cameraMoving() || state.ambient) return true;
+  if (Math.abs(state.decor - state.decorTarget) > 0.002) return true;
+  if (state.yearRate !== 0) return true;
+  if (arrEasing || arr.sweep || stateTexBusy || namesFading || insFading.size > 0 || figAnimating) return true;
+  if (rest.busy || rest.asking || rest.releading || rest.tourActive) return true;
+  if (rest.open && rest.recordCollapseAt > 0) return true;
+  const zf = fitZoom ? state.zoom / fitZoom : 1;
+  if (!state.ambient && state.mouse[0] >= 0 && $('#search').hidden) {
+    if (state.hoverCand !== state.hover && (zf < 1.65 || state.hoverMoved)) return true;
+    if (state.hoverMoved && state.hover >= 0 && zf >= 1.65 && !state.hoverDim) return true;
+  }
+  return false;
+}
+
+const sched = createRest({
+  busy: isBusy,
+  hasDecor: () => state.decor > 0.01,
+  keepWind: () => state.ambient,
+  onResize: () => { if (ready) resize(); },
+});
 
 // ---- parent-window postMessage bridge (unified Round 3C reply shape)
 addEventListener('message', async (ev) => {
@@ -2975,6 +3079,7 @@ addEventListener('message', async (ev) => {
   };
   try {
     if (!ready) await whenReady;
+    sched.wake();
     const instant = (performance.now() - rest.lastRevertAt) <= 1000;
     if (instant) rest.lastRevertAt = performance.now();
     const results = await direct(d.list, { via: 'parent', instant });
@@ -2992,7 +3097,7 @@ addEventListener('message', async (ev) => {
 
 setTimeout(boot, 30);
 
-// shell control bridge: { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend', on } from the
+// shell control bridge: { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }.
 window.addEventListener('message', (e) => {
   const m = e.data;
@@ -3002,7 +3107,8 @@ window.addEventListener('message', (e) => {
     if (m.op === 'revert') { window.graph.revert(); ok = true; }
     else if (m.op === 'untouched') { window.graph.untouched(!!m.on); ok = true; }
     else if (m.op === 'stepBack') { ok = Boolean(window.graph.stepBack()); }
-    else if (m.op === 'legend') { toggleLegend(m.on === undefined ? undefined : !!m.on); ok = true; }
+    else if (m.op === 'legend') { toggleLegend(m.on === undefined ? undefined : !!m.on); sched.wake(); ok = true; }
+    else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });
