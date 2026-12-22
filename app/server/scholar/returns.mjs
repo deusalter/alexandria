@@ -221,6 +221,7 @@ function normalizeMarkRecord(raw, fallbackWorkId) {
 
   return {
     id: raw.id.trim(),
+    key: `${workId}/${raw.id.trim()}`,
     kind: typeof raw.kind === 'string' && raw.kind.trim() ? raw.kind.trim() : 'mark',
     date: dateStr,
     workId,
@@ -236,6 +237,57 @@ function normalizeMarkRecord(raw, fallbackWorkId) {
     combinedText,
     stems: profile.stems,
   };
+}
+
+/**
+ * What an event remembers of the passage it was about. An id alone is not enough: the sync merge
+ * renames one of two notes that were given the same id on two computers. These are the fields the merge
+ * itself compares, and none of them changes when a note is edited. The quote is kept as a hash, so the
+ * log holds no words.
+ */
+function passageOf(mark) {
+  return {
+    target: mark.target,
+    start: mark.start,
+    end: mark.end,
+    quoteHash: crypto.createHash('sha256').update(mark.quote).digest('hex').slice(0, 16),
+  };
+}
+
+function passageKey(workId, passage) {
+  return JSON.stringify([workId, passage?.target, passage?.start, passage?.end, passage?.quoteHash]);
+}
+
+/**
+ * Finds the mark an event was about: the same passage in the same book, under the same id or under
+ * the `<id>-<hash>` the sync merge gave it. History never moves to a different passage.
+ */
+function makeEventMatcher(marks) {
+  const byPassage = new Map();
+  for (const mark of marks) {
+    const key = passageKey(mark.workId, passageOf(mark));
+    if (!byPassage.has(key)) byPassage.set(key, []);
+    byPassage.get(key).push(mark);
+  }
+  return (ev) => {
+    if (!ev.passage || typeof ev.passage !== 'object') return null;
+    const same = byPassage.get(passageKey(ev.workId, ev.passage)) || [];
+    return same.find((m) => m.id === ev.annotationId)
+      || same.find((m) => m.id.startsWith(`${ev.annotationId}-`))
+      || null;
+  };
+}
+
+function findMark(marks, annotationId, workId) {
+  const found = marks.filter((m) => m.id === annotationId && (!workId || m.workId === workId));
+  if (found.length === 0) throw httpError(404, `Mark "${annotationId}" not found.`);
+  if (found.length > 1) throw httpError(409, `Two books have a mark "${annotationId}". Say which with workId.`);
+  return found[0];
+}
+
+function clockOf(now) {
+  const ms = now == null ? NaN : new Date(now).getTime();
+  return Number.isFinite(ms) ? ms : Date.now();
 }
 
 /**
@@ -290,8 +342,8 @@ async function loadAllMarks(archiveDir) {
     const entry = bucket.files.get(fileName);
     if (!entry) continue;
     for (const m of entry.marks) {
-      if (seenIds.has(m.id)) continue;
-      seenIds.add(m.id);
+      if (seenIds.has(m.key)) continue;
+      seenIds.add(m.key);
       allMarks.push(m);
     }
   }
@@ -345,8 +397,10 @@ function parseIsoMs(val) {
 /**
  * Read and fold <archive>/scholar/returns.jsonl deterministically by (at, id).
  * Always reads the single canonical path so sync conflict copies are ignored.
+ * `byMark` is keyed by mark.key; events whose passage is no longer marked belong to no mark.
  */
-export async function readReturnsLogState(archiveDir) {
+export async function readReturnsLogState(archiveDir, marks = null) {
+  const matchEvent = makeEventMatcher(marks || await loadAllMarks(archiveDir));
   const filePath = returnsLogPath(archiveDir);
   let raw = '';
   try {
@@ -369,15 +423,15 @@ export async function readReturnsLogState(archiveDir) {
     return String(a.id).localeCompare(String(b.id));
   });
 
-  const byAnnotation = new Map();
+  const byMark = new Map();
   const lastLead = { today: null, chapter: null, any: null };
 
-  const ensureMarkState = (annotationId, workId) => {
-    let st = byAnnotation.get(annotationId);
+  const ensureMarkState = (mark) => {
+    let st = byMark.get(mark.key);
     if (!st) {
       st = {
-        annotationId,
-        workId: workId || null,
+        annotationId: mark.id,
+        workId: mark.workId,
         letGo: false,
         letGoAt: null,
         lastShownAt: null,
@@ -388,16 +442,24 @@ export async function readReturnsLogState(archiveDir) {
         restUntil: null,
         answers: [],
       };
-      byAnnotation.set(annotationId, st);
-    } else if (!st.workId && workId) {
-      st.workId = workId;
+      byMark.set(mark.key, st);
     }
     return st;
   };
 
   for (const ev of events) {
-    const st = ensureMarkState(ev.annotationId, ev.workId || null);
     const at = typeof ev.at === 'string' ? ev.at : null;
+    const mark = matchEvent(ev);
+
+    // A book that led still counts as having led when its mark is gone.
+    if (ev.type === 'shown' && ev.lead === true) {
+      const surf = ALLOWED_SURFACES.has(ev.surface) ? ev.surface : 'today';
+      const leadRec = { markKey: mark?.key || null, workId: ev.workId || null, at, surface: surf };
+      lastLead[surf] = leadRec;
+      lastLead.any = leadRec;
+    }
+    if (!mark) continue;
+    const st = ensureMarkState(mark);
 
     if (ev.type === 'shown') {
       st.lastShownAt = at || st.lastShownAt;
@@ -409,20 +471,8 @@ export async function readReturnsLogState(archiveDir) {
           st.restUntil = ev.restUntil;
         }
       }
-      if (ev.lead === true) {
-        const surf = ALLOWED_SURFACES.has(ev.surface) ? ev.surface : 'today';
-        const leadRec = {
-          annotationId: ev.annotationId,
-          workId: ev.workId || st.workId || null,
-          at,
-          surface: surf,
-        };
-        lastLead[surf] = leadRec;
-        lastLead.any = leadRec;
-      }
     } else if (ev.type === 'keep') {
-      st.letGo = false;
-      st.letGoAt = null;
+      // Only an explicit restore brings back what was let go: this may come from a computer that did not know.
       st.keepCount += 1;
       st.lastActedAt = at || st.lastActedAt;
       st.lastAction = 'keep';
@@ -442,8 +492,6 @@ export async function readReturnsLogState(archiveDir) {
       st.lastAction = 'restore';
       st.restUntil = null;
     } else if (ev.type === 'answer') {
-      st.letGo = false;
-      st.letGoAt = null;
       st.lastActedAt = at || st.lastActedAt;
       st.lastAction = 'answer';
       if (typeof ev.restUntil === 'string' && ev.restUntil) {
@@ -460,7 +508,7 @@ export async function readReturnsLogState(archiveDir) {
     }
   }
 
-  return { events, byAnnotation, lastLead };
+  return { events, byMark, lastLead };
 }
 
 /**
@@ -790,23 +838,17 @@ async function resolveMarkInBook(archiveDir, mark, chapterCache) {
 }
 
 // ---------------------------------------------------------------------------
-// Plain-English unseen label (calm, never overdue)
+// Plain-English unseen label: when it was marked, never how long ago
 // ---------------------------------------------------------------------------
 
-function formatUnseenLabel(ageDays) {
-  if (ageDays >= 365) {
-    const years = Math.floor(ageDays / 365);
-    return years === 1 ? 'Marked a year ago, unseen since' : `Marked ${years} years ago, unseen since`;
-  }
-  if (ageDays >= 60) {
-    const months = Math.floor(ageDays / 30);
-    return `Marked ${months} months ago, unseen since`;
-  }
-  if (ageDays >= 28) {
-    const weeks = Math.floor(ageDays / 7);
-    return `Marked ${weeks} weeks ago, unseen since`;
-  }
-  return `Marked ${Math.floor(ageDays)} days ago, unseen since`;
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'];
+
+function formatUnseenLabel(markedMs, nowMs) {
+  const marked = new Date(markedMs);
+  const year = marked.getUTCFullYear();
+  const month = MONTHS[marked.getUTCMonth()];
+  return year === new Date(nowMs).getUTCFullYear() ? `Marked in ${month}` : `Marked in ${month} ${year}`;
 }
 
 function buildCorpusStats(activeMarks) {
@@ -833,10 +875,7 @@ function markLinksToTarget(mark, workId, textId) {
 // ---------------------------------------------------------------------------
 
 export async function getReturningMarks(archiveDir, options = {}) {
-  const nowDate = options.now instanceof Date
-    ? options.now
-    : (options.now ? new Date(options.now) : new Date());
-  const nowMs = Number.isFinite(nowDate.getTime()) ? nowDate.getTime() : Date.now();
+  const nowMs = clockOf(options.now);
   const generatedAt = new Date(nowMs).toISOString();
 
   const limitStr = options.limit != null ? String(options.limit).trim() : '';
@@ -867,20 +906,16 @@ export async function getReturningMarks(archiveDir, options = {}) {
     throw httpError(400, 'Invalid manuscriptId.');
   }
 
-  const [allMarks, logState, stateWrap, openQuestions] = await Promise.all([
-    loadAllMarks(archiveDir),
-    readReturnsLogState(archiveDir),
+  const allMarks = await loadAllMarks(archiveDir);
+  const [logState, stateWrap, openQuestions] = await Promise.all([
+    readReturnsLogState(archiveDir, allMarks),
     getState(archiveDir).catch(() => ({ state: {} })),
     loadOpenQuestions(archiveDir),
   ]);
   const appState = stateWrap && typeof stateWrap.state === 'object' && stateWrap.state ? stateWrap.state : {};
 
   // Rule: what was let go is NEVER eligible and NEVER used as a reason or corpus signal for anything again.
-  const letGoIds = new Set();
-  for (const [id, st] of logState.byAnnotation.entries()) {
-    if (st.letGo) letGoIds.add(id);
-  }
-  const activeMarks = allMarks.filter((m) => !letGoIds.has(m.id));
+  const activeMarks = allMarks.filter((m) => !logState.byMark.get(m.key)?.letGo);
   if (activeMarks.length === 0) {
     return { surface, generatedAt, context: {}, items: [] };
   }
@@ -946,7 +981,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
   // Filter marks eligible right now (never resting, never let-go, never accumulating overdue debt)
   const eligible = [];
   for (const mark of activeMarks) {
-    const st = logState.byAnnotation.get(mark.id) || null;
+    const st = logState.byMark.get(mark.key) || null;
     if (st && st.restUntil) {
       const restMs = parseIsoMs(st.restUntil);
       if (Number.isFinite(restMs) && nowMs < restMs) continue;
@@ -1105,7 +1140,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
               weight: Math.min(ageDays, 365) / 365 + (mark.note.trim() ? 0.25 : 0),
               reason: {
                 kind: 'unseen',
-                label: formatUnseenLabel(ageDays),
+                label: formatUnseenLabel(createdMs, nowMs),
                 ref: null,
                 title: null,
                 route: null,
@@ -1138,41 +1173,41 @@ export async function getReturningMarks(archiveDir, options = {}) {
   eligible.sort((a, b) => {
     if (a.tier !== b.tier) return a.tier - b.tier;
     if (Math.abs(b.weight - a.weight) > 1e-9) return b.weight - a.weight;
-    return naturalSort(a.mark.id, b.mark.id);
+    return naturalSort(a.mark.id, b.mark.id) || naturalSort(a.mark.workId, b.mark.workId);
   });
 
-  // Rule: the same book or passage never leads twice in a row.
+  // Rule: the same book or passage does not lead twice in a row while another one qualifies.
   const prevLead = logState.lastLead[surface] || logState.lastLead.any;
   const pickLead = () => {
     if (!prevLead) return eligible[0];
     const diffBook = eligible.find(
-      (c) => c.mark.workId !== prevLead.workId && c.mark.id !== prevLead.annotationId
+      (c) => c.mark.workId !== prevLead.workId
     );
     if (diffBook) return diffBook;
-    const diffMark = eligible.find((c) => c.mark.id !== prevLead.annotationId);
+    const diffMark = eligible.find((c) => c.mark.key !== prevLead.markKey);
     if (diffMark) return diffMark;
     return eligible[0];
   };
 
   const leadChoice = pickLead();
   const selected = [leadChoice];
-  const usedIds = new Set([leadChoice.mark.id]);
+  const usedIds = new Set([leadChoice.mark.key]);
   const usedWorks = new Set([leadChoice.mark.workId]);
 
   // First pass: prefer distinct books so one book never dominates
   for (const cand of eligible) {
     if (selected.length >= limit) break;
-    if (usedIds.has(cand.mark.id) || usedWorks.has(cand.mark.workId)) continue;
+    if (usedIds.has(cand.mark.key) || usedWorks.has(cand.mark.workId)) continue;
     selected.push(cand);
-    usedIds.add(cand.mark.id);
+    usedIds.add(cand.mark.key);
     usedWorks.add(cand.mark.workId);
   }
   // Second pass: allow additional passages from already-represented books if fewer distinct books qualified
   for (const cand of eligible) {
     if (selected.length >= limit) break;
-    if (usedIds.has(cand.mark.id)) continue;
+    if (usedIds.has(cand.mark.key)) continue;
     selected.push(cand);
-    usedIds.add(cand.mark.id);
+    usedIds.add(cand.mark.key);
   }
 
   // Resolve exact book place & surrounding context for only the small selected handful
@@ -1209,14 +1244,13 @@ export async function getReturningMarks(archiveDir, options = {}) {
     await recordShownReturns(archiveDir, {
       surface,
       contextRef,
-      now: nowDate,
       items: items.map((item, idx) => ({
         annotationId: item.annotationId,
         workId: item.work.id,
         lead: idx === 0,
         reasonKind: item.reason.kind,
       })),
-    });
+    }, { now: nowMs });
   }
 
   return {
@@ -1234,7 +1268,8 @@ export async function getReturningMarks(archiveDir, options = {}) {
 // Public API: recordShownReturns
 // ---------------------------------------------------------------------------
 
-export async function recordShownReturns(archiveDir, body = {}) {
+// `now` is an option for tests, never read from the body: a request cannot date its own history.
+export async function recordShownReturns(archiveDir, body = {}, { now } = {}) {
   assertObject(body, 'Shown payload');
   const surface = body.surface != null && String(body.surface).trim() !== ''
     ? String(body.surface).trim().toLowerCase()
@@ -1252,16 +1287,12 @@ export async function recordShownReturns(archiveDir, body = {}) {
     throw httpError(400, `At most ${MAX_LIMIT} shown items may be recorded at once.`);
   }
 
-  const nowDate = body.now instanceof Date ? body.now : (body.now ? new Date(body.now) : new Date());
-  const nowMs = Number.isFinite(nowDate.getTime()) ? nowDate.getTime() : Date.now();
+  const nowMs = clockOf(now);
   const at = new Date(nowMs).toISOString();
   const restUntil = new Date(nowMs + PASSIVE_COOLDOWN_DAYS * DAY_MS).toISOString();
 
-  const [allMarks, logState] = await Promise.all([
-    loadAllMarks(archiveDir),
-    readReturnsLogState(archiveDir),
-  ]);
-  const markById = new Map(allMarks.map((m) => [m.id, m]));
+  const allMarks = await loadAllMarks(archiveDir);
+  const logState = await readReturnsLogState(archiveDir, allMarks);
 
   const hasExplicitLead = body.items.some((x) => x && x.lead === true);
   const seenIds = new Set();
@@ -1272,14 +1303,11 @@ export async function recordShownReturns(archiveDir, body = {}) {
       throw httpError(400, 'Each shown item must be an object.');
     }
     const annotationId = assertSafeId(String(raw.annotationId || '').trim(), 'annotationId');
-    if (seenIds.has(annotationId)) continue;
-    seenIds.add(annotationId);
-    const mark = markById.get(annotationId);
-    if (!mark) {
-      throw httpError(404, `Mark "${annotationId}" not found.`);
-    }
+    const mark = findMark(allMarks, annotationId, raw.workId);
+    if (seenIds.has(mark.key)) continue;
+    seenIds.add(mark.key);
     // Never record shown for a mark that has been let go.
-    if (logState.byAnnotation.get(annotationId)?.letGo) continue;
+    if (logState.byMark.get(mark.key)?.letGo) continue;
 
     events.push({
       id: makeReturnEventId(nowMs),
@@ -1287,6 +1315,7 @@ export async function recordShownReturns(archiveDir, body = {}) {
       type: 'shown',
       annotationId,
       workId: mark.workId,
+      passage: passageOf(mark),
       surface,
       lead: hasExplicitLead ? raw.lead === true : events.length === 0,
       reasonKind: typeof raw.reasonKind === 'string' && raw.reasonKind.trim() ? raw.reasonKind.trim() : null,
@@ -1303,7 +1332,7 @@ export async function recordShownReturns(archiveDir, body = {}) {
 // Public API: actOnReturningMark (keep | let-go | answer | restore)
 // ---------------------------------------------------------------------------
 
-export async function actOnReturningMark(archiveDir, annotationId, body = {}) {
+export async function actOnReturningMark(archiveDir, annotationId, body = {}, { now } = {}) {
   const cleanId = assertSafeId(String(annotationId || '').trim(), 'annotationId');
   assertObject(body, 'Action payload');
 
@@ -1312,19 +1341,13 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}) {
     throw httpError(400, 'action must be keep, let-go, answer, or restore.');
   }
 
-  const nowDate = body.now instanceof Date ? body.now : (body.now ? new Date(body.now) : new Date());
-  const nowMs = Number.isFinite(nowDate.getTime()) ? nowDate.getTime() : Date.now();
+  const nowMs = clockOf(now);
   const at = new Date(nowMs).toISOString();
 
-  const [allMarks, logState] = await Promise.all([
-    loadAllMarks(archiveDir),
-    readReturnsLogState(archiveDir),
-  ]);
-  const mark = allMarks.find((m) => m.id === cleanId);
-  if (!mark) {
-    throw httpError(404, `Mark "${cleanId}" not found.`);
-  }
-  const prevState = logState.byAnnotation.get(cleanId) || null;
+  const allMarks = await loadAllMarks(archiveDir);
+  const logState = await readReturnsLogState(archiveDir, allMarks);
+  const mark = findMark(allMarks, cleanId, body.workId);
+  const prevState = logState.byMark.get(mark.key) || null;
 
   let event;
   let createdAnswer = null;
@@ -1339,6 +1362,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}) {
       type: 'keep',
       annotationId: cleanId,
       workId: mark.workId,
+      passage: passageOf(mark),
       restDays,
       restUntil,
     };
@@ -1349,6 +1373,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}) {
       type: 'let-go',
       annotationId: cleanId,
       workId: mark.workId,
+      passage: passageOf(mark),
       letGo: true,
     };
   } else if (action === 'restore') {
@@ -1358,6 +1383,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}) {
       type: 'restore',
       annotationId: cleanId,
       workId: mark.workId,
+      passage: passageOf(mark),
       letGo: false,
     };
   } else if (action === 'answer') {
@@ -1428,6 +1454,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}) {
         type: 'answer',
         annotationId: cleanId,
         workId: mark.workId,
+        passage: passageOf(mark),
         answerKind: 'question',
         answerRef: note.id,
         projectId,
@@ -1450,6 +1477,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}) {
         type: 'answer',
         annotationId: cleanId,
         workId: mark.workId,
+        passage: passageOf(mark),
         answerKind: 'memory',
         answerRef: entry.id,
         restUntil,
@@ -1458,8 +1486,8 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}) {
   }
 
   await appendReturnEvents(archiveDir, [event]);
-  const updatedLog = await readReturnsLogState(archiveDir);
-  const updatedState = updatedLog.byAnnotation.get(cleanId) || null;
+  const updatedLog = await readReturnsLogState(archiveDir, allMarks);
+  const updatedState = updatedLog.byMark.get(mark.key) || null;
 
   return {
     ok: true,
@@ -1477,18 +1505,13 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}) {
 // ---------------------------------------------------------------------------
 
 export async function listLetGoMarks(archiveDir) {
-  const [allMarks, logState] = await Promise.all([
-    loadAllMarks(archiveDir),
-    readReturnsLogState(archiveDir),
-  ]);
+  const allMarks = await loadAllMarks(archiveDir);
+  const logState = await readReturnsLogState(archiveDir, allMarks);
 
-  const markById = new Map(allMarks.map((m) => [m.id, m]));
   const letGoEntries = [];
-  for (const [id, st] of logState.byAnnotation.entries()) {
-    if (!st.letGo) continue;
-    const mark = markById.get(id);
-    if (!mark) continue;
-    letGoEntries.push({ mark, st });
+  for (const mark of allMarks) {
+    const st = logState.byMark.get(mark.key);
+    if (st?.letGo) letGoEntries.push({ mark, st });
   }
 
   letGoEntries.sort((a, b) => String(b.st.letGoAt || '').localeCompare(String(a.st.letGoAt || '')) || naturalSort(a.mark.id, b.mark.id));

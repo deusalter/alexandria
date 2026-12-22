@@ -314,6 +314,13 @@ async function nextAnnotationId(archiveDir) {
     }
   }
 
+  // A removed note may still have a history of coming back. Its id is not given to another note.
+  const returnsRaw = await fs.readFile(safeResolve(archiveDir, 'scholar', 'returns.jsonl'), 'utf8').catch(() => '');
+  for (const { obj } of readJsonlLines(returnsRaw)) {
+    const m = /^a-(\d+)$/i.exec(obj?.annotationId || '');
+    if (m) maxNum = Math.max(maxNum, Number(m[1]));
+  }
+
   let next = maxNum + 1;
   let candidate = `a-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate)) {

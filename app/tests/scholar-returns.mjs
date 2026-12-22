@@ -18,6 +18,8 @@ import {
 } from '../server/scholar/returns.mjs';
 import { classifyArchiveFile } from '../server/sync/names.mjs';
 import { mergeJsonlContent } from '../server/sync/merge.mjs';
+import { reconcileSyncArchive } from '../server/sync/engine.mjs';
+import { createAnnotation, deleteAnnotation, restoreAnnotation, updateAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
 
@@ -291,8 +293,8 @@ await check('for=today returns empty when nothing qualifies, and surfaces writin
     const b = byId.get('a-botany-old');
     assert.ok(b, 'Old Alpine Herbarium mark should return as long unseen');
     assert.equal(b.reason.kind, 'unseen');
-    assert.match(b.reason.label, /unseen since/i);
-    assert.doesNotMatch(b.reason.label, /overdue/i);
+    // When it was marked, never how long it has waited
+    assert.equal(b.reason.label, 'Marked in September');
 
     // Also verify `reading` reason in for=today when reading t-botany-1 (without Studio draft)
     await fs.writeFile(path.join(dir, 'state.json'), JSON.stringify({ 'last.reader': 't-botany-1' }));
@@ -417,7 +419,7 @@ await check('same book/passage never leads twice in a row, never accumulates whi
     // Let go of a mark: stops returning, appears in let-go list, and never alters notes/*.jsonl
     const notesPath = path.join(dir, 'notes', `${firstLeadWork}.jsonl`);
     const beforeBytes = await fs.readFile(notesPath, 'utf8');
-    await actOnReturningMark(dir, firstLeadId, { action: 'let-go', now: day10 });
+    await actOnReturningMark(dir, firstLeadId, { action: 'let-go' }, { now: day10 });
     const afterBytes = await fs.readFile(notesPath, 'utf8');
     assert.equal(afterBytes, beforeBytes, 'notes/*.jsonl must never be modified by let-go');
 
@@ -429,7 +431,7 @@ await check('same book/passage never leads twice in a row, never accumulates whi
     assert.equal(neverBack.items.some((x) => x.annotationId === firstLeadId), false);
 
     // Restore brings it back out of let-go
-    await actOnReturningMark(dir, firstLeadId, { action: 'restore', now: day100 });
+    await actOnReturningMark(dir, firstLeadId, { action: 'restore' }, { now: day100 });
     const letGoAfterRestore = await listLetGoMarks(dir);
     assert.deepEqual(letGoAfterRestore.items, []);
   });
@@ -462,7 +464,7 @@ await check('keep rests calmly, answer saves verbatim to memory or question, and
     const originalBytes = await fs.readFile(notesFile, 'utf8');
 
     // Keep rests for 45 days
-    const kept = await actOnReturningMark(dir, 'a-keep', { action: 'keep', now: day1 });
+    const kept = await actOnReturningMark(dir, 'a-keep', { action: 'keep' }, { now: day1 });
     assert.equal(kept.event.restDays, 45);
     assert.deepEqual((await getReturningMarks(dir, { for: 'today', now: day30 })).items, []);
     const afterRest = await getReturningMarks(dir, { for: 'today', now: day50 });
@@ -474,8 +476,7 @@ await check('keep rests calmly, answer saves verbatim to memory or question, and
       action: 'answer',
       title: 'Revisiting Thamus',
       text: verbatimMemory,
-      now: day50,
-    });
+    }, { now: day50 });
     assert.equal(memAns.answer.kind, 'memory');
     const savedMd = await fs.readFile(path.join(dir, 'memory', 'yours', memAns.answer.entry.source), 'utf8');
     assert.ok(savedMd.endsWith(verbatimMemory), 'Memory entry must keep the person’s exact words verbatim');
@@ -493,8 +494,7 @@ await check('keep rests calmly, answer saves verbatim to memory or question, and
       projectId: project.id,
       questionId: question.id,
       relation: 'supports',
-      now: day50,
-    });
+    }, { now: day50 });
     assert.equal(qAns.answer.kind, 'question');
     const notes = await listResearchNotes(dir, project.id, { kind: 'evidence' });
     assert.equal(notes.length, 1);
@@ -525,14 +525,14 @@ await check('scholar/returns.jsonl auto-merges cleanly across two computers via 
     ]);
 
     // Simulate two offline computers writing independent events to scholar/returns.jsonl
-    const evA = (await actOnReturningMark(dir, 'a-1', { action: 'keep', now: new Date('2026-12-20T09:00:00.000Z') })).event;
+    const evA = (await actOnReturningMark(dir, 'a-1', { action: 'keep' }, { now: new Date('2026-12-20T09:00:00.000Z') })).event;
     const rawCompA = await fs.readFile(returnsLogPath(dir), 'utf8');
     assert.match(evA.id, /^ret-\d+-[a-f0-9]{8}$/);
 
     // Reset log and simulate Computer B acting on a-1 (later) and a-2 offline
     await fs.unlink(returnsLogPath(dir));
-    await actOnReturningMark(dir, 'a-2', { action: 'let-go', now: new Date('2026-12-20T09:05:00.000Z') });
-    await actOnReturningMark(dir, 'a-1', { action: 'let-go', now: new Date('2026-12-20T10:00:00.000Z') });
+    await actOnReturningMark(dir, 'a-2', { action: 'let-go' }, { now: new Date('2026-12-20T09:05:00.000Z') });
+    await actOnReturningMark(dir, 'a-1', { action: 'let-go' }, { now: new Date('2026-12-20T10:00:00.000Z') });
     const rawCompB = await fs.readFile(returnsLogPath(dir), 'utf8');
 
     // Merge with #232's real mergeJsonlContent: zero conflicts!
@@ -544,12 +544,12 @@ await check('scholar/returns.jsonl auto-merges cleanly across two computers via 
     await fs.writeFile(returnsLogPath(dir), reversedLines, 'utf8');
 
     const folded = await readReturnsLogState(dir);
-    assert.equal(folded.byAnnotation.get('a-1')?.letGo, true);
-    assert.equal(folded.byAnnotation.get('a-2')?.letGo, true);
-    assert.equal(folded.byAnnotation.get('a-1')?.keepCount, 1);
+    assert.equal(folded.byMark.get('w-phaedrus/a-1')?.letGo, true);
+    assert.equal(folded.byMark.get('w-charts/a-2')?.letGo, true);
+    assert.equal(folded.byMark.get('w-phaedrus/a-1')?.keepCount, 1);
 
     // One-line swappable matcher hook
-    await actOnReturningMark(dir, 'a-1', { action: 'restore', now: new Date('2026-12-21T09:00:00.000Z') });
+    await actOnReturningMark(dir, 'a-1', { action: 'restore' }, { now: new Date('2026-12-21T09:00:00.000Z') });
     setPassageMatcher((_anchor, cand) => ({
       matched: cand.includes('forgetfulness'),
       weight: 5,
@@ -567,7 +567,106 @@ await check('scholar/returns.jsonl auto-merges cleanly across two computers via 
 });
 
 // ---------------------------------------------------------------------------
-// 6. HTTP routes end-to-end + validation + 1,000-mark performance (< 50 ms)
+// 6. History belongs to the passage, not to an id that is reused or renamed
+// ---------------------------------------------------------------------------
+
+const LATER = new Date(Date.now() + 200 * 24 * 60 * 60 * 1000);
+const mark = (dir, quote, more = {}) =>
+  createAnnotation(dir, { textId: 't-charts-1', block: '0', start: 0, end: quote.length, quote, kind: 'mark', ...more })
+    .then((r) => r.annotation);
+const quotes = (r) => r.items.map((x) => x.quote).sort();
+
+await check('a new mark never inherits what was let go, kept or shown under a removed one, and undo brings its own history back', async () => {
+  await withTempArchive(async (dir) => {
+    const first = await mark(dir, 'first');
+    await actOnReturningMark(dir, first.id, { action: 'let-go' });
+    const removed = await deleteAnnotation(dir, first.id);
+
+    // Even the same passage, or a note on no passage, is a new mark
+    const second = await mark(dir, 'a new thought');
+    const again = await mark(dir, 'first');
+    assert.notEqual(second.id, first.id);
+    assert.deepEqual((await listLetGoMarks(dir)).items, []);
+    assert.deepEqual(quotes(await getReturningMarks(dir, { for: 'today', now: LATER })), ['a new thought', 'first']);
+
+    await restoreAnnotation(dir, first.id, { trash: removed.trash, workId: removed.workId });
+    assert.deepEqual((await listLetGoMarks(dir)).items.map((x) => x.annotationId), [first.id]);
+    assert.equal((await getReturningMarks(dir, { for: 'today', limit: 5, now: LATER })).items.some((x) => x.annotationId === again.id), true);
+
+    // An archive where the id was already given to another passage
+    await actOnReturningMark(dir, second.id, { action: 'let-go' });
+    const file = path.join(dir, 'notes', 'w-charts.jsonl');
+    const raw = await fs.readFile(file, 'utf8');
+    await fs.writeFile(file, raw.replace('"a new thought"', '"another passage"'));
+    assert.deepEqual((await listLetGoMarks(dir)).items.map((x) => x.quote), ['first']);
+
+    // Editing the note keeps the history
+    await updateAnnotation(dir, first.id, { note: 'my words, later' });
+    assert.deepEqual((await listLetGoMarks(dir)).items.map((x) => x.note), ['my words, later']);
+  });
+});
+
+await check('after two computers sync, what was let go stays let go and the other mark still returns', async () => {
+  await withTempArchive(async (dirA) => {
+    const dirB = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-returns-b-'));
+    try {
+      await mark(dirA, 'on both');
+      await fs.cp(dirA, dirB, { recursive: true });
+
+      // Offline, both computers give the same id to different passages, in one book and in two
+      const aKeeps = await mark(dirA, 'A keeps this');
+      const bLets = await mark(dirB, 'B let this go');
+      assert.equal(aKeeps.id, bLets.id);
+      await actOnReturningMark(dirA, aKeeps.id, { action: 'keep' });
+      await actOnReturningMark(dirB, bLets.id, { action: 'let-go' });
+      const aBook = await mark(dirA, 'A in Phaedrus', { textId: 't-phaedrus-2' });
+      const bBook = await mark(dirB, 'B in the herbarium', { textId: 't-botany-1' });
+      assert.equal(aBook.id, bBook.id);
+      await actOnReturningMark(dirB, bBook.id, { action: 'let-go' });
+
+      // A Dropbox-style sync brings B's files to A
+      const copy = (from, to) => fs.copyFile(path.join(dirB, ...from.split('/')), path.join(dirA, ...to.split('/')));
+      await copy('notes/w-botany.jsonl', 'notes/w-botany.jsonl');
+      await copy('notes/w-charts.jsonl', "notes/w-charts (Other's conflicted copy 2026-12-22).jsonl");
+      await copy('scholar/returns.jsonl', "scholar/returns (Other's conflicted copy 2026-12-22).jsonl");
+      const { conflicts, status } = await reconcileSyncArchive(dirA, { autoMerge: true });
+      assert.deepEqual(conflicts, []);
+      assert.equal(status.autoMerged, 2);
+
+      const letGo = await listLetGoMarks(dirA);
+      assert.deepEqual(quotes(letGo), ['B in the herbarium', 'B let this go']);
+      assert.match(letGo.items.find((x) => x.quote === 'B let this go').annotationId, new RegExp(`^${bLets.id}-`));
+      assert.deepEqual(
+        quotes(await getReturningMarks(dirA, { for: 'today', limit: 5, now: LATER })),
+        ['A in Phaedrus', 'A keeps this', 'on both']
+      );
+
+      // One id in two books: the book says which
+      await assert.rejects(actOnReturningMark(dirA, bBook.id, { action: 'restore' }), { statusCode: 409 });
+      await actOnReturningMark(dirA, bBook.id, { action: 'restore', workId: 'w-botany' });
+      assert.deepEqual(quotes(await listLetGoMarks(dirA)), ['B let this go']);
+    } finally {
+      await fs.rm(dirB, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+});
+
+await check('only restore brings back what was let go', async () => {
+  await withTempArchive(async (dir) => {
+    const m = await mark(dir, 'let go once');
+    await actOnReturningMark(dir, m.id, { action: 'let-go' });
+    // As from a computer that had not heard of it yet
+    await actOnReturningMark(dir, m.id, { action: 'keep' }, { now: new Date(Date.now() + 1000) });
+    await actOnReturningMark(dir, m.id, { action: 'answer', text: 'still true' }, { now: new Date(Date.now() + 2000) });
+    assert.deepEqual(quotes(await listLetGoMarks(dir)), ['let go once']);
+    assert.deepEqual((await getReturningMarks(dir, { for: 'today', now: LATER })).items, []);
+    await actOnReturningMark(dir, m.id, { action: 'restore' }, { now: new Date(Date.now() + 3000) });
+    assert.deepEqual(quotes(await getReturningMarks(dir, { for: 'today', now: LATER })), ['let go once']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. HTTP routes end-to-end + validation + 1,000-mark performance (< 50 ms)
 // ---------------------------------------------------------------------------
 
 await check('HTTP routes work end-to-end and 1,000-mark selection completes well under 50 ms', async () => {
@@ -616,6 +715,13 @@ await check('HTTP routes work end-to-end and 1,000-mark selection completes well
       const rListLetGo = await httpRequest(srv.port, 'GET', '/api/scholar/returns/let-go', undefined, srv.token);
       assert.equal(rListLetGo.status, 200);
       assert.deepEqual(rListLetGo.json.items.map((x) => x.annotationId), ['a-http-1']);
+
+      // A request cannot date its own history
+      for (const now of [8.64e15, '2001-01-01T00:00:00.000Z']) {
+        const rNow = await httpRequest(srv.port, 'POST', '/api/scholar/returns/a-http-1/action', { action: 'restore', now }, srv.token);
+        assert.equal(rNow.status, 200);
+        assert.ok(Math.abs(Date.parse(rNow.json.event.at) - Date.now()) < 60_000);
+      }
 
       // Validation checks
       const rBad = await httpRequest(srv.port, 'GET', '/api/scholar/returns?for=invalid', undefined, srv.token);
