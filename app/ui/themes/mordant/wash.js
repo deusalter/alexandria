@@ -53,7 +53,7 @@ void main(){
   for(int i=0;i<4;i++){ if(i>=uNC) break; float d=sdBox(p,uCalm[i]); calm=max(calm,1.-smoothstep(-30.,24.,d)); }
   vec3 col=uSheet;
   float amp = uNight==1 ? .045 : .026;
-  float fib = vnoise(vec2(p.x*.05+fbm(p*.01)*4., p.y*.9))*.5 + vnoise(p*vec2(.9,.06))*.5;   // long fibres
+  float fib = uNP==0 ? 0. : vnoise(vec2(p.x*.05+fbm(p*.01)*4., p.y*.9))*.5 + vnoise(p*vec2(.9,.06))*.5;   // long fibres, only seen on a plate
   for(int i=0;i<6;i++){ if(i>=uNP) break;
     float d=sdBox(p,uPlate[i]);
     float inside=1.-smoothstep(-.6,.6,d);
@@ -178,6 +178,19 @@ const DEF = { edge: 0.55, gran: 0.5, dens: 0.8, soft: 0.035, bloom: 0.18, wob: 9
 const absorb = (c) => c.map((v) => -Math.log(Math.max(0.03, Math.min(0.995, v))));
 const nightOf = (c) => { const l = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; return c.map((v) => Math.min(1, (v * 0.86 + l * 0.14) * 0.78 + 0.05)); };
 
+// Where a layer can leave colour, in CSS pixels of the tile. Nothing is worked out elsewhere: without a graphics card
+// that takes seconds, and the page stands still meanwhile.
+function reachOf(b, l, o) {
+  const pad = (l.wob ?? DEF.wob) * 1.2 + 4, r = Math.max(1, b[4]), c = Math.abs(Math.cos(b[5] || 0)), s = Math.abs(Math.sin(b[5] || 0)), x = c * (b[2] + r) + s * (b[3] + r) + pad, y = s * (b[2] + r) + c * (b[3] + r) + pad;
+  const box = [Math.max(0, b[0] - o.x - x), Math.max(0, b[1] - o.y - y), Math.min(o.w, b[0] - o.x + x), Math.min(o.h, b[1] - o.y + y)]; return box[0] < box[2] && box[1] < box[3] ? box : null;
+}
+// Boxes that meet become one, so that no pixel is painted twice. Each knows which layers reach into it.
+function apart(boxes) {
+  const out = [];
+  for (let b of boxes) { for (let i = 0; i < out.length; i++) { const a = out[i]; if (a.box[0] > b.box[2] || b.box[0] > a.box[2] || a.box[1] > b.box[3] || b.box[1] > a.box[3]) continue; b = { box: [Math.min(a.box[0], b.box[0]), Math.min(a.box[1], b.box[1]), Math.max(a.box[2], b.box[2]), Math.max(a.box[3], b.box[3])], in: new Set([...a.in, ...b.in]) }; out.splice(i, 1); i = -1; } out.push(b); }
+  return out;
+}
+
 function paint(ctx, o) {
   if (!init()) return false;
   const dpr = o.dpr || 1, W = Math.max(1, Math.round(o.w * dpr)), H = Math.max(1, Math.round(o.h * dpr));
@@ -203,13 +216,13 @@ function paint(ctx, o) {
   for (let g = 0; g < layers.length; g += 4) {
     const group = layers.slice(g, g + 4);
     let n = 0; for (const l of group) n += l.blobs.length;
-    const data = new Float32Array(n * 10); let k = 0;
+    const data = new Float32Array(n * 10), boxes = []; let k = 0;
     group.forEach((l, ci) => {
       const pad = (l.wob ?? DEF.wob) * 2 + 4;
       for (const b of l.blobs) {
         const ext = Math.max(b[2], b[3]) + b[4] + pad;
         if (b[0] + ext < o.x || b[0] - ext > o.x + o.w || b[1] + ext < o.y || b[1] - ext > o.y + o.h) continue;
-        const a = b[6] ?? 1; if (a <= 0.001) continue;
+        const a = b[6] ?? 1; if (a <= 0.001) continue; const box = reachOf(b, l, o); if (box) boxes.push({ box, in: new Set([ci]) });
         data[k++] = b[0] - o.x; data[k++] = b[1] - o.y; data[k++] = b[2]; data[k++] = b[3]; data[k++] = Math.max(1, b[4]); data[k++] = b[5] || 0;
         data[k++] = ci === 0 ? a : 0; data[k++] = ci === 1 ? a : 0; data[k++] = ci === 2 ? a : 0; data[k++] = ci === 3 ? a : 0;
       }
@@ -237,8 +250,13 @@ function paint(ctx, o) {
       P.set([l.edge ?? DEF.edge, l.gran ?? DEF.gran, l.dens ?? DEF.dens, l.soft ?? DEF.soft], ci * 4);
       Q.set([l.bloom ?? DEF.bloom, l.wob ?? DEF.wob, (g + ci) * 1.37 + (l.seed || 0), 0], ci * 4);
     });
-    gl.uniform3fv(U.comp.uK, K); gl.uniform4fv(U.comp.uP, P); gl.uniform4fv(U.comp.uQ, Q);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.uniform3fv(U.comp.uK, K); gl.uniform4fv(U.comp.uQ, Q);
+    gl.enable(gl.SCISSOR_TEST);
+    for (const { box, in: has } of apart(boxes)) {
+      const x = Math.floor(box[0] * dpr), y = Math.floor(H - box[3] * dpr); gl.scissor(x, y, Math.ceil(box[2] * dpr) - x, Math.ceil(H - box[1] * dpr) - y);
+      gl.uniform4fv(U.comp.uP, P.map((v, i) => (has.has(i >> 2) ? v : 0))); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    gl.disable(gl.SCISSOR_TEST);
   }
   gl.disable(gl.BLEND); gl.bindVertexArray(null);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
