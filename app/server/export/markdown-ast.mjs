@@ -865,18 +865,31 @@ function isInlineCommentBoundary(line) {
 /**
  * Find the exact closing `{ endLine, endCol }` of an HTML comment opened at `(startLineIdx, startCol - 4)`.
  * Uses one shared scan so look-ahead and stripping can never disagree:
- * - Supports nested comments (`<!-- outer <!-- inner --> still private -->`) by tracking depth.
- * - If the opening line itself mentions a literal `<!--` (e.g. `<!-- note <!-- again\n-->`), falls back
- *   to the matching single-level `-->` if no balanced nested closer exists.
- * - Never matches a later standalone `<!-- real -->` as the closer for an earlier unclosed `<!--`.
+ * - Follows standard HTML/CommonMark closing (the first `-->` closes the comment) so any unclosed
+ *   literal `<!--` mention inside a comment never keeps the comment open into later prose.
+ * - Skips self-contained single-line `<!-- ... -->` spans inside a comment (so `<!-- outer <!-- inner --> still private -->`,
+ *   `<!-- outer\n<!-- inner -->\nstill private -->`, and a stray `<!--` followed by a later `<!-- real -->`
+ *   all behave cleanly).
  * - Inline (mid-line) comments stay within one paragraph (stopping at blank lines, empty `>` separators,
  *   headings, lists, fences, or scene breaks) so a stray mid-line `<!--` cannot swallow later paragraphs.
  */
+function findCloserOutsideCode(line, startPos) {
+  let scan = startPos;
+  while (scan < line.length) {
+    if (line[scan] === '`') {
+      const endCode = findCodeSpanEnd(line, scan);
+      if (endCode !== -1) {
+        scan = endCode;
+        continue;
+      }
+    }
+    if (line.startsWith('-->', scan)) return scan;
+    scan += 1;
+  }
+  return -1;
+}
+
 function findCommentClosePosition(lines, startLineIdx, startCol, isBlockComment) {
-  let depth = 1;
-  let sawBlank = false;
-  let innerOpenerBeforeBlank = false;
-  let firstClose = null;
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -884,15 +897,8 @@ function findCommentClosePosition(lines, startLineIdx, startCol, isBlockComment)
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
     if (li > startLineIdx) {
-      if (!line.trim()) {
-        // Once we have seen a `-->` that could close the outer comment (because an earlier
-        // `<!--` in the same comment block was merely a literal mention), never cross a blank
-        // line looking for a second `-->`.
-        if (firstClose !== null) return firstClose;
-        sawBlank = true;
-      }
       if (!isBlockComment && isInlineCommentBoundary(line)) {
-        return firstClose;
+        return null;
       }
       const fence = isFenceLine(line, { allowQuoted: true });
       if (fence) {
@@ -918,33 +924,34 @@ function findCommentClosePosition(lines, startLineIdx, startCol, isBlockComment)
         }
       }
       if (line.startsWith('<!--', pos)) {
-        depth += 1;
-        if (!sawBlank) innerOpenerBeforeBlank = true;
+        const innerClose = findCloserOutsideCode(line, pos + 4);
+        if (innerClose !== -1) {
+          if (li === startLineIdx) {
+            // On the opening line, treat `<!-- inner -->` as nested only if another `-->` follows on this line;
+            // otherwise `<!-- use the <!-- marker -->` closes right at `innerClose`.
+            if (findCloserOutsideCode(line, innerClose + 3) !== -1) {
+              pos = innerClose + 3;
+              continue;
+            }
+            return { endLine: li, endCol: innerClose };
+          }
+          // On a subsequent line, skip a self-contained `<!-- ... -->` so nested comments keep scanning
+          // and a stray earlier `<!--` never steals a later real comment's `-->`.
+          pos = innerClose + 3;
+          continue;
+        }
+        // Unclosed literal `<!--` mention inside a comment: ignore it and let the next `-->` close normally.
         pos += 4;
         continue;
       }
       if (line.startsWith('-->', pos)) {
-        // If we are only looking for a second `-->` because of a nested `<!--`,
-        // accept it only when it actually ends its line (never a mid-line prose arrow `input --> output`).
-        if (firstClose !== null && depth === 1 && line.slice(pos + 3).trim() !== '') {
-          pos += 3;
-          continue;
-        }
-        depth -= 1;
-        if (depth === 0) {
-          return { endLine: li, endCol: pos };
-        }
-        if (firstClose === null && innerOpenerBeforeBlank && depth === 1) {
-          firstClose = { endLine: li, endCol: pos };
-        }
-        pos += 3;
-        continue;
+        return { endLine: li, endCol: pos };
       }
       pos += 1;
     }
   }
 
-  return firstClose;
+  return null;
 }
 
 /**

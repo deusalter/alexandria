@@ -750,8 +750,32 @@ try {
       '<!-- inner -->',
       'still private multiline -->',
       '',
+      '<!-- outer',
+      '<!-- inner -->',
+      '',
+      'SECRET after blank inside nested',
+      '-->',
+      '',
       '<!-- note <!-- again',
       '-->',
+      'KEEP no-blank-line.',
+      'Then press -->',
+      'KEEP after arrow line.',
+      '',
+      '<!--',
+      'notes',
+      '',
+      'wrap asides in <!--',
+      '-->',
+      '',
+      'After blank-line mention kept.',
+      '',
+      'E --> F kept.',
+      '',
+      '<!-- use <!-- and <!--',
+      '-->',
+      '',
+      'After double mention kept.',
       '',
       'Paragraph one kept.',
       '',
@@ -819,7 +843,8 @@ try {
 
     assert.ok(!docXml.includes('still private'), 'Nested HTML comment leaked private text in Word');
     assert.ok(!docXml.includes('PRIVATE') && !docXml.includes('SECRET'), 'Commented-out quote/heading/block note leaked in Word');
-    assert.ok(docXml.includes('Paragraph one kept.'), 'Comment mentioning <!-- dropped following paragraph before later arrow');
+    assert.ok(docXml.includes('Paragraph one kept.') && docXml.includes('KEEP no-blank-line.') && docXml.includes('KEEP after arrow line.'), 'Comment mentioning <!-- dropped following paragraph or no-blank-line text');
+    assert.ok(docXml.includes('After blank-line mention kept.') && docXml.includes('After double mention kept.'), 'Comment with post-blank or double <!-- mention dropped prose before later arrow');
     assert.ok(docXml.includes('After later-line mention kept.') && docXml.includes('After single-line mention kept.'), 'Comment mentioning <!-- on later/same line dropped prose before arrow');
     assert.ok(docXml.includes('Hello.') && docXml.includes('KEEP same paragraph.') && docXml.includes('Rest of the chapter kept.'), 'Inline comment mentioning <!-- dropped rest of paragraph/chapter');
     assert.ok(docXml.includes('KEEPME paragraph.') && docXml.includes('src') && docXml.includes('dst.'), 'Stray mid-line <!-- swallowed paragraph before multi-word arrow');
