@@ -28,12 +28,14 @@ await check('a part that makes no sense is refused', async () => {
 });
 await check('--repeat runs a suite the requested number of times and rejects invalid counts', async () => {
   for (const bad of ['0', '-2', '1.5', 'abc', '']) {
-    const { code, out } = await node(['run.mjs', `--repeat=${bad}`, 'old-archive.mjs'], {});
+    const { code, out } = await node(['run.mjs', `--repeat=${bad}`, 'old-archive.mjs'], { CI: '1' });
     assert.equal(code, 2, out);
     assert.match(out, /positive integer/);
   }
-  const { code, out } = await node(['run.mjs', '--repeat', '3', 'old-archive.mjs'], {});
+  // CI=1 skips shared-computer places so a nested run inside harness.mjs cannot deadlock when ALEX_TEST_PLACES=1.
+  const { code, out } = await node(['run.mjs', '--repeat', '3', 'old-archive.mjs'], { CI: '1' });
   assert.equal(code, 0, out);
+  assert.match(out, /ok\s+old-archive\.mjs 3\/3 \(avg /);
   assert.match(out, /1 suites x 3 runs \(3 total\), failed: 0/);
 });
 

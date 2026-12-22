@@ -14,7 +14,7 @@ if (!Number.isInteger(number) || number < 1) { console.log('Which pull request? 
 // The tests use a stand-in for gh and shorter waits.
 const GH = process.env.ALEX_GH ? [process.execPath, process.env.ALEX_GH] : ['gh'];
 let fakeApi = null;
-if (process.env.ALEX_GH && process.env.ALEX_GH.endsWith('.mjs')) {
+if (process.env.ALEX_GH && process.env.ALEX_GH_INPROC === '1') {
   const mod = await import(pathToFileURL(path.resolve(process.env.ALEX_GH)).href);
   if (typeof mod.api === 'function') fakeApi = mod.api;
 }

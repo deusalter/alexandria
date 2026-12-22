@@ -140,9 +140,12 @@ for (let round = 1; round <= repeat; round++) {
 }
 
 if (repeat > 1) {
-  const flaky = [...stats.entries()].filter(([, s]) => s.fails > 0);
-  for (const [f, s] of flaky) {
-    console.log(`FLAKY ${f}: ${s.fails}/${s.passes + s.fails} failed (avg ${(s.sumMs / (s.passes + s.fails) / 1000).toFixed(1)}s, max ${(s.maxMs / 1000).toFixed(1)}s)`);
+  for (const [f, s] of stats.entries()) {
+    const total = s.passes + s.fails;
+    const tag = s.fails === 0 ? 'ok   ' : (s.passes === 0 ? 'FAIL ' : 'FLAKY');
+    const avg = (s.sumMs / total / 1000).toFixed(1);
+    const max = (s.maxMs / 1000).toFixed(1);
+    console.log(`${tag} ${f} ${s.passes}/${total} (avg ${avg}s, max ${max}s)`);
   }
   console.log(`${suites.length} suites x ${repeat} runs (${suites.length * repeat} total), failed: ${failed}`);
 } else {
