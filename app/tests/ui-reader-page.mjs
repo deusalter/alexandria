@@ -25,6 +25,12 @@ await t.together([
     await p.setViewportSize({ width: 1000, height: 700 }); await settle(p); equal((await at(p)).block, was.block, 'after window');
     await p.evaluate(() => AX.userSetTheme('glossa')); await settle(p); await p.evaluate(() => document.fonts.ready); await settle(p); equal((await at(p)).block, was.block, 'after theme');
   }),
+  () => check('a chapter above that grows or shrinks by itself moves nothing, and you are still in your chapter', async () => {
+    const p = await t.page(M + '42'), where = () => p.evaluate(() => { const s = document.querySelector('.page-run'), P = AX.state.page; return [P.id, Math.round(P.page.getBoundingClientRect().top - s.getBoundingClientRect().top)]; }); await p.waitForSelector('.book[data-text="t-moby-dick-41"] .blk'); await settle(p);
+    const above = async (px) => { await p.evaluate((px) => { document.querySelector('.book[data-text="t-moby-dick-41"]').style.paddingBottom = px + 'px'; document.querySelector('.page-run').dispatchEvent(new Event('scroll')); }, px); await settle(p); };   // the browser may tell of an earlier scroll just then
+    equal(await where(), ['t-moby-dick-42', 0], 'as it opens'); await above(500); equal(await where(), ['t-moby-dick-42', 0], 'taller'); await above(0); equal(await where(), ['t-moby-dick-42', 0], 'lower');
+    await p.mouse.move(600, 400); await p.mouse.wheel(0, 900); await settle(p); const was = await where(); ok(was[1] < -300, 'scrolled'); await above(500); equal(await where(), was, 'in the middle of the chapter');
+  }),
   () => check('pages turn, two at a time in a wide window, and no line is cut', async () => {
     const p = await t.page(M + '42', { w: 1920, h: 1080 }); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); await settle(p);
     // A wide stand-in for the face of the book leaves room for one page only, until the face itself has come.

@@ -71,7 +71,7 @@ export function makeFlow(scroller, o) {
       const el = setBlock(b, { soften, marks: marks.get(b.id), asset: o.asset, n, leaves }); P.blocks.set(b.id, { el, b, n, leaves }); return el;
     });
     markOpening(els); col.append(...els);
-    fillNotes(P); return P;
+    fillNotes(P); above.observe(page); return P;
   }
   function fillNotes(P) {
     for (const f of P.chapter.footnotes || []) {
@@ -165,10 +165,17 @@ export function makeFlow(scroller, o) {
   }
   // Pages added or taken away above do not move the reader: the words are measured, for an opening is shorter when a chapter
   // stands above it. The notes of the page below are then laid out again.
-  function steady(change) { const a = active.col.querySelector('.blk, .stanza') || active.col, y = () => a.getBoundingClientRect().top + scroller.scrollTop, was = y(), top = scroller.scrollTop; change(); const d = y() - was; if (d) { scroller.scrollTop = top + d; still += d; } }   // set in one step, or the browser clamps it on the way
+  function steady(change) { const a = active.col.querySelector('.blk, .stanza') || active.col, y = () => a.getBoundingClientRect().top + scroller.scrollTop, was = y(), top = scroller.scrollTop; change(); const d = y() - was; if (d) { scroller.scrollTop = top + d; still += d; } into = still - active.page.offsetTop; }   // set in one step, or the browser clamps it on the way
   // Near the end of a chapter the page cannot go all the way until the next one stands below it: what is missing is made up then.
   let short = 0;
-  function shift(d) { scroller.scrollTop += d; still += d; }
+  function shift(d) { scroller.scrollTop += d; still += d; into += d; }
+  // What stands above changes its height by itself too: a face arrives, a picture comes. The page has moved then and the
+  // reader has not, so it is put back before anyone sees it, and never taken for scrolling.
+  function pin() {
+    if (type.turned || !active?.page.isConnected || strayed()) return; const d = active.page.offsetTop + into - scroller.scrollTop;
+    if (Math.abs(d) > 2) { scroller.scrollTop += d; still = scroller.scrollTop; }
+  }
+  const above = new ResizeObserver(() => { if (!dead) pin(); });
   function setActive(P, again) {
     if (active === P) return; active = P;
     if (type.turned) { for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); } if (!P.page.isConnected) scroller.append(P.page); dress(P); P.sheets = count(P); [1, -1].forEach((d) => { const n = near(P.id, d); if (n) open(n).catch(() => {}); }); }
@@ -197,7 +204,7 @@ export function makeFlow(scroller, o) {
     return { ...told, block: block?.dataset.block || null, at };
   }
   function bookPlace() { const i = order.indexOf(active.id); return (before[i] + (info.get(active.id).chars || 1) * progress(active)) / total; }
-  const know = () => { known = place(); still = scroller.scrollTop; into = still - active.page.offsetTop; };
+  const know = () => { pin(); known = place(); still = scroller.scrollTop; into = still - active.page.offsetTop; };
   let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (!dead && active) { know(); o.onPlace?.(known); } }); };
 
   function reveal(P, range, { top = .28 } = {}) {
@@ -257,9 +264,9 @@ export function makeFlow(scroller, o) {
 
   const onScroll = () => {
     if (type.turned) return;
-    if (strayed()) held = null;
+    const moved = strayed(); if (moved) held = null; else pin();
     const y = scroller.scrollTop + geo.H * .4;
-    let hit = active; for (const [, P] of pages) if (P.page?.isConnected && P.page.offsetTop <= y && P.page.offsetTop + P.page.offsetHeight > y) hit = P;
+    let hit = active; if (moved) for (const [, P] of pages) if (P.page?.isConnected && P.page.offsetTop <= y && P.page.offsetTop + P.page.offsetHeight > y) hit = P;
     if (hit && hit !== active) setActive(hit); tell(); active && active.onProgress?.(progress(active));
   };
   scroller.addEventListener('scroll', onScroll, { passive: true });
@@ -269,5 +276,5 @@ export function makeFlow(scroller, o) {
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
   return { go, turn, edge, place, settle, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
-    destroy() { dead = true; ro.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
+    destroy() { dead = true; ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }
