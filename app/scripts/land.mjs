@@ -10,10 +10,12 @@ import { execFileSync } from 'node:child_process';
 const number = Number(process.argv[2]);
 if (!Number.isInteger(number) || number < 1) { console.log('Which pull request? node scripts/land.mjs <number>'); process.exit(2); }
 
-const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
+// The tests use a stand-in for gh and shorter waits.
+const GH = process.env.ALEX_GH ? [process.execPath, process.env.ALEX_GH] : ['gh'];
+const wait = (s) => new Promise((r) => setTimeout(r, s * 1000 * (Number(process.env.ALEX_LAND_PACE) || 1)));
 const stop = (why) => { console.log(`#${number} not merged: ${why}`); process.exit(1); };
 function api(route, ...args) {
-  const out = execFileSync('gh', ['api', `repos/{owner}/{repo}/${route}`, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 26 });
+  const out = execFileSync(GH[0], [...GH.slice(1), 'api', `repos/{owner}/{repo}/${route}`, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 26 });
   return out.trim() ? JSON.parse(out) : null;
 }
 // GitHub drops a request now and then; asking again is safe for everything that only reads.
@@ -21,18 +23,31 @@ async function read(route) {
   for (let i = 0; ; i++) try { return api(route); } catch (e) { if (i === 4) throw e; await wait(3); }
 }
 
-// One landing at a time. The lock names the process holding it, and is free once that process has gone.
-const lock = path.join(os.tmpdir(), 'alexandria-landing');
-async function takeLock() {
-  for (let told = false; ; await wait(2)) {
-    try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); break; } catch { /* held */ }
-    try { process.kill(Number(fs.readFileSync(lock, 'utf8')) || process.pid, 0); }
-    catch (e) { if (e.code === 'ESRCH') { try { fs.rmSync(lock, { force: true }); } catch { /* taken again */ } } }
-    if (!told) { told = true; console.log('waiting: another pull request is being merged'); }
+// First come, first served. Each landing leaves a ticket named by its time and process, and it is a landing's turn
+// when no earlier ticket belongs to a process that is still running. Nobody removes a ticket someone else may hold.
+const queue = path.join(os.tmpdir(), 'alexandria-landing-queue');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+async function takeTurn() {
+  fs.mkdirSync(queue, { recursive: true });
+  const mine = `${Date.now()}-${process.pid}`; const file = path.join(queue, mine);
+  fs.writeFileSync(file, `#${number}\n`);
+  process.on('exit', () => { try { fs.rmSync(file, { force: true }); } catch { /* the next one sees that this process has gone */ } });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
+  for (let told = 0; ;) {
+    await wait(1); // also lets a ticket with an earlier time finish being written
+    const ahead = fs.readdirSync(queue).map((name) => name.split('-').map(Number)).filter(([at, pid]) => at && pid
+      && (at < Number(mine.split('-')[0]) || (at === Number(mine.split('-')[0]) && pid < process.pid))
+      && Date.now() - at < 3 * 3600000 && alive(pid)).length;
+    if (!ahead) return;
+    if (ahead !== told) { told = ahead; console.log(`waiting: ${ahead} ahead`); }
   }
-  process.on('exit', () => { try { if (fs.readFileSync(lock, 'utf8') === String(process.pid)) fs.rmSync(lock); } catch { /* already gone */ } });
 }
 
+async function readAll(route) {
+  const all = [];
+  for (let page = 1, got; !got || got.length === 100; page++) all.push(...(got = await read(`${route}?per_page=100&page=${page}`)));
+  return all;
+}
 const masterNow = async () => (await read('git/ref/heads/master')).object.sha;
 
 async function checksOf(sha) {
@@ -47,16 +62,19 @@ async function checksOf(sha) {
 async function approve(pr) {
   if (pr.state !== 'open') stop(pr.merged ? 'it is merged already' : 'it is closed');
   if (pr.draft) stop('it is a draft');
-  if (/co-authored-by:|generated with/i.test(pr.body || '')) stop('its description names an AI as author');
-  const files = await read(`pulls/${number}/files?per_page=100`);
-  if (files.every((f) => f.filename.endsWith('.md'))) return;
-  const comments = [];
-  for (let page = 1, got; !got || got.length === 100; page++) comments.push(...(got = await read(`issues/${number}/comments?per_page=100&page=${page}`)));
-  const verdicts = comments.flatMap((c) => [...c.body.matchAll(/VERDICT:\W*(merge|changes)/gi)].slice(-1).map((m) => m[1].toLowerCase()));
-  if (verdicts.at(-1) !== 'merge') stop(verdicts.length ? 'the last review asks for changes' : 'nobody has reviewed it');
+  if (pr.base.ref !== 'master') stop(`it goes into ${pr.base.ref}, not master`);
+  if (/^\W*(co-authored-by|generated-by|assisted-by):|generated with \W*(claude|gemini|codex|chatgpt|copilot)|noreply@anthropic/im.test(pr.body || '')) stop('its description names an AI as author');
+  const files = await readAll(`pulls/${number}/files`);
+  if (files.length && files.every((f) => f.filename.endsWith('.md'))) return;
+  // A verdict is a line of its own, so quoting one in an answer does not count.
+  const said = [...await readAll(`issues/${number}/comments`), ...await readAll(`pulls/${number}/reviews`)]
+    .map((c) => ({ at: c.submitted_at || c.created_at || '', verdict: [...(c.body || '').matchAll(/^[*_`#\s]*VERDICT:[*_`\s]*(merge|changes)[*_`.\s]*$/gim)].at(-1)?.[1].toLowerCase() }))
+    .filter((c) => c.verdict).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  if (said.at(-1)?.verdict !== 'merge') stop(said.length ? 'the last review asks for changes' : 'nobody has reviewed it');
 }
 
-await takeLock();
+await approve(await read(`pulls/${number}`)); // no need to queue for a refusal
+await takeTurn();
 for (let round = 0; round < 4; round++) {
   let pr = await read(`pulls/${number}`);
   await approve(pr);
