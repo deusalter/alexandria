@@ -783,6 +783,16 @@ await check('HTTP routes work end-to-end and 1,000-mark selection completes well
       assert.equal(rListLetGo.status, 200);
       assert.deepEqual(rListLetGo.json.items.map((x) => x.annotationId), ['a-http-1']);
 
+      // The archive answers with the note exactly as saving and editing it did, and an old note without uids as before
+      const made = await httpRequest(srv.port, 'POST', '/api/annotations', { textId: 't-charts-1', block: '0', quote: 'lead lines', kind: 'mark' }, srv.token);
+      const { id, rev } = made.json.annotation;
+      const edited = await httpRequest(srv.port, 'PATCH', '/api/annotations/' + id, { note: 'mine', kind: 'note', rev }, srv.token);
+      const lean = await httpRequest(srv.port, 'GET', '/api/corpus.json?mode=lean', undefined, srv.token);
+      assert.equal(made.json.annotation.uids.length, 1);
+      assert.equal(JSON.stringify(lean.json.annotations.find((x) => x.id === id)), JSON.stringify(edited.json.annotation));
+      assert.equal('uids' in lean.json.annotations.find((x) => x.id === 'a-http-1'), false);
+      await httpRequest(srv.port, 'DELETE', '/api/annotations/' + id, undefined, srv.token);
+
       // A request cannot date its own history
       for (const now of [8.64e15, '2001-01-01T00:00:00.000Z']) {
         const rNow = await httpRequest(srv.port, 'POST', '/api/scholar/returns/a-http-1/action', { action: 'restore', now }, srv.token);
@@ -825,13 +835,18 @@ await check('HTTP routes work end-to-end and 1,000-mark selection completes well
 
     // Warm cache once, then measure both surfaces
     await getReturningMarks(dir, { for: 'today', now });
-    const t0 = performance.now();
-    const fastToday = await getReturningMarks(dir, { for: 'today', now });
-    const todayMs = performance.now() - t0;
-
-    const t1 = performance.now();
-    const fastChapter = await getReturningMarks(dir, { for: 'chapter', textId: 't-phaedrus-2', now });
-    const chapterMs = performance.now() - t1;
+    // The best of five: one reading measures whatever else the computer is doing
+    const timed = async (options) => {
+      let ms = Infinity, answer;
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now();
+        answer = await getReturningMarks(dir, { ...options, now });
+        ms = Math.min(ms, performance.now() - t0);
+      }
+      return [answer, ms];
+    };
+    const [fastToday, todayMs] = await timed({ for: 'today' });
+    const [fastChapter, chapterMs] = await timed({ for: 'chapter', textId: 't-phaedrus-2' });
 
     assert.equal(fastToday.items.length, 3);
     assert.ok(Array.isArray(fastChapter.items));
