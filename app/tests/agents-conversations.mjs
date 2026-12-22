@@ -431,8 +431,12 @@ async function main() {
 
       // #30: concurrent Read me for the same agent returns 409 instead of duplicating claims.
       const { handleAgentMemoryRead } = await import('../server/agents/read-me.mjs');
+      await fs.mkdir(path.join(archiveDir, 'memory', 'notes'), { recursive: true });
+      await fs.writeFile(path.join(archiveDir, 'memory', 'notes', 'readme-check.md'), '# Check\n\nA short reader note for Read me.\n', 'utf8');
       let releaseReadMe;
+      let markEntered;
       const readGate = new Promise((resolve) => { releaseReadMe = resolve; });
+      const runnerEntered = new Promise((resolve) => { markEntered = resolve; });
       const makeMockRes = () => ({
         status: 200,
         body: '',
@@ -447,12 +451,12 @@ async function main() {
       const res2 = makeMockRes();
       const firstRead = handleAgentMemoryRead({}, res1, archiveDir, { agent: 'claude' }, {
         runner: async () => {
+          markEntered();
           await readGate;
           return JSON.stringify({ claims: [], reason: 'Nothing new.' });
         },
       });
-      // Give firstRead a tick to enter activeReadMeRuns.
-      await new Promise((r) => setTimeout(r, 40));
+      await runnerEntered;
       await handleAgentMemoryRead({}, res2, archiveDir, { agent: 'claude' }, {
         runner: async () => JSON.stringify({ claims: [], reason: 'Should not run.' }),
       });

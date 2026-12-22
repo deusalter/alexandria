@@ -194,13 +194,6 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
-  try {
-    await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
-  } catch (err) {
-    sendJson(res, err?.statusCode || 403, { error: err?.message || 'This agent is not allowed on this archive.' });
-    return;
-  }
-
   const runKey = `${resolvedArchiveDir}::${agent}`;
   if (activeReadMeRuns.has(runKey)) {
     sendJson(res, 409, { error: `${AGENT_DISPLAY_NAME[agent] || agent} is already reading your archive. Wait for it to finish.` });
@@ -219,6 +212,12 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
   }
 
   try {
+  try {
+    await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
+  } catch (err) {
+    sendJson(res, err?.statusCode || 403, { error: err?.message || 'This agent is not allowed on this archive.' });
+    return;
+  }
   const [archive, exclusions] = await Promise.all([
     loadArchive(resolvedArchiveDir),
     getExclusions(resolvedArchiveDir),
