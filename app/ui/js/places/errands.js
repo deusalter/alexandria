@@ -9,7 +9,7 @@ import { carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, 
 import { onKey } from '../keys.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
-import { pile } from '../mind/pile.js';
+import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
 import { count, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
@@ -144,8 +144,11 @@ function one(page, id, chosenId) {
   /** The newest first while it reads; then the claims, and below them, if you ask, what else it noted. */
   function inOrder() {
     if (!e.answer) return busy(e) ? [...e.findings].reverse() : e.findings;
-    return more ? [...e.answer.claims, ...others()] : e.answer.claims;
+    const claims = e.answer.claims.filter(c => c !== verdict());
+    return more ? [...claims, ...others()] : claims;
   }
+  /** Its word that the books do not answer this. It stands over the claims and is none of them. */
+  const verdict = () => (e.answer?.answered === 'no' && e.answer.claims[0]?.evidence.length === 0 ? e.answer.claims[0] : null);
   const others = () => {
     const used = new Set(e.answer.claims.flatMap(c => c.findings));
     return e.findings.filter(x => !used.has(x.id));
@@ -233,7 +236,7 @@ function one(page, id, chosenId) {
       'div',
       { class: 'eo-rest' },
       rest_
-        ? h('div', { class: 'eo-on' }, b(`What else it noted, ${rest_}`, () => ((more = true), take(e), choose(items[e.answer.claims.length]))))
+        ? h('div', { class: 'eo-on' }, b(`What else it noted, ${rest_}`, () => ((more = true), take(e), choose(items.find(x => /^f/.test(x.id))))))
         : null,
       out ? h('p', null, `The answer holds ${e.findings.length - out} of its ${e.findings.length} notes.`) : null,
       e.problem ? h('p', null, e.problem) : null,
@@ -263,7 +266,8 @@ function one(page, id, chosenId) {
         h('h1', { class: 'eo-q mk-you' + (e.question.length > 110 ? ' long' : '') }, e.question),
         h('p', { class: 'eo-by' }, name(e.agent), h('span', { role: 'status' }, e.state === 'done' ? date(e.endedAt) : whereItIs(e)), busy(e) && !e.elsewhere ? b('Stop', () => api('POST', `/api/errands/${id}/stop`).then(r => (take(r.errand), loadErrands()), sorry)) : null),
         edges(e, { lit }),
-        e.state === 'done' && !items.length ? h('p', { class: 'eo-nothing' }, 'Nothing in what it read answers this.') : null,
+        verdict() ? h('p', { class: 'eo-nothing voice', 'data-agent': e.agent }, verdict().text) : null,
+        e.state === 'done' && !e.answer?.claims.length ? h('p', { class: 'eo-nothing' }, e.unread.length ? 'What it read does not answer this.' : e.books.length > 1 ? 'These books do not answer this.' : 'This book does not answer this.') : null,
         ...items.map(claim),
         rest(),
       ].filter(Boolean),
@@ -288,7 +292,8 @@ function one(page, id, chosenId) {
   }
   function showLeaf(node) {
     const n = chosen?.evidence.length || 0;
-    book = node ? leaf(node, 'r') : h('article', { class: 'leaf r blank' });
+    const its = node || busy(e) ? [] : e.books.map(x => A.get(x.id)).filter(Boolean);
+    book = node ? leaf(node, 'r') : its.length ? closed({ side: 'r', label: 'What it read', things: its.map(spine), href: x => '#reader/' + x }) : h('article', { class: 'leaf r blank' });
     // The passages of a claim belong to the book: they are turned at the foot of its page.
     nth.textContent = `${passage + 1} of ${n}`;
     right.classList.toggle('many', n > 1);
@@ -348,7 +353,7 @@ function compose(page) {
   const canvas = threads();
   const things = [
     ...sets.map(s => ({ id: s.id, name: s.name })),
-    ...books.map(w => ({ id: w.id, name: w.short || w.title, by: w.author, cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm })),
+    ...books.map(spine),
   ];
   const ids = id => (id.startsWith('shelf:') ? sets.find(s => s.id === id).ids.filter(x => books.some(w => w.id === x)) : [id]);
   const isOn = id => ids(id).length > 0 && ids(id).every(x => carried.works.includes(x));

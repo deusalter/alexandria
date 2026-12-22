@@ -16,25 +16,31 @@ export function inkOn(cloth) {
 // How far a thing lies from the edge of the pile: always the same for the same thing.
 const lies = (id, most) => [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % (most + 1);
 
+const lie = t => {
+  if (!t) return { class: 'any' };
+  if (!t.cloth) return { class: 'mk-you', style: { '--from': lies(t.id, 30), '--to': 24 + lies(t.id + '/', 40) } };
+  const short = Math.round((236 - Math.min(236, t.long || 210)) * 1.6);
+  return {
+    class: 'sp',
+    style: {
+      '--cloth': t.cloth,
+      '--on': inkOn(t.cloth),
+      '--thick': Math.round(24 + Math.min(60, Math.max(8, t.thick || 20)) * 0.45),
+      '--from': lies(t.id, 18),
+      '--to': short + lies(t.id + '/', 18),
+    },
+  };
+};
+/** A book of yours as a thing in a pile. */
+export const spine = w => ({ id: w.id, name: w.short || w.title, by: w.author, cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm });
+/** Books that lie there closed, with nothing to choose: each opens where href(id) says. */
+export const closed = ({ side, label, things, href }) =>
+  h('nav', { class: `pick ${side}`, 'aria-label': label }, things.map(t => h('a', { href: href(t.id), 'data-by': t.by || null, ...lie(t) }, h('span', null, t.name))));
+
 /* many(id): several may be chosen, and this says which are; then there is no any, and choose(id) is told of every press.
    side: 'l' or 'r'. things: [{ id, name, by?, cloth?, thick?, long? }], thick and long in millimetres; without a cloth it is
    a folder of yours. any: what choosing none of them is called. on: the id chosen, or null. choose(id) is told of a change. */
 export function pile({ side, label, any, things, on, choose, many = null }) {
-  const lie = t => {
-    if (!t) return { class: 'any' };
-    if (!t.cloth) return { class: 'mk-you', style: { '--from': lies(t.id, 30), '--to': 24 + lies(t.id + '/', 40) } };
-    const short = Math.round((236 - Math.min(236, t.long || 210)) * 1.6);
-    return {
-      class: 'sp',
-      style: {
-        '--cloth': t.cloth,
-        '--on': inkOn(t.cloth),
-        '--thick': Math.round(24 + Math.min(60, Math.max(8, t.thick || 20)) * 0.45),
-        '--from': lies(t.id, 18),
-        '--to': short + lies(t.id + '/', 18),
-      },
-    };
-  };
   const rows = [...(many ? [] : [null]), ...things].map(t => ({
     id: t && t.id,
     by: t && t.cloth && t.by,

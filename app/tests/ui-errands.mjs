@@ -39,11 +39,14 @@ await book('river', 'The River', 1, []);
 setErrandPartChars(1_000);
 
 // One finding for every night it reads, one claim for each, the first resting on two nights, and at the end one that rests on nothing.
+// Asked about the price of oil, it says that the books do not answer, with one passage that comes near; about ships, it notes nothing.
 let calls = 0, hold = null;
 setConversationRunner(async ({ prompt, signal }) => {
   calls += 1;
   if (hold && calls >= hold.at) await Promise.race([hold.until, new Promise(r => signal.addEventListener('abort', r))]);
   if (signal.aborted) return '';
+  if (/Ships\?/.test(prompt)) return '{"findings":[]}';
+  if (/price of oil/.test(prompt) && !prompt.includes('"findings":[{"text"')) return JSON.stringify({ answered: 'no', claims: [{ text: 'The Harbour does not name a price for oil.', findings: [] }, { text: 'The keeper counted it.', findings: ['f1'] }] });
   const nights = [...prompt.matchAll(/\[(t-[a-z]+-\d+:1)\] On night (\d+)/g)];
   if (prompt.includes('"findings":[{"text"')) return JSON.stringify({ findings: nights.map(m => ({ text: `The keeper put the lamp out on night ${m[2]}.`, evidence: [{ ref: m[1], quote: `On night ${m[2]} the lamp was put out by the keeper's own hand` }] })) });
   return JSON.stringify({ claims: [...[...prompt.matchAll(/\[(f\d+)\] (.+)/g)].slice(0, -1).map((m, i, all) => ({ text: m[2], findings: [m[1], ...(i || !all[1] ? [] : [all[1][1]])] })), { text: 'It was the smugglers.', findings: [] }] });
@@ -223,6 +226,27 @@ try {
     await page.locator('.ea-q').first().click();
     await page.locator('.ec.on').waitFor();
     await waitForCondition(async () => !(await errandsNow()).some(e => e.isNew), 'it still counts as not looked at');
+  });
+
+  await check('when the books do not answer, that stands over the passages that come near, and with none the books lie closed', async () => {
+    const back = async question => {
+      const res = await fetch(srv.baseUrl + '/api/errands', { method: 'POST', headers: { 'X-Alexandria-Token': raw.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'claude', question, works: ['w-harbour', 'w-island'] }) });
+      const { errand } = await res.json();
+      await waitForCondition(async () => (await errandsNow()).some(e => e.id === errand.id && e.state === 'done'), 'it does not come back');
+      await open('#errands/' + errand.id);
+      return errand.id;
+    };
+    const before = await page.evaluate(() => location.hash), ids = [await back('What was the price of oil?')];
+    equal(await text('.eo-nothing.voice'), 'The Harbour does not name a price for oil.', 'Its word');
+    equal(await said(), ['The keeper counted it.'], 'Its word is no claim to go through');
+    await page.locator('.leaf .lf-words', { hasText: 'On night 1' }).waitFor();
+    ids.push(await back('Ships?'));
+    equal(await text('.eo-nothing'), 'These books do not answer this.', 'With nothing found');
+    equal(await page.locator('.eo-book .pick a').evaluateAll(all => all.map(x => [x.textContent, x.getAttribute('href')])), [['The Harbour', '#reader/w-harbour'], ['The Island', '#reader/w-island']], 'What it read');
+    await open('#errands');
+    equal((await page.locator('.ea-row').evaluateAll(all => all.map(x => x.innerText))).slice(0, 2).map(x => /Not answered/.test(x)), [true, true], 'In the list');
+    for (const x of ids) await fetch(srv.baseUrl + '/api/errands/' + x, { method: 'DELETE', headers: { 'X-Alexandria-Token': raw.token } });
+    await open(before);
   });
 
   await check('removed, it can be brought back, and with no errands there is a way to begin', async () => {
