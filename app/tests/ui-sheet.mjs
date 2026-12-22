@@ -59,6 +59,7 @@ try {
         embed: t => h('span', null, t),
       };
       const complete = async q =>
+        (await new Promise(r => setTimeout(r, window.slow || 0))) ||
         ['Harbour', 'Harvest'].filter(n => n.toLowerCase().startsWith(q.toLowerCase())).map(n => ({ label: n, insert: n }));
       window.laid = sheet({ text, ctx, complete, onChange: t => (window.said = t) });
       const desk = h('div', {
@@ -146,6 +147,20 @@ try {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     must((await said()).endsWith('[[Harvest]]'), JSON.stringify(await said()));
+  });
+
+  await runner.check('names that come late are never those of something else', async () => {
+    await lay('');
+    await page.evaluate(() => (window.slow = 400));
+    await page.click('.sheet-end');
+    await page.keyboard.type('See [[');
+    await page.waitForSelector('.sheet-links');
+    await page.keyboard.type('harv');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(' today');
+    await page.waitForFunction(() => /Harvest\]\] today$/.test(window.said), null, { timeout: 5000 }).catch(() => {});
+    must((await said()) === 'See [[Harvest]] today', JSON.stringify(await said()));
+    await page.evaluate(() => (window.slow = 0));
   });
 
   await runner.check('nothing written in a note can run', async () => {

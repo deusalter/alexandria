@@ -294,7 +294,7 @@ export function sheet({ text, ctx, onChange, complete }) {
         ),
       );
     document.body.append(list);
-    choosing = { el: list, found, i: 0, box, from: at - m[1].length };
+    choosing = { el: list, found, i: 0, box, from: at - m[1].length, words: m[1] };
   }
   function take(i) {
     const { box, found, from } = choosing;
@@ -304,6 +304,17 @@ export function sheet({ text, ctx, onChange, complete }) {
     hide();
     box.dispatchEvent(new Event('input'));
     hide();
+  }
+  /** Enter came before the names did: the link holds what you typed until the first name that fits is known. */
+  async function takeFirst(box, from, words) {
+    const at = from + words.length;
+    box.setRangeText(words + ']]', from, at + (box.value.startsWith(']]', at) ? 2 : 0), 'end');
+    hide();
+    box.dispatchEvent(new Event('input'));
+    const [first] = await complete(words);
+    if (!first || !open || open.box !== box || box.value.slice(from - 2, at + 2) !== `[[${words}]]`) return;
+    box.setRangeText(first.insert, from, at, 'preserve');
+    box.dispatchEvent(new Event('input'));
   }
   function pick(e) {
     const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
@@ -318,7 +329,10 @@ export function sheet({ text, ctx, onChange, complete }) {
     }
     if (e.key === 'Enter' || e.key === 'Tab') {
       e.preventDefault();
-      take(choosing.i);
+      const { box, from, words, i } = choosing,
+        now = box.value.slice(from, box.selectionStart);
+      if (now === words || i) take(i);
+      else takeFirst(box, from, now);
       return true;
     }
     if (e.key === 'Escape') {
