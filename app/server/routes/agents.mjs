@@ -39,7 +39,7 @@ import {
   buildMcpCommands,
   getExternalMcpStatus,
   setExternalMcpConfig,
-  reconnectExternalAgents,
+  changeExternalLimits,
   connectExternalAgent,
   disconnectExternalAgent,
   disableExternalMcp,
@@ -111,12 +111,11 @@ export const routes = [
           });
         }
       } else {
-        await setExternalMcpConfig(archiveDir, {
+        ({ warnings } = await changeExternalLimits(archiveDir, {
           ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
           ...(body.scope !== undefined ? { scope: body.scope } : {}),
           ...(body.projects !== undefined ? { projects: body.projects } : {}),
-        }, { validateProjects: body.projects !== undefined, everyAgent: body.scope !== undefined || body.projects !== undefined });
-        warnings = (await reconnectExternalAgents(archiveDir)).warnings;
+        }));
       }
       const status = await getExternalMcpStatus(archiveDir);
       sendJson(res, 200, { ...status, disconnected, warnings });

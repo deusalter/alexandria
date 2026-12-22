@@ -11,7 +11,7 @@ import {
   atomicWriteJson,
   readJsonIfExists,
 } from '../fs-atomic.mjs';
-import { loadArchive } from '../archive.mjs';
+import { withArchiveIndex } from '../archive.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
@@ -204,8 +204,19 @@ export function getExternalMcpConfigSync(archiveDir) {
   }
 }
 
-/** everyAgent: the person changed the limits themselves, so they hold for every connected agent from this moment. */
-export async function setExternalMcpConfig(archiveDir, patch = {}, { validateProjects = false, everyAgent = false } = {}) {
+/**
+ * What a change of the limits makes of one agent's own. Only what was named changes: a new list of projects
+ * lets nobody out of them, and an agent that is already kept to projects keeps its own when none are named.
+ */
+function limitsAfter(reg, patch, shared) {
+  const scope = patch.scope ?? reg.scope;
+  if (scope === 'all') return { scope, projects: [] };
+  const own = reg.scope === 'projects' && patch.projects === undefined;
+  return { scope, projects: own ? reg.projects : shared.projects };
+}
+
+/** limitsFor: the agents for which the person changed the limits themselves. They hold from this moment. */
+export async function setExternalMcpConfig(archiveDir, patch = {}, { validateProjects = false, limitsFor = [] } = {}) {
   let normalizedPatchProjects = null;
   if (patch.projects !== undefined) {
     if (!Array.isArray(patch.projects)) {
@@ -240,9 +251,9 @@ export async function setExternalMcpConfig(archiveDir, patch = {}, { validatePro
         else next.agents[id] = sanitizeAgent(id, v, next.scope);
       }
     }
-    if (everyAgent) {
-      next.agents = Object.fromEntries(Object.entries(next.agents).map(([id, reg]) => [id, reg.connected
-        ? { ...reg, scope: next.scope, projects: next.scope === 'projects' ? next.projects : [] }
+    if (limitsFor.length) {
+      next.agents = Object.fromEntries(Object.entries(next.agents).map(([id, reg]) => [id, reg.connected && limitsFor.includes(id)
+        ? { ...reg, ...limitsAfter(reg, patch, next) }
         : reg]));
     }
     next.updatedAt = new Date().toISOString();
@@ -485,7 +496,10 @@ export async function summarizeReadableArchive(archiveDir) {
   // The person's own entries, as the archive reads them.
   let memories = 0;
   let excludedMemories = 0;
-  const { memories: entries = [] } = await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false });
+  const entries = await withArchiveIndex(archiveDir, async (idx) => {
+    await idx.sync();
+    return idx.db.prepare('SELECT id FROM memories').all();
+  });
   for (const m of entries) {
     if (matchExclusion(exclusions, m.id, { kind: 'memory' }, archiveMap)) excludedMemories += 1;
     else memories += 1;
@@ -505,8 +519,11 @@ export async function summarizeReadableArchive(archiveDir) {
   if (linked.excludedFolders > 0) keptBack.push(plural(linked.excludedFolders, 'private folder'));
   if (excludedBooks > 0) keptBack.push(plural(excludedBooks, 'private book'));
   if (excludedManuscripts > 0) keptBack.push(plural(excludedManuscripts, 'private draft'));
-  const otherPrivate = linked.excludedNotes + excludedMarginal + excludedMemories;
-  if (otherPrivate > 0 && keptBack.length === 0) keptBack.push(plural(otherPrivate, 'private note'));
+  if (keptBack.length === 0) {
+    const privateNotes = linked.excludedNotes + excludedMarginal;
+    if (privateNotes > 0) keptBack.push(plural(privateNotes, 'private note'));
+    if (excludedMemories > 0) keptBack.push(plural(excludedMemories, 'private journal entry', 'private journal entries'));
+  }
 
   const readableText = parts.length > 0 ? parts.join(', ') : 'Nothing readable yet';
   const summary = keptBack.length > 0
@@ -720,6 +737,22 @@ function changeAgent(archiveDir, agent, launcherDir, fn) {
 
 const saidByCli = (res) => String(res?.stderr || res?.stdout || res?.message || '').trim();
 
+/**
+ * The person changed the limits: they hold at once for whoever is connected, and for an agent that is just
+ * being connected as soon as it is. Then the CLIs are told where their entries belong now.
+ */
+export async function changeExternalLimits(archiveDir, patch) {
+  const limits = Object.fromEntries(['scope', 'projects'].filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
+  const changed = Object.keys(limits).length > 0;
+  const busy = VALID_AGENTS.filter((id) => agentQueues.has(`${archiveKey(archiveDir)}::${id}`));
+  await setExternalMcpConfig(archiveDir, patch, { validateProjects: limits.projects !== undefined, limitsFor: changed ? VALID_AGENTS : [] });
+  if (changed) await Promise.all(busy.map((id) => changeAgent(archiveDir, id, null, async () => {
+    const reg = (await getExternalMcpConfig(archiveDir)).agents[id];
+    if (reg?.connected) await setExternalMcpConfig(archiveDir, limits, { limitsFor: [id] });
+  })));
+  return reconnectExternalAgents(archiveDir);
+}
+
 /** Another archive that is connected to this CLI in the same place would be overwritten in silence. */
 async function connectedElsewhere(archiveDir, agent, scope, projects, launcherDir) {
   const dir = path.dirname(getStableLauncherPath({ launcherDir }));
@@ -746,8 +779,14 @@ export async function connectExternalAgent(archiveDir, rawAgent, opts = {}) {
 
 async function connectNow(archiveDir, agent, { scope = undefined, projects = undefined, launcherDir = null, onlyIfOn = false } = {}) {
   const current = await getExternalMcpConfig(archiveDir);
-  if (onlyIfOn && !current.enabled) return { config: current, launcher: null };
-  const nextScope = scope !== undefined ? scope : current.scope;
+  if (onlyIfOn) {
+    // Told again, not asked anew: the limits are those that hold now, not those of the moment it was queued.
+    const reg = current.agents[agent];
+    if (!current.enabled || !reg?.connected) return { config: current, launcher: null };
+    ({ scope, projects } = reg);
+  }
+  // Named projects without a scope mean those projects, whatever another agent was given before.
+  const nextScope = scope !== undefined ? scope : (projects !== undefined ? 'projects' : current.scope);
   if (!VALID_SCOPES.has(nextScope)) {
     throw httpError(400, 'scope must be "projects" or "all".');
   }
@@ -788,8 +827,8 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
   try {
     // What it had before goes first, wherever that was.
     if (current.agents[agent]?.places.length) {
-      const { warnings } = await disconnectNow(archiveDir, agent);
-      if (warnings.length > 0) throw httpError(502, warnings[0].text);
+      const { config, warnings } = await disconnectNow(archiveDir, agent);
+      if (config.agents[agent]) throw httpError(502, warnings[0].text);
     }
     for (const place of places) {
       placed.push(place);
@@ -855,10 +894,11 @@ async function disconnectNow(archiveDir, agent) {
 
   const said = [];
   const left = [];
+  const gone = [];
   const deadline = until(CLI_BUDGET_MS, places.length);
   for (const place of places) {
     // Claude Code only removes the entry of a folder from inside that folder.
-    if (place !== EVERYWHERE && !fsSync.existsSync(place)) continue;
+    if (place !== EVERYWHERE && !fsSync.existsSync(place)) { gone.push(place); continue; }
     const args = buildExternalCliArgs({ agent, action: 'remove', launcherPath: getStableLauncherPath(), archiveDir, scope: place === EVERYWHERE ? 'all' : 'projects' });
     const res = await execAgentMcpCli(agent, 'remove', args, cwdOf(place), deadline).catch((err) => err);
     if (isGone(res)) continue;
@@ -869,7 +909,7 @@ async function disconnectNow(archiveDir, agent) {
   const updated = await setExternalMcpConfig(archiveDir, {
     agents: { [agent]: left.length && prev ? { ...prev, connected: false, places: left, problem: said[0] } : null },
   });
-  return { config: updated, warnings: [...new Set(said)].map((text) => ({ agent, text })) };
+  return { config: updated, warnings: [...new Set([...said, ...gone.map((p) => `${p} is no longer there. ${AGENT_DISPLAY_NAME[agent] || agent} may still list Alexandria for it.`)])].map((text) => ({ agent, text })) };
 }
 
 /**
@@ -889,8 +929,8 @@ export async function disableExternalMcp(archiveDir, { launcherDir = null } = {}
       return;
     }
     const res = await disconnectNow(archiveDir, id);
-    if (res.warnings.length) warnings.push(...res.warnings);
-    else disconnected.push(id);
+    warnings.push(...res.warnings);
+    if (!res.config.agents[id]) disconnected.push(id);
   })));
   const config = await getExternalMcpConfig(archiveDir);
   return { config, disconnected, warnings };
@@ -912,7 +952,7 @@ export async function reconnectExternalAgents(archiveDir) {
     if (!nobody && JSON.stringify(reg.places) === JSON.stringify(wanted)) return;
     try {
       if (nobody) warnings.push(...(await disconnectExternalAgent(archiveDir, id)).warnings);
-      else await connectExternalAgent(archiveDir, id, { scope: reg.scope, projects: reg.projects, onlyIfOn: true });
+      else await connectExternalAgent(archiveDir, id, { onlyIfOn: true });
     } catch (err) {
       const text = err?.message || String(err);
       warnings.push({ agent: id, text });

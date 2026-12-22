@@ -12,7 +12,7 @@ export {
   evaluateExternalAccess,
   ensureStableMcpLauncher,
   refreshStableMcpLauncher,
-  reconnectExternalAgents,
+  changeExternalLimits,
   getStableLauncherPath,
   resolveStableLauncherDir,
   summarizeReadableArchive,
