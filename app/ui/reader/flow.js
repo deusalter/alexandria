@@ -150,6 +150,8 @@ export function makeFlow(scroller, o) {
     for (const it of P.items.right) if (geo.narrow || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
     if (!geo.narrow) layoutMargins(P, { view: view(P) }); else P.tethers.replaceChildren();
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P);
+    // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
+    for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
   }
   const stride = () => geo.spread ? 2 * (geo.measure + geo.fold) : geo.measure + geo.fold;
   // Pages of a text written from right to left lie the other way, and the browser counts them below nothing.
@@ -192,7 +194,7 @@ export function makeFlow(scroller, o) {
   }
   const above = new ResizeObserver(() => { if (!dead) pin(); });
   function setActive(P, again) {
-    if (active === P) return; active = P;
+    if (active === P) return; active = P; for (const Q of pages.values()) Q.page?.classList.toggle('reading-now', Q === P);
     if (type.turned) { for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); } if (!P.page.isConnected) scroller.append(P.page); dress(P); P.sheets = count(P); [1, -1].forEach((d) => { const n = near(P.id, d); if (n) open(n).catch(() => {}); }); }
     else surround();
     if (!again) o.onChapter?.(P);

@@ -385,7 +385,7 @@ html[data-theme=lucubration] .desk a.on {
   border-bottom-color: var(--accent);
 }
 /* Signature Lucubration opening line in true small caps */
-html[data-theme=lucubration] .page.reader .text-head + .blk::first-line {
+html[data-theme=lucubration] .page.reader .text-head + p.first::first-line {
   font-variant-caps: all-small-caps;
   letter-spacing: calc(.05em + var(--open-by, 0em));
 }
@@ -1341,3 +1341,5 @@ html[data-theme=lucubration] #toast {
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=lucubration] { --rail-r: 16; }
+/* A note of the book has no card of its own: it begins clear of the lamplit leaf. */
+html[data-theme=lucubration] .book .margin.right > .fnote { left: 14px; }

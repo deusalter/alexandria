@@ -213,7 +213,7 @@ html[data-theme=habitus] .column {
   letter-spacing: 0.004em;
 }
 /* First paragraph flush with small-caps lead line, true to 02-tafel */
-html[data-theme=habitus] .reader .text-head + .blk::first-line {
+html[data-theme=habitus] .reader .text-head + p.first::first-line {
   text-transform: uppercase;
   font-size: 0.84em;
   letter-spacing: calc(.07em + var(--open-by, 0em));
@@ -1347,3 +1347,6 @@ html[data-theme=habitus] { --f-sc: "STIX Two Text", serif; --rail-r: 30; }
 
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
+
+/* The leaf runs on under your margin: what stands there keeps off its edge. */
+html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16px; }
