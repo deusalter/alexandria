@@ -155,6 +155,56 @@ await t.together([
     answer(); await active(p, 't-moby-dick-70'); await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash'); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
     await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
   }),
+  () => check('wheel momentum from a departing chapter does not drag the next chapter off its passage', async () => {
+    const p = await t.page(M + '5', { reduced: false }), asked = '#reader/t-moby-dick-70?at=t-moby-dick-70:3', hash = () => p.evaluate(() => location.hash);
+    await p.route('**/api/texts/t-moby-dick-69', async (r) => { await new Promise((done) => setTimeout(done, 300)); await r.continue().catch(() => {}); });
+    await p.route('**/api/texts/t-moby-dick-71', async (r) => { await new Promise((done) => setTimeout(done, 300)); await r.continue().catch(() => {}); });
+    // Hold the fetched chapter inside the page so the wheel listener releases it in the same frame,
+    // letting Chromium's compositor wheel scroll arrive right after the new chapter mounts.
+    await p.evaluate(() => {
+      const origFetch = window.fetch.bind(window);
+      window.__release70 = null;
+      window.fetch = async (url, init) => {
+        const res = await origFetch(url, init);
+        if (String(url).includes('/api/texts/t-moby-dick-70')) {
+          window.fetch = origFetch;
+          await new Promise((r) => { window.__release70 = r; });
+        }
+        return res;
+      };
+      addEventListener('wheel', () => { window.__release70?.(); }, { once: true, passive: true });
+    });
+    await p.evaluate((to) => { location.hash = to; }, asked);
+    await p.waitForFunction(() => typeof window.__release70 === 'function');
+    await p.mouse.move(600, 400); await p.mouse.wheel(0, 600);
+    await active(p, 't-moby-dick-70');
+    await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash');
+    await p.setViewportSize({ width: 900, height: 600 }); await settle(p); equal(await hash(), asked, 'after narrower window');
+    await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
+    await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
+  }),
+  () => check('a passage you jumped to with the wheel still turning is not moved by a scroll that arrives late', async () => {
+    const p = await t.page(M + '5', { reduced: false });
+    await p.evaluate(() => {
+      const f = window.fetch.bind(window);
+      window.fetch = async (url, init) => { const res = await f(url, init); if (String(url).includes('/api/texts/t-moby-dick-70')) await new Promise((r) => { window.__release70 = r; }); return res; };
+      location.hash = '#reader/t-moby-dick-70?at=t-moby-dick-70:3';
+    });
+    await p.waitForFunction(() => window.__release70);
+    // The wheel is still turning when the chapter arrives; the browser says the jump's scroll has ended, and only then moves.
+    const [was, is] = await p.evaluate(async () => {
+      const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame), block = () => document.querySelector('[data-block="t-moby-dick-70:3"]');
+      const y = () => Math.round(block().getBoundingClientRect().top - run.getBoundingClientRect().top);
+      run.dispatchEvent(new WheelEvent('wheel')); window.__release70();
+      while (!block()) await frame();
+      const was = y(); run.dispatchEvent(new Event('scrollend')); run.scrollTop += 400; await frame(); await frame();
+      return [was, y()];
+    });
+    equal(is, was, 'after a late scroll');
+    await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
+    const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
+    ok(Math.abs(top) < 100, 'after a narrower window: ' + top);
+  }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
     const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
     await press(p, 'c'); await p.click('.pp-row.chapter >> text=Heads or Tails'); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); equal([(await at(p)).textId, (await at(p)).block], [was.textId, was.block], 'stays'); equal(await p.locator('.way-back').count(), 0, 'nothing to go back to');

@@ -40,7 +40,7 @@ const checks = [
   }),
   () => check('an empty page takes a first one, Search finds the way, and Esc goes back', async () => {
     const { p, until, dir } = await open([], '#sources'); equal(await p.textContent('.pp-none'), 'No sources yet', 'empty'); await p.fill('.pp-find', 'Orality'); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.activeElement.dataset.field === 'author'); await p.keyboard.type('Ong, Walter J.'); await p.keyboard.press('Enter');
-    const dirs = path.join(dir, 'scholar', 'sources'); await until(() => fs.readdirSync(dirs).some((f) => /Ong/.test(fs.readFileSync(path.join(dirs, f), 'utf8'))), 'kept');
+    const dirs = path.join(dir, 'scholar', 'sources'); await until(() => fs.readdirSync(dirs).some((f) => f.endsWith('.json') && /Ong/.test(fs.readFileSync(path.join(dirs, f), 'utf8'))), 'kept');
     await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.sources', { state: 'detached' }); await p.keyboard.press('Control+k'); await p.keyboard.type('sources'); await p.keyboard.press('Enter'); await p.waitForSelector('.page.sources .src.one'); await p.focus('.pp-find'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForSelector('.page.sources', { state: 'detached' });
   }),
   () => check('changing the light keeps what you were writing, and a double press does a thing once', async () => {

@@ -2,8 +2,8 @@
    The rules for using it are in docs/design/frame.md. A theme sets faces, inks and textures, never these. */
 
 :root, .reading-body {
-  /* One unit. It grows with the window (--ax-scale is set by the shell's script). */
-  --u: calc(1px * var(--ax-scale, 1));
+  /* One unit. It grows with the window (--ax-scale is set by the shell's script) and with the root text size. */
+  --u: calc(0.0625rem * var(--ax-scale, 1));
 
   /* Type: size and line. A size is what the letters look like, not what the font file says: see .even below. */
   --t-1: calc(13 * var(--u)); --l-1: 1.54;   /* small print: years, counts, keys */
@@ -34,7 +34,7 @@
   --wash-2: color-mix(in srgb, currentColor 11%, transparent);  /* chosen, or pressed */
 }
 /* The reading page is zoomed as a whole, so its unit is not scaled a second time. */
-.reading-body { --u: 1px; }
+.reading-body { --u: 0.0625rem; }
 @media (max-width: 1199px) { :root, .reading-body { --edge: var(--s-5); } }
 @media (prefers-reduced-motion: reduce) { :root, .reading-body { --m-1: 0ms; --m-2: 0ms; --m-3: 0ms; } }
 
