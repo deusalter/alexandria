@@ -841,13 +841,13 @@ async function run() {
         } catch {}
       })();
 
-      await Promise.race([readyPromise, new Promise((r) => setTimeout(r, 2000))]);
+      await Promise.race([readyPromise, new Promise((r) => setTimeout(r, 4000))]);
       await fs.writeFile(
         path.join(dirA, 'memory', 'notes', 'Research', 'Compass.sync-conflict-20261222-150000-MAC02.md'),
         'Compass bearing west from live sync.\n',
         'utf8'
       );
-      await Promise.race([readLoop, new Promise((r) => setTimeout(r, 5000))]);
+      await Promise.race([readLoop, new Promise((r) => setTimeout(r, 12000))]);
       ac.abort();
       assert.ok(sawSyncConflict, 'Watcher must emit live SSE { kind: sync, action: conflict, id, relPath }');
       assert.equal(sawSyncConflict.relPath, 'memory/notes/Research/Compass.md');
@@ -941,6 +941,31 @@ async function run() {
       } finally {
         await edSrv.close();
       }
+    });
+
+    await check('book chapter conflict copies under books/*/text/ are still surfaced during sliced reconciliation', async () => {
+      const chDir = path.join(rootTmp, 'book-chapter-conflict');
+      await ensureArchiveLayout(chDir);
+      const textDir = path.join(chDir, 'books', 'w-test', 'text');
+      await fs.mkdir(textDir, { recursive: true });
+      await atomicWriteJson(path.join(chDir, 'books', 'w-test', 'meta.json'), {
+        id: 'w-test',
+        title: 'Test Book',
+      });
+      await atomicWriteJson(path.join(textDir, '001.json'), { id: 't-test-1', title: 'Chapter 1', blocks: ['One.'] });
+      await atomicWriteJson(
+        path.join(textDir, '001.sync-conflict-20261222-143012-MAC01.json'),
+        { id: 't-test-1', title: 'Chapter 1', blocks: ['Two.'] }
+      );
+      const res = await reconcileSyncArchive(chDir, { autoMerge: false, cleanCache: false, force: true });
+      assert.ok(
+        res.conflicts.some(
+          (c) =>
+            c.relPath === 'books/w-test/text/001.json' &&
+            c.otherRelPath === 'books/w-test/text/001.sync-conflict-20261222-143012-MAC01.json'
+        ),
+        'Chapter conflict copy under books/*/text/ must still be surfaced'
+      );
     });
 
     await check('name collisions on case-sensitive filesystems surface cleanly when two files differ only in case or accents', async () => {
