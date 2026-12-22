@@ -166,21 +166,24 @@ export function savedScroll(r) {
 }
 
 // ---------- the address of a thing ----------
-/** Where opening a book or a manuscript goes. */
+/** The text of a book you were last in, or null. */
+const leftAt = w => { const id = store.get('last.' + w.id, null), t = known(id); return t ? (t.workId === w.id ? t : null) : isChapter(id) ? { id } : null; };
+/** How many chapters a book has. The page need not have been given them all. */
+export const chapterCount = w => w.chapterCount || (w.anchorTexts || []).length;
+/** Where opening a book or a manuscript goes: where you left it, or its start. */
 export function openTarget(id) {
   const w = id && A.get(id);
   if (!w) return null;
   if (id.startsWith('ms-')) { const ch = firstChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
-  return '#reader/' + (w.anchorTexts && w.anchorTexts.length ? w.anchorTexts[0] : id);
+  const text = leftAt(w);
+  return '#reader/' + (text ? text.id : (w.anchorTexts || [])[0] || id);
 }
 export function openLabel(w) {
   if (!w) return 'Open';
-  if (w.id.startsWith('ms-')) return 'Open in the Studio';
-  const texts = w.anchorTexts || [], passages = w.passages || [], count = w.chapterCount || texts.length;
-  if (count > 1) return 'Read (' + count + ' chapters)';
-  if (texts.length) { const t = A.get(texts[0]); return 'Read ' + ((t && (t.label || t.title)) || w.short || w.title); }
-  if (passages.length) return 'Open your ' + passages.length + ' passage' + (passages.length > 1 ? 's' : '') + ' and notes';
-  return 'Open record';
+  if (w.id.startsWith('ms-')) return 'Write';
+  const text = leftAt(w);
+  if (text) return 'Continue' + (text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
+  return (w.anchorTexts || []).length ? 'Read' : 'Open';
 }
 /** Where anything in the archive can be seen, by its id. */
 export function hrefFor(id) {

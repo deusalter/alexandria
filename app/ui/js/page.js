@@ -41,6 +41,7 @@ export function settle(P) {
 /** Follows the scroller: the page's progress for its theme, and where you were for next time. */
 export function followScroll(P, scroller, id) {
   store.set('last.' + state.route.surface, id);
+  const text = A.get(id); if (text && text.workId) store.set('last.' + text.workId, id); // each book is opened again where you left it
   scroller.addEventListener('scroll', () => {
     P.progress = scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight);
     if (P.onProgress) P.onProgress(P.progress);
