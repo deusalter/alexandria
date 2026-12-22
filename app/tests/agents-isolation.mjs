@@ -413,7 +413,7 @@ if (agent === 'claude') {
         await fs.writeFile(path.join(notesRoot, 'Letters', 'B', 'Okapi.md'), '# Okapi B\n\nSecret B.\n', 'utf8');
         await fs.writeFile(
           path.join(notesRoot, 'Garden', 'HeadingLink.md'),
-          '# About [[Letters/Zebracorn Diary]]\n\nDistinctive headingbody with [[Okapi]].\n',
+          '# About [[Letters/Zebracorn Diary]]\n\nDistinctive headingbody with [[Okapi]] and [wrapped\nZebracorn link](../Letters/Zebracorn%20Diary.md).\n',
           'utf8'
         );
         await fs.writeFile(

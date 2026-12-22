@@ -208,11 +208,22 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
   }
   activeReadMeRuns.add(runKey);
 
+  let ended = false;
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!ended) controller.abort();
+  };
+  res.on('close', onClose);
+  if (res.destroyed || res.writableEnded) {
+    controller.abort();
+  }
+
   try {
   const [archive, exclusions] = await Promise.all([
     loadArchive(resolvedArchiveDir),
     getExclusions(resolvedArchiveDir),
   ]);
+  if (controller.signal.aborted) return;
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
   const isExcluded = (ref, meta) =>
     exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
@@ -226,16 +237,10 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
   });
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-  let ended = false;
-  const controller = new AbortController();
   const sendSse = (eventName, dataObj) => {
     if (ended || res.writableEnded) return;
     res.write(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
   };
-  const onClose = () => {
-    if (!ended) controller.abort();
-  };
-  res.on('close', onClose);
 
   try {
     const sources = [];
@@ -481,6 +486,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
     if (!res.writableEnded) res.end();
   }
   } finally {
+    res.off('close', onClose);
     activeReadMeRuns.delete(runKey);
   }
 }

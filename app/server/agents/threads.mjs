@@ -701,8 +701,19 @@ export async function runConversationTurn(
       }
     }
     if (!effectivePrompt) {
-      if (retry && retryTurnId) {
-        const retryIdx = existingThread.turns.findIndex((t) => t.id === retryTurnId && t.by !== 'you');
+      if (retry) {
+        const isRetryableStatus = (st) => st === 'failed' || st === 'stopped' || st === 'streaming';
+        let retryIdx = -1;
+        if (retryTurnId) {
+          retryIdx = existingThread.turns.findIndex((t) => t.id === retryTurnId && t.by !== 'you');
+        } else {
+          for (let i = existingThread.turns.length - 1; i >= 0; i--) {
+            if (existingThread.turns[i].by !== 'you' && isRetryableStatus(existingThread.turns[i].status)) {
+              retryIdx = i;
+              break;
+            }
+          }
+        }
         if (retryIdx > 0) {
           for (let i = retryIdx - 1; i >= 0; i--) {
             if (existingThread.turns[i]?.by === 'you' && existingThread.turns[i].text) {
@@ -843,7 +854,10 @@ export async function runConversationTurn(
         throw httpError(400, 'No failed, stopped, or interrupted turn to retry.');
       }
       priorTurnsForPrompt = turns.slice(0, targetIdx);
-      priorRetryText = typeof turns[targetIdx].text === 'string' ? turns[targetIdx].text : '';
+      // Only preserve prior partial text when retrying with the same agent (never attribute A's words to B).
+      priorRetryText = turns[targetIdx].by === agent && typeof turns[targetIdx].text === 'string'
+        ? turns[targetIdx].text
+        : '';
       agentTurn = {
         ...turns[targetIdx],
         by: agent,

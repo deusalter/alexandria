@@ -410,6 +410,24 @@ async function main() {
       const preserved = afterFailedRetry.turns.find((t) => t.id === failedTurnId);
       assert.equal(preserved.text, 'Partial saved answer.', 'Failed retry must preserve prior partial text');
 
+      // Retrying without retryTurnId must also re-send the preceding question of the chosen failed turn,
+      // and retrying with a different agent must not attribute the first agent's partial text to the second.
+      let seenNoIdPrompt = '';
+      await runConversationTurn(archiveDir, {
+        threadId: multiId,
+        agent: 'codex',
+        retry: true,
+        runner: async ({ prompt }) => {
+          seenNoIdPrompt = prompt;
+          throw new Error('codex failed immediately');
+        },
+      }).catch(() => {});
+      assert.ok(seenNoIdPrompt.includes('<reader-prompt>\nFirst specific question ALPHA?'), 'Retry without retryTurnId must use preceding question');
+      const afterCrossAgentRetry = await getConversation(archiveDir, multiId);
+      const crossTurn = afterCrossAgentRetry.turns.find((t) => t.id === failedTurnId);
+      assert.equal(crossTurn.by, 'codex');
+      assert.equal(crossTurn.text, '', 'Different-agent retry must not sign first agent partial words as second agent');
+
       // #30: concurrent Read me for the same agent returns 409 instead of duplicating claims.
       const { handleAgentMemoryRead } = await import('../server/agents/read-me.mjs');
       let releaseReadMe;

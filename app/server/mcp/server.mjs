@@ -920,10 +920,22 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
 
   function sanitizeMemoryForAgent(entry) {
     if (!entry || typeof entry !== 'object') return entry;
-    // Never send replies the reader explicitly cleared back to the agent.
-    if (entry.reply === null && Array.isArray(entry.replies) && entry.replies.length > 0) {
-      const { replies: _cleared, ...rest } = entry;
-      return rest;
+    // Never send replies the reader explicitly cleared back to the agent, even after a later stance/reply.
+    if (entry.reply === null) {
+      if (Array.isArray(entry.replies) && entry.replies.length > 0) {
+        const { replies: _cleared, ...rest } = entry;
+        return rest;
+      }
+      return entry;
+    }
+    if (Array.isArray(entry.replies)) {
+      const keptReplies = entry.replies.filter((r) => r && !r.cleared);
+      if (keptReplies.length !== entry.replies.length) {
+        const next = { ...entry };
+        if (keptReplies.length > 0) next.replies = keptReplies;
+        else delete next.replies;
+        return next;
+      }
     }
     return entry;
   }

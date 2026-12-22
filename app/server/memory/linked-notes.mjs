@@ -460,6 +460,19 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     );
   } else if (loaded.kind === 'markdown') {
     safeContent = scrubExcludedLinksInText(loaded.content, allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
+    // Also scrub any wrapped multi-line wiki/Markdown links in the body (parseMarkdown only matches single-line links).
+    if (safeContent.includes('](') && /[\r\n]/.test(safeContent)) {
+      safeContent = await scrubLinksInText(
+        archiveDir,
+        safeContent,
+        loaded.path,
+        allOutgoing,
+        exclusions,
+        privacyDoc,
+        archiveMap,
+        sharedLookup
+      );
+    }
     // Also scrub any wiki or Markdown links inside YAML front matter (strip leading `---` so parseMarkdown scans it).
     const fmMatch = /^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/.exec(safeContent);
     if (fmMatch && fmMatch[2].includes('[')) {

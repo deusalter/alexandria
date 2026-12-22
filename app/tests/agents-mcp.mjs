@@ -501,6 +501,16 @@ async function main() {
       assert.ok(returnedCleared, 'Restored entry itself stays visible');
       assert.ok(!JSON.stringify(returnedCleared).includes('CLEARED-REPLY-SHOULD-NOT-SEND'), 'Cleared reply must not be sent to agent');
 
+      // Answering the same claim again ("That is right") must STILL never re-send previously cleared words.
+      await contestMemoryEntry(archiveDir, clearedEntry.id, { stance: 'right', text: '' });
+      const listAfterRight = await client.request('tools/call', { name: 'list_own_memory', arguments: {} });
+      const afterRightEntries = JSON.parse(listAfterRight.result.content[0].text).entries;
+      const afterRightItem = afterRightEntries.find((e) => e.id === clearedEntry.id);
+      assert.ok(afterRightItem);
+      assert.ok(!JSON.stringify(afterRightItem).includes('CLEARED-REPLY-SHOULD-NOT-SEND'), 'Cleared reply must stay hidden even after pressing That is right');
+      const ledgerAfterRight = await listOutbound(archiveDir, { limit: 2 });
+      assert.ok(!JSON.stringify(ledgerAfterRight[0]?.items || []).includes('CLEARED-REPLY-SHOULD-NOT-SEND'), 'Cleared reply must not reappear in outbound ledger');
+
       const ledgerAfter = await listOutbound(archiveDir, { limit: 10 });
       const latestMemRead = ledgerAfter.find((r) => r.purpose === 'mcp:list_own_memory');
       const resLedgerItem = latestMemRead?.items?.find((it) => it.ref === resEntry.id);
