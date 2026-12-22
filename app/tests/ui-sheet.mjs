@@ -61,6 +61,7 @@ try {
         embed: t => h('span', null, t),
       };
       const complete = async q =>
+        (await window.held) ||
         (await new Promise(r => setTimeout(r, window.slow || 0))) ||
         ['Harbour', 'Harvest'].filter(n => n.toLowerCase().startsWith(q.toLowerCase())).map(n => ({ label: n, insert: n }));
       window.laid = sheet({ text, ctx, complete, onChange: t => (window.said = t) });
@@ -161,16 +162,18 @@ try {
     await page.click('.sheet-end');
     await page.keyboard.type('[[h');
     await page.waitForSelector('.sheet-links');
-    await page.evaluate(() => (window.slow = 300));
+    await page.evaluate(() => {
+      window.held = new Promise(r => (window.letGo = r));
+    });
     await page.keyboard.type('ar');
     await page.keyboard.press('ArrowDown');
     const before = await page.$('.sheet-links');
     must((await page.textContent('.sheet-links .on')).includes('Harvest'), 'it was not chosen');
+    await page.evaluate(() => (window.letGo(), (window.held = null)));
     await page.waitForFunction(was => !was.isConnected && document.querySelector('.sheet-links'), before);
     must((await page.textContent('.sheet-links .on')).includes('Harvest'), 'another one is chosen now');
     await page.keyboard.press('Enter');
     must((await said()).endsWith('[[Harvest]]'), JSON.stringify(await said()));
-    await page.evaluate(() => (window.slow = 0));
   });
 
   await runner.check('names that come late are never those of something else', async () => {
