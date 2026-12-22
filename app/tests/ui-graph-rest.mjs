@@ -103,7 +103,7 @@ async function testGraph(browser, baseUrl, spec) {
   });
 
   try {
-    await page.goto(`${baseUrl}/ui/_rest-host.html`, { waitUntil: 'load' });
+    await page.goto(`${baseUrl}/ui/_rest-host.html`, { waitUntil: 'load', timeout: PATIENCE });
     await page.waitForFunction(() => {
       const f = document.getElementById('g');
       const w = f && f.contentWindow;
@@ -285,9 +285,14 @@ try {
 
   browser = await launchBrowser();
 
-  await Promise.all(
-    GRAPHS.map((spec) => runner.check(`${spec.name}: rests, wakes on move & graph.direct, stops on hide/sleep`, () => testGraph(browser, srv.baseUrl, spec)))
-  );
+  // Two at a time: without a graphics card, five drawings starting at once keep each other waiting.
+  const queue = GRAPHS.slice();
+  const lane = async () => {
+    for (let spec; (spec = queue.shift()); ) {
+      await runner.check(`${spec.name}: rests, wakes on move & graph.direct, stops on hide/sleep`, () => testGraph(browser, srv.baseUrl, spec));
+    }
+  };
+  await Promise.all([lane(), lane()]);
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();
