@@ -2,6 +2,7 @@
    archive, what agents said about it, and an address. */
 import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
+import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
@@ -12,12 +13,33 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
+import { bodyOf, nn, sections } from '../../studio/text.js';
 import { makeDesk } from '../../desk/index.js';
 import { asset, remember, stuck, unsaved } from './reader.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the caret stays where it was.
 let now = null; // { host, arg, studio, page, leaving }
 let wrote = false;
+let syncedDoc = null, syncedTitle = null;
+
+function syncLive(force = false) {
+  const view = now?.studio.view, id = now?.studio.id;
+  if (!view || !id) return;
+  const x = A.manuscripts.find(y => y.id === id);
+  if (!x) return;
+  const st = view.state, title = now.studio.draft?.meta?.title || x.title;
+  if (!force && syncedDoc === st.doc && syncedTitle === title) return;
+  syncedDoc = st.doc; syncedTitle = title;
+  const byN = new Map((x.chapters || []).map(c => [c.n, c]));
+  x.title = title;
+  x.chapters = sections(st).filter(s => s.kind === 'chapter').map(s => {
+    const old = byN.get(s.n) || {}, body = bodyOf(st, s);
+    return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
+  });
+  emit('manuscripts:changed', { id });
+}
+on('search:open', () => syncLive());
+on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
 const remarks = id => answersFor(to => {
@@ -45,7 +67,7 @@ const context = shell => ({
   over: e => searching() || isShown('hand') || (askOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !!e.target.closest?.('.dlg')))),
   made: () => refresh(),
   unsaved,
-  kept(m) { wrote = true; const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); },
+  kept(m) { wrote = true; const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
 export function mount(main, route, shell) {
@@ -74,7 +96,7 @@ export function mount(main, route, shell) {
   };
 }
 function close() {
-  clearTimeout(now.leaving); const saved = now.studio.destroy(), last = parting = Promise.resolve(saved).finally(() => { if (parting === last) parting = null; }); now.host.remove(); now = null;
+  clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), last = parting = Promise.resolve(saved).finally(() => { if (parting === last) parting = null; }); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
   const after = () => { if (wrote) { wrote = false; return refresh(); } }; // a new title may still be on its way
   Promise.resolve(saved).then(after, after).catch(e => console.error(e));
 }

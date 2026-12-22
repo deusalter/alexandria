@@ -45,7 +45,7 @@ const short = (s, n) => (s.length > n ? s.slice(0, n - 1).replace(/[\s,·—-]+\
 
 // ------------------------------------------------------------------ state
 const S = {
-  W: innerWidth, H: innerHeight, dpr: Math.min(devicePixelRatio || 1, 2),
+  W: innerWidth, H: innerHeight, dpr: Math.min(devicePixelRatio || 1, 2), reduced: REDUCED,
   time: 0, decoTime: 0, decor: PARAM.decor, hud: PARAM.hud, legend: false, ambient: false, untouched: PARAM.untouched,
   hover: -1, hoverMassif: -1, hoverRoute: -1, selected: -1, year: Y1 + 0.999, yearShown: -1,
   keys: new Set(), fly: null, drag: null, spin: null, logD: Math.log(D_ORBIT), tLogD: Math.log(D_ORBIT), anchor: null,
@@ -183,7 +183,7 @@ const yIdx = () => Math.max(0, Math.min(16, Math.floor(S.year) - Y0 + 1));
 const MARGIN = (PARAM.embed || PARAM.hosted) ? { l: 0, t: 0, r: 0, b: 0 } : { l: 24, t: 46, r: 78, b: 24 };
 function resize() {
   if (innerWidth <= 0 || innerHeight <= 0) { S.unsized = true; return; }
-  S.W = innerWidth; S.H = innerHeight; S.dpr = Math.min(devicePixelRatio || 1, 2);
+  S.W = innerWidth; S.H = innerHeight; S.dpr = R && R.isSoftware ? 1 : Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(S.W * S.dpr); canvas.height = Math.round(S.H * S.dpr);
   canvas.style.width = S.W + 'px'; canvas.style.height = S.H + 'px';
   S.vl = MARGIN.l; S.vt = MARGIN.t; S.vr = S.W - MARGIN.r; S.vb = S.H - MARGIN.b;
@@ -269,7 +269,7 @@ function flyTo(T1, D1, N1, o = {}) {
   const N1f = N1 ? norm(add(N1, T1, -dot(N1, T1))) : Nt;
   const psi = Math.atan2(dot(cross(Nt, N1f), T1), dot(Nt, N1f));
   const path = vanWijk({ x: 0, y: 0, w: D0 * 1.1 }, { x: th, y: 0, w: D1 * 1.1 }, o.rho || 1.3);
-  const T = REDUCED ? 0.25 : (o.T || Math.max(0.9, Math.min(5, path.length * 0.62 * (o.slow || 1))));
+  const T = REDUCED ? 0 : (o.T || Math.max(0.9, Math.min(5, path.length * 0.62 * (o.slow || 1))));
   S.fly = { path, t: 0, T, T0, N0, T1: T1.slice(), N1: N1f.slice(), D1, axis, th, psi, done: o.done }; S.spin = null; S.anchor = null;
   return T;
 }
@@ -280,9 +280,9 @@ function vanWijk(a, b, rho) {
   const r0 = Math.log(Math.sqrt(b0 * b0 + 1) - b0), r1 = Math.log(Math.sqrt(b1 * b1 + 1) - b1), S0 = (r1 - r0) / rho;
   return { length: Math.abs(S0), at: (t) => { const s = t * S0, u = a.w / (rho2 * d1) * (Math.cosh(r0) * Math.tanh(rho * s + r0) - Math.sinh(r0)); return { x: a.x + u * dx, y: a.y + u * dy, w: a.w * Math.cosh(r0) / Math.cosh(rho * s + r0) }; } };
 }
-function updateCamera(dt) {
+function updateCamera(dt, dtWall = dt) {
   if (S.fly) {
-    const f = S.fly; f.t = Math.min(1, f.t + dt / f.T); const t = f.t, e = t * t * t * (t * (6 * t - 15) + 10);
+    const f = S.fly; f.t = f.T <= 0 ? 1 : Math.min(1, f.t + dtWall / f.T); const t = f.t, e = t * t * t * (t * (6 * t - 15) + 10);
     if (f.t >= 1) {
       C.T = f.T1.slice(); C.N = f.N1.slice(); C.D = f.D1;
       S.logD = S.tLogD = Math.log(C.D);
@@ -292,14 +292,14 @@ function updateCamera(dt) {
       C.T = rot(f.T0, f.axis, a); C.N = rot(rot(f.N0, f.axis, a), C.T, f.psi * e); C.D = p.w / 1.1;
       S.logD = S.tLogD = Math.log(C.D);
     }
-    dirty = true; C.update(dt); return;
+    dirty = true; C.update(dtWall); return;
   }
-  const k = 1 - Math.exp(-dt / 0.11);
+  const k = REDUCED ? 1 : 1 - Math.exp(-dtWall / 0.11);
   if (Math.abs(S.tLogD - S.logD) > 1e-5) {
     S.logD += (S.tLogD - S.logD) * k; C.D = Math.exp(S.logD); dirty = true;
     if (S.anchor) { C.update(0); const d2 = C.toGround(S.anchor.sx, S.anchor.sy, true); if (d2) C.turnTo(d2, S.anchor.d); }
   } else { S.logD = S.tLogD; S.anchor = null; }
-  if (S.spin && !S.drag) { const s = S.spin; C.turn(s.axis, s.w * dt); s.w *= Math.exp(-dt / 0.45); dirty = true; if (Math.abs(s.w) < 1e-4) S.spin = null; }
+  if (S.spin && !S.drag) { const s = S.spin; C.turn(s.axis, s.w * dtWall); s.w *= Math.exp(-dtWall / 0.45); dirty = true; if (Math.abs(s.w) < 1e-4) S.spin = null; }
   let kx = 0, ky = 0; if (S.keys.has('ArrowLeft')) kx--; if (S.keys.has('ArrowRight')) kx++; if (S.keys.has('ArrowUp')) ky++; if (S.keys.has('ArrowDown')) ky--;
   if (kx || ky) { const v = C.D * 0.9 * dt; C.turn(C.N, kx * v); C.turn(cross(C.N, C.T), -ky * v); dirty = true; }
   // never rest on completely empty open sea at region/ground zoom: gently ease toward the nearest massif's shore
@@ -313,12 +313,12 @@ function updateCamera(dt) {
       if (a < va) anyLand = true;
     }
     if (!anyLand && nearM) {
-      const step = Math.min(0.08, Math.max(0.004, nearA * (1 - Math.exp(-dt * 2.4))));
+      const step = Math.min(0.08, Math.max(0.004, nearA * (1 - Math.exp(-dtWall * 2.4))));
       const ax = cross(C.T, nearM.dir); const al = Math.hypot(...ax);
       if (al > 1e-6) { C.turn(scl(ax, 1 / al), step); dirty = true; }
     }
   }
-  C.update(dt);
+  C.update(dtWall);
 }
 
 // ------------------------------------------------------------------ input: free rotation with inertia; the wheel descends toward the ground under the pointer
@@ -427,7 +427,7 @@ const ARRN = ARR0();
 const arr = () => (S.untouched ? ARRN : AG.arr);
 function ease(dt) {
   const a = arr();
-  const k = (name) => { const t = S.tau[name]; return t <= 0.001 ? 1 : 1 - Math.exp(-dt / t); };
+  const k = (name) => { if (REDUCED) return 1; const t = S.tau[name]; return t <= 0.001 ? 1 : 1 - Math.exp(-dt / t); };
   const lt = S.lt, tl = a.light, kl = k('light');
   let moving = false;
   let daz = ((tl.az - lt.az + 540) % 360) - 180;
@@ -1737,24 +1737,29 @@ function applyViewParams() {
 const ft = new Float32Array(240); let fti = 0, hudT = 0, labelT = 0, briefT = 0;
 let easeBusy = false, labelSettled = false, lastTipTr = '', sched = null;
 const tipEl = $('#tip'), briefEl = $('#brief');
-function frame(now, dt, wind) {
-  const dtRaw = lastT ? (now - lastT) / 1000 : dt; lastT = now; S.frameDt = dt; S.time += dt; S.decoTime += dt * wind; ft[fti++ % 240] = dtRaw * 1000;
+function frame(now, dt, wind, real = dt) {
+  const dtRaw = lastT ? (now - lastT) / 1000 : dt; lastT = now; S.frameDt = dt;
+  // On fast GPUs (and on the first frame after rest/unhide, where rest.js resets real = 1/60) dtWall === dt;
+  // on slow/software renderers consecutive frames progress by real elapsed time (capped at 0.5 s/frame)
+  // so a 1 s transition does not stretch into dozens of multi-second frames.
+  const dtWall = Math.min(0.5, Math.max(dt, real));
+  S.time += dtWall; S.decoTime += dt * wind; ft[fti++ % 240] = dtRaw * 1000;
   for (let k = timeline.length - 1; k >= 0; k--) if (timeline[k].at <= S.time) { const t = timeline.splice(k, 1)[0]; t.fn(); }
-  if (S.introAt !== undefined && S.introAt !== null) { S.introAt += dt; const t = Math.min(1, S.introAt / 3.2); const e = 1 - (1 - t) ** 2.2; S.year = Y0 - 1 + e * (Y1 + 0.999 - (Y0 - 1)); C.turn(north(C.T), dt * 0.05 * (1 - t)); if (t >= 1) S.introAt = null; dirty = true; }
-  if (S.yearAnim) { const y = S.yearAnim; y.t = Math.min(1, y.t + dt / y.T); const t = y.t; S.year = y.from + (y.to - y.from) * (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2); if (t >= 1) { const d = y.done; S.yearAnim = null; d && d(); } dirty = true; }
+  if (S.introAt !== undefined && S.introAt !== null) { S.introAt += dtWall; const t = Math.min(1, S.introAt / 3.2); const e = 1 - (1 - t) ** 2.2; S.year = Y0 - 1 + e * (Y1 + 0.999 - (Y0 - 1)); C.turn(north(C.T), dt * 0.05 * (1 - t)); if (t >= 1) S.introAt = null; dirty = true; }
+  if (S.yearAnim) { const y = S.yearAnim; y.t = Math.min(1, y.t + dtWall / y.T); const t = y.t; S.year = y.from + (y.to - y.from) * (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2); if (t >= 1) { const d = y.done; S.yearAnim = null; d && d(); } dirty = true; }
   if (Math.abs(S.year - S.yearShown) > 1e-4) { R.splat(S.year, false); S.yearShown = S.year; dirty = true; }
   if (S.ambient) ambientStep(dt);
-  ease(dt);
-  updateCamera(dt);
+  ease(dtWall);
+  updateCamera(dt, dtWall);
   bands(); updateLight(); updateHover();
   const dimT = S.selected >= 0 || alone() ? 0.3 : 0;
   if (Math.abs(dimT - S.dim) < 1e-3 || REDUCED) S.dim = dimT;
-  else S.dim += (dimT - S.dim) * (1 - Math.exp(-dt / 0.25));
+  else S.dim += (dimT - S.dim) * (1 - Math.exp(-dtWall / 0.25));
   const camMoving = !!(S.fly || S.drag || S.spin || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.005 || (S.ambient && S.amb && S.amb.walking));
   if (dirty || camMoving || easeBusy) labelSettled = false;
   if (dirty || S.ambient) { buildScene(); dirty = false; }
   // lettering: which (and in ink or light) at ~8 Hz at rest, ~20 Hz while camera moves (reusing last PBO probe) so zooming never lets labels converge
-  labelT += dt;
+  labelT += dtWall;
   const forceL = (S.forceLabel || 0) > 0;
   if (forceL) S.forceLabel--;
   const probeInFlight = !!(R.pr && R.pr.fence);
@@ -1768,7 +1773,7 @@ function frame(now, dt, wind) {
   const mk = L.knockoutBoxes();
   R.setLabelMasks(mk.arr, mk.n);
   R.draw(S, C);
-  mine.frame(dt, wind);
+  mine.frame(dtWall, wind);
   updateScrub();
   if (briefEl.classList.contains('on') && (briefT += dt) > 0.5) { briefT = 0; $('#brief pre').textContent = AG.brief(); }
   if (S.hud && (hudT += dt) > 0.25) { hudT = 0; hud(); }
