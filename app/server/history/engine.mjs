@@ -63,10 +63,31 @@ const SKIP_FILE_RE = /^(?:\..*|.*\.tmp|~.*|\$RECYCLE\.BIN|Thumbs\.db|desktop\.in
 const historySchedulers = new Map();
 const lastActivityByArchive = new Map();
 const cachedMachineTags = new Map();
+const historyOpLocks = new Map();
 
 function archiveKey(archiveDir) {
   const resolved = path.resolve(archiveDir);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+async function withHistoryLock(archiveDir, fn) {
+  const key = archiveKey(archiveDir);
+  const prev = historyOpLocks.get(key) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current);
+  historyOpLocks.set(key, chained);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (historyOpLocks.get(key) === chained) {
+      historyOpLocks.delete(key);
+    }
+  }
 }
 
 export function recordHistoryActivity(archiveDir, now = Date.now()) {
@@ -504,6 +525,13 @@ async function readAllSnapshotManifests(archiveDir) {
  */
 export async function captureArchiveSnapshot(
   archiveDir,
+  opts = {}
+) {
+  return withHistoryLock(archiveDir, () => captureArchiveSnapshotUnlocked(archiveDir, opts));
+}
+
+async function captureArchiveSnapshotUnlocked(
+  archiveDir,
   {
     name = null,
     auto = false,
@@ -652,7 +680,7 @@ export async function captureArchiveSnapshot(
   await atomicWriteJson(safeResolve(daysDir, `${id}.json`), record);
 
   if (prune) {
-    await pruneHistory(base, pruneOpts).catch(() => {});
+    await pruneHistoryUnlocked(base, pruneOpts).catch(() => {});
   }
 
   const tookMs = Math.round((performance.now() - t0) * 100) / 100;
@@ -700,7 +728,11 @@ async function measureHistoryObjects(archiveDir) {
  * Enforce GFS retention (daily / weekly / monthly) and a hard byte cap (`maxBytes`, counting
  * shared objects across computers ONCE), then garbage-collect unreferenced `history/objects/`.
  */
-export async function pruneHistory(
+export async function pruneHistory(archiveDir, opts = {}) {
+  return withHistoryLock(archiveDir, () => pruneHistoryUnlocked(archiveDir, opts));
+}
+
+async function pruneHistoryUnlocked(
   archiveDir,
   {
     keepDaily = DEFAULT_KEEP_DAILY,
@@ -819,71 +851,74 @@ export async function pruneHistory(
  * genuinely forgotten across all earlier days.
  */
 export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = null, paths = null } = {}) {
-  const base = path.resolve(archiveDir);
-  const targets = new Set();
+  return withHistoryLock(archiveDir, async () => {
+    const base = path.resolve(archiveDir);
+    const targets = new Set();
 
-  if (Array.isArray(paths)) {
-    for (const p of paths) {
-      if (typeof p === 'string' && p.trim()) {
-        targets.add(await resolveRefToArchivePath(base, { relPath: p }));
+    if (Array.isArray(paths)) {
+      for (const p of paths) {
+        if (typeof p === 'string' && p.trim()) {
+          targets.add(await resolveRefToArchivePath(base, { relPath: p }));
+        }
       }
     }
-  }
-  if (relPath || ref) {
-    targets.add(await resolveRefToArchivePath(base, { relPath, ref }));
-  }
-  if (targets.size === 0) {
-    throw httpError(400, 'path, ref, or paths is required.');
-  }
+    if (relPath || ref) {
+      targets.add(await resolveRefToArchivePath(base, { relPath, ref }));
+    }
+    if (targets.size === 0) {
+      throw httpError(400, 'path, ref, or paths is required.');
+    }
 
-  const targetList = [...targets];
-  const targetKeys = new Set(targetList.map((p) => p.normalize('NFC').toLowerCase()));
-  const daysDir = historyDaysDir(base);
-  const manifests = await readAllSnapshotManifests(base);
+    const foldCase = process.platform === 'win32' || process.platform === 'darwin';
+    const normKey = (p) => (foldCase ? normalizePosix(p).toLowerCase() : normalizePosix(p));
+    const targetList = [...targets];
+    const targetKeys = new Set(targetList.map(normKey));
+    const daysDir = historyDaysDir(base);
+    const manifests = await readAllSnapshotManifests(base);
 
-  let updatedSnapshots = 0;
-  let removedEntries = 0;
-  const stillReferenced = new Set();
+    let updatedSnapshots = 0;
+    let removedEntries = 0;
+    const stillReferenced = new Set();
 
-  for (const m of manifests) {
-    const beforeLen = m.files.length;
-    const keptFiles = [];
-    for (const f of m.files) {
-      const key = normalizePosix(f.path).toLowerCase();
-      if (targetKeys.has(key)) {
-        removedEntries += 1;
-        continue;
+    for (const m of manifests) {
+      const beforeLen = m.files.length;
+      const keptFiles = [];
+      for (const f of m.files) {
+        if (targetKeys.has(normKey(f.path))) {
+          removedEntries += 1;
+          continue;
+        }
+        keptFiles.push(f);
+        if (f.obj) stillReferenced.add(f.obj);
       }
-      keptFiles.push(f);
-      if (f.obj) stillReferenced.add(f.obj);
+      if (keptFiles.length !== beforeLen) {
+        const { counts, totalBytes } = computeSnapshotCounts(keptFiles);
+        const updated = { ...m, counts, totalBytes, files: keptFiles };
+        await atomicWriteJson(safeResolve(daysDir, `${m.id}.json`), updated);
+        updatedSnapshots += 1;
+      }
     }
-    if (keptFiles.length !== beforeLen) {
-      const { counts, totalBytes } = computeSnapshotCounts(keptFiles);
-      const updated = { ...m, counts, totalBytes, files: keptFiles };
-      await atomicWriteJson(safeResolve(daysDir, `${m.id}.json`), updated);
-      updatedSnapshots += 1;
-    }
-  }
 
-  const { objects } = await measureHistoryObjects(base);
-  let removedObjects = 0;
-  let freedBytes = 0;
-  for (const [objRel, info] of objects) {
-    if (!stillReferenced.has(objRel)) {
-      await fs.unlink(info.abs).catch(() => {});
-      removedObjects += 1;
-      freedBytes += info.size;
+    const { objects } = await measureHistoryObjects(base);
+    let removedObjects = 0;
+    let freedBytes = 0;
+    for (const [objRel, info] of objects) {
+      if (!stillReferenced.has(objRel)) {
+        await fs.unlink(info.abs).catch(() => {});
+        removedObjects += 1;
+        freedBytes += info.size;
+      }
     }
-  }
 
-  return {
-    ok: true,
-    paths: targetList,
-    updatedSnapshots,
-    removedEntries,
-    removedObjects,
-    freedBytes,
-  };
+    return {
+      ok: true,
+      paths: targetList,
+      updatedSnapshots,
+      removedEntries,
+      removedObjects,
+      freedBytes,
+    };
+  });
 }
 
 /**
@@ -921,12 +956,12 @@ export async function getHistoryDay(archiveDir, snapshotId, { q = null, domain =
   for (const cur of currentTracked) {
     const st = await safeStat(cur.abs);
     if (!st || !st.isFile()) continue;
-    if (cur.referenceOnly) {
-      currentByPath.set(cur.path, { size: st.size, mtimeMs: Math.round(st.mtimeMs), referenceOnly: true });
-    } else {
-      const buf = await safeReadBuf(cur.abs);
-      if (buf) currentByPath.set(cur.path, { sha256: sha256Buf(buf), size: buf.length, mtimeMs: Math.round(st.mtimeMs) });
-    }
+    currentByPath.set(cur.path, {
+      abs: cur.abs,
+      size: st.size,
+      mtimeMs: Math.round(st.mtimeMs),
+      referenceOnly: Boolean(cur.referenceOnly),
+    });
   }
 
   const snapshotPathSet = new Set();
@@ -940,15 +975,30 @@ export async function getHistoryDay(archiveDir, snapshotId, { q = null, domain =
     if (!cur) {
       status = 'removed-since';
       diffSummary.removedSince += 1;
-    } else if (f.referenceOnly && cur.size === f.size && cur.mtimeMs === f.mtimeMs) {
+    } else if (cur.size === f.size && cur.mtimeMs === f.mtimeMs) {
       status = 'same';
       diffSummary.same += 1;
-    } else if (f.sha256 && cur.sha256 === f.sha256) {
-      status = 'same';
-      diffSummary.same += 1;
-    } else {
+    } else if (cur.size !== f.size) {
       status = 'changed';
       diffSummary.changed += 1;
+    } else if (f.referenceOnly) {
+      const sha = await sha256FileStreaming(cur.abs).catch(() => null);
+      if (sha && f.sha256 && sha === f.sha256) {
+        status = 'same';
+        diffSummary.same += 1;
+      } else {
+        status = 'changed';
+        diffSummary.changed += 1;
+      }
+    } else {
+      const buf = await safeReadBuf(cur.abs);
+      if (buf && f.sha256 && sha256Buf(buf) === f.sha256) {
+        status = 'same';
+        diffSummary.same += 1;
+      } else {
+        status = 'changed';
+        diffSummary.changed += 1;
+      }
     }
     files.push({
       path: f.path,
@@ -1479,7 +1529,11 @@ async function snapshotManuscriptIfApplicable(archiveDir, relPath, reasonName) {
  * Bring back a single page from an earlier day/version.
  * NEVER overwrites what is there now without keeping it (in `.trash/`, manuscript versions, and a checkpoint).
  */
-export async function restorePageVersion(
+export async function restorePageVersion(archiveDir, opts = {}) {
+  return withHistoryLock(archiveDir, () => restorePageVersionUnlocked(archiveDir, opts));
+}
+
+async function restorePageVersionUnlocked(
   archiveDir,
   {
     relPath = null,
@@ -1531,7 +1585,7 @@ export async function restorePageVersion(
   let checkpointId = null;
   let trashedPath = null;
   if (currentBuf && sha256Buf(currentBuf) !== loaded.meta.sha256) {
-    const cp = await captureArchiveSnapshot(base, {
+    const cp = await captureArchiveSnapshotUnlocked(base, {
       name: `Before restoring ${path.posix.basename(resolvedPath)} (${loaded.meta.day || 'earlier'})`,
       checkpoint: true,
       prune: false,
