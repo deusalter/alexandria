@@ -73,8 +73,9 @@ const send = (combo) => keys.stdin.write(`[Keys]::Press([byte[]](${combo.split('
 const said = [];
 async function settle(most = 5000) { let size = -1, still = 0; for (const end = Date.now() + most; Date.now() < end && still < 5; await rest(120)) { const n = log().length; still = n === size ? still + 1 : 0; size = n; } return heard(); }
 async function press(combo, times = 1) { let lines = []; for (let i = 0; i < times; i++) { send(combo); lines = await settle(); said.push([combo, lines]); console.log(combo.padEnd(16), lines.join(' | ')); } return lines; }
-async function type(text) { for (const c of text) { send(c === ' ' ? 'space' : /[A-Z]/.test(c) ? 'shift+' + c.toLowerCase() : c); await rest(45); } await settle(); said.push([`(${text})`, []]); }
-async function find(combo, what, most = 40) { for (let i = 0; i < most; i++) if ((await press(combo)).some((l) => what.test(l))) return true; said.push([`(${what} was not found)`, []]); return false; }
+async function type(text) { for (const c of text) { send(c === ' ' ? 'space' : /[A-Z]/.test(c) ? 'shift+' + c.toLowerCase() : c); await rest(45); } await hear(`(${text})`); }
+async function hear(what, most) { const lines = await settle(most); said.push([what, lines]); console.log(what.padEnd(16), lines.join(' | ')); return lines; }
+async function find(combo, what, most = 40) { for (let i = 0; i < most; i++) if ((await press(combo)).some((l) => what.test(l))) return; throw new Error(`${what} was not heard after ${most} times ${combo}`); }
 const part = (name) => { said.push([null, name]); console.log('\n## ' + name); };
 
 let browser, srv, nvda, failed = null;
@@ -86,14 +87,18 @@ try {
   nvda = spawn(path.join(NVDA, 'nvda.exe'), ['--config-path=' + config, '--log-file=' + LOG, '--log-level=12'], { stdio: 'ignore' });
   await until(() => log().includes('NVDA initialized'), 'NVDA began');
   keys.stdin.write(`$w = Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; [Keys]::Front($w.MainWindowHandle)\n`);
-  await page.bringToFront(); await page.evaluate(() => document.getElementById('main')?.focus()); await settle(8000);
-
-  part('The Library'); await press('insert+t'); await press('ctrl+home'); await press('down', 14); await press('tab', 4);
-  part('Opening a book'); await press('ctrl+home'); if (await find('k', /Reader/)) await press('enter'); await page.waitForSelector('.book .blk'); await settle(6000);
+  await page.bringToFront(); await page.evaluate(() => document.getElementById('main')?.focus()); part('The Library'); await hear('(it begins)', 8000);
+  await press('insert+t'); await press('ctrl+home'); await press('down', 14); await press('tab', 4);
+  part('Opening a book'); await press('ctrl+home'); await find('k', /Reader/); await press('enter'); await page.waitForSelector('.book .blk'); await hear('(the book is there)', 6000);
   await press('down', 10);
   part('A sentence, a mark and a note'); await press('insert+space'); await press('j', 3); await press('m'); await press('j'); await press('n'); await type('Read twice'); await press('escape');
-  part('The Studio'); await press('insert+space'); await press('ctrl+home'); if (await find('k', /Studio/)) await press('enter'); await settle(6000);
-  await press('down', 12); await press('tab', 6);
+  part('The Studio'); await press('insert+space'); await press('ctrl+home'); await find('k', /Studio/); await press('enter'); await page.waitForSelector('.begin-title'); await hear('(the Studio is there)', 6000);
+  part('Beginning a piece'); await page.evaluate(() => document.querySelector('.begin-title').focus()); await hear('(in the title)');
+  await type('Low water'); await press('tab'); await press('right'); await press('shift+tab'); await press('enter'); await page.waitForSelector('.cm-content'); await hear('(the page is there)', 6000);
+  part('Writing a paragraph'); await page.evaluate(() => document.querySelector('.cm-content').focus()); await hear('(on the page)');
+  await press('ctrl+end'); const paragraph = 'The mark stands clear for an hour. Then the tide has it again.'; await type(paragraph);
+  await press('insert+up'); await press('ctrl+left', 3); await press('home'); await press('ctrl+s'); await press('tab', 5);
+  if (!(await page.locator('.cm-content').innerText()).replace(/\u00AD/g, '').includes(paragraph)) throw new Error('The paragraph is not on the page');
   fs.writeFileSync(path.join(OUT, 'at-the-end.png'), await page.screenshot());
   if (!said.some(([k, l]) => k && l.length)) throw new Error('NVDA ran and said nothing');
 } catch (e) { failed = e; console.error(e); } finally {

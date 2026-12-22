@@ -25,6 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false # NVDA is a program from outside: no token lies beside it
           sparse-checkout: |
             app
             .githooks
