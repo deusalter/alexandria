@@ -220,7 +220,7 @@ export async function note(P, at) {
   /* The file changed somewhere else. While all you wrote is saved, the page follows it, when neither your caret nor the
      words you chose are in what changed. What is not saved yet meets it in write(). */
   let later = null;
-  async function follow() {
+  async function catchUp() {
     clearTimeout(later);
     if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
     let now;
@@ -232,14 +232,14 @@ export async function note(P, at) {
     if (left || body.text() !== saved || now.content == null) return;
     const sel = getSelection(),
       chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
-    if (now.content !== saved && (chosen || !body.follow(now.content))) return void (later = setTimeout(() => inTurn(follow), 1000));
+    if (now.content !== saved && (chosen || !body.follow(now.content))) return void (later = setTimeout(() => inTurn(catchUp), 1000));
     mtime = now.mtimeMs;
     rev = now.rev || null;
     saved = body.text();
     learn(now);
     aside.say(now);
   }
-  P.follow = () => inTurn(follow);
+  P.follow = () => inTurn(catchUp);
   P.stop.push(() => clearTimeout(later));
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
