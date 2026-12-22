@@ -55,10 +55,10 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
     const text = await page.locator('#main').innerText();
-    if (!/No books yet/i.test(text)) {
-      throw new Error('Expected empty shelf message, got: ' + text.slice(0, 140));
+    if (!/Add your own/.test(text)) {
+      throw new Error('Expected a way to add your own, got: ' + text.slice(0, 140));
     }
-    if (/Moby-Dick|Ines Varley/i.test(text)) {
+    if (/Ines Varley/i.test(text) || await page.evaluate(() => ALEXANDRIA.works.length)) {
       throw new Error('Sample content leaked into empty archive');
     }
   });
@@ -105,7 +105,7 @@ try {
   // 4. Sort
   await runner.check('Library: the order is chosen in the line above the shelf, and the books follow it', async () => {
     const order = async () => (await page.locator('.shelf [role=option]').evaluateAll(all => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(b => b.getAttribute('aria-label').split(',')[0]))).join(' | ');
-    const choose = async (name) => { await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('option', { name, exact: true }).click(); await page.waitForSelector('.shelf [role=option]'); };
+    const choose = async (name) => { await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name, exact: true }).click(); await page.waitForSelector('.shelf [role=option]'); };
     for (const [name, want] of [
       ['by author', 'Almanac of Tides | The Northern Soundings | Harbour Lights'],
       ['by title', 'Almanac of Tides | Harbour Lights | The Northern Soundings'],

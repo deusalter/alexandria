@@ -66,11 +66,13 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `places/bring-in.js` | Bringing a draft in: `#bring-in`. The draft and its cuts, before any of it is kept, from `ui/desk/bringin.js` |
 | `places/sources.js` | Sources: `#sources`, or `#sources/<source>` with that one open. What you cite, finished where it is listed, from `ui/desk/sources.js` |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
-| `page.js` | the reading page: column, margins, tethers, notes and glosses beside their words |
+| `ui/reader/` | the Reader’s book: its page, margins, marks, contents, search and type. `places/reader.js` gives it the archive and an address |
+| `page.js` | the Studio’s page (column, margins, tethers), an agent’s words, the theme’s drawing around a page. A page with `lay()` lays out its own margins |
 | `ask.js`, `arrange.js` | asking an agent for an answer, or for an arrangement; `card.js` and `stream.js` are shared by both |
 | `hand.js` | carrying out what agents arrange, within limits, signed and undoable |
 | `search.js`, `match.js` | Search; finding words in text and marking them |
-| `pieces.js`, `dom.js` | small shared pieces: message, choice of a few, empty state, title, link; elements and escaping |
+| `pieces.js`, `dom.js` | small shared pieces: message, choice of a few, a word that opens a menu (`pick`), empty state, title, link; elements and escaping |
+| `menu.js` | the one menu: `openMenu(button, items)`. Do not write another: it has the keys, the focus and the edges of the window right |
 | `places/graph.js` | the graph frames as well as the Graph place |
 
 A place never imports another place's inside, except the Reader, which borrows the Library's file chooser.

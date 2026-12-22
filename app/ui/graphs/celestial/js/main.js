@@ -1,7 +1,7 @@
 // main.js — Uranographia: a celestial atlas of one mind.
 import { buildSky, GREEK, TYPES, KINDS, PROVS, FIG_EXT, FIG_RES, FIG_COLS, eclToEq, eqToEcl } from './layout.js';
-import * as S from './shaders.js';
-import { compile, target, freeTarget, dataTex, buffer, attr } from './gl.js';
+import { gl, programs } from './early.js';
+import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
@@ -46,10 +46,7 @@ function showToast(msg, dur = 2.6) {
 function fail(msg) { const f = $('fail'); f.hidden = false; f.textContent = msg; $('loading').classList.add('gone'); throw new Error(msg); }
 
 // ------------------------------------------------------------------------------------------ GL
-const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: false, powerPreference: 'high-performance' });
-if (!gl) fail('This atlas needs WebGL2, and this window cannot offer it.');
-if (!gl.getExtension('EXT_color_buffer_float')) fail('This atlas needs floating-point render targets (EXT_color_buffer_float), which this GPU does not offer.');
-gl.getExtension('OES_texture_float_linear');
+if (!gl) fail('This atlas needs WebGL2 with floating-point render targets, and this window cannot offer them.');
 const extTimer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fail('The GPU went away. Reload the page to see the sky again.'); });
 
@@ -88,17 +85,7 @@ const focusTex = dataTex(gl, gl.R8, gl.RED, gl.UNSIGNED_BYTE, texW, texW, focusD
 const fieldTex = dataTex(gl, gl.R16F, gl.RED, gl.FLOAT, sky.fig.W, sky.fig.H, sky.fig.data, gl.LINEAR);
 
 // programs
-const P = {
-  star: compile(gl, S.STAR_VS, S.STAR_FS, 'stars'),
-  edge: compile(gl, S.EDGE_VS, S.EDGE_FS, 'edges'),
-  line: compile(gl, S.LINE_VS, S.LINE_FS, 'graticule'),
-  fig: compile(gl, S.FIG_VS, S.FIG_FS, 'figures'),
-  comet: compile(gl, S.COMET_VS, S.COMET_FS, 'comet'),
-  splat: compile(gl, S.SPLAT_VS, S.SPLAT_FS, 'splat'),
-  down: compile(gl, S.FS_VS, S.DOWN_FS, 'down'),
-  up: compile(gl, S.FS_VS, S.UP_FS, 'up'),
-  comp: compile(gl, S.FS_VS, S.COMP_FS, 'composite'),
-};
+const P = await programs.ready();
 
 // geometry
 const quadBuf = buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));

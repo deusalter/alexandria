@@ -121,7 +121,7 @@ function onBrowserMove() {
 /** An address you come back to: where you had read to, not the note or passage you first came for. */
 function whereYouWere(hash) {
   const r = parse(hash);
-  if (!r.query.has('at') || store.get('scroll.' + r.arg, null) == null) return hash;
+  if (!r.query.has('at') || (store.get('scroll.' + r.arg, null) == null && store.get('last.reader', null) !== r.arg)) return hash;
   r.query.delete('at');
   return '#' + r.surface + '/' + r.arg + (r.query.size ? '?' + r.query : '');
 }
@@ -175,8 +175,7 @@ export function openTarget(id) {
   const w = id && A.get(id);
   if (!w) return null;
   if (id.startsWith('ms-')) { const ch = firstChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
-  const text = leftAt(w);
-  return '#reader/' + (text ? text.id : (w.anchorTexts || [])[0] || id);
+  return '#reader/' + id;   // the Reader opens a book where you left it
 }
 export function openLabel(w) {
   if (!w) return 'Open';
