@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+// A note on an earlier day: found from the note, chosen along the edge by keys and by pointer, brought back, undone, kept beside, put together, forgotten.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+
+const runner = createRunner(), errors = [];
+const must = (ok, what) => { if (!ok) throw new Error(what); };
+let srv = null, browser = null;
+try {
+  srv = await startRealServer();
+  const root = path.join(srv.archiveDir, 'memory', 'notes', 'Bar'), file = n => path.join(root, n + '.md'), read = n => fs.readFileSync(file(n), 'utf8');
+  fs.mkdirSync(root, { recursive: true });
+  const day = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  const text = (post, more = '') => `The bar has moved.\n\n${post} feet at the post.\n\nThe pilot laughed.\n${more}`;
+  const NAMES = ['Back', 'Beside', 'Hand', 'Late', 'Forget', 'Gone'];
+  for (const [n, post] of [[40, 'Five'], [9, 'Six'], [8, 'Six'], [2, 'Seven']]) {
+    for (const x of NAMES) fs.writeFileSync(file(x), text(post));
+    await captureArchiveSnapshot(srv.archiveDir, { auto: true, day: day(n) });
+  }
+  for (const x of NAMES) fs.writeFileSync(file(x), text('Nine', '\nBox 14.\n'));
+  fs.unlinkSync(file('Gone')); fs.writeFileSync(file('New'), 'Written today.\n');
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  const goTo = hash => page.evaluate(x => { location.hash = x; }, hash);
+  const note = n => `#human-memory/n/Bar/${n}.md`, at = n => page.waitForFunction(x => decodeURIComponent(location.hash) === x, note(n));
+  const button = name => page.getByRole('button', { name, exact: true });
+  const side = i => page.locator('.tw-side').nth(i);
+  const shows = words => page.waitForFunction(w => document.querySelector('.tw-text')?.textContent.includes(w), words);
+  const open = async n => { await goTo('#library'); await goTo(`#days/memory/notes/Bar/${n}.md`); await shows('Seven'); };
+
+  await runner.check('the note’s menu leads to its earlier days, one line for each day it changed', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${note('Back')}`);
+    await page.locator('.ns .nc-more').press('Enter');
+    await page.getByRole('menuitem', { name: 'Earlier days' }).or(button('Earlier days')).first().click();
+    await shows('Seven');
+    must((await page.locator('.ed-row').count()) === 3, 'lines: ' + await page.locator('.ed-row').count());
+    must((await page.locator('.tw-side mark').allTextContents()).join('|') === 'Nine|Seven|Box 14.', 'marked: ' + await page.locator('.tw-side mark').allTextContents());
+  });
+  await runner.check('Down goes to the day before, and the address keeps it', async () => {
+    must(await page.evaluate(() => document.activeElement.classList.contains('ed-list')), 'the edge does not have the focus');
+    await page.keyboard.press('ArrowDown'); await shows('Six');
+    await page.keyboard.press('ArrowDown'); await shows('Five');
+    await page.keyboard.press('Home'); await shows('Seven');
+    await page.keyboard.press('End'); await shows('Five');
+    await page.reload(); await shows('Five');
+    must((await page.locator('.ed-row[aria-selected=true]').count()) === 1, 'one is chosen');
+  });
+  await runner.check('a line is chosen by pressing it', async () => {
+    await page.locator('.ed-row').nth(1).click(); await shows('Six');
+  });
+  await runner.check('it is brought back as it was, and Undo gives you today’s again', async () => {
+    const now = read('Back');
+    await button('Bring it back').press('Enter'); await at('Back');
+    must(read('Back') === text('Six'), 'the file: ' + read('Back'));
+    await page.waitForFunction(() => document.querySelector('.ns .sheet, .ns')?.textContent.includes('Six feet'));
+    await page.locator('#toast button').click();
+    await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('As it was'));
+    must(read('Back') === now, 'not as it was: ' + read('Back'));
+  });
+  await runner.check('it is kept beside today’s, which stays', async () => {
+    const now = read('Beside');
+    await open('Beside'); await button('Keep beside').press('Enter'); await at('Beside');
+    const files = fs.readdirSync(root).filter(x => x.startsWith('Beside'));
+    must(files.length === 2 && read('Beside') === now, files.join());
+    must(files.some(x => fs.readFileSync(path.join(root, x), 'utf8') === text('Seven')), 'the earlier words');
+  });
+  await runner.check('one passage of that day, in today’s page; Escape forgets nothing you wrote', async () => {
+    await open('Hand');
+    await side(1).press('Enter');
+    must((await side(1).getAttribute('aria-pressed')) === 'true', 'not taken');
+    await button('Put together').press('Enter');
+    must((await page.inputValue('.tw-hand')) === text('Seven', '\nBox 14.\n'), 'made: ' + await page.inputValue('.tw-hand'));
+    await page.keyboard.press('Control+End'); await page.keyboard.type('Ask the clerk.');
+    await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
+    await button('Put together').press('Enter');
+    must((await page.inputValue('.tw-hand')).endsWith('Ask the clerk.'), 'what you wrote is gone');
+    await button('Keep this').press('Enter'); await at('Hand');
+    must(read('Hand') === text('Seven', '\nBox 14.\n') + 'Ask the clerk.', read('Hand'));
+  });
+  await runner.check('when the page changed meanwhile nothing is brought back, and what you wrote stays', async () => {
+    await open('Late'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Mine by hand.');
+    fs.writeFileSync(file('Late'), text('Ten'));
+    await button('Keep this').press('Enter');
+    await page.waitForFunction(() => /just changed/.test(document.body.textContent));
+    must(read('Late') === text('Ten'), 'it was written over');
+    await page.waitForFunction(() => document.querySelector('.tw-hand')?.value === 'Mine by hand.');
+    await button('Back to both').press('Enter'); await shows('Ten');
+  });
+  await runner.check('a page that is gone can be brought back', async () => {
+    await goTo('#days/memory/notes/Bar/Gone.md'); await page.waitForFunction(() => /Seven feet/.test(document.querySelector('.tw-text')?.textContent) && !document.querySelector('.tw-side'));
+    await button('Bring it back').press('Enter'); await at('Gone');
+    must(read('Gone') === text('Seven'), 'the file');
+  });
+  await runner.check('forgetting asks once, begins on the answer that keeps them, and leaves the page itself', async () => {
+    const now = read('Forget'), kept = () => fs.readdirSync(path.join(srv.archiveDir, 'history', 'days')).filter(d => fs.readFileSync(path.join(srv.archiveDir, 'history', 'days', d), 'utf8').includes('Bar/Forget.md')).length;
+    await open('Forget'); await button('Forget these days').press('Enter');
+    must((await page.evaluate(() => document.activeElement.textContent)) === 'Keep them', 'the focus');
+    await page.keyboard.press('Escape');
+    must((await button('Forget these days').count()) === 1 && kept() > 0, 'Escape did not keep them');
+    await button('Forget these days').press('Enter'); await button('Forget them').press('Enter');
+    await page.waitForFunction(() => /No earlier days yet/.test(document.querySelector('#main').textContent));
+    must(read('Forget') === now && kept() === 0, 'days left: ' + kept());
+  });
+  await runner.check('a page with no earlier days says so, and leads back', async () => {
+    await goTo('#days/memory/notes/Bar/New.md'); await page.waitForFunction(() => /No earlier days yet/.test(document.querySelector('#main').textContent) && location.hash.includes('New'));
+    await page.getByRole('link', { name: 'Back to the page' }).press('Enter'); await at('New');
+  });
+  await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
+} catch (e) {
+  await runner.check('the page could be driven', () => { throw e; });
+} finally {
+  if (browser) await browser.close();
+  if (srv) await (srv.close ? srv.close() : srv.stop());
+}
+process.exit(runner.finish() ? 1 : 0);

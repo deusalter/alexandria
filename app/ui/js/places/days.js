@@ -8,29 +8,11 @@ import { edge } from '../edge.js';
 import { iso, longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
-import { forks, together } from '../two.js';
+import { changes, forks, together, words } from '../two.js';
 
 const WEEK = 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ');
 const dayOf = v => (v.source === 'snapshot' ? v.day : iso(new Date(v.at)));
 const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with
-
-/** The days on which the page became another: of copies that are the same in a row only the first, and none that is today's page. */
-export function changes({ versions, currentExists }) {
-  const out = [];
-  for (const v of [...versions].reverse()) if (out.at(-1)?.sha256 !== v.sha256) out.push(v);
-  if (currentExists && out.at(-1)?.sameAsCurrent) out.pop();
-  return out.reverse();
-}
-/** The lines of both without what stands above a day of the daybook in its file. */
-export function words(diff) {
-  let a = 0, b = 0;
-  if (!diff.length || diff[0].text.trim() !== '---') return diff;
-  return diff.filter(({ type, text }) => {
-    const past = (type === 'added' || a > 1) && (type === 'removed' || b > 1);
-    if (text.trim() === '---') { if (type !== 'added') a++; if (type !== 'removed') b++; }
-    return past;
-  });
-}
 
 export function mount(main, route, ctx) {
   const path = (route.arg || '').split('/').map(decodeURIComponent).join('/'), isNote = path.startsWith('memory/notes/') && path.endsWith('.md');
@@ -55,7 +37,7 @@ export function mount(main, route, ctx) {
     busy = true;
     try { await what(); }
     catch (e) {
-      if (e.status === 409) { kept.clear(); toast('It has just changed. Look again.', 6000); await read(open?.version.id, back && page.querySelector('.tw-hand')?.value); }
+      if (e.status === 409) { kept.clear(); await read(open?.version.id, back && page.querySelector('.tw-hand')?.value); toast('It has just changed. Look again.', 6000); }
       else toast('Not saved. Try again.');
     }
     busy = false;
