@@ -20,6 +20,34 @@ function readFrame(raw, otherwise) {
   return { kind: kind || (data && typeof data === 'object' && data.type) || otherwise, data };
 }
 
+/** Hands over the frames of a stream as they arrive, until take(text) says it has enough: then true. */
+async function framesOf(res, take, stopped) {
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (stopped()) return true;
+    buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, '\n');
+    const frames = buffer.split('\n\n');
+    buffer = done ? '' : frames.pop();
+    for (const raw of frames) if (take(raw)) { reader.cancel().catch(() => {}); return true; }
+    if (done) return false;
+  }
+}
+
+/** Listens to what the server tells, onEvent(kind, data), until ctrl is stopped. When it is cut off it asks again.
+    An EventSource cannot send the secret of this run. */
+export async function hearServer(url, ctrl, onEvent) {
+  const stopped = () => ctrl.signal.aborted;
+  while (!stopped()) {
+    try {
+      const res = await fetch(url, { headers: { Accept: 'text/event-stream' }, signal: ctrl.signal, cache: 'no-store' });
+      if (res.ok) await framesOf(res, raw => { const f = raw.trim() ? readFrame(raw, '') : null; if (f) onEvent(f.kind, f.data); }, stopped);
+    } catch (e) {}
+    if (!stopped()) await new Promise(r => setTimeout(r, 1500));
+  }
+}
+
 /** Sends payload to url and hands over each event: onEvent(kind, data). Events of no kind are called
     `otherwise`. Ends when onEvent returns true (it has what it needs), or with onFail(sentence) when the
     agent failed, could not be reached, or stopped before it was done. Stopping ctrl stops it silently. */
@@ -49,18 +77,7 @@ export async function askServer(url, payload, { ctrl, otherwise, onEvent, onFail
       if (data.error) onFail(data.message || data.error); else onEvent('done', data);
       return;
     }
-    const reader = res.body.getReader(), decoder = new TextDecoder();
-    let buffer = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (stopped()) return;
-      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, '\n');
-      const frames = buffer.split('\n\n');
-      buffer = done ? '' : frames.pop();
-      for (const raw of frames) if (take(raw)) { reader.cancel().catch(() => {}); return; }
-      if (done) break;
-    }
-    if (!stopped()) unfinished();
+    if (!await framesOf(res, take, stopped)) unfinished();
   } catch (err) {
     if (!stopped()) onFail(UNREACHABLE);
   }

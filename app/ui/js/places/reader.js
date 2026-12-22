@@ -1,4 +1,5 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. */
+import { chooseFiles } from '../adding.js';
 import { A, AGENTS, agentName, canOpen, date, defaultText, defaultWork, hasWords, isChapter, keepChapter, openChapter } from '../archive.js';
 import { openAsk } from '../ask.js';
 import { emit } from '../bus.js';
@@ -8,7 +9,6 @@ import { addNote, changeNote, noteButton, noteError, noteForm, removeNote, while
 import { agentGloss, answersFor, closePage, followScroll, layoutMargins, readingPage, selectionBar, settle, standNote } from '../page.js';
 import { emptyState, linkTo, toast } from '../pieces.js';
 import { go, lastText, openTarget, redraw } from '../router.js';
-import { chooseBook } from './library.js';
 
 const blockOf = a => a.target || a.block || null;
 const byData = (root, name, id) => root.querySelector('[data-' + name + '~="' + CSS.escape(id) + '"]');
@@ -703,7 +703,7 @@ let arrivedAt = null; // the arrival whose ?at= has been shown: drawing the plac
 export function mount(main, r, ctx) {
   const open = whatToOpen(r.arg);
   if (!open) {
-    const empty = emptyState('No book open.', { label: 'Choose books', onclick: chooseBook });
+    const empty = emptyState('No book open.', { label: 'Choose books', onclick: chooseFiles });
     main.append(h('div', { class: 'scroller' }, h('div', { class: 'page reading reader live-reader-empty' }, empty)));
     return { focus: () => empty.querySelector('button') };
   }

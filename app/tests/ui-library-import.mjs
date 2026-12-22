@@ -55,7 +55,7 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector('.lib-picker', { state: 'attached', timeout: 6000 });
     await page.evaluate(() => { window.__noReloadSentinel = 'alive'; });
-    await page.locator('.lib-picker').setInputFiles(epub1);
+    await page.locator('.lib-picker').first().setInputFiles(epub1);
     await page.waitForFunction(() => !document.querySelector('.lib-start') && document.querySelector('.lib-title'), undefined, { timeout: 10000 });
     const title = await page.locator('.lib-title').innerText();
     if (!title.includes('Northern Soundings')) throw new Error('Expected Northern Soundings, got: ' + title);
