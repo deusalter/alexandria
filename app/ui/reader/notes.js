@@ -145,7 +145,7 @@ export function makeNotes(o) {
       let annotation;
       try {
         ({ annotation } = await ctx.api('POST', '/api/annotations/' + encodeURIComponent(entry.id) + '/restore', { trash: entry.trash, ...(entry.workId ? { workId: entry.workId } : {}) }));
-        if (entry.note && (annotation.note || '') !== entry.note) {
+        if (entry.unsavedEdit && entry.note && (annotation.note || '') !== entry.note) {
           const patched = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note: entry.note, kind: 'note', ...(annotation.rev ? { rev: annotation.rev } : {}) });
           annotation = patched.annotation || { ...annotation, note: entry.note, kind: 'note' };
         }
@@ -184,12 +184,13 @@ export function makeNotes(o) {
   }
 
   function remove(page, m) {
-    const live = m._words ? m._words.innerText.replace(/\n$/, '') : null;
-    const note = live !== null && live.trim() ? live : (m.note || '');
+    const live = !m.conflict && m._words ? m._words.innerText.replace(/\n$/, '') : null;
+    const unsavedEdit = live !== null && live.trim() !== '' && live !== (m.note || '');
+    const note = unsavedEdit ? live : (m.note || '');
     const kept = { ...text(m), textId: page.id };
     const had = !m.draft || !!note.trim();
     m.gone = true; discard(page, m); page.col.focus({ preventScroll: true });
-    const entry = had ? { page, kept, note, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
+    const entry = had ? { page, kept, note, unsavedEdit, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
     if (entry) removed.push(entry);
     const job = (async () => {
       try {

@@ -240,6 +240,40 @@ try {
     assert.equal(restored2.status, 200);
     assert.equal((await fs.readFile(richPath, 'utf8')).trim().split('\n').filter(Boolean).length, 1);
 
+    // Deleting a note and immediately creating another note never reuses the deleted id, and forced id collision allocates a fresh id without touching the newer note
+    const seq1 = await api(srv, 'POST', '/api/annotations', { textId: 't-harbour-1', block: 't-harbour-1:1', start: 0, end: 11, quote: 'Every stone', kind: 'note', note: 'First sequential note' });
+    assert.equal(seq1.status, 201);
+    const delSeq1 = await api(srv, 'DELETE', `/api/annotations/${seq1.json.annotation.id}`);
+    assert.equal(delSeq1.status, 200);
+    const seq2 = await api(srv, 'POST', '/api/annotations', { textId: 't-harbour-1', block: 't-harbour-1:2', start: 0, end: 11, quote: 'By midnight', kind: 'note', note: 'Second sequential note' });
+    assert.equal(seq2.status, 201);
+    assert.notEqual(seq2.json.annotation.id, seq1.json.annotation.id, 'New note after delete must not reuse the deleted id');
+    const restoreSeq1 = await api(srv, 'POST', `/api/annotations/${seq1.json.annotation.id}/restore`, { trash: delSeq1.json.trash, workId: delSeq1.json.workId });
+    assert.equal(restoreSeq1.status, 200);
+    assert.equal(restoreSeq1.json.annotation.id, seq1.json.annotation.id);
+    const rawAfterSeq = await fs.readFile(richPath, 'utf8');
+    assert.ok(rawAfterSeq.includes('First sequential note') && rawAfterSeq.includes('Second sequential note'), 'Both notes must survive remove -> create -> restore');
+
+    // Forced id collision (e.g. another book or external edit reused the same id): restore allocates a fresh id and never overwrites the colliding note
+    const delRichAgain = await api(srv, 'DELETE', '/api/annotations/a-rich');
+    assert.equal(delRichAgain.status, 200);
+    const otherBookPath = path.join(tmpArchive, 'notes', 'w-other.jsonl');
+    const collidingRow = JSON.stringify({ id: 'a-rich', workId: 'w-other', target: 'w-other', quote: 'Other book', kind: 'note', note: 'Must never be touched', date: '2026-01-01' });
+    await fs.writeFile(otherBookPath, collidingRow + '\n', 'utf8');
+    const restoredColliding = await api(srv, 'POST', '/api/annotations/a-rich/restore', { trash: delRichAgain.json.trash, workId: delRichAgain.json.workId });
+    assert.equal(restoredColliding.status, 200);
+    assert.notEqual(restoredColliding.json.annotation.id, 'a-rich', 'Colliding id must receive a fresh id on restore');
+    assert.equal(restoredColliding.json.annotation.note, 'Whole-book note with extras');
+    assert.equal(restoredColliding.json.annotation.date, '2024-03-10');
+    assert.deepEqual(restoredColliding.json.annotation.motifs, ['tide', 'bell']);
+    assert.equal(restoredColliding.json.annotation.author, 'archivist');
+    assert.equal((await fs.readFile(otherBookPath, 'utf8')).trim(), collidingRow, 'Colliding note in other book must stay untouched');
+    // Retry of the colliding restore with the same trash filename stays idempotent
+    const restoredCollidingRetry = await api(srv, 'POST', '/api/annotations/a-rich/restore', { trash: delRichAgain.json.trash, workId: delRichAgain.json.workId });
+    assert.equal(restoredCollidingRetry.status, 200);
+    assert.equal(restoredCollidingRetry.json.annotation.id, restoredColliding.json.annotation.id);
+    await fs.rm(otherBookPath, { force: true });
+
     // Hand-written JSONL row missing target/kind/end gets identical rev from corpus GET and PATCH
     const handPath = path.join(tmpArchive, 'notes', 'w-harbour.jsonl');
     const handRow = JSON.stringify({ id: 'a-777', quote: 'Every stone', note: 'Handwritten row' });

@@ -180,6 +180,20 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     equal(kept(14)[0]?.note, 'Chapter fourteen kept intact.', 'ch14 untouched on extra Ctrl+Z');
     equal(kept(15)[0]?.note, 'Immediate remove words.', 'ch15 untouched on extra Ctrl+Z');
     equal(kept(14)[0]?.quote, w14, 'ch14 quote unchanged');
+
+    // Remove note 1, write a brand-new note 2, then press Ctrl+Z -> BOTH notes survive intact (note 1 never overwrites note 2)
+    const n15Again = p.locator('.book[data-text="t-moby-dick-15"] .note');
+    for (let i = 0; i < 12; i++) { await n15Again.hover(); if (await n15Again.getByRole('button', { name: 'Remove' }).click({ timeout: 700 }).then(() => true, () => false)) break; }
+    await until(() => kept(15).length === 0, 'ch15 removed before writing second note');
+    await words(p, 15, 18, 3);
+    await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt'));
+    await p.keyboard.type('Newer second note.');
+    await p.keyboard.press('Escape');
+    await until(() => kept(15).some((a) => a.note === 'Newer second note.'), 'second note saved');
+    await p.keyboard.press('Control+z');
+    await until(() => kept(15).length === 2, 'Ctrl+Z restored first note alongside second');
+    const notes15 = kept(15).map((a) => a.note).sort();
+    equal(notes15, ['Immediate remove words.', 'Newer second note.'], 'both removed and newer notes preserved');
   }),
 ])]);
 await first.finish();

@@ -280,10 +280,23 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
   throw httpError(404, 'Text not found.');
 }
 
+const maxSeenNoteNum = new Map();
+const restoredTrash = new Map();
+
+function bumpSeenNoteId(archiveDir, id) {
+  const m = typeof id === 'string' && /^a-(\d+)$/i.exec(id);
+  if (!m) return;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num)) return;
+  const root = path.resolve(archiveDir);
+  if (num > (maxSeenNoteNum.get(root) || 0)) maxSeenNoteNum.set(root, num);
+}
+
 async function nextAnnotationId(archiveDir) {
   const notesDir = safeResolve(archiveDir, 'notes');
   const entries = await listDirEntries(notesDir);
-  let maxNum = 0;
+  const root = path.resolve(archiveDir);
+  let maxNum = maxSeenNoteNum.get(root) || 0;
   const seen = new Set();
 
   for (const entry of entries) {
@@ -313,6 +326,7 @@ async function nextAnnotationId(archiveDir) {
     next += 1;
     candidate = `a-${String(next).padStart(3, '0')}`;
   }
+  maxSeenNoteNum.set(root, next);
   return candidate;
 }
 
@@ -544,7 +558,7 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
 
     const removedRaw = items[index].raw;
     items.splice(index, 1);
-    // The next note may be given this id.
+    bumpSeenNoteId(archiveDir, id);
     const here = `${path.resolve(archiveDir)}\n`;
     for (const [key, made] of madeNotes) if (made === id && key.startsWith(here)) madeNotes.delete(key);
 
@@ -587,12 +601,23 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     throw httpError(400, 'Invalid work id.');
   }
 
+  const restoreKey = `${path.resolve(archiveDir)}\n${trashName}`;
+  const rememberRestore = (restoredId) => {
+    restoredTrash.set(restoreKey, restoredId);
+    if (restoredTrash.size > MADE_NOTES_KEPT) {
+      restoredTrash.delete(restoredTrash.keys().next().value);
+    }
+  };
+
   return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
-    const existing = await findAnnotationFile(archiveDir, id);
-    if (existing) {
-      const workKey = path.basename(existing.filePath, '.jsonl');
-      const cur = existing.items[existing.index].obj;
-      return { annotation: { ...cur, workId: cur.workId || workKey, rev: annotationRevision(cur, workKey) } };
+    const prevId = restoredTrash.get(restoreKey);
+    if (prevId) {
+      const prev = await findAnnotationFile(archiveDir, prevId);
+      if (prev) {
+        const prevWork = path.basename(prev.filePath, '.jsonl');
+        const cur = prev.items[prev.index].obj;
+        return { annotation: { ...cur, workId: cur.workId || prevWork, rev: annotationRevision(cur, prevWork) } };
+      }
     }
 
     let trashRaw;
@@ -612,6 +637,14 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     }
 
     const parsed = entry.obj;
+    const existing = await findAnnotationFile(archiveDir, id);
+    if (existing && existing.items[existing.index].raw === entry.raw) {
+      const existingWork = path.basename(existing.filePath, '.jsonl');
+      const cur = existing.items[existing.index].obj;
+      rememberRestore(id);
+      return { annotation: { ...cur, workId: cur.workId || existingWork, rev: annotationRevision(cur, existingWork) } };
+    }
+
     const objWorkId = typeof parsed.workId === 'string' && /^[A-Za-z0-9._-]+$/.test(parsed.workId) ? parsed.workId : null;
     const workKey = rawWorkId || objWorkId || await resolveWorkIdForAnnotation(archiveDir, parsed.textId || null, null);
     const notesDir = safeResolve(archiveDir, 'notes');
@@ -626,14 +659,24 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     }
     const existingItems = readJsonlLines(curRaw);
     const lines = existingItems.map((x) => x.raw);
-    lines.push(entry.raw);
+
+    let restoredObj = parsed;
+    let restoredRaw = entry.raw;
+    if (existing) {
+      const freshId = await nextAnnotationId(archiveDir);
+      restoredObj = { ...parsed, id: freshId };
+      restoredRaw = JSON.stringify(restoredObj);
+    }
+    lines.push(restoredRaw);
     await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+    rememberRestore(restoredObj.id);
+    bumpSeenNoteId(archiveDir, restoredObj.id);
 
     return {
       annotation: {
-        ...parsed,
-        workId: parsed.workId || workKey,
-        rev: annotationRevision(parsed, workKey),
+        ...restoredObj,
+        workId: restoredObj.workId || workKey,
+        rev: annotationRevision(restoredObj, workKey),
       },
     };
   });
