@@ -63,7 +63,7 @@ export async function makeQuestions(o) {
   const goto = (q, c, focus = true) => { choose({ q: q.id, c: c?.id ?? null }); draw(); if (focus) side.querySelector('.on')?.focus(); };
 
   // How a claim stands: what is for it goes left from the middle, what is against it goes right.
-  const balance = (c, most) => h('span', { class: 'ask-scale', role: 'img', 'aria-label': `${c.supports.length} for, ${c.contradicts.length} against` }, h('i', { style: { width: c.supports.length / most * 50 + '%' } }), h('b', { style: { width: c.contradicts.length / most * 50 + '%' } }));
+  const balance = (c, most) => !c.supports.length && !c.contradicts.length ? null : h('span', { class: 'ask-scale', role: 'img', 'aria-label': `${c.supports.length} for, ${c.contradicts.length} against` }, h('i', { style: { width: c.supports.length / most * 50 + '%' } }), h('b', { style: { width: c.contradicts.length / most * 50 + '%' } }));
   function evidence(n, name) {
     const from = (n.links || []).filter((l) => l.textId || l.workId), l = from[0], book = l && (l.textId && o.bookOf(l.textId) || l.workId && o.bookOf(l.workId));
     return h('li', { class: 'ask-one' }, words(n, '', name), l?.quote ? h('blockquote', null, l.quote) : null, n.body.trim() ? h('p', { class: 'ask-body' }, n.body.trim()) : null, h('div', { class: 'ask-foot' }, book ? h('a', { href: l.textId ? '#reader/' + l.textId + (l.blockId ? '?at=' + encodeURIComponent(l.blockId) : '') : '#library' }, book + (l.page ? ', ' + l.page : '')) : null, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(n) }, 'Remove')));

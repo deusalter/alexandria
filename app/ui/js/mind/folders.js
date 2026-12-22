@@ -408,6 +408,8 @@ export async function throwAway(path, then) {
   }
 }
 
+/** How a note begins, as read. The server keeps its first 140 letters: a word or a link that was cut there is left out. */
+export const opening = s => (s.length < 139 || /[.!?…"”’)]$/.test(s) ? asRead(s) : asRead(s.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, '')) + '…');
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s =>
   s
@@ -459,7 +461,7 @@ export async function contents(P) {
               'span',
               null,
               h('b', null, n.title || stem(n.path)),
-              n.opening ? h('span', { class: 'fp-opening' }, asRead(n.opening)) : null,
+              n.opening ? h('span', { class: 'fp-opening' }, opening(n.opening)) : null,
               n.folder !== P.folder ? h('span', { class: 'fp-in' }, n.folder.slice(P.folder.length + 1).split('/').join(' › ')) : null,
             ),
           );
