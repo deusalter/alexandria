@@ -133,7 +133,9 @@ export function sheet({ text, ctx, onChange, complete }) {
     if (at.classList.contains('sheet-end')) at.before(box);
     else at.replaceWith(box);
     const runs = () => {
-      box.dir = CODE.has(b.kind) ? 'ltr' : directionOf(box.value) || over(box);
+      const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split(b.kind === 'text' || b.kind === 'quote' ? /\n[>\s]*\n/ : '\n').map(x => directionOf(x)).filter(Boolean);
+      box.dir = ways[0] || over(box);
+      box.classList.toggle('both', new Set(ways).size > 1);
     };
     const fit = () => {
       box.style.height = '0';
