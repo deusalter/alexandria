@@ -1,0 +1,150 @@
+// An agent's hand on your draft: words struck and words put in, drawn over the text and never in it. The reason stands in
+// the margin with the agent's name. A change becomes text when you take it, and one undo takes that back. When you have
+// changed the words yourself meanwhile, it says so and cannot be taken.
+import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
+import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
+import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
+import { h } from '../js/dom.js';
+import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
+import { anchor, locate, runs } from './passage.js';
+
+const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const set = (text) => text.split(/(\*[^*\s][^*]*\*)/).map((t) => (/^\*[^*\s][^*]*\*$/.test(t) ? h('em', null, t.slice(1, -1)) : t));
+
+// room: { id, api, root, dock, store, view(), sides(), save(), say(text, act, long), go(pos), told(n), closed(from, what), hear, gloss, agentName, agents }
+export function makeSuggesting(room) {
+  const url = '/api/manuscripts/' + encodeURIComponent(room.id) + '/suggestions', put = StateEffect.define(), settle = StateEffect.define(); let dead = false;
+
+  // ---- where each of them stands ----
+  const right = (state, x) => x.to - x.from === x.words.length && state.doc.sliceString(x.from, x.to) === x.words;
+  function place(state, x, everywhere) {
+    const own = sectionOf(state, 'chapter', x.chapter), look = (s) => { const i = locate(state.doc.sliceString(s.body, s.end), x); return i < 0 ? null : { ...x, chapter: s.n, from: s.body + i, to: s.body + i + x.words.length, ok: true }; };
+    let y = own && look(own); if (!y && everywhere) for (const s of sections(state)) if (s.kind === 'chapter' && s.n !== x.chapter && (y = look(s))) break; if (y) return y;
+    if (x.from != null || !own) return { ...x, ok: false }; const near = x.before.slice(-24), i = near ? state.doc.sliceString(own.body, own.end).indexOf(near) : -1, at = i < 0 ? own.body : own.body + i + near.length; return { ...x, from: at, to: at, ok: false };
+  }
+  const inside = (state, list, was) => { const r = state.selection.main; if (!r.empty) return was && list.some((x) => x.id === was && x.state === 'open') ? was : null; const here = list.filter((x) => x.state === 'open' && x.from <= r.head && x.to >= r.head); return (here.find((x) => x.id === was) || here[0])?.id ?? null; };
+  const field = StateField.define({
+    create: () => ({ list: [], cur: null }),
+    update(v, tr) {
+      let { list } = v; const { state } = tr;
+      if (tr.docChanged && list.length) { const moved = tr.annotation(structural); list = list.map((x) => { const y = { ...x, from: tr.changes.mapPos(x.from, 1), to: tr.changes.mapPos(x.to, -1) }; if (y.to < y.from) y.to = y.from; y.ok = right(state, y); return y.ok || x.state !== 'open' ? y : place(state, y, moved); }); }
+      for (const e of tr.effects) {
+        if (e.is(put)) { const gone = new Set([...e.value.gone, ...e.value.items.map((x) => x.id)]); list = [...list.filter((x) => !gone.has(x.id)), ...e.value.items.map((x) => place(state, { ...x, runs: runs(x.words, x.instead) }, true)).filter((x) => x.from != null)]; }
+        else if (e.is(settle)) list = list.map((x) => { if (!e.value.has(x.id)) return x; const y = { ...x, state: e.value.get(x.id) }; if (y.state !== 'open') return y; y.ok = right(state, y); return y.ok ? y : place(state, y, true); });
+      }
+      const cur = list.length ? inside(state, list, v.cur) : null; if (list === v.list && cur === v.cur) return v;
+      return { list: list === v.list ? list : list.sort((a, b) => a.from - b.from || a.id.localeCompare(b.id)), cur };
+    },
+  });
+  // Undo gives back what was decided as well as the words.
+  const decided = invertedEffects.of((tr) => tr.effects.filter((e) => e.is(settle)).map((e) => { const was = tr.startState.field(field).list; return settle.of(new Map([...e.value.keys()].map((id) => [id, was.find((x) => x.id === id)?.state || 'open']))); }));
+
+  // ---- in the line ----
+  class In extends WidgetType {
+    constructor(text, x, here, after) { super(); Object.assign(this, { text, id: x.id, agent: x.agent, here, after }); } eq(o) { return o.text === this.text && o.id === this.id && o.here === this.here && o.after === this.after; } ignoreEvent() { return false; }
+    toDOM() { return h('ins', { class: 'ed-in' + (this.here ? ' here' : '') + (this.after ? ' after' : ''), 'data-agent': this.agent, 'data-id': this.id, title: room.agentName(this.agent) }, set(this.text)); }
+  }
+  const drawn = ({ list, cur }) => {
+    const deco = []; for (const x of list) {
+      if (x.state !== 'open') continue; const here = x.id === cur; if (!x.ok) { if (x.to > x.from) deco.push(Decoration.mark({ class: 'ed-since' + (here ? ' here' : ''), attributes: { 'data-agent': x.agent } }).range(x.from, x.to)); continue; }
+      for (const r of x.runs) { if (r.to > r.from) deco.push(Decoration.mark({ tagName: 'del', class: 'ed-out' + (here ? ' here' : ''), attributes: { 'data-agent': x.agent, 'data-id': x.id } }).range(x.from + r.from, x.from + r.to)); if (r.insert) deco.push(Decoration.widget({ widget: new In(r.insert, x, here, r.to > r.from && !/^\s/.test(r.insert)), side: 1 }).range(x.from + r.to)); }
+    }
+    return Decoration.set(deco, true);
+  };
+  const shown = StateField.define({ create: () => Decoration.none, update: (v, tr) => (tr.state.field(field) !== tr.startState.field(field) || tr.docChanged ? drawn(tr.state.field(field)) : v), provide: (f) => Prec.low(EditorView.decorations.from(f)) });
+  const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = !e.button && e.target.closest?.('.ed-in'); if (!el) return false; const x = open(view.state).find((y) => y.id === el.dataset.id); if (!x) return false; e.preventDefault(); view.dispatch({ selection: { anchor: Math.min(x.to, view.posAtDOM(el)) } }); view.focus(); return true; } });
+  const open = (state) => state.field(field).list.filter((x) => x.state === 'open'), current = (state) => { const v = state.field(field); return v.list.find((x) => x.id === v.cur) || null; };
+  const alike = (state, x) => open(state).filter((y) => y.ok && y.agent === x.agent && y.kind === x.kind);
+
+  // ---- in the margin: the reason, and what you can do where the caret is ----
+  const glosses = new Map(); let due = false, count = -1;
+  const word = (name, key, fn) => h('button', { type: 'button', class: 'word', title: key, onmousedown: (e) => e.preventDefault(), onclick: fn }, name);
+  function gloss(x, here, same) {
+    const el = room.gloss(x.agent, { kind: x.kind || '', inferred: false, text: x.ok ? x.why : 'You have changed these words since.' }); el.classList.add('sug'); el.dataset.id = x.id; el.classList.toggle('here', here); if (!x.ok) el.querySelector('.gx').append(h('p', { class: 'sug-was' }, h('s', null, x.words), ' ', h('b', null, set(x.instead))));
+    if (here) el.append(h('div', { class: 'sug-acts' }, x.ok ? word('Take', 'Alt T', () => take([x.id])) : '', word('Leave', 'Alt L', () => leave([x.id])), same > 1 && x.ok ? word(`Take all ${same}`, `${x.kind || room.agentName(x.agent)} (Alt Shift T)`, () => takeAlike()) : ''));
+    else el.addEventListener('mousedown', (e) => { if (e.button) return; e.preventDefault(); const y = open(room.view().state).find((z) => z.id === x.id); if (y) see(y); }); return el;
+  }
+  function draw() {
+    due = false; const view = room.view(), sides = room.sides(); if (dead || !view) return; const { state } = view, list = open(state), cur = state.field(field).cur; if (list.length !== count) { count = list.length; room.told(count); strip.draw(); } if (!sides) return;
+    const P = sides.P, narrow = room.narrow(), { from, to } = view.viewport, want = new Map(); for (const x of list) if (x.id === cur || (!narrow && x.from >= from && x.from <= to && (x.why || !x.ok))) want.set(x.id, x);
+    let changed = false; const drop = (id, g) => { P.items.left = P.items.left.filter((i) => i !== g.item); g.item.el.remove(); glosses.delete(id); changed = true; }; for (const [id, g] of [...glosses]) if (!want.has(id)) drop(id, g);
+    for (const [id, x] of want) {
+      const here = id === cur, same = here ? alike(state, x).length : 0, key = [x.ok, here, same, narrow, x.instead].join('|'); let g = glosses.get(id); if (g && g.key !== key) { drop(id, g); g = null; }
+      if (!g) { const item = { el: gloss(x, here, same), kind: 'agent', agent: x.agent, from: x.from, fold: here ? false : undefined }; (narrow ? room.dock : P.left).append(item.el); P.items.left.push(item); glosses.set(id, g = { key, item }); changed = true; } g.item.from = x.from;
+    }
+    if (changed) sides.soon();
+  }
+  const soon = () => { if (!due) { due = true; queueMicrotask(draw); } };
+  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) tell(e.value); soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
+
+  // ---- what was decided goes to the archive ----
+  const owed = new Map(); let telling = null, retry = 0;
+  function tell(states) { for (const [id, s] of states) owed.set(id, s); send(); }
+  function send() {
+    clearTimeout(retry); if (telling || !owed.size) return telling; const now = new Map(owed);
+    return telling = room.api('PATCH', url, { states: Object.fromEntries(now) }, { keepalive: true }).then(() => { for (const [id, s] of now) if (owed.get(id) === s) owed.delete(id); telling = null; if (owed.size) return send(); }, () => { telling = null; if (!dead) retry = setTimeout(send, 5000); });
+  }
+
+  // ---- taking and leaving ----
+  const see = (x) => { room.go(x.from); };
+  function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); return true; }
+  // On to the one that follows, if there is one further on.
+  function on(from) { const view = room.view(), list = open(view.state), x = list.find((y) => y.from >= from) || list[0]; if (x) see(x); else view.focus(); }
+  function take(ids) {
+    const view = room.view(), want = new Set(ids); let floor = -1; const list = open(view.state).filter((x) => want.has(x.id) && x.ok && x.from >= floor && ((floor = x.to), true)); if (!list.length) return false; const at = list[0].from;
+    view.dispatch({ changes: list.flatMap((x) => x.runs.map((r) => ({ from: x.from + r.from, to: x.from + r.to, insert: r.insert }))), effects: settle.of(new Map(list.map((x) => [x.id, 'taken']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.take' });
+    if (list.length > 1) room.say(`${many(list.length, 'change')} taken.`); on(at); return true;
+  }
+  function leave(ids) { const view = room.view(), want = new Set(ids), list = open(view.state).filter((x) => want.has(x.id)); if (!list.length) return false; view.dispatch({ effects: settle.of(new Map(list.map((x) => [x.id, 'left']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.leave' }); on(list[0].from); return true; }
+  const takeAlike = () => { const { state } = room.view(), x = current(state); return !!x && take(alike(state, x).map((y) => y.id)); };
+  const doing = { n: () => next(1), N: () => next(-1), t: () => { const x = current(room.view().state); return !!x && take([x.id]); }, T: takeAlike, l: () => { const x = current(room.view().state); return !!x && leave([x.id]); } };
+  const onKey = (e) => {
+    if (e.key === 'Escape' && strip.open && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); strip.close(); return; }
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.getModifierState?.('AltGraph') || !room.view() || !open(room.view().state).length) return; const k = e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase(); if (doing[k]) { e.preventDefault(); e.stopPropagation(); doing[k](); }
+  }; room.root.addEventListener('keydown', onKey);
+
+  // ---- asking ----
+  let run = null, agents = null, agent = null, scope = 'chapter', trouble = '';
+  const strip = (() => {
+    let isOpen = false, by = null, drew = ''; const field = h('input', { class: 'pp-find', type: 'text', 'aria-label': 'What to look for', placeholder: 'Tighten this', spellcheck: 'true', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); ask(); } } }), go = h('button', { type: 'button', class: 'sug-go', onclick: () => (run ? run.stop() : ask()) }), rest = h('div', { class: 'sug-rest' }), said = h('p', { class: 'sug-said', role: 'status' }), el = h('div', { class: 'type-line sug-line even', role: 'group', 'aria-label': 'Edits', hidden: true }, h('div', { class: 'sug-ask' }, field, go), rest, said); room.root.append(el);
+    const picks = (name, now, list, choose) => h('div', { class: 'picks', role: 'radiogroup', 'aria-label': name }, list.map(([id, label]) => h('button', { type: 'button', role: 'radio', 'data-k': name + id, 'aria-checked': String(id === now), tabindex: id === now ? '0' : '-1', onclick: () => { choose(id); draw(); }, onkeydown: (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const to = list[(list.findIndex((x) => x[0] === id) + d + list.length) % list.length][0]; choose(to); draw(); el.querySelector(`[data-k="${name + to}"]`)?.focus(); } }, label)));
+    function draw() {
+      if (!isOpen) return; const { state } = room.view(), chosen = !state.selection.main.empty, n = open(state).length, ready = open(state).filter((x) => x.ok).length, many_ = sections(state).filter((s) => s.kind === 'chapter').length > 1, scopes = [...(chosen ? [['words', 'These words']] : []), ['chapter', many_ ? 'This chapter' : 'All of it'], ...(many_ ? [['draft', 'The whole draft']] : [])]; if (!scopes.some((x) => x[0] === scope)) scope = 'chapter';
+      const key = JSON.stringify([scopes, scope, agents, agent, n, ready, !!run, trouble, run?.text]); if (key === drew) return; drew = key; const k = rest.contains(document.activeElement) && document.activeElement.dataset.k;
+      go.textContent = run ? 'Stop' : 'Ask'; go.disabled = !run && !agent; said.textContent = run ? run.text : trouble;
+      rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', title: 'Alt N', onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
+      if (k) (rest.querySelector(`[data-k="${k}"]`) || field).focus({ preventScroll: true });
+    }
+    async function who() { try { const r = await room.api('GET', '/api/agents'), all = Array.isArray(r) ? r : r.agents; agents = room.agents.filter((id) => all.find((a) => a.id === id)?.installed); } catch { agents = []; } const last = room.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) trouble = 'No agent is installed on this computer.'; draw(); }
+    function show(from) { by = from || document.activeElement; isOpen = true; drew = ''; trouble = ''; if (!room.view().state.selection.main.empty) scope = 'words'; else if (scope === 'words') scope = 'chapter'; el.hidden = false; draw(); who(); field.focus({ preventScroll: true }); field.select(); }
+    function close(quiet) { if (!isOpen) return; isOpen = false; el.hidden = true; room.closed(quiet === true ? null : by, 'suggest'); }
+    return { el, field, draw, show, close, get open() { return isOpen; }, focus: () => field.focus() };
+  })();
+  // The words chosen, chapter by chapter, as they can be found again.
+  function chosen(state) { const { from, to } = state.selection.main; return sections(state).flatMap((s) => { const a = Math.max(from, s.body), b = Math.min(to, s.end); if (s.kind !== 'chapter' || b <= a) return []; const t = state.doc.sliceString(s.body, s.end); return t.slice(a - s.body, b - s.body).trim() ? [{ n: s.n, part: anchor(t, a - s.body, b - s.body) }] : []; }); }
+  async function ask() {
+    const what = strip.field.value.trim() || strip.field.placeholder, { state } = room.view(), who = agent; if (run || !who) return; const s = section(state, indexAt(state, state.selection.main.head)), where = scope === 'draft' ? null : scope === 'words' ? chosen(state) : s?.kind === 'chapter' ? [{ n: s.n }] : [];
+    trouble = ''; if (where && !where.length) { trouble = 'There are no words here.'; return strip.draw(); }
+    const ctrl = new AbortController(), name = room.agentName(who), it = run = { text: name + ' is reading.', added: 0, pieces: 1, stop() { ctrl.abort(); over(it.added ? `Stopped. ${many(it.added, 'suggestion')}.` : 'Stopped.'); } };
+    const over = (text, bad) => { if (run !== it) return; run = null; if (dead) return; if (bad) trouble = text; strip.draw(); room.say(text, it.added ? { word: 'Next', fn: () => next(1) } : null); }, reading = () => { if (run === it && !dead) { strip.draw(); room.say(it.text, { word: 'Stop', fn: () => it.stop() }, true); } };
+    strip.draw(); if (!await room.save()) return over('These words are not in the archive yet.', true); if (run !== it || dead) return; strip.close(); room.view().focus(); reading();
+    room.hear(url + '/ask', { agent: who, ask: what, where }, {
+      ctrl, otherwise: 'message', onFail: (m) => over(m, true), unfinished: () => over('The answer was broken off.', true),
+      onEvent(kind, data) {
+        if (dead) return true;
+        if (kind === 'started') it.pieces = data.pieces; else if (kind === 'suggestion') { it.added++; room.view().dispatch({ effects: put.of({ items: [data.suggestion], gone: data.gone || [] }) }); }
+        else if (kind === 'read' && it.pieces > 1 && data.done < it.pieces) { it.text = `${name} has read ${data.done} of ${it.pieces}.`; reading(); }
+        else if (kind === 'done') { over(it.added ? `${name} made ${many(it.added, 'suggestion')}.` : data.dropped ? `${name} answered, but not about words that stand here.` : `${name} would change nothing.`); return true; }
+        return false;
+      },
+    });
+    it.end = () => ctrl.abort();
+  }
+
+  async function start() {
+    let list; try { list = (await room.api('GET', url)).suggestions; } catch { return; } const view = room.view(); if (dead || !view || !list.length) return; view.dispatch({ effects: put.of({ items: list, gone: [] }) });
+    // Taken, but the window closed before that was written down: the new words stand where the old ones were.
+    const done = open(view.state).filter((x) => { const s = !x.ok && x.instead && sectionOf(view.state, 'chapter', x.chapter); return s && locate(view.state.doc.sliceString(s.body, s.end), { ...x, words: x.instead }) >= 0; }); if (done.length) view.dispatch({ effects: put.of({ items: [], gone: done.map((x) => x.id) }) }), tell(done.map((x) => [x.id, 'taken']));
+  }
+  return { extensions: [field, decided, shown, press, watch], start, strip, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; run?.end?.(); clearTimeout(retry); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
+}
