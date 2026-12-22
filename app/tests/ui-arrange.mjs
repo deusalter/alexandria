@@ -795,6 +795,36 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.alexandria.revert());
+
+    // When light follows the computer and OS switches to dark while on an agent theme, Step back must show dark too (matching reload).
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#settings/look`, { waitUntil: 'load' });
+    await page.waitForSelector('.choice [data-id="computer"]', { timeout: 6000 });
+    await page.click('.choice [data-id="computer"]');
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
+    await page.evaluate(() => {
+      window.alexandria.direct([
+        { agent: 'claude', verb: 'theme.switch', params: { theme: 'proof', light: 'day' }, reason: 'Proof day.' },
+      ]);
+    });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof', undefined, { timeout: 5000 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
+    await page.locator('#stamp .st-back').click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 5000 });
+    const osStepBack = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
+    if (osStepBack.theme !== 'mordant' || osStepBack.light !== 'night') {
+      throw new Error(`Expected Step back under followsComputer dark mode to show mordant/night, got ${JSON.stringify(osStepBack)}`);
+    }
+    await page.waitForTimeout(250);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 6000 });
+    const osReload = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
+    if (osReload.light !== osStepBack.light) {
+      throw new Error(`Step back (${JSON.stringify(osStepBack)}) disagreed with reload (${JSON.stringify(osReload)}) under followsComputer`);
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.click('.choice [data-id="day"]');
   });
 
   // 9. Zero uncaught page errors

@@ -17,7 +17,7 @@ import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import { themeOrder, themes, userSetTheme, wear } from './themes.js';
+import { followsComputer, themeOrder, themes, userSetTheme, wear } from './themes.js';
 
 const AGENT_ALIAS = { 'claude-code': 'claude', claude: 'claude', codex: 'codex', antigravity: 'antigravity' };
 
@@ -838,7 +838,9 @@ hand.start = function () {
     else if (hand.base && light) {
       // Light toggled (D / Settings / OS appearance): keep any active agent theme and update only the light,
       // cloning directive params so kept views retain their original light and Step back matches reload.
-      if (hand.base.theme === id) hand.base.light = light;
+      if (hand.base.theme === id || (followsComputer() && themes[hand.base.theme]?.conditions.includes(light))) {
+        hand.base.light = light;
+      }
       hand.log.forEach(e => {
         if (e.status === 'applied' && e.d.verb === 'theme.switch' && e.d.params) {
           if (e.d.params.theme === id) e.d = { ...e.d, params: { ...e.d.params, light } };
