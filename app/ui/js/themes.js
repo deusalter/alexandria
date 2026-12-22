@@ -1,7 +1,6 @@
-/* Themes: the registry, the choice of theme and light, the slots a theme may fill, and the theme menu.
+/* Themes: the registry, the choice of theme and light, and the slots a theme may fill.
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
-import { h } from './dom.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -14,8 +13,18 @@ export const currentTheme = () => themes[state.theme];
 // Light is remembered per theme. A theme that has never been chosen opens in its first condition,
 // so a night-first theme (conditions: ['night', 'day']) opens at night.
 export function lightFor(id) {
-  const t = themes[id], l = store.get('light.' + id, null);
+  const t = themes[id], l = followsComputer() ? (dark.matches ? 'night' : 'day') : store.get('light.' + id, null);
   return t.conditions.includes(l) ? l : t.conditions[0];
+}
+// Or every theme takes the light the computer is set to, and changes with it.
+const dark = matchMedia('(prefers-color-scheme: dark)');
+export const followsComputer = () => store.get('light.computer', false) === true;
+dark.addEventListener('change', () => { if (followsComputer() && themes[state.theme]) chooseLight('computer'); });
+/** You choose the light: 'day', 'night' or 'computer'. */
+export function chooseLight(light) {
+  if (light !== 'computer') { store.set('light.computer', false); setLight(light); return; }
+  store.set('light.computer', true);
+  setLight(lightFor(state.theme), { transient: true });
 }
 
 /** Puts a theme and a light on the page. Remembers nothing and draws nothing. */
@@ -23,11 +32,7 @@ export function wear(id, light) {
   const t = themes[id], html = document.documentElement;
   state.theme = id; html.dataset.theme = id;
   state.light = light; html.dataset.light = light;
-  document.getElementById('theme-name').textContent = t.short || t.name;
-  document.getElementById('theme-btn').setAttribute('aria-label', 'Theme: ' + (t.short || t.name));
-  document.getElementById('theme-chip').replaceChildren(...chipsOf(t).map(x => h('i', { style: { background: x } })));
 }
-const chipsOf = t => { const sw = t.swatch || {}; return sw.chips || [sw.ground, sw.ink, sw.accent].filter(Boolean); };
 
 // A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.
 function leaveAddress(...names) {
@@ -53,12 +58,11 @@ export function setLight(light, { transient = false } = {}) {
 export function toggleLight() {
   const t = currentTheme();
   if (t.conditions.length < 2) { toast(t.name + ' has one condition only: ' + t.conditions[0] + '.'); return; }
-  setLight(state.light === 'day' ? 'night' : 'day');
+  chooseLight(state.light === 'day' ? 'night' : 'day');
 }
 /** The person chooses a theme: it is kept, and it stands above any an agent chose. */
-export function userSetTheme(id) {
-  menuFrom = null;
-  if (setTheme(id, { chosen: true })) toast('Theme: ' + themes[id].name);
+export function userSetTheme(id, { quiet = false } = {}) {
+  if (setTheme(id, { chosen: true }) && !quiet) toast(themes[id].name);
 }
 export const nextTheme = () => userSetTheme(themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length]);
 
@@ -78,55 +82,3 @@ export function decorate(main, ctx) {
   if (t.decorate) try { t.decorate(main, ctx); } catch (e) { console.error('decorate', e); }
 }
 
-// ---------- the menu ----------
-// Name and swatch only, in a grid. Arrow keys move through it and show each theme as they go;
-// Enter keeps the one shown, Esc goes back to the one before.
-let menuFrom = null;
-export function themeMenu(show) {
-  const m = document.getElementById('theme-menu');
-  show = show == null ? m.hidden : show;
-  if (show) {
-    m.innerHTML = ''; menuFrom = state.theme;
-    for (const id of themeOrder) {
-      const t = themes[id];
-      m.append(h('button', { class: 'theme-opt' + (id === state.theme ? ' on' : ''), 'data-id': id, role: 'menuitemradio', 'aria-checked': id === state.theme ? 'true' : 'false',
-        onclick: () => { menuFrom = null; themeMenu(false); userSetTheme(id); } },
-        h('span', { class: 'swatch' }, chipsOf(t).map(c => h('i', { style: { background: c } }))),
-        h('span', { class: 'tn' }, t.name, id === themeOrder[0] ? h('small', null, 'default') : null)));
-    }
-    // Light, for the mouse: the theme's own condition names where it has them.
-    const ct = currentTheme();
-    m.append(h('div', { class: 'light-row', role: 'group', 'aria-label': 'Light' }, ['day', 'night'].map(l => h('button', {
-      class: 'light-opt' + (state.light === l ? ' on' : ''), 'aria-pressed': state.light === l ? 'true' : 'false', disabled: !ct.conditions.includes(l),
-      onclick: e => { e.stopPropagation(); menuFrom = null; setLight(l); themeMenu(false); } },
-      l === 'day' ? 'Day' : 'Night', ct.conditionNames && ct.conditionNames[l] && ct.conditionNames[l].toLowerCase() !== l ? h('small', null, ct.conditionNames[l]) : null))));
-    m.hidden = false;
-    const on = m.querySelector('.theme-opt.on'); if (on) on.focus({ preventScroll: true });
-    return;
-  }
-  if (m.hidden) return;
-  m.hidden = true;
-  // Closed without choosing: put back the theme you had.
-  if (menuFrom && menuFrom !== state.theme) setTheme(menuFrom, { transient: true });
-  menuFrom = null;
-}
-/** Keys while the menu is open. Returns true when it used the key. */
-export function menuKeys(e) {
-  const m = document.getElementById('theme-menu'); if (m.hidden) return false;
-  const opts = [...m.querySelectorAll('.theme-opt')]; if (!opts.length) return false;
-  const cols = Math.max(1, Math.round(m.clientWidth / opts[0].offsetWidth));
-  let i = opts.indexOf(document.activeElement); if (i < 0) i = opts.findIndex(o => o.classList.contains('on'));
-  const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
-  if (step) {
-    e.preventDefault();
-    const j = Math.max(0, Math.min(opts.length - 1, i + step)); if (j === i) return true;
-    opts[j].focus({ preventScroll: true });
-    setTheme(opts[j].dataset.id, { transient: true });
-    opts.forEach(o => o.classList.toggle('on', o === opts[j]));
-    return true;
-  }
-  if (e.key === 'Enter' && !(document.activeElement && document.activeElement.classList.contains('theme-opt'))) return false;
-  if (e.key === 'Enter') { e.preventDefault(); const id = opts[Math.max(0, i)].dataset.id; menuFrom = null; themeMenu(false); userSetTheme(id); return true; }
-  if (e.key === 'Escape') { e.preventDefault(); themeMenu(false); return true; }
-  return false;
-}

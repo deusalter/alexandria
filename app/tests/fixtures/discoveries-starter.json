@@ -1,0 +1,418 @@
+[
+  {
+    "id": "d-001",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Does injustice correct itself?",
+    "kind": "tension",
+    "thesis": "Emerson trusts that misgovernment will summon its own checks. Thoreau says a people must end its injustice now, even if doing so destroys them.",
+    "explanation": "Emerson treats bad government as self-limiting: cruelty endangers the governor, and overtaxing yields no revenue. Thoreau names two present wrongs, slavery and the war on Mexico, and demands that the people stop them whatever the cost. Emerson's assurance lets you wait for the balance to return, while Thoreau's drowning man needs the plank back now. Read together, they make you ask whether faith in eventual correction can excuse you from acting.",
+    "strength": 0.66,
+    "status": "new",
+    "wrongIf": "The claim fails if Emerson's checks are meant to include deliberate, self-sacrificing acts of justice by citizens, rather than consequences that arise on their own.",
+    "nodes": [
+      {
+        "ref": "t-walden-and-on-the-duty-of-civil-disobedience-20:11",
+        "start": 1137,
+        "end": 1251,
+        "quote": "This people must cease to hold slaves, and to make war on Mexico, though it cost them their existence as a people.",
+        "role": "Demands justice now at any cost"
+      },
+      {
+        "ref": "t-essays-by-ralph-waldo-emerson-4:14",
+        "start": 173,
+        "end": 246,
+        "quote": "Though no checks to a new evil appear, the checks exist, and will appear.",
+        "role": "Trusts that evil meets its own checks"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-4:14@d3b341fa37e4\u0000t-walden-and-on-the-duty-of-civil-disobedience-20:11@154c2a8c578a",
+    "answers": []
+  },
+  {
+    "id": "d-002",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Spring: Sail Away or Stay Rooted",
+    "kind": "tension",
+    "thesis": "The same spring signs push Whitman's soul to break loose and leave, while Thoreau finds renewal in staying put, like grass regrowing from its own root.",
+    "explanation": "Whitman gathers bluebirds, sparrows, brooks and melted snow, then asks what is in them and answers with restlessness: he wants to fly, escape, and glide off like a ship. Thoreau hears nearly the same birds, brooks and melting snow, but follows the grass-blade down into the sod. For him human life lasts because it dies back to its root and rises again in place. Read together, they give you two rival answers to what spring asks of a person.",
+    "strength": 0.66,
+    "status": "kept",
+    "wrongIf": "The claim fails if Whitman's wish to escape is only a passing flourish and his poem really settles on staying among the lilacs, as Thoreau stays with the grass.",
+    "nodes": [
+      {
+        "ref": "t-leaves-of-grass-200:1",
+        "start": 1159,
+        "end": 1199,
+        "quote": "O to escape, to sail forth as in a ship!",
+        "role": "Spring as an urge to depart"
+      },
+      {
+        "ref": "t-walden-and-on-the-duty-of-civil-disobedience-18:13",
+        "start": 1371,
+        "end": 1465,
+        "quote": "So our human life but dies down to its root, and still puts forth its green blade to eternity.",
+        "role": "Spring as renewal from a fixed root"
+      }
+    ],
+    "motifs": [],
+    "signal": "rare-phrase",
+    "pairKey": "t-leaves-of-grass-200:1@ee436e78d729\u0000t-walden-and-on-the-duty-of-civil-disobedience-18:13@56ed16989459",
+    "answers": []
+  },
+  {
+    "id": "d-003",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Can the world run down?",
+    "kind": "tension",
+    "thesis": "Plato and Browne both deny that the world can fail from within. Plato concludes its source of motion is indestructible, while Browne says that what was made from above nature can be unmade from above it.",
+    "explanation": "Plato argues that the self-moving beginning cannot be destroyed, because otherwise the heavens would stop and never move again. Browne agrees that the world will not collapse through its own principles, and says that without annihilation it has only mutation, not an end. But he treats creation and annihilation as a matching pair of acts above nature, so the breath of God can do what no natural force could. The collapse Plato uses as an absurdity to prove his point is, for Browne, close to an event he expects.",
+    "strength": 0.71,
+    "status": "new",
+    "wrongIf": "The claim fails if Browne's 'principles' do not mean the world's own internal workings, or if Plato's indestructible beginning is not meant to secure the continued motion of the heavens.",
+    "nodes": [
+      {
+        "ref": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:60",
+        "start": 72,
+        "end": 129,
+        "quote": "nor will ever perish upon the ruins of its own principles",
+        "role": "Grants inner durability, but lets God end it"
+      },
+      {
+        "ref": "t-phaedrus-2:115",
+        "start": 824,
+        "end": 938,
+        "quote": "this can neither be destroyed nor begotten, else the whole heavens and all creation would collapse and stand still",
+        "role": "Treats cosmic collapse as an impossibility"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-phaedrus-2:115@fff13ca1d2bd\u0000t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:60@83c9a4829eb2",
+    "answers": []
+  },
+  {
+    "id": "d-004",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Whom must you disobey?",
+    "kind": "tension",
+    "thesis": "Thoreau and Father Mapple each make right service depend on defiance, but aim it at opposite targets: Thoreau has you resist the State by trusting your conscience, while Mapple has you resist your own will.",
+    "explanation": "Thoreau says those who serve the State with their consciences \"necessarily resist it,\" and he scorns men who give up their own judgment and become like wood and stones. Mapple says obeying God requires you to disobey yourself, and he waves away what Jonah's command was or how it was conveyed. For Thoreau the danger is surrendering your judgment to a command; for Mapple it is letting your own will overrule one. Read together, they make you ask whether the inner voice that resists is conscience or mere wilfulness.",
+    "strength": 0.7,
+    "status": "new",
+    "wrongIf": "The claim fails if Thoreau's conscience is simply God's command under another name, so that following it already means disobeying yourself in Mapple's sense.",
+    "nodes": [
+      {
+        "ref": "t-walden-and-on-the-duty-of-civil-disobedience-20:6",
+        "start": 923,
+        "end": 1014,
+        "quote": "serve the State with their consciences also, and so necessarily resist it for the most part",
+        "role": "Defiance aimed outward, at the State"
+      },
+      {
+        "ref": "t-moby-dick-9:11",
+        "start": 1211,
+        "end": 1252,
+        "quote": "if we obey God, we must disobey ourselves",
+        "role": "Defiance aimed inward, at the self"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-moby-dick-9:11@d45d5ee74ab2\u0000t-walden-and-on-the-duty-of-civil-disobedience-20:6@08ad9967a6c8",
+    "answers": []
+  },
+  {
+    "id": "d-005",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Private misery behind public causes",
+    "kind": "tension",
+    "thesis": "Thoreau's reformer and Shelley's creature both turn private pain into a stance toward mankind, but the cure works in opposite directions: relief would end the reformer's philanthropy and begin the creature's.",
+    "explanation": "Thoreau says the reformer's sadness is really his own ailment, and that once it is righted he will drop his companions without apology. The creature openly makes the same diagnosis of himself, tracing his malice to his misery. He then promises that kindness would turn his injuries into benefits. Read together, they leave you asking whether goodwill toward others grows out of being hurt or out of being healed.",
+    "strength": 0.72,
+    "status": "new",
+    "wrongIf": "The claim fails if Thoreau's reformer is moved mainly by sympathy for others, or if the creature's malice does not depend on how he is treated.",
+    "nodes": [
+      {
+        "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:131",
+        "start": 156,
+        "end": 298,
+        "quote": "Let this be righted, let the spring come to him, the morning rise over his couch, and he will forsake his generous companions without apology.",
+        "role": "Relief from private pain ends benevolence"
+      },
+      {
+        "ref": "t-frankenstein-17:5",
+        "start": 490,
+        "end": 602,
+        "quote": "Let him live with me in the interchange of kindness, and instead of injury I would bestow every benefit upon him",
+        "role": "Relief from private pain begins benevolence"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-frankenstein-17:5@d85ea61b38da\u0000t-walden-and-on-the-duty-of-civil-disobedience-2:131@b00373c21279",
+    "answers": []
+  },
+  {
+    "id": "d-006",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "When conscience may bow",
+    "kind": "tension",
+    "thesis": "Browne thinks a wise conscience can bow to authority and connive wherever no manifest impiety is at stake; Thoreau answers that such quiet compliance is exactly how decent people end up sustaining manifest wrongs.",
+    "explanation": "Browne refuses to die over ceremony or political points, and calls martyrdom without wisdom a kind of homicide. Thoreau also declines to demand crusades, but he sets a floor: you must withdraw your practical support from the wrong. His townsmen, who boast they would refuse to march yet pay for a substitute, show how conniving at small matters can feed a large injustice. Read together, they leave you asking who decides when an impiety has become manifest.",
+    "strength": 0.72,
+    "status": "new",
+    "wrongIf": "The claim fails if Browne's willingness to connive covers only trifles of ritual that could never lend support to a serious wrong.",
+    "nodes": [
+      {
+        "ref": "t-walden-and-on-the-duty-of-civil-disobedience-20:17",
+        "start": 183,
+        "end": 311,
+        "quote": "it is his duty, at least, to wash his hands of it, and, if he gives it no thought longer, not to give it practically his support",
+        "role": "Sets the minimum: withdraw your support"
+      },
+      {
+        "ref": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:31",
+        "start": 1239,
+        "end": 1380,
+        "quote": "nor is my belief of that untractable temper as, not to bow at their obstacles, or connive at matters wherein there are not manifest impieties",
+        "role": "Defends prudent compliance short of manifest impiety"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:31@b9ffb4036a3c\u0000t-walden-and-on-the-duty-of-civil-disobedience-20:17@1fc2e1b58755",
+    "answers": []
+  },
+  {
+    "id": "d-007",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Seeing the invisible through the visible",
+    "kind": "tension",
+    "thesis": "Browne trusts the visible world as a portrait of an invisible one and climbs it toward God. Ahab looks through the fire the same way, but finds something beyond that demotes the very god he worships.",
+    "explanation": "Browne holds that visible things show a hidden reality only in \"equivocal shapes\", yet serve as rungs up to divinity. Ahab also treats a visible thing, the flame, as something to see through, and he too gets only a dim view. But where Browne's ladder confirms his faith, Ahab's glimpse makes the fire a \"foundling\" ignorant of its own origin, its eternity merely time. The same way of seeing gives Browne reverence and Ahab defiance.",
+    "strength": 0.74,
+    "status": "kept",
+    "wrongIf": "The claim fails if Ahab's \"unsuffusing thing\" is not a reality glimpsed through the flame, but only a boast about his own superior self-knowledge.",
+    "nodes": [
+      {
+        "ref": "t-moby-dick-119:35",
+        "start": 1193,
+        "end": 1258,
+        "quote": "Through thee, thy flaming self, my scorched eyes do dimly see it.",
+        "role": "Defiant seeing past the visible god"
+      },
+      {
+        "ref": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:12",
+        "start": 1499,
+        "end": 1625,
+        "quote": "this visible world is but a picture of the invisible, wherein, as in a portrait, things are not truly, but in equivocal shapes",
+        "role": "Devout trust in visible things as signs"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-moby-dick-119:35@50fcb10bd9a0\u0000t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:12@78e453b5e5f9",
+    "answers": []
+  },
+  {
+    "id": "d-008",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Can virtue buy anything?",
+    "kind": "tension",
+    "thesis": "Emerson reads pagan myth as proof that everything is paid for at its price. Browne looks at the virtuous pagans themselves and finds that the best conduct on earth purchases nothing from heaven.",
+    "explanation": "Emerson takes Achilles' heel and Tithonus' old age as evidence that even fable cannot escape a law of exact exchange. Browne imagines the pagan philosophers finding their fables turned into real devils, and suffering for an Adam they never heard of. Their worthy lives give them no claim, because salvation comes only through Christ. Set Browne beside Emerson and you see the ledger fail at the point where good people would most expect it to pay.",
+    "strength": 0.66,
+    "status": "new",
+    "wrongIf": "The claim fails if Emerson's law of exchange is meant only for nature and was never meant to bear on moral desert, so that Browne's point about heaven leaves it untouched.",
+    "nodes": [
+      {
+        "ref": "t-essays-by-ralph-waldo-emerson-4:25",
+        "start": 886,
+        "end": 976,
+        "quote": "certifying that the law is fatal; that in nature nothing can be given, all things are sold",
+        "role": "Claims a universal law of exact payment"
+      },
+      {
+        "ref": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:69",
+        "start": 1752,
+        "end": 1835,
+        "quote": "make it good how the perfectest actions of earth have no title or claim unto heaven",
+        "role": "Denies that virtue earns any payment"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-4:25@c14c6a2d21b5\u0000t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:69@a4d4585c9c26",
+    "answers": []
+  },
+  {
+    "id": "d-009",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Climb the relics or leave them",
+    "kind": "tension",
+    "thesis": "Thoreau wants you to rise by piling up what the past left behind. Emerson says you rise only by walking away from it, and that thinking today cannot rival yesterday is idolatry.",
+    "explanation": "Thoreau says later writers have \"rarely, if ever, equalled\" the ancients, and he imagines their relics heaped high enough to reach heaven. Emerson names nearly that same judgment, that nothing today can \"rival or recreate\" yesterday, as a failure of faith in the soul. Both point you upward, but Thoreau's route is accumulation while Emerson's voice of the Almighty orders you out of the ruins. Emerson is speaking of lost friends and former shelter rather than books, so the clash is over how to treat the past, not over the classics themselves.",
+    "strength": 0.66,
+    "status": "new",
+    "wrongIf": "The claim fails if Emerson's rebuke applies only to private grief and not to reverence for past greatness in general.",
+    "nodes": [
+      {
+        "ref": "t-walden-and-on-the-duty-of-civil-disobedience-4:6",
+        "start": 1271,
+        "end": 1322,
+        "quote": "By such a pile we may hope to scale heaven at last.",
+        "role": "Ascent by accumulating the past"
+      },
+      {
+        "ref": "t-essays-by-ralph-waldo-emerson-4:54",
+        "start": 242,
+        "end": 335,
+        "quote": "We do not believe there is any force in to-day to rival or recreate that beautiful yesterday.",
+        "role": "Rebuke of reverence for yesterday"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-4:54@5cc0527ba351\u0000t-walden-and-on-the-duty-of-civil-disobedience-4:6@45ed3bcb8004",
+    "answers": []
+  },
+  {
+    "id": "d-010",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Whose side is nature on?",
+    "kind": "tension",
+    "thesis": "Emerson makes nature virtue's ally, exposing and punishing every crime. Browne finds vice fortified by nature itself, rooted in your own temper, so you must wage the campaign nature will not wage for you.",
+    "explanation": "Emerson says virtue and nature are in league, so snow, wind and gravitation turn against the thief. Browne uses the same language of war but puts nature under the enemy's walls: your vices have a root in your temper and claim a right to be there. Emerson's wrongdoer is caught by laws that work the same on everyone, while Browne says each person must study their own constitution and make their own rules. Read together, Browne asks what Emerson's outward justice can do about a fault that feels native to you.",
+    "strength": 0.74,
+    "status": "new",
+    "wrongIf": "The claim fails if Browne's \"rock of nature\" does not mean inborn temperament, or if Emerson's league of nature with virtue already covers a person's inner disposition.",
+    "nodes": [
+      {
+        "ref": "t-essays-by-ralph-waldo-emerson-4:40",
+        "start": 0,
+        "end": 90,
+        "quote": "The league between virtue and nature engages all things to assume a hostile front to vice.",
+        "role": "Nature as virtue's ally against vice"
+      },
+      {
+        "ref": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:72",
+        "start": 181,
+        "end": 257,
+        "quote": "Rain early batteries against those strongholds built upon the rock of nature",
+        "role": "Nature as the foundation of vice's stronghold"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-4:40@2ceac4a50dba\u0000t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:72@405f44f6917c",
+    "answers": []
+  },
+  {
+    "id": "d-011",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Trust wins men, force loses them",
+    "kind": "argument",
+    "thesis": "Emerson says people return the treatment they are given. Thoreau's state supplies the reverse case: it approaches a man only as a body to be coerced, and gets refusal instead of loyalty.",
+    "explanation": "Emerson claims that frankness invites frankness and that men treated greatly will show themselves great, even bending their rules of trade in your favor. Thoreau describes a government that never addresses a man's intellectual or moral sense and relies on physical strength instead of honesty. Met with \"Your money or your life,\" he sees no reason to hurry to pay or to help the state out of its difficulty. Read together, Thoreau's defiance shows you what Emerson's maxim predicts when the trust is missing.",
+    "strength": 0.64,
+    "status": "new",
+    "wrongIf": "The claim fails if Thoreau's refusal has nothing to do with how the state approaches him, so that he would resist just as firmly if it appealed to his moral sense.",
+    "nodes": [
+      {
+        "ref": "t-essays-by-ralph-waldo-emerson-10:17",
+        "start": 1060,
+        "end": 1154,
+        "quote": "Trust men and they will be true to you; treat them greatly and they will show themselves great",
+        "role": "The maxim that treatment is returned in kind"
+      },
+      {
+        "ref": "t-walden-and-on-the-duty-of-civil-disobedience-20:31",
+        "start": 114,
+        "end": 196,
+        "quote": "It is not armed with superior wit or honesty, but with superior physical strength.",
+        "role": "The reverse case, where force earns only defiance"
+      }
+    ],
+    "motifs": [],
+    "signal": "argument-parallel",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-10:17@c6e81fd3b172\u0000t-walden-and-on-the-duty-of-civil-disobedience-20:31@06e424a88b4b",
+    "answers": []
+  },
+  {
+    "id": "d-012",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Do wildflowers flourish far from towns?",
+    "kind": "tension",
+    "thesis": "Thoreau says Nature flourishes most alone, far from towns. Darwin's chain of cats, mice, bees and clover suggests that some wild flowers may do better close to villages.",
+    "explanation": "Thoreau separates Nature from the towns and says no youth or maiden conspires with her beauty. Darwin cites Newman's finding that humble-bee nests are more numerous near villages and small towns, because cats there destroy the mice that raid them. Since red clover and heartsease depend on those bees, village life may be helping wild flowers without anyone intending it. Darwin gives you a concrete case against Thoreau's clean line between town and wild.",
+    "strength": 0.74,
+    "status": "kept",
+    "wrongIf": "The claim fails if Thoreau's \"flourishes\" refers only to Nature being unappreciated by people, and not to where wild things actually thrive.",
+    "nodes": [
+      {
+        "ref": "t-walden-and-on-the-duty-of-civil-disobedience-10:35",
+        "start": 909,
+        "end": 973,
+        "quote": "She flourishes most alone, far from the towns where they reside.",
+        "role": "Claims Nature thrives apart from towns"
+      },
+      {
+        "ref": "t-on-the-origin-of-species-by-means-of-natural-selection-3:20",
+        "start": 1506,
+        "end": 1602,
+        "quote": "Near villages and small towns I have found the nests of humble-bees more numerous than elsewhere",
+        "role": "Counterexample of wild life thriving near towns"
+      }
+    ],
+    "motifs": [],
+    "signal": "question-answer",
+    "pairKey": "t-on-the-origin-of-species-by-means-of-natural-selection-3:20@2f866c961727\u0000t-walden-and-on-the-duty-of-civil-disobedience-10:35@b22f2bf1497b",
+    "answers": []
+  },
+  {
+    "id": "d-013",
+    "date": "2026-12-21",
+    "agent": "claude",
+    "title": "Emerson's rose meets Darwin's mistletoe",
+    "kind": "tension",
+    "thesis": "Emerson makes the plant your model of self-sufficiency, complete in each moment. Darwin's plants are never complete in themselves: they lean on moisture, trees and birds, and their success is counted in offspring.",
+    "explanation": "Emerson shames timid, backward-looking people with a rose that refers to no other rose and is satisfied at every stage. Darwin describes plants that depend on others and compete with their neighbours, with only one seed in a thousand maturing. He also says leaving progeny matters more than the individual's life, which ties each plant to a future Emerson's rose ignores. Read together, Darwin undercuts the natural example on which Emerson rests his advice to live above time.",
+    "strength": 0.7,
+    "status": "new",
+    "wrongIf": "The claim fails if Emerson's rose is only a figure for unselfconscious presence and implies nothing about whether plants are actually self-sufficient or satisfied.",
+    "nodes": [
+      {
+        "ref": "t-essays-by-ralph-waldo-emerson-5:27",
+        "start": 182,
+        "end": 289,
+        "quote": "These roses under my window make no reference to former roses or to better ones; they are for what they are",
+        "role": "Holds up the plant as complete in itself"
+      },
+      {
+        "ref": "t-on-the-origin-of-species-by-means-of-natural-selection-3:5",
+        "start": 95,
+        "end": 248,
+        "quote": "including dependence of one being on another, and including (which is more important) not only the life of the individual, but success in leaving progeny",
+        "role": "Defines living things by dependence and descendants"
+      }
+    ],
+    "motifs": [],
+    "signal": "semantic",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-5:27@bf32fcabe504\u0000t-on-the-origin-of-species-by-means-of-natural-selection-3:5@423462fa112c",
+    "answers": []
+  }
+]
