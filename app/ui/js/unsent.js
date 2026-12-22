@@ -14,7 +14,7 @@ function left() {
   for (let i = 0; i < local.length; i++) {
     const key = local.key(i); if (!key?.startsWith(MANUSCRIPT) && key !== NOTES) continue;
     const raw = local.getItem(key); let it = null; try { it = JSON.parse(raw); } catch { /* cut short */ }
-    if (key === NOTES) { const last = Object.values(it || {}).at(-1); if (last) out.push({ key, raw, notes: true, to: '#reader/' + last.textId, name: A.get(last.textId)?.title }); }
+    if (key === NOTES) { const all = Object.values(it || {}), last = all.find(w => w.conflict) || all.at(-1); if (last) out.push({ key, raw, notes: true, to: '#reader/' + last.textId, name: A.get(last.textId)?.title }); }
     else if (it?.order && !it.clean) { const id = key.slice(MANUSCRIPT.length); out.push({ key, raw, id, to: '#studio/' + id, name: A.manuscripts.find(m => m.id === id)?.title }); }
   }
   return out;
@@ -38,7 +38,8 @@ async function one(x) {
   if (['reader', 'studio'].includes(state.route.surface)) return { how: 'open' }; // the page they stand on sends them
   const { makeKeep } = await import('../reader/keep.js');
   await makeKeep({ A, api, local, remember: (action, a) => putNote(a.id, action === 'remove' ? null : a), unsaved: told }).recover();
-  return { how: local.getItem(NOTES) === null ? 'sent' : 'no' };
+  // A note that was changed somewhere else too waits for you, in the book: both texts are shown there.
+  const rest = Object.values(JSON.parse(local.getItem(NOTES)) || {}); return { how: !rest.length ? 'sent' : rest.every(w => w.conflict) ? 'refused' : 'no' };
 }
 async function send() {
   clearTimeout(timer); timer = 0; if (sending) { timer = setTimeout(send, 1500); return; } sending = true; let again = false, sent = false;

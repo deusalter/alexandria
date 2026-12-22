@@ -16,8 +16,34 @@ export function makeKeep(ctx) {
   const write = (all) => { try { if (Object.keys(all).length) local.setItem(KEY, JSON.stringify(all)); else local.removeItem(KEY); } catch { /* no room: the page still has the words */ } ctx.unsaved?.(); };
   lock(); const mine = (id) => me + ' ' + id, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  function put(id, words) { if (!local) return; const all = read(); known.add(mine(id)); all[mine(id)] = { ...words, id, from: me, at: Date.now() }; write(all); }
-  function drop(id) { if (!local) return; const all = read(); if (mine(id) in all) { delete all[mine(id)]; write(all); } }
+  function put(id, words, replaceKey) {
+    if (!local) return mine(id);
+    const all = read(), k = mine(id);
+    if (replaceKey && replaceKey !== k) delete all[replaceKey];
+    known.add(k);
+    all[k] = { ...words, id, from: me, at: Date.now() };
+    write(all);
+    return k;
+  }
+  function drop(id, extraKey) {
+    if (!local) return;
+    const all = read(), k = mine(id);
+    let changed = false;
+    if (k in all) { delete all[k]; changed = true; }
+    if (extraKey && extraKey in all) { delete all[extraKey]; changed = true; }
+    if (changed) write(all);
+  }
+  // Finds a kept entry for an existing note: prefers this window's entry, then any unresolved conflict.
+  function find(id, currentRev) {
+    if (!local) return null;
+    const all = read(), own = mine(id);
+    if (own in all) return { key: own, entry: all[own] };
+    for (const [key, w] of Object.entries(all)) {
+      if (!w || w.id !== id) continue;
+      if (w.conflict || (w.rev && currentRev && w.rev !== currentRev)) return { key, entry: w };
+    }
+    return null;
+  }
   function during(job) { sending.add(job); job.finally(() => sending.delete(job)).catch(() => {}); return job; }
 
   // Puts into the archive what was left behind here, or in a window that is no longer open. Gives the notes back, and
@@ -26,21 +52,33 @@ export function makeKeep(ctx) {
   async function bring(left) {
     const done = []; let refused = 0; await Promise.allSettled([...sending]); let there = ctx.A.annotations;
     // A page that was closed may have sent its last words without hearing back. Look again before sending them twice.
-    const late = left.filter(([k]) => !known.has(k)); if (late.length) { await wait(Math.min(ARRIVES, Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now())))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused }; } }
+    const late = left.filter(([k, w]) => !known.has(k) && !w.conflict); if (late.length) { await wait(Math.min(ARRIVES, Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now())))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused }; } }
     const away = await gone(); left = left.filter(([, w]) => w.from === me || away(w));
     for (const [key, w] of left) {
       const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
-      if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a) done.push(a); continue; }   // it arrived while we waited
+      if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
       const was = same(there);
       try {
         let a = was;
         if (!was) a = (await ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key })).annotation;
-        if (a.note !== w.note) { await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), { note: w.note, kind: 'note' }); a = { ...a, note: w.note, kind: 'note' }; }
+        if (a.note !== w.note) {
+          const patchRev = was ? w.rev : a.rev;
+          const res = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), { note: w.note, kind: 'note', ...(patchRev ? { rev: patchRev } : {}) });
+          a = res.annotation || { ...a, note: w.note, kind: 'note' };
+        }
         ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push(a);
         const all = read(); if (all[key]?.at === w.at) { delete all[key]; write(all); }
-      } catch { refused++; /* still kept; tried again when a book is opened */ }
+      } catch (e) {
+        if (e.status === 409 && e.data?.annotation) {
+          const all = read();
+          if (all[key]?.at === w.at && !all[key].conflict) { all[key] = { ...all[key], conflict: true }; write(all); }
+          done.push({ conflict: true, key, id: was?.id || w.id, textId: w.textId, note: w.note, rev: w.rev || null, current: e.data.annotation });
+        } else {
+          refused++; /* still kept; tried again when a book is opened */
+        }
+      }
     }
     return { done, refused };
   }
-  return { put, drop, during, recover, name: mine };
+  return { put, drop, find, during, recover, name: mine };
 }
