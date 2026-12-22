@@ -7,7 +7,7 @@
 .eg-line { display: flex; align-items: center; min-width: 0; flex: 1; --eg-tone: currentColor; }
 .eg-line i { display: block; height: 1px; min-width: calc(2 * var(--u)); background: color-mix(in srgb, var(--eg-tone) 55%, transparent); }
 .eg-line u { display: block; height: calc(100% + 1px); min-width: calc(4 * var(--u)); margin-left: auto; background: var(--eg-tone); }
-.eg-line s { display: block; height: 0; min-width: calc(5 * var(--u)); border-top: 1px dotted var(--eg-tone); opacity: .7; }
+.eg-line s { display: block; height: 0; min-width: calc(5 * var(--u)); border-top: 1px dotted var(--eg-tone); }
 .eg-list { position: relative; flex: 1; min-height: 0; overflow: hidden; outline-offset: calc(4 * var(--u)); cursor: default; user-select: none; }
 .eg-row { position: absolute; inset-inline: var(--eg-names) 0; display: grid; grid-template-columns: var(--eg-days) minmax(0, 1fr); align-items: center; align-content: start; }
 .eg-name { display: none; grid-column: 2; font: var(--t-2)/calc(19 * var(--u)) var(--f-you); color: var(--eg-ink, var(--ground-ink)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

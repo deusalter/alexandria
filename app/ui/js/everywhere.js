@@ -14,6 +14,7 @@ import { currentTheme, nextTheme, toggleLight } from './themes.js';
 const piece = () => (state.route?.arg || lastText('studio') || '').split('/')[0];
 
 export function addEverywhere() {
+  command({ id: 'go.morning', name: 'Morning page', keys: ['0'], group: 'Go', run: () => go('#morning') });
   for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => go('#' + p.id) });
   const all = [
     { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
