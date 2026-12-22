@@ -8,4 +8,5 @@
 .near:not(.whole):hover .near-words { text-decoration: underline 1px color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: .2em; }
 .near.whole { z-index: 4; cursor: auto; padding: var(--s-3); background: color-mix(in srgb, var(--leaf) 96%, var(--ink)); box-shadow: 0 0 0 1px currentColor; font-size: var(--t-2); outline: none; } html[data-light=night] .near.whole { background: color-mix(in srgb, var(--leaf) 94%, var(--ink)); }
 .near.whole .near-by { margin-top: var(--s-2); } .near.whole .near-by span { white-space: normal; } .near-acts { display: flex; gap: var(--s-4); align-items: center; min-height: var(--control-h, 36px); margin-top: var(--s-1); font-family: var(--f-label); font-size: var(--t-2); } .near-acts button { font: inherit; font-size-adjust: inherit; color: inherit; min-height: var(--control-h, 36px); text-decoration: underline 1px; text-underline-offset: .25em; } .near-acts button:hover { text-decoration-thickness: 2px; } .near-acts button:last-child { margin-inline-start: auto; }
+.margin .under-near { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .near.there, .near-thread.there { transition: none; } }
