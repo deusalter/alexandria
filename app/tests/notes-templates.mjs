@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+// Tests for plain-file user templates (<archive>/templates/) for note, day, book, and chapter:
+// atomic CRUD, single default per kind, trash (never permanent delete), conflict checks, path guards,
+// and single-pass safe {{token}} expansion (preserving unknown tokens and user front matter).
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer } from '../server/index.mjs';
+import {
+  createTemplate,
+  getTemplate,
+  listTemplates,
+  renderSavedTemplate,
+  renderTemplateText,
+  saveTemplate,
+  trashTemplate,
+} from '../server/notes/templates.mjs';
+
+let passed = 0;
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`PASS ${name}`);
+  } catch (err) {
+    failed++;
+    console.error(`FAIL ${name}: ${err.stack || err.message}`);
+  }
+}
+
+const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-templates-'));
+let srv = null;
+
+try {
+  await check('renderTemplateText expands date/time/vars/cursor, strips only for/default, keeps user front matter and unknown tokens', async () => {
+    const raw = [
+      '---',
+      'for: book',
+      'default: true',
+      'tags: [reading, notes]',
+      'created: {{date}}',
+      '---',
+      '',
+      '# {{book}} — {{author}} ({{bookYear}})',
+      '',
+      'Read on {{date:D MMM YYYY}} ({{weekday}} at {{time}}).',
+      '{{cursor}}Keep {{unknown_token}} untouched.',
+      '',
+    ].join('\n');
+    const fixedNow = new Date(2026, 3, 12, 9, 5, 0); // 2026-04-12 09:05 Sunday
+    const { text, cursorOffset } = renderTemplateText(
+      raw,
+      { book: 'Phaedrus', author: 'Plato', bookYear: '370 BC' },
+      { now: fixedNow },
+    );
+    assert.ok(!text.includes('for: book'), 'for key should be stripped');
+    assert.ok(!text.includes('default: true'), 'default key should be stripped');
+    assert.ok(text.includes('tags: [reading, notes]'), 'user front matter should remain');
+    assert.ok(text.includes('created: 2026-04-12'), 'date inside front matter should expand');
+    assert.ok(text.includes('# Phaedrus — Plato (370 BC)'), 'book vars should expand');
+    assert.ok(text.includes('Read on 12 Apr 2026 (Sunday at 09:05).'), 'date format and weekday should expand');
+    assert.ok(text.includes('Keep {{unknown_token}} untouched.'), 'unknown token should stay verbatim');
+    assert.ok(!text.includes('{{cursor}}'), 'cursor marker should be removed');
+    assert.equal(text.slice(cursorOffset, cursorOffset + 4), 'Keep', 'cursor offset should point right after {{cursor}}');
+  });
+
+  await check('renderTemplateText is single-pass and strips empty front-matter fence when only for/default existed', async () => {
+    const raw = '---\nfor: note\ndefault: true\n---\n\n# {{title}}\n';
+    const { text } = renderTemplateText(raw, { title: 'About {{date}}' }, { now: new Date(2026, 3, 12) });
+    assert.equal(text, '# About {{date}}\n', 'user title containing {{date}} must not be recursively expanded');
+  });
+
+  await check('plain files on disk (folder-based and flat with for:) are discovered without rewriting', async () => {
+    const tRoot = path.join(tmpDir, 'templates');
+    await fs.mkdir(path.join(tRoot, 'day'), { recursive: true });
+    const dayRaw = '## {{weekday}}, {{date:D MMMM YYYY}}\n\n- [ ] {{cursor}}\n';
+    const flatRaw = '---\nfor: chapter\n---\n\n# {{chapter}}\n\nFrom {{manuscript}}.\n';
+    await fs.writeFile(path.join(tRoot, 'day', 'Morning.md'), dayRaw, 'utf8');
+    await fs.writeFile(path.join(tRoot, 'Scene.md'), flatRaw, 'utf8');
+
+    const { templates } = await listTemplates(tmpDir);
+    assert.equal(templates.length, 2);
+    assert.equal(templates.find(t => t.id === 'day/Morning.md')?.kind, 'day');
+    assert.equal(templates.find(t => t.id === 'Scene.md')?.kind, 'chapter');
+    assert.equal(await fs.readFile(path.join(tRoot, 'day', 'Morning.md'), 'utf8'), dayRaw);
+    assert.equal(await fs.readFile(path.join(tRoot, 'Scene.md'), 'utf8'), flatRaw);
+  });
+
+  await check('createTemplate, single default per kind, saveTemplate conflict guard, and trashTemplate', async () => {
+    const t1 = await createTemplate(tmpDir, {
+      name: 'Field Note',
+      kind: 'note',
+      content: '# {{title}}\n\nFolder: {{folder}}\n',
+      isDefault: true,
+    });
+    assert.equal(t1.id, 'note/Field Note.md');
+    assert.equal(t1.isDefault, true);
+
+    const t2 = await createTemplate(tmpDir, {
+      name: 'Brief Note',
+      kind: 'note',
+      content: '# {{title}}\n',
+      isDefault: true,
+    });
+    assert.equal(t2.isDefault, true);
+    const t1After = await getTemplate(tmpDir, t1.id);
+    assert.equal(t1After.isDefault, false, 'setting a new default should unset previous default of same kind');
+
+    // Optimistic concurrency conflict check
+    await assert.rejects(
+      () => saveTemplate(tmpDir, t2.id, { content: 'bad', expectedRev: 'stale-rev' }),
+      err => err && err.status === 409 && err.conflict === true,
+    );
+
+    const saved = await saveTemplate(tmpDir, t2.id, {
+      content: '---\ndefault: true\n---\n# {{title}} ({{date}})\n',
+      expectedRev: t2.rev,
+    });
+    assert.ok(saved.content.includes('({{date}})'));
+
+    const rendered = await renderSavedTemplate(tmpDir, {
+      kind: 'note',
+      vars: { title: 'Soundings', date: '2026-04-15' },
+    });
+    assert.equal(rendered.template.id, t2.id);
+    assert.equal(rendered.text, '# Soundings (2026-04-15)\n');
+
+    // Trash moves file into trash/templates/ instead of permanent delete
+    const trashed = await trashTemplate(tmpDir, t1.id);
+    assert.equal(trashed.ok, true);
+    const trashAbs = path.join(tmpDir, trashed.trashedTo);
+    const trashText = await fs.readFile(trashAbs, 'utf8');
+    assert.ok(trashText.includes('# {{title}}'));
+    await assert.rejects(() => getTemplate(tmpDir, t1.id), err => err && err.status === 404);
+  });
+
+  await check('path traversal and invalid kinds are rejected', async () => {
+    await assert.rejects(() => getTemplate(tmpDir, '../state.json'), err => err && err.status === 400);
+    await assert.rejects(() => getTemplate(tmpDir, 'note/../../secret.md'), err => err && err.status === 400);
+    await assert.rejects(() => createTemplate(tmpDir, { name: 'Bad', kind: 'invalid', content: '' }), err => err && err.status === 400);
+  });
+
+  await check('HTTP /api/templates endpoints work end-to-end', async () => {
+    srv = await startServer({ archiveDir: tmpDir, port: 0, host: '127.0.0.1' });
+    const headers = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
+    const req = async (method, urlPath, body) => {
+      const r = await fetch(`http://127.0.0.1:${srv.port}${urlPath}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      return { status: r.status, data: await r.json() };
+    };
+
+    const created = await req('POST', '/api/templates', {
+      name: 'Book Log',
+      kind: 'book',
+      content: '# {{book}} by {{author}}\n\nStarted {{date}}.\n',
+      isDefault: true,
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.data.template.id, 'book/Book Log.md');
+
+    const listed = await req('GET', '/api/templates?kind=book');
+    assert.equal(listed.status, 200);
+    assert.equal(listed.data.templates.length, 1);
+
+    const rendered = await req('POST', '/api/templates/render', {
+      kind: 'book',
+      vars: { book: 'Moby-Dick', author: 'Herman Melville', date: '2026-05-01' },
+    });
+    assert.equal(rendered.status, 200);
+    assert.equal(rendered.data.text, '# Moby-Dick by Herman Melville\n\nStarted 2026-05-01.\n');
+
+    const del = await req('DELETE', `/api/templates/file?id=${encodeURIComponent(created.data.template.id)}`);
+    assert.equal(del.status, 200);
+    assert.equal(del.data.ok, true);
+  });
+} finally {
+  if (srv) await srv.close();
+  await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+}
+
+console.log(`notes-templates: ${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

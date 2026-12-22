@@ -35,6 +35,14 @@ import {
   releasePendingObsidianImport,
   recordObsidianImportFailure,
 } from '../notes/obsidian.mjs';
+import {
+  listTemplates,
+  getTemplate,
+  createTemplate,
+  saveTemplate,
+  trashTemplate,
+  renderSavedTemplate,
+} from '../notes/templates.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
 function parseBoolParam(val, fallback) {
@@ -463,6 +471,66 @@ export const routes = [
     async handler(_req, res, { archiveDir, sendJson }) {
       const reports = await listObsidianReports(archiveDir);
       sendJson(res, 200, { reports });
+    },
+  },
+
+  // User-authored templates (`<archive>/templates/` for note, day, book, or chapter)
+  {
+    method: 'GET',
+    path: '/api/templates',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const kind = query.get('kind') || null;
+      const result = await listTemplates(archiveDir, { kind });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/templates/file',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const id = query.get('id') || query.get('path');
+      if (!id) throw httpError(400, 'Query parameter "id" is required.');
+      const template = await getTemplate(archiveDir, id);
+      sendJson(res, 200, { template });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/templates',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const template = await createTemplate(archiveDir, body);
+      sendJson(res, 201, { template });
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/templates/file',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      const id = body.id || body.path;
+      if (!id) throw httpError(400, 'Template id is required.');
+      const template = await saveTemplate(archiveDir, id, body);
+      sendJson(res, 200, { template });
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/templates/file',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const id = query.get('id') || query.get('path');
+      if (!id) throw httpError(400, 'Query parameter "id" is required.');
+      const result = await trashTemplate(archiveDir, id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/templates/render',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await renderSavedTemplate(archiveDir, body);
+      sendJson(res, 200, result);
     },
   },
 ];
