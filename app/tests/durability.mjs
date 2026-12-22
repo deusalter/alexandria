@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -1310,6 +1311,142 @@ async function runSuite() {
       assert.equal(await fileExists(oldLiveTmp), false, 'Aged live-PID .tmp should be removed');
       assert.equal(await fileExists(freshLiveTmp), true, 'Fresh live-PID .tmp must be preserved');
       assert.equal(await fileExists(realFile), true, 'Normal archive file must never be removed');
+    });
+
+    // 16. Locked old-version or corrupt index.db held open by another process must never block startup
+    await check('server starts and serves all books when another process holds an old-version or corrupt index.db open', async () => {
+      const spawnHolder = (filePath, mode) =>
+        new Promise((resolve, reject) => {
+          const code = mode === 'sqlite'
+            ? `import { DatabaseSync } from 'node:sqlite';
+               const db = new DatabaseSync(process.argv[1]);
+               db.prepare('SELECT 1').get();
+               process.stdout.write('LOCKED\\n');
+               process.stdin.resume();
+               process.stdin.on('end', () => { try { db.close(); } catch {} process.exit(0); });`
+            : `import fs from 'node:fs';
+               const fd = fs.openSync(process.argv[1], 'r+');
+               process.stdout.write('LOCKED\\n');
+               process.stdin.resume();
+               process.stdin.on('end', () => { try { fs.closeSync(fd); } catch {} process.exit(0); });`;
+          const child = spawn(process.execPath, ['--input-type=module', '-e', code, filePath], {
+            stdio: ['pipe', 'pipe', 'pipe'],
+          });
+          let out = '';
+          let errOut = '';
+          const timer = setTimeout(() => {
+            try { child.kill(); } catch {}
+            reject(new Error(`Holder did not lock file in time: ${errOut}`));
+          }, 10000);
+          child.stdout.on('data', (d) => {
+            out += d.toString();
+            if (out.includes('LOCKED')) {
+              clearTimeout(timer);
+              resolve({
+                close: () =>
+                  new Promise((done) => {
+                    child.once('exit', () => done());
+                    try { child.stdin.end(); } catch {}
+                    setTimeout(() => { try { child.kill(); } catch {} done(); }, 3000);
+                  }),
+              });
+            }
+          });
+          child.stderr.on('data', (d) => { errOut += d.toString(); });
+          child.once('error', (err) => { clearTimeout(timer); reject(err); });
+          child.once('exit', (c) => {
+            if (!out.includes('LOCKED')) {
+              clearTimeout(timer);
+              reject(new Error(`Holder exited early (${c}): ${errOut}`));
+            }
+          });
+        });
+
+      const makeFiveBooks = async (dir) => {
+        for (let w = 1; w <= 5; w++) {
+          const wid = `w-lk-${w}`;
+          const tdir = path.join(dir, 'books', wid, 'text');
+          await fs.mkdir(tdir, { recursive: true });
+          await fs.writeFile(
+            path.join(dir, 'books', wid, 'meta.json'),
+            JSON.stringify({ id: wid, title: `Locked Test Book ${w}`, short: `Book ${w}`, author: 'Test Author', year: 1920 + w })
+          );
+          await fs.writeFile(
+            path.join(tdir, '001.json'),
+            JSON.stringify({
+              id: `t-lk-${w}-1`,
+              n: 1,
+              title: `Chapter 1 of ${w}`,
+              blocks: [{ id: `t-lk-${w}-1:1`, n: 1, type: 'p', text: `Readable opening text of locked test book ${w}.` }],
+            })
+          );
+        }
+      };
+
+      // 16a. Another process holds an old-version index.db open
+      const oldDir = path.join(tmpRoot, 'locked-old-ver');
+      await makeFiveBooks(oldDir);
+      await fs.mkdir(path.join(oldDir, '.alexandria'), { recursive: true });
+      const oldDbPath = path.join(oldDir, '.alexandria', 'index.db');
+      const oldDb = new DatabaseSync(oldDbPath);
+      oldDb.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('schema_version', '1');");
+      oldDb.close();
+
+      let holder = null;
+      let srv = null;
+      try {
+        holder = await spawnHolder(oldDbPath, 'sqlite');
+        srv = await startServer({ archiveDir: oldDir, port: 0, host: '127.0.0.1' });
+        const base = `http://127.0.0.1:${srv.port}`;
+        const auth = { 'X-Alexandria-Token': srv.token };
+
+        const corpus = await (await fetch(`${base}/api/corpus.json`, { headers: auth })).json();
+        assert.equal(corpus.works.length, 5, `Expected all 5 books with locked old index.db, got ${corpus.works.length}`);
+        const ch = await (await fetch(`${base}/api/texts/t-lk-3-1`, { headers: auth })).json();
+        assert.equal(ch.id, 't-lk-3-1');
+        assert.ok(ch.blocks && ch.blocks.length === 1);
+
+        await srv.close();
+        srv = null;
+        await holder.close();
+        holder = null;
+
+        // Next start after holder releases old index.db promotes/rebuilds cleanly and removes stale sibling files
+        srv = await startServer({ archiveDir: oldDir, port: 0, host: '127.0.0.1' });
+        const corpus2 = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`, {
+          headers: { 'X-Alexandria-Token': srv.token },
+        })).json();
+        assert.equal(corpus2.works.length, 5, 'Expected all 5 books after holder exited');
+        await srv.close();
+        srv = null;
+        const leftFiles = await fs.readdir(path.join(oldDir, '.alexandria'));
+        const staleSiblings = leftFiles.filter((f) => /^index-v\d+.*\.db$/.test(f));
+        assert.deepEqual(staleSiblings, [], `Expected stale sibling index files cleaned up, got ${staleSiblings.join(', ')}`);
+      } finally {
+        if (srv) await srv.close().catch(() => {});
+        if (holder) await holder.close().catch(() => {});
+      }
+
+      // 16b. Another process holds a corrupt index.db open
+      const corruptDir = path.join(tmpRoot, 'locked-corrupt');
+      await makeFiveBooks(corruptDir);
+      await fs.mkdir(path.join(corruptDir, '.alexandria'), { recursive: true });
+      const corruptDbPath = path.join(corruptDir, '.alexandria', 'index.db');
+      await fs.writeFile(corruptDbPath, 'this is not a valid sqlite database at all!'.repeat(20), 'utf8');
+
+      try {
+        holder = await spawnHolder(corruptDbPath, 'fd');
+        srv = await startServer({ archiveDir: corruptDir, port: 0, host: '127.0.0.1' });
+        const base = `http://127.0.0.1:${srv.port}`;
+        const auth = { 'X-Alexandria-Token': srv.token };
+        const corpus = await (await fetch(`${base}/api/corpus.json`, { headers: auth })).json();
+        assert.equal(corpus.works.length, 5, `Expected all 5 books with locked corrupt index.db, got ${corpus.works.length}`);
+        await srv.close();
+        srv = null;
+      } finally {
+        if (srv) await srv.close().catch(() => {});
+        if (holder) await holder.close().catch(() => {});
+      }
     });
   } finally {
     resetAtomicFsHooks();

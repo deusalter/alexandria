@@ -405,7 +405,7 @@ export function mount(main, r, ctx) {
   // ---------- footer: live word count + quiet save mark ----------
   const wordsEl = h('span', { class: 'wc' });
   const saveMark = h('span', { class: 'live-save-mark', role: 'status', 'aria-live': 'polite' });
-  P.col.append(h('div', { class: 'end label studio-foot' }, wordsEl, saveMark, h('a', { href: '#export/' + ms.id }, 'Export')));
+  P.col.append(h('div', { class: 'end label studio-foot' }, wordsEl, saveMark, h('a', { href: '#questions/' + ms.id }, 'Questions'), h('a', { href: '#sources' }, 'Sources'), h('a', { href: '#export/' + ms.id }, 'Export')));
 
   function updateWordCount() {
     wordsEl.textContent = countWords(ed.value).toLocaleString() + ' words';

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 
 const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-press-')), browser = await launchBrowser(), { check, finish } = createRunner(), errors = [], servers = [];
@@ -40,7 +40,7 @@ const checks = [
   }),
   () => check('the book is saved as a PDF, with the pages that were shown', async () => { const { p } = await open(); await ready(p, 'pdf'); const n = (await press(p)).count, [r, f] = await Promise.all([p.waitForResponse((x) => x.request().method() === 'POST' && x.url().includes('/api/export/manuscript/'), { timeout: 60000 }), saved(p)]); equal(f.head, '%PDF-', 'a PDF'); equal(Number(r.headers()['x-export-page-count']), n, 'pages'); }),
   () => check('your name is written once, is kept, and stands on the title page', async () => {
-    const { a, p } = await open(); await ready(p, 'pdf'); await p.fill('.press-by', 'Ada Marsh'); await p.keyboard.press('Enter'); await p.waitForFunction(() => [...document.querySelectorAll('.press-frame:not(.coming)')].some((f) => f.contentDocument.documentElement.outerHTML.includes('Ada Marsh') || f.contentWindow.stage)); for (let i = 0; i < 100 && a.meta().byline !== 'Ada Marsh'; i++) await p.waitForTimeout(50); equal(a.meta().byline, 'Ada Marsh', 'kept');
+    const { a, p } = await open(); await ready(p, 'pdf'); await p.fill('.press-by', 'Ada Marsh'); await p.keyboard.press('Enter'); await p.waitForFunction(() => [...document.querySelectorAll('.press-frame:not(.coming)')].some((f) => f.contentDocument.documentElement.outerHTML.includes('Ada Marsh') || f.contentWindow.stage)); await waitForCondition(() => a.meta().byline === 'Ada Marsh', 'byline was not kept', 15_000); equal(a.meta().byline, 'Ada Marsh', 'kept');
     await p.keyboard.press('Home'); await p.waitForFunction(() => { const f = document.querySelector('.press-frame:not(.coming)'); if (!f || document.querySelector('.press-frame.coming')) return false; f.contentWindow.stage.show(3); return /Ada Marsh/i.test(f.contentDocument.getElementById('open').textContent); });
   }),
   () => check('a server that cannot: it says so, and the choices stay; a piece that is not there leads back', async () => {

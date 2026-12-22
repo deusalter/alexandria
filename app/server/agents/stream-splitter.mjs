@@ -18,6 +18,7 @@ export function createActionStreamSplitter(onProseDelta) {
   let prose = '';
   let inActions = false;
   let actionsClosed = false;
+  let emittedAfterClose = false;
   let actionsBuf = '';
   let rawAll = '';
   let atLineStart = true;
@@ -50,9 +51,14 @@ export function createActionStreamSplitter(onProseDelta) {
     rawAll += chunk;
 
     if (actionsClosed) {
-      // Ignore trailing whitespace after closed actions block; emit any stray prose.
-      const trimmed = chunk.trim();
-      if (trimmed) emitProse(chunk);
+      // Ignore only leading whitespace immediately after the closed actions fence;
+      // preserve every subsequent chunk (including single spaces) once trailing prose starts.
+      if (emittedAfterClose) {
+        emitProse(chunk);
+      } else if (chunk.trim()) {
+        emittedAfterClose = true;
+        emitProse(chunk);
+      }
       return;
     }
 
@@ -64,7 +70,10 @@ export function createActionStreamSplitter(onProseDelta) {
         actionsBuf = actionsBuf.slice(0, closeIdx);
         inActions = false;
         actionsClosed = true;
-        if (after.trim()) emitProse(after);
+        if (after.trim()) {
+          emittedAfterClose = true;
+          emitProse(after);
+        }
       }
       return;
     }
@@ -86,7 +95,10 @@ export function createActionStreamSplitter(onProseDelta) {
         actionsBuf = actionsBuf.slice(0, closeIdx);
         inActions = false;
         actionsClosed = true;
-        if (after.trim()) emitProse(after);
+        if (after.trim()) {
+          emittedAfterClose = true;
+          emitProse(after);
+        }
       }
       return;
     }
