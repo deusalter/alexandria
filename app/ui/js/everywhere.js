@@ -2,7 +2,7 @@
    foot, for Settings; the place itself answers to them (ctx.onKey). */
 import { openAsk } from './ask.js';
 import { command } from './commands.js';
-import { goTo } from './goto.js';
+import { searchFor } from './search.js';
 import { hand } from './hand.js';
 import { graphHost } from './places/graph.js';
 import { PLACES, back, behind, go } from './router.js';
@@ -11,7 +11,7 @@ import { currentTheme, nextTheme, toggleLight } from './themes.js';
 export function addEverywhere() {
   for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => go('#' + p.id) });
   const all = [
-    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => goTo(true) },
+    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
