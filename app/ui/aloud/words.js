@@ -34,9 +34,20 @@ export const sentenceFrom = (list, at) => list.findIndex((s) => s.end > at);
 /** “Microsoft Zira - English (United States)” is called Zira. */
 export const calledBy = (name) => name.replace(/^(?:Microsoft|Google|Apple)\s+/i, '').replace(/\s+-\s+.*$/, '').replace(/\s+(?:Desktop|Online)\b.*$/i, '').replace(/\s*\((?!Enhanced|Premium).*\)$/, '').trim() || name;
 
-export const base = (lang) => String(lang || '').toLowerCase().split(/[-_]/)[0];
+// Languages as they are written in the archive: by their code (“ja”, “jpn”, “pt-BR”) or by their English name (“Japanese”).
+const ALIKE = { iw: 'he', nb: 'no', nn: 'no' }; let byName = null;
+const nameIn = (code) => { try { return new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(code) || null; } catch { return null; } };
+function codes() {
+  if (byName) return byName; byName = new Map(); const AZ = 'abcdefghijklmnopqrstuvwxyz';
+  for (const code of ['grc', 'syr', 'ang', 'enm', 'fro', 'non', ...[...AZ].flatMap((a) => [...AZ].map((b) => a + b))]) { const name = nameIn(code)?.toLowerCase(); if (name && !byName.has(name)) byName.set(name, new Intl.Locale(code).language); }
+  return byName;
+}
+/** The language alone, as a short code: “en”. */
+export function base(lang) {
+  const x = String(lang || '').trim().toLowerCase(); if (!x) return ''; let b = codes().get(x) || x.split(/[-_]/)[0]; try { b = new Intl.Locale(b).language || b; } catch { /* a name nobody has a code for */ } return ALIKE[b] || b;
+}
 /** What a language is called in English: “French”. Or null. */
-export function languageOf(lang) { const b = base(lang); try { const n = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(b); return n || null; } catch { return null; } }
+export function languageOf(lang) { const b = base(lang); if (['und', 'mul', 'mis', 'zxx'].includes(b)) return null; return nameIn(b) || (b.length > 3 ? String(lang).trim() : null); }
 
 /** Only voices that are on this computer: one that is not would send the words to somebody. Those that speak the language of the text, when there are any. */
 export function voicesFor(all, lang) {

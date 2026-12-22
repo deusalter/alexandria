@@ -8,7 +8,7 @@ import { base, calledBy, languageOf, plain, sentenceFrom, sentences, voicesFor }
 const SLOW = .5, FAST = 3, REST = 650;   // after a title
 
 export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechSynthesisUtterance, store, say = () => {}, patience = 15000 }) {
-  let text = null, place = null, para = null, list = [], n = 0, from = 0, word = null, on = false, turn = 0, shown = null, waiting = 0, moves = [];
+  let text = null, place = null, para = null, list = [], n = 0, from = 0, word = null, on = false, turn = 0, shown = null, waiting = 0, moves = [], way = 1;   // way: where you are going, past what has nothing to say
   const listeners = new Set(), tell = (what) => { for (const fn of [...listeners]) try { fn(what); } catch (e) { console.error(e); } };
   const wish = () => { const w = store.get('aloud', null) || {}; return { voices: w.voices && typeof w.voices === 'object' ? w.voices : {}, speed: Math.min(FAST, Math.max(SLOW, Number(w.speed) || 1)) }; };
 
@@ -16,8 +16,8 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   let known = null;
   const all = () => { try { return synth?.getVoices() || []; } catch { return []; } };
   const ready = () => known ||= new Promise((done) => {
-    if (!synth || !Say) return done(false); if (all().length) return done(voicesFor(all()).length > 0);
-    const come = () => { if (!all().length) return; synth.removeEventListener?.('voiceschanged', come); clearTimeout(late); done(voicesFor(all()).length > 0); }, late = setTimeout(() => { synth.removeEventListener?.('voiceschanged', come); known = null; done(false); }, 4000); synth.addEventListener?.('voiceschanged', come);
+    if (!synth || !Say) return done(false); const own = () => voicesFor(all()).length > 0; if (own()) return done(true);
+    const come = () => { if (!own()) return; synth.removeEventListener?.('voiceschanged', come); clearTimeout(late); done(true); }, late = setTimeout(() => { synth.removeEventListener?.('voiceschanged', come); known = null; done(false); }, 4000); synth.addEventListener?.('voiceschanged', come);
   });
   const voices = () => voicesFor(all(), para?.lang || text?.lang);
   const tongue = () => base(para?.lang || text?.lang) || 'any';   // one voice is remembered for each language
@@ -32,7 +32,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   function silence() { turn++; clearTimeout(waiting); try { synth.cancel(); } catch { /* nothing was said */ } }
   function speak() {
     silence(); const mine = turn, s = list[n]; if (!s || !on) return; const voice = chosen(); if (!voice) return trouble('There is no voice on this computer.');
-    const begin = Math.max(s.start, Math.min(from, s.end)), it = plain(para.text, begin, s.end, para.skip, para.verse), who = para.who && begin === list[0].start ? para.who + '. ' : '', words = who + it.say, at = it.at; mind(voice); if (!/[\p{L}\p{N}]/u.test(it.say)) return void step(1, true); const its = para.text;
+    const begin = Math.max(s.start, Math.min(from, s.end)), it = plain(para.text, begin, s.end, para.skip, para.verse), who = para.who && begin === list[0].start ? para.who + '. ' : '', words = who + it.say, at = it.at; mind(voice); if (!/[\p{L}\p{N}]/u.test(it.say)) return void step(way, true); way = 1; const its = para.text;
     moves = []; const moved = (x, side) => moves.reduce((y, fn) => fn(y, side), x);   // what you wrote in the paragraph since this sentence began
     const u = new Say(words); u.voice = voice; u.lang = voice.lang; u.rate = wish().speed;
     // A computer that slept, or an engine that lost its thread, says nothing more: then it begins again at the same word.
@@ -43,7 +43,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
       word = { start: a, end: Math.max(a + 1, b), said: its.slice(a0, Math.max(a0 + 1, b0)) }; from = a; tell('word');
     };
     u.onend = () => {
-      if (mine !== turn) return; clearTimeout(waiting); const more = moves.length && list[n]; let end = moved(s.end, -1); if (more) end += /^[\p{L}\p{N}’']*/u.exec(para.text.slice(Math.max(0, end)))[0].length;
+      if (mine !== turn) return; clearTimeout(waiting); const more = moves.length && list[n]; let end = moved(s.end, -1); if (more && /[\p{L}\p{N}’']/u.test(para.text[end - 1] || '')) end += /^[\p{L}\p{N}’']*/u.exec(para.text.slice(Math.max(0, end)))[0].length;
       if (more && end >= more.start && /[\p{L}\p{N}]/u.test(para.text.slice(end, more.end))) { from = end; word = null; return speak(); }
       if (para.title && !list[n + 1]) waiting = setTimeout(() => { if (mine === turn) step(1, true); }, REST / u.rate); else step(1, true);   // two sentences have become one: the rest of it
     };
@@ -63,11 +63,11 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     return mine === turn ? false : null;
   }
   async function step(d, itself = false) {
-    if (!text) return; if (!itself) silence();
+    if (!text) return; way = d; if (!itself) silence();
     if (list[n + d]) { n += d; from = list[n].start; word = null; return on ? speak() : (keep(), tell('sentence')); }
     const last = { place, para, list, n, from }; let more; try { more = await go(d); } catch (e) { return trouble(e.message); }
     if (more === null) return; if (more) return on ? speak() : (keep(), tell('sentence'));
-    ({ place, para, list, n, from } = last); if (d > 0 && itself) { const its = text; stop(); its.ended?.(); } else if (on) speak();   // the end of the book; or its beginning, once more
+    ({ place, para, list, n, from } = last); if (d > 0 && itself) { const its = text; stop(); its.ended?.(); } else if (on) { way = 1; speak(); }   // the end of the book; or its beginning, once more
   }
   async function go(d) { const its = text, mine = ++turn, p = await its.next(place, d); if (mine !== turn || its !== text) return null; return p ? enter(p, 0, d) : false; }
 
@@ -75,7 +75,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   /** Reads a text from a place on. */
   async function read(what, where, at = 0) {
     silence(); if (!await ready()) { say('There is no voice on this computer.'); return false; }
-    text = what; told = new Set(); on = true; place = where; para = null; list = []; word = null; tell('state'); let yes; try { yes = await enter(where, at); } catch (e) { trouble(e.message); return false; }
+    text = what; told = new Set(); on = true; way = 1; place = where; para = null; list = []; word = null; tell('state'); let yes; try { yes = await enter(where, at); } catch (e) { trouble(e.message); return false; }
     if (yes === null) return false; if (!yes) { stop(); return false; } speak(); return true;
   }
   /** The paragraph being read was changed. map(offset, side): where an offset is now. What is being said is said to its end. */
@@ -84,7 +84,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     para = x || { text: '' }; list = sentences(para.text, para.lang || text.lang); const i = sentenceFrom(list, from); n = i < 0 ? Math.max(0, list.length - 1) : i;
   }
   function pause() { if (!on) return; on = false; silence(); keep(); tell('state'); }
-  function resume() { if (on || !text) return; on = true; tell('state'); if (list.length) speak(); else read(text, place, from); }
+  function resume() { if (on || !text) return; on = true; way = 1; tell('state'); if (list.length) speak(); else read(text, place, from); }
   function stop() { if (!text) return; on = false; silence(); keep(); text = para = place = word = null; list = []; tell('state'); }
   function set({ voice, ...change }) { const w = wish(); store.set('aloud', { ...w, ...change, ...(voice && { voices: { ...w.voices, [tongue()]: voice } }) }); tell('wish'); if (on && list.length) speak(); }
 

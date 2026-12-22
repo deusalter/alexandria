@@ -32,8 +32,9 @@ export function draftText(o) {
   const at = (pos) => { const i = indexAt(state, pos), l = spoken(state, i), n = l.findLastIndex((x) => x.pos <= pos); return { i, l, n }; };
   // The nearest line with the words that stood at pos.
   function same(was, pos) { const words = was.doc.lineAt(Math.min(pos, was.doc.length)).text; let best = null, at = 0; for (const l of state.doc.iterLines()) { if (l === words && (best == null || Math.abs(at - pos) < Math.abs(best - pos))) best = at; at += l.length + 1; } return best; }
+  const caretIn = (st) => { const pos = st.selection.main.from, s = section(st, indexAt(st, pos)); return s ? `${s.kind}${s.n}:${pos - s.pos}` : null; };
   const text = {
-    key: o.id, title: o.title, lang: o.lang,
+    caretIn, key: o.id, title: o.title, lang: o.lang,
     href: () => '#studio/' + o.id,   // the caret is where you left it; the page goes to the voice
     get(p) { const { l } = at(p.pos), x = l.find((y) => y.pos === p.pos); if (!x) return null; const skip = unsaid(x.text); if (x.name) skip.push({ start: 0, end: x.name }); if (x.to != null) skip.push({ start: x.to, end: x.text.length }); return { text: x.text, skip, lang: o.lang, title: x.title }; },
     async next(p, d) {
@@ -45,7 +46,8 @@ export function draftText(o) {
     open(view) { const was = state, now = voice.now?.text === text ? voice.now : null; state = view.state; if (!was || !now?.place || was.doc.eq(state.doc)) return; const pos = same(was, now.place.pos); if (pos == null) voice.stop(); else now.place.pos = pos; },
     // What you write moves the voice's place, and what it has still to say is what stands there now.
     changed(u) {
-      const was = u.startState; state = u.state; const now = voice.now; if (!u.docChanged || now?.text !== text || !now.place) return; const p = now.place, before = p.pos, line = was.doc.lineAt(before), how = u.changes.touchesRange(line.from, line.to);
+      const was = u.startState; state = u.state; const now = voice.now; if (!u.docChanged || now?.text !== text || !now.place) return; text.caret = caretIn(state);   // where you write meanwhile is no place you have gone to
+       const p = now.place, before = p.pos, line = was.doc.lineAt(before), how = u.changes.touchesRange(line.from, line.to);
       if (how === 'cover') { const pos = same(was, before); if (pos != null) { p.pos = pos; return; } }   // a chapter was moved
       p.pos = state.doc.lineAt(u.changes.mapPos(Math.min(before + now.from, line.to), 1)).from; const to = p.pos; if (how) voice.again(text.get(p), (x, side) => u.changes.mapPos(Math.max(0, Math.min(before + x, line.to)), side) - to);
     },
@@ -72,7 +74,7 @@ export function draftPage(o) {
     follow(now) { if (!wrote) o.bring(Math.min(now.place.pos + (now.word?.start ?? now.from), o.view().state.doc.length)); },
     begin() {
       const st = o.view().state, r = st.selection.main, line = st.doc.lineAt(r.from), at = r.from - line.from; if (!r.empty) { text.caret = null; return voice.read(text, { pos: line.from }, at); }
-      const s = section(st, indexAt(st, r.from)), caret = `${s.kind}${s.n}:${r.from - s.pos}`, was = o.store.get('aloud.' + text.key, null), k = was?.caret === caret && sections(st).find((x) => x.kind === was.kind && x.n === was.n); text.caret = caret;
+      const caret = text.caretIn(st), was = o.store.get('aloud.' + text.key, null), k = was?.caret === caret && sections(st).find((x) => x.kind === was.kind && x.n === was.n); text.caret = caret;
       if (k && k.pos + was.at <= k.end) return voice.read(text, { pos: st.doc.lineAt(k.pos + was.at).from }, was.from);   // you have not moved since: on from where it stopped
       if (!line.text.slice(at).trim()) return voice.read(text, { pos: line.text.trim() ? line.from : near(st, r.from) });      // at the end of what you have just written: from its beginning
       return voice.read(text, { pos: line.from }, sentences(line.text, text.lang).findLast((x) => x.start <= at)?.start ?? 0);

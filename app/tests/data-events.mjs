@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Server-Sent Events (GET /api/events) live archive change stream test suite.
 import assert from 'node:assert/strict';
+import nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation } from '../server/archive.mjs';
+import { flushAndCloseNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
@@ -371,6 +373,220 @@ async function run() {
         assert.ok(resetEv.data.epoch.length >= 8);
       } finally {
         sseEpochReset.close();
+      }
+    });
+
+    // 4b. External files written into the same folder while live saves are running are never missed
+    await check('external files written beside live saves are always indexed, and watcher errors recover', async () => {
+      const yoursDir = path.join(tmpArchive, 'memory', 'yours');
+      await fs.mkdir(yoursDir, { recursive: true });
+      const createdMem = await fetch(`${base}/api/memory`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Alexandria-Client': 'tab-watch-race' },
+        body: JSON.stringify({ title: 'Live day', date: '2025-04-01', body: 'Initial live text.' }),
+      });
+      assert.equal(createdMem.status, 201);
+      const createdJson = await createdMem.json();
+      const liveId = createdJson.entry?.id || createdJson.memory?.id || createdJson.id;
+      assert.ok(liveId, 'Expected created memory id');
+
+      // Deterministic race check: simulate a watch notice arriving while finishMutation's own sync is mid-flight.
+      // On unfixed master, finishMutation deletes covered _watchDirtyPaths AFTER sync finishes, dropping the notice forever.
+      const activeIdx = getActiveArchiveIndex(tmpArchive);
+      assert.ok(activeIdx, 'Expected active ArchiveIndex');
+      const detExtName = '2025-05-00-mid-sync.md';
+      const detExtId = 'h-ext-mid-sync';
+      // Pause the live OS watcher during the synthetic mid-sync injection so a late OS event
+      // for the injected file cannot mask a dropped `_watchDirtyPaths` entry on unfixed code.
+      activeIdx.stopWatching();
+      activeIdx.watching = true;
+      const origDoSync = activeIdx._doSync.bind(activeIdx);
+      let injected = false;
+      let resolveInjected;
+      const injectedPromise = new Promise((r) => { resolveInjected = r; });
+      activeIdx._doSync = async (opts) => {
+        const res = await origDoSync(opts);
+        if (!injected && opts && opts.dirtyPaths && opts.dirtyPaths.has('memory/yours')) {
+          injected = true;
+          await fs.writeFile(
+            path.join(yoursDir, detExtName),
+            `---\nid: ${detExtId}\ndate: 2025-05-01\ntitle: Mid Sync\n---\n\nArrived right after folder read.\n`,
+            'utf8'
+          );
+          activeIdx._watchDirtyPaths.add(`memory/yours/${detExtName}`);
+          resolveInjected();
+        }
+        return res;
+      };
+      try {
+        try {
+          const saveRes = await fetch(`${base}/api/memory/${encodeURIComponent(liveId)}`, {
+            method: 'PUT',
+            headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Alexandria-Client': 'tab-watch-race' },
+            body: JSON.stringify({ body: 'Saved while external file arrived mid-sync.' }),
+          });
+          assert.equal(saveRes.status, 200);
+          await Promise.race([injectedPromise, new Promise((r) => setTimeout(r, 3000))]);
+        } finally {
+          activeIdx._doSync = origDoSync;
+        }
+        assert.equal(injected, true, 'Expected deterministic mid-sync hook to trigger');
+        const detDeadline = Date.now() + 5000;
+        let foundDet = false;
+        while (Date.now() < detDeadline && !foundDet) {
+          const corp = await (await fetch(`${base}/api/corpus.json`, { headers: authHeaders })).json();
+          foundDet = (corp.memories || []).some((m) => m.id === detExtId);
+          if (!foundDet) await new Promise((r) => setTimeout(r, 100));
+        }
+        assert.equal(foundDet, true, 'External file whose watch notice arrived during finishMutation sync must not be dropped');
+      } finally {
+        activeIdx.watching = false;
+        activeIdx.startWatching();
+      }
+
+      // Live concurrent writes: check AFTER each individual save (no subsequent save masking a miss!)
+      for (let i = 1; i <= 10; i++) {
+        const extId = `h-ext-race-${String(i).padStart(2, '0')}`;
+        const delayMs = (i * 5) % 25;
+        const savePromise = fetch(`${base}/api/memory/${encodeURIComponent(liveId)}`, {
+          method: 'PUT',
+          headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Alexandria-Client': 'tab-watch-race' },
+          body: JSON.stringify({ body: `Live edit ${i}.` }),
+        });
+        await new Promise((r) => setTimeout(r, delayMs));
+        await fs.writeFile(
+          path.join(yoursDir, `2025-05-${String(i).padStart(2, '0')}-ext.md`),
+          `---\nid: ${extId}\ndate: 2025-05-${String(i).padStart(2, '0')}\ntitle: External ${i}\n---\n\nFrom outside ${i}.\n`,
+          'utf8'
+        );
+        const saveRes = await savePromise;
+        assert.equal(saveRes.status, 200, `Save ${i} failed with ${saveRes.status}`);
+
+        const eachDeadline = Date.now() + 4000;
+        let seen = false;
+        while (Date.now() < eachDeadline && !seen) {
+          const corp = await (await fetch(`${base}/api/corpus.json`, { headers: authHeaders })).json();
+          seen = (corp.memories || []).some((m) => m.id === extId);
+          if (!seen) await new Promise((r) => setTimeout(r, 100));
+        }
+        assert.equal(seen, true, `External daybook file ${extId} written beside save ${i} was missed`);
+      }
+
+      // Also verify memory/notes/ external file written right beside an in-app note save appears in BOTH corpus and /api/notes/list
+      const noteCreateRes = await fetch(`${base}/api/notes/file`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Alexandria-Client': 'tab-watch-race' },
+        body: JSON.stringify({ path: 'RaceFolder/InApp.md', content: '# InApp\n\nInitial.\n' }),
+      });
+      assert.equal(noteCreateRes.status, 201);
+      const noteSaveRes = await fetch(`${base}/api/notes/file`, {
+        method: 'PUT',
+        headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Alexandria-Client': 'tab-watch-race' },
+        body: JSON.stringify({ path: 'RaceFolder/InApp.md', content: '# InApp\n\nSaved in app.\n' }),
+      });
+      assert.equal(noteSaveRes.status, 200);
+      await fs.writeFile(
+        path.join(tmpArchive, 'memory', 'notes', 'RaceFolder', 'FromObsidian.md'),
+        '# FromObsidian\n\nWritten right beside in-app save.\n',
+        'utf8'
+      );
+      const noteDeadline = Date.now() + 8000;
+      let foundInNotesList = false;
+      while (Date.now() < noteDeadline && !foundInNotesList) {
+        const listRes = await (await fetch(`${base}/api/notes/list?folder=RaceFolder`, { headers: authHeaders })).json();
+        const listItems = listRes.items || listRes.notes || listRes.files || [];
+        foundInNotesList = listItems.some((it) => it.path === 'RaceFolder/FromObsidian.md');
+        if (!foundInNotesList) await new Promise((r) => setTimeout(r, 120));
+      }
+      assert.equal(foundInNotesList, true, 'External note written in same folder right after in-app save must appear in /api/notes/list');
+
+      // Watcher error recovery: trigger an error on an active watcher, write a file, and confirm it is still indexed
+      assert.ok(activeIdx._watchers.length > 0, 'Expected active watcher');
+      activeIdx._watchers[0].emit('error', new Error('simulated watch error'));
+      await new Promise((r) => setTimeout(r, 700));
+      await fs.writeFile(
+        path.join(yoursDir, '2025-06-01-after-error.md'),
+        '---\nid: h-after-watch-error\ndate: 2025-06-01\ntitle: After Error\n---\n\nRecovered.\n',
+        'utf8'
+      );
+      const errDeadline = Date.now() + 8000;
+      let foundAfterErr = false;
+      while (Date.now() < errDeadline && !foundAfterErr) {
+        const corp = await (await fetch(`${base}/api/corpus.json`, { headers: authHeaders })).json();
+        foundAfterErr = (corp.memories || []).some((m) => m.id === 'h-after-watch-error');
+        if (!foundAfterErr) await new Promise((r) => setTimeout(r, 120));
+      }
+      assert.equal(foundAfterErr, true, 'Files written after a watcher error must still be indexed');
+
+      // The gap itself: a file written once the error's own scan is done, before the watcher is back.
+      let writtenInGap = false;
+      activeIdx._doSync = async (opts) => {
+        const isErrorScan = activeIdx._watchNeedsFullScan;
+        const res = await origDoSync(opts);
+        if (isErrorScan && !writtenInGap) {
+          activeIdx._doSync = origDoSync;
+          nodeFs.writeFileSync(
+            path.join(yoursDir, '2025-06-02-in-the-gap.md'),
+            '---\nid: h-in-watch-gap\ndate: 2025-06-02\ntitle: In The Gap\n---\n\nWritten while nothing watched.\n'
+          );
+          writtenInGap = true;
+        }
+        return res;
+      };
+      activeIdx._watchers[0].emit('error', new Error('simulated watch error'));
+      // Ask nothing until the watcher is back: without one, every request scans by itself and hides the gap.
+      const gapFound = Date.now() + 8000;
+      while (Date.now() < gapFound && !(writtenInGap && activeIdx.watching)) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      let foundInGap = false;
+      while (Date.now() < gapFound && !foundInGap) {
+        const corp = await (await fetch(`${base}/api/corpus.json`, { headers: authHeaders })).json();
+        foundInGap = (corp.memories || []).some((m) => m.id === 'h-in-watch-gap');
+        if (!foundInGap) await new Promise((r) => setTimeout(r, 120));
+      }
+      assert.equal(writtenInGap, true, 'Expected a scan after the watcher error');
+      assert.equal(foundInGap, true, 'A file written between a watcher error and its restart must still be indexed');
+    });
+
+    // 4c. The notes index has its own watcher, with the same gap between its error scan and its restart
+    await check('a note written while the notes watcher is down is still indexed', async () => {
+      const gapArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-gap-'));
+      const gapNotes = path.join(gapArchive, 'memory', 'notes');
+      await fs.mkdir(gapNotes, { recursive: true });
+      await fs.writeFile(path.join(gapNotes, 'Before.md'), '# Before\n');
+      const origWatch = nodeFs.watch;
+      const watchers = [];
+      let writeBeforeNextWatch = false;
+      let writtenInGap = false;
+      // On Linux, Node watches a folder tree by calling fs.watch again for each folder: heed the outer call only.
+      nodeFs.watch = (...args) => {
+        if (args[1]?.recursive && writeBeforeNextWatch && path.resolve(String(args[0])) === path.resolve(gapNotes)) {
+          writeBeforeNextWatch = false;
+          nodeFs.writeFileSync(path.join(gapNotes, 'InTheGap.md'), '# In the gap\n');
+          writtenInGap = true;
+        }
+        const w = origWatch.apply(nodeFs, args);
+        if (args[1]?.recursive && path.resolve(String(args[0])) === path.resolve(gapNotes)) watchers.push(w);
+        return w;
+      };
+      try {
+        const { db } = await syncNoteIndex(gapArchive);
+        assert.equal(watchers.length, 1, 'Expected one notes watcher');
+        writeBeforeNextWatch = true;
+        watchers[0].emit('error', new Error('simulated watch error'));
+        const deadline = Date.now() + 8000;
+        let found = false;
+        while (Date.now() < deadline && !found) {
+          found = Boolean(db.prepare('SELECT path FROM files WHERE path = ?').get('InTheGap.md'));
+          if (!found) await new Promise((r) => setTimeout(r, 50));
+        }
+        assert.equal(writtenInGap, true, 'Expected the notes watcher to restart after its error');
+        assert.equal(found, true, 'A note written before the notes watcher is back must still be indexed');
+      } finally {
+        nodeFs.watch = origWatch;
+        await flushAndCloseNoteIndex(gapArchive);
+        await fs.rm(gapArchive, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 

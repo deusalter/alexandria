@@ -3,7 +3,7 @@
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
 import { voices } from './helpers/voices.mjs';
 import { makeVoice } from '../ui/aloud/voice.js';
-import { calledBy, languageOf, plain, sentenceFrom, sentences, voicesFor } from '../ui/aloud/words.js';
+import { base, calledBy, languageOf, plain, sentenceFrom, sentences, voicesFor } from '../ui/aloud/words.js';
 
 const t = await openReader(['w-moby-dick', 'w-phaedrus']), { check } = t.runner, CH = 't-moby-dick-4', b = (n) => `${CH}:${n}`;
 const open = (o = {}, more = {}) => t.page('#reader/' + CH, { init: voices(o), ...more }), said = (p) => p.evaluate(() => window.__said), now = (p) => p.evaluate(async () => { const { voice } = await import('/ui/js/aloud.js'), n = voice.now; return n && { ...n.place, on: n.on, word: n.word, sentence: n.sentence, key: n.text.key }; });
@@ -18,6 +18,7 @@ const checks = [
     const cut = (s) => sentences(s).map((x) => s.slice(x.start, x.end)); equal(cut('Mr. Quill left.  He went home! Did J. S. Mill? “No.” * * *'), ['Mr. Quill left.', 'He went home!', 'Did J. S. Mill?', '“No.”'], 'sentences'); equal(cut('One line\nand another.'), ['One line\nand another.'], 'verse is not cut at its lines'); equal(sentences(' * '), [], 'nothing to say');
     const x = plain('in\u00adk1 is', 0, 8, [{ start: 4, end: 5 }]); equal([x.say, x.at], ['ink is', [0, 1, 3, 5, 6, 7, 8]], 'every character knows its place'); equal([sentenceFrom([{ end: 4 }, { end: 9 }], 4), sentenceFrom([{ end: 4 }], 4)], [1, -1], 'from');
     equal(['Microsoft Zira - English (United States)', 'Microsoft David Desktop', 'Samantha', 'Daniel (Enhanced)', 'English (America)'].map(calledBy), ['Zira', 'David', 'Samantha', 'Daniel (Enhanced)', 'English'], 'names'); const V = [{ lang: 'en-US', localService: true }, { lang: 'fr-FR', localService: true }, { lang: 'en-GB', localService: false }]; equal([voicesFor(V, 'en').length, voicesFor(V, 'fr')[0].lang, voicesFor(V, 'la').length], [1, 'fr-FR', 2], 'never one from the network'); equal([voicesFor([{ lang: 'en', localService: undefined }, { lang: 'en' }], 'en').length, languageOf('fr-CA'), languageOf('la'), languageOf('')], [0, 'French', 'Latin', null], 'nor one that does not say so');
+    equal(['Japanese', 'jpn', 'Portuguese', 'pt-BR', 'Scottish Gaelic', 'Ancient Greek', 'Hebrew', 'iw', 'nb-NO', 'Norwegian', 'English', ''].map(base), ['ja', 'ja', 'pt', 'pt', 'gd', 'grc', 'he', 'he', 'no', 'no', 'en', ''], 'a language by its name or its code'); equal(['Russian', 'Klingon', 'und'].map(languageOf), ['Russian', 'Klingon', null], 'what it is called');
   }),
   () => check('verse, titles, who speaks, a language no voice here has, and an engine that falls silent', async () => {
     globalThis.window ||= {}; const said = [], told = [], kept = {}; let now = null, deaf = false; const all = [{ name: 'Cloud', voiceURI: 'cloud', lang: 'fr-FR', localService: false }, { name: 'David', voiceURI: 'david', lang: 'en-US', localService: true, default: true }, { name: 'Katja', voiceURI: 'katja', lang: 'de-DE', localService: true }];
@@ -25,6 +26,7 @@ const checks = [
     const read = async (paras, lang) => { said.length = told.length = 0; const over = new Promise((done) => { const off = voice.hear(() => { if (!voice.now) { off(); done(); } }); }); await voice.read({ key: 'x', lang, get: async (i) => paras[i - 1], next: async (i, d) => (paras[i + d - 1] ? i + d : null) }, 1); await over; return said.map((s) => s.slice(0, 2)); };
     equal(await read([{ text: 'Night', title: true }, { text: 'O moon\nabove, the sea\nis up', verse: true }, { text: 'Yes. No.', who: 'SOCRATES' }], 'en'), [['david', 'Night'], ['david', 'O moon, above, the sea, is up'], ['david', 'SOCRATES. Yes.'], ['david', 'No.']], 'said'); ok(said[1][2] - said[0][2] > 600 && said[2][2] - said[1][2] < 400, 'a pause after a title only');
     equal(await read([{ text: 'Guten Tag.' }], 'de'), [['katja', 'Guten Tag.']], 'its own language'); equal(told, [], 'nothing to say about it'); equal(await read([{ text: 'Bonjour. Salut.' }, { text: 'Oui.' }], 'fr'), [['david', 'Bonjour.'], ['david', 'Salut.'], ['david', 'Oui.']], 'never the one from the network'); equal(told, ['There is no French voice on this computer: David reads it.'], 'said once');
+    equal(await read([{ text: 'Guten Tag.' }], 'German'), [['katja', 'Guten Tag.']], 'a language given by its name'); await read([{ text: 'Добрый день.' }], 'Russian'); equal(told, ['There is no Russian voice on this computer: David reads it.'], 'also when none has it');
     deaf = true; equal((await read([{ text: 'Still here.' }], 'en')).length, 2, 'it begins again by itself');
   }),
   () => check('Listen reads from the top of the page, marks each word, and the foot is what you need', async () => {

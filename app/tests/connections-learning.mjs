@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { createAnnotation, deleteAnnotation } from '../server/writes.mjs';
-import { setExclusion } from '../server/memory/privacy.mjs';
+import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { resolveArchiveRefText } from '../server/connections/units.mjs';
 import {
   DEFAULT_DISCOVERY_SETTINGS,
@@ -970,6 +970,134 @@ async function run() {
       } finally {
         await fs.rm(gapDir, { recursive: true, force: true }).catch(() => {});
         await fs.rm(fakeSysfs, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    // 10. Allowed chapter in excluded book contesting and trashed dismissed `between` guard (#33)
+    await check('explicitly allowed chapter in excluded book can be contested and trashed dismissed pair is not recreated via between', async () => {
+      const fixDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-conn-fix-'));
+      try {
+        await ensureArchiveLayout(fixDir);
+        const date = '2026-12-22';
+        await writeBook(fixDir, {
+          id: 'w-priv',
+          title: 'Private Volume',
+          author: 'E. Mercer',
+          year: 1872,
+          blocks: ['Buried clay urns outlast every marble mausoleum built for forgotten princes.'],
+        });
+        await fs.writeFile(
+          path.join(fixDir, 'books', 'w-priv', 'text', '002.json'),
+          JSON.stringify({
+            id: 't-priv-2',
+            workId: 'w-priv',
+            title: 'Chapter 2',
+            blocks: [{ id: 't-priv-2:1', n: 1, text: 'Secret chapter words that must stay blocked.' }],
+          }),
+          'utf8'
+        );
+        const privMeta = JSON.parse(await fs.readFile(path.join(fixDir, 'books', 'w-priv', 'meta.json'), 'utf8'));
+        privMeta.anchorTexts = ['t-priv-1', 't-priv-2'];
+        await atomicWriteJson(path.join(fixDir, 'books', 'w-priv', 'meta.json'), privMeta);
+
+        await writeBook(fixDir, {
+          id: 'w-pub',
+          title: 'Public Volume',
+          author: 'H. Vance',
+          year: 1884,
+          blocks: ['Inherited farms and barns outlive the living purpose for which they were built.'],
+        });
+
+        await updateDiscoverySettings(fixDir, { mode: 'ask', ceiling: 5 }, { date });
+        const fixArchive = await loadArchive(fixDir);
+
+        // Exclude w-priv, explicitly allow chapter t-priv-1 (leaving t-priv-2 excluded)
+        await setExclusion(fixDir, 'w-priv', true, { label: 'Private Volume' });
+        await setAllowance(fixDir, 't-priv-1', true, { label: 'Private Volume Ch 1' });
+
+        // Look + contest on allowed chapter t-priv-1
+        const found = await lookForDiscovery(fixDir, {
+          between: ['t-priv-1:1', 't-pub-1:1'],
+          date,
+          archive: fixArchive,
+          runner: async ({ candidate }) => {
+            const leftIsPriv = candidate.left.text.includes('clay urns');
+            return JSON.stringify({
+              connect: true,
+              title: 'Urns and Inherited Barns',
+              kind: 'argument',
+              thesis: 'Both passages trace how physical relics outlive their original purpose.',
+              explanation: 'Each stresses endurance beyond living memory.',
+              strength: 0.82,
+              wrongIf: 'One refers only to temporary tools.',
+              leftQuote: leftIsPriv
+                ? 'Buried clay urns outlast every marble mausoleum'
+                : 'Inherited farms and barns outlive the living purpose',
+              rightQuote: leftIsPriv
+                ? 'Inherited farms and barns outlive the living purpose'
+                : 'Buried clay urns outlast every marble mausoleum',
+            });
+          },
+        });
+        assert.equal(found.status, 'found');
+        const discId = found.discovery.id;
+
+        const contested = await applyDiscoveryVerdict(fixDir, discId, {
+          verdict: 'contested',
+          reason: 'One is civic pride, the other is agricultural inheritance.',
+          answer: true,
+          archive: fixArchive,
+          date,
+          runner: async () => JSON.stringify({
+            stance: 'concede',
+            text: 'Fair point: the scope narrows to inherited structures outliving intention.',
+          }),
+        });
+        assert.equal(contested.answerResult.blocked, false, 'Allowed chapter in excluded book must not be blocked on contest');
+        assert.equal(contested.discovery.answers.length, 1);
+
+        // Excluded chapter t-priv-2 of the same book stays blocked on contest
+        const blockedDisc = await saveDiscovery(fixDir, {
+          date,
+          agent: 'claude',
+          title: 'Secret Chapter Link',
+          kind: 'echo',
+          thesis: 'Links excluded chapter 2.',
+          explanation: 'Test.',
+          strength: 0.7,
+          status: 'contested',
+          wrongIf: 'Test.',
+          response: { verdict: 'contested', text: 'Check this.' },
+          sourceWorks: ['w-priv', 'w-pub'],
+          sourceRefs: ['t-priv-2', 't-pub-1'],
+          nodes: [
+            { ref: 't-priv-2:1', start: 0, end: 30, quote: 'Secret chapter words that must', role: 'A' },
+            { ref: 't-pub-1:1', start: 0, end: 30, quote: 'Inherited farms and barns outl', role: 'B' },
+          ],
+          pairKey: 't-priv-2:1@1\0t-pub-1:1@1',
+        });
+        const blockedAns = await respondToContestedDiscovery(fixDir, blockedDisc.id, {
+          archive: fixArchive,
+          date,
+          runner: async () => { throw new Error('Should not run on excluded chapter'); },
+        });
+        assert.equal(blockedAns.blocked, true, 'Non-allowed chapter in excluded book must remain blocked');
+
+        // Dismiss + trash discId -> explicit between lookup must NOT recreate it
+        await applyDiscoveryVerdict(fixDir, discId, { verdict: 'dismissed', archive: fixArchive, date });
+        await trashDiscovery(fixDir, discId);
+        let calledAfterDismiss = false;
+        const retryBetween = await lookForDiscovery(fixDir, {
+          between: ['t-priv-1:1', 't-pub-1:1'],
+          date,
+          archive: fixArchive,
+          runner: async () => { calledAfterDismiss = true; return '{"connect":false}'; },
+        });
+        assert.equal(retryBetween.status, 'none');
+        assert.equal(retryBetween.alreadyDismissed, true, 'Trashed dismissed discovery must not be recreated via between');
+        assert.equal(calledAfterDismiss, false);
+      } finally {
+        await fs.rm(fixDir, { recursive: true, force: true }).catch(() => {});
       }
     });
   } finally {

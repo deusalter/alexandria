@@ -34,5 +34,6 @@ contextBridge.exposeInMainWorld(
     onShow: makeListener('quick-note:show'),
     onTriggerToggle: makeListener('quick-note:toggle'),
     onFlushBeforeQuit: makeListener('quick-note:flush-before-quit'),
+    onStayed: makeListener('quick-note:stayed'),
   })
 );
