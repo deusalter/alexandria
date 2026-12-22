@@ -36,11 +36,13 @@ export function nowIso() {
   return new Date().toISOString();
 }
 
+const NATURAL_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+
 export function naturalSort(a, b) {
-  return String(a).localeCompare(String(b), undefined, {
-    numeric: true,
-    sensitivity: 'base',
-  });
+  return NATURAL_COLLATOR.compare(String(a), String(b));
 }
 
 export function foldText(str) {
