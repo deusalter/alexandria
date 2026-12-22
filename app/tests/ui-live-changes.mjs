@@ -73,6 +73,25 @@ try {
     await onPage('The harbour at low water');
   });
 
+  await check('a quick note shows at once while the box for today is empty, and the cursor stays in it', async () => {
+    const dir = path.join(srv.archiveDir, 'memory', 'yours'), before = new Set(fs.readdirSync(dir)), made = () => fs.readdirSync(dir).filter(f => !before.has(f));
+    await start('#human-memory');
+    const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const title = `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'long' })} ${d.getFullYear()}`, quick = body => send('POST', '/api/memory', { date, title, body });
+    const today = page.locator('.today .db-write');
+    await today.click(); await quick('Slipped in from the slip.'); await onPage('Slipped in from the slip.');
+    equal(await page.evaluate(() => document.activeElement.matches('.today .db-write') && !document.activeElement.value), true, 'The cursor, in the empty box for today');
+    // Words typed just before the days are drawn again stay in today's place.
+    await page.keyboard.type('Mine, just typed');
+    await quick('Slipped in while you wrote.');
+    await page.evaluate(() => document.activeElement.blur());
+    await onPage('Slipped in while you wrote.');
+    await waitForCondition(() => page.evaluate(() => { const t = document.querySelector('.today'); return (t.querySelector('textarea')?.value || t.innerText).includes('Mine, just typed'); }), 'Your words are in today’s place');
+    await waitForCondition(() => made().some(f => fs.readFileSync(path.join(dir, f), 'utf8').includes('Mine, just typed')), 'Your words are saved');
+    await start('#library'); // today is left as it was found
+    for (const f of made()) fs.rmSync(path.join(dir, f));
+  });
+
   await check('what you write today is left alone, and what came meanwhile is there after it, with your words', async () => {
     await start('#human-memory');
     const today = page.locator('.today .db-write');

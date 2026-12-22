@@ -84,6 +84,7 @@ async function beside(k) {
 }
 
 let fresh = null; // today before it has a file: { date, text, making, timer, late }
+let cursor = null; // the address of the days whose empty box had the keyboard when they were taken down
 async function begin() {
   const f = fresh;
   clearTimeout(f.timer);
@@ -95,7 +96,8 @@ async function begin() {
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
     if (f.text !== text) write(f.id, f.text);
-    refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
+    f.arriving = true;
+    refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {}).finally(() => (f.arriving = false));
   } catch (e) {
     if (!f.late) toast('Not saved yet. Trying again.');
     f.late = true;
@@ -171,8 +173,13 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
+  // What you are writing today, and the empty box that has the cursor, keep today's place: what came from
+  // elsewhere meanwhile, a quick note for one, goes under it.
+  const address = location.hash,
+    held = cursor === address,
+    mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : held || fresh.text.trim()) ? fresh : null;
   const writing = !book && only !== 'notes',
-    own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)));
+    own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)) && (!mine || m.id === mine.id));
   if (writing) add({ date: today, id: 'today' }, writeToday(P, own), 1);
   for (const x of days) {
     if (own && x.id === own.id) continue;
@@ -206,6 +213,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       row.classList.add('found');
     }
   }
+  if (held) scroll.querySelector('.today .db-write')?.focus({ preventScroll: true });
   // Left open overnight, the page turns when you come back to it.
   const turn = () => iso() !== today && !P.leaf.contains(document.activeElement) && redraw();
   addEventListener('focus', turn);
@@ -213,9 +221,11 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // Redraw when an entry is added outside this page (for instance from the quick-note slip),
   // without interrupting anything currently being typed here.
   let stale = false;
+  const emptyBox = () => (document.activeElement?.matches('.db-write') && !document.activeElement.value ? document.activeElement : null);
   const editingHere = () =>
     Boolean(
       P.leaf.contains(document.activeElement) &&
+      !emptyBox() &&
       document.activeElement?.closest?.('textarea, input, [contenteditable="true"], .sheet-edit')
     );
   const offArchive = on('archive:changed', e => {
@@ -239,6 +249,11 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   };
   P.leaf.addEventListener('focusout', onFocusOut);
   P.stop.push(() => {
+    const box = emptyBox();
+    if (box && P.leaf.contains(box)) {
+      cursor = address;
+      queueMicrotask(() => (cursor = null)); // only for the drawing that follows at once
+    }
     removeEventListener('focus', turn);
     offArchive();
     P.leaf.removeEventListener('focusout', onFocusOut);
