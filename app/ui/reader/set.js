@@ -123,11 +123,17 @@ export function setOpening({ label, title }) {
     h('h1', { class: 'text-title' }, title || label || ''));
 }
 
+// The first line stands in small capitals, and there some faces draw a hyphen wherever a word may be broken: its words are left whole.
+const LINE = 90;
+export function opening(el, ...is) {
+  el.classList.add(...is); const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let left = LINE, n; left > 0 && (n = walk.nextNode());) { const s = n.data.slice(0, left), t = s.replaceAll(SHY, ''); left -= s.length; if (t !== s) n.data = t + n.data.slice(s.length); }
+}
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
   const first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
-  first.classList.add('first');
+  opening(first, 'first');
   if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’]/u.test(first._text)) first.classList.add('drop');
 }
 
