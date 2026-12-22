@@ -63,7 +63,7 @@ function boot() {
   const fallback = (why) => {
     if (why) console.warn('[cloisonne] building on the main thread:', why);
     cartoon.stage('cutting the glass');
-    setTimeout(() => { try { finish(buildWorld(A, { n: PARAM.n, seed: PARAM.seed }), tb); } catch (e) { console.error(e); cartoon.stage('the window could not be leaded: ' + e.message); } }, 30);
+    setTimeout(() => { finish(buildWorld(A, { n: PARAM.n, seed: PARAM.seed }), tb).catch((e) => { console.error(e); cartoon.stage('the window could not be leaded: ' + e.message); }); }, 30);
   };
   try { worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); } catch (e) { return fallback(e.message); }
   worker.onmessage = (ev) => {
@@ -73,7 +73,7 @@ function boot() {
       const Wd = m.W;
       Wd.g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed });   // deterministic: the same graph the worker built from
       Wd.leadClass = makeLeadClass(Wd);
-      finish(Wd, tb);
+      finish(Wd, tb).catch((e) => console.error(e));
     } else if (m.type === 'releaded') onReleaded(m);
     else if (m.type === 'error') { if (m.id) onReleadFailed(m); else { worker.terminate(); fallback(m.message); } }
     else cartoon.msg(m);
@@ -83,7 +83,7 @@ function boot() {
   const corpusUrl = corpusScript ? corpusScript.src : new URL('/api/corpus.js', location.href).href;
   worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, corpusUrl });
 }
-function finish(world, tb) {
+async function finish(world, tb) {
   W = world;
   W.yearF = W.yearF || new Float32Array(W.N);
   let maxY = new Date().getFullYear();
@@ -91,7 +91,7 @@ function finish(world, tb) {
   YEAR_END = Math.max(maxY + 0.999, new Date().getFullYear() + 0.999);
   if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
   $('#scrub .from').textContent = '2011'; $('#scrub .to').textContent = String(Math.floor(YEAR_END));
-  R = createRenderer(canvas);
+  R = await createRenderer();
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
   initFocus();

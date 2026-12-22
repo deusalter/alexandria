@@ -106,7 +106,7 @@ async function boot() {
   const tb = performance.now();
   W = buildWorld(A, { n: PARAM.n, seed: PARAM.seed });
   placeOnSphere(W);
-  R = createRenderer(canvas);
+  R = await createRenderer();
   if (!R) { $('#nogl').hidden = false; $('#loading').classList.add('gone'); return; }
   R.upload(W);
   let t0 = performance.now();

@@ -1,6 +1,7 @@
 // gl.js — WebGL2 renderer for the planet: splat the records onto the six faces of a cube (no seam, no pole) →
 // the globe (a cube-sphere stood up by its elevation, with a fine patch under the eye when it leans) laid in strata of
 // years, lit by Imhof's sun with a real terminator → the air and the dark beyond it → tracks → survey marks.
+import { beginPrograms } from '../../programs.js';
 import { MARGIN, FACES } from './sphere.js';
 
 const VS_FULL = `#version 300 es
@@ -59,6 +60,7 @@ void main(){ vec2 tc = gl_FragCoord.xy / uRes; o = vec4(texture(uL, vec3(tc, uLa
 
 // cubic B-spline of one layer of a texture array, with derivatives (by texelFetch: no float filtering needed)
 const BSPLINE = `
+uniform int uOne;   // always 1 (../../programs.js)
 vec3 bspline(highp sampler2DArray T, vec2 tc, int layer){
   ivec3 sz3 = textureSize(T, 0); ivec2 sz = sz3.xy;
   vec2 st = tc * vec2(sz) - 0.5; vec2 i = floor(st); vec2 t = st - i;
@@ -68,10 +70,10 @@ vec3 bspline(highp sampler2DArray T, vec2 tc, int layer){
   float W[4] = float[4](w0.x, w1.x, w2.x, w3.x); float D[4] = float[4](d0.x, d1.x, d2.x, d3.x);
   float WY[4] = float[4](w0.y, w1.y, w2.y, w3.y); float DY[4] = float[4](d0.y, d1.y, d2.y, d3.y);
   vec3 r = vec3(0.0);
-  for (int y = 0; y < 4; y++) {
+  for (int y = 0; y < 4 * uOne; y++) {
     int yy = clamp(int(i.y) - 1 + y, 0, sz.y - 1);
     float rv = 0.0, rd = 0.0;
-    for (int x = 0; x < 4; x++) { int xx = clamp(int(i.x) - 1 + x, 0, sz.x - 1); float f = texelFetch(T, ivec3(xx, yy, layer), 0).r; rv += W[x] * f; rd += D[x] * f; }
+    for (int x = 0; x < 4 * uOne; x++) { int xx = clamp(int(i.x) - 1 + x, 0, sz.x - 1); float f = texelFetch(T, ivec3(xx, yy, layer), 0).r; rv += W[x] * f; rd += D[x] * f; }
     r.x += WY[y] * rv; r.y += WY[y] * rd; r.z += DY[y] * rv;
   }
   return vec3(r.x, r.y * float(sz.x), r.z * float(sz.y)); // value, d/dtc
@@ -192,7 +194,7 @@ void main(){
   // form lines: equal steps of e, finer as you come closer
   float I[4] = float[4](uI0, uI0 * 0.5, uI0 * 0.25, uI0 * 0.125);
   float lines = 0.0;
-  for (int Lv = 0; Lv < 4; Lv++) {
+  for (int Lv = 0; Lv < 4 * uOne; Lv++) {
     float wL = uLevelW[Lv] * smoothstep(3.0, 7.0, I[Lv] / fwE);
     if (wL <= 0.001) continue;
     float v = e / I[Lv]; float wid = Lv == 0 ? (mod(floor(v + 0.5), 4.0) < 0.5 ? 1.1 : 0.6) : 0.5;
@@ -253,10 +255,10 @@ void main(){
       float steep = smoothstep(0.10, 0.32, length(g2) * uSigF);
       vec2 dir = normalize(-g2 + 1e-12), nor = vec2(-dir.y, dir.x);
       float lv = log2(6.0 * pxw), fl = floor(lv), frc = lv - fl; float hs = 0.0;
-      for (int lvl = 0; lvl < 2; lvl++) {
+      for (int lvl = 0; lvl < 2 * uOne; lvl++) {
         float sp = exp2(fl + float(lvl)), wgt = lvl == 0 ? 1.0 - frc : frc;
         vec2 cp = wp / sp, ci = floor(cp); float best = 0.0;
-        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        for (int j = -1; j <= uOne; j++) for (int i = -1; i <= uOne; i++) {
           vec2 c = ci + vec2(float(i), float(j));
           vec2 q = cp - (c + 0.5 + (vec2(hash(mod(c, 4096.0)), hash(mod(c, 4096.0) + 7.3)) - 0.5) * 0.45);
           float along = max(abs(dot(q, dir)) - 0.42, 0.0), across = dot(q, nor);
@@ -306,7 +308,7 @@ void main(){
       col = mix(col, copSea, cop);
     }
     float wl = 0.0;
-    for (int kk = 1; kk < 4; kk++) { float fk = float(kk); float st = uSea * 0.05 * fk * fk; float v = depth / st; wl = max(wl, cline(v, fwE / st, 0.5) * (1.0 - smoothstep(0.0, st * 2.5, depth)) * step(st * 0.4, depth)); }
+    for (int kk = 1; kk < 4 * uOne; kk++) { float fk = float(kk); float st = uSea * 0.05 * fk * fk; float v = depth / st; wl = max(wl, cline(v, fwE / st, 0.5) * (1.0 - smoothstep(0.0, st * 2.5, depth)) * step(st * 0.4, depth)); }
     vec3 bathC = vec3(0.70, 0.77, 0.88);
     bathC = mix(bathC, vec3(0.19, 0.34, 0.50), vel);
     bathC = mix(bathC, vec3(0.18, 0.27, 0.24), prt);
@@ -746,32 +748,28 @@ void main(){
   o = vec4(C * A, A);
 }`;
 
-function compile(gl, type, src) {
-  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const log = gl.getShaderInfoLog(s); console.error(log, src.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n')); throw new Error('shader: ' + log); }
-  return s;
-}
-function program(gl, vs, fs) {
-  const p = gl.createProgram(); gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
-  const U = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); U[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(p, info.name); }
-  return { p, U };
-}
+// The programs are begun as soon as the canvas is there, while the archive is still on its way (index.html).
+// An agent's mood, and the strokes on steep ground that only show close by, wait for the whole program.
+const NO_MOOD = { uMood: 'vec4(0.0)', uMood2: 'vec4(0.0)', uHach: '0.0' };
+const early = (() => {
+  const canvas = document.getElementById('gl');
+  const gl = canvas && canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+  if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
+  return { canvas, gl, programs: beginPrograms(gl, {
+    splat: [VS_SPLAT, FS_SPLAT], add: [VS_FULL, FS_ADD], read: [VS_FULL, FS_READ],
+    land: [VS_LAND, FS_LAND, NO_MOOD], space: [VS_FULL, FS_SPACE], line: [VS_LINE, FS_LINE], mark: [VS_MARK, FS_MARK],
+  }) };
+})();
 
 export const RES = { L: 128, F: 384, C: 1536, READ: 192 };
 
-export function createRenderer(canvas) {
-  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
-  if (!gl) return null;
-  if (!gl.getExtension('EXT_color_buffer_float')) return null;
+export async function createRenderer() {
+  if (!early) return null;
+  const { gl, programs } = early;
   const floatBlend = !!gl.getExtension('EXT_float_blend');
   const floatLinear = !!gl.getExtension('OES_texture_float_linear');
   const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-  const P = {
-    splat: program(gl, VS_SPLAT, FS_SPLAT), add: program(gl, VS_FULL, FS_ADD), read: program(gl, VS_FULL, FS_READ),
-    land: program(gl, VS_LAND, FS_LAND), space: program(gl, VS_FULL, FS_SPACE), line: program(gl, VS_LINE, FS_LINE), mark: program(gl, VS_MARK, FS_MARK),
-  };
+  const P = await programs.ready();
   const emptyVAO = gl.createVertexArray();
   const R = { gl, P, floatBlend, floatLinear, timerExt, gpuMs: 0, queries: [] };
   // storage: with float blending, one or two 32-bit channels; without it, half floats in four
@@ -861,13 +859,13 @@ export function createRenderer(canvas) {
     const w = R.world;
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.blendEquation(gl.FUNC_ADD);
     gl.useProgram(P.splat.p); gl.bindVertexArray(R.splatQ.vao);
-    gl.uniform1f(P.splat.U.uYear, year); gl.uniform1f(P.splat.U.uRecent, 2025);
+    gl.uniform1f(P.splat.u.uYear, year); gl.uniform1f(P.splat.u.uRecent, 2025);
     [R.L, R.F, R.C].forEach((K, k) => {
-      gl.uniform1f(P.splat.U.uSigma, w.sig[k]);
+      gl.uniform1f(P.splat.u.uSigma, w.sig[k]);
       for (let f = 0; f < 6; f++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, K.fbs[f]); gl.viewport(0, 0, K.size, K.size);
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-        const [n, s, t] = FACES[f]; gl.uniform3fv(P.splat.U.uN, n); gl.uniform3fv(P.splat.U.uS, s); gl.uniform3fv(P.splat.U.uT, t);
+        const [n, s, t] = FACES[f]; gl.uniform3fv(P.splat.u.uN, n); gl.uniform3fv(P.splat.u.uS, s); gl.uniform3fv(P.splat.u.uT, t);
         if (w.N > 0) gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, w.N);
       }
     });
@@ -878,14 +876,14 @@ export function createRenderer(canvas) {
     let out = null;
     if (readBack) {
       gl.disable(gl.BLEND);
-      gl.useProgram(P.read.p); gl.uniform1i(P.read.U.uL, 0); gl.uniform1i(P.read.U.uF, 1); gl.uniform1i(P.read.U.uC, 2); gl.uniform2f(P.read.U.uRes, RES.READ, RES.READ);
+      gl.useProgram(P.read.p); gl.uniform1i(P.read.u.uL, 0); gl.uniform1i(P.read.u.uF, 1); gl.uniform1i(P.read.u.uC, 2); gl.uniform2f(P.read.u.uRes, RES.READ, RES.READ);
       const G = RES.READ; out = new Float32Array(6 * G * G * 4);
       gl.bindFramebuffer(gl.FRAMEBUFFER, R.readF); gl.viewport(0, 0, G, G);
-      for (let f = 0; f < 6; f++) { gl.uniform1f(P.read.U.uLayer, f); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, G, G, gl.RGBA, gl.FLOAT, out.subarray(f * G * G * 4, (f + 1) * G * G * 4)); }
+      for (let f = 0; f < 6; f++) { gl.uniform1f(P.read.u.uLayer, f); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, G, G, gl.RGBA, gl.FLOAT, out.subarray(f * G * G * 4, (f + 1) * G * G * 4)); }
       gl.enable(gl.BLEND);
     }
-    gl.useProgram(P.add.p); gl.uniform1i(P.add.U.uL, 0); gl.uniform1i(P.add.U.uF, 1); gl.uniform2f(P.add.U.uRes, RES.C, RES.C);
-    for (let f = 0; f < 6; f++) { gl.bindFramebuffer(gl.FRAMEBUFFER, R.C.fbs[f]); gl.viewport(0, 0, RES.C, RES.C); gl.uniform1f(P.add.U.uLayer, f); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    gl.useProgram(P.add.p); gl.uniform1i(P.add.u.uL, 0); gl.uniform1i(P.add.u.uF, 1); gl.uniform2f(P.add.u.uRes, RES.C, RES.C);
+    for (let f = 0; f < 6; f++) { gl.bindFramebuffer(gl.FRAMEBUFFER, R.C.fbs[f]); gl.viewport(0, 0, RES.C, RES.C); gl.uniform1f(P.add.u.uLayer, f); gl.drawArrays(gl.TRIANGLES, 0, 3); }
     gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return out;
   };
@@ -903,37 +901,37 @@ export function createRenderer(canvas) {
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(true);
     gl.clearColor(0.065, 0.07, 0.1, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const K = P.space; gl.useProgram(K.p); gl.bindVertexArray(emptyVAO);
-    gl.uniform2f(K.U.uRes, w, h); gl.uniform1f(K.U.uDpr, dpr); gl.uniform1f(K.U.uFpx, C.fpx); gl.uniform2f(K.U.uVc, S.vcx, S.vcy);
-    gl.uniform3fv(K.U.uF, C.F); gl.uniform3fv(K.U.uU, C.U); gl.uniform3fv(K.U.uR, C.R); gl.uniform3fv(K.U.uEyeW, C.Ew); gl.uniform3fv(K.U.uSun, S.sun); gl.uniform3fv(K.U.uT, C.T);
-    gl.uniform1f(K.U.uDecor, S.decor ? 1 : 0); gl.uniform1f(K.U.uZS, C.ZS); gl.uniform1f(K.U.uSea, W0.seaLevel);
-    gl.uniform1f(K.U.uMorph, S.morph); gl.uniform4fv(K.U.uMood, S.mood); gl.uniform4fv(K.U.uMood2, S.mood2);
+    gl.uniform2f(K.u.uRes, w, h); gl.uniform1f(K.u.uDpr, dpr); gl.uniform1f(K.u.uFpx, C.fpx); gl.uniform2f(K.u.uVc, S.vcx, S.vcy);
+    gl.uniform3fv(K.u.uF, C.F); gl.uniform3fv(K.u.uU, C.U); gl.uniform3fv(K.u.uR, C.R); gl.uniform3fv(K.u.uEyeW, C.Ew); gl.uniform3fv(K.u.uSun, S.sun); gl.uniform3fv(K.u.uT, C.T);
+    gl.uniform1f(K.u.uDecor, S.decor ? 1 : 0); gl.uniform1f(K.u.uZS, C.ZS); gl.uniform1f(K.u.uSea, W0.seaLevel);
+    gl.uniform1f(K.u.uMorph, S.morph); gl.uniform4fv(K.u.uMood, S.mood); gl.uniform4fv(K.u.uMood2, S.mood2);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
-    const T = P.land; gl.useProgram(T.p);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.C.t); gl.uniform1i(T.U.uH, 0);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.F.t); gl.uniform1i(T.U.uF, 1);
-    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, R.syT); gl.uniform1i(T.U.uSyT, 2);
-    gl.uniform4fv(T.U.uMC, S.mc); gl.uniform4fv(T.U.uMF, S.mf); gl.uniform1i(T.U.uNC, W0.C);
-    gl.uniform3fv(T.U.uStrata, S.strataCols);
-    gl.uniformMatrix4fv(T.U.uVP, false, C.VP); gl.uniform3fv(T.U.uO, C.O);
-    gl.uniform3fv(T.U.uT, C.T); gl.uniform3fv(T.U.uE1, C.E1); gl.uniform3fv(T.U.uE2, C.E2); gl.uniform1f(T.U.uMorph, S.morph);
-    gl.uniform2f(T.U.uRes, w, h); gl.uniform1f(T.U.uDpr, dpr);
-    gl.uniform1f(T.U.uZS, C.ZS); gl.uniform1f(T.U.uShadeZ, S.shadeZ); gl.uniform1f(T.U.uSea, W0.seaLevel); gl.uniform1f(T.U.uHref, W0.Href);
-    gl.uniform1f(T.U.uTime, S.decoTime ?? S.time); gl.uniform1f(T.U.uDecor, S.decor ? 1 : 0); gl.uniform1f(T.U.uI0, S.I0); gl.uniform1f(T.U.uDim, S.dim);
-    gl.uniform1f(T.U.uHach, S.hach); gl.uniform1f(T.U.uLift, C.lift); gl.uniform1f(T.U.uSigF, W0.sig[1]); gl.uniform1f(T.U.uDist, C.dist);
-    gl.uniform1f(T.U.uGrat, S.grat); gl.uniform1f(T.U.uNight, S.nightLights);
-    gl.uniform3fv(T.U.uSun, S.sun); gl.uniform3fv(T.U.uSunCol, S.sunCol); gl.uniform3fv(T.U.uSkyCol, S.skyCol); gl.uniform3fv(T.U.uEye, C.Ew);
-    gl.uniform4fv(T.U.uLevelW, S.levelW); gl.uniform4fv(T.U.uMood, S.mood); gl.uniform4fv(T.U.uMood2, S.mood2);
-    gl.uniform4f(T.U.uVp, S.vl, S.vt, S.vr, S.vb);
+    const T = programs.pick('land', !S.mood.some(Boolean) && !S.mood2.some(Boolean)); gl.useProgram(T.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.C.t); gl.uniform1i(T.u.uH, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.F.t); gl.uniform1i(T.u.uF, 1);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, R.syT); gl.uniform1i(T.u.uSyT, 2);
+    gl.uniform4fv(T.u.uMC, S.mc); gl.uniform4fv(T.u.uMF, S.mf); gl.uniform1i(T.u.uNC, W0.C);
+    gl.uniform3fv(T.u.uStrata, S.strataCols);
+    gl.uniformMatrix4fv(T.u.uVP, false, C.VP); gl.uniform3fv(T.u.uO, C.O);
+    gl.uniform3fv(T.u.uT, C.T); gl.uniform3fv(T.u.uE1, C.E1); gl.uniform3fv(T.u.uE2, C.E2); gl.uniform1f(T.u.uMorph, S.morph);
+    gl.uniform2f(T.u.uRes, w, h); gl.uniform1f(T.u.uDpr, dpr);
+    gl.uniform1f(T.u.uZS, C.ZS); gl.uniform1f(T.u.uShadeZ, S.shadeZ); gl.uniform1f(T.u.uSea, W0.seaLevel); gl.uniform1f(T.u.uHref, W0.Href);
+    gl.uniform1f(T.u.uTime, S.decoTime ?? S.time); gl.uniform1f(T.u.uDecor, S.decor ? 1 : 0); gl.uniform1f(T.u.uI0, S.I0); gl.uniform1f(T.u.uDim, S.dim);
+    gl.uniform1f(T.u.uHach, S.hach); gl.uniform1f(T.u.uLift, C.lift); gl.uniform1f(T.u.uSigF, W0.sig[1]); gl.uniform1f(T.u.uDist, C.dist);
+    gl.uniform1f(T.u.uGrat, S.grat); gl.uniform1f(T.u.uNight, S.nightLights);
+    gl.uniform3fv(T.u.uSun, S.sun); gl.uniform3fv(T.u.uSunCol, S.sunCol); gl.uniform3fv(T.u.uSkyCol, S.skyCol); gl.uniform3fv(T.u.uEye, C.Ew);
+    gl.uniform4fv(T.u.uLevelW, S.levelW); gl.uniform4fv(T.u.uMood, S.mood); gl.uniform4fv(T.u.uMood2, S.mood2);
+    gl.uniform4f(T.u.uVp, S.vl, S.vt, S.vr, S.vb);
     // the fine patch under the eye first; the globe after it, pushed back in depth, so the patch wins where both are
     let sub = false;
     if (C.patchR > 0) {
-      gl.uniform1i(T.U.uMode, 1); gl.uniform1f(T.U.uPR, C.patchR);
+      gl.uniform1i(T.u.uMode, 1); gl.uniform1f(T.u.uPR, C.patchR);
       gl.bindVertexArray(R.patch.vao); gl.drawElements(gl.TRIANGLES, R.patch.n, gl.UNSIGNED_INT, 0); sub = true;
     }
     if (sub) { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 16); }
-    gl.uniform1i(T.U.uMode, 0); gl.bindVertexArray(R.globe.vao); gl.drawElements(gl.TRIANGLES, R.globe.n, gl.UNSIGNED_INT, 0);
+    gl.uniform1i(T.u.uMode, 0); gl.bindVertexArray(R.globe.vao); gl.drawElements(gl.TRIANGLES, R.globe.n, gl.UNSIGNED_INT, 0);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.CULL_FACE);
   }
 
@@ -945,15 +943,15 @@ export function createRenderer(canvas) {
     drawWorld(S, C, w, h, S.dpr);
     gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     if (R.lines.n) {
-      const L = P.line; gl.useProgram(L.p); gl.uniform2f(L.U.uRes, w, h); gl.uniform1f(L.U.uDpr, S.dpr); gl.uniform1f(L.U.uTime, S.decoTime ?? S.time);
-      gl.uniform1i(L.U.uNMask, R.labelMaskN);
-      gl.uniform4f(L.U.uVp, S.vl, S.vt, S.vr, S.vb);
-      gl.uniform1f(L.U.uPortBorder, S.portolanBorder ? 1 : 0);
-      if (R.labelMaskN > 0) gl.uniform4fv(L.U.uMask, R.labelMask);
+      const L = P.line; gl.useProgram(L.p); gl.uniform2f(L.u.uRes, w, h); gl.uniform1f(L.u.uDpr, S.dpr); gl.uniform1f(L.u.uTime, S.decoTime ?? S.time);
+      gl.uniform1i(L.u.uNMask, R.labelMaskN);
+      gl.uniform4f(L.u.uVp, S.vl, S.vt, S.vr, S.vb);
+      gl.uniform1f(L.u.uPortBorder, S.portolanBorder ? 1 : 0);
+      if (R.labelMaskN > 0) gl.uniform4fv(L.u.uMask, R.labelMask);
       gl.bindVertexArray(R.lines.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, R.lines.n);
     }
     if (R.marks.n) {
-      const M = P.mark; gl.useProgram(M.p); gl.uniform2f(M.U.uRes, w, h); gl.uniform1f(M.U.uDpr, S.dpr);
+      const M = P.mark; gl.useProgram(M.p); gl.uniform2f(M.u.uRes, w, h); gl.uniform1f(M.u.uDpr, S.dpr);
       gl.bindVertexArray(R.marks.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, R.marks.n);
     }
     gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
