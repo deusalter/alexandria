@@ -35,12 +35,18 @@ Plain files a person or a coding agent can read without the app. Every write is 
   scholar/files/<id>/<file>            attached files imported from Zotero exports
   scholar/quotations/<id>.json         saved quotations copied from the Reader with source provenance
   scholar/projects/<id>/               research projects (project.json + notes/<id>.md with YAML front matter)
+  discoveries/d-<nnn>.json             one readable JSON file per discovery (claim, thesis, wrongIf, exact quoted nodes, status, answers)
+  discoveries/settings.json            discovery schedule mode (`off` by default), per-day target, daily agent-call ceiling, battery and idle guards
+  discoveries/feedback.jsonl           append-only verdict history (`kept`, `contested` with verbatim reason, `dismissed`, `new` undo)
+  discoveries/judged.jsonl             append-only log of judged candidate pairs so refused pairs are not repeated
+  discoveries/usage.jsonl              append-only log of agent calls enforcing the daily ceiling
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
   trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
   state.json                         interface state (theme, last place, reading positions)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
   .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
+  .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
 ```
 
@@ -103,6 +109,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
 | `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
 | `POST /api/notes/import/obsidian/dry-run` | `{ vaultPath }` | Strictly read-only Obsidian vault preview: folder list (`path`, `depth`, `notes`, `words`, `attachments`, `new`, `changed`, `same`, `conflict`, `suggest`, `allowAgents: false`, optional `chapters`), totals, and `skipped[]` |
+| `POST /api/notes/import/obsidian/run` | `{ vaultPath, folders?: [{ path, action, allowAgents?, title?, chapterOrder? }] }` (`?stream=1` or `Accept: text/event-stream` for SSE) | Copies from the vault strictly read-only into `notes`, `daybook`, `manuscript`, `sources`, or `exclude` with incremental hash tracking, keep-both conflicts, and default `allowAgents: false`; returns `{ report }` (or SSE `progress` events followed by `done { report }`) |
 | `GET /api/notes/import/obsidian/reports` | | `{ reports }` — saved Obsidian import reports, newest first |
 | `GET /api/export/options` | | `{ formats, citationStyles, citationFormats, draftImportFormats }` (plain option definitions for Studio) |
 | `POST /api/export/manuscript/:msId` | `{ format: 'docx'\|'epub'\|'pdf'\|'markdown', ...options }` | Binary download (`Content-Disposition: attachment`, `X-Export-Word-Count`, `X-Export-Page-Count` for PDF) |
@@ -114,6 +121,15 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/backup/list` | optional `?dir=<folder>` | `{ folder, backups }` |
 | `POST /api/backup/restore` | raw `.zip` upload or `{ path }` | `{ ok, restoredFiles, preservedAt, manifest }` (verifies checksums first and preserves prior archive under `.trash/pre-restore-.../`) |
 | `POST /api/backup/recover` | | `{ recovered, restoredFrom?, movedInterruptedTo?, restoredEntries? }` |
+| `GET /api/sources`, `GET /api/styles`, `POST /api/works/:id/source` | optional `?q=` | Studio shortcuts: picker rows `[{ id, key, title, author, year, type, workId }]`, styles `[{ id, name, class, builtin }]`, and `{ source, created }` for a Library book |
+| `POST /api/manuscripts/:id/citations` | `{ texts?: { "<nn>": markdown }, style? }` | Live chapter citations across the manuscript (defaults to `manuscript.json` `style`): `{ style, styleClass, chapters: { "<nn>": [{ from, to, text, note?, noteHtml?, noteNumber?, missing? }] }, works: [{ id, text, html, runs }], missing, ms }` |
+| `GET /api/scholar/sources`, `POST /api/scholar/sources`, `POST /api/scholar/sources/from-work/:workId` | `?q=&type=&workId=&hasFile=` / CSL-JSON body | `{ sources, picker }` (usefulness-ranked for Studio autocomplete) / `{ source }` / `{ source, created }` (see `app/docs/SCHOLAR.md`) |
+| `GET /PATCH /DELETE /api/scholar/sources/:id`, `GET /api/scholar/files/:sourceId/:filename` | patch fields | `{ source }` / trash result / sandboxed Zotero attachment bytes |
+| `POST /api/scholar/import`, `GET /api/scholar/export` | `{ content, format?, onDuplicate? }` or `{ dirPath }` or raw Zotero ZIP / `?format=bibtex|ris|csl-json&download=1` | `{ format, imported, skipped, errors, warnings }` / exported bibliography |
+| `GET /POST /api/scholar/styles`, `DELETE /api/scholar/styles/:id`, `POST /api/scholar/citations/render` | CSL XML / `{ markdown, style?, manuscriptId?, chapterId?, firstNote? }` | `{ styles }` / `{ style }` / live citations (`start`, `end`, `label`, `noteText`, `runs`), `notes`, `bibliography`, `missing` |
+| `POST /api/scholar/quotations/copy`, `GET /DELETE /api/scholar/quotations/:id`, `GET /api/scholar/quotations/resolve`, `POST /api/scholar/quotations/verify` | `{ workId, textId?, blockId, start?, end?, page?, quote?, style? }` / `{ markdown?, manuscriptId?, chapterId? }` | `{ quotation, citation, marker, markdown, html }` / target with `route: "#reader/<textId>?at=<blockId>"` / mismatch report |
+| `GET /POST /PATCH /DELETE /api/scholar/projects` & `/api/scholar/projects/:projectId/notes` | project & note JSON (`question`/`claim`/`evidence`, passage `links`, `tags`, `body`) | Plain-file projects and Markdown notes with lossless front-matter patching |
+| `GET /api/scholar/lookup/info`, `POST /api/scholar/lookup` | `?doi=` or `?isbn=` / `{ doi?, isbn?, confirm: true, save? }` | Offline service disclosure (`Crossref` / `Open Library`) / opt-in CSL-JSON lookup (400 unless `confirm: true`) |
 
 ## Rules both sides keep
 

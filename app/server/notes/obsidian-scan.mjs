@@ -1,8 +1,10 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
   safeResolve,
+  ensureDir,
   atomicWriteJson,
   readJsonIfExists,
   todayIso,
@@ -15,9 +17,12 @@ import {
 } from './index-db.mjs';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
+const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
 export const MAX_SAVED_REPORTS = 50;
 export const READ_CONCURRENCY = 32;
 export const COPY_CONCURRENCY = 16;
+export const STREAM_THRESHOLD_BYTES = 16 * 1024 * 1024;
+export const NON_FILE_HASH_SENTINEL = '__NON_FILE__';
 
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -60,6 +65,16 @@ export function httpError(statusCode, message) {
 
 export function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+export function sha256FileStream(absPath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(absPath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
 }
 
 export function decodeStrictUtf8(buf) {
@@ -152,7 +167,13 @@ function isSameOrInside(parentPath, childPath) {
   const c = canonicalFsPath(childPath);
   if (p === c) return true;
   const rel = path.relative(p, c);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  return (
+    rel !== '' &&
+    rel !== '..' &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !rel.startsWith('../') &&
+    !path.isAbsolute(rel)
+  );
 }
 
 async function resolveRealOrAbs(p) {
@@ -189,13 +210,19 @@ export async function statIfExists(absPath) {
 }
 
 export async function hashFileIfExists(absPath) {
+  let st;
   try {
-    const buf = await fsp.readFile(absPath);
-    return sha256(buf);
+    st = await fsp.lstat(absPath);
   } catch (err) {
     if (err && err.code === 'ENOENT') return null;
     throw err;
   }
+  if (!st.isFile()) return NON_FILE_HASH_SENTINEL;
+  if (st.size > STREAM_THRESHOLD_BYTES) {
+    return sha256FileStream(absPath);
+  }
+  const buf = await fsp.readFile(absPath);
+  return sha256(buf);
 }
 
 /**
@@ -411,18 +438,92 @@ export async function walkVaultReadOnly(vaultPath) {
 
 // ---------- Manifest (`<archive>/imports/obsidian.json`) ----------
 
+const journalQueues = new Map();
+
+export function appendManifestJournal(archiveDir, record) {
+  const key = path.resolve(archiveDir);
+  const prev = journalQueues.get(key) || Promise.resolve();
+  const next = prev.then(async () => {
+    const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
+    await ensureDir(path.dirname(journalPath));
+    await fsp.appendFile(journalPath, JSON.stringify(record) + '\n', 'utf8');
+  });
+  journalQueues.set(key, next.catch(() => {}));
+  return next;
+}
+
+export async function clearManifestJournal(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const prev = journalQueues.get(key) || Promise.resolve();
+  await prev.catch(() => {});
+  const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
+  await fsp.rm(journalPath, { force: true }).catch(() => {});
+}
+
 export async function readManifest(archiveDir) {
   const filePath = safeResolve(archiveDir, ...MANIFEST_REL);
-  const raw = await readJsonIfExists(filePath, null);
-  if (!raw || typeof raw !== 'object') {
-    return { version: 1, updated: null, vaults: {}, reports: [] };
+  let raw;
+  try {
+    raw = await readJsonIfExists(filePath, null);
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      throw httpError(400, 'Saved Obsidian import record (imports/obsidian.json) is damaged and could not be read.');
+    }
+    throw err;
   }
-  return {
-    version: 1,
-    updated: typeof raw.updated === 'string' ? raw.updated : null,
-    vaults: raw.vaults && typeof raw.vaults === 'object' && !Array.isArray(raw.vaults) ? raw.vaults : {},
-    reports: Array.isArray(raw.reports) ? raw.reports : [],
-  };
+  const manifest = !raw || typeof raw !== 'object'
+    ? { version: 1, updated: null, vaults: {}, reports: [] }
+    : {
+        version: 1,
+        updated: typeof raw.updated === 'string' ? raw.updated : null,
+        vaults: raw.vaults && typeof raw.vaults === 'object' && !Array.isArray(raw.vaults) ? raw.vaults : {},
+        reports: Array.isArray(raw.reports) ? raw.reports : [],
+      };
+
+  // Replay any uncompacted crash-recovery journal entries (ignores a partial last line if killed mid-write)
+  const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
+  let journalRaw = null;
+  try {
+    journalRaw = await fsp.readFile(journalPath, 'utf8');
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') throw err;
+  }
+  if (journalRaw) {
+    for (const line of journalRaw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let rec;
+      try {
+        rec = JSON.parse(trimmed);
+      } catch {
+        continue; // Ignore truncated trailing line from an interrupted write
+      }
+      if (!rec || typeof rec !== 'object' || typeof rec.vaultKey !== 'string') continue;
+      if (!manifest.vaults[rec.vaultKey] || typeof manifest.vaults[rec.vaultKey] !== 'object') {
+        manifest.vaults[rec.vaultKey] = {
+          vaultPath: rec.vaultPath || '',
+          lastImportAt: null,
+          folderConfigs: [],
+          files: {},
+          manuscriptsByFolder: {},
+        };
+      }
+      const ve = manifest.vaults[rec.vaultKey];
+      if (!ve.files || typeof ve.files !== 'object') ve.files = {};
+      if (!ve.manuscriptsByFolder || typeof ve.manuscriptsByFolder !== 'object') ve.manuscriptsByFolder = {};
+
+      if (rec.type === 'file' && typeof rec.relPath === 'string' && rec.entry && typeof rec.entry === 'object') {
+        ve.files[rec.relPath] = rec.entry;
+      } else if (rec.type === 'manuscript' && typeof rec.folder === 'string' && typeof rec.msId === 'string') {
+        ve.manuscriptsByFolder[rec.folder] = rec.msId;
+      } else if (rec.type === 'vaultMeta') {
+        if (typeof rec.vaultPath === 'string') ve.vaultPath = rec.vaultPath;
+        if (Array.isArray(rec.folderConfigs)) ve.folderConfigs = rec.folderConfigs;
+      }
+    }
+  }
+
+  return manifest;
 }
 
 export async function writeManifest(archiveDir, manifest) {
@@ -603,20 +704,44 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
   const prev = vaultFilesManifest?.[file.relPath] || null;
 
   if (prev && prev.action === targetAction) {
+    // Follow a Studio-retitled manuscript chapter (where the file was renamed in place while keeping chapterId)
+    let effectiveDestRel = prev.destRelPath || null;
+    let studioRetitled = false;
+    if (targetAction === 'manuscript' && prev.manuscriptId && prev.chapterId) {
+      const metaPath = safeResolve(archiveDir, 'manuscripts', prev.manuscriptId, 'manuscript.json');
+      const msMeta = await readJsonIfExists(metaPath, null).catch(() => null);
+      const matched = Array.isArray(msMeta?.chapters)
+        ? msMeta.chapters.find((c) => c && c.id === prev.chapterId && typeof c.file === 'string' && c.file)
+        : null;
+      if (matched) {
+        const movedRel = `manuscripts/${prev.manuscriptId}/${matched.file}`;
+        if (movedRel !== effectiveDestRel) {
+          effectiveDestRel = movedRel;
+          studioRetitled = true;
+        }
+      }
+    }
+
     if (prev.sourceSha256 === srcHash) {
-      return { status: 'same', prev };
+      return { status: 'same', prev, effectiveDestRel, studioRetitled };
     }
     // Vault file changed since last import: check if destination was modified in Alexandria
-    if (prev.destRelPath) {
-      const destAbs = safeResolve(archiveDir, ...prev.destRelPath.split('/'));
+    if (effectiveDestRel) {
+      if (studioRetitled) {
+        return { status: 'conflict', prev, conflictReason: 'edited-in-both', effectiveDestRel, studioRetitled };
+      }
+      const destAbs = safeResolve(archiveDir, ...effectiveDestRel.split('/'));
       const curDestHash = await hashFileIfExists(destAbs);
       if (curDestHash === null) {
-        return { status: 'changed', prev };
+        return { status: 'changed', prev, effectiveDestRel };
+      }
+      if (curDestHash === NON_FILE_HASH_SENTINEL) {
+        return { status: 'conflict', prev, conflictReason: 'destination-is-directory', effectiveDestRel };
       }
       if (curDestHash === prev.destSha256) {
-        return { status: 'changed', prev };
+        return { status: 'changed', prev, effectiveDestRel };
       }
-      return { status: 'conflict', prev, conflictReason: 'edited-in-both' };
+      return { status: 'conflict', prev, conflictReason: 'edited-in-both', effectiveDestRel };
     }
     return { status: 'changed', prev };
   }
@@ -627,6 +752,9 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
     const curDestHash = await hashFileIfExists(destAbs);
     if (curDestHash === null) {
       return { status: 'new', prev: null };
+    }
+    if (curDestHash === NON_FILE_HASH_SENTINEL) {
+      return { status: 'conflict', prev: null, conflictReason: 'destination-is-directory' };
     }
     if (curDestHash === srcHash) {
       return { status: 'same', prev: null, existingSameDestRel: `memory/notes/${file.relPath}` };
@@ -673,41 +801,91 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const vaultManifest = manifest.vaults[vaultKey]?.files || {};
 
   const { files, folders: walkedFolders, skipped } = await walkVaultReadOnly(resolvedVault);
+  const notUnderstood = [];
 
-  // Read & inspect every discovered file read-only with bounded concurrency
-  const inspected = await mapConcurrent(files, READ_CONCURRENCY, async (f) => {
-    const buf = await fsp.readFile(f.absPath);
-    const srcHash = sha256(buf);
-    let words = 0;
-    let title = f.stem || f.name;
-    let fmDate = null;
-    let chapterOrder = extractChapterOrder(f, null);
+  // Read & inspect every discovered file read-only with bounded concurrency.
+  // Large files and binary attachments are hashed as streams so files over 2 GiB
+  // never exhaust memory; unreadable or locked files are listed in `skipped[]`.
+  const inspectedRaw = await mapConcurrent(files, READ_CONCURRENCY, async (f) => {
+    try {
+      let srcHash;
+      let words = 0;
+      let title = f.stem || f.name;
+      let fmDate = null;
+      let chapterOrder = extractChapterOrder(f, null);
 
-    if (f.isMarkdown) {
-      const decoded = decodeStrictUtf8(buf);
-      if (decoded.ok) {
-        const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
-        words = parsed.words;
-        title = parsed.title;
-        fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
-        chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
+      const useStreamOnly = !f.isNote || f.size > STREAM_THRESHOLD_BYTES;
+      if (useStreamOnly) {
+        srcHash = await sha256FileStream(f.absPath);
+        if (f.ext === '.canvas') {
+          notUnderstood.push({
+            path: f.relPath,
+            kind: 'canvas',
+            detail: 'Obsidian Canvas file will be copied verbatim.',
+          });
+        } else if (f.name.toLowerCase().endsWith('.excalidraw.md') || f.ext === '.excalidraw') {
+          notUnderstood.push({
+            path: f.relPath,
+            kind: 'excalidraw',
+            detail: 'Excalidraw drawing file will be copied verbatim.',
+          });
+        }
+      } else {
+        const buf = await fsp.readFile(f.absPath);
+        srcHash = sha256(buf);
+        if (f.name.toLowerCase().endsWith('.excalidraw.md')) {
+          notUnderstood.push({
+            path: f.relPath,
+            kind: 'excalidraw',
+            detail: 'Excalidraw drawing file will be copied verbatim.',
+          });
+        }
+        if (f.isMarkdown) {
+          const decoded = decodeStrictUtf8(buf);
+          if (decoded.ok) {
+            const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
+            words = parsed.words;
+            title = parsed.title;
+            fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
+            chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
+          } else {
+            notUnderstood.push({
+              path: f.relPath,
+              kind: 'non-utf8',
+              detail: 'File is not valid UTF-8; will be copied verbatim as raw bytes.',
+            });
+          }
+        } else if (f.ext === '.txt') {
+          const decoded = decodeStrictUtf8(buf);
+          if (decoded.ok) {
+            words = wordCount(decoded.text);
+          } else {
+            notUnderstood.push({
+              path: f.relPath,
+              kind: 'non-utf8',
+              detail: 'File is not valid UTF-8; will be copied verbatim as raw bytes.',
+            });
+          }
+        }
       }
-    } else if (f.ext === '.txt') {
-      const decoded = decodeStrictUtf8(buf);
-      if (decoded.ok) {
-        words = wordCount(decoded.text);
-      }
+
+      return {
+        ...f,
+        srcHash,
+        words,
+        title,
+        fmDate,
+        chapterOrder,
+      };
+    } catch (err) {
+      skipped.push({
+        path: f.relPath,
+        why: `Unreadable or locked file (${err?.code || err?.message || 'error'})`,
+      });
+      return null;
     }
-
-    return {
-      ...f,
-      srcHash,
-      words,
-      title,
-      fmDate,
-      chapterOrder,
-    };
   });
+  const inspected = inspectedRaw.filter(Boolean);
 
   // Group files by direct folder and ensure all ancestor folders exist
   const directByFolder = new Map();
@@ -834,6 +1012,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     folders: foldersOut,
     totals,
     skipped,
+    notUnderstood,
     ms: Math.round((performance.now() - t0) * 100) / 100,
   };
 }
