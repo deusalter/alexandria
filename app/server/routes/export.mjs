@@ -253,6 +253,14 @@ function encodeExportWarningsHeader(warnings) {
 function cleanExportOptions(body) {
   const opts = { ...body };
   delete opts.format;
+  // Never allow HTTP callers to override internal browser process controls or binaries.
+  delete opts.engine;
+  delete opts.electronBin;
+  delete opts.electronWorker;
+  delete opts.executablePath;
+  delete opts.onBeforePdf;
+  delete opts.signal;
+  delete opts.timeoutMs;
   // Empty string language means "use the manuscript's own language" rather than overriding it.
   if (typeof opts.language === 'string' && !opts.language.trim()) {
     delete opts.language;
@@ -288,7 +296,20 @@ export const routes = [
       } else if (format === 'epub') {
         result = await exportManuscriptEpub(archiveDir, params.msId, opts);
       } else if (format === 'pdf') {
-        result = await exportManuscriptPdf(archiveDir, params.msId, opts);
+        const ac = new AbortController();
+        const onClose = () => {
+          if (!res.writableEnded) ac.abort(new Error('PDF export was cancelled.'));
+        };
+        res.on('close', onClose);
+        try {
+          result = await exportManuscriptPdf(archiveDir, params.msId, { ...opts, signal: ac.signal });
+        } catch (err) {
+          if (ac.signal.aborted && (res.destroyed || res.writableEnded)) return;
+          throw err;
+        } finally {
+          res.off('close', onClose);
+        }
+        if (ac.signal.aborted || res.destroyed || res.writableEnded) return;
       } else if (format === 'markdown' || format === 'md') {
         result = await exportManuscriptMarkdown(archiveDir, params.msId, opts);
       } else {

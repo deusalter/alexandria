@@ -295,7 +295,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       list = h(
         'div',
         {
-          class: 'mind-menu even sheet-links',
+          class: 'menu-list even sheet-links',
           role: 'listbox',
           style: { left: Math.max(8, Math.min(spot.x, innerWidth - 380)) + 'px', top: spot.y + 'px' },
         },
