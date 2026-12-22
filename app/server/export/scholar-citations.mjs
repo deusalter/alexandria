@@ -235,7 +235,7 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
       out = out.slice(0, c.start) + authorPrefix + token + out.slice(c.end);
     } else {
       // In-text style or citation inside a user footnote: keep exact position & space
-      if (isNoteStyle && c.inFootnote && out[c.end] === '.') {
+      if (isNoteStyle && c.inFootnote && /^[.,;:!?\])\u201D\u2019"']/.test(out.slice(c.end))) {
         entry.trimTrailingPeriod = true;
       }
       out = out.slice(0, c.start) + token + out.slice(c.end);
