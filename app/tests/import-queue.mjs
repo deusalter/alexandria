@@ -10,6 +10,16 @@ import { startServer } from '../server/index.mjs';
 import { closeImportQueue } from '../server/import/queue.mjs';
 
 let failed = 0;
+let activeToken = '';
+
+const rawFetch = globalThis.fetch;
+const fetch = (url, init = {}) => {
+  const headers = new Headers(init.headers || {});
+  if (activeToken && !headers.has('X-Alexandria-Token')) {
+    headers.set('X-Alexandria-Token', activeToken);
+  }
+  return rawFetch(url, { ...init, headers });
+};
 
 async function check(name, fn) {
   try {
@@ -24,6 +34,7 @@ async function check(name, fn) {
 
 async function bootServer(archiveDir) {
   const srv = await startServer({ archiveDir, port: 0, host: '127.0.0.1' });
+  activeToken = srv.token || '';
   return { ...srv, baseUrl: `http://127.0.0.1:${srv.port}` };
 }
 

@@ -138,11 +138,12 @@ async function run() {
       // Check HTTP GET /api/graph and GET /api/links
       srvSmall = await startServer({ archiveDir: tmpSmall, port: 0, host: '127.0.0.1' });
       const base = `http://127.0.0.1:${srvSmall.port}`;
+      const smallHeaders = { 'X-Alexandria-Token': srvSmall.token };
 
-      const gHttp = await (await fetch(`${base}/api/graph`)).json();
+      const gHttp = await (await fetch(`${base}/api/graph`, { headers: smallHeaders })).json();
       assert.equal(gHttp.nodes.length, g2.nodes.length);
 
-      const linksRes = await fetch(`${base}/api/links?ref=t-whaling-1`);
+      const linksRes = await fetch(`${base}/api/links?ref=t-whaling-1`, { headers: smallHeaders });
       assert.equal(linksRes.status, 200);
       const links = await linksRes.json();
       assert.ok(links.length >= 2, `Expected note + cross-work link, got ${links.length}`);
@@ -154,7 +155,7 @@ async function run() {
       assert.equal(vocabLink.there.ref, 't-voyage-1:2', `Expected densest block t-voyage-1:2, got ${vocabLink.there.ref}`);
       assert.ok(vocabLink.here.quote.length > 0 && vocabLink.there.quote.length > 0, 'Expected non-empty quotes on both ends');
 
-      const badRef = await fetch(`${base}/api/links`);
+      const badRef = await fetch(`${base}/api/links`, { headers: smallHeaders });
       assert.equal(badRef.status, 400);
     });
 
@@ -199,8 +200,9 @@ async function run() {
 
       srvLarge = await startServer({ archiveDir: tmpLarge, port: 0, host: '127.0.0.1' });
       const base = `http://127.0.0.1:${srvLarge.port}`;
+      const largeHeaders = { 'X-Alexandria-Token': srvLarge.token };
 
-      const g = await (await fetch(`${base}/api/graph`)).json();
+      const g = await (await fetch(`${base}/api/graph`, { headers: largeHeaders })).json();
       assert.ok(g.clusters.length <= 36, `Expected <= 36 clusters, got ${g.clusters.length}`);
       assert.ok(g.nodes.length <= 6000, `Expected <= 6000 nodes, got ${g.nodes.length}`);
       assert.ok(g.edges.length <= 20000, `Expected <= 20000 edges, got ${g.edges.length}`);
@@ -224,7 +226,7 @@ async function run() {
       // Drill down into one multi-book group via GET /api/graph?group=<id>
       const multiGroup = g.clusters.find((c) => Array.isArray(c.workIds) && c.workIds.length >= 2);
       assert.ok(multiGroup, 'Expected at least one multi-book group');
-      const sub = await (await fetch(`${base}/api/graph?group=${encodeURIComponent(multiGroup.id)}`)).json();
+      const sub = await (await fetch(`${base}/api/graph?group=${encodeURIComponent(multiGroup.id)}`, { headers: largeHeaders })).json();
       assert.equal(sub.left.chapters, 0, 'Group drill-down must return full unthinned contents');
       const subNodeIds = new Set(sub.nodes.map((n) => n.id));
       for (const wid of multiGroup.workIds) {
@@ -232,16 +234,16 @@ async function run() {
       }
       assert.ok(sub.nodes.length >= multiGroup.workIds.length * 110, 'Group drill-down missing chapters');
 
-      const missingGrp = await fetch(`${base}/api/graph?group=no-such-group`);
+      const missingGrp = await fetch(`${base}/api/graph?group=no-such-group`, { headers: largeHeaders });
       assert.equal(missingGrp.status, 404);
 
       // Lean corpus stays compact (< 300 KB) and mode=graph serves cached thinned graph + node openings
-      const leanRes = await fetch(`${base}/api/corpus.js?mode=lean`);
+      const leanRes = await fetch(`${base}/api/corpus.js?mode=lean`, { headers: largeHeaders });
       assert.equal(leanRes.status, 200);
       const leanText = await leanRes.text();
       assert.ok(leanText.length < 300 * 1024, `Expected ultra-lean corpus.js < 300 KB for 60 books, got ${leanText.length} bytes`);
 
-      const graphModeRes = await fetch(`${base}/api/corpus.js?mode=graph`);
+      const graphModeRes = await fetch(`${base}/api/corpus.js?mode=graph`, { headers: largeHeaders });
       assert.equal(graphModeRes.status, 200);
       const graphModeText = await graphModeRes.text();
       assert.ok(graphModeText.includes('PRECOMPUTED_GRAPH'), 'Expected mode=graph to embed cached graph');

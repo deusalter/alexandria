@@ -84,8 +84,20 @@ function renderBlock(b, idx, workId) {
   const level = 'h' + Math.max(2, Math.min(6, Number(b.level) || 2));
   const draw = {
     break: () => h('div', { class: 'blk blk-break', 'data-block': b.id, role: 'separator' }, b.text || '· · ·'),
-    image: () => el('figure', 'blk-image',
-      b.src && workId ? h('img', { src: `/api/works/${encodeURIComponent(workId)}/${b.src}`, alt: b.alt || b.caption || '', loading: 'lazy', width: b.width || null, height: b.height || null }) : null, caption(b)),
+    image: () => {
+      const srcUrl = b.src && workId ? `/api/works/${encodeURIComponent(workId)}/${b.src}` : '';
+      let imgEl = null;
+      if (srcUrl) {
+        const attrs = { alt: b.alt || b.caption || '', loading: 'lazy', width: b.width || null, height: b.height || null };
+        if (typeof window.__alexandriaLoadImage === 'function') {
+          imgEl = h('img', attrs);
+          window.__alexandriaLoadImage(imgEl, srcUrl);
+        } else {
+          imgEl = h('img', { ...attrs, src: srcUrl });
+        }
+      }
+      return el('figure', 'blk-image', imgEl, caption(b));
+    },
     table: () => el('figure', 'blk-table', caption(b), h('div', { class: 'blk-table-wrap' }, h('table', null,
       b.headers && b.headers.length ? h('thead', null, rowsOf(b.headers, 'th')) : null, b.rows && b.rows.length ? h('tbody', null, rowsOf(b.rows, 'td')) : null))),
     h: () => set(level, 'blk-h blk-' + level),
@@ -339,13 +351,16 @@ function mountWaiting(main, open, ctx) {
   main.append(h('div', { class: 'scroller' }, P.page));
   settle(P);
   let left = false, failed = null;
-  const bring = () => openChapter(open.id).then(() => { if (!left) ctx.again(); }, e => {
+  let here; const arriving = new Promise(done => { here = done; });
+  const draw = () => { ctx.again(); here(); };
+  const bring = () => openChapter(open.id).then(() => { if (!left) draw(); }, e => {
     if (left) return;
-    if (!canOpen(open.id)) return ctx.again(); // not in the archive any more: open what is
+    if (!canOpen(open.id)) return draw(); // not in the archive any more: open what is
     failed = emptyState(e.message, { label: 'Try again', onclick: () => { failed.remove(); bring(); } });
     P.col.append(failed);
   });
-  return { page: P, arriving: bring(), destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
+  bring();
+  return { page: P, arriving, destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
 }
 
 let arrivedAt = null; // the arrival whose ?at= has been shown: drawing the place again must not jump there again

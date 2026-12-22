@@ -2,13 +2,13 @@
 // Every shape a book's block can take is drawn, and a mark across indented verse keeps the poet's lines.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner, authenticateContext } from './ui-harness.mjs';
 
 const runner = createRunner(), errors = [];
 let srv = null, browser = null;
 try {
   srv = await startRealServer();
-  const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { 'content-type': 'application/epub+zip', 'x-filename': 'shapes.epub' }, body: createSampleEpub() });
+  const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { 'content-type': 'application/epub+zip', 'x-filename': 'shapes.epub', ...srv.headers }, body: createSampleEpub() });
   if (!res.ok) throw new Error('import failed: ' + res.status);
   const books = path.join(srv.archiveDir, 'books'), book = fs.readdirSync(books)[0], dir = path.join(books, book, 'text');
   const file = path.join(dir, fs.readdirSync(dir).sort()[0]), text = JSON.parse(fs.readFileSync(file, 'utf8')), id = n => `${text.id}:${n}`;
@@ -26,6 +26,7 @@ try {
   fs.writeFileSync(file, JSON.stringify(text));
   browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(page.context(), srv);
   page.on('pageerror', e => errors.push(e.message));
   const open = async () => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#reader/${text.id}`); await page.waitForSelector('.page.reader .blk-table'); };
   await open();

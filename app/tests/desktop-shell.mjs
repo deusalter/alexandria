@@ -360,11 +360,11 @@ try {
     const server = await startServer({ archiveDir, port: 0 });
     try {
       const origin = `http://${server.host}:${server.port}`;
-      const imported = await importDocumentViaServer({ filePath: epubPath, serverOrigin: origin });
+      const imported = await importDocumentViaServer({ filePath: epubPath, serverOrigin: origin, authToken: server.token });
       assert.ok(imported.work && imported.work.id);
       assert.equal(imported.work.title, 'Northern Soundings');
 
-      const importedPdf = await importDocumentViaServer({ filePath: pdfPath, serverOrigin: origin });
+      const importedPdf = await importDocumentViaServer({ filePath: pdfPath, serverOrigin: origin, authToken: server.token });
       assert.ok(importedPdf.work && importedPdf.work.id);
       assert.equal(importedPdf.work.sourceFormat, 'pdf');
       assert.equal(importedPdf.work.title, 'Harbour Study');
@@ -372,7 +372,7 @@ try {
       const fakePdf = path.join(tempRoot, 'corrupt.pdf');
       await fsp.writeFile(fakePdf, '%PDF-1.4\nstub\n');
       await assert.rejects(
-        () => importDocumentViaServer({ filePath: fakePdf, serverOrigin: origin }),
+        () => importDocumentViaServer({ filePath: fakePdf, serverOrigin: origin, authToken: server.token }),
         (err) => {
           assert.match(err.message, /not a valid PDF|could not|damaged/i);
           assert.ok(!/ADM-ZIP|END header/i.test(err.message), `Must not leak zip jargon: ${err.message}`);
@@ -483,14 +483,15 @@ try {
     const server = await startServer({ archiveDir, port: 0 });
     try {
       const origin = `http://${server.host}:${server.port}`;
+      const auth = { 'X-Alexandria-Token': server.token };
       const puts = [
-        fetch(`${origin}/api/state`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'theme', value: 'proof' }) }),
-        fetch(`${origin}/api/state`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#studio' }) }),
-        fetch(`${origin}/api/state`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'libSel', value: 'w-moby' }) }),
+        fetch(`${origin}/api/state`, { method: 'PUT', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'theme', value: 'proof' }) }),
+        fetch(`${origin}/api/state`, { method: 'PUT', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#studio' }) }),
+        fetch(`${origin}/api/state`, { method: 'PUT', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'libSel', value: 'w-moby' }) }),
       ];
       const responses = await Promise.all(puts);
       for (const r of responses) assert.equal(r.status, 200);
-      const stateRes = await fetch(`${origin}/api/state`);
+      const stateRes = await fetch(`${origin}/api/state`, { headers: auth });
       const data = await stateRes.json();
       assert.equal(data.state.theme, 'proof');
       assert.equal(data.state.lastPlace, '#studio');

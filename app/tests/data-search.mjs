@@ -176,10 +176,12 @@ async function run() {
 
     srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
     const base = `http://127.0.0.1:${srv.port}`;
+    const authFetch = (url, init = {}) =>
+      fetch(url, { ...init, headers: { ...(init.headers || {}), 'X-Alexandria-Token': srv.token } });
 
     // 3. Unified search across all 6 public kinds + archive-wide counts + snippet pairs + exact block
     await check('GET /api/search finds matches across books, notes, manuscripts, memories, linked notes, agents, and answers', async () => {
-      const res = await fetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}`);
+      const res = await authFetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}`);
       assert.equal(res.status, 200);
       const data = await res.json();
 
@@ -205,7 +207,7 @@ async function run() {
 
     // 4. Accents ignored + curly quotes + prefix matching + exact UTF-16 offsets
     await check('search ignores accents and curly quotes, supports prefix matching, and returns exact UTF-16 offsets', async () => {
-      const res = await fetch(`${base}/api/search?q=${encodeURIComponent('cafe')}`);
+      const res = await authFetch(`${base}/api/search?q=${encodeURIComponent('cafe')}`);
       assert.equal(res.status, 200);
       const data = await res.json();
       assert.ok(data.total >= 5, `Expected accent-insensitive matches for cafe, got ${data.total}`);
@@ -216,22 +218,22 @@ async function run() {
       assert.equal(blockStr.slice(alphaHit.start, alphaHit.end), 'café', 'UTF-16 start/end did not slice exact accented word');
 
       // Prefix match on last word ("cartograph" -> "cartographer") + accent-insensitive first word ("naive" -> "naïve")
-      const prefRes = await (await fetch(`${base}/api/search?q=${encodeURIComponent('naive cartograph')}`)).json();
+      const prefRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('naive cartograph')}`)).json();
       assert.ok(prefRes.hits.some((h) => h.textId === 't-beta-1'), 'Prefix + accent-insensitive query missed t-beta-1');
 
       // Explicit wildcard prefix on earlier word ("naiv* cartograph")
-      const wildRes = await (await fetch(`${base}/api/search?q=${encodeURIComponent('naiv* cartograph')}`)).json();
+      const wildRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('naiv* cartograph')}`)).json();
       assert.ok(wildRes.hits.some((h) => h.textId === 't-beta-1'), 'Explicit wildcard prefix missed t-beta-1');
 
       // Manuscript hit in relevance search includes exact paragraph block id and UTF-16 offsets
-      const msRel = await (await fetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&kind=manuscript`)).json();
+      const msRel = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&kind=manuscript`)).json();
       const msCh1 = msRel.hits.find((h) => h.textId === `${ms.manuscript.id}/01`);
       assert.ok(msCh1 && msCh1.block === `${ms.manuscript.id}/01:2`, `Expected manuscript block :2, got ${msCh1 && msCh1.block}`);
     });
 
     // 5. Diversity interleaving (never > 2 consecutive hits from same book when others match)
     await check('relevance results never show more than two hits in a row from one book when others match', async () => {
-      const data = await (await fetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&kind=passage`)).json();
+      const data = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&kind=passage`)).json();
       assert.ok(data.hits.length >= 5);
       let streak = 0;
       let prevWork = null;
@@ -250,26 +252,26 @@ async function run() {
     // 6. Filters: kind, workId, author (accent-insensitive), offset pagination, and empty/hostile queries
     await check('filters by kind, workId, author, offset pagination, and hostile queries work cleanly', async () => {
       // Kind filter preserves archive-wide counts while filtering hits & total
-      const notesOnly = await (await fetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&kind=note,answer`)).json();
+      const notesOnly = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&kind=note,answer`)).json();
       assert.equal(notesOnly.total, 2);
       assert.ok(notesOnly.counts.passage >= 5, 'counts must remain archive-wide even when filtered by kind');
       assert.ok(notesOnly.hits.every((h) => h.kind === 'note' || h.kind === 'answer'));
 
       // Author filter (accent-insensitive: "Jose" matches "José Saramago")
-      const byAuthor = await (await fetch(`${base}/api/search?q=${encodeURIComponent('white whale')}&author=Jose`)).json();
+      const byAuthor = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('white whale')}&author=Jose`)).json();
       assert.ok(byAuthor.total >= 1);
       assert.ok(byAuthor.hits.every((h) => h.workId === 'w-beta'));
 
       // Pagination via offset
-      const p1 = await (await fetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&limit=3&offset=0`)).json();
-      const p2 = await (await fetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&limit=3&offset=3`)).json();
+      const p1 = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&limit=3&offset=0`)).json();
+      const p2 = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&limit=3&offset=3`)).json();
       assert.equal(p1.hits.length, 3);
       assert.equal(p2.hits.length, 3);
       assert.notEqual(p1.hits[0].id, p2.hits[0].id);
 
       // Empty and hostile queries never return 500
       for (const bad of ['', '"', 'AND OR NOT * ( ) [ ] : ^']) {
-        const r = await fetch(`${base}/api/search?q=${encodeURIComponent(bad)}`);
+        const r = await authFetch(`${base}/api/search?q=${encodeURIComponent(bad)}`);
         assert.equal(r.status, 200, `Expected 200 for query ${JSON.stringify(bad)}, got ${r.status}`);
         const j = await r.json();
         assert.ok(Array.isArray(j.hits));
@@ -279,7 +281,7 @@ async function run() {
     // 7. Reading-order search scoped to a work or manuscript (every hit with exact UTF-16 offsets)
     await check('order=reading returns every hit in exact chapter and block order with UTF-16 offsets', async () => {
       const bookRead = await (
-        await fetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&workId=w-alpha&order=reading`)
+        await authFetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&workId=w-alpha&order=reading`)
       ).json();
       // t-alpha-1 has 2 hits (block 2 and block 3), t-alpha-2/3/4 have 1 each = 5 total
       assert.equal(bookRead.total, 5, `Expected 5 reading-order hits in w-alpha, got ${bookRead.total}`);
@@ -289,7 +291,7 @@ async function run() {
       );
 
       const msRead = await (
-        await fetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&manuscript=${encodeURIComponent(ms.manuscript.id)}&order=reading`)
+        await authFetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}&manuscript=${encodeURIComponent(ms.manuscript.id)}&order=reading`)
       ).json();
       assert.equal(msRead.total, 2);
       assert.equal(msRead.hits[0].textId, `${ms.manuscript.id}/01`);
@@ -299,11 +301,11 @@ async function run() {
     // 8. Newly written notes, memories, and manuscript edits are searchable immediately after an earlier search
     await check('newly written notes, memories, and manuscript edits appear in search right after an earlier search', async () => {
       // Prime the search metadata cache first
-      const prime = await (await fetch(`${base}/api/search?q=kestrel`)).json();
+      const prime = await (await authFetch(`${base}/api/search?q=kestrel`)).json();
       assert.equal(prime.total, 0);
 
       // Write a new annotation, memory entry, and updated manuscript chapter via the live API
-      const aRes = await fetch(`${base}/api/annotations`, {
+      const aRes = await authFetch(`${base}/api/annotations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -318,7 +320,7 @@ async function run() {
       });
       assert.equal(aRes.status, 201);
 
-      const mRes = await fetch(`${base}/api/memory`, {
+      const mRes = await authFetch(`${base}/api/memory`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -329,7 +331,7 @@ async function run() {
       });
       assert.equal(mRes.status, 201);
 
-      const msRes = await fetch(`${base}/api/manuscripts/${encodeURIComponent(ms.manuscript.id)}/chapters/1`, {
+      const msRes = await authFetch(`${base}/api/manuscripts/${encodeURIComponent(ms.manuscript.id)}/chapters/1`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -339,18 +341,18 @@ async function run() {
       });
       assert.equal(msRes.status, 200);
 
-      const after = await (await fetch(`${base}/api/search?q=kestrel`)).json();
+      const after = await (await authFetch(`${base}/api/search?q=kestrel`)).json();
       assert.equal(after.counts.note, 1, `Expected 1 note hit for kestrel, got ${after.counts.note}`);
       assert.equal(after.counts.memory, 1, `Expected 1 memory hit for kestrel, got ${after.counts.memory}`);
       assert.equal(after.counts.manuscript, 1, `Expected 1 manuscript hit for kestrel, got ${after.counts.manuscript}`);
       assert.equal(after.total, 3, `Expected 3 total hits for kestrel, got ${after.total}`);
 
       // order=reading honors kind and author filters
-      const readWrongKind = await (await fetch(`${base}/api/search?q=whale&workId=w-alpha&order=reading&kind=note`)).json();
+      const readWrongKind = await (await authFetch(`${base}/api/search?q=whale&workId=w-alpha&order=reading&kind=note`)).json();
       assert.equal(readWrongKind.total, 0, 'order=reading with kind=note should exclude book passages');
-      const readWrongAuthor = await (await fetch(`${base}/api/search?q=whale&workId=w-alpha&order=reading&author=nonexistent`)).json();
+      const readWrongAuthor = await (await authFetch(`${base}/api/search?q=whale&workId=w-alpha&order=reading&author=nonexistent`)).json();
       assert.equal(readWrongAuthor.total, 0, 'order=reading with mismatched author should return 0 hits');
-      const readRightAuthor = await (await fetch(`${base}/api/search?q=whale&workId=w-alpha&order=reading&author=melville`)).json();
+      const readRightAuthor = await (await authFetch(`${base}/api/search?q=whale&workId=w-alpha&order=reading&author=melville`)).json();
       assert.ok(readRightAuthor.total >= 1, 'order=reading with matching author should return book passage hits');
     });
 
