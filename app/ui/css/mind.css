@@ -529,8 +529,8 @@ html .mind.gathered .ga-table[data-agent] p { text-decoration: none; }
 .pa-turn.on::after { content: "→"; }
 .pa-turn.back::before { content: "←"; }
 button.pa-turn:hover .pa-to { text-decoration: underline; text-underline-offset: 4px; }
-html .path .pa-why.mk-agent[data-agent] { margin: 0; text-align: center; text-wrap: balance; }
-.path .pa-why .mk-name { font-size: inherit; }
+html .path .pa-why.mk-agent[data-agent] { margin: 0; font-size: var(--t-3); text-align: center; text-wrap: balance; }
+html[data-theme] .path .pa-why.mk-agent[data-agent] .mk-name { font-size: inherit; }
 /* The page ends where the path begins. */
 body.on-path #main > .reader-place { position: relative; height: calc(100% - var(--path-h, 0px)); }
 body.on-path #main > :not(.path, .reader-place) { padding-bottom: var(--path-h, 0px); box-sizing: border-box; }
