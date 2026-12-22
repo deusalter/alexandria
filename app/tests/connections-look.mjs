@@ -1,0 +1,205 @@
+#!/usr/bin/env node
+// Looking for a discovery from one passage (server/connections/look.mjs), with a stand-in for the agent:
+// where it begins, what goes out, what it costs, and what is never offered.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { closeArchiveIndex, ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
+import { LEAST_FIT, chooseStart, findStart, lookFromStart } from '../server/connections/look.mjs';
+import { getDiscoverySettings, updateDiscoverySettings } from '../server/connections/store.mjs';
+import { canonicalPairKey } from '../server/connections/text-utils.mjs';
+import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { listOutbound, setExclusion } from '../server/memory/privacy.mjs';
+import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try { await fn(); console.log(`PASS: ${name}`); } catch (err) { failed += 1; console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim()}`); }
+}
+
+const FERRY = 'Every ferryman on the lower river keeps his savings in rope and timber, for a man who owns his crossing never waits upon another for his bread.';
+const TOLL = 'The toll keeper grew rich by standing still, and the travellers who hurried past him had nothing at the end but worn shoes and a long account of roads.';
+const WHEAT = 'A field left fallow for one summer gives more wheat in the next than two harvests taken from tired ground.';
+const NOTE = 'I have come to think that owning the tools of my own trade matters more to me than any wage, because nobody can then tell me when to stop.';
+const SECRET = 'What I never told my brother is that the workshop was sold to pay a debt I had promised him was settled years ago.';
+const PLAIN_SECRET = 'he is never to know about the workshop';
+
+const book = (dir, id, title, blocks) => Promise.all([
+  atomicWriteJson(path.join(dir, 'books', `w-${id}`, 'meta.json'), { id: `w-${id}`, title, short: title, author: 'Nobody Known', year: 1702, acquired: '2026-12-21', textIds: [`t-${id}-1`] }),
+  atomicWriteJson(path.join(dir, 'books', `w-${id}`, 'text', '001.json'), {
+    id: `t-${id}-1`, workId: `w-${id}`, n: 1, title: 'One', short: 'One', label: 'One', form: 'prose', footnotes: [],
+    blocks: blocks.map((text, i) => ({ id: `t-${id}-1:${i + 1}`, n: i + 1, kind: 'p', text })),
+  }),
+]);
+const note = (dir, name, text) => atomicWriteFile(path.join(dir, 'memory', 'notes', name), `${text}\n`, 'utf8');
+const mark = (dir, work, n, quote, date) => atomicWriteFile(path.join(dir, 'notes', `w-${work}.jsonl`), `${JSON.stringify({ id: `a-${work}`, date, kind: 'mark', workId: `w-${work}`, textId: `t-${work}-1`, target: `t-${work}-1:${n}`, quote, note: '' })}\n`, 'utf8');
+
+const IDEA = JSON.stringify({ idea: true, same: ['A man who owns his crossing never waits upon another for his bread.'], against: ['The toll keeper grew rich by standing still.'], recalled: [{ text: 'PLANTED WORDS nobody ever wrote about ferrymen and rope.', from: 'Memory' }] });
+const isIdea = (prompt) => prompt.includes('Say what to search the rest of the library for');
+/** An agent that chooses the passage holding `words`. */
+function agentThat({ idea = IDEA, words = 'Every ferryman', left = 'owning the tools of my own trade matters more to me than any wage', right = 'a man who owns his crossing never waits upon another for his bread', ...more } = {}) {
+  const prompts = [];
+  return {
+    prompts,
+    runner: async ({ prompt }) => {
+      prompts.push(prompt);
+      if (isIdea(prompt)) return idea;
+      const at = words && prompt.includes(words) ? prompt.slice(0, prompt.indexOf(words)).match(/\n\[(\d+)\] /g) : null;
+      if (!at) return JSON.stringify({ choice: null });
+      return JSON.stringify({
+        choice: Number(at.at(-1).match(/\d+/)[0]), relation: 'agrees', fit: 90, title: 'Owning your own crossing', kind: 'echo',
+        thesis: 'A person who owns the means of the work is free in a way no wage can buy.',
+        explanation: 'The note prefers tools to wages, since nobody can then say when to stop. The ferryman keeps his savings in rope for the same freedom.',
+        wrongIf: 'It would be false if the ferryman valued his rope only for its price.',
+        leftQuote: left, leftRole: 'the preference', rightQuote: right, rightRole: 'the older case', ...more,
+      });
+    },
+  };
+}
+
+const dirs = [];
+async function anArchive(fill) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-look-'));
+  dirs.push(dir);
+  await ensureArchiveLayout(dir);
+  await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10 });
+  await fill(dir);
+  const archive = await loadArchive(dir);
+  return { dir, archive, look: async (start, agent, extra = {}) => lookFromStart(dir, archive, start, { runner: agent.runner, ...extra }), used: async () => (await getDiscoverySettings(dir)).usedToday };
+}
+const books = (dir) => Promise.all([book(dir, 'river', 'The Lower River', [FERRY, WHEAT]), book(dir, 'roads', 'Of Roads', [TOLL])]);
+const pick = (dir, ref) => findStart(dir, ref);
+
+try {
+  await check('an archive of untouched books gives nothing to begin with, so nothing is asked', async () => {
+    const { dir, used } = await anArchive(books);
+    assert.equal(await chooseStart(dir), null);
+    assert.equal(await used(), 0);
+  });
+
+  await check('your own words and your marks take turns, each begins once, then the other kind goes on alone', async () => {
+    const { dir, look } = await anArchive(async (d) => {
+      await books(d); await note(d, 'tools.md', NOTE); await note(d, 'short.md', 'Buy rope.');
+      await mark(d, 'river', 2, WHEAT, '2026-12-20'); await mark(d, 'roads', 1, TOLL, '2026-12-19');
+    });
+    const none = agentThat({ words: null }), began = [];
+    for (let start; (start = await chooseStart(dir)); ) { began.push([start.from, start.ref]); assert.ok(began.length < 6, 'it never ends'); await look(start, none); }
+    assert.deepEqual(began, [['written', 'note:tools.md'], ['marked', 't-river-1:2'], ['marked', 't-roads-1:1']]);
+    await note(dir, 'tools.md', `${NOTE} Not even my father could.`);
+    assert.equal((await chooseStart(dir))?.ref, 'note:tools.md', 'Changed, it is a new thought');
+  });
+
+  await check('what is private is neither a beginning nor sent', async () => {
+    const { dir, look } = await anArchive(async (d) => {
+      await books(d); await note(d, 'tools.md', NOTE); await note(d, 'Kept/debt.md', SECRET); await note(d, 'Kept/ferry.md', `Every ferryman I met owns his crossing and waits upon nobody for his bread, but ${PLAIN_SECRET}.`);
+      await mark(d, 'roads', 1, TOLL, '2026-12-19');
+    });
+    await setFolderAgentAccess(dir, 'Kept', false); await setExclusion(dir, 'w-roads', true, { label: 'Of Roads' });
+    const kept = await pick(dir, 'note:Kept/debt.md'), a = agentThat();
+    assert.equal((await look(kept, a)).blocked, true);
+    assert.equal(a.prompts.length, 0);
+    const start = await chooseStart(dir);
+    assert.equal(start.ref, 'note:tools.md');
+    await look(start, a);
+    assert.equal(a.prompts.length, 2);
+    for (const words of [PLAIN_SECRET, 'toll keeper grew rich by standing still, and']) assert.ok(!a.prompts.some((p) => p.includes(words)), words);
+    assert.equal(await chooseStart(dir), null, 'The private note and the private mark never begin a look');
+  });
+
+  await check('made private while the agent reads, it goes no further and is not shown', async () => {
+    const { dir, look } = await anArchive(async (d) => { await books(d); await note(d, 'Now/tools.md', NOTE); });
+    const start = await pick(dir, 'note:Now/tools.md');
+    const you = (on) => setFolderAgentAccess(dir, 'Now', !on), theRiver = (on) => setExclusion(dir, 'w-river', on, { label: 'The Lower River' });
+    // The first look asks for the idea and stops there; the idea is kept, so the others go straight to the choice.
+    for (const [hide, question] of [[you, true], [you, false], [theRiver, false]]) {
+      const a = agentThat();
+      const res = await look(start, { runner: async (c) => { const said = await a.runner(c); await hide(true); return said; } });
+      assert.deepEqual([res.status, res.blocked, a.prompts.length, isIdea(a.prompts[0])], ['none', true, 1, question]);
+      await hide(false);
+    }
+    assert.equal((await look(start, agentThat())).status, 'found', 'Open again, it is found');
+  });
+
+  await check('a find keeps the exact words of both, is not saved, and everything sent is written down', async () => {
+    const { dir, look, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
+    const a = agentThat(), res = await look(await pick(dir, 'note:tools.md'), a);
+    assert.equal(res.status, 'found', res.reason);
+    assert.deepEqual([res.calls, res.relation, res.fit, await used()], [2, 'agrees', 90, 2]);
+    assert.deepEqual(res.discovery.nodes.map((n) => n.ref), ['note:tools.md', 't-river-1:1']);
+    assert.ok(NOTE.includes(res.discovery.nodes[0].quote) && FERRY.includes(res.discovery.nodes[1].quote));
+    assert.ok(!a.prompts[1].includes('PLANTED WORDS'), 'What the agent remembered is searched for, never sent back or shown');
+    assert.ok(!(await fs.readdir(path.join(dir, 'discoveries')).catch(() => [])).some((f) => f.endsWith('.md')));
+    const out = await listOutbound(dir, { limit: 10 });
+    assert.equal(out.length, 2);
+  });
+
+  await check('a second look from the same passage costs one call; a passage with no idea costs one, once', async () => {
+    const { dir, look, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await note(d, 'list.md', 'Rope, timber, nails and paint from the shop by the bridge before noon, then the bank, then home by the bus.'); });
+    const a = agentThat(), start = await pick(dir, 'note:tools.md');
+    await look(start, a); assert.equal((await look(start, a)).calls, 1);
+    const dull = agentThat({ idea: '{"idea": false}' }), list = await pick(dir, 'note:list.md');
+    assert.equal((await look(list, dull)).calls, 1); assert.equal((await look(list, dull)).calls, 0);
+    assert.equal(await used(), 4);
+  });
+
+  await check('what argues back is held to the same as what agrees, and is told apart', async () => {
+    assert.equal(LEAST_FIT.agrees, LEAST_FIT.contradicts);
+    const { dir, look } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
+    const start = await pick(dir, 'note:tools.md'), against = { words: 'The toll keeper', right: 'The toll keeper grew rich by standing still', relation: 'contradicts' };
+    for (const relation of ['agrees', 'contradicts']) {
+      const words = relation === 'agrees' ? {} : against;
+      assert.equal((await look(start, agentThat({ ...words, fit: LEAST_FIT[relation] }))).status, 'found', relation);
+      assert.equal((await look(start, agentThat({ ...words, fit: LEAST_FIT[relation] - 1 }))).status, 'none', relation);
+    }
+    assert.equal((await look(start, agentThat({ ...against, kind: 'echo' }))).discovery.kind, 'tension');
+    assert.notEqual((await look(start, agentThat({ kind: 'tension' }))).discovery.kind, 'tension');
+  });
+
+  await check('words that are not there, a passage not given and an answer that is no answer show nothing', async () => {
+    const { dir, look } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await updateDiscoverySettings(d, { ceiling: 50 }); });
+    const start = await pick(dir, 'note:tools.md');
+    for (const bad of [{ right: 'a man who owns his bridge never waits upon anybody at all' }, { left: 'owning the tools of my trade is the only freedom' }, { choice: 99 }, { choice: '1' }, { fit: 'high' }, { relation: 'near' }]) {
+      const res = await look(start, agentThat(bad));
+      assert.deepEqual([res.status, res.discovery], ['none', undefined], JSON.stringify(bad));
+    }
+    assert.equal((await look(start, { runner: async () => 'Sorry, I would rather not.' })).status, 'none');
+  });
+
+  await check('what you dismissed, contested or already have is not even read again', async () => {
+    const { dir, look } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
+    const start = await pick(dir, 'note:tools.md');
+    const pair = canonicalPairKey('note:tools.md', 't-river-1:1'), byWords = canonicalPairKey('note:tools.md@1a', 't-river-1:1@2b');
+    for (const profile of [{ excludedRefPairs: new Set([pair]) }, { dismissedPairKeys: new Set([byWords]) }, { contestedPairKeys: new Set([byWords]) }]) {
+      const a = agentThat();
+      assert.equal((await look(start, a, { profile })).status, 'none');
+      assert.ok(!a.prompts.at(-1).includes('Every ferryman'), Object.keys(profile)[0]);
+    }
+  });
+
+  await check('a passage never meets its own book', async () => {
+    const { dir, look } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
+    const a = agentThat({ words: null });
+    await look(await pick(dir, 't-river-1:1'), a);
+    assert.ok(a.prompts[1].includes(NOTE) && !a.prompts[1].includes(WHEAT));
+  });
+
+  await check('the day\'s ceiling holds, and a call that never left is not counted', async () => {
+    const { dir, look, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await updateDiscoverySettings(d, { ceiling: 1 }); });
+    const start = await pick(dir, 'note:tools.md'), a = agentThat();
+    await assert.rejects(look(start, { runner: async () => { throw Object.assign(new Error('not installed'), { dispatched: false }); } }));
+    assert.equal(await used(), 0);
+    const res = await look(start, a);
+    assert.deepEqual([res.status, res.ceilingReached, res.calls, a.prompts.length], ['none', true, 1, 1]);
+    await updateDiscoverySettings(dir, { ceiling: 2 });
+    assert.equal((await look(start, a)).status, 'found', 'The idea was kept, so the next day needs one call');
+    const gone = new AbortController(); gone.abort();
+    await updateDiscoverySettings(dir, { ceiling: 9 });
+    await assert.rejects(look(start, a, { signal: gone.signal })); assert.equal(await used(), 2);
+  });
+} finally {
+  for (const dir of dirs) { closeArchiveIndex(dir); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {}); }
+}
+console.log(failed ? `\nfailed: ${failed}` : '\nALL PASSED');
+process.exit(failed ? 1 : 0);

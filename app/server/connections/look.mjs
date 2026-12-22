@@ -21,7 +21,8 @@ import { getIndexCache, isBookDoc, loadPassages, privacyEntryFor } from './passa
 import { releaseUsageSlot, reserveUsageSlot } from './store.mjs';
 import { canonicalPairKey, countWords, createYieldBudget, extractContentTokens } from './text-utils.mjs';
 
-export const LEAST_FIT = Object.freeze({ agrees: 85, contradicts: 85 });
+/** How sure the agent must be. The same for both ways, so a find that argues back is not held to more than one that agrees. */
+export const LEAST_FIT = Object.freeze({ agrees: 60, contradicts: 60 });
 export const CALLS_PER_LOOK = 2;
 const SIGNAL = 'bears-on';
 const MIN_START_WORDS = 12;
@@ -142,7 +143,7 @@ Otherwise:
   "choice": the passage's number,
   "relation": "agrees" or "contradicts",
   "fit": 0 to 100, how sure you are that they would find these two are about the very same idea (90 and more for unmistakable, 70 for clearly the same idea, 50 for related only); a contradiction that meets the point head on is as sure as an agreement,
-  "title": "at most 6 plain words",
+  "title": "at most 5 plain words",
   "kind": "echo, argument, tension, allusion or question-answer",
   "thesis": "1 or 2 plain sentences, at most 40 words, that state the claim itself, never 'both passages'",
   "explanation": "2 to 4 plain sentences that stand on the words of both",
@@ -188,7 +189,10 @@ export async function lookFromStart(archiveDir, archive, start, {
   const startText = start.text.length <= MAX_START_CHARS ? start.text : `${start.text.slice(0, MAX_START_CHARS).replace(/\s+\S*$/, '')}`;
   let calls = 0;
   const none = (reason, more = {}) => ({ status: 'none', reason, calls, ...more });
-  if (!(await checkRefsPrivacy(archiveDir, [privacyEntryFor(start)])).allowed) return none('That passage is private.', { blocked: true });
+  // Asked again before each call and before anything is shown: it may be made private while your agent reads.
+  const open = async (...passages) => (await checkRefsPrivacy(archiveDir, passages.map(privacyEntryFor))).allowed;
+  const PRIVATE = ['That passage is private.', { blocked: true }];
+  if (!(await open(start))) return none(...PRIVATE);
 
   const itemOf = (p, text) => ({ ref: p.ref, workId: p.sourceWorkId || p.workId || null, kind: p.blockType || p.kind, title: p.title || p.ref, text });
   const ask = async (prompt, items) => {
@@ -219,6 +223,7 @@ export async function lookFromStart(archiveDir, archive, start, {
     if (!search) return none('The agent\'s answer could not be read.', { malformed: true });
     await remember(search);
   }
+  if (!(await open(start))) return none(...PRIVATE);
   if (!search.idea) return none('That passage holds no idea to look for.');
 
   const own = new Set([start.workId, start.sourceWorkId].filter(Boolean));
@@ -238,6 +243,7 @@ export async function lookFromStart(archiveDir, archive, start, {
   const raw = await ask(buildPickPrompt(startText, shortlist.map(sentText)), [itemOf(start, startText), ...shortlist.map((x) => itemOf(x.p, sentText(x)))]);
   if (raw === null) return none('The day\'s calls are used up.', { ceilingReached: true });
   const pick = readPick(raw, { start, startText, shortlist, archive, archiveDir, agent, date });
+  if (pick.discovery && !(await open(start, shortlist.find((x) => x.p.ref === pick.discovery.nodes[1].ref).p))) return none(...PRIVATE);
   return pick.discovery ? { status: 'found', calls, ...pick } : none(pick.reason, pick);
 }
 
