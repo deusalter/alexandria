@@ -75,11 +75,18 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/works/:id/texts` | | Ordered chapter list for a work (`{ workId, texts: [...] }`), without chapter text unless `?include=blocks`. |
 | `GET /api/graph` | | Cached real-archive graph (<= 36 groups, <= 6,000 nodes, <= 20,000 edges, `rule`, `left: { chapters }`). Pass `?group=<id>` for full unthinned contents of one group, or `?seed=<n>` for a deterministic rotation. |
 | `GET /api/links?ref=<id>` | | Up to 50 non-`"chapter of"` links touching `ref`, best first: `[{ id, kind, why, provenance, discovery?, here: { ref, start, end, quote }, there: { ref, start, end, quote } }]`. |
-| `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
+| `GET /api/import` | | Current import queue (persisted across reloads, newest last): `{ items: [{ id, filename, state, work?, same?, error? }] }` (`state = waiting\|reading\|done\|same\|failed\|cancelled`) |
+| `GET /api/import/events` | | `text/event-stream`: `snapshot { items }` on connect, then `item { item }` and `removed { id }` as the import queue changes |
+| `POST /api/import` | raw file bytes (EPUB, PDF, DOCX, MD, HTML, TXT) with `x-filename`, or `{ path }` for synchronous import; pass `?queue=1` or `{ folder }` / `{ paths }` / `{ queue: true }` to enqueue non-blocking | `{ work, texts: [ids] }` (200 sync) or `{ item, items }` / `{ collection, total, items }` (202 queued) |
+| `POST /api/import/queue` | raw file bytes with `x-filename` (and optional `x-collections`), or `{ path }` / `{ paths }` / `{ folder, collections?, recursive? }` | `202` with queued `{ item, items }` (or `{ collection, total, items }` for a folder) |
+| `POST /api/import/cancel-all` | optional `{ includeReading? }` | Cancels all waiting queue items; `{ cancelled, items }` |
+| `POST /api/import/:id` | `{ action: 'cancel'\|'retry'\|'replace'\|'keep-both'\|'dismiss' }` | Acts on one queue item (`{ item }`, or `{ ok, id }` on dismiss) |
 | `GET /api/works/:id/cover` | | Cover image bytes for the work |
+| `PUT /api/works/:id/cover` | raw PNG, JPEG, or WebP bytes | Replaces work cover (moving any previous cover to `trash/covers/`), updates `{ file, width, height }` and `spineColor`; `{ work }` |
+| `DELETE /api/works/:id/cover` | | Moves work cover to `trash/covers/` and clears `cover`; `{ work }` |
 | `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |
 | `GET /api/works/:id/source` | | Original imported source file (`source.pdf`, `source.epub`, etc.) with HTTP `Range` support |
-| `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `format`, `rights`, `quotable`) | `{ work }` |
+| `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `binding`, `format`, `rights`, `quotable`) | `{ work }` |
 | `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
 | `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
 | `GET /api/trash` | | `{ items: [{ id, originalId, title, author, trashedAt, notesPreserved }] }` (newest first) |

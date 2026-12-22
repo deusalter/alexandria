@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { safeResolve, ensureDir, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
+import { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { inspectAndSanitizeImage, extractDominantSpineColor } from './common.mjs';
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const SAFE_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -289,12 +290,114 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
       }
       next.spineColor = patch.spineColor.trim().toLowerCase();
     }
+    if (has('binding')) {
+      if (patch.binding === null || patch.binding === '') {
+        delete next.binding;
+      } else if (patch.binding === 'picture' || patch.binding === 'cloth') {
+        next.binding = patch.binding;
+      } else {
+        throw httpError(400, 'Binding must be picture or cloth.');
+      }
+    }
     if (has('quotable')) {
       if (typeof patch.quotable !== 'boolean') throw httpError(400, 'Quotable must be true or false.');
       next.quotable = patch.quotable;
     }
 
     next.fingerprint = computeWorkFingerprint(next.title, next.author);
+    await atomicWriteJson(metaPath, next);
+    return { work: next };
+  });
+}
+
+const ALLOWED_COVER_EXTS = new Set(['.png', '.jpg', '.webp']);
+
+async function moveExistingCoverToTrash(archiveDir, bookDir, safeId, existingCover) {
+  const coverFile =
+    typeof existingCover === 'string'
+      ? existingCover
+      : existingCover && typeof existingCover.file === 'string'
+        ? existingCover.file
+        : null;
+  if (!coverFile || coverFile.includes('/') || coverFile.includes('\\')) return;
+  const oldPath = safeResolve(bookDir, coverFile);
+  if (!(await pathExists(oldPath))) return;
+
+  const trashCoversDir = safeResolve(archiveDir, 'trash', 'covers');
+  await ensureDir(trashCoversDir);
+  const trashName = `${safeId.slice(0, 120)}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}-${path.basename(coverFile)}`;
+  await renameWithRetry(oldPath, safeResolve(trashCoversDir, trashName));
+}
+
+/**
+ * Replace a work's cover with a PNG, JPEG, or WebP image (moving any previous cover to trash).
+ */
+export async function setWorkCover(archiveDir, workId, buffer) {
+  const { safeId, bookDir } = resolveBookDir(archiveDir, workId);
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+  if (!buf.length) throw httpError(400, 'Cover image body is empty.');
+
+  const checked = inspectAndSanitizeImage(buf);
+  if (!checked || !ALLOWED_COVER_EXTS.has(checked.ext)) {
+    throw httpError(400, 'Cover must be a PNG, JPEG, or WebP image.');
+  }
+
+  return withWorkLock(path.resolve(bookDir), async () => {
+    const metaPath = safeResolve(bookDir, 'meta.json');
+    let existing = null;
+    try {
+      existing = await readJsonIfExists(metaPath, null);
+    } catch {
+      throw httpError(400, 'Book details file is damaged and cannot be read.');
+    }
+    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
+      throw httpError(404, 'Work not found.');
+    }
+
+    await moveExistingCoverToTrash(archiveDir, bookDir, safeId, existing.cover);
+
+    const coverFile = `cover${checked.ext}`;
+    await atomicWriteFile(safeResolve(bookDir, coverFile), checked.buffer);
+
+    const dominant = extractDominantSpineColor(checked.buffer, checked.ext);
+    const next = {
+      ...existing,
+      id: existing.id || safeId,
+      cover: {
+        file: coverFile,
+        width: checked.width ?? null,
+        height: checked.height ?? null,
+      },
+      coverCustom: true,
+      ...(dominant ? { spineColor: dominant } : {}),
+    };
+    await atomicWriteJson(metaPath, next);
+    return { work: next };
+  });
+}
+
+/**
+ * Remove a work's cover image, moving the picture to `<archive>/trash/covers/`.
+ */
+export async function deleteWorkCover(archiveDir, workId) {
+  const { safeId, bookDir } = resolveBookDir(archiveDir, workId);
+
+  return withWorkLock(path.resolve(bookDir), async () => {
+    const metaPath = safeResolve(bookDir, 'meta.json');
+    let existing = null;
+    try {
+      existing = await readJsonIfExists(metaPath, null);
+    } catch {
+      throw httpError(400, 'Book details file is damaged and cannot be read.');
+    }
+    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
+      throw httpError(404, 'Work not found.');
+    }
+
+    await moveExistingCoverToTrash(archiveDir, bookDir, safeId, existing.cover);
+    const next = { ...existing, id: existing.id || safeId };
+    delete next.cover;
+    delete next.coverCustom;
     await atomicWriteJson(metaPath, next);
     return { work: next };
   });
