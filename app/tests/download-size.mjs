@@ -59,5 +59,20 @@ check('bundled ui/fonts stays under 14 MB', () => {
   assert.ok(mb < 14, `ui/fonts is ${mb.toFixed(2)} MB (budget: < 14 MB)`);
 });
 
+check('every declared font family is used and installer excludes tests, dev-archive, docs, scripts, and duplicate starter-library', () => {
+  const families = [...new Set(declared.map((d) => d.family))].sort();
+  const codeFiles = [...walk(path.join(APP, 'ui')), ...walk(path.join(APP, 'server'))].filter(
+    (f) => /\.(css|js|mjs|html|json)$/i.test(f) && !f.endsWith('fonts.css')
+  );
+  const corpus = codeFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  const unused = families.filter((fam) => !corpus.includes(fam));
+  assert.deepEqual(unused, [], `unused font families in fonts.css: ${unused.join(', ')}`);
+
+  const yml = fs.readFileSync(path.join(APP, 'electron-builder.yml'), 'utf8');
+  for (const pat of ['!tests/**', '!dev-archive/**', '!docs/**', '!scripts/**', '!starter-library/**']) {
+    assert.ok(yml.includes(pat), `electron-builder.yml must exclude ${pat} from app.asar`);
+  }
+});
+
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
