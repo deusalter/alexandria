@@ -319,6 +319,20 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
       }
     }
 
+    // Scholar citation placeholder spliced by prepareManuscriptCitations
+    if (ch === '\uE000' && s.startsWith('\uE000AXCITE:', i)) {
+      const endTok = s.indexOf('\uE001', i + 8);
+      if (endTok !== -1) {
+        const idxVal = Number(s.slice(i + 8, endTok));
+        if (Number.isInteger(idxVal) && idxVal >= 0) {
+          flush();
+          nodes.push({ type: 'scholarCitation', index: idxVal });
+          i = endTok + 1;
+          continue;
+        }
+      }
+    }
+
     // Footnote reference [^label]
     if (ch === '[' && s[i + 1] === '^') {
       const fnMatch = /^\[\^([^\s\]]+)\]/.exec(s.slice(i));
@@ -1161,200 +1175,6 @@ export function parseAuthorField(author) {
   return [{ family: parts[parts.length - 1], given: parts.slice(0, -1).join(' ') }];
 }
 
-function formatAuthorName(src, { inverted = false, surnameOnly = false } = {}) {
-  const authors = Array.isArray(src?.author) ? src.author : parseAuthorField(src?.author);
-  if (!authors.length) return 'Unknown';
-  const formatOne = (a, inv) => {
-    if (!a) return '';
-    if (a.literal) return a.literal;
-    const family = a.family || '';
-    const given = a.given || '';
-    if (surnameOnly) return family || given;
-    if (inv) return given ? `${family}, ${given}` : family;
-    return given ? `${given} ${family}` : family;
-  };
-  if (surnameOnly) {
-    if (authors.length === 1) return formatOne(authors[0], false);
-    if (authors.length === 2) return `${formatOne(authors[0], false)} and ${formatOne(authors[1], false)}`;
-    return `${formatOne(authors[0], false)} et al.`;
-  }
-  if (authors.length === 1) return formatOne(authors[0], inverted);
-  if (authors.length === 2) {
-    return `${formatOne(authors[0], inverted)} and ${formatOne(authors[1], false)}`;
-  }
-  const head = authors.slice(0, -1).map((a, idx) => formatOne(a, idx === 0 && inverted)).join(', ');
-  return `${head}, and ${formatOne(authors[authors.length - 1], false)}`;
-}
-
-function sourceYear(src) {
-  if (!src) return '';
-  if (src.yearLabel) return String(src.yearLabel);
-  const dp = src.issued?.['date-parts']?.[0]?.[0];
-  if (dp != null) return dp < 0 ? `${-dp} BC` : String(dp);
-  if (src.year != null) return src.year < 0 ? `${-src.year} BC` : String(src.year);
-  return '';
-}
-
-export function isNoteCitationStyle(style) {
-  return style === 'chicago-note-bibliography' || style === 'chicago-notes';
-}
-
-/**
- * Convert scholar's structured runs (`[{ text, italic?, bold?, smallCaps?, superscript? }]`)
- * into export inline AST nodes.
- */
-export function scholarRunsToInlines(runs) {
-  const out = [];
-  for (const run of runs || []) {
-    if (!run || !run.text) continue;
-    let node = { type: 'text', text: String(run.text) };
-    if (run.smallCaps) node = { type: 'smallCaps', children: [node] };
-    if (run.superscript) node = { type: 'superscript', children: [node] };
-    if (run.bold && run.italic) node = { type: 'strongEm', children: [node] };
-    else if (run.bold) node = { type: 'strong', children: [node] };
-    else if (run.italic) node = { type: 'em', children: [node] };
-    out.push(node);
-  }
-  return out;
-}
-
-/**
- * Format a citation item into structured inline AST nodes (so titles stay italicized in Word/EPUB/PDF).
- */
-export function formatCitationInlines(citationNode, sourcesMap, style = 'chicago-note-bibliography') {
-  const nodes = [];
-  const citedSources = [];
-  const isNoteStyle = isNoteCitationStyle(style);
-
-  if (!isNoteStyle) nodes.push({ type: 'text', text: '(' });
-
-  citationNode.items.forEach((item, idx) => {
-    if (idx > 0) nodes.push({ type: 'text', text: '; ' });
-    if (item.prefix) nodes.push({ type: 'text', text: `${item.prefix} ` });
-
-    const src = sourcesMap?.get(item.key.toLowerCase()) || null;
-    if (src) citedSources.push(src);
-
-    if (!src) {
-      const fallback = item.locator ? `${item.key}, ${item.locator}` : item.key;
-      nodes.push({ type: 'text', text: fallback });
-    } else if (isNoteStyle) {
-      const author = formatAuthorName(src, { inverted: false });
-      const year = sourceYear(src);
-      if (!item.suppressAuthor && author) {
-        nodes.push({ type: 'text', text: `${author}, ` });
-      }
-      nodes.push({ type: 'em', children: [{ type: 'text', text: src.title || item.key }] });
-      const pubParts = [];
-      if (src.publisher) pubParts.push(src.publisher);
-      if (year) pubParts.push(year);
-      if (pubParts.length) {
-        nodes.push({ type: 'text', text: ` (${pubParts.join(', ')})` });
-      }
-      if (item.locator) {
-        nodes.push({ type: 'text', text: `, ${item.locator}` });
-      }
-    } else if (style === 'mla') {
-      const surname = formatAuthorName(src, { surnameOnly: true });
-      const parts = [];
-      if (!item.suppressAuthor && surname) parts.push(surname);
-      if (item.locator) parts.push(item.locator);
-      nodes.push({ type: 'text', text: parts.join(' ') || src.title || item.key });
-    } else if (style === 'apa') {
-      const surname = formatAuthorName(src, { surnameOnly: true });
-      const year = sourceYear(src) || 'n.d.';
-      const parts = [];
-      if (!item.suppressAuthor && surname) parts.push(surname);
-      parts.push(year);
-      if (item.locator) parts.push(item.locator);
-      nodes.push({ type: 'text', text: parts.join(', ') });
-    } else {
-      // chicago-author-date
-      const surname = formatAuthorName(src, { surnameOnly: true });
-      const year = sourceYear(src);
-      const base = !item.suppressAuthor && surname ? `${surname}${year ? ` ${year}` : ''}` : year;
-      nodes.push({ type: 'text', text: item.locator ? `${base}, ${item.locator}` : (base || item.key) });
-    }
-
-    if (item.suffix) nodes.push({ type: 'text', text: ` ${item.suffix}` });
-  });
-
-  if (isNoteStyle) {
-    nodes.push({ type: 'text', text: '.' });
-  } else {
-    nodes.push({ type: 'text', text: ')' });
-  }
-
-  return { inlines: nodes, citedSources, resolvedCount: citedSources.length };
-}
-
-/**
- * Format a bibliographic entry into inline AST nodes (italicized book/journal title).
- */
-export function formatBibliographyInlines(src, style = 'chicago-notes') {
-  const nodes = [];
-  const author = formatAuthorName(src, { inverted: true });
-  const year = sourceYear(src);
-  const title = src.title || src.id || 'Untitled';
-  const container = src['container-title'] || '';
-  const publisher = src.publisher || '';
-
-  if (style === 'apa') {
-    if (author) nodes.push({ type: 'text', text: `${author}. ` });
-    nodes.push({ type: 'text', text: `(${year || 'n.d.'}). ` });
-    if (container) {
-      nodes.push({ type: 'text', text: `${title}. ` });
-      nodes.push({ type: 'em', children: [{ type: 'text', text: container }] });
-      if (src.page) nodes.push({ type: 'text', text: `, ${src.page}` });
-      nodes.push({ type: 'text', text: '.' });
-    } else {
-      nodes.push({ type: 'em', children: [{ type: 'text', text: title }] });
-      nodes.push({ type: 'text', text: publisher ? `. ${publisher}.` : '.' });
-    }
-    return nodes;
-  }
-
-  if (style === 'mla') {
-    if (author) nodes.push({ type: 'text', text: `${author}. ` });
-    if (container) {
-      nodes.push({ type: 'text', text: `\u201C${title}.\u201D ` });
-      nodes.push({ type: 'em', children: [{ type: 'text', text: container }] });
-      if (year) nodes.push({ type: 'text', text: `, ${year}` });
-      if (src.page) nodes.push({ type: 'text', text: `, pp. ${src.page}` });
-      nodes.push({ type: 'text', text: '.' });
-    } else {
-      nodes.push({ type: 'em', children: [{ type: 'text', text: title }] });
-      const tail = [publisher, year].filter(Boolean).join(', ');
-      nodes.push({ type: 'text', text: tail ? `. ${tail}.` : '.' });
-    }
-    return nodes;
-  }
-
-  // Chicago (notes or author-date)
-  if (author) nodes.push({ type: 'text', text: `${author}. ` });
-  if (style === 'chicago-author-date' && year) {
-    nodes.push({ type: 'text', text: `${year}. ` });
-  }
-  if (container) {
-    nodes.push({ type: 'text', text: `\u201C${title}.\u201D ` });
-    nodes.push({ type: 'em', children: [{ type: 'text', text: container }] });
-    if (style !== 'chicago-author-date' && year) nodes.push({ type: 'text', text: ` (${year})` });
-    if (src.page) nodes.push({ type: 'text', text: `: ${src.page}` });
-    nodes.push({ type: 'text', text: '.' });
-  } else {
-    nodes.push({ type: 'em', children: [{ type: 'text', text: title }] });
-    if (src.translator) {
-      const tr = formatAuthorName({ author: src.translator }, { inverted: false });
-      if (tr) nodes.push({ type: 'text', text: `. Translated by ${tr}` });
-    }
-    const tail = style === 'chicago-author-date'
-      ? [publisher].filter(Boolean).join(', ')
-      : [publisher, year].filter(Boolean).join(', ');
-    nodes.push({ type: 'text', text: tail ? `. ${tail}.` : '.' });
-  }
-  return nodes;
-}
-
 /**
  * Load a manuscript directly from `<archive>/manuscripts/<msId>` with full chapter text.
  */
@@ -1491,6 +1311,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     kind: meta.kind || 'novel',
     author,
     language: options.language || meta.language || 'en',
+    style: typeof meta.style === 'string' && meta.style.trim() ? meta.style.trim() : '',
     epigraph: meta.epigraph || null,
     started: meta.started || todayIso(),
     parts,

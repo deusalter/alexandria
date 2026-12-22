@@ -401,7 +401,10 @@
     if (!w) return false;
     if (A.meta && !A.meta.chaptersOnDemand) return true;
     var expected = typeof w.chapterCount === 'number' ? w.chapterCount : 0;
-    if (expected === 0) return true;
+    if (expected === 0) {
+      if (A.meta && A.meta.indexing && A.meta.indexing.active) return false;
+      return true;
+    }
     var count = 0;
     for (var i = 0; i < A.texts.length; i++) {
       if (A.texts[i].workId === workId) count++;
