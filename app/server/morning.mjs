@@ -58,12 +58,12 @@ async function gather(archiveDir, archive, state, day) {
   const items = [], kinds = [];
   const [msId, nn] = String(state['last.studio'] || '').split('/'), ms = (archive.manuscripts || []).find((m) => m.id === msId);
   if (ms) {
-    const kept = state[`place.${ms.id}`], c = ms.chapters.find((x) => x.n === kept?.n) || ms.chapters.find((x) => x.n === Number(nn));
+    const at0 = state[`place.${ms.id}`], kept = at0?.kind === 'part' ? null : at0, c = ms.chapters.find((x) => x.n === kept?.n) || ms.chapters.find((x) => x.n === Number(nn));
     const body = String(c?.rawText ?? (c?.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
     if (body) kinds.push('writing');
     if (body && open(c.id) && open(ms.id)) {
       // The Studio counts from the head of the chapter: its mark, its name and the line they stand on.
-      const at = kept?.n === c.n && Number.isFinite(kept.at) ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length, to = at > 0 ? Math.min(at, body.length) : body.length;
+      const at = kept?.n === c.n && Number.isFinite(kept.at) ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length, to = at > 0 && /[\p{L}\p{N}]/u.test(body.slice(0, at)) ? Math.min(at, body.length) : body.length;
       items.push({ kind: 'writing', ref: c.id, title: `${ms.title}, ${c.title || c.n}`, text: body.slice(Math.max(0, to - 2400), to), what: 'What they are writing, up to where they stopped' });
     }
   }
