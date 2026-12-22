@@ -210,7 +210,6 @@ body.arranged #neat::before, body.arranged #neat::after { background: repeating-
 body.arranged #neat::before { top: -9px; } body.arranged #neat::after { bottom: -9px; }
 body.by-claude-code { --agc: #a87805; } body.by-codex { --agc: #264fad; } body.by-antigravity { --agc: #753399; }
 body.untouched #neat { box-shadow: 0 0 0 1px rgba(30,20,14,.85), 0 0 0 4px var(--paper), 0 0 0 4.6px rgba(30,20,14,.6); }
-body.proposing #stamp .who::after { content: " — proposal, not kept"; font-family: var(--serif); text-transform: none; letter-spacing: 0; font-style: italic; font-weight: 400; }
 
 /* the agents' lettering on the world: their own colour, their siglum, never the record's type */
 .lb.aname, .lb.anote { display: flex; align-items: center; gap: 5px; }
@@ -247,13 +246,13 @@ body.plate-portolan .lb.ag-codex .nm { color: #152e68; }
 #cartouche .by { font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
 #cartouche .tech { font-size: 12.5px; color: var(--umber); margin-top: 4px; border-top: .5px solid rgba(30,20,14,.35); padding-top: 4px; }
 
-/* leaves: errata (left), brief (bottom left), commission (centre), proposal (bottom right) */
+/* leaves: errata (left), brief (bottom left) */
 #errata { position: fixed; left: var(--ml); top: var(--mt); bottom: var(--mb); width: min(450px, calc(100vw - 24px)); box-sizing: border-box; overflow: auto; padding: 18px 22px 14px; background: var(--paper2); border-right: 1px solid rgba(30,20,14,.85); box-shadow: 4px 0 0 var(--paper2), 4.6px 0 0 rgba(30,20,14,.55), 14px 0 24px rgba(20,12,10,.18);
   opacity: 0; transform: translateX(-12px); transition: opacity .3s, transform .3s; pointer-events: none; font-size: 14px; line-height: 1.4; color: var(--ink2); z-index: 7; scrollbar-width: thin; }
 #errata.on { opacity: 1; transform: none; pointer-events: auto; }
-#errata h3, #commission h3 { font-family: var(--caps); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: 14px; margin: 0 0 6px; color: var(--ink); }
+#errata h3 { font-family: var(--caps); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: 14px; margin: 0 0 6px; color: var(--ink); }
 #errata h4 { font-weight: 500; font-style: italic; font-size: 14px; margin: 12px 0 3px; color: var(--ink); }
-#errata .small, #commission .small { font-size: 13px; color: var(--umber); margin: 0 0 8px; }
+#errata .small { font-size: 13px; color: var(--umber); margin: 0 0 8px; }
 #errata ol.log { list-style: none; margin: 0; padding: 0; }
 #errata ol.log li { padding: 5px 0 6px; border-bottom: .5px solid rgba(30,20,14,.22); }
 #errata ol.log li .no { font-family: var(--caps); font-weight: 700; color: var(--faint); margin-right: 2px; }
@@ -261,7 +260,6 @@ body.plate-portolan .lb.ag-codex .nm { color: #152e68; }
 #errata ol.log li .why { font-style: italic; color: var(--umber); font-size: 13px; margin: 2px 0 0 28px; }
 #errata ol.log li.refused { color: #7a2a1c; }
 #errata ol.log li.refused::before { content: "REFUSED"; font-family: var(--caps); font-weight: 700; letter-spacing: .12em; font-size: 11px; border: 1px solid #7a2a1c; padding: 0 4px; margin-right: 6px; }
-#errata ol.log li.prop { opacity: .75; }
 #errata ol.log li.none { font-style: italic; color: var(--faint); }
 #errata .btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 6px; }
 button { font-family: var(--serif); font-size: 14px; color: var(--ink); background: var(--paper); border: .8px solid rgba(30,20,14,.75); padding: 3px 10px 4px; cursor: pointer; }
@@ -274,26 +272,6 @@ button:hover { background: #e6dcc4; }
 #brief .hd { font-family: var(--caps); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 12.5px; color: var(--ink2); margin-bottom: 4px; }
 #brief .hd i { font-family: var(--serif); text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--faint); }
 #brief pre { margin: 0; font-family: var(--mono); font-size: 11px; line-height: 1.38; color: #2a1f16; white-space: pre-wrap; }
-#commission { position: fixed; left: 50%; top: calc(var(--mt) + 40px); width: min(500px, calc(100vw - 32px)); transform: translateX(-50%); padding: 16px 20px 12px; background: var(--paper2); border: .8px solid rgba(30,20,14,.8); box-shadow: 0 0 0 4px var(--paper2), 0 0 0 4.6px rgba(30,20,14,.5); z-index: 8; opacity: 0; pointer-events: none; transition: opacity .25s; }
-#commission.on { opacity: 1; pointer-events: auto; }
-#commission .tg { font-size: 15px; margin-bottom: 10px; } #commission .tg i { color: var(--faint); font-size: 13px; }
-#commission .ags { display: flex; gap: 6px; margin-bottom: 10px; }
-#commission .ag { flex: 1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; text-align: left; border-color: rgba(30,20,14,.4); }
-#commission .ag i { font-size: 12.5px; color: var(--faint); width: 100%; }
-#commission .ag.on { border: 1.5px solid var(--ac); background: #fbf7ec; }
-#commission ul.asks { list-style: none; margin: 0 0 8px; padding: 0; columns: 2; }
-#commission ul.asks li { padding: 4px 6px; cursor: pointer; font-size: 15px; font-style: italic; break-inside: avoid; }
-#commission ul.asks li:hover { background: rgba(93,42,50,.08); }
-#commission ul.asks li i { color: var(--faint); font-size: 12.5px; }
-#commission code { font-family: var(--mono); font-size: 12px; }
-#proposal { position: fixed; right: calc(var(--mr) + 14px); top: calc(var(--mt) + 14px); width: min(390px, calc(100vw - 28px)); padding: 10px 14px 10px; background: var(--paper2); border: 1.5px solid var(--ac); box-shadow: 0 0 0 3px var(--paper2), 0 0 0 3.6px rgba(30,20,14,.6), 0 8px 24px rgba(10,8,14,.35); z-index: 7; opacity: 0; transform: translateY(-8px); transition: opacity .4s, transform .4s; pointer-events: none; }
-#proposal.on { opacity: 1; transform: none; pointer-events: auto; }
-#proposal .hd { display: flex; align-items: center; gap: 6px; font-size: 14px; }
-#proposal .hd b { font-family: var(--caps); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-#proposal .q { font-size: 17px; font-style: italic; line-height: 1.32; margin: 6px 0 9px; color: var(--ink); }
-#proposal .btns { display: flex; align-items: center; gap: 8px; }
-#proposal .n { font-size: 12.5px; color: var(--faint); font-style: italic; margin-left: auto; }
-body.ambient #proposal.on { pointer-events: auto; }
 #legend p.changed { border-left: 3px solid var(--ac); padding-left: 8px; }
 
 /* ======== embed mode (?embed=1): edge-to-edge drawing, no title block or paper frame ======== */
@@ -311,7 +289,6 @@ body.embed #column .yl { left: auto; right: 20px; color: #f6f0e1; text-shadow: 0
 body.embed #column.show-yr .yl.now, body.embed #column.hovering .yl.hov { color: #fff; }
 body.embed #column .now-rule { left: -4px; width: 22px; border-top-color: #f6f0e1; }
 body.embed #column .now-rule::after { border-left-color: #f6f0e1; }
-body.embed #proposal { top: 48px; right: 14px; }
 body.embed #vscale { right: 64px; bottom: 12px; }
 body.embed #cartouche { left: 12px; bottom: 46px; }
 body.embed #brief { right: 14px; bottom: 14px; }
@@ -325,9 +302,7 @@ body.hosted #neat,
 body.hosted #title,
 body.hosted #column,
 body.hosted #errata,
-body.hosted #commission,
 body.hosted #brief,
-body.hosted #proposal,
 body.hosted #flash,
 body.hosted #tip .k,
 body.hosted #book,
@@ -335,7 +310,7 @@ body.hosted #search,
 body.hosted #vscale,
 body.hosted #cartouche { display: none !important; }
 body.hosted #labels { clip-path: none; }
-@media (prefers-reduced-motion: reduce) { #proposal, #errata, #legend, #commission, #book, .lb { transition-duration: .01s !important; } }
+@media (prefers-reduced-motion: reduce) { #errata, #legend, #book, .lb { transition-duration: .01s !important; } }
 </style>
 </head>
 <body>
@@ -348,7 +323,6 @@ body.hosted #labels { clip-path: none; }
   <div class="t1">ALEXANDRIA</div>
   <div id="controls">
     <div id="stamp" hidden></div>
-    <button id="btn-agent" type="button" class="ctl" title="Commission an agent (R)">Commission</button>
     <button id="btn-legend" type="button" class="ctl quiet" title="Legend &amp; keys (L)" aria-label="Legend and keys">?</button>
   </div>
 </div>
@@ -358,8 +332,6 @@ body.hosted #labels { clip-path: none; }
 <div id="legend"></div>
 <div id="errata"></div>
 <div id="brief"><div class="hd">What the model is given <i>· live, B to close</i></div><pre></pre></div>
-<div id="commission"></div>
-<div id="proposal"></div>
 <div id="vscale" hidden></div>
 <div id="cartouche" hidden></div>
 <div id="search" hidden><div class="lbl">Find a place</div><input type="text" spellcheck="false" placeholder="a record, a work, a massif"><ul id="results"></ul></div>

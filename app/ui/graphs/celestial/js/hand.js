@@ -133,18 +133,6 @@ export function createHand(K) {
     const nb = strongest(c); return `${agName(motifIdOf(c) + nb)}`;
   };
 
-  // ---------------------------------------------------------------- the three hands, for five requests
-  // Every request returns a list of directives computed from the data for the chosen constellation.
-  const REQUESTS = {
-    redraw: { words: 'redraw this constellation', any: true },
-    light: { words: 'make it the subject', any: true },
-    name: { words: 'name its asterisms', any: true },
-    years: { words: 'show me its years', any: true },
-    recompose: { words: 'recompose the whole plate', any: false },
-    folio: { words: 'hand-rubricated vellum folio', any: false },
-    twilight: { words: 'boreal twilight planisphere', any: false },
-  };
-
   function request(agent, kind, target) {
     const c = clusterOf(target);
     const tgt = c >= 0 ? { motif: motifIdOf(c) } : null;
@@ -279,7 +267,6 @@ export function createHand(K) {
   const base = EMPTY();
   const log = [];                // { d, words, refused, snap, view, batch }
   let queue = [], wait = 0, cursor = -1, batchSeq = 0;   // cursor: the log index being shown (-1 = latest)
-  let proposal = null;           // { agent, snap, from, reason, preBatchesLen, preView }
   let baseView = null, lastBaseView = null, lastRevertMs = -1e9;
   const activeBatches = [];      // stack of { bid, preView, preArr, logFrom }
   const views = (() => { try { return JSON.parse(localStorage.getItem('uranographia.views') || '[]'); } catch (e) { return []; } })();
@@ -481,7 +468,6 @@ export function createHand(K) {
         const restoreTo = baseView;
         arr = EMPTY();
         cursor = -1;
-        proposal = null;
         activeBatches.length = 0;
         if (restoreTo) { lastBaseView = restoreTo; baseView = null; }
         lastRevertMs = performance.now();
@@ -509,7 +495,7 @@ export function createHand(K) {
       queue = []; wait = 0;
       const d = list[0];
       const r = apply(d, !!opts.instant);
-      log.push({ d, words: words(d), refused: r.refused || null, snap: clone(arr), view: lastBaseView, proposal: false, batch: bid });
+      log.push({ d, words: words(d), refused: r.refused || null, snap: clone(arr), view: lastBaseView, batch: bid });
       K.onChange({ instant: !!opts.instant, manual: true });
       return { queued: 0, applied: 1, verbs: VERBS.map((v) => v[0]) };
     }
@@ -521,7 +507,7 @@ export function createHand(K) {
       if (hasUndoable) ensureBatchRecorded(bid, K.cameraState(), clone(arr), true);
       for (const d of list) {
         const r = apply(d, true);
-        log.push({ d, words: words(d), refused: r.refused || null, snap: clone(arr), view: K.cameraState(), proposal: !!d.proposal, batch: bid });
+        log.push({ d, words: words(d), refused: r.refused || null, snap: clone(arr), view: K.cameraState(), batch: bid });
       }
       K.onChange({ instant: true });
       return { queued: 0, applied: list.length, verbs: VERBS.map((v) => v[0]) };
@@ -545,7 +531,7 @@ export function createHand(K) {
       if (cursor >= 0) { arr = clone(log[cursor].snap); cursor = -1; }
       if (item.hasUndoable) ensureBatchRecorded(bid, K.cameraState(), clone(arr), false);
       const r = apply(d, false);
-      log.push({ d, words: words(d), refused: r.refused || null, snap: clone(arr), view: K.cameraState(), proposal: !!d.proposal, batch: bid });
+      log.push({ d, words: words(d), refused: r.refused || null, snap: clone(arr), view: K.cameraState(), batch: bid });
       wait = r.dur;
       K.onChange();
     }
@@ -555,7 +541,7 @@ export function createHand(K) {
   // ---------------------------------------------------------------- the record of what was done
   function stepTo(k) {
     if (k < 0 || k >= log.length) return false;
-    queue = []; wait = 0; proposal = null;
+    queue = []; wait = 0;
     cursor = k; arr = clone(log[k].snap); regrow();
     if (!arr.agents.length) {
       const restoreTo = baseView || log[k].view;
@@ -570,7 +556,7 @@ export function createHand(K) {
   }
   function stepBack() {
     if (!activeBatches.length) return { ok: false, empty: true, message: 'Nothing to step back.' };
-    queue = []; wait = 0; proposal = null;
+    queue = []; wait = 0;
     const b = activeBatches.pop();
     arr = clone(b.preArr);
     cursor = activeBatches.length ? Math.max(-1, b.logFrom - 1) : -1;
@@ -593,41 +579,12 @@ export function createHand(K) {
   function regrow() { for (const c of Object.keys(arr.fig)) K.growFigure(+c, arr.fig[c]); }
   function loadView(k) {
     const v = views[k]; if (!v) return;
-    queue = []; wait = 0; proposal = null;
+    queue = []; wait = 0;
     const bid = ++batchSeq;
     ensureBatchRecorded(bid, K.cameraState(), clone(arr), false);
     arr = clone(v.arr); regrow(); K.restoreCamera(v.cam, false);
     log.push({ d: { agent: 'owner', verb: 'keep', target: null, params: { name: v.name }, reason: 'returned to a kept view' }, words: `You returned to “${v.name}”`, refused: null, snap: clone(arr), view: v.cam, batch: bid });
     K.onChange({ manual: true });
-  }
-
-  // ---------------------------------------------------------------- unasked initiative (ambient)
-  function propose(agent, c) {
-    const kinds = ['redraw', 'name', 'light'];
-    const start = hash(agent + c + log.length) % kinds.length;
-    for (let t = 0; t < kinds.length; t++) {
-      const kind = kinds[(start + t) % kinds.length];
-      const list = request(agent, kind, c)
-        .filter((d) => !['frame', 'horizon', 'pause', 'epoch'].includes(d.verb))
-        .filter((d) => !isNoOp(d, arr))
-        .map((d) => ({ ...d, proposal: true }));
-      // skip any proposal that changes nothing substantive on the plate
-      const substantive = list.filter((d) => !checkDirective(d) && !['pause'].includes(d.verb));
-      if (!substantive.length) continue;
-      proposal = { agent, c, kind, snap: clone(arr), from: log.length, preBatchesLen: activeBatches.length, preBaseView: baseView, reason: (substantive.find((d) => d.verb === 'redraw' || d.verb === 'promote' || d.verb === 'rename') || substantive[0]).reason };
-      direct(list);
-      return proposal;
-    }
-    return null;
-  }
-  function keepProposal() { if (!proposal) return; for (let k = proposal.from; k < log.length; k++) log[k].proposal = false; proposal = null; K.onChange(); }
-  function dismissProposal() {
-    if (!proposal) return;
-    arr = proposal.snap;
-    log.splice(proposal.from);
-    activeBatches.length = proposal.preBatchesLen;
-    baseView = proposal.preBaseView;
-    regrow(); proposal = null; queue = []; wait = 0; K.onChange();
   }
 
   // ---------------------------------------------------------------- what the agent is given
@@ -654,8 +611,8 @@ export function createHand(K) {
   }
 
   return {
-    direct, tick, busy, request, REQUESTS, propose, keepProposal, dismissProposal, stepTo, stepBack, revertAll, loadView, describe, words, previewRefusals, isNoOp,
-    get arr() { return arr; }, base, get baseView() { return baseView; }, get log() { return log; }, get cursor() { return cursor; }, get proposal() { return proposal; }, views,
+    direct, tick, busy, request, stepTo, stepBack, revertAll, loadView, describe, words, previewRefusals, isNoOp,
+    get arr() { return arr; }, base, get baseView() { return baseView; }, get log() { return log; }, get cursor() { return cursor; }, views,
     clusterOf, nodeOf, nameFor, domKind, strongest, realOf, motifIdOf,
   };
 }

@@ -64,10 +64,9 @@ export function makeChoreo(ctx) {
     tempo: 1, order: null, figures: [], notes: [],
   });
   let state = baseState();
-  const log = [];        // { d, text, refused, proposal }
+  const log = [];        // { d, text, refused }
   let cursor = 0;        // how many of the log are applied
   let untouched = false;
-  let proposal = null;   // { agent, from, list, t }
   const kept = loadKept();
 
   // ---------------------------------------------------------------------------------------------
@@ -395,7 +394,7 @@ export function makeChoreo(ctx) {
           const camBefore = ctx.snapshot ? ctx.snapshot() : null;
           const s = JSON.parse(JSON.stringify(state));
           const r = applyTo(s, d);
-          const entry = { d: JSON.parse(JSON.stringify(d)), text: r.text || '', refused: r.refused || null, proposal: !!opt.proposal, t: Date.now(), batch: batchId, batchBefore, camBefore };
+          const entry = { d: JSON.parse(JSON.stringify(d)), text: r.text || '', refused: r.refused || null, t: Date.now(), batch: batchId, batchBefore, camBefore };
           log.push(entry); cursor = log.length;
           if (r.refused) refused.push({ index: idx, verb: String((d && d.verb) || ''), reason: String(r.refused) });
           else { applied++; state = s; untouched = false; arrangedSnap = null; }
@@ -474,7 +473,6 @@ export function makeChoreo(ctx) {
     }
     if (lastApp < 0) return false;
     runId++;
-    if (proposal) proposal = null;
     const bid = log[lastApp].batch;
     let target = lastApp;
     while (target > 0 && log[target - 1] && log[target - 1].batch === bid) target--;
@@ -496,7 +494,6 @@ export function makeChoreo(ctx) {
     lastRevertAt = performance.now();
     const b = baseline;
     lastBaseline = b ? { ...b } : null;
-    if (proposal) proposal = null;
     cursor = 0;
     state = baseState();
     untouched = false;
@@ -627,7 +624,7 @@ export function makeChoreo(ctx) {
     const full = opts === true || (opts && (opts.hover || opts.forDescribe));
     const F = state.f[c]; if (!F.by || !F.mark) return null;
     const ag = AGENTS[F.by]; if (!ag) return null;
-    const text = `${MARK[F.mark] || 'arranged by'} ${ag.short}${proposal ? ', proposed' : ''}`;
+    const text = `${MARK[F.mark] || 'arranged by'} ${ag.short}`;
     if (full) return { ag, text, glyph: AG_GLYPH[F.by] || '', kind: F.mark };
     // At rest: no repeated caption lines under folded, ordered, parted or thinned flocks.
     // Primary arranged flocks (placed, forward, lit) carry only the agent's quiet coloured glyph.
@@ -722,7 +719,7 @@ export function makeChoreo(ctx) {
       // figure title: placed above the track in open sky clear of birds, clamped strictly inside the viewport, with agent glyph & crisp halo
       const midX = fig.kind === 'rank' ? (minX + maxX) / 2 : top[0];
       const glyph = AG_GLYPH[fig.by] ? `${AG_GLYPH[fig.by]} · ` : '';
-      const t1 = fig.title, sig = ` — ${AGENTS[fig.by]?.short || ''}${proposal ? ', a proposal' : ''}`;
+      const t1 = fig.title, sig = ` — ${AGENTS[fig.by]?.short || ''}`;
       const f0 = `600 ${Math.max(11, 11.5 * sc) * dpr}px "Spectral", serif`;
       const f1 = `italic 400 ${18.5 * sc * dpr}px "Instrument Serif", serif`;
       const f2 = `italic 400 ${13 * sc * dpr}px "Spectral", serif`;
@@ -837,18 +834,6 @@ export function makeChoreo(ctx) {
     return L.join('\n');
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Requests: each agent answers the same request with its own hand. Generated from the data for any flock.
-  const REQUESTS = [
-    { id: 'gather', label: (t) => `gather what belongs with ${nm(t)}`, any: true },
-    { id: 'light', label: (t) => `make ${nm(t)} the evening’s subject`, any: true },
-    { id: 'connect', label: (t) => `show how ${nm(t)} reaches the rest`, any: true },
-    { id: 'clear', label: (t) => `clear the sky for ${nm(t)}`, any: true },
-    { id: 'order', label: () => 'set the sky in another order', any: false },
-    { id: 'night', label: () => 'let the night come', any: false },
-    { id: 'haar', label: () => 'let the sea-haar roll in', any: false },
-    { id: 'aurora', label: () => 'bring the northern lights', any: false },
-  ];
   function compose(agent, req, t) {
     if (!C || t == null || t < 0 || !cl[t]) return [];
     const a = AG_ALIAS[agent], T = nm(t), tie = ties(t);
@@ -1023,22 +1008,10 @@ export function makeChoreo(ctx) {
     return [];
   }
 
-  // a proposal, in ambient: performed as a preview, kept or dismissed by the owner, never silent
-  function propose(agent, req, t) {
-    const list = compose(agent, req, t).filter((d) => d.verb !== 'frame');
-    if (!list.length) return null;
-    proposal = { agent: AG_ALIAS[agent], req, t, from: cursor, list, reason: (list.find((d) => ['gather', 'order', 'promote', 'stream', 'light'].includes(d.verb) && d.reason) || list.find((d) => d.reason) || list[0]).reason };
-    direct(list, { proposal: true });
-    ctx.changed();
-    return proposal;
-  }
-  function keepProposal() { if (!proposal) return; const name = `${AGENTS[proposal.agent].short}: ${REQUESTS.find((r) => r.id === proposal.req).label(proposal.t)}`; proposal = null; direct([{ agent: 'owner', verb: 'keep', params: { name }, reason: 'Kept from a proposal.' }]); ctx.changed(); }
-  function dismissProposal() { if (!proposal) return; const from = proposal.from; proposal = null; runId++; queue = queue.then(() => { setCursor(from); log.length = from; ctx.changed(); }); ctx.changed(); }
-
   return {
-    direct, describe, compose, REQUESTS, propose, keepProposal, dismissProposal, update, markOf, isFolded, noteOf, offAxis, drawNotation, setCursor, stepBack, stepForward, revertAll, revertedRecently, toggleUntouched, recall, captureBaseline, clearBaseline,
-    busy: () => running > 0 || easing || !!proposal,
-    get log() { return log; }, get cursor() { return cursor; }, get untouched() { return untouched; }, get proposal() { return proposal; }, get state() { return state; }, get kept() { return kept; },
+    direct, describe, compose, update, markOf, isFolded, noteOf, offAxis, drawNotation, setCursor, stepBack, stepForward, revertAll, revertedRecently, toggleUntouched, recall, captureBaseline, clearBaseline,
+    busy: () => running > 0 || easing,
+    get log() { return log; }, get cursor() { return cursor; }, get untouched() { return untouched; }, get state() { return state; }, get kept() { return kept; },
     active, agentsInPlay, byName, json: () => JSON.stringify(log.slice(0, cursor).map((e) => e.d), null, 1),
   };
 }

@@ -1283,8 +1283,6 @@ window.addEventListener('keydown', (e) => {
   if (k === 'b' || k === 'B') { if (!HOSTED) toggleBrief(); return; }
   if (k === 'e' || k === 'E') { if (!HOSTED) toggleErrata(); return; }
   if (k === 'Backspace') { if (!HOSTED && window.graph) { e.preventDefault(); window.graph.stepBack(); } return; }
-  if ((k === 'k' || k === 'K') && hand.proposal) { keepProp(); return; }
-  if ((k === 'x' || k === 'X') && hand.proposal) { dismissProp(); return; }
   if (k === 'g' || k === 'G') { st.sky = !st.sky; return; }
   if (k === 'v' || k === 'V') { setDome(!st.dome); return; }
   if (k === 'a' || k === 'A') { setAmbient(true); return; }
@@ -1350,7 +1348,7 @@ function setDome(on) {
 //   risings and settings over the horizon, on the dome, as the sky turns through a sidereal day.
 // Between them the camera travels constellation to constellation (dwell at most ~14 s), quoting real records.
 const cap = $('caption'), capA = cap.querySelector('.cap-a'), capB = cap.querySelector('.cap-b');
-const amb = { act: -1, actT: 0, leg: 0, legs: 0, dwell: 0, cur: sky.pole, visited: [], capT: -1, capStage: 0, lastCap: -99, rnd: Math.random, year: 0, prevAlt: null, domeOwn: false, met: 0, propAge: 0 };
+const amb = { act: -1, actT: 0, leg: 0, legs: 0, dwell: 0, cur: sky.pole, visited: [], capT: -1, capStage: 0, lastCap: -99, rnd: Math.random, year: 0, prevAlt: null, domeOwn: false, met: 0 };
 const ACTS = ['open', 'legs', 'years', 'dome', 'legs'];
 const realByCluster = Array.from({ length: C }, () => []);
 for (let i = 0; i < n; i++) if (g.nodes[i].ref && /^(passage|memory|note|scene|hypothesis|discovery)$/.test(TYPES[typeIdx[i]])) realByCluster[comm[i]].push(i);
@@ -1464,7 +1462,6 @@ function updateAmbient(dt) {
     if (reduceMotion) { meteor.life = (meteor.life || 0) + dt; meteor.t = 1; if (meteor.life > 6) { meteor.a = meteor.b = -1; meteor.t = 0; meteor.life = 0; } }
     else { meteor.t += dt / 2.2; if (meteor.t > 2.4) { meteor.a = meteor.b = -1; meteor.t = 0; } }
   }
-  ambientProposals(dt);
   if (!st.ambient) return;
   amb.actT += dt;
   const act = ACTS[amb.act];
@@ -1506,11 +1503,8 @@ function updateAmbient(dt) {
     if (!cam.fly) {
       drift();
       if (!reduceMotion) cam.logST = cam.logS = cam.logS + Math.sin(st.time * 0.05) * 0.004 * dt;
-      // hold the constellation steady while a proposal is being shown so the viewer can see what K keeps
-      if (!hand.proposal) {
-        amb.dwell -= dt;
-        if (amb.dwell <= 0) nextLeg();
-      }
+      amb.dwell -= dt;
+      if (amb.dwell <= 0) nextLeg();
     }
     if (amb.capT >= 0) {
       amb.capT -= dt;
@@ -1938,20 +1932,10 @@ function computeAgentRim(plateR, cx0, cy0, plateA, us) {
   const a = arrNow();
   const lead = a.agents.length ? (a.lead || a.agents[a.agents.length - 1]) : null;
   if (!lead || plateA <= 0.05) return null;
-  const activeProp = !st.pristine && hand ? hand.proposal : null;
-  const propOnly = Boolean(activeProp && !activeProp.snap.agents.length);
-  const keptAgents = activeProp ? activeProp.snap.agents : a.agents;
   let lastRev = -1;
   if (hand) for (let k = hand.log.length - 1; k >= 0; k--) if (hand.log[k].d.verb === 'revert') { lastRev = k; break; }
-  const nErr = hand ? hand.log.slice(lastRev + 1).filter((e) => !e.refused && !e.proposal).length : 0;
-  let rimLabel;
-  if (propOnly) {
-    rimLabel = `PROPOSED BY ${AGENTS[activeProp.agent].name.toUpperCase()} · PREVIEW, NOT YET KEPT`;
-  } else if (activeProp) {
-    rimLabel = `EMENDED BY ${keptAgents.map((x) => AGENTS[x].name.toUpperCase()).join(' & ')} · PROPOSAL BY ${AGENTS[activeProp.agent].name.toUpperCase()}`;
-  } else {
-    rimLabel = `EMENDED BY ${a.agents.map((x) => AGENTS[x].name.toUpperCase()).join(' & ')} · ${liveTodayLabel().toUpperCase()} · ${nErr} ${nErr === 1 ? 'ERRATUM' : 'ERRATA'}`;
-  }
+  const nErr = hand ? hand.log.slice(lastRev + 1).filter((e) => !e.refused).length : 0;
+  const rimLabel = `EMENDED BY ${a.agents.map((x) => AGENTS[x].name.toUpperCase()).join(' & ')} · ${liveTodayLabel().toUpperCase()} · ${nErr} ${nErr === 1 ? 'ERRATUM' : 'ERRATA'}`;
   const rimFs = Math.round(12 * us);
   const rimFont = `${rimFs}px "IM Fell English SC"`;
   const rimR = plateR - 15 * us;
@@ -1963,7 +1947,7 @@ function computeAgentRim(plateR, cx0, cy0, plateA, us) {
   const sealX = cx0 + (rimR - 1 * us) * Math.cos(sealAng);
   const sealY = cy0 + (rimR - 1 * us) * Math.sin(sealAng);
   const sealBox = [sealX - sealR - 7, sealY - sealR - 7, sealX + sealR + 7, sealY + sealR + 7];
-  return { lead, a, propOnly, rimLabel, rimL, rimBoxes, sealX, sealY, sealR, sealBox, key: `${lead}:${rimLabel.length}` };
+  return { lead, a, rimLabel, rimL, rimBoxes, sealX, sealY, sealR, sealBox, key: `${lead}:${rimLabel.length}` };
 }
 const yearLabs = []; let yearStyle = "";
 const agentFigSegs = new Map();
@@ -2175,9 +2159,9 @@ function drawOverlay() {
     ctx.save();
     rimInfo.a.agents.forEach((ag, k) => {
       const span = (2 * Math.PI) / rimInfo.a.agents.length, a0 = -Math.PI / 2 + k * span + 0.02, a1 = a0 + span - 0.04;
-      ctx.strokeStyle = agentCss(ag, (rimInfo.propOnly ? 0.65 : 0.9) * plateA);
-      ctx.lineWidth = rimInfo.propOnly ? 1.8 : 2.4;
-      ctx.setLineDash(rimInfo.propOnly ? [3, 5] : [10, 3, 2, 3]);
+      ctx.strokeStyle = agentCss(ag, 0.9 * plateA);
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([10, 3, 2, 3]);
       ctx.beginPath(); ctx.arc(cx0, cy0, plateR - 6, a0, a1); ctx.stroke();
     });
     ctx.setLineDash([]);
@@ -3182,13 +3166,11 @@ function uiExclusionBoxes() {
     if (r.width > 1 && r.height > 1) boxes.push([r.left - pad, r.top - pad, r.right + pad, r.bottom + pad]);
   };
   if (!st.ambient) {
-    addEl(commission, 12);
     addEl(errata, 10);
     addEl(errataStamp, 10);
     addEl(legendBtn, 8);
     addEl($('title'), 8);
   }
-  addEl(proposalEl, 10);
   const a = arrNow();
   if (a.agents.length || (st.pristine && hand && hand.log.length)) {
     boxes.push([10, H - 72, Math.min(360, W * 0.45), H - 6]);
@@ -3733,26 +3715,15 @@ function drawHandChrome(cl, tm, plateR, cx0, cy0, plateA) {
   if (HOSTED) return;
   const a = arrNow(), us = uiScale();
   const lead = a.agents.length ? (a.lead || a.agents[a.agents.length - 1]) : null;
-  const activeProp = !st.pristine && hand ? hand.proposal : null;
-  const propOnly = Boolean(activeProp && !activeProp.snap.agents.length);
-  const keptAgents = activeProp ? activeProp.snap.agents : a.agents;
   if (lead) {
     const font = `italic ${Math.round(14 * us)}px "IM Fell English"`;
     const font2 = `italic ${Math.round(12 * us)}px "IM Fell English"`;
-    const s1 = propOnly
-      ? `Proposed by ${AGENTS[activeProp.agent].name}`
-      : activeProp
-        ? `Arranged by ${keptAgents.map((x) => AGENTS[x].name).join(', ')} (+ ${AGENTS[activeProp.agent].short} proposal)`
-        : `Arranged by ${a.agents.map((x) => AGENTS[x].name).join(', ')}`;
+    const s1 = `Arranged by ${a.agents.map((x) => AGENTS[x].name).join(', ')}`;
     const parts = [];
-    if (propOnly) {
-      parts.push('preview · K keeps · X dismisses');
-    } else {
-      if (a.order) parts.push(`zodiac by ${a.order.by}`);
-      if (a.fold) parts.push(`${a.fold.cs.length} folded, not removed`);
-      if (a.weight) parts.push(`${KINDS[a.weight.kind]} weighted`);
-      parts.push('U record · E errata');
-    }
+    if (a.order) parts.push(`zodiac by ${a.order.by}`);
+    if (a.fold) parts.push(`${a.fold.cs.length} folded, not removed`);
+    if (a.weight) parts.push(`${KINDS[a.weight.kind]} weighted`);
+    parts.push('U record · E errata');
     const s2 = parts.join(' · ');
     const w = Math.max(measure(font, s1), measure(font2, s2)) + 44 * us;
     const bh = Math.round(46 * us);
@@ -3760,9 +3731,7 @@ function drawHandChrome(cl, tm, plateR, cx0, cy0, plateA) {
     ctx.save();
     ctx.fillStyle = cl.halo + (st.theme ? '0.92)' : '0.86)'); ctx.fillRect(x, y, w, bh);
     ctx.strokeStyle = agentCss(lead, 0.8); ctx.lineWidth = 1;
-    if (propOnly) ctx.setLineDash([4, 3]);
     ctx.strokeRect(x + 0.5, y + 0.5, w - 1, bh - 1);
-    ctx.setLineDash([]);
     ctx.strokeRect(x + 3.5, y + 3.5, w - 7, bh - 7);
     drawSeal(lead, x + 20 * us, y + bh * 0.5, 9 * us);
     ctx.fillStyle = agentCss(lead, 1); ctx.font = font; ctx.fillText(s1, x + 36 * us, y + Math.round(21 * us));
@@ -3774,44 +3743,8 @@ function drawHandChrome(cl, tm, plateR, cx0, cy0, plateA) {
   }
 }
 
-// ------------------------------------------------------------------------------------------ the commission line, the errata, the brief
-const commission = $('commission'), cmTrigger = $('cm-trigger'), errata = $('errata'), errataStamp = $('errata-stamp'), briefEl = $('brief'), proposalEl = $('proposal');
-let cmAgent = 'claude', cmLockedTarget = -1;
-function commissionTarget() { return cmLockedTarget >= 0 ? cmLockedTarget : viewCentreCluster(); }
-let _cmTargetTxt = '', _cmVis = null, _cmKey = '';
-function renderCommission() {
-  if (HOSTED) return;
-  const c = commissionTarget();
-  const txt = (c >= 0 && clusterName[c]) ? clusterName[c] : '—';
-  if (txt !== _cmTargetTxt) { _cmTargetTxt = txt; commission.querySelector('#cm-target').textContent = txt; }
-  const vis = st.sel >= 0 ? 'hidden' : '';
-  if (vis !== _cmVis) { _cmVis = vis; commission.style.visibility = vis; }
-  const key = cmAgent + '|' + st.theme;
-  if (key !== _cmKey) {
-    _cmKey = key;
-    commission.querySelectorAll('[data-agent]').forEach((b) => { b.classList.toggle('on', b.dataset.agent === cmAgent); b.style.setProperty('--ag', AGENTS[b.dataset.agent][st.theme ? 'cssChart' : 'css']); });
-  }
-}
-commission.addEventListener('pointerenter', () => { cmLockedTarget = viewCentreCluster(); renderCommission(); });
-commission.addEventListener('pointerleave', () => { cmLockedTarget = -1; commission.classList.remove('open'); if (cmTrigger) cmTrigger.setAttribute('aria-expanded', 'false'); });
-commission.addEventListener('focusin', () => { if (cmLockedTarget < 0) cmLockedTarget = viewCentreCluster(); renderCommission(); });
-commission.addEventListener('focusout', (e) => { if (!commission.contains(e.relatedTarget)) { cmLockedTarget = -1; commission.classList.remove('open'); if (cmTrigger) cmTrigger.setAttribute('aria-expanded', 'false'); } });
-commission.addEventListener('click', (e) => {
-  if (e.target.closest('.cm-trigger')) {
-    cmLockedTarget = viewCentreCluster();
-    const open = commission.classList.toggle('open');
-    cmTrigger.setAttribute('aria-expanded', String(open));
-    renderCommission();
-    return;
-  }
-  const ag = e.target.closest('[data-agent]'); if (ag) { cmAgent = ag.dataset.agent; renderCommission(); return; }
-  const rq = e.target.closest('[data-req]'); if (!rq) return;
-  noteInput();
-  const c = commissionTarget();
-  commission.classList.remove('open');
-  if (cmTrigger) cmTrigger.setAttribute('aria-expanded', 'false');
-  hand.direct(hand.request(cmAgent, rq.dataset.req, c));
-});
+// ------------------------------------------------------------------------------------------ the errata and the brief
+const errata = $('errata'), errataStamp = $('errata-stamp'), briefEl = $('brief');
 function toggleErrata(forceOpen = null) {
   if (HOSTED) return;
   const wantOpen = forceOpen != null ? !!forceOpen : (errataMode !== 'open' && errataMode !== 'auto');
@@ -3862,11 +3795,11 @@ function renderErrata() {
     const ag = AGENTS[e.d.agent] ? e.d.agent : '';
     const col = ag ? AGENTS[ag][st.theme ? 'cssChart' : 'css'] : 'var(--ink2)';
     const cur = hand.cursor === k || (hand.cursor < 0 && k === log.length - 1);
-    return `<li data-step="${k}" class="${cur ? 'cur' : ''}${e.refused ? ' refused' : ''}${e.proposal ? ' prop' : ''}" style="--ag:${col}"><span class="no">${k + 1}</span><span class="w">${md(e.words)}${e.refused ? `<em class="rf">Refused: ${esc(e.refused)}</em>` : ''}${e.d.reason ? `<span class="why">${md(e.d.reason)}</span>` : ''}</span></li>`;
+    return `<li data-step="${k}" class="${cur ? 'cur' : ''}${e.refused ? ' refused' : ''}" style="--ag:${col}"><span class="no">${k + 1}</span><span class="w">${md(e.words)}${e.refused ? `<em class="rf">Refused: ${esc(e.refused)}</em>` : ''}${e.d.reason ? `<span class="why">${md(e.d.reason)}</span>` : ''}</span></li>`;
   }).join('');
   errata.querySelector('ol').innerHTML = items;
   errata.querySelector('.views').innerHTML = hand.views.length ? 'Kept views: ' + hand.views.map((v, k) => `<button data-view="${k}">${esc(v.name)}</button>`).join(' ') : '';
-  errata.querySelector('pre.json').textContent = JSON.stringify(log.map((e) => { const { proposal, ...d } = e.d; return d; }), null, 1);
+  errata.querySelector('pre.json').textContent = JSON.stringify(log.map((e) => e.d), null, 1);
   $('pristine-btn').classList.toggle('on', st.pristine);
   const ol = errata.querySelector('ol'); ol.scrollTop = ol.scrollHeight;
 }
@@ -3903,23 +3836,10 @@ function togglePristine(on = !st.pristine) {
   errataDirty = true;
 }
 function toggleBrief(on = briefEl.hidden) { if (HOSTED) return; briefEl.hidden = !on; if (on) briefEl.querySelector('pre').textContent = hand.describe(); }
-proposalEl.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.p === 'keep') keepProp(); else dismissProp(); });
-function keepProp() { hand.keepProposal(); proposalEl.hidden = true; amb.propAge = 0; errataDirty = true; }
-function dismissProp() { hand.dismissProposal(); proposalEl.hidden = true; amb.propAge = 0; errataDirty = true; }
-function showProposal(p) {
-  if (!p || HOSTED) return;
-  const col = AGENTS[p.agent][st.theme ? 'cssChart' : 'css'];
-  proposalEl.style.setProperty('--ag', col);
-  proposalEl.querySelector('.pa').innerHTML = `<span class="sig">${sigilSVG(p.agent, 30)}</span>${esc(AGENTS[p.agent].name)} proposes`;
-  proposalEl.querySelector('.pb').innerHTML = `${md(p.reason)}<span class="pt">Preview on ${esc(clusterName[p.c])} · not yet kept.</span>`;
-  proposalEl.hidden = false;
-  amb.propAge = 0;
-}
 window.graph = {
   direct: (list, opts) => { const r = hand.direct(list, opts); if (sched) sched.wake(); return r; },
   plan: (agent, request, target) => hand.request(agent, request, target ?? viewCentreCluster()),
-  ask: (agent, request, target) => { const r = hand.direct(hand.request(agent, request, target ?? viewCentreCluster())); if (sched) sched.wake(); return r; },
-  requests: Object.keys(hand.REQUESTS), verbs: VERBS.map(([verb, kind, does]) => ({ verb, kind, does })),
+  verbs: VERBS.map(([verb, kind, does]) => ({ verb, kind, does })),
   describe: () => hand.describe(), log: () => hand.log.map((e) => ({ ...e.d, words: e.words, refused: e.refused })),
   stepTo: (k) => { const r = hand.stepTo(k); if (sched) sched.wake(); return r; },
   stepBack: () => {
@@ -3931,7 +3851,6 @@ window.graph = {
   },
   revert: () => { lastRevertAt = performance.now(); hand.revertAll(); if (sched) sched.wake(); },
   pristine: (on) => { togglePristine(on); if (sched) sched.wake(); },
-  propose: (agent, target) => { const p = hand.propose(agent, hand.clusterOf(target ?? viewCentreCluster())); showProposal(p); if (sched) sched.wake(); return p; },
   keep: (name) => { const r = hand.direct([{ agent: 'owner', verb: 'keep', target: null, params: { name }, reason: '' }]); if (sched) sched.wake(); return r; },
   busy: () => hand.busy(),
 };
@@ -3955,44 +3874,8 @@ window.addEventListener('message', (e) => {
 
 function nameKey() { const a = arrNow(); return Object.keys(a.names).map((c) => c + a.names[c].name).join(','); }
 function nameText(c) { const a = arrNow(); return (a.names[c] ? a.names[c].name : clusterName[c]).toUpperCase(); }
-// unasked initiative: in ambient, now and then an agent proposes an arrangement on the constellation in view
-const prop = { t: Q.get('propose') === '1' ? -5 : -20, k: 0 };
-function ambientProposals(dt) {
-  if (!st.ambient || !hand || hand.busy()) return;
-  if (hand.proposal) {
-    amb.propAge += dt;
-    if (amb.propAge > 22) dismissProp();
-    return;
-  }
-  prop.t += dt;
-  if (prop.t < 0) return;
-  // Wait briefly until ambient is at opera glass (legs) or ready to surface the proposal visibly
-  const agent = AGENT_IDS[prop.k++ % 3];
-  const ranked = [...Array(C).keys()].filter((x) => x !== sky.pole).sort((a, b) => sky.members[b].length - sky.members[a].length);
-  const cands = [];
-  const pref = st.focusCluster >= 0 ? st.focusCluster : amb.cur;
-  if (pref >= 0 && pref !== sky.pole) cands.push(pref);
-  for (let i = 0; i < Math.min(6, ranked.length); i++) { const x = ranked[(prop.k + i) % Math.min(6, ranked.length)]; if (!cands.includes(x)) cands.push(x); }
-  let p = null, chosen = -1;
-  for (const c of cands) { p = hand.propose(agent, c); if (p) { chosen = c; break; } }
-  if (!p) { prop.t = -12; return; }
-  prop.t = -42;
-  // Always surface the proposal where it can be seen: if at far zoom, glide smoothly into opera glass on the target constellation
-  if (wFar > 0.35 || st.focusCluster !== chosen) {
-    st.focusCluster = chosen;
-    const s = (W * 0.6) / (sky.rho[chosen] * 2.5);
-    flyTo(sky.centre[chosen], s, { slow: 1.1, rho: 1.1 });
-  }
-  showProposal(p);
-  caption(`${AGENTS[agent].name.toUpperCase()} PROPOSES`, `${md(p.reason)}<span class="who">preview on ${esc(clusterName[chosen])} · K keeps · X dismisses</span>`);
-}
-// ?arrange=agent:request:target[,agent:request:target] performs on load (for reproducible captures)
-if (Q.get('arrange')) {
-  const steps = Q.get('arrange').split(',').map((x) => x.split(':'));
-  setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); if (sched) sched.wake(); }, reduceMotion ? 50 : 2600);
-}
 window.__atlas = { names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
-let lastErr = 0, lastCm = 0, lastEpochTxt = '', lastInstTxt = '', lastZoomedCls = null, lastErrataCls = null;
+let lastErr = 0, lastEpochTxt = '', lastInstTxt = '', lastZoomedCls = null, lastErrataCls = null;
 let lastScopeT = 0, lastOffT0 = 0, lastOffT1 = 0, lastFT = 0, lastFcT = 0;
 function frame(now, dt, wind) {
   const t0w = performance.now();
@@ -4038,7 +3921,6 @@ function frame(now, dt, wind) {
     cachedErrataW = (!HOSTED && !errata.hidden && !errata.classList.contains('folded')) ? errata.offsetWidth : 0;
     if (!briefEl.hidden) briefEl.querySelector('pre').textContent = hand.describe();
   }
-  if (now - lastCm > 400 && (now - wheelGesture.lastT) > 350) { renderCommission(); lastCm = now; }
   // the projection: chart ↔ dome, composition offset, the eyepiece
   if (!(cam.fly && cam.fly.turn && cam.fly.k1 != null)) {
     const kT = st.dome ? 1 : 0; cam.k += (kT - cam.k) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.45)); if (Math.abs(kT - cam.k) < 1e-4) cam.k = kT;
@@ -4126,7 +4008,7 @@ function isBusy() {
   if (Math.abs(lastFT - st.focusOn) > 0.003 || Math.abs(lastFcT - st.focusClusterOn) > 0.003) return true;
   if (focusDirty || hoverCand !== st.hover || labelsFading) return true;
   if (st.ambient || meteor.a >= 0) return true;
-  if (hand && (hand.busy() || hand.proposal)) return true;
+  if (hand && hand.busy()) return true;
   if (arrEasing || errataDirty || toastT > 0) return true;
   if (!HOSTED && errataMode === 'auto' && !hand.busy() && !errataHover && !st.ambient) return true;
   if (pendingTheme !== null || dissolveA > 0 || leafShot) return true;

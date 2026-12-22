@@ -167,7 +167,7 @@ body.ambient #mast, body.ambient #colophon, body.ambient #tools, body.ambient #p
 body.ambient #gl { cursor: none; }
 #fail { position: fixed; inset: 0; display: grid; place-items: center; background: var(--paper); font: 400 20px/1.5 "Literata", serif; text-align: center; padding: 20vh 20vw; }
 #fail h2 { font: 400 40px "Redaction 50", serif; margin: 0 0 12px; }
-/* the agent's hand: its sign, the press log, and an unasked proposal */
+/* the agent's hand: its sign and the press log */
 #stamp { position: fixed; right: 24px; top: 20px; max-width: min(380px, calc(100vw - 48px)); background: var(--paper); border: 1px solid var(--ac, var(--ink)); border-left-width: 6px; padding: 5px 10px; pointer-events: auto; cursor: pointer; font: 11px/1.45 "Departure Mono", monospace; text-transform: uppercase; z-index: 6; }
 #panel:not([hidden]) ~ #stamp { right: calc(min(452px, 34vw) + 44px); }
 #stamp .summary { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
@@ -178,7 +178,7 @@ body.ambient #gl { cursor: none; }
 #stamp:hover .details, #stamp.open .details { display: block; }
 #stamp .ln { text-transform: none; font: 400 12.5px/1.38 "Literata", serif; margin: 2px 0; }
 #stamp .k { margin-top: 6px; display: flex; gap: 10px; flex-wrap: wrap; } #stamp .k span[data-act] { cursor: pointer; } #stamp .k span[data-act]:hover { background: var(--ink); color: var(--paper); }
-#stamp kbd, #press kbd, #proposal kbd { font: inherit; border: 1px solid currentColor; padding: 0 3px; }
+#stamp kbd, #press kbd { font: inherit; border: 1px solid currentColor; padding: 0 3px; }
 #stamp.orig { border-color: var(--ink); border-left-width: 1px; }
 #press { position: fixed; left: 24px; bottom: 18px; width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 120px); overflow: auto; scrollbar-width: thin; background: var(--paper); border: 1px solid var(--ink); padding: 8px 10px;
   font: 11px/1.48 "Departure Mono", monospace; text-transform: uppercase; -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); z-index: 7; }
@@ -189,11 +189,7 @@ body.ambient #gl { cursor: none; }
 #press .h .hctl { display: flex; gap: 6px; align-items: center; }
 #press .h .hctl span { cursor: pointer; padding: 0 4px; border: 1px solid var(--ink); line-height: 1.3; }
 #press .h .hctl span:hover { background: var(--ink); color: var(--paper); }
-#press .order { margin: 7px 0 5px; } #press .order b { font-weight: 400; background: var(--ink); color: var(--paper); padding: 0 4px; text-transform: none; }
-#press .ag { display: flex; gap: 5px; margin: 5px 0; flex-wrap: wrap; } #press .ag span { border: 1px solid var(--ac); color: var(--ac); padding: 0 5px; cursor: pointer; }
-#press .ag span.on { background: var(--ac); color: var(--paper); }
 #press ol { list-style: none; margin: 0; padding: 0; }
-#press .rq li { padding: 1px 0; cursor: pointer; } #press .rq li:hover { background: var(--ink); color: var(--paper); } #press .rq i { font-style: normal; opacity: 0.7; }
 #press .log { border-top: 1px solid var(--ink); margin-top: 6px; padding-top: 4px; max-height: 220px; overflow: auto; }
 #press .log li { display: grid; grid-template-columns: 20px 84px 1fr; column-gap: 5px; padding: 2px 0; border-left: 3px solid var(--ac); padding-left: 5px; margin: 2px 0; }
 #press .log li.refused { border-left-color: var(--red); }
@@ -205,9 +201,6 @@ body.ambient #gl { cursor: none; }
 #press .ctl span, #press .views span { cursor: pointer; } #press .ctl span:hover, #press .ctl span.on, #press .views span:hover { background: var(--ink); color: var(--paper); }
 #press .views { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px 9px; } #press .views span { border-bottom: 1px solid var(--ink); text-transform: none; }
 #press pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font: 10.5px/1.35 "Departure Mono", monospace; text-transform: none; border-top: 1px solid var(--ink); padding-top: 6px; white-space: pre; }
-#proposal { position: fixed; right: 24px; bottom: 52px; width: min(350px, calc(100vw - 32px)); background: var(--paper); border: 1px solid var(--ac); border-left-width: 6px; padding: 9px 11px; font: 11px/1.45 "Departure Mono", monospace; text-transform: uppercase; -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); z-index: 7; }
-#proposal .who { color: var(--ac); } #proposal .why { text-transform: none; font: italic 400 14.5px/1.38 "Literata", serif; margin: 5px 0 7px; }
-#proposal .k { display: flex; gap: 14px; } #proposal .k span { cursor: pointer; }
 body.ambient #press { display: none !important; }
 /* embed mode (?embed=1): edge-to-edge drawing inside an iframe */
 body.embed #mast, body.embed .crop, body.embed .reg { display: none !important; }
@@ -217,12 +210,11 @@ body.embed #panel:not([hidden]) ~ #stamp { right: calc(min(380px, 38vw) + 24px);
 body.embed #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
 body.embed #press { left: 12px; bottom: 12px; max-height: calc(100vh - 36px); }
 body.embed #panel { right: 12px; top: 12px; bottom: 48px; width: min(380px, 38vw); padding: 16px 18px 14px; }
-body.embed #proposal { right: 12px; bottom: 44px; }
 body.embed #hud { right: 12px; top: 12px; }
 body.embed #colophon { left: 12px; bottom: 12px; }
 /* hosted mode (?embed=1&hosted=1): shell owns all chrome; keep only the picture and in-picture marks */
 body.hosted #mast, body.hosted .crop, body.hosted .reg, body.hosted #tools,
-body.hosted #stamp, body.hosted #press, body.hosted #proposal, body.hosted #flash,
+body.hosted #stamp, body.hosted #press, body.hosted #flash,
 body.hosted #colophon, body.hosted #panel, body.hosted #page, body.hosted #search, body.hosted #glass { display: none !important; }
 body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
 [hidden] { display: none !important; }
@@ -261,7 +253,7 @@ body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
   <button id="searchBtn" type="button" title="Find motif, book, or word (/)" aria-label="Find">
     <svg viewBox="0 0 12 12" shape-rendering="crispEdges"><path d="M4 1h3v1H4zm-2 1h2v1H2zm5 0h1v2H7zm1 2h1v3H8zM1 4h1v3H1zm1 3h2v1H2zm2 1h3v1H4zm3-1h1v1H7zm1 1h1v1H8zm1 1h1v1H9zm1 1h1v1h-1z"/></svg>
   </button>
-  <button id="pressBtn" type="button" title="Agents &amp; press log (J)" aria-label="Agents and press log">
+  <button id="pressBtn" type="button" title="Press log (J)" aria-label="Press log">
     <svg viewBox="0 0 12 12" shape-rendering="crispEdges"><path d="M5 1h2v2H5zm0 8h2v2H5zM1 5h2v2H1zm8 0h2v2H9zM4 4h4v4H4z"/></svg>
   </button>
   <button id="helpBtn" type="button" title="Legend &amp; keys (? or L)" aria-label="Legend and keys">?</button>
@@ -270,7 +262,6 @@ body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
 <aside id="panel" hidden></aside>
 <div id="stamp" hidden></div>
 <div id="press" hidden></div>
-<div id="proposal" hidden></div>
 
 <div id="search" hidden>
   <div class="row"><span>FIND</span><input id="q" autocomplete="off" spellcheck="false" placeholder="a motif, a book, a date, a word"></div>
@@ -323,12 +314,12 @@ body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
     <kbd>ENTER</kbd><span>Open page (or double-click)</span>
     <kbd>SHIFT</kbd><span>Hold for finer-grain loupe</span>
     <kbd>/</kbd><span>Find motif, book, date or word</span>
-    <kbd>J</kbd><span>Agents &amp; press log (Tab agent · 1–5 request)</span>
+    <kbd>J</kbd><span>Press log</span>
     <kbd>⌫</kbd><span>Step back one agent request</span>
     <kbd>O</kbd><span>Hold for untouched original plate</span>
     <kbd>D</kbd><span>Toggle decoration</span>
     <kbd>C</kbd><span>Cycle ink (proof / night / cyanotype)</span>
-    <kbd>A</kbd><span>Ambient mode (K keep · X dismiss proposal)</span>
+    <kbd>A</kbd><span>Ambient mode</span>
     <kbd>P</kbd><span>Timing HUD &amp; colophon</span>
     <kbd>L / ?</kbd><span>Legend &amp; keys</span>
     <kbd>ESC</kbd><span>Back out</span>

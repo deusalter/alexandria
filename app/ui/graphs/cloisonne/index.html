@@ -209,15 +209,10 @@ body.nodecor .bname { background: #131211; border-color: rgba(212, 200, 178, .38
 #record h3 { font-family: var(--caps); font-weight: 500; letter-spacing: .2em; text-transform: uppercase; font-size: 13px; margin: 0 0 2px; }
 #record h4 { font-family: var(--caps); font-weight: 500; letter-spacing: .14em; text-transform: uppercase; font-size: 13px; margin: 14px 0 6px; padding-bottom: 3px; border-bottom: 1px solid var(--rule); color: var(--ivory); }
 #record .sub { font-size: 13px; color: var(--muted); font-style: italic; }
-#record .who { display: flex; gap: 6px; margin: 8px 0 8px; }
-#record .who button, #record .acts button, #record .reqs button, #proposal button { font: 500 13px var(--caps); letter-spacing: .08em; color: var(--ivory); background: #1b1815; border: 1px solid rgba(241,232,212,.2); padding: 4px 9px; cursor: pointer; }
-#record .who button.on { border-color: currentColor; background: #262019; }
-#record .who button.a1 { color: var(--cu); } #record .who button.a2 { color: var(--sn); } #record .who button.a3 { color: var(--vd); }
-#record .temper { font-size: 13px; font-style: italic; color: var(--ivory2); min-height: 2.6em; }
+#record .acts button, #record .reqs button { font: 500 13px var(--caps); letter-spacing: .08em; color: var(--ivory); background: #1b1815; border: 1px solid rgba(241,232,212,.2); padding: 4px 9px; cursor: pointer; }
 #record .reqs { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 #record .reqs button { text-align: left; font: italic 15px var(--serif); letter-spacing: 0; padding: 5px 10px; }
-#record .reqs button:hover, #record .acts button:hover, #proposal button:hover { background: #2a241e; }
-#record .reqs button:disabled { opacity: .45; cursor: wait; }
+#record .reqs button:hover, #record .acts button:hover { background: #2a241e; }
 #record ol { margin: 0; padding: 0 0 0 0; list-style: none; counter-reset: st; font-size: 13.5px; line-height: 1.38; color: var(--ivory2); }
 #record ol li { counter-increment: st; padding: 5px 0 5px 28px; position: relative; border-bottom: 1px dotted rgba(241,232,212,.1); }
 #record ol li::before { content: counter(st); position: absolute; left: 0; top: 5px; font-family: var(--caps); font-size: 13px; color: var(--muted); }
@@ -231,18 +226,10 @@ body.nodecor .bname { background: #131211; border-color: rgba(212, 200, 178, .38
 #record .empty { font-size: 13.5px; font-style: italic; color: var(--muted); }
 #record details summary { cursor: pointer; font-family: var(--caps); font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--ivory2); margin-top: 12px; }
 #figs { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
-#proposal { position: fixed; right: 30px; bottom: 82px; width: 380px; z-index: 7; background: rgba(12, 10, 9, .96); border: 1px solid rgba(241,232,212,.2); box-shadow: inset 0 0 0 4px #070606, 0 10px 40px rgba(0,0,0,.6); padding: 14px 18px 12px; opacity: 0; transform: translateY(8px); transition: opacity .6s, transform .6s; }
-#proposal[hidden] { display: none; }
-#proposal.on { opacity: 1; transform: none; }
-#proposal .ph { font-family: var(--caps); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; }
-#proposal .pt { font-size: 18px; font-style: italic; color: var(--ivory); margin: 4px 0 4px; line-height: 1.3; }
-#proposal .pr { font-size: 13.5px; color: var(--ivory2); line-height: 1.4; }
-#proposal .pn { font-size: 13px; color: var(--muted); font-style: italic; margin-top: 6px; }
-#proposal .pb { display: flex; gap: 8px; margin-top: 10px; }
 #fade { position: fixed; inset: 0; background: #070606; opacity: 0; pointer-events: none; z-index: 1; transition: opacity .25s; }
 /* reduced motion: nothing glides; changes are cuts or short fades */
 html.rm *, html.rm *::before, html.rm *::after { transition-duration: .12s !important; transition-delay: 0s !important; animation: none !important; scroll-behavior: auto !important; }
-html.rm #detail, html.rm #legend, html.rm #proposal { transform: none !important; }
+html.rm #detail, html.rm #legend { transform: none !important; }
 /* ---- embed mode (?embed=1): edge-to-edge glass, no stone frame or title */
 body.embed #frame, body.embed #title { display: none; }
 body.embed #keybtn { right: 12px; top: 10px; padding: 3px 8px; background: rgba(10, 9, 8, .72); border-color: rgba(241, 232, 212, .22); font-style: normal; }
@@ -254,11 +241,10 @@ body.embed #scrub .track { width: 136px; }
 body.embed #detail { right: 12px; top: 12px; bottom: 52px; }
 body.embed #legend, body.embed #record { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
 body.embed #search { bottom: 54px; }
-body.embed #proposal { right: 12px; bottom: 54px; }
 body.embed #flash { top: 48px; }
 body.embed #hud { right: 12px; top: 44px; }
 /* ---- hosted mode (?embed=1&hosted=1): shell owns all chrome, log, stamp and commissioning */
-body.hosted #frame, body.hosted #title, body.hosted #keybtn, body.hosted #plaque, body.hosted #scrub, body.hosted #flash, body.hosted #hud, body.hosted #record, body.hosted #proposal, body.hosted #loading, body.hosted #detail, body.hosted #search, body.hosted #page { display: none !important; }
+body.hosted #frame, body.hosted #title, body.hosted #keybtn, body.hosted #plaque, body.hosted #scrub, body.hosted #flash, body.hosted #hud, body.hosted #record, body.hosted #loading, body.hosted #detail, body.hosted #search, body.hosted #page { display: none !important; }
 body.hosted #detail { right: 12px; top: 12px; bottom: 12px; }
 body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
 body.hosted #search { bottom: 20px; }
@@ -266,7 +252,6 @@ body.hosted #search { bottom: 20px; }
   #detail { width: 320px; }
   #legend { width: 380px; }
   #record { width: 340px; }
-  #proposal { width: 330px; }
 }
 </style>
 </head>
@@ -293,7 +278,6 @@ body.hosted #search { bottom: 20px; }
 <div id="caption"></div>
 <div id="plaque"></div>
 <div id="record" class="chrome" hidden></div>
-<div id="proposal" hidden></div>
 <div id="loading"><div class="t1"></div><div class="t2">drawing the cartoon</div></div>
 <div id="nogl" hidden>This window needs WebGL2, which this browser could not provide.</div>
 

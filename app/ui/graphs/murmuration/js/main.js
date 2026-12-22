@@ -1132,7 +1132,7 @@ function pickFlock(px, py) {
 
 // ------------------------------------------------------------------------------------------------
 // One occupancy model for everything set in type: chrome first, then captions, then labels.
-const CHROME_IDS = ['#colophon', '#arr-mark', '#hints', '#detail', '#legend', '#ambcap', '#search', '#hud', '#score', '#conduct', '#proposal'];
+const CHROME_IDS = ['#colophon', '#arr-mark', '#hints', '#detail', '#legend', '#ambcap', '#search', '#hud', '#score'];
 let chromeRects = [], chromeClock = 0, ambRect = null, ambInk = 0, ambBusy = 0, ambMoving = false, ambPos = 'bl';
 function measureChrome() {
   chromeRects = [];
@@ -1926,10 +1926,7 @@ function resetView() { if (typeof choreo !== 'undefined') choreo.clearBaseline()
 let dPress = 0, aPress = 0, sPress = 0, uPress = 0;
 window.addEventListener('keydown', (e) => {
   if (ui.search || e.ctrlKey || e.metaKey) return;
-  if (choreo.proposal && (e.key === 'k' || e.key === 'K')) { choreo.keepProposal(); e.preventDefault(); return; }
-  if (choreo.proposal && e.key === 'Escape') { choreo.dismissProposal(); e.preventDefault(); return; }
   if (ui.ambient) { stopAmbient(); e.preventDefault(); return; }     // any key returns control
-  if (ui.conduct) return;
   const k = e.key.toLowerCase();
   if (ui.page >= 0) { if (k === 'escape' || k === 'backspace') { e.preventDefault(); closePage(); } return; }
   switch (k) {
@@ -1945,7 +1942,6 @@ window.addEventListener('keydown', (e) => {
     case 'p': ui.hud = !ui.hud; $('#hud').classList.toggle('on', ui.hud); chromeDirty = true; return;
     case 'l': case '?': ui.legend = !ui.legend; $('#legend').classList.toggle('on', ui.legend); chromeDirty = true; return;
     case '/': e.preventDefault(); openSearch(); return;
-    case 'c': case '@': if (!HOSTEDQ) { e.preventDefault(); openConduct(); } return;
     case '[':
       if (!choreo.stepBack()) toast('nothing to step back');
       else { scoreCollapsed = false; scoreLastActAt = performance.now(); scoreDirty = true; }
@@ -2349,7 +2345,7 @@ function updateMarks() {
   });
 }
 function drawNotationLayer() {
-  const want = ui.deco && (choreo.active() || choreo.proposal) && !choreo.untouched;
+  const want = ui.deco && choreo.active() && !choreo.untouched;
   if (!want && !notationOn) return;
   const w = Math.round(W * DPR), h = Math.round(H * DPR);
   if (notation.width !== w || notation.height !== h) { notation.width = w; notation.height = h; }
@@ -2367,10 +2363,10 @@ function updateArrMark() {
   // Keep only one arrangement stamp on screen: when #score is shown (expanded or collapsed to its one-line stamp),
   // #arr-mark stays hidden so "arranged by X" is never repeated in two corners. In hosted mode, all chrome is hidden.
   const scoreShown = !HOSTEDQ && !ui.ambient && (choreo.log.length || choreo.kept.length);
-  const show = !HOSTEDQ && !scoreShown && ui.deco && ui.page < 0 && (choreo.active() || choreo.untouched) && !(ui.ambient && choreo.proposal);
+  const show = !HOSTEDQ && !scoreShown && ui.deco && ui.page < 0 && (choreo.active() || choreo.untouched);
   const ags = show ? choreo.agentsInPlay() : [];
   const isNight = document.body.classList.contains('night');
-  const key = show ? `${choreo.untouched ? 'u' : 'a'}|${ags.map((a) => a.cls).join(',')}|${choreo.proposal ? 1 : 0}|${isNight ? 1 : 0}` : '';
+  const key = show ? `${choreo.untouched ? 'u' : 'a'}|${ags.map((a) => a.cls).join(',')}|${isNight ? 1 : 0}` : '';
   if (key === arrMarkKey) return;
   arrMarkKey = key;
   arrMarkEl.classList.toggle('on', show);
@@ -2381,7 +2377,7 @@ function updateArrMark() {
   } else {
     const primary = ags[0];
     arrMarkEl.style.borderLeftColor = primary ? (isNight ? primary.night : primary.col) : 'var(--ink2)';
-    arrMarkEl.innerHTML = `arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'you'}${choreo.proposal ? ' (proposal)' : ''} · <button type="button" class="u-btn"><kbd>U</kbd> untouched</button>`;
+    arrMarkEl.innerHTML = `arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'you'} · <button type="button" class="u-btn"><kbd>U</kbd> untouched</button>`;
   }
   chromeDirty = true;
 }
@@ -2442,56 +2438,6 @@ scoreEl.addEventListener('click', (e) => {
   if (scoreEl.classList.contains('collapsed')) { scoreCollapsed = false; scorePinned = true; scoreLastActAt = performance.now(); scoreDirty = true; chromeDirty = true; }
 });
 let briefClock = 0;
-// the summons: one typeset line, "@claude gather"
-// Lock the target flock when the prompt opens so it always acts on what the person chose.
-const cInput = $('#conduct input'), cList = $('#conduct ol');
-let cOpts = [], cIdx = 0, conductTarget = -1;
-function openConduct() { if (!C) return; conductTarget = targetFlock(); ui.conduct = true; $('#conduct').classList.add('on'); cInput.value = ''; renderConduct(); setTimeout(() => cInput.focus(), 0); chromeDirty = true; }
-function closeConduct() { ui.conduct = false; $('#conduct').classList.remove('on'); cInput.blur(); chromeDirty = true; }
-function renderConduct() {
-  const t = conductTarget >= 0 ? conductTarget : targetFlock(), q = cInput.value.toLowerCase().trim();
-  if (t < 0 || !cl[t]) return;
-  const all = [];
-  for (const r of choreo.REQUESTS) for (const a of ['claude-code', 'codex', 'antigravity']) all.push({ a, r, text: `@${a === 'claude-code' ? 'claude' : a} ${r.label(t)}` });
-  cOpts = all.filter((o) => !q || q.split(/\s+/).every((w) => o.text.toLowerCase().includes(w))).slice(0, 9); cIdx = 0;
-  $('#conduct label').textContent = `Ask an agent to arrange the sky · about ${cl[t].name}`;
-  cList.innerHTML = cOpts.map((o, i) => `<li class="${i === cIdx ? 'on' : ''}"><span class="h-${AGENTS[o.a].cls}">@${o.a === 'claude-code' ? 'claude' : o.a}</span> ${esc(o.r.label(t))}</li>`).join('');
-}
-cInput.addEventListener('input', renderConduct);
-cInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeConduct(); e.preventDefault(); return; }
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { cIdx = (cIdx + (e.key === 'ArrowDown' ? 1 : cOpts.length - 1)) % Math.max(1, cOpts.length); cList.querySelectorAll('li').forEach((li, i) => li.classList.toggle('on', i === cIdx)); e.preventDefault(); return; }
-  if (e.key === 'Enter' && cOpts[cIdx]) { const o = cOpts[cIdx]; const tgt = conductTarget >= 0 ? conductTarget : targetFlock(); closeConduct(); request(o.a, o.r.id, tgt); e.preventDefault(); }
-  e.stopPropagation();
-});
-function request(agent, req, t = targetFlock()) { if (!C || t < 0 || !cl[t]) return Promise.resolve({ ok: false, applied: 0, refused: [] }); const before = snapshotView(); select(-1); lastFlock = t; return choreo.direct(choreo.compose(agent, req, t), { before }); }
-// ambient: now and then an agent proposes an arrangement of its own
-const propEl = $('#proposal');
-let propClock = 0, propN = 0, propT = 0;
-function updateProposal(dt) {
-  const P = choreo.proposal;
-  propEl.classList.toggle('on', !!P && ui.deco);
-  if (P) {
-    if (!propEl.dataset.k || propEl.dataset.k !== String(propN)) {
-      propEl.dataset.k = String(propN);
-      const ag = AGENTS[P.agent];
-      propEl.innerHTML = `<span class="who h-${ag.cls}">${ag.short} proposes</span><p>${esc(P.reason)}</p><b><kbd>K</kbd> keep it · <kbd>Esc</kbd> let it go</b>`;
-    }
-    propT += dt;
-    if (propT > (REDUCED ? 30 : 22)) choreo.dismissProposal();
-    return;
-  }
-  if (!ui.ambient) { propClock = 0; return; }
-  propClock += dt;
-  if (propClock > (propN === 0 ? 20 : 48) && amb.cur >= 0) {
-    propClock = 0; propT = 0;
-    const agent = ['antigravity', 'claude-code', 'codex'][propN % 3], req = ['gather', 'light', 'connect', 'order'][Math.floor(propN / 3 + propN) % 4];
-    propN++;
-    choreo.propose(agent, req, amb.cur);
-    amb.leg = { path: flyPath({ x: cam.x, y: cam.y, w: W / cam.zoom }, { x: FIT_X, y: FIT_Y, w: W / fitZoom }, 1.45), t: 0, nx: 0, ny: 0, travel: REDUCED ? 0.01 : 4.2, dwell: 20, wide: true, c: amb.cur, from: -1, quote: { none: true }, capShown: true };
-    ambCap.classList.remove('on'); ambSettleC = -1;
-  }
-}
 initialView();
 initDone = true;
 if (AMBQ) startAmbient();
@@ -2581,7 +2527,6 @@ function frame(now, dt, wind) {
   updateMarks();
   placeCaptions(dt);
   drawNotationLayer();
-  updateProposal(dt);
   if (!HOSTEDQ && !ui.ambient && (choreo.log.length || choreo.kept.length) && !scoreCollapsed && !scoreHover && !scorePinned && !ui.json && !ui.brief) {
     if (performance.now() - scoreLastActAt >= 3500) { scoreCollapsed = true; scoreDirty = true; chromeDirty = true; }
   }
@@ -2633,17 +2578,12 @@ yearsHost.appendChild(rulerNote);
 window.graph = {
   direct: (list, opt) => { sched.wake(); return choreo.direct(list, opt); },
   describe: () => choreo.describe(), compose: (agent, req, flock) => choreo.compose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)),
-  request: (agent, req, flock) => { sched.wake(); return request(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },
-  requests: () => choreo.REQUESTS.map((r) => r.id),
   verbs: VERBS, untouched: (on) => { sched.wake(); return choreo.toggleUntouched(on); },
   revert: () => { sched.wake(); return choreo.revertAll(); },
   step: (n) => { sched.wake(); return choreo.setCursor(n); },
   stepBack: () => { sched.wake(); return choreo.stepBack(); },
   stepForward: () => { sched.wake(); return choreo.stepForward(); },
   json: () => choreo.json(),
-  propose: (agent, req, flock) => { sched.wake(); return choreo.propose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },
-  keep: () => { sched.wake(); return choreo.keepProposal(); },
-  dismiss: () => { sched.wake(); return choreo.dismissProposal(); },
   get log() { return choreo.log; },
 };
 let app = null;

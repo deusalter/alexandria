@@ -441,7 +441,6 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => state.keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
 function zoomBy(d) { state.fly = null; state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ + d))); state.anchor = { sx: state.W / 2, sy: state.H / 2, w: [state.cx, state.cy] }; }
 function escape() {
-  if (rest.proposal) { answerProposal(false); return; }
   if (rest.open) { toggleRecord(false); return; }
   if (!$('#page').hidden) { closePage(); return; }
   if (state.legend) return toggleLegend();
@@ -665,7 +664,7 @@ function updateHover(now) {
     applyFocus();
   }
 }
-function overChrome() { const [x, y] = state.mouse; const els = document.elementsFromPoint ? document.elementsFromPoint(x, y) : []; return els.some((el) => el.closest && el.closest('#detail, #legend, #record, #proposal, #scrub, #search, #keybtn, #plaque')); }
+function overChrome() { const [x, y] = state.mouse; const els = document.elementsFromPoint ? document.elementsFromPoint(x, y) : []; return els.some((el) => el.closest && el.closest('#detail, #legend, #record, #scrub, #search, #keybtn, #plaque')); }
 function setHover(s) {
   state.hover = s;
   if (s < 0) state.hoverDim = false;
@@ -678,11 +677,10 @@ function setHover(s) {
 }
 function select(i, fly) {
   state.selected = i;
-  if (rest.open) rest.lockedTarget = reqTarget();
   buildFocusSeams(i); applyFocus(); if (!HOSTED) openDetail(i); updateTip(); renderRecord();
   if (fly) { const z = Math.max(state.zoom, Math.min(cellZoom(i, 90), fitZoom * 6)); flyTo(W.incX[i] + 160 / z, W.incY[i], z, 0.9); }
 }
-function deselect() { state.selected = -1; if (rest.open) rest.lockedTarget = reqTarget(); buildFocusSeams(alone() ? -1 : state.hover); applyFocus(); closeDetail(); updateTip(); renderRecord(); }
+function deselect() { state.selected = -1; buildFocusSeams(alone() ? -1 : state.hover); applyFocus(); closeDetail(); updateTip(); renderRecord(); }
 
 // ------------------------------------------------------------------------------ seams: gold along the leading
 const SEAM_BASE = { bloom: 0, lot: 600, focus: 1300, lay: 1400 };
@@ -864,7 +862,7 @@ function openPanelRects(includeTopOverlays = false) {
   if (!_panelEls) {
     _panelEls = {
       detail: $('#detail'), legend: $('#legend'), record: $('#record'),
-      proposal: $('#proposal'), search: $('#search'), caption: $('#caption'),
+      search: $('#search'), caption: $('#caption'),
       plaque: $('#plaque'), flash: $('#flash'),
     };
   }
@@ -877,7 +875,6 @@ function openPanelRects(includeTopOverlays = false) {
   add(_panelEls.detail, 8, _panelEls.detail && _panelEls.detail.classList.contains('on'));
   add(_panelEls.legend, 8, state.legend);
   add(_panelEls.record, 8, rest.open);
-  add(_panelEls.proposal, 8, !!rest.proposal);
   add(_panelEls.search, 8, true);
   add(_panelEls.caption, 10, _panelEls.caption && _panelEls.caption.classList.contains('on'));
   if (includeTopOverlays || PARAM.embed) add(_panelEls.plaque, 8, _panelEls.plaque && _panelEls.plaque.classList.contains('on'));
@@ -1653,10 +1650,6 @@ const AGN = ['', 'Claude', 'Codex', 'Antigravity'];
 const AGK = ['owner', 'claude-code', 'codex', 'antigravity'];
 const AGM = ['', 'copper foil', 'tin foil', 'verdigris foil'];
 const AGC = ['', '#d07a48', '#b9c2cb', '#4fb59a'];
-const TEMPER = ['',
-  'Cathedral shafts, gentle gatherings, soft outlines.',
-  'Sunlit clerestory crown glass, rain-washed north light, architectural order.',
-  'Annealing kiln hearth, night room lamp, bold gatherings.'];
 const agentOf = (a) => { a = String(a || '').toLowerCase(); return a.startsWith('claude') ? 1 : a.startsWith('codex') ? 2 : a.startsWith('anti') ? 3 : 0; };
 const clampNum = (v, a, b) => Math.max(a, Math.min(b, +v || 0));
 const clampInt = (v, a, b) => Math.max(a, Math.min(b, Math.round(+v || 0)));
@@ -1665,7 +1658,7 @@ const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAn
 const foilChip = (a) => `<span class="foil f${a}"></span>`;
 const short = (s, n = 160) => { s = s || ''; return s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') + ' …' : s; };
 
-const rest = { base: null, cur: null, stack: [], log: [], untouched: false, busy: null, bloomCells: null, seq: 0, batchSeq: 0, who: 1, pending: new Map(), tourToken: 0, tourActive: false, opToken: 0, figDrawn: false, open: false, showJSON: false, baseHour: 12, baseFixed: false, baseWeather: 'clear', proposal: null, nextProposal: 0, proposals: 0, recentProposalIds: [], lastProposalAgent: 0, lockedTarget: null, releading: null, lastRevertAt: 0, recordCollapseAt: 0, recordClosedAt: 0, recordHoverOpenedAt: 0, recordHover: false };
+const rest = { base: null, cur: null, stack: [], log: [], untouched: false, busy: null, bloomCells: null, seq: 0, batchSeq: 0, pending: new Map(), tourToken: 0, tourActive: false, opToken: 0, figDrawn: false, open: false, showJSON: false, baseHour: 12, baseFixed: false, baseWeather: 'clear', releading: null, lastRevertAt: 0, recordCollapseAt: 0, recordClosedAt: 0, recordHoverOpenedAt: 0, recordHover: false };
 
 function captureViewState() {
   const cam = state.fly && state.fly.dest ? state.fly.dest : [state.cx, state.cy, state.zoom];
@@ -1718,8 +1711,6 @@ function initRestoration() {
   window.graph = {
     direct: (list, opts) => { sched.wake(); return direct(list, opts); },
     context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
-    ask: (id, agent) => { sched.wake(); return ask(id, agentOf(agent) || 1); },
-    propose: (agent, id) => { sched.wake(); return propose(agent ? agentOf(agent) : 0, id); },
     record: () => rest.log.map(entryJSON), untouched: (on) => { sched.wake(); return setUntouched(on === undefined ? !rest.untouched : !!on); },
     stepBack: () => { sched.wake(); return stepBack(); }, revert: () => { sched.wake(); return revertAll(); },
     keep: (name) => { sched.wake(); return keepView(name); }, views: listViews,
@@ -2455,12 +2446,8 @@ async function restoreView(name, fromAgent) {
 }
 
 // ---- requests: generated from the data, for whatever is held or in view, in three hands
-function reqTarget(forProposal = false) {
+function reqTarget() {
   if (state.selected >= 0) { const i = state.selected; return { cell: i, bloom: W.cl[i], name: `“${short(cellLabel(i), 48)}”`, t: { record: W.g.nodes[i].id }, rel: { relatedTo: W.g.nodes[i].id } }; }
-  if (forProposal && state.ambient && amb.act) {
-    const i = amb.act.kind === 'record' ? amb.act.cell : (amb.act.kind === 'seam' && amb.pair ? amb.pair[0] : -1);
-    if (i >= 0 && i < W.N) return { cell: i, bloom: W.cl[i], name: `“${short(cellLabel(i), 48)}”`, t: { record: W.g.nodes[i].id }, rel: { relatedTo: W.g.nodes[i].id } };
-  }
   const c = nearestBloom(state.cx, state.cy);
   if (c < 0 || !W.N) return { cell: -1, bloom: -1, name: 'this window', t: { all: true }, rel: { all: true }, isBloom: true };
   const i = W.motifNode[c];
@@ -2514,90 +2501,6 @@ function requestsFor(R0) {
     { id: 'keep', label: 'Keep this arrangement as a view', plan: (a) => [D(a, 'keep', null, { name: `${AGN[a]}’s ${B}` }, 'Saves this arrangement.')] },
   ];
 }
-async function ask(id, a, useLocked = false) {
-  const target = (useLocked && rest.lockedTarget) ? rest.lockedTarget : reqTarget();
-  const req = requestsFor(target).find((r) => r.id === id); if (!req) return null;
-  rest.asking = true; renderRecord();
-  try { return await direct(req.plan(a), { via: `asked: ${req.label}` }); } finally { rest.asking = false; renderRecord(); }
-}
-
-// ---- unasked initiative: chosen from what is in view, never a silent change
-function chooseProposalForView(R0, reqs, forcedAgent = 0) {
-  const zf = state.zoom / fitZoom;
-  const actKind = state.ambient && amb.act ? amb.act.kind : null;
-  const inView = new Set(inViewBlooms());
-  const T0 = resolveTarget(R0.t), sc = relScore(T0);
-  const top3 = topBlooms(sc, 3);
-  const offscreenPartners = top3.filter((c) => !inView.has(bname(c))).length;
-  const hasEnc = (enc) => rest.cur && rest.cur.notes.some((n) => n.enc === enc);
-  const nbBlooms = new Set(); for (const [j] of neighbours(R0.cell)) nbBlooms.add(W.cl[j]);
-  const reals = rest.bloomCells[R0.bloom].filter((i) => W.real[i]);
-  const ysrc = reals.length ? reals : rest.bloomCells[R0.bloom];
-  let y0 = 9999, y1 = 0; for (const i of ysrc) { y0 = Math.min(y0, W.year[i]); y1 = Math.max(y1, W.year[i]); }
-  const scores = { gather: 10, light: 10, figure: 10, years: 10, quiet: 10 };
-  if (actKind === 'relight') {
-    scores.years += 35;
-    scores.quiet += 12;
-  } else if (!R0.isBloom) {
-    // focused on a specific record (selected, actRecord, or actSeam)
-    scores.figure += 24 + Math.min(14, nbBlooms.size * 3);
-    scores.light += (actKind === 'seam' ? 30 : 20) + (hasEnc('light') ? -15 : 8);
-    scores.gather += offscreenPartners > 0 ? 12 : 2;
-    scores.quiet -= 6;
-  } else if (zf >= 1.45 || actKind === 'bloom') {
-    // framed on a bloom: propose gathering around it when strong partners sit off-screen or far away
-    scores.gather += (hasEnc('nearness') ? -12 : 26) + offscreenPartners * 10;
-    scores.quiet += (inView.size >= 5 && !hasEnc('colour')) ? 18 : 6;
-    scores.years += (y1 - y0 >= 8) ? 16 : 6;
-    scores.light += hasEnc('light') ? -10 : 12;
-  } else {
-    // far overview of the whole window
-    scores.gather += hasEnc('nearness') ? -10 : 22;
-    scores.quiet += hasEnc('colour') ? -12 : 20;
-    scores.years += 12;
-  }
-  for (const prev of rest.recentProposalIds) if (scores[prev] !== undefined) scores[prev] -= 40;
-  let best = reqs[0], bestS = -Infinity;
-  for (const r of reqs) { const s = scores[r.id] ?? 0; if (s > bestS) { bestS = s; best = r; } }
-  let a = forcedAgent;
-  if (!a) {
-    const pref = { gather: [1, 3, 2], light: [3, 1, 2], figure: [1, 2, 3], years: [2, 1, 3], quiet: [1, 2, 3] }[best.id] || [1, 2, 3];
-    a = pref.find((k) => k !== rest.lastProposalAgent) || pref[0];
-  }
-  return { req: best, agent: a };
-}
-function propose(a, id) {
-  if (rest.proposal) return null;
-  const R0 = reqTarget(true); const reqs = requestsFor(R0).filter((r) => r.id !== 'keep');
-  let req = id ? reqs.find((r) => r.id === id) : null;
-  if (!req) { const pick = chooseProposalForView(R0, reqs, a || 0); req = pick.req; a = pick.agent; }
-  if (!a) a = 1;
-  rest.proposals++;
-  rest.lastProposalAgent = a;
-  rest.recentProposalIds = [req.id, ...rest.recentProposalIds.filter((x) => x !== req.id)].slice(0, 2);
-  const plan = req.plan(a);
-  rest.proposal = { agent: a, req, plan, at: performance.now() };
-  const el = $('#proposal');
-  const why = plan.map((d) => d.reason).filter(Boolean)[0] || '';
-  el.innerHTML = `<div class="ph" style="color:${AGC[a]}">${foilChip(a)}${AGN[a]} proposes</div><div class="pt">${esc(req.label)}</div>${why ? `<div class="pr">${esc(why)}</div>` : ''}<div class="pb"><button data-k="keep">Keep</button><button data-k="dismiss">Dismiss</button></div>`;
-  el.hidden = false; requestAnimationFrame(() => el.classList.add('on'));
-  el.querySelector('[data-k=keep]').onclick = () => answerProposal(true);
-  el.querySelector('[data-k=dismiss]').onclick = () => answerProposal(false);
-  return { agent: AGK[a], label: req.label, directives: plan };
-}
-function answerProposal(keep) {
-  const p = rest.proposal; if (!p) return; rest.proposal = null;
-  const el = $('#proposal'); el.classList.remove('on'); setTimeout(() => { if (!rest.proposal) el.hidden = true; }, reduced ? 0 : 600);
-  if (keep) direct(p.plan, { via: `proposal kept: ${p.req.label}` });
-  else ownerEntry('dismiss', `dismissed ${AGN[p.agent]}’s proposal: ${p.req.label}`);
-}
-function updateProposals(now) {
-  if (!state.ambient || rest.busy || rest.proposal) return;
-  if (!rest.nextProposal) rest.nextProposal = now + 22000;
-  if (now < rest.nextProposal) return;
-  rest.nextProposal = now + 50000;
-  propose(0);
-}
 
 // ---- what the agent is given: a live, compact description
 function inViewBlooms() { const [x0, y1] = toWorld(FRAME.side, FRAME.top), [x1, y0] = toWorld(state.W - FRAME.side, state.H - FRAME.bottom); const out = []; for (let c = 0; c < W.C; c++) if (W.cx[c] + W.clR[c] > x0 && W.cx[c] - W.clR[c] < x1 && W.cy[c] + W.clR[c] > y0 && W.cy[c] - W.clR[c] < y1) out.push(bname(c)); return out; }
@@ -2648,16 +2551,14 @@ function toggleRecord(on) {
   if (PARAM.hosted) return;
   const wasOpen = rest.open;
   rest.open = on === undefined ? !rest.open : !!on;
-  if (rest.open) { rest.lockedTarget = reqTarget(); rest.recordCollapseAt = 0; }
-  else { rest.lockedTarget = null; rest.recordCollapseAt = 0; if (wasOpen) rest.recordClosedAt = performance.now(); }
+  if (rest.open) { rest.recordCollapseAt = 0; }
+  else { rest.recordCollapseAt = 0; if (wasOpen) rest.recordClosedAt = performance.now(); }
   $('#record').hidden = !rest.open;
   if (rest.open && state.legend) toggleLegend(false);
   renderRecord();
 }
 function renderRecord() {
   const el = $('#record'); if (!el || !rest.open || !rest.cur) return;
-  const R0 = rest.lockedTarget || reqTarget(); const a = rest.who;
-  const busy = !!rest.busy || rest.asking;
   const items = rest.log.map((e) => {
     if (e.agent === 0) return `<li class="owner">${esc(e.said)}</li>`;
     const cls = e.refused ? 'refused' : e.undone ? 'undone' : '';
@@ -2665,17 +2566,11 @@ function renderRecord() {
   }).join('');
   const views = listViews();
   el.innerHTML = `<h3>Conservation record</h3><div class="sub">Restorations in order; nothing is deleted.</div>
-    <h4>Ask an agent — about ${esc(R0.name)}</h4>
-    <div class="who">${[1, 2, 3].map((k) => `<button class="a${k} ${k === a ? 'on' : ''}" data-a="${k}">${foilChip(k)}${AGN[k]}</button>`).join('')}</div>
-    <div class="temper">${TEMPER[a]}</div>
-    <div class="reqs">${requestsFor(R0).map((r) => `<button data-r="${r.id}" ${busy ? 'disabled' : ''}>${esc(r.label)}</button>`).join('')}</div>
     <h4>Record</h4>${items ? `<ol>${items}</ol>` : '<div class="empty">No agent has touched the window.</div>'}
     <div class="acts"><button data-x="back">Step back</button><button data-x="keep">Keep as a view</button><button data-x="revert">Revert all</button><button data-x="orig">${rest.untouched ? 'Back to the restoration' : 'As it was (O)'}</button><button data-x="json">${rest.showJSON ? 'Hide JSON' : 'JSON'}</button></div>
     ${rest.showJSON ? `<pre>${esc(JSON.stringify(rest.log.map(entryJSON), null, 1))}</pre>` : ''}
     ${views.length ? `<details><summary>Kept views (${views.length})</summary><div class="reqs">${views.map((v, k) => `<button data-v="${k}">${esc(v.name)}</button>`).join('')}</div></details>` : ''}
     <details ${rest.ctxOpen ? 'open' : ''} id="ctx"><summary>What the agent is given</summary><pre>${esc(context())}</pre></details>`;
-  el.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => { rest.recordCollapseAt = 0; rest.who = +b.dataset.a; renderRecord(); }));
-  el.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => ask(b.dataset.r, rest.who, true)));
   el.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => restoreView(views[+b.dataset.v].name)));
   el.querySelector('#ctx').addEventListener('toggle', (e) => { rest.recordCollapseAt = 0; rest.ctxOpen = e.target.open; });
   el.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => {
@@ -3096,7 +2991,7 @@ function frame(now, dt, wind) {
   if (R.sets.lay) R.sets.lay.alpha = 1;
   updateLotSeams(now);
   // auto-collapse conservation record to the one-line plaque after an agent finishes acting, even while the pointer rests on it
-  if (rest.open && rest.recordCollapseAt && now >= rest.recordCollapseAt && !rest.busy && !rest.asking) {
+  if (rest.open && rest.recordCollapseAt && now >= rest.recordCollapseAt && !rest.busy) {
     toggleRecord(false);
   }
   // labels
@@ -3112,7 +3007,6 @@ function frame(now, dt, wind) {
   arrEasing = easing;
   drawFigures(placedNames, occ);
   figAnimating = !reduced && rest.cur && !rest.untouched && rest.cur.figures.some((f) => f.born && (now - f.born) < 880);
-  updateProposals(now);
   if (rest.open && rest.ctxOpen && now - (rest.ctxT || 0) > 1000) { rest.ctxT = now; const pre = document.querySelector("#ctx pre"); if (pre) pre.textContent = context(); }
   const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) : state.year;
   const sw = arr.sweep;
@@ -3127,7 +3021,7 @@ function isBusy() {
   if (Math.abs(state.decor - state.decorTarget) > 0.002) return true;
   if (state.yearRate !== 0) return true;
   if (arrEasing || arr.sweep || stateTexBusy || namesFading || insFading.size > 0 || figAnimating) return true;
-  if (rest.busy || rest.asking || rest.releading || rest.tourActive) return true;
+  if (rest.busy || rest.releading || rest.tourActive) return true;
   if (rest.open && rest.recordCollapseAt > 0) return true;
   const zf = fitZoom ? state.zoom / fitZoom : 1;
   if (!state.ambient && !alone() && state.mouse[0] >= 0 && $('#search').hidden) {

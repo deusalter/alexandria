@@ -100,18 +100,6 @@ body.nodeco #notation, body.paged #notation { display: none; }
 #score ol::-webkit-scrollbar, #score pre::-webkit-scrollbar, #legend::-webkit-scrollbar, #detail::-webkit-scrollbar { width: 6px; }
 #score ol::-webkit-scrollbar-track, #score pre::-webkit-scrollbar-track, #legend::-webkit-scrollbar-track, #detail::-webkit-scrollbar-track { background: rgba(29,27,26,.07); }
 #score ol::-webkit-scrollbar-thumb, #score pre::-webkit-scrollbar-thumb, #legend::-webkit-scrollbar-thumb, #detail::-webkit-scrollbar-thumb { background: rgba(29,27,26,.38); border-radius: 3px; }
-#conduct { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); width: min(580px, calc(100vw - 48px)); padding: 16px 22px 14px; background: rgba(238,231,219,.95); border-top: 1px solid rgba(29,27,26,.55); box-shadow: 0 10px 30px rgba(18,16,20,.14); opacity: 0; pointer-events: none; transition: opacity .25s; }
-#conduct.on { opacity: 1; pointer-events: auto; }
-#conduct label { display: block; font: italic 400 14px/1.2 "Spectral", serif; color: var(--ink2); margin-bottom: 6px; }
-#conduct input { width: 100%; border: 0; border-bottom: 1px solid rgba(24,21,20,.45); background: transparent; outline: none; padding: 4px 0 6px; font: italic 400 28px/1.1 "Instrument Serif", serif; color: var(--ink); }
-#conduct ol { list-style: none; margin: 10px 0 0; padding: 0; }
-#conduct li { font: 400 15.5px/1.7 "Spectral", serif; color: var(--ink); }
-#conduct li span { font-style: italic; } #conduct li.on::before { content: '→ '; color: var(--rubric); }
-#proposal { position: fixed; left: 7vw; bottom: 5vh; width: 380px; padding: 14px 20px 12px; background: rgba(238,231,219,.9); border-top: 1px solid rgba(29,27,26,.55); opacity: 0; transition: opacity 1.2s; pointer-events: none; }
-#proposal.on { opacity: 1; }
-#proposal .who { font: italic 400 22px/1 "Instrument Serif", serif; }
-#proposal p { margin: 6px 0 8px; font: italic 400 16px/1.45 "Spectral", serif; }
-#proposal b { font: 400 13px/1.3 "Spectral", serif; color: var(--ink2); } #proposal kbd { font: 600 13px "Spectral", serif; color: var(--ink); }
 body.ambient #score { opacity: 0 !important; }
 body.night #rulernote { color: rgba(255,247,234,.95); text-shadow: 0 0 6px rgba(10,12,24,.9), 0 0 12px rgba(10,12,24,.65); }
 
@@ -241,9 +229,9 @@ body.dark-top #arr-mark .h-claude { color: #f0b48e; } body.dark-top #arr-mark .h
 body.dark-top #colophon::before { background: radial-gradient(closest-side, rgba(14,14,22,.5), rgba(14,14,22,0)); }
 body.night .h-claude { color: #f0b48e; } body.night .h-codex { color: #9fd6d6; } body.night .h-antigravity { color: #dcb2e6; }
 /* paper panels keep full dark ink contrast even when the sky is in night/blue-hour mode */
-body.night #score .h-claude, body.night #detail .h-claude, body.night #legend .h-claude, body.night #conduct .h-claude, body.night #search .h-claude, body.night #proposal .h-claude, body.night #page .h-claude { color: var(--h-claude); }
-body.night #score .h-codex, body.night #detail .h-codex, body.night #legend .h-codex, body.night #conduct .h-codex, body.night #search .h-codex, body.night #proposal .h-codex, body.night #page .h-codex { color: var(--h-codex); }
-body.night #score .h-antigravity, body.night #detail .h-antigravity, body.night #legend .h-antigravity, body.night #conduct .h-antigravity, body.night #search .h-antigravity, body.night #proposal .h-antigravity, body.night #page .h-antigravity { color: var(--h-antigravity); }
+body.night #score .h-claude, body.night #detail .h-claude, body.night #legend .h-claude, body.night #search .h-claude, body.night #page .h-claude { color: var(--h-claude); }
+body.night #score .h-codex, body.night #detail .h-codex, body.night #legend .h-codex, body.night #search .h-codex, body.night #page .h-codex { color: var(--h-codex); }
+body.night #score .h-antigravity, body.night #detail .h-antigravity, body.night #legend .h-antigravity, body.night #search .h-antigravity, body.night #page .h-antigravity { color: var(--h-antigravity); }
 
 body.ambient #colophon, body.ambient #hints, body.ambient #detail, body.ambient #legend, body.ambient #hud, body.ambient #toast { opacity: 0 !important; pointer-events: none !important; }
 body.ambient { cursor: none; }
@@ -262,13 +250,12 @@ body.embed #arr-mark { left: 20px; top: 16px; }
 body.embed #score { right: 18px; bottom: 20px; }
 body.embed #score.wide { top: 18px; bottom: 20px; right: 18px; }
 /* hosted mode (?embed=1&hosted=1): inside the app shell; no graph chrome of our own — only the picture, labels and in-picture marks */
-body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #score, body.hosted #conduct, body.hosted #proposal, body.hosted #toast, body.hosted #detail, body.hosted #page, body.hosted #search { display: none !important; }
+body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #score, body.hosted #toast, body.hosted #detail, body.hosted #page, body.hosted #search { display: none !important; }
 @media (max-width: 1050px) {
   #score { width: min(360px, calc(100vw - 32px)); right: 16px; bottom: 44px; }
   #score.wide { top: 16px; bottom: 44px; right: 16px; width: min(500px, calc(100vw - 32px)); }
   #detail { left: 16px; bottom: 16px; width: min(410px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
   #legend { right: 16px; top: 16px; max-height: calc(100vh - 32px); }
-  #proposal { left: 16px; bottom: 16px; width: min(340px, calc(100vw - 32px)); }
 }
 #fail { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: #d9cfc2; font: italic 400 24px/1.4 "Instrument Serif", serif; text-align: center; padding: 40px; }
 #fail.on { display: flex; }
@@ -325,13 +312,11 @@ body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #s
     drag / scroll · arrows / WASD pan · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> fit<br>
     hover a flock to land it · click a landed bird · <kbd>↵</kbd> open page<br>
     <kbd>space</kbd> hold landed · <kbd>/</kbd> find · <kbd>esc</kbd> close or reset<br>
-    <kbd>C</kbd> ask an agent · <kbd>S</kbd> score · <kbd>[</kbd> <kbd>]</kbd> step · <kbd>U</kbd> untouched · <kbd>Z</kbd> revert · <kbd>K</kbd> keep · <kbd>J</kbd> JSON · <kbd>I</kbd> agent reads<br>
+    <kbd>S</kbd> score · <kbd>[</kbd> <kbd>]</kbd> step · <kbd>U</kbd> untouched · <kbd>Z</kbd> revert · <kbd>K</kbd> keep · <kbd>J</kbd> JSON · <kbd>I</kbd> agent reads<br>
     <kbd>D</kbd> decoration · <kbd>L</kbd> / <kbd>?</kbd> legend · <kbd>A</kbd> ambient · <kbd>P</kbd> timing
   </p>
 </div>
 <div id="score"></div>
-<div id="conduct"><label>Ask an agent to arrange the sky</label><input type="text" spellcheck="false" autocomplete="off" placeholder="@claude gather"><ol></ol></div>
-<div id="proposal"></div>
 <div id="search"><label>Find a bird</label><input type="text" spellcheck="false" autocomplete="off"><ol></ol></div>
 <div id="hud"></div>
 <div id="toast"></div>

@@ -28,7 +28,12 @@ const GRAPHS = [
   {
     name: 'planet',
     direct: [{ agent: 'claude-code', verb: 'light', target: null, params: { azimuth: 200, altitude: 22 }, reason: 'Shift sun.' }],
-    ask: 'present', // its own answer to being asked: several steps, one after another
+    steps: [
+      { agent: 'claude-code', verb: 'orient', target: {}, params: { distance: 1.32, heading: 'route', over: 2.8 }, reason: 'Turn toward the land.' },
+      { agent: 'claude-code', verb: 'light', target: null, params: { az: 218, alt: 11, warmth: 0.96, season: -0.15, over: 2 }, reason: 'Shift sun.' },
+      { agent: 'claude-code', verb: 'wait', target: null, params: { s: 1.2 }, reason: 'Hold on the new light.' },
+      { agent: 'claude-code', verb: 'atmosphere', target: null, params: { kind: 'alpenglow', over: 1.6 }, reason: 'Warm the air.' },
+    ],
   },
 ];
 
@@ -232,7 +237,7 @@ async function testGraph(browser, baseUrl, spec) {
           f.style.visibility = 'hidden';
           await new Promise(r => setTimeout(r, 60));
         } else await answer('graph.controlled', { type: 'graph.control', op: 'sleep', on: true });
-        const list = spec.ask ? w.graph.compose(spec.ask, 'claude-code') : [spec.direct[0], { ...spec.direct[0], ...spec.then }];
+        const list = spec.steps || [spec.direct[0], { ...spec.direct[0], ...spec.then }];
         const made = { asked: list.length, ...(await answer('graph.directed', { type: 'graph.direct', list })) };
         const undone = await answer('graph.controlled', { type: 'graph.control', op: 'stepBack' });
         if (how === 'hidden') f.style.visibility = '';

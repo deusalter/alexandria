@@ -76,7 +76,7 @@ function guardPlaceName(name, fallback) {
 
 export function createAgents(ctx) {
   const { W, S, A, REDUCED } = ctx;
-  const G = { arr: ARR0(), log: [], batches: [], batchSeq: 0, views: loadViews(), sheets: [], running: null, queue: [], proposal: null, baseCam: null, listeners: new Set() };
+  const G = { arr: ARR0(), log: [], batches: [], batchSeq: 0, views: loadViews(), sheets: [], running: null, queue: [], baseCam: null, listeners: new Set() };
   const changed = () => { for (const f of G.listeners) f(); };
 
   // ---------------------------------------------------------------- targets
@@ -179,15 +179,6 @@ export function createAgents(ctx) {
     const s = ctx.sentenceOf(i); return s || `on the slopes of ${W.massifs[W.cl[i]].name}`;
   }
 
-  // ---------------------------------------------------------------- requests (commissions): each composed from the data, in each agent's hand
-  const REQUESTS = {
-    present: { label: 'Present this subject', any: true },
-    expedition: { label: 'Chart an expedition from here', any: true },
-    strata: { label: 'Show how it was laid down', any: true },
-    waters: { label: 'Name the waters around it', any: true },
-    farside: { label: 'Survey the far side', any: false },
-    sheet: { label: 'Publish a sheet of it', any: true },
-  };
   function compose(ask, agentKey, target) {
     const ag = agentOf(agentKey); if (!ag) return [];
     const k = ag.key; const t = resolve(target); const c = t.c; const m = c >= 0 ? W.massifs[c] : null;
@@ -355,7 +346,7 @@ export function createAgents(ctx) {
   function apply(d, opts, batch) {
     const ag = agentOf(d.agent);
     const camBefore = ctx.camState();
-    const entry = { d, agent: ag ? ag.key : d.agent, at: Date.now(), before: clone(G.arr), cam: camBefore, proposal: !!opts.proposal, batchId: batch ? batch.id : 0 };
+    const entry = { d, agent: ag ? ag.key : d.agent, at: Date.now(), before: clone(G.arr), cam: camBefore, batchId: batch ? batch.id : 0 };
     const instant = !!opts.instant;
     const fast = instant || REDUCED;   // under reduced motion or instant replay, a performance is a cut or a short fade
     const over = (s) => (instant ? 0 : fast ? 0.25 : Math.max(0, +s || 0));
@@ -471,11 +462,10 @@ export function createAgents(ctx) {
     if (!b) return null;
     G.log.length = Math.min(G.log.length, b.logLen);
     G.sheets.length = Math.min(G.sheets.length, b.sheetsLen);
-    if (G.proposal && G.log.length <= G.proposal.logLen) G.proposal = null;
     ctx.clearFlash && ctx.clearFlash();
     if (!G.batches.length) {
       const restore = G.baseCam || b.cam;
-      G.arr = ARR0(); G.log = []; G.sheets = []; G.proposal = null; G.baseCam = null;
+      G.arr = ARR0(); G.log = []; G.sheets = []; G.baseCam = null;
       ctx.clearUntouched && ctx.clearUntouched();
       ctx.cancel();
       ctx.fadeAll(opts.instant ? 0 : REDUCED ? 0.15 : 0.55);
@@ -495,7 +485,7 @@ export function createAgents(ctx) {
     const first = G.batches[0] || G.log.find((e) => !e.quiet);
     const restore = G.baseCam || (first && first.cam) || null;
     cancelJobs();
-    G.arr = ARR0(); G.log = []; G.batches = []; G.sheets = []; G.proposal = null; G.baseCam = null;
+    G.arr = ARR0(); G.log = []; G.batches = []; G.sheets = []; G.baseCam = null;
     ctx.clearUntouched && ctx.clearUntouched();
     ctx.clearFlash && ctx.clearFlash();
     ctx.fadeAll(opts.instant ? 0 : REDUCED ? 0.15 : 0.6);
@@ -508,17 +498,6 @@ export function createAgents(ctx) {
   function json() { return JSON.stringify(G.log.map((e) => e.d), null, 2); }
   function loadViews() { try { return JSON.parse(localStorage.getItem('planet.views') || '[]'); } catch (e) { return []; } }
   function saveViews() { try { localStorage.setItem('planet.views', JSON.stringify(G.views.slice(-20))); } catch (e) { /* storage unavailable: views last for the visit */ } }
-
-  // ---------------------------------------------------------------- proposals (ambient initiative): previewed, marked, kept or dismissed — never silent
-  function propose(agentKey, ask, target, why) {
-    if (G.proposal) dismiss();
-    const list = compose(ask, agentKey, target).filter((d) => d.verb !== 'publish' && d.verb !== 'years');
-    const p = { agent: agentKey, ask, list, why, before: clone(G.arr), cam: ctx.camState(), logLen: G.log.length, batchesLen: G.batches.length };
-    G.proposal = p; changed();
-    return direct(list, { proposal: true });
-  }
-  function keepProposal() { const p = G.proposal; if (!p) return; G.proposal = null; for (const e of G.log.slice(p.logLen)) e.proposal = false; changed(); }
-  function dismiss() { const p = G.proposal; if (!p) return; G.proposal = null; cancelJobs(); G.arr = p.before; G.log.length = p.logLen; G.batches.length = Math.min(G.batches.length, p.batchesLen ?? G.batches.length); if (!G.batches.length) G.baseCam = null; ctx.fadeAll(REDUCED ? 0.2 : 0.8); ctx.restoreCam(p.cam); changed(); }
 
   // ---------------------------------------------------------------- the brief: what the model is given (live)
   function brief() {
@@ -546,7 +525,7 @@ export function createAgents(ctx) {
   }
 
   return {
-    G, get arr() { return G.arr; }, set arr(v) { G.arr = v; }, direct, compose, REQUESTS, stepBack, revertAll, keep, openView, json, propose, keepProposal, dismiss, brief, resolve,
+    G, get arr() { return G.arr; }, set arr(v) { G.arr = v; }, direct, compose, stepBack, revertAll, keep, openView, json, brief, resolve,
     on(f) { G.listeners.add(f); }, roman, compass,
   };
 }

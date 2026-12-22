@@ -625,7 +625,7 @@ function drawOverlay(v, sem, now) {
   if (!state.loaded) return;
   const occ = [];
   // the chrome is part of the sheet: type never runs underneath it (including the 1:1 reading glass)
-  for (const id of state.ambient ? ['#caption', '#proposal', '#stamp'] : ['#mast', '.reg', '#colophon', '#tools', '#panel', '#legend', '#search', '#stamp', '#press', '#proposal', '#glass']) {
+  for (const id of state.ambient ? ['#caption', '#stamp'] : ['#mast', '.reg', '#colophon', '#tools', '#panel', '#legend', '#search', '#stamp', '#press', '#glass']) {
     const el = $(id); if (!el || el.hidden) continue; const b = el.getBoundingClientRect(), s = dpr / v.pd;
     if (b.width <= 0 || b.height <= 0) continue;
     const m = (id === '#mast' ? 12 : (id === '#glass' ? 10 : 8)) * s; occ.push([b.left * s - m, b.top * s - m, b.right * s + m, b.bottom * s + m]);
@@ -1685,15 +1685,13 @@ function enterAmbient() {
 }
 function exitAmbient() {
   if (!state.ambient) return;
-  if (ARR.proposal) dismissProposal();
   state.ambient = false; document.body.classList.remove('ambient'); cam.fly = null; amb = null;
   const cap = $('#caption'); if (!cap.hidden) develop(cap, false, 300);
 }
 function ambientTick(now) {
   if (!amb) return;
-  proposalTick(now);
   if (cam.fly) return;
-  if (amb.phase === 'wait' && !amb.hold) {
+  if (amb.phase === 'wait') {
     const dwell = amb.leg === 0 ? 2500 : 9500;
     // slow drift while dwelling: the camera never stops dead
     if (!REDUCED) { const t = now / 1000; cam.vx = Math.sin(t * 0.071) * 6 / zoom(); cam.vy = Math.cos(t * 0.053 + 1.3) * 4 / zoom();
@@ -1985,7 +1983,7 @@ const VERBS = {
   hold: 'time: wait before the next directive',
   keep: 'keeping: save the arrangement as a named view',
 };
-const ARR = { list: [], refusals: [], batches: [], baseSnap: null, prePressSnap: null, lastRevertSnap: null, pendingBatchLen: null, st: deriveEmpty(), BX: null, BY: null, anim: null, views: [], devT0: new Map(), pendingFrom: null, proposal: null, token: 0, agent: 'claude', seq: 0, pressCollapsed: false, pressShifted: false, lockedTarget: null, lastRevertAt: -1e9, pressIdleT: 0, stampIdleT: 0 };
+const ARR = { list: [], refusals: [], batches: [], baseSnap: null, prePressSnap: null, lastRevertSnap: null, st: deriveEmpty(), BX: null, BY: null, anim: null, views: [], devT0: new Map(), token: 0, seq: 0, pressCollapsed: false, pressShifted: false, lockedTarget: null, lastRevertAt: -1e9, pressIdleT: 0, stampIdleT: 0 };
 function pressInset() {
   const el = $('#press');
   if (!el || el.hidden || ARR.pressCollapsed) return 0;
@@ -2442,7 +2440,7 @@ async function direct(list, opts = {}) {
       ? { ...opts.preSnap }
       : (instant && ARR.lastRevertSnap && ARR.batches.length === 0 ? { ...ARR.lastRevertSnap } : captureUserState());
     if (ARR.batches.length === 0 && ARR.list.length === 0) ARR.baseSnap = { ...preSnap };
-    ARR.batches.push({ startLen: ARR.list.length, snap: preSnap, agent: validItems[0].agent, count: validItems.length, isProposal: !!opts.isProposal });
+    ARR.batches.push({ startLen: ARR.list.length, snap: preSnap, agent: validItems[0].agent, count: validItems.length });
   }
   if (instant) {
     let nextList = ARR.list.slice(), lastLook = null, lastKeep = null;
@@ -2516,13 +2514,6 @@ function motifStats(c) {
   return { n, real, y0, y1, bridges: nb.reduce((s, o) => s + o.n, 0), nb, rel };
 }
 function quoteIn(c) { for (const i of (realByCluster[c] || [])) { const q = quoteFrom(i); if (q && q.text.length < 120) return { i, q }; } return null; }
-const REQUESTS = [
-  { id: 'compose', label: 'Full re-print', any: true },
-  { id: 'gather', label: 'Gather into one figure', any: true },
-  { id: 'develop', label: 'Develop one grain finer', any: true },
-  { id: 'isolate', label: 'Mask the rest', any: true },
-  { id: 'sort', label: 'Sort the whole field', any: false },
-];
 const plural = (n, w) => `${fmt(n)} ${w}${n === 1 ? '' : 's'}`;
 function plan(agent, req, tgt) {
   const c = tgt.c, i = tgt.i, M = c >= 0 ? { motif: CL[c].motif || c } : null, T0 = i >= 0 ? { record: g.nodes[i].id } : M;
@@ -2643,16 +2634,6 @@ function currentTarget() {
   const cx = cam.x + (pressInset() / 2) / zoom();
   return { c: nearestCluster(cx, cam.y), i: -1 };
 }
-function request(reqId, agent = ARR.agent) {
-  const tgt = ARR.lockedTarget || currentTarget(); if (tgt.c < 0) return;
-  const preSnap = ARR.prePressSnap ? { ...ARR.prePressSnap } : captureUserState();
-  ARR.pressShifted = false; ARR.prePressSnap = null;
-  closePanel(); selected = -1; setFocusNode(-1); togglePress(false);
-  const list = plan(agent, reqId, tgt);
-  const rq = REQUESTS.find((r) => r.id === reqId);
-  if (!HOSTED) flash(`${AGENTS[agent].name} — ${rq.label.toUpperCase()}${rq.any ? ': ' + (tgt.i >= 0 ? shortLabel(tgt.i) : CL[tgt.c].name).toUpperCase() : ''}`);
-  return direct(list, { preSnap });
-}
 
 // --- keeping
 function keepView(name, quiet = false) { ARR.views = ARR.views.filter((v) => v.name !== name).concat([{ name, list: ARR.list.filter((d) => d.verb !== 'keep'), cam: { x: cam.x, y: cam.y, z: zoom() / z0 } }]).slice(-8);
@@ -2679,7 +2660,7 @@ function stepBack(opts = {}) {
   const nowEmpty = nextList.length === 0;
   const snap = nowEmpty ? (ARR.baseSnap || (batch && batch.snap)) : (batch && batch.snap);
   if (nowEmpty) {
-    ARR.batches = []; ARR.baseSnap = null; ARR.pendingFrom = null; ARR.pendingBatchLen = null; ARR.proposal = null; ARR.refusals = []; ARR.devT0.clear(); hideProposal();
+    ARR.batches = []; ARR.baseSnap = null; ARR.refusals = []; ARR.devT0.clear();
   }
   setList(nextList, opts.instant ? 0 : 700, { instant: !!opts.instant });
   if (snap) restoreUserState(snap, !!opts.instant);
@@ -2691,7 +2672,7 @@ function revertAll(opts = {}) {
   ARR.token++; ARR.lastRevertAt = performance.now();
   const snap = ARR.baseSnap || (ARR.batches[0] && ARR.batches[0].snap) || null;
   ARR.lastRevertSnap = snap ? { ...snap } : null;
-  ARR.batches = []; ARR.baseSnap = null; ARR.pendingFrom = null; ARR.pendingBatchLen = null; ARR.proposal = null; ARR.refusals = []; ARR.devT0.clear(); hideProposal();
+  ARR.batches = []; ARR.baseSnap = null; ARR.refusals = []; ARR.devT0.clear();
   setList([], opts.instant ? 0 : 750, { instant: !!opts.instant });
   if (snap) restoreUserState(snap, !!opts.instant);
   if (!HOSTED) flash('REVERTED TO ORIGINAL');
@@ -2721,13 +2702,10 @@ function renderStamp() {
   }
   const notes = encNotes(st);
   const by = st.by.filter((a) => AGENTS[a]);
-  const prop = ARR.pendingFrom != null && ARR.proposal;
-  const lead = prop ? AGENTS[ARR.proposal.agent] : (AGENTS[by[by.length - 1]] || AGENTS.claude);
+  const lead = AGENTS[by[by.length - 1]] || AGENTS.claude;
   const lc = agentCol(lead.id);
   el.style.setProperty('--ac', lc); el.dataset.agent = lead.id;
-  const who = prop
-    ? `PROPOSED BY <b style="color:${lc}">${lead.name}</b>`
-    : `ARRANGED BY ${by.map((a) => `<b style="color:${agentCol(a)}">${AGENTS[a].name}</b>`).join(' + ')}`;
+  const who = `ARRANGED BY ${by.map((a) => `<b style="color:${agentCol(a)}">${AGENTS[a].name}</b>`).join(' + ')}`;
   const n = notes.length || 1;
   el.innerHTML = `<div class="summary"><span class="who">${who}</span><span class="cnt">· ${n} CHANGE${n === 1 ? '' : 'S'}</span><span class="chev">▾</span></div>`
     + `<div class="details">${notes.map((t) => `<div class="ln">${esc(t)}</div>`).join('')}<div class="k"><span data-act="orig">HOLD <kbd>O</kbd> ORIGINAL</span><span data-act="back"><kbd>⌫</kbd> BACK</span><span data-act="revert">REVERT</span><span data-act="press"><kbd>J</kbd> PRESS LOG</span></div></div>`;
@@ -2810,18 +2788,12 @@ function togglePressCollapse() {
 }
 function renderPress(tab) {
   const el = $('#press'); if (!el) return; if (tab) ARR.tab = ARR.tab === tab ? null : tab;
-  const tgt = ARR.lockedTarget || (state.loaded ? currentTarget() : { c: -1, i: -1 });
-  const tname = tgt.i >= 0 ? shortLabel(tgt.i) : tgt.c >= 0 ? CL[tgt.c].name : '—';
-  const sortHint = ARR.agent === 'claude' ? 'by year' : ARR.agent === 'codex' ? 'by hand' : 'by kind';
   const logItems = ARR.list.map((d, k) => `<li style="--ac:${agentCol(d.agent)}"><span class="n">${String(k + 1).padStart(2, '0')}</span><span class="a">${AGENTS[d.agent].name}</span><span class="w">${esc(plainWords(d))}</span>${d.reason ? `<span class="r">${esc(d.reason)}</span>` : ''}</li>`);
   for (const rf of ARR.refusals) {
     logItems.push(`<li class="refused"><span class="n">!!</span><span class="a">REFUSED</span><span class="w">${esc(rf.verb)}</span><span class="r">${esc(rf.reason)}</span></li>`);
   }
   const log = logItems.join('');
   el.innerHTML = `<div class="h"><span>PRESS LOG <b>${ARR.list.length}</b></span><span class="hctl"><span data-act="collapse" title="${ARR.pressCollapsed ? 'Expand' : 'Collapse to strip'}">${ARR.pressCollapsed ? '+' : '–'}</span><span data-act="closePress" title="Close (J / Esc)">×</span></span></div>
-  <div class="order"><div class="t">TARGET <b>${esc(tname)}</b></div>
-    <div class="ag">${AGENT_IDS.map((a) => `<span data-agent="${a}" class="${a === ARR.agent ? 'on' : ''}" style="--ac:${agentCol(a)}">${AGENTS[a].name}</span>`).join('')}</div>
-    <ol class="rq">${REQUESTS.map((r, k) => `<li data-req="${r.id}"><kbd>${k + 1}</kbd> ${esc(r.label)}${r.id === 'sort' ? ` <i>(${sortHint})</i>` : ''}</li>`).join('')}</ol></div>
   <ol class="log">${log || '<li class="empty">Nothing yet — plate as printed.</li>'}</ol>
   <div class="ctl"><span data-act="back"><kbd>⌫</kbd> BACK</span><span data-act="keep">KEEP</span><span data-act="revert">REVERT</span><span data-act="json" class="${ARR.tab === 'json' ? 'on' : ''}">JSON</span><span data-act="brief" class="${ARR.tab === 'brief' ? 'on' : ''}">BRIEF</span></div>
   ${ARR.views.length ? `<div class="views">VIEWS ${ARR.views.map((v, k) => `<span data-view="${k}">${esc(v.name)}</span>`).join('')}</div>` : ''}
@@ -2849,105 +2821,30 @@ function modelBrief() {
   return lines.join('\n');
 }
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('#press [data-req], #press [data-agent], #press [data-act], #press [data-view], #proposal [data-act]'); if (!t) return;
-  if (t.dataset.agent) { ARR.agent = t.dataset.agent; renderPress(); schedulePressCollapse(); }
-  else if (t.dataset.req) request(t.dataset.req);
-  else if (t.dataset.view) restoreView(+t.dataset.view);
+  const t = e.target.closest('#press [data-act], #press [data-view]'); if (!t) return;
+  if (t.dataset.view) restoreView(+t.dataset.view);
   else if (t.dataset.act === 'collapse') togglePressCollapse();
   else if (t.dataset.act === 'closePress') togglePress(false);
   else if (t.dataset.act === 'back') stepBack();
   else if (t.dataset.act === 'keep') keepView(`${(AGENTS[ARR.st.by[ARR.st.by.length - 1]] || { name: 'VIEW' }).name} · ${new Date().toLocaleTimeString('en-GB').slice(0, 5)}`);
   else if (t.dataset.act === 'revert') revertAll();
   else if (t.dataset.act === 'json' || t.dataset.act === 'brief') { renderPress(t.dataset.act); schedulePressCollapse(); }
-  else if (t.dataset.act === 'accept') acceptProposal();
-  else if (t.dataset.act === 'dismiss') dismissProposal();
 });
-
-// --- unasked initiative: in ambient, an agent proposes on a clean plate or on top of an existing arrangement
-function startProposal(now, forcedAgent) {
-  if (ARR.proposal || !state.loaded || N === 0 || C === 0) return false;
-  const k = (ARR.propN = (ARR.propN || 0) + 1);
-  const lastBy = ARR.st.by.length ? ARR.st.by[ARR.st.by.length - 1] : null;
-  let agent = forcedAgent && AGENTS[forcedAgent] ? forcedAgent : AGENT_IDS[k % 3];
-  if (!forcedAgent && lastBy && agent === lastBy) agent = AGENT_IDS[(k + 1) % 3];
-  const targetC = amb ? amb.c : nearestCluster(cam.x, cam.y);
-  let list;
-  let needsFar = false;
-  if (ARR.st.sort) {
-    // On top of a sorted plate, propose a compatible appearance change rather than disrupting the columns
-    const curInk = ARR.st.ink ? ARR.st.ink.id : 'proof';
-    const nextInk = agent === 'claude' ? 'vellum' : agent === 'codex' ? 'blueprint' : 'flare';
-    const nextScreen = agent === 'claude' ? 'dot' : agent === 'codex' ? 'line' : 'diagonal';
-    list = curInk !== nextInk
-      ? [{ agent, verb: 'ink', target: null, params: { ink: nextInk }, reason: `Preview in ${nextInk} ink over the sorted columns.` }]
-      : [{ agent, verb: 'screen', target: null, params: { screen: nextScreen }, reason: `Preview with ${nextScreen} screen over the sorted columns.` }];
-  } else {
-    const req = ['compose', 'isolate', 'gather', 'develop'][k % 4];
-    list = plan(agent, req, { c: targetC, i: -1 }).filter((d) => d.verb !== 'look' && d.verb !== 'tour' && d.verb !== 'keep');
-    // Whole-plate ink changes, spatial moves, or any proposal triggered while zoomed into 1:1 MUST frame the plate at 1:4
-    // so an agent never leaves the camera staring at an empty or blacked-out 1:1 patch.
-    needsFar = ratio() > 2.0 || list.some((d) => d.verb === 'ink' || d.verb === 'promote' || d.verb === 'part' || d.verb === 'mask');
-  }
-  const why = list.find((d) => d.reason) ? list.find((d) => d.reason).reason : '';
-  const layered = ARR.list.length > 0;
-  const preSnap = captureUserState();
-  ARR.pendingFrom = ARR.list.length;
-  ARR.pendingBatchLen = ARR.batches.length;
-  ARR.proposal = { agent, until: now + 16000, layered, preSnap, needsFar };
-  if (amb) amb.hold = true;
-  const el = $('#proposal'); el.style.setProperty('--ac', agentCol(agent));
-  el.innerHTML = `<div class="who">${AGENTS[agent].name} PROPOSES${layered ? ' (PREVIEW)' : ''}</div><div class="why">${esc(why)}</div><div class="k"><span data-act="accept"><kbd>K</kbd> KEEP</span><span data-act="dismiss"><kbd>X</kbd> DISMISS</span></div>`;
-  develop(el, true, 320);
-  if (needsFar) flyTo(home.x, home.y, home.z, { ms: 1200, rho: 1.15 });
-  direct(list, { preSnap, isProposal: true });
-  return true;
-}
-function proposeInAmbient(now) {
-  if (!state.ambient || ARR.proposal || !state.loaded) return;
-  if (!ARR.nextProposal) ARR.nextProposal = now + 12000;
-  if (now < ARR.nextProposal || !amb || amb.phase !== 'wait') return;
-  startProposal(now);
-}
-function acceptProposal() { if (!ARR.proposal) return; ARR.pendingFrom = null; ARR.pendingBatchLen = null; ARR.proposal = null; hideProposal(); renderStamp(); if (!HOSTED) flash('PROPOSAL KEPT'); if (amb) { amb.hold = false; amb.t0 = performance.now() - 4000; } ARR.nextProposal = performance.now() + 40000; }
-function dismissProposal() {
-  if (!ARR.proposal) return;
-  ARR.token++;
-  const k = ARR.pendingFrom || 0, bk = ARR.pendingBatchLen ?? 0, hadPrev = k > 0;
-  const prop = ARR.proposal;
-  ARR.pendingFrom = null; ARR.pendingBatchLen = null; ARR.proposal = null;
-  ARR.batches = ARR.batches.slice(0, bk);
-  if (!hadPrev) ARR.baseSnap = null;
-  hideProposal();
-  setList(ARR.list.slice(0, k), 900);
-  if (prop.needsFar && prop.preSnap) restoreUserState(prop.preSnap, false);
-  if (hadPrev && !HOSTED) flash('PROPOSAL DISMISSED — PREVIOUS ARRANGEMENT RESTORED');
-  if (amb) { amb.hold = false; amb.t0 = performance.now() - 5000; }
-  ARR.nextProposal = performance.now() + 30000;
-}
-function hideProposal() { const el = $('#proposal'); if (el && !el.hidden) develop(el, false, 260); }
-function proposalTick(now) { if (ARR.proposal && now > ARR.proposal.until) dismissProposal(); proposeInAmbient(now); }
 
 // --- keys for the hand (return true when consumed)
 function handKey(e) {
   const k = e.key;
-  if (ARR.proposal && (k === 'k' || k === 'K')) { acceptProposal(); return true; }
-  if (ARR.proposal && (k === 'x' || k === 'X')) { dismissProposal(); return true; }
   if (state.ambient) return false;
   if (k === 'o' || k === 'O') { if (!e.repeat) showOriginal(true); return true; }
   if (!HOSTED && (k === 'j' || k === 'J')) { togglePress(); return true; }
   if (!HOSTED && k === 'Backspace' && state.page == null && $('#search').hidden) {
     e.preventDefault(); stepBack(); return true;
   }
-  if (!HOSTED && !$('#press').hidden) {
-    if (k >= '1' && k <= '5') { request(REQUESTS[+k - 1].id); return true; }
-    if (k === 'Tab') { e.preventDefault(); ARR.agent = AGENT_IDS[(AGENT_IDS.indexOf(ARR.agent) + 1) % 3]; renderPress(); schedulePressCollapse(); return true; }
-  }
   return false;
 }
 window.graph = {
   direct: (list, opts) => { sched.wake(); return direct(list, opts); },
   plan: (agent, req, target) => plan(agent, req, target ? resolveTarget(target) : (ARR.lockedTarget || currentTarget())),
-  request: (id, agent) => { sched.wake(); return request(id, agent); },
   get list() { return ARR.list.map(({ id, ...d }) => d); }, verbs: VERBS, inks: Object.keys(INKS), brief: modelBrief,
   back: () => { sched.wake(); return stepBack(); },
   revert: () => { sched.wake(); return revertAll(); },
@@ -3057,11 +2954,9 @@ function applyInitialView() {
 
 // ------------------------------------------------------------------ boot
 window.__pf = { R, frame: 0, aggMs: () => AGG_MS, loupe(on) { state.loupe = !!on; },
-  get state() { return { zoom: ratio(), level: LEVELS[lvl], camX: cam.x, camY: cam.y, logZ: cam.logZ, ink: pal().id, screen: ARR.st.screen, plate: ARR.st.plate, selected, hover, deco: state.deco, ambient: state.ambient, embed: EMBED, hosted: HOSTED, N, E, proposal: !!ARR.proposal, listLen: ARR.list.length, batches: ARR.batches.length }; },
+  get state() { return { zoom: ratio(), level: LEVELS[lvl], camX: cam.x, camY: cam.y, logZ: cam.logZ, ink: pal().id, screen: ARR.st.screen, plate: ARR.st.plate, selected, hover, deco: state.deco, ambient: state.ambient, embed: EMBED, hosted: HOSTED, N, E, listLen: ARR.list.length, batches: ARR.batches.length }; },
   select: (ref) => { const f = findFocus(ref, true); if (f && f.node != null) { select(f.node); flyNode(f.node); } },
   fly: (name) => { const f = findFocus(name); if (f && f.cluster != null) flyCluster(f.cluster); else if (f) flyNode(f.node); },
-  propose: (agent) => startProposal(performance.now(), agent),
-  dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = toBuf(v, X[f.node], Y[f.node]); return [bufToCss(v, bx), bufToCss(v, by)]; },
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
@@ -3075,7 +2970,7 @@ applyPalette(null);
 function isBusy() {
   const now = performance.now();
   if (!loadDone || AGG.gen) return true;
-  if (ARR.anim || ARR.proposal) return true;
+  if (ARR.anim) return true;
   if (ARR.st.develop && !state.original && !REDUCED) {
     const t0d = ARR.devT0.get(ARR.st.develop.id) || 0;
     if (now - t0d < ARR.st.develop.over * 1000) return true;

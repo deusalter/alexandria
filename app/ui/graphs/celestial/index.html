@@ -60,7 +60,7 @@
       <p>The engraved figures and their nebular washes, grown from each constellation's own skeleton and drawn in another ink; twinkle and diffraction spikes; the nebulous band (the density of the catalogue, mottled); the turning of the sky.</p>
     </div>
   </div>
-  <p class="keys"><kbd>drag</kbd> turn &nbsp;<kbd>wheel</kbd> <kbd>+</kbd><kbd>−</kbd> zoom &nbsp;<kbd>click</kbd> open star &nbsp;<kbd>Enter</kbd> open page &nbsp;<kbd>/</kbd> seek &nbsp;<kbd>Esc</kbd> back &nbsp;<kbd>0</kbd> whole plate &nbsp;<kbd>D</kbd> data only &nbsp;<kbd>L</kbd> legend &nbsp;<kbd>T</kbd> night / chart &nbsp;<kbd>V</kbd> dome / chart &nbsp;<kbd>G</kbd> sky / globe &nbsp;<kbd>[ ]</kbd> epoch &nbsp;<kbd>A</kbd> ambient &nbsp;<kbd>U</kbd> record untouched &nbsp;<kbd>E</kbd> errata &nbsp;<kbd>B</kbd> agent brief &nbsp;<kbd>K</kbd>/<kbd>X</kbd> keep or dismiss proposal &nbsp;<kbd>P</kbd> timings</p>
+  <p class="keys"><kbd>drag</kbd> turn &nbsp;<kbd>wheel</kbd> <kbd>+</kbd><kbd>−</kbd> zoom &nbsp;<kbd>click</kbd> open star &nbsp;<kbd>Enter</kbd> open page &nbsp;<kbd>/</kbd> seek &nbsp;<kbd>Esc</kbd> back &nbsp;<kbd>0</kbd> whole plate &nbsp;<kbd>D</kbd> data only &nbsp;<kbd>L</kbd> legend &nbsp;<kbd>T</kbd> night / chart &nbsp;<kbd>V</kbd> dome / chart &nbsp;<kbd>G</kbd> sky / globe &nbsp;<kbd>[ ]</kbd> epoch &nbsp;<kbd>A</kbd> ambient &nbsp;<kbd>U</kbd> record untouched &nbsp;<kbd>E</kbd> errata &nbsp;<kbd>B</kbd> agent brief &nbsp;<kbd>P</kbd> timings</p>
 </section>
 
 <!-- the catalogue entry of an opened star -->
@@ -72,21 +72,6 @@
   <input id="seek-in" autocomplete="off" spellcheck="false" placeholder="a star, a work, a constellation…">
   <ol id="seek-out"></ol>
 </div>
-
-<!-- the imprint line: commission an agent to work on the plate (quiet chip at rest, opens on hover/focus) -->
-<nav id="commission" class="chrome" aria-label="Commission an agent">
-  <button type="button" class="cm-trigger" id="cm-trigger" aria-expanded="false">Commission</button>
-  <div class="cm-drawer">
-    <div class="cm-top">
-      <span class="cm-h">Commission</span>
-      <span class="cm-agents"><button type="button" data-agent="claude">Claude Code</button><button type="button" data-agent="codex">Codex</button><button type="button" data-agent="antigravity">Antigravity</button></span>
-    </div>
-    <div class="cm-row">
-      <span class="cm-req"><button type="button" data-req="redraw">Redraw</button><button type="button" data-req="light">Focus</button><button type="button" data-req="name">Asterisms</button><button type="button" data-req="years">Years</button><button type="button" data-req="recompose">Recompose</button></span>
-      <span class="cm-on">· <b id="cm-target">—</b></span>
-    </div>
-  </div>
-</nav>
 
 <!-- errata: what the agents did to the plate, in plain words; collapses to a one-line stamp when idle -->
 <aside id="errata" class="chrome" hidden>
@@ -105,7 +90,6 @@
 </aside>
 <button type="button" id="errata-stamp" class="chrome" hidden></button>
 <aside id="brief" class="chrome" hidden><div class="br-h">Agent brief <span>(live · B closes)</span></div><pre></pre></aside>
-<div id="proposal" hidden><div class="pa"></div><div class="pb"></div><div class="pc"><button type="button" data-p="keep">keep <kbd>K</kbd></button><button type="button" data-p="dismiss">dismiss <kbd>X</kbd></button></div></div>
 <div id="toast" class="chrome" hidden role="status" aria-live="polite"></div>
 
 <article id="leaf" hidden></article>

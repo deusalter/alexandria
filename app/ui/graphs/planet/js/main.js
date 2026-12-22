@@ -23,10 +23,10 @@ const PARAM = {
   n: Math.max(500, Math.min(NMAX, nAsked)), capped: nAsked > NMAX, seed: parseInt(Q.get('seed') || '1', 10) || 1,
   zoom: ZOOMW[Q.get('zoom')] || Q.get('zoom'), focus: Q.get('focus'), select: Q.get('select'), ambient: Q.get('ambient') === '1',
   hud: Q.get('hud') === '1', decor: Q.get('decor') !== '0', year: Q.get('year') ? +Q.get('year') : null, legend: Q.get('legend') === '1',
-  agent: Q.get('agent'), ask: Q.get('ask'), target: Q.get('target'), errata: Q.get('errata') === '1', brief: Q.get('brief') === '1',
-  untouched: Q.get('untouched') === '1', propose: Q.get('propose'), spin: Q.get('spin') !== '0', embed: Q.get('embed') === '1', hosted: Q.get('hosted') === '1',
+  errata: Q.get('errata') === '1', brief: Q.get('brief') === '1',
+  untouched: Q.get('untouched') === '1', spin: Q.get('spin') !== '0', embed: Q.get('embed') === '1', hosted: Q.get('hosted') === '1',
 };
-PARAM.intro = Q.get('intro') !== '0' && !PARAM.embed && !PARAM.hosted && !REDUCED && !PARAM.zoom && !PARAM.focus && !PARAM.year && !PARAM.select && !PARAM.agent;
+PARAM.intro = Q.get('intro') !== '0' && !PARAM.embed && !PARAM.hosted && !REDUCED && !PARAM.zoom && !PARAM.focus && !PARAM.year && !PARAM.select;
 if (PARAM.embed) document.body.classList.add('embed');
 if (PARAM.hosted) document.body.classList.add('hosted');
 const $ = (s) => document.querySelector(s);
@@ -129,7 +129,6 @@ async function boot() {
   AG = createAgents(agentCtx());
   AG.on(onArrangement);
   resolveReady();
-  $('#btn-agent').addEventListener('click', () => { userInput(); toggleLeaf('commission'); });
   $('#btn-legend').addEventListener('click', () => { userInput(); toggleLeaf('legend'); });
   window.graph = {
     direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); sched.wake(); return AG.direct(list, { instant: performance.now() - lastRevertAt <= 1000 }); },
@@ -151,12 +150,10 @@ async function boot() {
   S.yearShown = S.year;
   if (PARAM.zoom || PARAM.focus || PARAM.select) applyViewParams();
   if (PARAM.capped) flash(`You asked for ${fmt(nAsked)} records; the shared corpus stops at ${fmt(NMAX)}; this world shows ${fmt(W.N)}.`, 9);
-  if (PARAM.agent && PARAM.ask) after(0.2, () => AG.direct(AG.compose(PARAM.ask, PARAM.agent, PARAM.target ? parseTarget(PARAM.target) : undefined)));
   if (PARAM.untouched) setUntouched(true);
   if (PARAM.errata) setTimeout(() => { toggleLeaf('errata', true); sched.nudge(); }, 50);
   if (PARAM.brief) setTimeout(() => { toggleLeaf('brief', true); sched.nudge(); }, 50);
   if (PARAM.legend) setTimeout(() => { toggleLeaf('legend', true); sched.nudge(); }, 50);
-  if (PARAM.propose) { const [ag, ask] = PARAM.propose.split(':'); after(0.3, () => proposeNow(ag, ask || 'waters')); }
   if (PARAM.ambient) startAmbient();
   $('#loading').classList.add('gone'); setTimeout(() => $('#loading').remove(), 600);
   sched.loop(frame);
@@ -486,7 +483,7 @@ function updateLight() {
   S.skyCol = skyC;
   S.nightLights = 1;
 }
-function onArrangement() { dirty = true; updateChrome(); renderErrata(); renderProposal(); }
+function onArrangement() { dirty = true; updateChrome(); renderErrata(); }
 function applyCamInstant(c) {
   if (!c) return;
   S.spin = null; S.anchor = null; S.yearAnim = null; S.fly = null;
@@ -1033,7 +1030,7 @@ function writeChrome() {
 }
 function updateChrome() {
   if (!AG) return;
-  const a = arr(); const st = $('#stamp'); const ag = a.by ? agentOf(a.by) : null; const prop = AG.G.proposal;
+  const a = arr(); const st = $('#stamp'); const ag = a.by ? agentOf(a.by) : null;
   document.body.classList.toggle('arranged', !!ag && !S.untouched);
   document.body.classList.toggle('plate-portolan', a.plate === 'portolan' && !S.untouched);
   for (const k of Object.keys(AGENTS)) document.body.classList.toggle('by-' + k, !!ag && ag.key === k && !S.untouched);
@@ -1042,7 +1039,7 @@ function updateChrome() {
     st.innerHTML = `<span class="u">Untouched</span> · <button type="button" class="link" data-act="untouched">Return</button>`;
   } else if (ag) {
     st.hidden = false;
-    st.innerHTML = `<span class="lz" style="--ac:${ag.col}">${ag.sig}</span><span class="who" style="color:${ag.col}">${prop ? 'Proposed' : 'Arranged'} by ${ag.name}</span> · <button type="button" class="link" data-act="errata">Errata</button> · <button type="button" class="link" data-act="untouched">Untouched</button>`;
+    st.innerHTML = `<span class="lz" style="--ac:${ag.col}">${ag.sig}</span><span class="who" style="color:${ag.col}">Arranged by ${ag.name}</span> · <button type="button" class="link" data-act="errata">Errata</button> · <button type="button" class="link" data-act="untouched">Untouched</button>`;
   } else {
     st.hidden = true;
     st.innerHTML = '';
@@ -1100,7 +1097,6 @@ function buildLegend() {
     <dt>Wheel / + -</dt><dd>descend or climb</dd>
     <dt>Click</dt><dd>descend into a continent, open a record, or fly to a pass</dd>
     <dt>/</dt><dd>find a record, work or massif</dd>
-    <dt>R</dt><dd>commission an agent</dd>
     <dt>E</dt><dd>errata and survey record</dd>
     <dt>Backspace</dt><dd>step back last agent request</dd>
     <dt>U</dt><dd>untouched record</dd>
@@ -1119,8 +1115,8 @@ function buildLegend() {
 function routeSample() { return `<svg class="ls" width="54" height="14"><line x1="3" y1="7" x2="51" y2="7" stroke="#f3eedb" stroke-width="7" stroke-linecap="round"/><line x1="3" y1="7" x2="51" y2="7" stroke="rgb(31,39,92)" stroke-width="4" stroke-linecap="round"/></svg>`; }
 function inkSample() { return `<svg class="ls" width="54" height="14"><line x1="2" y1="7" x2="52" y2="7" stroke="#a87805" stroke-width="1.2"/>${[10, 27, 44].map((x) => `<path d="M${x - 6} 7 L${x} 3 L${x + 6} 7 L${x} 11 Z" fill="none" stroke="#a87805" stroke-width="1.3"/>`).join('')}</svg>`; }
 
-// ------------------------------------------------------------------ leaves: legend, errata, brief, commission, proposal
-const LEAVES = ['legend', 'errata', 'brief', 'commission'];
+// ------------------------------------------------------------------ leaves: legend, errata, brief
+const LEAVES = ['legend', 'errata', 'brief'];
 let errataIdleTimer = 0, errataHover = false;
 function scheduleErrataCollapse() {
   clearTimeout(errataIdleTimer);
@@ -1144,19 +1140,15 @@ function toggleLeaf(name, on) {
   if (name === 'legend') { S.legend = on; if (on) buildLegend(); }
   if (name === 'errata') { if (on) { renderErrata(); scheduleErrataCollapse(); } else clearTimeout(errataIdleTimer); }
   if (name === 'brief' && on) $('#brief pre').textContent = AG.brief();
-  if (name === 'commission') {
-    if (on) { comTarget = here(); renderCommission(); }
-    else comTarget = null;
-  }
 }
 function renderErrata() {
   const el = $('#errata'); if (!el.classList.contains('on') || !AG) return;
   const G = AG.G; let n = 0;
-  const rows = G.log.filter((e) => !e.quiet).map((e) => { const ag = agentOf(e.agent) || { name: e.agent, col: '#555', sig: '?' }; n++; return `<li class="${e.ok ? '' : 'refused'}${e.proposal ? ' prop' : ''}"><span class="no">§${n}</span> <span class="lz" style="--ac:${ag.col}">${ag.sig}</span> <span class="who" style="color:${ag.col}">${ag.name}</span> ${esc(e.say || e.d.verb)}${e.d.reason ? `<div class="why">“${esc(e.d.reason)}”</div>` : ''}</li>`; }).join('');
+  const rows = G.log.filter((e) => !e.quiet).map((e) => { const ag = agentOf(e.agent) || { name: e.agent, col: '#555', sig: '?' }; n++; return `<li class="${e.ok ? '' : 'refused'}"><span class="no">§${n}</span> <span class="lz" style="--ac:${ag.col}">${ag.sig}</span> <span class="who" style="color:${ag.col}">${ag.name}</span> ${esc(e.say || e.d.verb)}${e.d.reason ? `<div class="why">“${esc(e.d.reason)}”</div>` : ''}</li>`; }).join('');
   const views = G.views.map((v, k) => `<li data-v="${k}"><span class="caps">${esc(v.name)}</span> <i>${v.agent ? 'by ' + agentOf(v.agent).name : 'as surveyed'}</i></li>`).join('');
   const sheets = G.sheets.map((s, k) => `<li data-s="${k}"><span class="caps">Sheet ${AG.roman(k + 1)}</span> ${esc(s.title)} <i>${agentOf(s.agent).name}</i></li>`).join('');
   el.innerHTML = `<h3>Errata</h3>
-  <ol class="log">${rows || '<li class="none">No agent changes yet. Press <b>R</b> to commission a survey.</li>'}</ol>
+  <ol class="log">${rows || '<li class="none">No agent changes yet.</li>'}</ol>
   <div class="btns"><button data-a="back">Step back</button><button data-a="keep">Keep as a named view</button><button data-a="revert">Revert all</button><button data-a="json">${S.showJSON ? 'Hide' : 'View'} the JSON</button></div>
   ${S.showJSON ? `<pre class="json">${esc(AG.json())}</pre>` : ''}
   ${sheets ? `<h4>Published sheets</h4><ul class="vl">${sheets}</ul>` : ''}
@@ -1170,43 +1162,6 @@ function renderErrata() {
   }));
   el.querySelectorAll('[data-v]').forEach((li) => li.addEventListener('click', () => AG.openView(AG.G.views[+li.dataset.v])));
   el.querySelectorAll('[data-s]').forEach((li) => li.addEventListener('click', () => { const s = AG.G.sheets[+li.dataset.s]; AG.openView(s); }));
-}
-let comAgent = 'claude-code', comTarget = null;
-function renderCommission() {
-  const el = $('#commission'); const h = comTarget || (comTarget = here());
-  const tname = h.i >= 0 ? `“${short(W.g.nodes[h.i].label, 46)}”` : (h.c >= 0 && W.massifs[h.c] ? W.massifs[h.c].name : 'open water');
-  el.innerHTML = `<h3>Commission a survey</h3><div class="tg">of <b>${esc(tname)}</b> <i>(locked to your subject until closed)</i></div>
-  <div class="ags">${Object.values(AGENTS).map((a) => `<button class="ag ${comAgent === a.key ? 'on' : ''}" data-ag="${a.key}" style="--ac:${a.col}"><span class="lz" style="--ac:${a.col}">${a.sig}</span> ${a.name} <i>${a.temper}</i></button>`).join('')}</div>
-  <ul class="asks">${Object.entries(AG.REQUESTS).map(([k, r]) => `<li data-ask="${k}">${r.label}${r.any ? '' : ' <i>(from where you are)</i>'}</li>`).join('')}</ul>
-  <p class="small">The request is composed into directives from the data, in the agent’s own hand, and run through the same executor a model would use (<code>graph.direct</code>).</p>`;
-  el.querySelectorAll('[data-ag]').forEach((b) => b.addEventListener('click', () => { comAgent = b.dataset.ag; renderCommission(); }));
-  el.querySelectorAll('[data-ask]').forEach((li) => li.addEventListener('click', () => { const chosen = comTarget || here(); toggleLeaf('commission', false); commission(comAgent, li.dataset.ask, chosen.i >= 0 ? { record: chosen.i } : { massif: chosen.c }); }));
-}
-function commission(agent, ask, target) { if (S.untouched) setUntouched(false); if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); const list = AG.compose(ask, agent, target); return AG.direct(list); }
-function renderProposal() {
-  const el = $('#proposal'); const p = AG && AG.G.proposal;
-  if (!p) { el.classList.remove('on'); document.body.classList.remove('proposing'); return; }
-  const ag = agentOf(p.agent);
-  el.innerHTML = `<div class="hd"><span class="lz" style="--ac:${ag.col}">${ag.sig}</span> <b style="color:${ag.col}">${ag.name}</b> proposes · <i>${esc(AG.REQUESTS[p.ask].label.toLowerCase())}</i></div><div class="q">${esc(p.why)}</div><div class="btns"><button data-k="keep">Keep</button><button data-k="dismiss">Dismiss</button><span class="n">${p.list.length} directives · nothing kept until you say</span></div>`;
-  el.classList.add('on'); document.body.classList.add('proposing'); el.style.setProperty('--ac', ag.col);
-  el.querySelector('[data-k="keep"]').addEventListener('click', () => {
-    AG.keepProposal();
-    flash(`Kept: ${ag.name}’s arrangement stays.`, 3);
-    if (S.ambient && amb.act === 'propose') { amb.act = null; after(3, nextAct, 'ambient'); }
-  });
-  el.querySelector('[data-k="dismiss"]').addEventListener('click', () => {
-    AG.dismiss();
-    flash('Dismissed: the sheet is as it was.', 2.5);
-    if (S.ambient && amb.act === 'propose') { amb.act = null; after(2.5, nextAct, 'ambient'); }
-  });
-}
-function proposeNow(agent, ask) {
-  hideCaption();
-  const ag = agentOf(agent) || agentOf(['claude-code', 'codex', 'antigravity'][Math.floor(Math.random() * 3)]);
-  const h = here(); const m = h.c >= 0 ? W.massifs[h.c] : null;
-  if (!m) return;
-  const why = { waters: `The water around ${m.name} has no names; I can name it from what borders it.`, present: `${m.name} reads better from another side and in another light.`, expedition: `There is a road out of ${m.name} worth walking.`, strata: `${m.name}’s layers are the story here.`, farside: `Nobody has looked at the other side of the world from ${m.name}.` }[ask] || 'A suggestion.';
-  AG.propose(ag.key, ask, { massif: h.c }, ag.key === 'codex' ? why.replace(/;.*$/, '.') + ' Measured, not guessed.' : why);
 }
 
 // the place an agent's request is about: the held record, else the massif under the pointer, else the one at the centre of view
@@ -1322,13 +1277,12 @@ addEventListener('keydown', (e) => {
   if (S.ambient) { stopAmbient(); if (!['a', 'A'].includes(e.key)) return; }
   const k = e.key;
   if (k === '/') { e.preventDefault(); openSearch(); return; }
-  if (k === 'Escape') { if (!$('#search').hidden) closeSearch(); else if ($('#commission').classList.contains('on')) toggleLeaf('commission', false); else if (S.selected >= 0) deselect(); else if (S.legend) toggleLeaf('legend', false); else if ($('#errata').classList.contains('on')) toggleLeaf('errata', false); else home(false); return; }
+  if (k === 'Escape') { if (!$('#search').hidden) closeSearch(); else if (S.selected >= 0) deselect(); else if (S.legend) toggleLeaf('legend', false); else if ($('#errata').classList.contains('on')) toggleLeaf('errata', false); else home(false); return; }
   if (k === 'Backspace') { e.preventDefault(); const ev = AG.stepBack(); flash(ev ? `Stepped back: ${ev.say}` : 'Nothing to step back.', 2.8); return; }
   if (k === 'd' || k === 'D') { toggleDecor(); return; }
   if (k === 'u' || k === 'U') { setUntouched(!S.untouched); return; }
   if (k === 'e' || k === 'E') { if (!PARAM.hosted) toggleLeaf('errata'); return; }
   if (k === 'b' || k === 'B') { if (!PARAM.hosted) toggleLeaf('brief'); return; }
-  if (k === 'r' || k === 'R') { if (!PARAM.hosted) toggleLeaf('commission'); return; }
   if (k === 'l' || k === 'L') { toggleLeaf('legend'); return; }
   if (k === 'o' || k === 'O') {
     const cur = S.ownerProjection || arr().projection;
@@ -1460,25 +1414,22 @@ $('#column .stack').addEventListener('pointermove', (e) => { if (scrubbing) scru
 $('#column .stack').addEventListener('pointerup', () => { scrubbing = false; $('#column').classList.remove('scrubbing'); hideColHover(); });
 $('#column .stack').addEventListener('pointerleave', hideColHover);
 
-// ------------------------------------------------------------------ ambient: the world turning, the years rising, journeys on real roads, and now and then an agent's proposal
+// ------------------------------------------------------------------ ambient: the world turning, the years rising, and journeys on real roads
 const amb = { rnd: mulberry(PARAM.seed * 31 + 5) };
 function mulberry(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function startAmbient() { if (!W.massifs.length) return; S.ambient = true; S.amb = amb; document.body.classList.add('ambient'); deselect(); setHover({}); amb.act = null; amb.n = 0; amb.route = -1; amb.traveller = null; amb.lastMove = performance.now(); amb.at = amb.at ?? W.massifs[0].c; nextAct(); }
 function stopAmbient() {
   if (!S.ambient) return; S.ambient = false; S.amb = null; document.body.classList.remove('ambient'); amb.route = -1; amb.traveller = null; amb.act = null;
   hideCaption(); if (S.yearAnim) { S.yearAnim = null; S.year = YS.end; } S.fly = null; S.tLogD = S.logD; dirty = true;
-  if (AG.G.proposal) AG.dismiss();
 }
 function userInput(e) {
-  if (S.ambient && AG && AG.G.proposal && e && e.type === 'pointermove') return;
   if (S.ambient && e && e.type === 'pointermove') { if (performance.now() - amb.lastMove < 600) return; stopAmbient(); return; }
   if (S.ambient && !e) stopAmbient();
 }
 function nextAct() {
   const a = amb; if (!S.ambient) return; a.n++;
   if (!a.didYears) { a.didYears = true; return actYears(); }
-  if (a.n % 4 === 0) return actPropose();
-  if (a.n % 4 === 2) return actTurn();
+  if (a.n % 3 === 2) return actTurn();
   return actJourney();
 }
 function actYears() {
@@ -1568,16 +1519,6 @@ function arrive() {
     showCaption(`<div class="q">${q.text}</div><div class="who">— ${esc(q.who)} · on the slopes of ${esc(W.massifs[c].name)}</div>`, 13, 3.2);
     after(17, () => S.ambient && a.act === 'arrived' && nextAct());
   } else after(3, () => S.ambient && nextAct());
-}
-function actPropose() {
-  const a = amb; a.act = 'propose';
-  const agents = ['claude-code', 'codex', 'antigravity']; const asks = ['waters', 'present', 'expedition'];
-  const ag = agents[(a.n / 4 - 1) % 3 | 0] || agents[0];
-  const ask = asks[Math.floor(a.rnd() * asks.length)];
-  proposeNow(ag, ask);
-  hideCaption();
-  // never kept silently: if no one answers, the proposal is dismissed and the sheet is as it was
-  after(REDUCED ? 14 : 22, () => { if (S.ambient && a.act === 'propose') { if (AG.G.proposal) AG.dismiss(); nextAct(); } }, 'ambient');
 }
 let capT = 0, capT2 = 0;
 function showCaption(html, secs, delay = 0.8) { const el = $('#caption'); el.classList.remove('on'); clearTimeout(capT); clearTimeout(capT2); capT2 = setTimeout(() => { el.innerHTML = html; el.classList.add('on'); capT = setTimeout(() => el.classList.remove('on'), secs * 1000); }, delay * 1000); }
