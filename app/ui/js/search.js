@@ -6,7 +6,9 @@ import { on } from './bus.js';
 import { commands, keyLabel } from './commands.js';
 import { h } from './dom.js';
 import { fold, holds, marked, seek, termsOf } from './match.js';
+import { longDate } from './mind/daybook.js';
 import { asRead, stem, toNote } from './mind/folders.js';
+import { blocksOf, draw } from './mind/markdown.js';
 import { choice } from './pieces.js';
 import { PLACES, go, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
@@ -28,7 +30,7 @@ function gather() {
   }
   for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, act: openLabel(w), text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
   for (const a of A.annotations) if (a.note) { const w = A.get(a.workId); add({ group: 'yours', name: '', under: joined(['Your note', w && (w.short || w.title)]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, you: true, quote: a.quote, text: paras(a.note) }); }
-  for (const m of A.memories) add({ group: 'yours', name: m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text) });
+  for (const m of A.memories) add({ group: 'yours', name: m.title === longDate(m.date) ? '' : m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
   for (const ag of A.agents) for (const list of Object.values(ag.memory || {})) for (const x of list || []) add({ group: 'agents', name: x.title || x.claim || x.question, under: joined([ag.name, 'memory']), hash: `#agent-memory/${ag.id}/${x.id}`, agent: ag.id, text: [...paras(x.text || x.summary), ...(x.findings || []).map(String)] });
   for (const d of A.discoveries) add({ group: 'agents', name: d.title, under: joined([agentName(d.agent), 'discovery']), hash: '#discovery/' + d.id, agent: d.agent, text: [...paras(d.thesis), ...paras(d.explanation)] });
   for (const s of A.summons) add({ group: 'agents', name: s.prompt, under: joined([agentName(s.agent), date(s.date)]), hash: s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, agent: s.agent, text: paras(s.response) });
@@ -59,10 +61,14 @@ async function notes(words) {
   const all = some.map(n => ({ group: 'notes', name: n.title || stem(n.path), under: n.folder, hash: toNote(n.path), note: n.path, you: true, text: paras(asRead(n.match ? n.match.text : n.opening || '')), line: n.match ? asRead(n.match.text) : '' }));
   all.count = all.length.toLocaleString() + (total > all.length ? '+' : ''); return all;
 }
-/** The paragraphs of a note, from the first that says it. */
+/** A note as it is on its page, from the first part that says it. Its links are words here. */
 async function readNote(x) {
-  const { note } = await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note)), all = String(note.content || '').replace(/^---\r?\n[^]*?\n---\r?\n/, '').split(/\r?\n\s*\r?\n/).map(p => asRead(p).trim()).filter(Boolean);
-  x.read = true; if (all.length) x.text = all.slice(Math.max(0, all.findIndex(p => holds(fold(p), terms))));
+  const src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front'), at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
+  const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
+  for (const n of said) n.replaceWith(...text(n.data));
+  for (const n of el.querySelectorAll('button')) n.replaceWith(h('span', { class: n.className }, ...n.childNodes));
+  x.drawn = h('div', { class: 'mind fi-note' }, el);
 }
 function askFor(words) {
   if (asked.has(words)) return asked.get(words) || { chapters: [], notes: [], words: [], total: 0 };
@@ -168,7 +174,7 @@ function show(x) {
   const book = x.work, begins = book && !x.chapter && x.group === 'books', chapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
   const read = chapter && hasWords(chapter.id) ? chapter.blocks : null; // its words, once they are here
   if (!read && (x.chapter || begins)) bring(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
-  if (x.note && !x.read) readNote(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
+  if (x.note && !x.drawn) readNote(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
   const around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const first = begins && read && (read.find(b => b.text.length > 160) || read[0]); // its first long paragraph
   const words = around ? around.map(b => b.text) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
@@ -176,7 +182,7 @@ function show(x) {
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), h('h2', { class: 'fi-title' + (x.agent ? ' voice' : ''), 'data-agent': x.agent || null }, x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.act || 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null)),
     x.quote ? h('blockquote', { class: 'fi-text' }, x.quote) : null,
-    ...words.map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
+    x.drawn, ...(x.drawn ? [] : words).map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
     first ? h('p', { class: 'fi-text' }, first.text) : null].filter(Boolean));
 }
 function open(x) {

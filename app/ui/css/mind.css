@@ -423,6 +423,9 @@ html[data-surface=discovery] #stamp { bottom: calc(56 * var(--u) + var(--s-2)); 
 .ev-of[href]:hover .ev-words { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 /* With nothing against it the claim stands nearer the middle of what is there. */
 .claim.unopposed { grid-template-columns: minmax(0, 1fr) calc(440 * var(--u)) minmax(0, .3fr); }
+/* A note as Search shows it. */
+.fi-note { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); max-width: 62ch; font: 400 var(--t-4)/1.56 var(--f-you); }
+
 /* The room at its sides is for the edge of the label, which lies outside it. */
 .cm-mid { z-index: 2; min-width: 0; max-height: 100%; overflow-y: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-5)); padding: var(--s-5); }
 
