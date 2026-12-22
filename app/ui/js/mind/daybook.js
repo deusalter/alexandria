@@ -447,7 +447,9 @@ function foreEdge(P, scroll, at) {
             class: cls,
             onclick: e => {
               scroll.scrollTop = row.offsetTop - 60;
-              if (!e.detail) (row.querySelector('a[href], button, textarea, [tabindex="0"]') || edge).focus({ preventScroll: true }); // by keyboard you go there too
+              if (e.detail) return; // by keyboard you go there too, and to the day itself where there is nothing to press
+              const to = row.querySelector('a[href], button, textarea, [tabindex="0"]') || Object.assign(row, { tabIndex: -1, role: 'group', ariaLabel: longDate(row.dataset.date) });
+              to.focus({ preventScroll: true });
             },
           }, say),
         most = Math.max(...at.map(x => x.size), 1);

@@ -143,6 +143,7 @@ export async function note(P, at) {
   const fit = () => {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
+    heading.textContent = title.value.trim() || 'Untitled';
   };
   const body = sheet({
     text: n.content,
@@ -256,6 +257,7 @@ export async function note(P, at) {
         if (e.status !== 409) throw e;
         toast('There is already a note called ' + name + '.');
         title.value = '';
+        fit();
         return post('');
       });
     } catch (e) {
@@ -329,16 +331,14 @@ export async function note(P, at) {
     nowOpen()?.redrawColumn?.(true);
     return !refused;
   }
-  title.addEventListener('input', () => {
-    fit();
-    heading.textContent = title.value.trim() || 'Untitled';
-  });
+  title.addEventListener('input', fit);
   title.addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
       body.start();
     } else if (e.key === 'Escape') {
       title.value = P.path ? stem(P.path) : '';
+      fit();
       title.blur();
     }
   });
