@@ -12,20 +12,40 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-land-'));
 // The stand-in keeps its GitHub in a file and does what `gh api` would do to it.
 const GH = path.join(root, 'gh.mjs');
 fs.writeFileSync(GH, `import fs from 'node:fs';
-const [, , , route, , method] = process.argv; const file = process.env.FAKE_HUB; const hub = JSON.parse(fs.readFileSync(file, 'utf8'));
-const [where, query = ''] = route.replace('repos/{owner}/{repo}/', '').split('?'); const page = Number(new URLSearchParams(query).get('page')) || 1; const parts = where.split('/');
-const say = (x) => { fs.writeFileSync(file, JSON.stringify(hub)); console.log(JSON.stringify(x)); process.exit(0); };
-const refuse = (why) => { fs.writeFileSync(file, JSON.stringify(hub)); console.error(why); process.exit(1); };
-const part = (list) => say((list || []).map((c) => ({ author_association: 'OWNER', ...c })).slice((page - 1) * 100, page * 100)); const pr = hub.prs[parts[1]];
-if (method === 'PUT' && parts[2] === 'update-branch') { if (pr.conflict) refuse('HTTP 422: merge conflict'); pr.head = pr.head + '+' + hub.master; pr.on = hub.master; say({}); }
-if (method === 'PUT' && parts[2] === 'merge') { if (pr.on !== hub.master) refuse('merged untested'); pr.state = 'closed'; pr.merged = true; hub.master = 'm' + parts[1]; hub.log.push(parts[1]); say({ sha: 'm' + parts[1] + '000000' }); }
-if (where === 'git/ref/heads/master') say({ object: { sha: hub.master } });
-if (parts[0] === 'compare') { const p = Object.values(hub.prs).find((x) => x.head === where.split('...')[1]); say({ behind_by: p.on === hub.master ? 0 : 1 }); }
-if (parts[0] === 'commits') { if (hub.moves) { hub.moves--; hub.master += "'"; } const p = Object.values(hub.prs).find((x) => x.head === parts[1]); say({ check_runs: [{ name: 'test', html_url: 'u', status: 'completed', conclusion: p.fails ? 'failure' : 'success' }] }); }
-if (parts[0] === 'issues') part(pr.comments);
-if (parts[2] === 'files') part(pr.files); if (parts[2] === 'reviews') part(pr.reviews);
-if (parts[0] === 'pulls') say({ state: pr.state || 'open', merged: !!pr.merged, draft: !!pr.draft, body: pr.body || '', head: { sha: pr.head }, base: { ref: pr.base || 'master' } });
-refuse('unknown ' + route);
+export function api(route, ...args) {
+  const method = args[0] === '-X' ? args[1] : undefined;
+  const file = process.env.FAKE_HUB;
+  let hub;
+  for (let i = 0; ; i++) {
+    try { hub = JSON.parse(fs.readFileSync(file, 'utf8')); break; }
+    catch (e) { if (i >= 10) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15); }
+  }
+  const save = () => {
+    const tmp = file + '.' + process.pid + '.' + Math.random().toString(36).slice(2);
+    fs.writeFileSync(tmp, JSON.stringify(hub));
+    for (let i = 0; ; i++) {
+      try { fs.renameSync(tmp, file); return; }
+      catch (e) { if (i >= 10) { try { fs.rmSync(tmp, { force: true }); } catch {} throw e; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15); }
+    }
+  };
+  const [where, query = ''] = route.split('?');
+  const page = Number(new URLSearchParams(query).get('page')) || 1;
+  const parts = where.split('/');
+  const say = (x, dirty = false) => { if (dirty) save(); return x; };
+  const refuse = (why) => { const err = new Error(why); err.stdout = ''; err.stderr = why; throw err; };
+  const part = (list) => say((list || []).map((c) => ({ author_association: 'OWNER', ...c })).slice((page - 1) * 100, page * 100));
+  const pr = hub.prs[parts[1]];
+  if (method === 'PUT' && parts[2] === 'update-branch') { if (pr.conflict) refuse('HTTP 422: merge conflict'); pr.head = pr.head + '+' + hub.master; pr.on = hub.master; return say({}, true); }
+  if (method === 'PUT' && parts[2] === 'merge') { if (pr.on !== hub.master) refuse('merged untested'); pr.state = 'closed'; pr.merged = true; hub.master = 'm' + parts[1]; hub.log.push(parts[1]); return say({ sha: 'm' + parts[1] + '000000' }, true); }
+  if (where === 'git/ref/heads/master') return say({ object: { sha: hub.master } });
+  if (parts[0] === 'compare') { const p = Object.values(hub.prs).find((x) => x.head === where.split('...')[1]); return say({ behind_by: p.on === hub.master ? 0 : 1 }); }
+  if (parts[0] === 'commits') { let dirty = false; if (hub.moves) { hub.moves--; hub.master += "'"; dirty = true; } const p = Object.values(hub.prs).find((x) => x.head === parts[1]); return say({ check_runs: [{ name: 'test', html_url: 'u', status: 'completed', conclusion: p.fails ? 'failure' : 'success' }] }, dirty); }
+  if (parts[0] === 'issues') return part(pr.comments);
+  if (parts[2] === 'files') return part(pr.files);
+  if (parts[2] === 'reviews') return part(pr.reviews);
+  if (parts[0] === 'pulls') return say({ state: pr.state || 'open', merged: !!pr.merged, draft: !!pr.draft, body: pr.body || '', head: { sha: pr.head }, base: { ref: pr.base || 'master' } });
+  refuse('unknown ' + route);
+}
 `);
 
 const yes = [{ body: 'Fine.\n\nVERDICT: merge', created_at: '2026-01-01T10:00:00Z' }];
@@ -60,6 +80,14 @@ const checks = {
   'tickets left by processes that have gone, and strange files, block nobody': async () => { const h = hub({ 1: {} }); const q = path.join(h.dir, 'alexandria-landing-queue'); fs.mkdirSync(q); for (const n of ['1-999999', 'x', `1-${process.pid}`]) fs.writeFileSync(path.join(q, n), ''); const r = await h.land(1); assert.equal(r.status, 0, r.out); },
 };
 let failed = 0;
-await Promise.all(Object.entries(checks).map(async ([name, run]) => { try { await run(); console.log(`PASS ${name}`); } catch (e) { failed++; console.log(`FAIL ${name} — ${e.message}`); } }));
+const entries = Object.entries(checks);
+const worker = async () => {
+  while (entries.length) {
+    const [name, run] = entries.shift();
+    try { await run(); console.log(`PASS ${name}`); }
+    catch (e) { failed++; console.log(`FAIL ${name} — ${e.message}`); }
+  }
+};
+await Promise.all(Array.from({ length: 4 }, worker));
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);

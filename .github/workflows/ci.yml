@@ -34,7 +34,14 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
       # The Edge that is there takes 20 to 40 seconds to start the first time: the disk is slow. This one takes five in all.
-      - run: npx playwright-core install chromium-headless-shell
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright-core install chromium-headless-shell
       - run: npm run check
       - run: npm test
         env:

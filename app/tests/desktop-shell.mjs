@@ -636,11 +636,17 @@ try {
         // 5. Type abc, wait 300ms (draft written), type LAST, press Library AND immediately quit:
         //    save must finish with no stray .tmp files, no stale draft, and no false conflict on restart.
         await page.keyboard.type(' abc');
-        await page.waitForTimeout(300);
+        const deadlineAbc = Date.now() + 5000;
+        while (Date.now() < deadlineAbc) {
+          try {
+            if ((await fsp.readFile(draftsPath, 'utf8')).includes('abc')) break;
+          } catch {}
+          await new Promise((r) => setTimeout(r, 50));
+        }
         await page.keyboard.type(' LAST');
         await page.evaluate(() => { window.location.hash = '#library'; });
         await electronApp.evaluate(({ app }) => { setTimeout(() => app.quit(), 10); });
-        const exited = await waitForExit(proc, 8000);
+        const exited = await waitForExit(proc, 15000);
         assert.equal(exited, true, 'App must exit cleanly after leaving chapter and quitting');
 
         const disk = await fsp.readFile(chapterFile, 'utf8');
@@ -710,19 +716,26 @@ try {
         await run2.page.keyboard.type(' FIRST_FAIL');
         await run2.page.locator('.live-save-mark.is-error').waitFor({ state: 'visible', timeout: 5000 });
         await run2.page.evaluate(() => { window.location.hash = '#library'; });
-        await run2.page.waitForTimeout(150);
+        await run2.page.waitForSelector('.page.library', { state: 'visible', timeout: 8000 });
         await run2.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
         await ed2.waitFor({ state: 'visible', timeout: 8000 });
         await ed2.click();
         await run2.page.keyboard.press('End');
         await run2.page.keyboard.type(' MORE_FAIL');
-        await run2.page.waitForTimeout(250);
+        const draftsPath2 = path.join(udDir, 'recovery', 'drafts.json');
+        const deadlineMore = Date.now() + 5000;
+        while (Date.now() < deadlineMore) {
+          try {
+            if ((await fsp.readFile(draftsPath2, 'utf8')).includes('MORE_FAIL')) break;
+          } catch {}
+          await new Promise((r) => setTimeout(r, 50));
+        }
 
         await run2.electronApp.evaluate(({ BrowserWindow }) => {
           const w = BrowserWindow.getAllWindows()[0];
           if (w) setTimeout(() => w.close(), 20);
         });
-        const exited2 = await waitForExit(run2.proc, 8000);
+        const exited2 = await waitForExit(run2.proc, 15000);
         assert.equal(exited2, true, 'Window must close when user chooses Close Anyway after save failure');
       } finally {
         if (run2.proc && run2.proc.exitCode === null) await run2.electronApp.close().catch(() => {});

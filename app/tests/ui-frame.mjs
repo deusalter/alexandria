@@ -64,7 +64,14 @@ try {
     for (let i = 0; i < 2; i++) { // held twice within a moment, it answers both times, and says so however little room there is
       await page.keyboard.down('u'); await page.waitForFunction(() => document.getElementById('stamp').innerText === 'As it was', null, { timeout: 5000 }); await page.keyboard.up('u'); await page.locator('.st-back').waitFor();
     }
-    for (const some of steps) { await page.locator('.st-back').click(); await page.waitForTimeout(60); }
+    for (let i = 0; i < steps.length; i++) {
+      const before = await page.locator('#stamp').innerText();
+      await page.locator('.st-back').click();
+      if (i < steps.length - 1) {
+        await page.waitForFunction((prev) => document.querySelector('#stamp')?.innerText !== prev, before, { timeout: 5000 });
+      }
+    }
+    await page.locator('#stamp').waitFor({ state: 'hidden', timeout: 5000 });
     ok(await page.locator('#stamp').isHidden(), 'something is left'); await page.setViewportSize({ width: 1280, height: 800 });
   });
 
