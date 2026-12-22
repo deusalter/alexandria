@@ -362,7 +362,9 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
     if (!mainWindow || mainWindow.isDestroyed()) {
       await createMainWindow(started);
     } else {
-      const nextUrl = `http://${started.host}:${started.port}/ui/index.html?nohint`;
+      const nextUrl = started.token
+        ? `http://${started.host}:${started.port}/ui/index.html?nohint&token=${encodeURIComponent(started.token)}`
+        : `http://${started.host}:${started.port}/ui/index.html?nohint`;
       mainWindow.setTitle(title);
       bypassUnloadPrompt = true;
       try {
@@ -1073,7 +1075,9 @@ function registerIpcHandlers() {
 async function createMainWindow(serverInfo) {
   const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
   // Load /ui/index.html?nohint directly so saved theme and light condition persist across restarts.
-  const startUrl = `${allowedOrigin}/ui/index.html?nohint`;
+  const startUrl = serverInfo.token
+    ? `${allowedOrigin}/ui/index.html?nohint&token=${encodeURIComponent(serverInfo.token)}`
+    : `${allowedOrigin}/ui/index.html?nohint`;
 
   const savedBounds = smokeTest ? null : await loadWindowState(getUserDataDir());
   const resolvedBounds = resolveWindowBounds(

@@ -166,7 +166,9 @@ async function run() {
       const base = `http://127.0.0.1:${srv.port}`;
 
       const tUni = performance.now();
-      const uniRes = await fetch(`${base}/api/search?q=${encodeURIComponent('meridian')}&kind=note-doc&limit=20`);
+      const uniRes = await fetch(`${base}/api/search?q=${encodeURIComponent('meridian')}&kind=note-doc&limit=20`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
       assert.equal(uniRes.status, 200);
       const uni = await uniRes.json();
       const uniMs = Math.round(performance.now() - tUni);

@@ -796,9 +796,11 @@ try {
   // 8. HTTP GET/HEAD /api/works/:id/source with Range support & path traversal rejection
   await check('HTTP GET /api/works/:id/source full download, Range 206, 416, and path traversal rejection', async () => {
     const srv = await startServer({ archiveDir: tmpDir, port: 0, host: '127.0.0.1' });
+    const reqWithAuth = (port, method, rawPath, headers = {}) =>
+      rawHttpRequest(port, method, rawPath, { 'X-Alexandria-Token': srv.token, ...headers });
     try {
       // Full GET
-      const full = await rawHttpRequest(srv.port, 'GET', `/api/works/${scholarlyWorkId}/source`);
+      const full = await reqWithAuth(srv.port, 'GET', `/api/works/${scholarlyWorkId}/source`);
       assert.equal(full.status, 200);
       assert.equal(full.headers['content-type'], 'application/pdf');
       assert.equal(full.headers['accept-ranges'], 'bytes');
@@ -807,13 +809,13 @@ try {
       assert.deepEqual(full.body, scholarlyBuf);
 
       // HEAD
-      const head = await rawHttpRequest(srv.port, 'HEAD', `/api/works/${scholarlyWorkId}/source`);
+      const head = await reqWithAuth(srv.port, 'HEAD', `/api/works/${scholarlyWorkId}/source`);
       assert.equal(head.status, 200);
       assert.equal(Number(head.headers['content-length']), scholarlyBuf.length);
       assert.equal(head.body.length, 0);
 
       // Range: bytes=0-31 -> 206 Partial Content
-      const partial = await rawHttpRequest(srv.port, 'GET', `/api/works/${scholarlyWorkId}/source`, {
+      const partial = await reqWithAuth(srv.port, 'GET', `/api/works/${scholarlyWorkId}/source`, {
         Range: 'bytes=0-31',
       });
       assert.equal(partial.status, 206);
@@ -826,7 +828,7 @@ try {
       assert.ok(partial.body.toString('latin1').startsWith('%PDF-'));
 
       // Suffix Range: bytes=-16 -> 206 Partial Content
-      const suffix = await rawHttpRequest(srv.port, 'GET', `/api/works/${scholarlyWorkId}/source`, {
+      const suffix = await reqWithAuth(srv.port, 'GET', `/api/works/${scholarlyWorkId}/source`, {
         Range: 'bytes=-16',
       });
       assert.equal(suffix.status, 206);
@@ -837,22 +839,22 @@ try {
       assert.deepEqual(suffix.body, scholarlyBuf.subarray(scholarlyBuf.length - 16));
 
       // Unsatisfiable range -> 416
-      const oob = await rawHttpRequest(srv.port, 'GET', `/api/works/${scholarlyWorkId}/source`, {
+      const oob = await reqWithAuth(srv.port, 'GET', `/api/works/${scholarlyWorkId}/source`, {
         Range: `bytes=${scholarlyBuf.length + 100}-${scholarlyBuf.length + 200}`,
       });
       assert.equal(oob.status, 416);
       assert.equal(oob.headers['content-range'], `bytes */${scholarlyBuf.length}`);
 
       // Unknown work -> 404
-      const missing = await rawHttpRequest(srv.port, 'GET', '/api/works/w-nonexistent-book/source');
+      const missing = await reqWithAuth(srv.port, 'GET', '/api/works/w-nonexistent-book/source');
       assert.equal(missing.status, 404);
 
       // Path traversal attempts -> rejected (400 / 403 / 404, never 200)
-      const trav1 = await rawHttpRequest(srv.port, 'GET', '/api/works/..%2F..%2Fetc/source');
+      const trav1 = await reqWithAuth(srv.port, 'GET', '/api/works/..%2F..%2Fetc/source');
       assert.ok(trav1.status === 400 || trav1.status === 403, `Expected 400/403, got ${trav1.status}`);
-      const trav2 = await rawHttpRequest(srv.port, 'GET', '/api/works/..%5C..%5Csecret/source');
+      const trav2 = await reqWithAuth(srv.port, 'GET', '/api/works/..%5C..%5Csecret/source');
       assert.ok(trav2.status === 400 || trav2.status === 403, `Expected 400/403, got ${trav2.status}`);
-      const trav3 = await rawHttpRequest(srv.port, 'GET', '/api/works/../source');
+      const trav3 = await reqWithAuth(srv.port, 'GET', '/api/works/../source');
       assert.ok(trav3.status >= 400 && trav3.status < 500, `Expected 4xx, got ${trav3.status}`);
     } finally {
       await srv.close();

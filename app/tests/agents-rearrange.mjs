@@ -89,10 +89,12 @@ async function copySeededSubset(destArchive) {
   });
 }
 
-async function postArrange(baseUrl, body) {
+async function postArrange(baseUrl, body, token) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['X-Alexandria-Token'] = token;
   const res = await fetch(`${baseUrl}/api/arrange`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
   });
   const text = await res.text();
@@ -471,7 +473,7 @@ async function main() {
           theme: 'mordant',
           supportedVerbs: ['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set'],
         },
-      });
+      }, started.token);
       assert.equal(res.status, 200);
       assert.equal(attempts, 2);
       const done = res.events.find((e) => e.event === 'done')?.data;
@@ -560,7 +562,7 @@ async function main() {
         request: 'Put Walden and Frankenstein side by side.',
         place: 'reader',
         state: { theme: 'mordant' },
-      });
+      }, started.token);
       assert.ok(!promptWithout.includes('passages.gather'), 'Should not offer unrendered verbs unless client advertises supportedVerbs');
       assert.ok(!promptWithout.includes('gather passages side by side'), 'Description must not mention filtered-out verbs');
       const unadvDone = unadvertisedRes.events.find((e) => e.event === 'done')?.data;
@@ -589,7 +591,7 @@ async function main() {
           openText: { id: 't-hostile-1', title: 'Order Chapter' },
           supportedVerbs: ['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set'],
         },
-      });
+      }, started.token);
       assert.ok(promptWith.includes('passages.gather'), 'Advertised verbs must appear in prompt');
       assert.ok(promptWith.includes('"maxLength":27'), 'Compacted prompt must keep 27-char group name limit');
       assert.ok(promptWith.includes('"minItems":3'), 'Compacted prompt must keep minItems limits');

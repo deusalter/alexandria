@@ -135,10 +135,17 @@ async function run() {
 
     srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
     const base = `http://127.0.0.1:${srv.port}`;
+    const authHeaders = { 'X-Alexandria-Token': srv.token };
+    const rawFetch = globalThis.fetch;
+    const fetch = (url, init = {}) => {
+      const headers = new Headers(init.headers || {});
+      if (srv.token && !headers.has('X-Alexandria-Token')) headers.set('X-Alexandria-Token', srv.token);
+      return rawFetch(url, { ...init, headers });
+    };
 
     // 1. Initial connection emits ready event
     await check('GET /api/events sends initial ready event with seq, revision, and watching=true', async () => {
-      sse1 = openSse(`${base}/api/events`);
+      sse1 = openSse(`${base}/api/events`, authHeaders);
       await sse1.ready;
       const ready = await sse1.waitFor((e) => e.event === 'ready');
       assert.equal(typeof ready.data.seq, 'number');
@@ -335,7 +342,7 @@ async function run() {
       });
       assert.equal(memRes.status, 201);
 
-      sse2 = openSse(`${base}/api/events`, { 'Last-Event-ID': String(lastSeq) });
+      sse2 = openSse(`${base}/api/events`, { ...authHeaders, 'Last-Event-ID': String(lastSeq) });
       await sse2.ready;
       const replayed = await sse2.waitFor(
         (e) => e.event === 'change' && e.data.seq > lastSeq && e.data.changes.some((c) => c.kind === 'memory'),
@@ -344,7 +351,7 @@ async function run() {
       assert.equal(replayed.data.clientId, 'win-mem-9');
 
       // Stale future Last-Event-ID (e.g. after a server restart) emits reset
-      const sseReset = openSse(`${base}/api/events`, { 'Last-Event-ID': '999999' });
+      const sseReset = openSse(`${base}/api/events`, { ...authHeaders, 'Last-Event-ID': '999999' });
       try {
         await sseReset.ready;
         const resetEv = await sseReset.waitFor((e) => e.event === 'reset', 4000);
