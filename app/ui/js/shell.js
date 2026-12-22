@@ -23,8 +23,11 @@ import { drawUnsent, startUnsent } from './unsent.js';
 function fitHead() {
   const html = document.documentElement, head = document.getElementById('head');
   const last = document.getElementById('to-settings'), room = el => parseFloat(getComputedStyle(el).paddingRight);
+  delete html.dataset.hangs;
   html.style.removeProperty('--bar-h');
-  for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1) return; }
+  const fits = () => last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1;
+  for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return; }
+  if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; if (fits()) return; }
   if (textZoom() > 1.25) {
     html.dataset.bar = 6;
     html.style.setProperty('--bar-h', head.offsetHeight + 'px');
