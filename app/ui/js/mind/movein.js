@@ -401,7 +401,7 @@ function report(page) {
           count((R.sources || []).length, 'book', 'books'),
           count(R.attachments, 'other file', 'other files'),
           R.stopped ? count(R.remaining, 'file still to come', 'files still to come') : null,
-          count(R.linksKept, 'link kept', 'links kept'),
+          R.stopped ? null : count(R.linksKept, 'link kept', 'links kept'),
         ]
           .filter(Boolean)
           .join(' · '),
@@ -416,7 +416,8 @@ function report(page) {
       some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
         isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : from(x),
       ),
-      some('link leads nowhere', 'links lead nowhere', R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),
+      // Of a copy that was stopped nobody knows yet: what a link leads to may still come.
+      some('link leads nowhere', 'links lead nowhere', R.stopped ? null : R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),
       some(
         'file is copied as it is, with parts only Obsidian can show',
         'files are copied as they are, with parts only Obsidian can show',
