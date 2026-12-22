@@ -198,22 +198,37 @@ async function syncGraphTerms(idx) {
       : null;
 
     if (isLarge) {
-      // Fast SQLite batch extraction from search_docs.content with event-loop yields between chunks
-      const CHUNK = 150;
+      // Async disk batch extraction for sampled chapters with event-loop yields between chunks
+      // (book chapter full text lives on disk rather than duplicated in search_docs.content).
+      const CHUNK = 48;
       for (let i = 0; i < toExtract.length; i += CHUNK) {
         const slice = toExtract.slice(i, i + CHUNK);
-        const ph = slice.map(() => '?').join(',');
-        const refKeys = slice.map((t) => `text-file:${t.dir_name}/${t.file_name}`);
-        const docRows = idx.db
-          .prepare(`SELECT text_id, content FROM search_docs WHERE ref_key IN (${ph})`)
-          .all(...refKeys);
-        const contentById = new Map(docRows.map((d) => [d.text_id, d.content]));
-
-        const computed = [];
-        for (const t of slice) {
-          const content = contentById.get(t.text_id) || '';
-          computed.push([t, extractTermsFromPlainText(content, LARGE_MAX_TERMS_PER_CHAPTER)]);
-        }
+        const computed = await Promise.all(
+          slice.map(async (t) => {
+            const filePath = path.join(idx.archiveDir, 'books', t.dir_name, 'text', t.file_name);
+            let content = '';
+            try {
+              const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+              const parts = [];
+              if (Array.isArray(raw && raw.blocks)) {
+                for (const b of raw.blocks) {
+                  if (!b || typeof b !== 'object') continue;
+                  if (typeof b.text === 'string' && b.text) parts.push(b.text);
+                  else if (Array.isArray(b.lines)) {
+                    for (const l of b.lines) {
+                      if (typeof l === 'string') parts.push(l);
+                      else if (l && typeof l.text === 'string') parts.push(l.text);
+                    }
+                  }
+                }
+              }
+              content = parts.join('\n');
+            } catch {
+              content = '';
+            }
+            return [t, extractTermsFromPlainText(content, LARGE_MAX_TERMS_PER_CHAPTER)];
+          })
+        );
 
         if (persistActive) {
           try {

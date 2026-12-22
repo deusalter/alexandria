@@ -104,6 +104,9 @@ async function run() {
             filesRemoved: applied.removed,
           });
         }
+        if (indexedWorks % 15 === 0) {
+          try { idx.db.exec('PRAGMA wal_checkpoint(PASSIVE);'); } catch {}
+        }
       } else {
         indexedWorks += 1;
       }
@@ -134,6 +137,10 @@ async function run() {
         filesRemoved: lnRes.removed,
       });
     }
+
+    // Flush WAL frames off the main thread before exiting so the main thread's final
+    // wal_checkpoint(TRUNCATE) is near-instant and shrinks -wal back to 0 bytes.
+    try { idx.db.exec('PRAGMA wal_checkpoint(PASSIVE);'); } catch {}
 
     const finalRev = idx._bumpRevision();
     parentPort?.postMessage({ type: 'done', indexedWorks, totalWorks, revision: finalRev });

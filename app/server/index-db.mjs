@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads';
 import { slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 
@@ -1053,26 +1053,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
   title,
   author,
   content,
-  content='search_docs',
-  content_rowid='doc_id',
+  content='',
+  contentless_delete=1,
   tokenize='unicode61 remove_diacritics 2'
 );
 
-CREATE TRIGGER IF NOT EXISTS search_docs_ai AFTER INSERT ON search_docs BEGIN
-  INSERT INTO search_fts(rowid, title, author, content)
-  VALUES (new.doc_id, new.title, new.author, new.content);
-END;
-
 CREATE TRIGGER IF NOT EXISTS search_docs_ad AFTER DELETE ON search_docs BEGIN
-  INSERT INTO search_fts(search_fts, rowid, title, author, content)
-  VALUES ('delete', old.doc_id, old.title, old.author, old.content);
-END;
-
-CREATE TRIGGER IF NOT EXISTS search_docs_au AFTER UPDATE ON search_docs BEGIN
-  INSERT INTO search_fts(search_fts, rowid, title, author, content)
-  VALUES ('delete', old.doc_id, old.title, old.author, old.content);
-  INSERT INTO search_fts(rowid, title, author, content)
-  VALUES (new.doc_id, new.title, new.author, new.content);
+  DELETE FROM search_fts WHERE rowid = old.doc_id;
 END;
 
 CREATE TABLE IF NOT EXISTS graph_cache (
@@ -1143,6 +1130,7 @@ export class ArchiveIndex extends EventEmitter {
     this._coldIndexPromise = null;
     this._coldWorker = null;
     this._coldBookDirs = null;
+    this._diskTextFileMap = new Map();
     this._pendingMutationScopes = new Map(); // scope -> count
     this._pendingFullMutations = 0;
     this._activeMutationClientIds = [];
@@ -1202,6 +1190,9 @@ export class ArchiveIndex extends EventEmitter {
           db.prepare('SELECT 1 FROM files LIMIT 1').get();
         }
 
+        if (!hasMeta && dbPath !== ':memory:') {
+          db.exec('PRAGMA auto_vacuum = INCREMENTAL;');
+        }
         db.exec(SCHEMA_SQL);
         db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)").run(
           String(SCHEMA_VERSION)
@@ -1261,21 +1252,22 @@ export class ArchiveIndex extends EventEmitter {
       deleteFile: db.prepare('DELETE FROM files WHERE rel_path = ?'),
       deleteFilesByPrefix: db.prepare('DELETE FROM files WHERE substr(rel_path, 1, length(?)) = ?'),
 
-      upsertSearch: db.prepare(`
+      getSearchDocId: db.prepare('SELECT doc_id FROM search_docs WHERE ref_key = ?'),
+      insertSearchDoc: db.prepare(`
         INSERT INTO search_docs (ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date, content)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(ref_key) DO UPDATE SET
-          kind = excluded.kind,
-          entity_id = excluded.entity_id,
-          work_id = excluded.work_id,
-          text_id = excluded.text_id,
-          block_id = excluded.block_id,
-          author = excluded.author,
-          title = excluded.title,
-          subtitle = excluded.subtitle,
-          date = excluded.date,
-          content = excluded.content
       `),
+      updateSearchDoc: db.prepare(`
+        UPDATE search_docs SET
+          kind = ?, entity_id = ?, work_id = ?, text_id = ?, block_id = ?,
+          author = ?, title = ?, subtitle = ?, date = ?, content = ?
+        WHERE doc_id = ?
+      `),
+      insertSearchFts: db.prepare('INSERT INTO search_fts(rowid, title, author, content) VALUES (?, ?, ?, ?)'),
+      deleteSearchFtsByRowid: db.prepare('DELETE FROM search_fts WHERE rowid = ?'),
+      upsertSearch: {
+        run: (...args) => this._upsertSearchDoc(...args),
+      },
       deleteSearchByKey: db.prepare('DELETE FROM search_docs WHERE ref_key = ?'),
       deleteSearchByPrefix: db.prepare('DELETE FROM search_docs WHERE substr(ref_key, 1, length(?)) = ?'),
 
@@ -1375,6 +1367,77 @@ export class ArchiveIndex extends EventEmitter {
     };
   }
 
+  _upsertSearchDoc(refKey, kind, entityId, workId, textId, blockId, author, title, subtitle, date, content) {
+    const fullContent = typeof content === 'string' ? content : '';
+    // Book chapters live on disk as JSON files; keep only the opening excerpt in search_docs
+    // (used for graph tooltips) while feeding the full text into contentless search_fts so
+    // book text is not duplicated in index.db.
+    const storedContent =
+      kind === 'book' && typeof refKey === 'string' && refKey.startsWith('text-file:') && fullContent.length > 520
+        ? fullContent.slice(0, 520)
+        : fullContent;
+    const prev = this._stmts.getSearchDocId.get(refKey);
+    if (prev) {
+      this._stmts.deleteSearchFtsByRowid.run(prev.doc_id);
+      this._stmts.updateSearchDoc.run(
+        kind, entityId, workId, textId, blockId, author, title, subtitle, date, storedContent, prev.doc_id
+      );
+      this._stmts.insertSearchFts.run(prev.doc_id, title, author, fullContent);
+    } else {
+      const info = this._stmts.insertSearchDoc.run(
+        refKey, kind, entityId, workId, textId, blockId, author, title, subtitle, date, storedContent
+      );
+      this._stmts.insertSearchFts.run(info.lastInsertRowid, title, author, fullContent);
+    }
+  }
+
+  async _seedMissingWorkMetasAsync(diskBookDirs) {
+    if (!Array.isArray(diskBookDirs) || diskBookDirs.length === 0 || this.closed || !this.db) return 0;
+    const existingDirs = new Set(
+      this.db.prepare('SELECT dir_name FROM works').all().map((r) => r.dir_name)
+    );
+    const missing = diskBookDirs.filter((d) => !existingDirs.has(d));
+    if (missing.length === 0) return 0;
+
+    const booksDir = path.join(this.archiveDir, 'books');
+    const CHUNK = 48;
+    let seeded = 0;
+    for (let i = 0; i < missing.length; i += CHUNK) {
+      if (this.closed || !this.db) break;
+      const slice = missing.slice(i, i + CHUNK);
+      const loaded = await mapConcurrent(slice, 32, async (dirName) => {
+        const rawMeta = await safeReadJson(path.join(booksDir, dirName, 'meta.json'));
+        if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
+        return { dirName, rawMeta, workObj: normalizeWorkRecord(dirName, rawMeta, 0) };
+      });
+      const valid = loaded.filter(Boolean);
+      if (valid.length > 0 && !this.closed && this.db) {
+        this._runTx(() => {
+          for (const { dirName, rawMeta, workObj } of valid) {
+            this._stmts.upsertWork.run(
+              sqlStr(dirName),
+              sqlStr(workObj.id),
+              sqlStr(workObj.title),
+              sqlStr(workObj.short),
+              sqlStr(workObj.author),
+              sqlStr(workObj.authorSort),
+              sqlNullableInt(workObj.year),
+              sqlStr(workObj.yearLabel),
+              sqlStr(workObj.acquired),
+              sqlStr(workObj.status),
+              sqlInt(workObj.words || 0),
+              JSON.stringify(workObj),
+              JSON.stringify(rawMeta)
+            );
+            seeded += 1;
+          }
+        });
+      }
+      await yieldEventLoop();
+    }
+    return seeded;
+  }
+
   _ensureOpen() {
     if (this.closed) {
       throw new Error('ArchiveIndex is closed.');
@@ -1472,11 +1535,13 @@ export class ArchiveIndex extends EventEmitter {
       const t0 = performance.now();
       const workerPromise = new Promise((resolve) => {
         let settled = false;
+        let doneMsg = null;
         const finish = () => {
           if (settled) return;
           settled = true;
           this._coldWorker = null;
           this._coldBookDirs = null;
+          this._diskTextFileMap.clear();
           this._coldIndexing.active = false;
           this._coldIndexPromise = null;
           resolve();
@@ -1513,20 +1578,9 @@ export class ArchiveIndex extends EventEmitter {
               ms: Math.round((performance.now() - t0) * 10) / 10,
             });
           } else if (msg.type === 'done') {
+            doneMsg = msg;
             this._coldIndexing.indexedWorks = totalWorks;
             this._coldIndexing.active = false;
-            if (!this.closed && this.db) {
-              this.emit('change', {
-                changed: true,
-                revision: typeof msg.revision === 'number' ? msg.revision : this.getRevision(),
-                changes: [{ kind: 'index', action: 'ready', id: 'archive' }],
-                filesScanned: 0,
-                filesUpdated: 0,
-                filesRemoved: 0,
-                ms: Math.round((performance.now() - t0) * 10) / 10,
-              });
-            }
-            finish();
           } else if (msg.type === 'error') {
             if (!this.closed && this.listenerCount('error') > 0) {
               this.emit('error', new Error(msg.message || 'Cold index worker error'));
@@ -1541,6 +1595,21 @@ export class ArchiveIndex extends EventEmitter {
         });
 
         worker.on('exit', () => {
+          if (!this.closed && this.db && !this.inMemory && doneMsg) {
+            try {
+              this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+              this.db.exec('PRAGMA incremental_vacuum(2000);');
+            } catch {}
+            this.emit('change', {
+              changed: true,
+              revision: typeof doneMsg.revision === 'number' ? doneMsg.revision : this.getRevision(),
+              changes: [{ kind: 'index', action: 'ready', id: 'archive' }],
+              filesScanned: 0,
+              filesUpdated: 0,
+              filesRemoved: 0,
+              ms: Math.round((performance.now() - t0) * 10) / 10,
+            });
+          }
           finish();
         });
       });
@@ -1652,6 +1721,7 @@ export class ArchiveIndex extends EventEmitter {
         if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
       } finally {
         this._coldBookDirs = null;
+        this._diskTextFileMap.clear();
         this._coldIndexing.active = false;
         this._coldIndexPromise = null;
         if (!this.closed && this.db) {
@@ -1677,6 +1747,32 @@ export class ArchiveIndex extends EventEmitter {
     if (!workOrTextId) return null;
     const raw = String(workOrTextId).trim();
     if (!raw) return null;
+
+    // Fast O(1) lookup against already-seeded SQLite works rows before scanning disk meta.json files.
+    if (!this.closed && this.db) {
+      try {
+        const direct = this._stmts.getWorkById.get(raw) || this._stmts.getWorkByDir.get(raw);
+        if (direct && direct.dir_name) return direct.dir_name;
+        if (raw.startsWith('t-')) {
+          const allWorks = this.db.prepare('SELECT dir_name, id FROM works').all();
+          let bestDir = null;
+          let bestLen = -1;
+          for (const w of allWorks) {
+            const p1 = `t-${String(w.id || '').replace(/^w-/, '')}-`;
+            const p2 = `t-${String(w.dir_name || '').replace(/^w-/, '')}-`;
+            if (p1.length > 3 && raw.startsWith(p1) && p1.length > bestLen) {
+              bestLen = p1.length;
+              bestDir = w.dir_name;
+            }
+            if (p2.length > 3 && raw.startsWith(p2) && p2.length > bestLen) {
+              bestLen = p2.length;
+              bestDir = w.dir_name;
+            }
+          }
+          if (bestDir) return bestDir;
+        }
+      } catch {}
+    }
 
     const booksBase = path.join(this.archiveDir, 'books');
     const dirs = (await safeReadDir(booksBase))
@@ -1746,6 +1842,9 @@ export class ArchiveIndex extends EventEmitter {
           const ch = await safeReadJson(path.join(textDir, fileName));
           if (!ch || typeof ch !== 'object' || Array.isArray(ch)) return null;
           const rec = normalizeTextRecord(rawMeta, dirName, fileName, i + offset, ch);
+          if (this._coldIndexing.active && rec.id) {
+            this._diskTextFileMap.set(rec.id, { dirName, fileName });
+          }
           return {
             ...(rec.extra || {}),
             id: rec.id,
@@ -1777,7 +1876,8 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   async readTextFromDiskAsync(textId) {
-    const dirName = await this._findBookDirOnDisk(textId);
+    const cachedLoc = this._diskTextFileMap.get(textId);
+    const dirName = (cachedLoc && cachedLoc.dirName) || (await this._findBookDirOnDisk(textId));
     if (!dirName) return null;
     const bookDir = path.join(this.archiveDir, 'books', dirName);
     const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
@@ -1789,9 +1889,9 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     if (textFiles.length === 0) return null;
 
-    // Fast guess from trailing chapter number (e.g. t-moby-dick-1 -> 001.json) before scanning
+    // Fast guess from cached location or trailing chapter number (e.g. t-moby-dick-1 -> 001.json) before scanning
     const numMatch = /-(\d+)$/.exec(String(textId));
-    const guessFile = numMatch ? `${String(Number(numMatch[1])).padStart(3, '0')}.json` : null;
+    const guessFile = (cachedLoc && cachedLoc.fileName) || (numMatch ? `${String(Number(numMatch[1])).padStart(3, '0')}.json` : null);
     const tryOrder = [];
     if (guessFile && textFiles.includes(guessFile)) tryOrder.push(guessFile);
     for (const f of textFiles) if (f !== guessFile) tryOrder.push(f);
@@ -1863,7 +1963,8 @@ export class ArchiveIndex extends EventEmitter {
 
       if (hasUnfinishedBooks && diskBookDirs.length > 3) {
         // Resuming an interrupted cold index (or many newly dropped book folders):
-        // sync editable folders now and resume book indexing progressively in the background.
+        // sync editable folders and seed any missing work metadata so the full Library draws
+        // immediately, then resume book chapter indexing progressively in the background.
         await this.sync({
           dirtyPaths: new Set([
             'notes',
@@ -1875,6 +1976,7 @@ export class ArchiveIndex extends EventEmitter {
             'state.json',
           ]),
         });
+        await this._seedMissingWorkMetasAsync(diskBookDirs);
         const bgPromise = this._startColdBackgroundSync(diskBookDirs);
         await Promise.race([
           bgPromise,
@@ -1945,6 +2047,10 @@ export class ArchiveIndex extends EventEmitter {
       const res = await this.sync({ force: true });
       return { warm: false, ...res };
     }
+
+    // Seed all book metadata rows from the small books/*/meta.json files first so the Library
+    // displays every book immediately while chapters and full-text search index in the worker.
+    await this._seedMissingWorkMetasAsync(diskBookDirs);
 
     const bgPromise = this._startColdBackgroundSync(diskBookDirs);
     await Promise.race([
