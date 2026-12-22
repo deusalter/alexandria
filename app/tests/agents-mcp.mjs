@@ -370,10 +370,14 @@ async function main() {
 
       const claudeCfg = buildInvocationMcpConfig('claude', archiveDir);
       assert.ok(claudeCfg.args.includes('--mcp-config'));
+      assert.ok(claudeCfg.args.includes('--allowedTools'));
+      assert.ok(claudeCfg.args.some((a) => a.includes('mcp__alexandria__search_archive')));
       const codexCfg = buildInvocationMcpConfig('codex', archiveDir);
       assert.ok(codexCfg.args.some((a) => a.startsWith('mcp_servers.alexandria.command=')));
+      assert.ok(codexCfg.args.some((a) => a.includes('default_tools_approval_mode="approve"')));
       const agyCfg = buildInvocationMcpConfig('antigravity', archiveDir);
-      assert.ok(agyCfg.args.includes('--settings'));
+      assert.equal(agyCfg.inlineSupported, false);
+      assert.ok(!agyCfg.args.includes('--settings'), 'Antigravity must not be passed unsupported --settings mcpServers');
     });
 
     await check('MCP privacy: block-level exclusion filters chapter reads and hides notes on that block', async () => {

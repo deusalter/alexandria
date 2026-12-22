@@ -1,0 +1,1042 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  httpError,
+  stripSoftHyphens,
+  collapseProseWhitespace,
+  computeSourceHash,
+  inspectAndSanitizeImage,
+  sanitizeAssetFilename,
+  normalizeRanges,
+  decodeTextBuffer,
+  parseYearValue,
+  splitBlocksIntoChapters,
+  finalizeDocumentWork,
+  safeResolve,
+} from './common.mjs';
+
+// ---------- YAML Frontmatter Parser ----------
+
+function parseYamlScalar(raw) {
+  const v = String(raw || '').trim();
+  if (!v || v === 'null' || v === '~') return null;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+    const inner = v.slice(1, -1);
+    return v.startsWith('"')
+      ? inner.replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+      : inner.replace(/''/g, "'");
+  }
+  if (v.startsWith('[') && v.endsWith(']')) {
+    const inner = v.slice(1, -1).trim();
+    if (!inner) return [];
+    const items = [];
+    let cur = '';
+    let inQuote = '';
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i];
+      if (inQuote) {
+        if (ch === inQuote && inner[i - 1] !== '\\') inQuote = '';
+        cur += ch;
+      } else if (ch === '"' || ch === "'") {
+        inQuote = ch;
+        cur += ch;
+      } else if (ch === ',') {
+        const val = parseYamlScalar(cur);
+        if (val !== null && val !== '') items.push(val);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur.trim()) {
+      const val = parseYamlScalar(cur);
+      if (val !== null && val !== '') items.push(val);
+    }
+    return items;
+  }
+  return v;
+}
+
+function parseFrontmatter(text) {
+  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
+  if (!match) return { fm: {}, body: text };
+
+  const fm = {};
+  const lines = match[1].split('\n');
+  let currentListKey = null;
+  let hasValidKey = false;
+
+  for (const line of lines) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const listMatch = /^\s*-\s+(.*)$/.exec(line);
+    if (listMatch && currentListKey) {
+      if (!Array.isArray(fm[currentListKey])) fm[currentListKey] = [];
+      const val = parseYamlScalar(listMatch[1]);
+      if (val !== null && val !== '') fm[currentListKey].push(val);
+      continue;
+    }
+    const kvMatch = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (kvMatch) {
+      hasValidKey = true;
+      const key = kvMatch[1].toLowerCase();
+      const rest = kvMatch[2].trim();
+      if (rest === '') {
+        fm[key] = [];
+        currentListKey = key;
+      } else {
+        fm[key] = parseYamlScalar(rest);
+        currentListKey = null;
+      }
+    } else {
+      // Non-YAML prose between two `---` rules is document content, not frontmatter!
+      return { fm: {}, body: text };
+    }
+  }
+
+  if (!hasValidKey) return { fm: {}, body: text };
+  return { fm, body: text.slice(match[0].length) };
+}
+
+function toStringList(val) {
+  if (!val) return [];
+  if (Array.isArray(val)) return val.map((x) => collapseProseWhitespace(String(x))).filter(Boolean);
+  if (typeof val === 'string') {
+    return val.split(/[;,]+/).map((x) => collapseProseWhitespace(x)).filter(Boolean);
+  }
+  return [];
+}
+
+// ---------- Basic HTML Entity Decoding ----------
+
+const NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  mdash: '—',
+  ndash: '–',
+  hellip: '…',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+};
+
+function decodeHtmlEntities(str) {
+  return String(str || '').replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (m, hex, dec, named) => {
+    if (hex) {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+    }
+    if (dec) {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+    }
+    const low = named.toLowerCase();
+    return NAMED_ENTITIES[low] !== undefined ? NAMED_ENTITIES[low] : m;
+  });
+}
+
+// ---------- Inline Markdown Parser (Exact UTF-16 Offsets) ----------
+
+function isWordChar(ch) {
+  return Boolean(ch && /[\p{L}\p{N}]/u.test(ch));
+}
+
+function findMatchingDelim(str, startIdx, delim, requireWordBoundary) {
+  const len = delim.length;
+  let i = startIdx;
+  while (i <= str.length - len) {
+    if (str[i] === '\\' && i + 1 < str.length) {
+      i += 2;
+      continue;
+    }
+    if (str[i] === '`') {
+      let ticks = 0;
+      while (i + ticks < str.length && str[i + ticks] === '`') ticks++;
+      const closeTick = str.indexOf('`'.repeat(ticks), i + ticks);
+      if (closeTick >= 0) {
+        i = closeTick + ticks;
+        continue;
+      }
+      i += ticks;
+      continue;
+    }
+    if (str.slice(i, i + len) === delim) {
+      const prev = i > 0 ? str[i - 1] : '';
+      const next = i + len < str.length ? str[i + len] : '';
+      // Avoid matching a longer run of the same delimiter when looking for shorter (e.g. ** inside ***)
+      const extraSame = next === delim[0];
+      if (!extraSame && prev && !/\s/.test(prev) && (!requireWordBoundary || !isWordChar(next))) {
+        return i;
+      }
+    }
+    i++;
+  }
+  return -1;
+}
+
+function findLinkEnd(str, openBracketIdx) {
+  let depth = 0;
+  let i = openBracketIdx;
+  while (i < str.length) {
+    if (str[i] === '\\' && i + 1 < str.length) { i += 2; continue; }
+    if (str[i] === '[') depth++;
+    else if (str[i] === ']') {
+      depth--;
+      if (depth === 0) break;
+    }
+    i++;
+  }
+  if (depth !== 0 || i >= str.length) return null;
+  const closeBracket = i;
+  if (str[closeBracket + 1] !== '(') return null;
+
+  let pDepth = 0;
+  let j = closeBracket + 1;
+  while (j < str.length) {
+    if (str[j] === '\\' && j + 1 < str.length) { j += 2; continue; }
+    if (str[j] === '(') pDepth++;
+    else if (str[j] === ')') {
+      pDepth--;
+      if (pDepth === 0) {
+        return {
+          label: str.slice(openBracketIdx + 1, closeBracket),
+          dest: str.slice(closeBracket + 2, j).trim(),
+          endIdx: j + 1,
+        };
+      }
+    }
+    j++;
+  }
+  return null;
+}
+
+function parseMarkdownInline(rawText, footnoteDefs = null) {
+  const input = decodeHtmlEntities(stripSoftHyphens(rawText || '')).replace(/\u00A0/g, ' ');
+  const segments = [];
+
+  function scan(str, flags) {
+    // Memoize unmatched delimiters per scan call so unmatched `*`/`_` stays O(N), never O(N^2)
+    const noMatchDelims = new Set();
+    let i = 0;
+    while (i < str.length) {
+      const ch = str[i];
+
+      // Backslash escape
+      if (ch === '\\' && i + 1 < str.length && /[\\`*_{}[\]()#+\-.!~|<>]/.test(str[i + 1])) {
+        segments.push({ text: str[i + 1], ...flags });
+        i += 2;
+        continue;
+      }
+
+      // Inline code span
+      if (ch === '`') {
+        let ticks = 0;
+        while (i + ticks < str.length && str[i + ticks] === '`') ticks++;
+        const close = str.indexOf('`'.repeat(ticks), i + ticks);
+        if (close >= 0) {
+          let code = str.slice(i + ticks, close);
+          if (code.length >= 2 && code.startsWith(' ') && code.endsWith(' ') && code.trim().length > 0) {
+            code = code.slice(1, -1);
+          }
+          segments.push({ text: code, ...flags });
+          i = close + ticks;
+          continue;
+        }
+      }
+
+      // Footnote reference [^id]
+      if (ch === '[' && str[i + 1] === '^') {
+        const close = str.indexOf(']', i + 2);
+        if (close > i + 2) {
+          const fnId = str.slice(i + 2, close).trim();
+          if (fnId && !/\s/.test(fnId) && footnoteDefs && footnoteDefs.has(fnId)) {
+            segments.push({ refId: fnId });
+            i = close + 1;
+            continue;
+          }
+        }
+      }
+
+      // Inline image ![alt](url) -> keep alt text cleanly
+      if (ch === '!' && str[i + 1] === '[') {
+        const parsed = findLinkEnd(str, i + 1);
+        if (parsed) {
+          if (parsed.label) scan(parsed.label, flags);
+          i = parsed.endIdx;
+          continue;
+        }
+      }
+
+      // Link [label](url) -> keep label text cleanly
+      if (ch === '[') {
+        const parsed = findLinkEnd(str, i);
+        if (parsed) {
+          scan(parsed.label, flags);
+          i = parsed.endIdx;
+          continue;
+        }
+      }
+
+      // Emphasis / Strong delimiters: ***, ___, **, __, *, _
+      if (ch === '*' || ch === '_') {
+        const prev = i > 0 ? str[i - 1] : '';
+        const wb = ch === '_';
+        if (!wb || !isWordChar(prev)) {
+          let matched = false;
+          for (const len of [3, 2, 1]) {
+            const delim = ch.repeat(len);
+            if (noMatchDelims.has(delim)) continue;
+            if (str.slice(i, i + len) !== delim) continue;
+            if (str[i + len] === ch) continue;
+            const afterOpen = str[i + len];
+            if (!afterOpen || /\s/.test(afterOpen)) continue;
+            const closeIdx = findMatchingDelim(str, i + len, delim, wb);
+            if (closeIdx > i + len) {
+              const inner = str.slice(i + len, closeIdx);
+              const nextFlags = {
+                em: flags.em || len === 1 || len === 3,
+                strong: flags.strong || len === 2 || len === 3,
+                sc: flags.sc,
+              };
+              scan(inner, nextFlags);
+              i = closeIdx + len;
+              matched = true;
+              break;
+            } else {
+              noMatchDelims.add(delim);
+            }
+          }
+          if (matched) continue;
+        }
+      }
+
+      // Strip unsafe inline <script>/<style> blocks and handle simple inline <br>
+      if (ch === '<') {
+        const scriptMatch = /^<(script|style)\b[^>]*>[\s\S]*?<\/\1>/i.exec(str.slice(i));
+        if (scriptMatch) {
+          i += scriptMatch[0].length;
+          continue;
+        }
+        const brMatch = /^<br\s*\/?>/i.exec(str.slice(i));
+        if (brMatch) {
+          segments.push({ text: ' ', ...flags });
+          i += brMatch[0].length;
+          continue;
+        }
+      }
+
+      segments.push({ text: ch, ...flags });
+      i++;
+    }
+  }
+
+  scan(input, { em: false, strong: false, sc: false });
+
+  // Collapse whitespace cleanly while preserving exact UTF-16 ranges & ref offsets
+  let out = '';
+  const emRanges = [];
+  const strongRanges = [];
+  const scRanges = [];
+  const refPoints = [];
+  let curEm = -1;
+  let curStrong = -1;
+  let curSc = -1;
+  let seenNonSpace = false;
+  let pendingSpace = false;
+  let pendingFlags = null;
+
+  const pushChar = (ch, f) => {
+    const pos = out.length;
+    out += ch;
+    if (f.em) { if (curEm < 0) curEm = pos; } else if (curEm >= 0) { emRanges.push([curEm, pos]); curEm = -1; }
+    if (f.strong) { if (curStrong < 0) curStrong = pos; } else if (curStrong >= 0) { strongRanges.push([curStrong, pos]); curStrong = -1; }
+    if (f.sc) { if (curSc < 0) curSc = pos; } else if (curSc >= 0) { scRanges.push([curSc, pos]); curSc = -1; }
+  };
+
+  for (const seg of segments) {
+    if (seg.refId) {
+      refPoints.push({ at: out.length, id: seg.refId });
+      continue;
+    }
+    const s = seg.text || '';
+    for (let k = 0; k < s.length; k++) {
+      const ch = s[k];
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+        if (seenNonSpace) {
+          pendingSpace = true;
+          pendingFlags = pendingFlags
+            ? { em: pendingFlags.em && seg.em, strong: pendingFlags.strong && seg.strong, sc: pendingFlags.sc && seg.sc }
+            : { em: seg.em, strong: seg.strong, sc: seg.sc };
+        }
+      } else {
+        if (pendingSpace) {
+          pushChar(' ', {
+            em: pendingFlags.em && seg.em,
+            strong: pendingFlags.strong && seg.strong,
+            sc: pendingFlags.sc && seg.sc,
+          });
+          pendingSpace = false;
+          pendingFlags = null;
+        }
+        seenNonSpace = true;
+        pushChar(ch, seg);
+      }
+    }
+  }
+
+  const end = out.length;
+  if (curEm >= 0) emRanges.push([curEm, end]);
+  if (curStrong >= 0) strongRanges.push([curStrong, end]);
+  if (curSc >= 0) scRanges.push([curSc, end]);
+
+  return {
+    text: out,
+    em: normalizeRanges(emRanges, end),
+    strong: normalizeRanges(strongRanges, end),
+    sc: normalizeRanges(scRanges, end),
+    refPoints,
+  };
+}
+
+// ---------- Footnote Definition Extractor (Multi-Paragraph) ----------
+
+function extractFootnoteDefinitions(bodyText) {
+  const lines = bodyText.split('\n');
+  const keptLines = [];
+  const defs = new Map();
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Track fenced code blocks so [^1]: inside code isn't treated as a footnote definition
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      const fChar = fenceMatch[1][0];
+      const fLen = fenceMatch[1].length;
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fChar;
+        fenceLen = fLen;
+      } else if (fChar === fenceChar && fLen >= fenceLen && /^ {0,3}(?:`+|~+)[ \t]*$/.test(line)) {
+        inFence = false;
+      }
+      keptLines.push(line);
+      i++;
+      continue;
+    }
+
+    if (inFence) {
+      keptLines.push(line);
+      i++;
+      continue;
+    }
+
+    const fnMatch = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*(.*)$/.exec(line);
+    if (!fnMatch) {
+      keptLines.push(line);
+      i++;
+      continue;
+    }
+
+    const id = fnMatch[1].trim();
+    const rawParas = [];
+    let curParaLines = [];
+    if (fnMatch[2].trim()) curParaLines.push(fnMatch[2].trim());
+    i++;
+
+    while (i < lines.length) {
+      const next = lines[i];
+      if (!next.trim()) {
+        // Peek past consecutive blank lines to see if an indented continuation paragraph follows
+        let peek = i + 1;
+        while (peek < lines.length && !lines[peek].trim()) peek++;
+        if (peek < lines.length && /^(?: {2,}|\t)\S/.test(lines[peek])) {
+          if (curParaLines.length) {
+            rawParas.push(curParaLines.join(' '));
+            curParaLines = [];
+          }
+          i = peek;
+          continue;
+        }
+        break;
+      }
+      // Indented continuation line
+      if (/^(?: {2,}|\t)/.test(next)) {
+        curParaLines.push(next.replace(/^(?: {1,4}|\t)/, '').trim());
+        i++;
+        continue;
+      }
+      // New footnote definition or structural block ends this footnote
+      if (
+        /^ {0,3}\[\^[^\]\s]+\]:/.test(next) ||
+        /^ {0,3}#{1,6}\s/.test(next) ||
+        /^ {0,3}(?:`{3,}|~{3,})/.test(next) ||
+        /^ {0,3}>\s?/.test(next) ||
+        /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(next)
+      ) {
+        break;
+      }
+      // Lazy continuation line directly after first paragraph
+      if (curParaLines.length > 0 && rawParas.length === 0) {
+        curParaLines.push(next.trim());
+        i++;
+        continue;
+      }
+      break;
+    }
+
+    if (curParaLines.length) rawParas.push(curParaLines.join(' '));
+
+    const parsedParas = rawParas.map((p) => parseMarkdownInline(p, null)).filter((p) => p.text.length > 0);
+    if (parsedParas.length > 0) {
+      defs.set(id, {
+        id,
+        mark: /^\d+$/.test(id) ? id : String(defs.size + 1),
+        paragraphs: parsedParas.map((p) => p.text),
+        em: parsedParas.map((p) => p.em),
+        strong: parsedParas.map((p) => p.strong),
+        sc: parsedParas.map((p) => p.sc),
+      });
+    }
+  }
+
+  return { bodyWithoutDefs: keptLines.join('\n'), footnoteDefs: defs };
+}
+
+// ---------- Safe Local Image Loader (Jailed Inside sourceDir) ----------
+
+async function createSafeLocalImageResolver(sourceDir, extractedAssets) {
+  if (!sourceDir) return null;
+  let realSourceDir;
+  try {
+    realSourceDir = await fs.realpath(sourceDir);
+  } catch {
+    return null;
+  }
+  const cache = new Map();
+
+  return async function resolveLocalImage(rawSrc) {
+    const trimmed = String(rawSrc || '').trim().replace(/^<|>$/g, '');
+    if (!trimmed) return null;
+    // Block URLs, absolute paths, drive letters, and NUL bytes
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('\\') || trimmed.includes('\0')) {
+      return null;
+    }
+    let decoded = trimmed;
+    try {
+      decoded = decodeURIComponent(trimmed);
+    } catch {
+      // keep raw
+    }
+    if (cache.has(decoded)) return cache.get(decoded);
+
+    let candidate;
+    try {
+      candidate = safeResolve(sourceDir, decoded);
+    } catch {
+      cache.set(decoded, null);
+      return null;
+    }
+
+    let realCandidate;
+    try {
+      realCandidate = await fs.realpath(candidate);
+    } catch {
+      cache.set(decoded, null);
+      return null;
+    }
+    const rel = path.relative(realSourceDir, realCandidate);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      cache.set(decoded, null);
+      return null;
+    }
+
+    let rawBuf;
+    try {
+      rawBuf = await fs.readFile(realCandidate);
+    } catch {
+      cache.set(decoded, null);
+      return null;
+    }
+
+    const checked = inspectAndSanitizeImage(rawBuf, '', decoded);
+    if (!checked || (checked.width && checked.height && checked.width <= 2 && checked.height <= 2)) {
+      cache.set(decoded, null);
+      return null;
+    }
+
+    const assetFilename = sanitizeAssetFilename(decoded, extractedAssets.length + 1, checked.ext);
+    extractedAssets.push({ filename: assetFilename, buffer: checked.buffer });
+    const info = {
+      src: `assets/${assetFilename}`,
+      width: checked.width,
+      height: checked.height,
+      filename: assetFilename,
+    };
+    cache.set(decoded, info);
+    return info;
+  };
+}
+
+// ---------- Block-Level Markdown Parser ----------
+
+function isHrLine(line) {
+  return /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
+}
+
+function isTableSeparatorLine(line) {
+  return /^\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*$/.test(line) ||
+    /^\|[ \t]*:?-{2,}:?[ \t]*\|[ \t]*$/.test(line);
+}
+
+function splitTableRow(line) {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells = [];
+  let cur = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && s[i + 1] === '|') {
+      cur += '|';
+      i++;
+    } else if (s[i] === '|') {
+      cells.push(parseMarkdownInline(cur, null).text);
+      cur = '';
+    } else {
+      cur += s[i];
+    }
+  }
+  cells.push(parseMarkdownInline(cur, null).text);
+  return cells;
+}
+
+const STANDALONE_IMG_RE = /^ {0,3}!\[([^\]]*)\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"([^"]*)"|'([^']*)'))?\)[ \t]*$/;
+
+async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
+  const lines = bodyText.split('\n');
+  const items = [];
+  let i = 0;
+
+  const makeResolvedRefs = (refPoints) => {
+    const out = [];
+    for (const rp of refPoints || []) {
+      const fnData = footnoteDefs.get(rp.id);
+      if (fnData) out.push({ at: rp.at, key: rp.id, mark: fnData.mark, fnData });
+    }
+    return out;
+  };
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Blank line
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+
+    // Fenced code / verse block (``` or ~~~)
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fenceMatch) {
+      const fChar = fenceMatch[1][0];
+      const fLen = fenceMatch[1].length;
+      const codeLines = [];
+      i++;
+      while (i < lines.length) {
+        const cl = lines[i];
+        if (new RegExp(`^ {0,3}${fChar}{${fLen},}[ \\t]*$`).test(cl)) {
+          i++;
+          break;
+        }
+        codeLines.push(stripSoftHyphens(cl));
+        i++;
+      }
+      while (codeLines.length && !codeLines[0].trim()) codeLines.shift();
+      while (codeLines.length && !codeLines[codeLines.length - 1].trim()) codeLines.pop();
+      if (codeLines.length > 0) {
+        const lineObjs = codeLines.map((l) => {
+          const leadSpaces = (l.match(/^( +)/) || [''])[0].length;
+          return { text: l.trim(), indent: Math.min(8, Math.floor(leadSpaces / 2)) };
+        });
+        items.push({
+          kind: 'verse',
+          text: lineObjs.map((l) => l.text).join('\n'),
+          lines: lineObjs,
+        });
+      }
+      continue;
+    }
+
+    // ATX Heading (# .. ######)
+    const atxMatch = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+[ \t]*)?$/.exec(line);
+    if (atxMatch && (atxMatch[2] || '').trim()) {
+      const level = atxMatch[1].length;
+      const rich = parseMarkdownInline(atxMatch[2].trim(), footnoteDefs);
+      if (rich.text) {
+        items.push({
+          kind: 'h',
+          level,
+          text: rich.text,
+          em: rich.em,
+          strong: rich.strong,
+          sc: rich.sc,
+          resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
+        });
+      }
+      i++;
+      continue;
+    }
+
+    // Horizontal rule / scene break (only when not a Setext underline under a paragraph, handled in paragraph branch)
+    if (isHrLine(line)) {
+      const trimmed = line.trim();
+      items.push({ kind: 'break', text: trimmed === '---' || trimmed === '___' ? '' : trimmed });
+      i++;
+      continue;
+    }
+
+    // Standalone image ![alt](src "caption")
+    const imgMatch = STANDALONE_IMG_RE.exec(line);
+    if (imgMatch) {
+      const alt = collapseProseWhitespace(stripSoftHyphens(imgMatch[1] || ''));
+      const rawSrc = imgMatch[2] || '';
+      const caption = collapseProseWhitespace(stripSoftHyphens(imgMatch[3] || imgMatch[4] || ''));
+      if (resolveLocalImage) {
+        const resolved = await resolveLocalImage(rawSrc);
+        if (resolved) {
+          items.push({
+            kind: 'image',
+            src: resolved.src,
+            ...(resolved.width ? { width: resolved.width } : {}),
+            ...(resolved.height ? { height: resolved.height } : {}),
+            alt,
+            caption,
+            text: caption || alt,
+          });
+        }
+      }
+      i++;
+      continue;
+    }
+
+    // Blockquote (> ...)
+    if (/^ {0,3}>\s?/.test(line)) {
+      const quoteParas = [];
+      let curQ = [];
+      while (i < lines.length && /^ {0,3}>\s?/.test(lines[i])) {
+        const inner = lines[i].replace(/^ {0,3}>\s?/, '');
+        if (!inner.trim()) {
+          if (curQ.length) {
+            quoteParas.push(curQ.join(' '));
+            curQ = [];
+          }
+        } else {
+          curQ.push(inner.trim());
+        }
+        i++;
+      }
+      if (curQ.length) quoteParas.push(curQ.join(' '));
+
+      for (const qp of quoteParas) {
+        const rich = parseMarkdownInline(qp, footnoteDefs);
+        if (rich.text) {
+          items.push({
+            kind: 'quote',
+            text: rich.text,
+            em: rich.em,
+            strong: rich.strong,
+            sc: rich.sc,
+            resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
+          });
+        }
+      }
+      continue;
+    }
+
+    // GFM Pipe Table (resolves inline markdown and footnote references inside cells)
+    if (line.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+      const rawHeaderCells = splitTableRow(line);
+      i += 2;
+      const rawRows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !isHrLine(lines[i])) {
+        const rowCells = splitTableRow(lines[i]);
+        if (rowCells.some(Boolean)) rawRows.push(rowCells);
+        i++;
+      }
+
+      const tableRefPoints = [];
+      const parseRowRich = (rawRow) => rawRow.map((cell) => parseMarkdownInline(cell, footnoteDefs));
+      const parsedHeaderRow = rawHeaderCells.some(Boolean) ? parseRowRich(rawHeaderCells) : null;
+      const parsedBodyRows = rawRows.map(parseRowRich);
+
+      const headers = parsedHeaderRow ? [parsedHeaderRow.map((c) => c.text)] : [];
+      const rows = parsedBodyRows.map((r) => r.map((c) => c.text));
+
+      // Assemble table text while tracking exact UTF-16 offsets of any footnote refs inside cells
+      const allRichRows = [...(parsedHeaderRow ? [parsedHeaderRow] : []), ...parsedBodyRows];
+      let text = '';
+      for (const richRow of allRichRows) {
+        const nonEmptyCells = richRow.filter((c) => c.text || c.refPoints.length > 0);
+        if (!nonEmptyCells.length) continue;
+        if (text.length > 0) text += '\n';
+        for (let ci = 0; ci < nonEmptyCells.length; ci++) {
+          if (ci > 0) text += ' | ';
+          const baseOff = text.length;
+          const cell = nonEmptyCells[ci];
+          text += cell.text;
+          for (const rp of cell.refPoints) {
+            tableRefPoints.push({ at: baseOff + rp.at, id: rp.id });
+          }
+        }
+      }
+
+      if (text) {
+        items.push({
+          kind: 'table',
+          caption: '',
+          headers,
+          rows,
+          text,
+          resolvedRefSpecs: makeResolvedRefs(tableRefPoints),
+        });
+      }
+      continue;
+    }
+
+    // Unordered or Ordered List item (- / * / + / 1.)
+    // Preserve ordered numbers (e.g. "1. Boil water", "1984. That was the year.") so numbers are never deleted!
+    const unorderedMatch = /^ {0,3}[-*+][ \t]+(.*)$/.exec(line);
+    const orderedMatch = !unorderedMatch ? /^ {0,3}(\d+[.)])[ \t]+(.*)$/.exec(line) : null;
+    if (unorderedMatch || orderedMatch) {
+      const firstLine = orderedMatch
+        ? `${orderedMatch[1]} ${orderedMatch[2].trim()}`
+        : unorderedMatch[1].trim();
+      const itemLines = [firstLine];
+      i++;
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^ {0,3}(?:[-*+]|\d+[.)])[ \t]+/.test(lines[i]) &&
+        !/^ {0,3}#{1,6}\s/.test(lines[i]) &&
+        !/^ {0,3}(?:`{3,}|~{3,})/.test(lines[i]) &&
+        !/^ {0,3}>\s?/.test(lines[i]) &&
+        !isHrLine(lines[i])
+      ) {
+        itemLines.push(lines[i].trim());
+        i++;
+      }
+      const rich = parseMarkdownInline(itemLines.join(' '), footnoteDefs);
+      if (rich.text) {
+        items.push({
+          kind: 'p',
+          text: rich.text,
+          em: rich.em,
+          strong: rich.strong,
+          sc: rich.sc,
+          resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
+        });
+      }
+      continue;
+    }
+
+    // Paragraph (or Setext heading if next line is === or ---)
+    const paraLines = [line.trim()];
+    i++;
+    let setextLevel = 0;
+    while (i < lines.length) {
+      const next = lines[i];
+      if (!next.trim()) break;
+      if (/^ {0,3}={2,}[ \t]*$/.test(next)) {
+        setextLevel = 1;
+        i++;
+        break;
+      }
+      if (/^ {0,3}-{2,}[ \t]*$/.test(next) && !/-[ \t]+-/.test(next)) {
+        setextLevel = 2;
+        i++;
+        break;
+      }
+      if (
+        /^ {0,3}#{1,6}\s/.test(next) ||
+        /^ {0,3}(?:`{3,}|~{3,})/.test(next) ||
+        /^ {0,3}>\s?/.test(next) ||
+        isHrLine(next) ||
+        STANDALONE_IMG_RE.test(next) ||
+        // CommonMark: only bullet lists or `1.` can interrupt a paragraph (so "1952. He left..." stays in the paragraph!)
+        /^ {0,3}(?:[-*+]|1[.)])[ \t]+/.test(next) ||
+        (next.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
+      ) {
+        break;
+      }
+      paraLines.push(next.trim());
+      i++;
+    }
+
+    const rich = parseMarkdownInline(paraLines.join(' '), footnoteDefs);
+    if (!rich.text) continue;
+    if (setextLevel > 0) {
+      items.push({
+        kind: 'h',
+        level: setextLevel,
+        text: rich.text,
+        em: rich.em,
+        strong: rich.strong,
+        sc: rich.sc,
+        resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
+      });
+    } else {
+      items.push({
+        kind: 'p',
+        text: rich.text,
+        em: rich.em,
+        strong: rich.strong,
+        sc: rich.sc,
+        resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
+      });
+    }
+  }
+
+  return items;
+}
+
+// ---------- Main Markdown Importer ----------
+
+export async function importMarkdownBuffer(archiveDir, buffer, filename = 'document.md', options = {}) {
+  if (!archiveDir || typeof archiveDir !== 'string') {
+    throw httpError(400, 'Archive directory is required.');
+  }
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+  if (buf.length === 0) {
+    throw httpError(400, 'The file is empty.');
+  }
+
+  const rawText = stripSoftHyphens(decodeTextBuffer(buf)).replace(/\r\n?/g, '\n');
+  if (!rawText.trim()) {
+    throw httpError(400, 'The Markdown file contains no readable text.');
+  }
+
+  const { fm, body } = parseFrontmatter(rawText);
+  const { bodyWithoutDefs, footnoteDefs } = extractFootnoteDefinitions(body);
+
+  const extractedAssets = [];
+  const resolveLocalImage = await createSafeLocalImageResolver(options._sourceDir || null, extractedAssets);
+  const items = await parseMarkdownBlocks(bodyWithoutDefs, footnoteDefs, resolveLocalImage);
+
+  if (items.length === 0) {
+    throw httpError(400, 'No readable text could be extracted from this Markdown file.');
+  }
+
+  const fileStem = collapseProseWhitespace(path.basename(filename || 'document.md', path.extname(filename || '.md')));
+  const fmTitle = typeof fm.title === 'string' ? collapseProseWhitespace(fm.title) : '';
+  const fmSubtitle = typeof fm.subtitle === 'string' ? collapseProseWhitespace(fm.subtitle) : '';
+
+  const { detectedDocTitle, sections } = splitBlocksIntoChapters(items, {
+    fallbackTitle: fmTitle || fileStem || 'Untitled',
+    explicitTitle: fmTitle || '',
+  });
+
+  if (sections.length === 0) {
+    throw httpError(400, 'No readable text could be extracted from this Markdown file.');
+  }
+
+  // Keep any unreferenced footnote definitions at the end so no note text is silently discarded
+  const referencedFnKeys = new Set();
+  for (const sec of sections) {
+    for (const it of sec.bodyItems || []) {
+      for (const rs of it.resolvedRefSpecs || []) {
+        if (rs && rs.key) referencedFnKeys.add(rs.key);
+      }
+    }
+  }
+  const unreferencedNotes = [];
+  for (const [fnId, fnData] of footnoteDefs.entries()) {
+    if (!referencedFnKeys.has(fnId)) {
+      unreferencedNotes.push({ fnId, fnData });
+    }
+  }
+  if (unreferencedNotes.length > 0) {
+    sections.push({
+      title: 'Notes',
+      label: '',
+      matter: 'back',
+      depth: 0,
+      tocAncestors: [],
+      tocParentGroup: null,
+      bodyItems: unreferencedNotes.map(({ fnId, fnData }) => ({
+        kind: 'p',
+        text: `${fnData.mark || fnId}. ${fnData.paragraphs.join('\n\n')}`,
+      })),
+    });
+  }
+
+  const finalTitle = fmTitle || detectedDocTitle || fileStem || 'Untitled';
+  const rawAuthor = Array.isArray(fm.author)
+    ? fm.author.join(', ')
+    : (typeof fm.author === 'string' ? fm.author : (Array.isArray(fm.authors) ? fm.authors.join(', ') : ''));
+  const translator = typeof fm.translator === 'string' ? collapseProseWhitespace(fm.translator) : null;
+  const parsedYear = parseYearValue(fm.year ?? fm.date);
+  const yearLabel = typeof fm.yearlabel === 'string' && fm.yearlabel.trim()
+    ? fm.yearlabel.trim()
+    : parsedYear.yearLabel;
+  const rawLang = typeof fm.language === 'string' ? fm.language : (typeof fm.lang === 'string' ? fm.lang : '');
+  const fmTags = toStringList(fm.tags);
+  const fmCollections = toStringList(fm.collections);
+  const fmSubjects = toStringList(fm.subjects);
+  const fmNote = typeof fm.description === 'string' ? fm.description : '';
+  const sourceHash = computeSourceHash(buf);
+
+  return finalizeDocumentWork(archiveDir, {
+    title: finalTitle,
+    subtitle: fmSubtitle,
+    author: rawAuthor || 'Unknown',
+    translator,
+    year: parsedYear.year,
+    yearLabel,
+    rawLang,
+    subjects: fmSubjects,
+    tags: fmTags,
+    collections: fmCollections,
+    note: fmNote,
+    edition: 'Markdown',
+    sourceFormat: 'md',
+    sourceExt: '.md',
+    filename,
+    sourceBuffer: buf,
+    sourceHash,
+    assets: extractedAssets,
+    sections,
+    options,
+  });
+}
+
+export async function importMarkdownFile(archiveDir, filePath, options = {}) {
+  if (!archiveDir || typeof archiveDir !== 'string') {
+    throw httpError(400, 'Archive directory is required.');
+  }
+  if (!filePath || typeof filePath !== 'string') {
+    throw httpError(400, 'Markdown file path is required.');
+  }
+  const resolved = options.allowOutsideArchive ? path.resolve(filePath) : safeResolve(archiveDir, filePath);
+  let buf;
+  try {
+    buf = await fs.readFile(resolved);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') throw httpError(404, 'Markdown file was not found.');
+    if (err && err.code === 'EISDIR') throw httpError(400, 'Path points to a folder, not a Markdown file.');
+    throw err;
+  }
+  return importMarkdownBuffer(archiveDir, buf, path.basename(resolved), {
+    ...options,
+    _sourceDir: path.dirname(resolved),
+  });
+}
