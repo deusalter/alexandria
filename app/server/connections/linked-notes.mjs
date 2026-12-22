@@ -27,7 +27,7 @@ import {
   isBoilerplateBlock,
 } from './text-utils.mjs';
 
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 const CACHE_REL = ['.alexandria', 'connections-notes-cache.json'];
 const WALK_CONCURRENCY = 48;
 const READ_CONCURRENCY = 48;
@@ -308,17 +308,75 @@ function extractRawLinksFromLine(line, outSet) {
   }
 }
 
+function isEscapedAt(line, idx) {
+  let bs = 0;
+  for (let k = idx - 1; k >= 0 && line.charCodeAt(k) === 92 /* \ */; k--) bs++;
+  return (bs & 1) === 1;
+}
+
+/**
+ * Strip optional blockquote (`>`) and list-item (`- `, `* `, `+ `, `1. `, `1) `) markers
+ * so fences inside list items, blockquotes, or indented blocks are matched accurately.
+ */
+function stripBlockContainerPrefix(rawLine) {
+  let s = String(rawLine || '');
+  // Strip repeated leading blockquote markers + spaces
+  while (true) {
+    const m = /^[ \t]*>[ \t]?/.exec(s);
+    if (!m) break;
+    s = s.slice(m[0].length);
+  }
+  // Strip a single list-item marker (`1. `, `1) `, `- `, `* `, `+ `) if present
+  const lm = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.exec(s);
+  if (lm) s = s.slice(lm[0].length);
+  return s.trim();
+}
+
+/**
+ * Match a CommonMark fenced code opener (` ```info ` or ` ~~~info `), rejecting inline
+ * triple-backtick code spans like ```` ```ls -la``` lists files ```` (CommonMark forbids
+ * backticks inside a backtick fence's info string).
+ */
+function matchFenceOpen(rawLine) {
+  const s = stripBlockContainerPrefix(rawLine);
+  const m = /^(`{3,}|~{3,})(.*)$/.exec(s);
+  if (!m) return null;
+  const ch = m[1][0];
+  const rest = m[2];
+  if (ch === '`' && rest.includes('`')) return null;
+  return { char: ch, len: m[1].length };
+}
+
+/**
+ * Match a closing code fence line (only `fenceChar` repeated >= `fenceLen`, optional trailing whitespace).
+ */
+function matchFenceClose(rawLine, fenceChar, fenceLen) {
+  let s = String(rawLine || '');
+  while (true) {
+    const m = /^[ \t]*>[ \t]?/.exec(s);
+    if (!m) break;
+    s = s.slice(m[0].length);
+  }
+  s = s.trim();
+  if (s.length < fenceLen || s[0] !== fenceChar) return false;
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] !== fenceChar) return false;
+  }
+  return true;
+}
+
 /**
  * Strip HTML (`<!-- ... -->`) and Obsidian (`%% ... %%`) comments from one line in strict O(N),
  * tracking multi-line comment state so links or text after a closed comment on the same line
  * are preserved while links inside comments are ignored.
  *
- * - Ignores `<!--` and `%%` that appear inside closed inline code spans (`` `<!--` ``, `` `%%` ``).
+ * - Ignores `<!--` and `%%` that appear inside unescaped closed inline code spans (`` `<!--` ``, `` `%%` ``).
+ * - Escaped backticks (`` \` ``) do not open inline code spans.
  * - When `ignoreUnclosed` is true (used for link discovery), does not open a comment unless a
  *   matching closing delimiter exists later in the document (`lastHtmlClose` / `lastObsClose`),
  *   so an unclosed marker never hides subsequent links.
- * - When `ignoreUnclosed` is false (used for agent prompt stripping), strips unclosed comments
- *   through end-of-file so hidden notes never leak to an agent.
+ * - When `ignoreUnclosed` is false (used for agent prompt stripping and heading/paragraph prose),
+ *   strips unclosed comments through end-of-file so hidden notes never leak.
  */
 function stripCommentsFromLine(line, state, {
   lineStartOffset = 0,
@@ -377,6 +435,12 @@ function stripCommentsFromLine(line, state, {
     }
 
     if (kind === 'tick') {
+      // Escaped backtick (`\``) is literal punctuation, NOT an inline code opener
+      if (isEscapedAt(line, nextPos)) {
+        out += line.slice(i, nextPos + 1);
+        i = nextPos + 1;
+        continue;
+      }
       out += line.slice(i, nextPos);
       let tickEnd = nextPos;
       while (tickEnd < len && line.charCodeAt(tickEnd) === 96) tickEnd++;
@@ -551,11 +615,15 @@ export function parseLinkedNoteContent(raw, relPath, {
     if (lastBreak > fm.bodyOffset) scanLimit = lastBreak;
   }
 
-  let pos = fm.bodyOffset;
+  let pos = Math.max(fm.bodyOffset, getLinkedNoteBodyOffset(text, relPath));
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
-  const commentState = { inHtmlComment: false, inObsComment: false };
+  // Two independent comment states:
+  // - `proseCommentState` (fail-closed: unclosed comments hide headings & paragraphs to EOF)
+  // - `linkCommentState` (ignoreUnclosed: unclosed markers never hide later links)
+  const proseCommentState = { inHtmlComment: false, inObsComment: false };
+  const linkCommentState = { inHtmlComment: false, inObsComment: false };
   const lastHtmlClose = isMarkdown && scanLimit > pos ? text.lastIndexOf('-->', scanLimit - 1) : -1;
   const lastObsClose = isMarkdown && scanLimit > pos ? text.lastIndexOf('%%', scanLimit - 1) : -1;
 
@@ -619,69 +687,60 @@ export function parseLinkedNoteContent(raw, relPath, {
     const nextPos = nl === -1 || nl >= scanLimit ? scanLimit : nl + 1;
 
     if (isMarkdown) {
-      // Strip HTML and Obsidian comments cleanly in O(N), keeping links/text after closed comments on the same line.
-      // Check comment state BEFORE opening fenced code so a fence inside a comment never escapes it;
-      // pass ignoreUnclosed so unclosed markers or inline-code markers never hide later links.
-      const wasInComment = commentState.inHtmlComment || commentState.inObsComment;
-      if (wasInComment) {
-        const visibleLine = stripCommentsFromLine(line, commentState, {
-          lineStartOffset: pos,
-          ignoreUnclosed: true,
-          lastHtmlClose,
-          lastObsClose,
-        });
-        const visibleTrimmed = visibleLine.trim();
-        if (visibleTrimmed) extractRawLinksFromLine(visibleLine, rawLinksSet);
-        flushParagraph();
-        pos = nextPos;
-        continue;
-      }
-
-      // Handle fenced code blocks (ignore both paragraphs and fake links inside code)
-      if (inFence) {
-        if (
-          trimmed.length >= fenceLen &&
-          trimmed[0] === fenceChar &&
-          new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`).test(trimmed)
-        ) {
+      // Handle fenced code blocks (only when not currently inside an active prose comment)
+      const wasInProseComment = proseCommentState.inHtmlComment || proseCommentState.inObsComment;
+      if (!wasInProseComment && inFence) {
+        if (matchFenceClose(line, fenceChar, fenceLen)) {
           inFence = false;
         }
         pos = nextPos;
         continue;
       }
-      const fenceOpen = /^(`{3,}|~{3,})/.exec(trimmed);
-      if (fenceOpen) {
-        flushParagraph();
-        inFence = true;
-        fenceChar = fenceOpen[1][0];
-        fenceLen = fenceOpen[1].length;
-        pos = nextPos;
-        continue;
+      if (!wasInProseComment) {
+        const fenceOpen = matchFenceOpen(line);
+        if (fenceOpen) {
+          flushParagraph();
+          inFence = true;
+          fenceChar = fenceOpen.char;
+          fenceLen = fenceOpen.len;
+          pos = nextPos;
+          continue;
+        }
       }
 
-      const visibleLine = stripCommentsFromLine(line, commentState, {
+      // 1. Extract links using `linkCommentState` (ignoreUnclosed: true so unclosed markers never hide links)
+      const visibleForLinks = stripCommentsFromLine(line, linkCommentState, {
         lineStartOffset: pos,
         ignoreUnclosed: true,
         lastHtmlClose,
         lastObsClose,
       });
-      const visibleTrimmed = visibleLine.trim();
-      if (visibleLine !== line) {
-        if (!visibleTrimmed) {
-          flushParagraph();
-          pos = nextPos;
-          continue;
-        }
-        // Extract links from non-comment remainder (e.g., `<!-- x --> See [[two]]` or `%%draft%% See [[two]]`)
-        extractRawLinksFromLine(visibleLine, rawLinksSet);
-        // Do not include lines containing hidden comment syntax as raw verbatim prose paragraphs
+      if (visibleForLinks.trim()) {
+        extractRawLinksFromLine(visibleForLinks, rawLinksSet);
+      }
+
+      // 2. Strip comments strictly for prose & headings (`ignoreUnclosed: false` so hidden headings/text never leak)
+      const visibleForProse = stripCommentsFromLine(line, proseCommentState, {
+        lineStartOffset: pos,
+        ignoreUnclosed: false,
+      });
+      const proseTrimmed = visibleForProse.trim();
+      if (wasInProseComment || visibleForProse !== line) {
         flushParagraph();
+        // If a heading had an inline/trailing comment (`# Shoals <!-- hidden`), still record the clean visible title
+        if (!firstHeading && proseTrimmed) {
+          const atxClean = /^#{1,6}[ \t]+/.exec(proseTrimmed);
+          if (atxClean) {
+            const rest = proseTrimmed.slice(atxClean[0].length);
+            let hEnd = rest.length;
+            while (hEnd > 0 && rest[hEnd - 1] === '#') hEnd--;
+            const cleanTitle = rest.slice(0, hEnd).trim();
+            if (cleanTitle) firstHeading = cleanTitle;
+          }
+        }
         pos = nextPos;
         continue;
       }
-
-      // Extract wikilinks, inline Markdown links, and reference-link definitions from non-code lines
-      extractRawLinksFromLine(line, rawLinksSet);
 
       if (!trimmed) {
         flushParagraph();
@@ -921,7 +980,14 @@ export function getLinkedNoteBodyOffset(raw, relPath = '') {
   const text = String(raw || '');
   const ext = path.posix.extname(String(relPath || '')).toLowerCase();
   if (MARKDOWN_EXTS.has(ext) || (!ext && text.startsWith('---'))) {
-    return parseFrontMatter(text).bodyOffset;
+    const fm = parseFrontMatter(text);
+    if (fm.hasFrontMatter) return fm.bodyOffset;
+    // Also strip YAML front matter terminated with `...` (standard YAML document-end marker)
+    const bomOffset = text.startsWith('\uFEFF') ? 1 : 0;
+    const sub = bomOffset ? text.slice(1) : text;
+    const dotEnd = /^---[ \t]*\r?\n[\s\S]*?\r?\n\.\.\.[ \t]*(?:\r?\n|$)/.exec(sub);
+    if (dotEnd) return bomOffset + dotEnd[0].length;
+    return bomOffset;
   }
   return text.startsWith('\uFEFF') ? 1 : 0;
 }
@@ -945,9 +1011,34 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
     return { text: body, start: adjStart, end: adjEnd };
   }
 
-  // Strip HTML and Obsidian comments while preserving approximate anchor position
+  // Strip HTML and Obsidian comments while preserving approximate anchor position.
+  // Recognize fences inside lists, blockquotes, and indented blocks, ignore inline triple-backtick
+  // lines (` ```cmd``` text `), and only enter a fence if a matching closing fence exists later so
+  // an unclosed fence can never disable comment stripping for the rest of the note.
   const state = { inHtmlComment: false, inObsComment: false };
   const lines = body.split('\n');
+  // Single O(L) pass collecting candidate closing fence lines so checking for a matching close is O(1)
+  const closeLines = [];
+  for (let j = 0; j < lines.length; j++) {
+    let s = lines[j];
+    while (/^[ \t]*>[ \t]?/.test(s)) s = s.replace(/^[ \t]*>[ \t]?/, '');
+    s = s.trim();
+    if (s.length >= 3 && (s[0] === '`' || s[0] === '~')) {
+      let allSame = true;
+      for (let k = 1; k < s.length; k++) {
+        if (s[k] !== s[0]) { allSame = false; break; }
+      }
+      if (allSame) closeLines.push({ idx: j, char: s[0], len: s.length });
+    }
+  }
+  const hasClosingFenceAfter = (startIdx, ch, len) => {
+    for (let k = closeLines.length - 1; k >= 0; k--) {
+      const c = closeLines[k];
+      if (c.idx <= startIdx) return false;
+      if (c.char === ch && c.len >= len) return true;
+    }
+    return false;
+  };
   const cleanedLines = [];
   let inFence = false;
   let fenceChar = '';
@@ -961,22 +1052,21 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
-    const trimmed = rawLine.trim();
     let outLine = rawLine;
     // Check active comment state BEFORE fenced code so a comment wrapping a fenced code block
     // never leaks the block's contents into an agent prompt.
     if (state.inHtmlComment || state.inObsComment) {
       outLine = stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
     } else if (inFence) {
-      if (trimmed.length >= fenceLen && trimmed[0] === fenceChar && new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`).test(trimmed)) {
+      if (matchFenceClose(rawLine, fenceChar, fenceLen)) {
         inFence = false;
       }
     } else {
-      const fOpen = /^(`{3,}|~{3,})/.exec(trimmed);
-      if (fOpen) {
+      const fOpen = matchFenceOpen(rawLine);
+      if (fOpen && hasClosingFenceAfter(i, fOpen.char, fOpen.len)) {
         inFence = true;
-        fenceChar = fOpen[1][0];
-        fenceLen = fOpen[1].length;
+        fenceChar = fOpen.char;
+        fenceLen = fOpen.len;
       } else {
         outLine = stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
       }

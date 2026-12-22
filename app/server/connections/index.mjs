@@ -735,46 +735,6 @@ export async function respondToContestedDiscovery(
     };
   }
 
-  const loadedArchive = archive || await loadArchive(archiveDir);
-  const priv = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(existing), { archive: loadedArchive });
-  if (!priv.allowed) {
-    return {
-      ok: true,
-      blocked: true,
-      discovery: existing,
-      answer: null,
-      reason: priv.excluded[0]?.reason || 'Passage is marked never to be sent to agents.',
-    };
-  }
-
-  const verified = verifyDiscoveryNodesInArchive(loadedArchive, existing, archiveDir);
-  if (!verified.valid) {
-    return {
-      ok: false,
-      blocked: false,
-      discovery: existing,
-      answer: null,
-      reason: verified.reason,
-    };
-  }
-
-  const slot = await reserveUsageSlot(archiveDir, {
-    agent: chosenAgent,
-    purpose: 'contest-answer',
-    discoveryId: existing.id,
-    date,
-  });
-  if (!slot.allowed) {
-    return {
-      ok: false,
-      blocked: false,
-      ceilingReached: true,
-      discovery: existing,
-      answer: null,
-      reason: `Daily ceiling of ${slot.ceiling} agent calls reached.`,
-    };
-  }
-
   const resolvedArchiveKey = path.resolve(archiveDir);
   const contestAc = new AbortController();
   const contestEntry = { ac: contestAc, reason: null };
@@ -792,8 +752,89 @@ export async function respondToContestedDiscovery(
     else signal.addEventListener('abort', onParentAbort, { once: true });
   }
 
+  let slot = null;
   let ansRes;
   try {
+    const loadedArchive = archive || await loadArchive(archiveDir);
+    if (contestAc.signal.aborted) {
+      return {
+        ok: true,
+        blocked: false,
+        aborted: true,
+        ...(contestEntry.reason ? { modeOff: true } : {}),
+        discovery: existing,
+        answer: null,
+        reason: contestEntry.reason || 'Answer request was cancelled.',
+      };
+    }
+
+    const priv = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(existing), { archive: loadedArchive });
+    if (!priv.allowed) {
+      return {
+        ok: true,
+        blocked: true,
+        discovery: existing,
+        answer: null,
+        reason: priv.excluded[0]?.reason || 'Passage is marked never to be sent to agents.',
+      };
+    }
+
+    const verified = verifyDiscoveryNodesInArchive(loadedArchive, existing, archiveDir);
+    if (!verified.valid) {
+      return {
+        ok: false,
+        blocked: false,
+        discovery: existing,
+        answer: null,
+        reason: verified.reason,
+      };
+    }
+
+    // Re-check live settings and abort state immediately before reserving a slot or invoking the agent
+    const preCallSettings = await getDiscoverySettings(archiveDir, { date });
+    if (contestAc.signal.aborted || (preCallSettings.mode === 'off' && !allowWhenOff)) {
+      return {
+        ok: true,
+        blocked: false,
+        aborted: true,
+        modeOff: true,
+        discovery: existing,
+        answer: null,
+        reason: contestEntry.reason || 'Discoveries were turned off.',
+      };
+    }
+
+    slot = await reserveUsageSlot(archiveDir, {
+      agent: chosenAgent,
+      purpose: 'contest-answer',
+      discoveryId: existing.id,
+      date,
+    });
+    if (!slot.allowed) {
+      return {
+        ok: false,
+        blocked: false,
+        ceilingReached: true,
+        discovery: existing,
+        answer: null,
+        reason: `Daily ceiling of ${slot.ceiling} agent calls reached.`,
+      };
+    }
+
+    const postSlotSettings = await getDiscoverySettings(archiveDir, { date });
+    if (contestAc.signal.aborted || (postSlotSettings.mode === 'off' && !allowWhenOff)) {
+      await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+      return {
+        ok: true,
+        blocked: false,
+        aborted: true,
+        modeOff: true,
+        discovery: existing,
+        answer: null,
+        reason: contestEntry.reason || 'Discoveries were turned off.',
+      };
+    }
+
     try {
       ansRes = await answerContestedDiscovery(archiveDir, loadedArchive, existing, {
         agent: chosenAgent,

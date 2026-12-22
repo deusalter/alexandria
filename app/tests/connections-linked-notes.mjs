@@ -950,6 +950,111 @@ await test('front matter and comments (above, middle, wrapping fenced code, uncl
         await fsp.rm(subDir, { recursive: true, force: true });
       }
     }
+
+    // Review 1 regression checks: headings inside unclosed comments, fences inside list items,
+    // inline triple backticks, indented/unclosed fences, escaped backticks, and `...` front matter
+    const proseA = 'Weighted brass sounding leads dipped in tallow distinguish coarse shell gravel from pale winter clay along outer channel shoals.';
+    const leakCases = [
+      {
+        name: 'unclosed-html-heading',
+        secret: 'ZZSECRET_UNCLOSED_H1',
+        raw: `${proseA}\n\n<!-- to do later\n# ZZSECRET_UNCLOSED_H1\n`,
+      },
+      {
+        name: 'unclosed-obs-heading',
+        secret: 'ZZSECRET_UNCLOSED_OBS_H1',
+        raw: `${proseA}\n\n%% to do later\n# ZZSECRET_UNCLOSED_OBS_H1\n`,
+      },
+      {
+        name: 'unclosed-setext-heading',
+        secret: 'ZZSECRET_SETEXT_H1',
+        raw: `${proseA}\n\n<!-- to do later\nZZSECRET_SETEXT_H1\n=====\n`,
+      },
+      {
+        name: 'inline-comment-on-heading',
+        secret: 'ZZSECRET_INLINE_H1',
+        raw: `# Shoals <!-- ZZSECRET_INLINE_H1 -->\n\n${proseA}\n`,
+      },
+      {
+        name: 'list-numbered-fence',
+        secret: 'ZZSECRET_LIST_NUM_FENCE',
+        raw: `1. \`\`\`bash\n   run it\n   \`\`\`\n\n${proseA}\n\n<!-- ZZSECRET_LIST_NUM_FENCE -->\n`,
+      },
+      {
+        name: 'list-bullet-fence',
+        secret: 'ZZSECRET_LIST_BUL_FENCE',
+        raw: `- \`\`\`js\n  const x = 1;\n  \`\`\`\n\n${proseA}\n\n<!-- ZZSECRET_LIST_BUL_FENCE -->\n`,
+      },
+      {
+        name: 'inline-triple-backticks',
+        secret: 'ZZSECRET_INLINE_TRIPLE',
+        raw: `\`\`\`ls -la\`\`\` lists files\n\n${proseA}\n\n%% ZZSECRET_INLINE_TRIPLE %%\n`,
+      },
+      {
+        name: 'indented-fence',
+        secret: 'ZZSECRET_INDENTED_FENCE',
+        raw: `    \`\`\`js\n    const y = 2;\n    \`\`\`\n\n${proseA}\n\n<!-- ZZSECRET_INDENTED_FENCE -->\n`,
+      },
+      {
+        name: 'unclosed-fence',
+        secret: 'ZZSECRET_UNCLOSED_FENCE',
+        raw: `\`\`\`js\nconst z = 3;\n\n${proseA}\n\n<!-- ZZSECRET_UNCLOSED_FENCE -->\n`,
+      },
+      {
+        name: 'escaped-backticks',
+        secret: 'ZZSECRET_ESCAPED_BT',
+        raw: `${proseA}\n\nUse \\\`<!-- ZZSECRET_ESCAPED_BT -->\\\` here.\n`,
+      },
+      {
+        name: 'yaml-dot-frontmatter',
+        secret: 'ZZSECRET_YAML_DOTS',
+        raw: `---\nsecret: ZZSECRET_YAML_DOTS\n...\n\n${proseA}\n`,
+      },
+    ];
+
+    for (const lc of leakCases) {
+      const subDir = await makeTempArchive(`ln-leak-${lc.name}`);
+      try {
+        await writeNote(subDir, `L/${lc.name}.md`, lc.raw);
+        await writeNote(subDir, 'R/other.md', `${otherNoteRaw}`);
+        await updateDiscoverySettings(subDir, { mode: 'ask', ceiling: 5 });
+
+        // Verify parsed title never contains secret, and hidden paragraphs under unclosed comments are not extracted
+        const parsed = parseLinkedNoteContent(lc.raw, `L/${lc.name}.md`);
+        assert.equal(parsed.title.includes(lc.secret), false, `${lc.name}: secret leaked into parsed title "${parsed.title}"`);
+        if (lc.name === 'inline-comment-on-heading') {
+          assert.equal(parsed.title, 'Shoals', 'Inline comment on heading should leave clean visible title');
+        }
+
+        let captured = '';
+        await lookForDiscovery(subDir, {
+          between: [`note:L/${lc.name}.md`, 'note:R/other.md'],
+          agent: 'claude',
+          runner: async ({ prompt }) => {
+            captured = prompt;
+            return JSON.stringify({ connect: false, reason: 'Checked.' });
+          },
+        });
+        assert.equal(captured.includes(lc.secret), false, `${lc.name}: secret leaked into judge prompt!`);
+        const outRecs = JSON.stringify(await listOutbound(subDir, { limit: 20 }));
+        assert.equal(outRecs.includes(lc.secret), false, `${lc.name}: secret leaked into outbound.jsonl!`);
+      } finally {
+        closeAllNoteIndexes();
+        await closeAllArchiveIndexes();
+        await fsp.rm(subDir, { recursive: true, force: true });
+      }
+    }
+
+    // Hidden paragraph inside an unclosed comment must NOT be extracted as a candidate paragraph
+    const hiddenParaParsed = parseLinkedNoteContent(
+      'Visible opening sentence about granite lighthouses and coastal fog.\n\n<!-- unclosed\nHidden paragraph inside unclosed comment that has plenty of words and should never become a candidate unit.\n',
+      'H/hidden.md'
+    );
+    assert.equal(
+      hiddenParaParsed.paras.some((p) => p.text.includes('Hidden paragraph inside unclosed comment')),
+      false,
+      'Paragraph inside unclosed comment must not be extracted as a candidate unit'
+    );
   } finally {
     closeAllNoteIndexes();
     await closeAllArchiveIndexes();

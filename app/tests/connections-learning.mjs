@@ -871,9 +871,12 @@ async function run() {
 
         // 2) Switching mode to 'off' while respondToContestedDiscovery is in flight aborts it immediately!
         let signalAborted = false;
+        let markRunnerStarted;
+        const runnerStarted = new Promise((resolve) => { markRunnerStarted = resolve; });
         const inFlightAns = respondToContestedDiscovery(gapDir, discId, {
           date: gapDate,
           runner: async ({ signal }) => new Promise((resolve, reject) => {
+            markRunnerStarted();
             signal.addEventListener('abort', () => {
               signalAborted = true;
               const err = new Error('Cancelled');
@@ -882,13 +885,31 @@ async function run() {
             }, { once: true });
           }),
         });
-        await new Promise((r) => setTimeout(r, 30));
+        await runnerStarted;
         await updateDiscoverySettings(gapDir, { mode: 'off' }, { date: gapDate });
         const abortedRes = await inFlightAns;
         assert.equal(signalAborted, true, 'Switching mode to off must abort in-flight contest answer signal');
         assert.equal(abortedRes.modeOff, true);
         assert.equal(abortedRes.aborted, true);
         assert.equal((await getDiscovery(gapDir, discId)).answers.length, 0, 'Aborted contest answer must not be saved');
+
+        // 2b) Switching mode to 'off' immediately while respondToContestedDiscovery is still preparing
+        //     must stop BEFORE invoking the runner and spend 0 daily ceiling slots!
+        await updateDiscoverySettings(gapDir, { mode: 'ask', ceiling: 5 }, { date: gapDate });
+        const usedBeforePrepOff = (await getDiscoverySettings(gapDir, { date: gapDate })).usedToday;
+        let prepOffRunnerCalled = false;
+        const prepAnsPromise = respondToContestedDiscovery(gapDir, discId, {
+          date: gapDate,
+          runner: async () => {
+            prepOffRunnerCalled = true;
+            return '{"stance":"defend","text":"Should not run."}';
+          },
+        });
+        await updateDiscoverySettings(gapDir, { mode: 'off' }, { date: gapDate });
+        const prepOffRes = await prepAnsPromise;
+        assert.equal(prepOffRes.modeOff, true, 'Immediate mode Off during preparation must return modeOff: true');
+        assert.equal(prepOffRunnerCalled, false, 'Immediate mode Off during preparation must NOT dispatch agent call');
+        assert.equal((await getDiscoverySettings(gapDir, { date: gapDate })).usedToday, usedBeforePrepOff, 'Aborted pre-dispatch contest answer must refund slot');
 
         // 3) Trashing a contested discovery must STILL block recreating it via `between` with 0 agent calls!
         await updateDiscoverySettings(gapDir, { mode: 'ask', ceiling: 5 }, { date: gapDate });
