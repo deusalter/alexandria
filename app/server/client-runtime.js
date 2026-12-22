@@ -333,7 +333,9 @@
     var idx = LOADED_ORDER.indexOf(id);
     if (idx !== -1) LOADED_ORDER.splice(idx, 1);
     LOADED_ORDER.push(id);
-    while (LOADED_ORDER.length > MAX_CACHED_TEXTS) {
+    var pinnedCount = Object.keys(PINNED_TEXTS).length;
+    var cacheLimit = Math.max(MAX_CACHED_TEXTS, pinnedCount + 6);
+    while (LOADED_ORDER.length > cacheLimit) {
       var evictIdx = -1;
       for (var i = 0; i < LOADED_ORDER.length; i++) {
         var cand = LOADED_ORDER[i];

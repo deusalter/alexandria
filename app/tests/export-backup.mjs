@@ -1373,6 +1373,136 @@ try {
     assert.equal(schedulerRan?.ran, true);
     assert.equal((await listBackups(schedBackup2)).length, 1);
   });
+
+  await check('exFAT/FAT32 without hardlinks: restore falls back cleanly when fs.link throws ENOTSUP/EINVAL/EPERM/ENOSYS', async () => {
+    const srcArch = path.join(rootTmp, 'exfat-src');
+    const dstArch = path.join(rootTmp, 'exfat-dst');
+    await writeFileEnsuringDir(path.join(srcArch, 'state.json'), '{"theme":"mordant"}\n');
+    await writeFileEnsuringDir(path.join(srcArch, 'memory', 'yours', 'note.md'), 'from backup\n');
+    const bk = await createArchiveBackup(srcArch);
+
+    for (const code of ['ENOTSUP', 'EINVAL', 'EPERM', 'ENOSYS']) {
+      await fs.rm(dstArch, { recursive: true, force: true });
+      await writeFileEnsuringDir(path.join(dstArch, 'state.json'), '{"theme":"old"}\n');
+      const fakeLink = async () => {
+        const err = new Error(`Simulated ${code} on exFAT`);
+        err.code = code;
+        throw err;
+      };
+      const restored = await restoreArchiveBackup(dstArch, bk.buffer, { _linkFn: fakeLink });
+      assert.equal(restored.ok, true);
+      const stateAfter = await fs.readFile(path.join(dstArch, 'state.json'), 'utf8');
+      assert.equal(stateAfter, '{"theme":"mordant"}\n');
+    }
+  });
+
+  await check('rapid continuous file changes during backup still produce valid verified zips (memory and disk)', async () => {
+    const liveArch = path.join(rootTmp, 'rapid-write-arch');
+    const outDir = path.join(rootTmp, 'rapid-write-out');
+    await writeFileEnsuringDir(path.join(liveArch, 'state.json'), '{"n":0}\n');
+    await writeFileEnsuringDir(path.join(liveArch, 'memory', 'yours', 'journal.md'), 'Original prose.\n');
+
+    let stop = false;
+    let tick = 0;
+    const hammer = (async () => {
+      while (!stop) {
+        tick++;
+        await putState(liveArch, { key: 'tick', value: tick }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    })();
+
+    try {
+      // On a fast machine four rounds can be over before the first write: go on until some fell in between.
+      for (let i = 0; i < 4 || (tick < 4 && i < 400); i++) {
+        const memBk = await createArchiveBackup(liveArch);
+        const memInspect = await inspectBackup(memBk.buffer);
+        assert.equal(memInspect.ok, true);
+
+        const diskBk = await createArchiveBackup(liveArch, { destDir: outDir, timestamped: true });
+        const diskInspect = await inspectBackup(diskBk.path);
+        assert.equal(diskInspect.ok, true);
+      }
+    } finally {
+      stop = true;
+      await hammer;
+    }
+    assert.ok(tick >= 4, 'Expected concurrent state writes during backup');
+  });
+
+  await check('interrupted mid-step-4 rollback recovers cleanly without sweeping already-restored files into interrupted-restore', async () => {
+    const origArch = path.join(rootTmp, 'mid-rollback-arch');
+    const otherArch = path.join(rootTmp, 'mid-rollback-other');
+    await writeFileEnsuringDir(path.join(origArch, 'books', 'w-orig', 'meta.json'), '{"id":"w-orig"}\n');
+    await writeFileEnsuringDir(path.join(origArch, 'memory', 'yours', 'keep.md'), 'Keep this prose.\n');
+    await writeFileEnsuringDir(path.join(origArch, 'state.json'), '{"place":"reader"}\n');
+
+    await writeFileEnsuringDir(path.join(otherArch, 'state.json'), '{"place":"other"}\n');
+    const otherBk = await createArchiveBackup(otherArch);
+
+    let rolledCount = 0;
+    await assert.rejects(
+      () =>
+        restoreArchiveBackup(origArch, otherBk.buffer, {
+          _beforeFinalize: async () => {
+            throw new Error('Simulated step-4 failure');
+          },
+          _onRollbackEntry: async () => {
+            rolledCount++;
+            if (rolledCount === 2) {
+              // Simulate a crash/failure after the first entry has already been moved back to origArch
+              throw new Error('Simulated mid-rollback failure');
+            }
+          },
+        }),
+      /could not roll back every file/i
+    );
+
+    const rec = await recoverInterruptedRestore(origArch);
+    assert.equal(rec.recovered, true);
+    assert.equal(rec.movedInterruptedTo, null, 'Already-rolled-back files must not be swept into interrupted-restore');
+    assert.equal(await fs.readFile(path.join(origArch, 'books', 'w-orig', 'meta.json'), 'utf8'), '{"id":"w-orig"}\n');
+    assert.equal(await fs.readFile(path.join(origArch, 'memory', 'yours', 'keep.md'), 'utf8'), 'Keep this prose.\n');
+    assert.equal(await fs.readFile(path.join(origArch, 'state.json'), 'utf8'), '{"place":"reader"}\n');
+  });
+
+  await check('renaming a notes folder mid-backup triggers a fresh listing and never silently drops files', async () => {
+    const renArch = path.join(rootTmp, 'rename-mid-backup-arch');
+    const renOut = path.join(rootTmp, 'rename-mid-backup-out');
+    const notesRoot = path.join(renArch, 'memory', 'notes');
+    await fs.mkdir(path.join(notesRoot, 'aa'), { recursive: true });
+    await fs.mkdir(path.join(notesRoot, 'zz-journal'), { recursive: true });
+    await fs.mkdir(renOut, { recursive: true });
+
+    for (let i = 0; i < 600; i++) {
+      await fs.writeFile(path.join(notesRoot, 'aa', `n${i}.md`), 'x'.repeat(1500) + i);
+    }
+    for (let i = 0; i < 20; i++) {
+      await fs.writeFile(path.join(notesRoot, 'zz-journal', `j${i}.md`), `my words ${i}\n`);
+    }
+
+    let renamed = false;
+    const renameTask = (async () => {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const entries = await fs.readdir(renOut).catch(() => []);
+        if (entries.some((n) => n.endsWith('.tmp'))) {
+          await fs.rename(path.join(notesRoot, 'zz-journal'), path.join(notesRoot, 'zz-diary'));
+          renamed = true;
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 2));
+      }
+    })();
+
+    const bk = await createArchiveBackup(renArch, { destDir: renOut });
+    await renameTask;
+
+    const keptNotes = bk.manifest.files.filter((f) => /zz-(journal|diary)\//.test(f.path));
+    assert.equal(keptNotes.length, 20, `Expected all 20 notes in backup (renamed=${renamed}), got ${keptNotes.length}`);
+    const inspected = await inspectBackup(bk.path);
+    assert.equal(inspected.ok, true);
+  });
 } finally {
   await fs.rm(rootTmp, { recursive: true, force: true });
 }

@@ -349,7 +349,7 @@ function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = tr
  * recto chapter openings, widows/orphans control, full justification across split paragraphs,
  * and per-page bottom footnotes above a short hairline rule.
  */
-function buildPaginatorScript({ rectoChapters, bookRunningHead, includeHalfTitle }) {
+export function buildPaginatorScript({ rectoChapters, bookRunningHead, includeHalfTitle }) {
   const safeBookHead = JSON.stringify(bookRunningHead).replace(/</g, '\\u003c');
   return `
 window.__ALEX_PAGINATE__ = function paginateBook() {
@@ -578,6 +578,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
 
     const restEl = document.createElement('p');
     restEl.className = contClass;
+    if (pEl.dataset.look) { restEl.dataset.look = pEl.dataset.look; restEl.classList.add(pEl.dataset.look); } // a Word paragraph keeps its style
     restEl.appendChild(tailFrag);
     // Trim leading whitespace on continuation half
     const rightTexts = collectTextNodes(restEl);
@@ -1591,10 +1592,10 @@ async function printWithPlaywright(htmlPath, pdfPath, statsPath) {
 }
 
 /**
- * Export a manuscript to a print-ready book PDF using Electron's Chromium
- * (with automatic Playwright Chromium fallback when Electron binary is absent, e.g. in CI).
+ * The whole book as one page of HTML that lays itself out into sheets (window.__ALEX_PAGINATE__). The PDF is printed
+ * from it, and the preview shows it, so that what is seen before saving is what is saved.
  */
-export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
+export async function buildBook(archiveDir, msId, options = {}) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
   const trimId = TRIM_SIZES[options.trimSize] ? options.trimSize : '6x9';
   const trim = TRIM_SIZES[trimId];
@@ -1636,7 +1637,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
     const year = new Date().getFullYear();
     const colophonHtml = epiText
       ? `<div class="front-epigraph"><p>${escapeXml(smartTypography ? smartenText(epiText) : epiText)}</p>${epiSrc ? `<p class="epi-src">\u2014 ${escapeXml(smartTypography ? smartenText(epiSrc) : epiSrc)}</p>` : ''}</div>`
-      : `<div class="front-colophon"><p>${escapeXml(displayTitle)}${displayAuthor ? ` \u00B7 ${escapeXml(displayAuthor)}` : ''}</p><p>Set in ${escapeXml(fontFamily)} \u00B7 ${escapeXml(trim.label)}</p><p>${year}</p></div>`;
+      : `<div class="front-colophon"><p>${escapeXml(displayTitle)}${displayAuthor ? ` \u00B7 ${escapeXml(displayAuthor)}` : ''}</p><p>Set in ${escapeXml(fontFamily)}</p><p>${year}</p></div>`;
     sections.push(`<section data-kind="colophon">${colophonHtml}</section>`);
   }
 
@@ -1749,7 +1750,15 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
     bookRunningHead,
     includeHalfTitle,
   });
+  return { html, ms, trimId, trim, fontFamily, totalFootnotes, warnings };
+}
 
+/**
+ * Export a manuscript to a print-ready book PDF using Electron's Chromium
+ * (with automatic Playwright Chromium fallback when Electron binary is absent, e.g. in CI).
+ */
+export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
+  const { html, ms, trimId, fontFamily, totalFootnotes, warnings } = await buildBook(archiveDir, msId, options);
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-pdf-export-'));
   const htmlPath = path.join(workDir, 'book.html');
   const pdfPath = path.join(workDir, 'book.pdf');

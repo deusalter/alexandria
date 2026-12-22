@@ -5,10 +5,10 @@
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, closeAsk, openAsk } from '../ask.js';
-import { A, AGENTS, agentName, isChapter, provLabel } from '../archive.js';
+import { A, AGENTS, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { goTo, goToOpen } from '../goto.js';
+import { searchFor, searching } from '../search.js';
 import { graphLooks } from '../graph-looks.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, run } from '../commands.js';
@@ -127,7 +127,7 @@ let selEl = null;
 function openTargetFor(id) {
   if (!id) return null;
   const t = A.typeOf(id), it = A.get(id);
-  if (isChapter(id) || t === 'block' || t === 'footnote' || t === 'passage') return { hash: hrefFor(id), label: 'Open in Reader' }; // its words may not be here yet
+  if (isChapter(id) || chapterOf(id) || t === 'passage') return { hash: hrefFor(id), label: 'Open in Reader' }; // its words may not be here yet
   if (!t || !it) return null;
   if (t === 'work') return { hash: openTarget(id), label: 'Open in Reader' };
   if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Notes', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
@@ -230,12 +230,12 @@ function forwardKeys(win) {
       if (closeGraphMenus()) { stop(e); return; }
       if (closeGraphSelection()) { stop(e); return; }
       if (askOpen()) { stop(e); closeAsk(); return; }
-      if (goToOpen()) { stop(e); goTo(false); return; }
+      if (searching()) { stop(e); searchFor(false); return; }
       if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
     }
     if ((e.key === 'u' || e.key === 'U') && hand.anyActive()) { stop(e); if (!e.repeat) hand.untouched(true); return; }
     if ((e.key === 'h' || e.key === 'H') && !e.altKey) { stop(e); hand.toggle(); return; }
-    if ((e.key === 'g' || e.key === 'G') && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); goTo(true); return; }
+    if ((e.key === 'g' || e.key === 'G') && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); searchFor(true); return; }
     if ((e.key === 't' || e.key === 'T') && !e.altKey) { stop(e); nextTheme(); return; }
     if ((e.key === 'd' || e.key === 'D') && !e.altKey) { stop(e); if (e.shiftKey) G.forwardD(); else toggleLight(); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }

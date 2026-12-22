@@ -376,19 +376,6 @@ html[data-surface=graph] #main .graph-bar { pointer-events: auto; }
 .selbar[hidden] { display: none !important; }
 
 /* Go to (G): one field over everything. Styled by tokens only. */
-#goto { position: fixed; z-index: 45; top: calc(var(--bar-h) + 12px); left: 50%; transform: translateX(-50%); width: min(640px, 94vw); max-height: min(560px, calc(100vh - 96px)); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border: var(--rule-w) solid var(--ink); box-shadow: 0 14px 40px rgba(0, 0, 0, .22); }
-#goto[hidden] { display: none; }
-#goto .go-input { font: 18px var(--f-label); padding: 14px 16px; border: 0; border-bottom: 1px solid var(--rule); background: transparent; color: var(--ink); }
-#goto .go-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; }
-#goto .go-item { display: grid; grid-template-columns: 9.5em 1fr auto; gap: 12px; align-items: baseline; padding: 7px 16px; cursor: pointer; min-height: 32px; }
-#goto .go-item.on { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
-#goto .go-kind { color: var(--ink-soft); white-space: nowrap; }
-#goto .go-label { font-family: var(--f-text); font-size: 15px; line-height: 1.35; }
-#goto .go-label.mk-you { font-family: var(--f-you); color: var(--ink-you); }
-#goto .go-item[data-agent] .go-kind { color: var(--p-claude); }
-#goto .go-item[data-agent=codex] .go-kind { color: var(--p-codex); } #goto .go-item[data-agent=antigravity] .go-kind { color: var(--p-antigravity); }
-#goto .go-sub { color: var(--ink-soft); max-width: 14em; text-align: right; }
-#goto .go-none { padding: 10px 16px; color: var(--ink-soft); }
 
 /* the graph chooser: two groups */
 #graph-menu { max-height: calc(100vh - 160px); overflow-y: auto; width: 340px; }

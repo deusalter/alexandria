@@ -14,6 +14,7 @@ import { exportManuscriptDocx } from '../export/docx.mjs';
 import { exportManuscriptEpub } from '../export/epub.mjs';
 import { exportManuscriptPdf } from '../export/pdf.mjs';
 import { exportManuscriptMarkdown, formatPassageCitation } from '../export/markdown.mjs';
+import { canPreview, previewExport } from '../export/preview.mjs';
 import {
   previewDraftBuffer,
   previewDraftPath,
@@ -168,14 +169,22 @@ function assertJsonOrEmptyContentType(req, httpError) {
 
 function assertRestoreContentType(req, httpError) {
   const ct = contentTypeOf(req);
-  if (ct !== 'application/json' && ct !== 'application/zip' && ct !== 'application/octet-stream') {
-    throw httpError(415, 'Content-Type must be application/json, application/zip, or application/octet-stream.');
+  if (
+    ct !== 'application/json' &&
+    ct !== 'application/zip' &&
+    ct !== 'application/x-zip-compressed' &&
+    ct !== 'application/octet-stream'
+  ) {
+    throw httpError(
+      415,
+      'Content-Type must be application/json, application/zip, application/x-zip-compressed, or application/octet-stream.'
+    );
   }
 }
 
 function assertLocalFolderParam(rawPath, label, httpError) {
   const s = String(rawPath || '').trim();
-  if (/^(?:\\\\|\/\/)/.test(s)) {
+  if (/^[\\/]{2}/.test(s)) {
     throw httpError(400, `${label} must be a local folder, not a network share.`);
   }
 }
@@ -233,6 +242,13 @@ function parseDraftQueryOptions(query) {
   return opts;
 }
 
+function encodeExportWarningsHeader(warnings) {
+  if (!Array.isArray(warnings) || warnings.length === 0) return null;
+  return JSON.stringify(warnings).replace(/[^\x20-\x7E]/g, (ch) =>
+    `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+
 function cleanExportOptions(body) {
   const opts = { ...body };
   delete opts.format;
@@ -288,17 +304,35 @@ export const routes = [
       if (typeof result.chapterCount === 'number') {
         extraHeaders['X-Export-Chapter-Count'] = String(result.chapterCount);
       }
-      if (Array.isArray(result.warnings) && result.warnings.length > 0) {
-        const encoded = JSON.stringify(result.warnings).replace(/[^\x20-\x7E]/g, (ch) =>
-          `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
-        );
-        extraHeaders['X-Export-Warnings'] = encoded;
+      const encodedWarnings = encodeExportWarningsHeader(result.warnings);
+      if (encodedWarnings) {
+        extraHeaders['X-Export-Warnings'] = encodedWarnings;
       }
       sendBinary(res, 200, result.buffer, {
         contentType: result.contentType,
         filename: result.filename,
         extraHeaders,
       });
+    },
+  },
+  {
+    // The pages of an export, for a frame. The choices are in the address: ?format=pdf&trimSize=5x8
+    method: 'GET',
+    path: '/api/export/preview/:msId',
+    paramLabels: { msId: 'manuscript id' },
+    async handler(req, res, { archiveDir, params, query, httpError }) {
+      assertLocalOrigin(req, httpError);
+      const { format = '', night, ticket: _ticket, ...given } = Object.fromEntries(query);
+      if (!canPreview(format)) throw httpError(400, 'Choose what to look at: docx, epub, pdf, or markdown.');
+      const said = { true: true, false: false };
+      const options = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, Object.hasOwn(said, v) ? said[v] : v]));
+      const { html, policy, warnings } = await previewExport(archiveDir, params.msId, format, cleanExportOptions(options), { night: night === '1' });
+      const body = Buffer.from(html, 'utf8');
+      const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': policy, 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' };
+      const encodedWarnings = encodeExportWarningsHeader(warnings);
+      if (encodedWarnings) headers['X-Export-Warnings'] = encodedWarnings;
+      res.writeHead(200, headers);
+      res.end(body);
     },
   },
   {
@@ -515,7 +549,8 @@ export const routes = [
         return;
       }
       assertLocalFolderParam(folder, 'Backup folder', httpError);
-      const backups = await listBackups(folder, { archiveId: settings.archiveId || undefined, archiveDir });
+      const listAll = query.get('all') === 'true' || query.get('all') === '1';
+      const backups = await listBackups(folder, listAll ? {} : { archiveDir });
       sendJson(res, 200, { folder, backups });
     },
   },

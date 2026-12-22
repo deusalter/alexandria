@@ -62,11 +62,13 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `commands.js`, `everywhere.js` | what you can do, by name and key; the list for every place |
 | `keys.js` | the keyboard: runs commands, then the open place's keys; Esc closes one thing |
 | `places/settings.js` | Settings: `#settings/<part>`, one entry of `PARTS` for each |
+| `places/export.js` | Export: `#export/<manuscript>`. The pages of what will be saved, and Save. The pages come from `ui/desk/press.js` |
+| `places/bring-in.js` | Bringing a draft in: `#bring-in`. The draft and its cuts, before any of it is kept, from `ui/desk/bringin.js` |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
 | `page.js` | the reading page: column, margins, tethers, notes and glosses beside their words |
 | `ask.js`, `arrange.js` | asking an agent for an answer, or for an arrangement; `card.js` and `stream.js` are shared by both |
 | `hand.js` | carrying out what agents arrange, within limits, signed and undoable |
-| `goto.js` | Go to |
+| `search.js`, `match.js` | Search; finding words in text and marking them |
 | `pieces.js`, `dom.js` | small shared pieces: message, choice of a few, empty state, title, link; elements and escaping |
 | `places/graph.js` | the graph frames as well as the Graph place |
 

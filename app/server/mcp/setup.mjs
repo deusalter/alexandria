@@ -1,3 +1,6 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -131,4 +134,91 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
   }
 
   return { args: [], serverArgs, inlineSupported: false };
+}
+
+/**
+ * Prepare a per-invocation MCP server configuration whose CLI arguments contain NO archive path.
+ * Writes a single-use random token file in os.tmpdir() (consumed by mcp/server.mjs on startup)
+ * and, for Claude Code, a temporary --mcp-config JSON file. Always call `cleanup()` in finally.
+ */
+export async function prepareIsolatedMcpInvocation(rawAgent, archiveDir, { nodeBin = process.execPath } = {}) {
+  const agent = normalizeAgent(rawAgent);
+  const resolvedArchive = path.resolve(archiveDir);
+  const entrypoint = getMcpServerEntrypoint();
+
+  if (agent === 'antigravity') {
+    return {
+      args: [],
+      serverArgs: [],
+      inlineSupported: false,
+      cleanup: async () => {},
+    };
+  }
+
+  const token = crypto.randomBytes(16).toString('hex');
+  const tokenPath = path.join(os.tmpdir(), `alex-mcp-tok-${token}.json`);
+  const tempPaths = [tokenPath];
+  await fs.writeFile(
+    tokenPath,
+    JSON.stringify({ archiveDir: resolvedArchive, agent }),
+    { encoding: 'utf8', mode: 0o600 }
+  );
+
+  const serverArgs = [entrypoint, '--token', token];
+  const cleanup = async () => {
+    await Promise.all(tempPaths.map((p) => fs.rm(p, { force: true }).catch(() => {})));
+  };
+
+  if (agent === 'claude') {
+    const cfgPath = path.join(os.tmpdir(), `alex-mcp-cfg-${token}.json`);
+    tempPaths.push(cfgPath);
+    try {
+      await fs.writeFile(
+        cfgPath,
+        JSON.stringify({
+          mcpServers: {
+            alexandria: {
+              command: nodeBin,
+              args: serverArgs,
+            },
+          },
+        }),
+        { encoding: 'utf8', mode: 0o600 }
+      );
+    } catch (err) {
+      await cleanup();
+      throw err;
+    }
+    return {
+      args: [
+        '--strict-mcp-config',
+        '--mcp-config', cfgPath,
+        '--allowedTools', ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS.join(','),
+      ],
+      serverArgs,
+      inlineSupported: true,
+      tokenPath,
+      cfgPath,
+      cleanup,
+    };
+  }
+
+  if (agent === 'codex') {
+    const tomlStr = (s) => JSON.stringify(String(s));
+    const tomlArgs = `[${serverArgs.map(tomlStr).join(',')}]`;
+    return {
+      args: [
+        '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
+        '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
+        '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
+      ],
+      serverArgs,
+      inlineSupported: true,
+      tokenPath,
+      cleanup,
+    };
+  }
+
+  await cleanup();
+  return { args: [], serverArgs: [], inlineSupported: false, cleanup: async () => {} };
 }

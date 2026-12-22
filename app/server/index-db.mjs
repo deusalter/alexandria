@@ -1417,15 +1417,27 @@ export class ArchiveIndex extends EventEmitter {
           'state.json',
         ]),
       });
-      // Reconcile read-only books and large linked-note folders in the background.
-      this._warmReconciling = true;
-      this.sync({ force: true })
-        .catch((err) => {
-          if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
-        })
-        .finally(() => {
-          this._warmReconciling = false;
-        });
+      // Reconcile read-only book chapter files and large linked-note folders quietly after startup
+      // so initial Library open, first chapter read, and first search never contend with a full stat walk.
+      if (this._warmBgTimer) {
+        clearTimeout(this._warmBgTimer);
+        this._warmBgTimer = null;
+      }
+      this._warmBgTimer = setTimeout(() => {
+        this._warmBgTimer = null;
+        if (this.closed) return;
+        this._warmReconciling = true;
+        this.sync({ force: true })
+          .catch((err) => {
+            if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
+          })
+          .finally(() => {
+            this._warmReconciling = false;
+          });
+      }, 1500);
+      if (typeof this._warmBgTimer.unref === 'function') {
+        this._warmBgTimer.unref();
+      }
       return { warm: true, revision: this.getRevision() };
     }
     const res = await this.sync({ force: true });
@@ -4303,6 +4315,7 @@ export class ArchiveIndex extends EventEmitter {
   /**
    * Accent- and case-insensitive chapter title lookup for Go to (`GET /api/texts?q=&limit=40`).
    * Matches when every query word appears across work title, work short name, chapter title, or chapter short name.
+   * Chapters named by one of the words come before those whose book alone is.
    */
   searchTextsByName(rawQuery, { limit = 40 } = {}) {
     this._ensureOpen();
@@ -4336,12 +4349,14 @@ export class ArchiveIndex extends EventEmitter {
           title: r.title,
           short: r.short,
           haystack: norm(`${wStr} ${r.title || ''} ${r.short || ''}`),
+          own: norm(`${r.title || ''} ${String(r.short || '').split(' · ').at(-1)}`),
         });
       }
       this._chapterNameCache = { revision: rev, entries };
     }
 
     const out = [];
+    const others = [];
     const entries = this._chapterNameCache.entries;
     for (let i = 0; i < entries.length && out.length < cap; i++) {
       const e = entries[i];
@@ -4353,10 +4368,11 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
       if (ok) {
-        out.push({ id: e.id, workId: e.workId, title: e.title, short: e.short });
+        const list = words.some((w) => e.own.includes(w)) ? out : others;
+        if (list.length < cap) list.push({ id: e.id, workId: e.workId, title: e.title, short: e.short });
       }
     }
-    return out;
+    return out.concat(others).slice(0, cap);
   }
 
   // ---------- File Watcher ----------
@@ -4491,6 +4507,10 @@ export class ArchiveIndex extends EventEmitter {
   close() {
     if (this.closed) return;
     this.closed = true;
+    if (this._warmBgTimer) {
+      clearTimeout(this._warmBgTimer);
+      this._warmBgTimer = null;
+    }
     this.stopWatching();
     if (this.db) {
       try {
