@@ -51,9 +51,12 @@ export function makeSides(o) {
     words.addEventListener('input', () => write(it));
     words.addEventListener('focus', () => { it.open = true; show(it); mark(it, true); soon(); });
     words.addEventListener('blur', () => { it.open = false; mark(it, false); if (!dead) { if (!it.text.trim() && !it.gone) remove(it); show(it); soon(); } });
+    const step = (again) => { (again ? redo : undo)(view); it.gone = !stands(it); place(); if (it.gone) view.focus(); else show(it, true); };
+    // The browser would undo in a note you have left, out of sight, or against the text. There is one history, the manuscript's.
+    words.addEventListener('beforeinput', (e) => { if (!/^history/.test(e.inputType)) return; e.preventDefault(); if (document.activeElement === words) step(e.inputType === 'historyRedo'); });
     words.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); view.dispatch({ selection: { anchor: Math.min(it.to, view.state.doc.length) } }); view.focus(); }
-      else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation(); (e.key.toLowerCase() === 'y' || e.shiftKey ? redo : undo)(view); it.gone = !stands(it); place(); if (it.gone) view.focus(); else show(it, true); }
+      else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation(); step(e.key.toLowerCase() === 'y' || e.shiftKey); }
     });
     show(it, true); return it;
   }
@@ -113,7 +116,7 @@ export function makeSides(o) {
   // The line a conversation is about, to stand beside it.
   P.lineOf = ({ textId, quote } = {}) => { const from = where(Number(String(textId || '').split('/')[1]) || 1, quote); if (from == null) return null; P.asked = from; const n = view.domAtPos(from).node; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line') || col; };
 
-  const focus = (it) => { it.open = true; place(); it.words.focus({ preventScroll: true }); };
+  const focus = (it) => { it.open = true; place(); it.words.focus({ preventScroll: true }); if (it.el.parentNode === o.dock) it.el.scrollIntoView({ block: 'nearest' }); };
   // A note to self where you are writing, or after the words chosen; a footnote the same way.
   function note() {
     const st = view.state, s = section(st, indexAt(st, st.selection.main.to)); let pos = st.selection.main.to; if (!s || s.kind !== 'chapter') return; if (pos < s.body) pos = s.body;
