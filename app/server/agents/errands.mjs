@@ -578,6 +578,15 @@ function unreadOf(rec, state) {
   return out;
 }
 
+/** Every chapter of every book, in order: read, part (some of it), todo, or why it was not read. */
+function chaptersOf(rec) {
+  return rec.books.map((b) => {
+    const states = Array.from({ length: b.chapters }, () => new Set());
+    for (const p of rec.parts) if (p.workId === b.id) for (const s of p.slices) states[s.chapter - 1]?.add(p.state);
+    return { workId: b.id, chapters: states.map((s) => (s.size > 1 ? (s.has('read') ? 'part' : [...s].find((x) => x !== 'todo')) : [...s][0] || 'read')) };
+  });
+}
+
 async function summaryOf(archiveDir, rec) {
   const now = await stateNow(archiveDir, rec);
   const at = rec.parts.find((p) => p.state === 'todo');
@@ -592,6 +601,7 @@ async function summaryOf(archiveDir, rec) {
     ...now,
     problem: now.state === 'stopped' ? rec.problem || null : null,
     books: rec.books,
+    chapters: chaptersOf(rec),
     calls: rec.calls,
     // Where it is, in the book's own chapters: never a share of a hundred nobody can check.
     reading: now.state === 'running' && book ? { workId: book.id, title: book.title, chapter: at.slices[0]?.chapter || 1, chapters: book.chapters } : null,
