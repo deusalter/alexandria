@@ -18,6 +18,7 @@ const open = async (n, size, state = {}, query = '') => {
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
+  await page.route('**/api/start.js', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: 'window.ALEXANDRIA_STATE = ' + JSON.stringify(state) }));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}#library`, { waitUntil: 'load' });
   await page.waitForSelector('.shelf [role=option][aria-selected=true]');
   return page;
