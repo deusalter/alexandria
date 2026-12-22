@@ -13,6 +13,13 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
+import {
+  IMPORT_LIMITS,
+  decodeXmlBuffer,
+  looksLikeSvgBuffer,
+  assertSafeXml,
+  assertSafeDomDepth,
+} from '../import-guard.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -553,7 +560,7 @@ function escapeXmlText(str) {
     .replace(/>/g, '&gt;');
 }
 
-function isSafeSvgHref(rawVal) {
+function isSafeSvgHref(rawVal, lowerTag = '') {
   // Decode numeric/named entities & strip control chars/whitespace before checking scheme
   const decoded = String(rawVal || '')
     .replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) || 0))
@@ -561,8 +568,9 @@ function isSafeSvgHref(rawVal) {
     .replace(/[\u0000-\u0020]+/g, '')
     .trim();
   if (!decoded) return false;
-  // Allow only internal fragment references (#id) or safe raster data URIs
+  // Allow only internal fragment references (#id) or (for non-<use> elements) safe raster data URIs
   if (decoded.startsWith('#')) return /^#[a-zA-Z0-9_.:-]+$/.test(decoded);
+  if (lowerTag === 'use') return false;
   if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-zA-Z0-9+/=]+$/i.test(decoded)) return true;
   return false;
 }
@@ -587,8 +595,13 @@ function isSafeSvgStyle(rawVal) {
 
 // Strict DOM allowlist SVG sanitizer: strips namespace-prefixed scripts (<svg:script>),
 // event handlers (<svg/onload=...>), unquoted or entity-encoded javascript: URIs, and foreignObject.
-export function sanitizeSvg(svgText) {
-  const doc = parseDocument(String(svgText || ''), { xmlMode: true, decodeEntities: true });
+export function sanitizeSvg(svgInput) {
+  const svgText =
+    Buffer.isBuffer(svgInput) || svgInput instanceof Uint8Array
+      ? decodeXmlBuffer(svgInput)
+      : String(svgInput || '');
+  const doc = parseDocument(svgText, { xmlMode: true, decodeEntities: true });
+  assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, 'SVG');
 
   function serialize(node) {
     if (!node) return '';
@@ -609,7 +622,7 @@ export function sanitizeSvg(svgText) {
       if (!kl || kl.startsWith('on')) continue;
       if (!SVG_ALLOWED_ATTRS.has(kl)) continue;
       if (kl === 'href' || kl === 'xlink:href') {
-        if (!isSafeSvgHref(rawV)) continue;
+        if (!isSafeSvgHref(rawV, lowerName)) continue;
       } else if (kl === 'style') {
         if (!isSafeSvgStyle(rawV)) continue;
       }
@@ -1156,14 +1169,16 @@ export function inspectAndSanitizeImage(buffer, hintMime = '', hintHref = '') {
       ext = '.webp';
       mime = 'image/webp';
     } else {
-      const lowerMime = String(hintMime || '').toLowerCase();
-      const lowerHref = String(hintHref || '').toLowerCase();
-      if (lowerMime.includes('svg') || lowerHref.endsWith('.svg')) {
-        const raw = buffer.toString('utf8');
-        if (/<svg\b/i.test(raw)) {
-          ext = '.svg';
-          mime = 'image/svg+xml';
-          outBuf = Buffer.from(sanitizeSvg(raw), 'utf8');
+      if (looksLikeSvgBuffer(buffer, hintHref, hintMime)) {
+        const raw = decodeXmlBuffer(buffer);
+        if (/<(?:[a-zA-Z_][\w.-]*:)?svg\b/i.test(raw)) {
+          assertSafeXml(raw, hintHref || 'SVG');
+          const sanitized = sanitizeSvg(raw);
+          if (sanitized && /<svg\b/i.test(sanitized)) {
+            ext = '.svg';
+            mime = 'image/svg+xml';
+            outBuf = Buffer.from(sanitized, 'utf8');
+          }
         }
       }
     }
@@ -1281,6 +1296,829 @@ export async function writeImportedWork(archiveDir, {
 
   await atomicWriteJson(metaPath, finalMeta);
   return { work: finalMeta, texts: builtTexts.map((t) => t.data.id) };
+}
+
+// ---------- Shared Document Import Helpers (decoding, workId collisions, chapter labels, TOC & finalization) ----------
+
+export function decodeTextBuffer(buf) {
+  if (!buf || !buf.length) return '';
+  // UTF-16 LE BOM
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(buf.subarray(2));
+  }
+  // UTF-16 BE BOM
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(buf.subarray(2));
+  }
+  // UTF-8 BOM
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return buf.subarray(3).toString('utf8');
+  }
+  // Heuristic UTF-16 without BOM (many alternating NUL bytes in first 256 bytes)
+  const sampleLen = Math.min(buf.length, 256);
+  let evenNuls = 0;
+  let oddNuls = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    if (buf[i] === 0) {
+      if (i % 2 === 0) evenNuls++;
+      else oddNuls++;
+    }
+  }
+  if (sampleLen >= 16 && oddNuls > sampleLen / 4 && evenNuls < 4) {
+    return new TextDecoder('utf-16le').decode(buf);
+  }
+  if (sampleLen >= 16 && evenNuls > sampleLen / 4 && oddNuls < 4) {
+    return new TextDecoder('utf-16be').decode(buf);
+  }
+  // Inspect ASCII header for explicit XML/HTML charset declaration
+  const headAscii = buf.subarray(0, Math.min(buf.length, 1024)).toString('latin1');
+  const encMatch =
+    headAscii.match(/<\?xml[^>]+encoding\s*=\s*["']([^"']+)["']/i) ||
+    headAscii.match(/<meta[^>]+charset\s*=\s*["']?([a-z0-9_-]+)/i);
+  if (encMatch) {
+    const enc = encMatch[1].trim().toLowerCase();
+    if (/^(?:iso-?8859-?1|latin-?1|windows-?1252|cp1252)$/.test(enc)) {
+      return new TextDecoder('windows-1252').decode(buf);
+    }
+    if (enc === 'utf-16' || enc === 'utf-16le') {
+      return new TextDecoder('utf-16le').decode(buf);
+    }
+    if (enc === 'utf-16be') {
+      return new TextDecoder('utf-16be').decode(buf);
+    }
+  }
+  // Strict UTF-8 check: if invalid UTF-8 bytes exist, fall back to Windows-1252
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    return new TextDecoder('windows-1252').decode(buf);
+  }
+}
+
+export async function resolveCollisionSafeWorkId(archiveDir, baseSlug, sourceHash, options = {}) {
+  return resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, options);
+}
+
+export function romanToInt(roman) {
+  if (!roman || typeof roman !== 'string') return null;
+  const s = roman.toUpperCase().trim();
+  if (!/^[IVXLCDM]+$/.test(s)) return null;
+  const map = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = map[s[i]];
+    const next = map[s[i + 1]] || 0;
+    if (cur < next) total -= cur;
+    else total += cur;
+  }
+  return total > 0 && total < 1000 ? total : null;
+}
+
+const NUMBER_WORDS = {
+  one: 1, first: 1,
+  two: 2, second: 2,
+  three: 3, third: 3,
+  four: 4, fourth: 4,
+  five: 5, fifth: 5,
+  six: 6, sixth: 6,
+  seven: 7, seventh: 7,
+  eight: 8, eighth: 8,
+  nine: 9, ninth: 9,
+  ten: 10, tenth: 10,
+  eleven: 11, eleventh: 11,
+  twelve: 12, twelfth: 12,
+  thirteen: 13, thirteenth: 13,
+  fourteen: 14, fourteenth: 14,
+  fifteen: 15, fifteenth: 15,
+  sixteen: 16, sixteenth: 16,
+  seventeen: 17, seventeenth: 17,
+  eighteen: 18, eighteenth: 18,
+  nineteen: 19, nineteenth: 19,
+  twenty: 20, twentieth: 20,
+  thirty: 30, thirtieth: 30,
+  forty: 40, fiftieth: 50, fifty: 50,
+  sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+};
+
+export function wordNumberToInt(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const clean = raw.toLowerCase().trim().replace(/\.$/, '');
+  if (NUMBER_WORDS[clean] !== undefined) return NUMBER_WORDS[clean];
+  const parts = clean.split(/[-\s]+/);
+  if (parts.length === 2 && NUMBER_WORDS[parts[0]] >= 20 && NUMBER_WORDS[parts[1]] >= 1 && NUMBER_WORDS[parts[1]] <= 9) {
+    return NUMBER_WORDS[parts[0]] + NUMBER_WORDS[parts[1]];
+  }
+  return null;
+}
+
+export function cleanHeadingTitle(raw) {
+  return collapseProseWhitespace(raw || '')
+    .replace(/\s*\[\d+\]\s*$/, '')
+    .replace(/[\s.;:]+$/, '')
+    .trim();
+}
+
+export function parseExplicitChapterInfo(headingText) {
+  const s = collapseProseWhitespace(headingText || '').replace(/\s*\[\d+\]\s*$/, '').trim();
+  if (!s) return null;
+
+  let m = s.match(
+    /^(chapter|chap\.?|canto|book|letter|part|section|stave|fytte|discourse|act)\s+(\d+|[IVXLCDM]+|[A-Za-z]+(?:-[A-Za-z]+)?)\b[\s.:—–-]*(.*)$/i
+  );
+  if (m) {
+    const unitRaw = m[1].toLowerCase().replace(/\.$/, '');
+    const unit = unitRaw === 'chap' ? 'Chapter' : unitRaw[0].toUpperCase() + unitRaw.slice(1);
+    const numStr = m[2];
+    const num = /^\d+$/.test(numStr)
+      ? parseInt(numStr, 10)
+      : (romanToInt(numStr) ?? wordNumberToInt(numStr));
+    const rest = m[3].replace(/^[\s.:—–-]+/, '').replace(/\.$/, '').trim();
+    if (num !== null) {
+      return { unit, number: num, label: `${unit} ${num}`, rest };
+    }
+  }
+
+  m = s.match(/^(\d+|[IVXLCDM]+)\.\s+(.+)$/);
+  if (m) {
+    const numStr = m[1];
+    const num = /^\d+$/.test(numStr) ? parseInt(numStr, 10) : romanToInt(numStr);
+    const rest = m[2].replace(/\.$/, '').trim();
+    if (num !== null && num <= 300) {
+      return { unit: 'Chapter', number: num, label: `Chapter ${num}`, rest };
+    }
+  }
+
+  if (/^[IVXLCDM]+\.?$/.test(s)) {
+    const num = romanToInt(s.replace(/\.$/, ''));
+    if (num !== null && num <= 200) {
+      return { unit: 'Section', number: num, label: `Section ${num}`, rest: '' };
+    }
+  }
+
+  return null;
+}
+
+export function parseYearValue(raw) {
+  if (raw === null || raw === undefined || raw === '') return { year: null, yearLabel: '' };
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > -5000 && raw < 2100) {
+    const y = Math.trunc(raw);
+    return { year: y, yearLabel: y < 0 ? `${Math.abs(y)} BC` : String(y) };
+  }
+  const s = String(raw).trim();
+  if (!s) return { year: null, yearLabel: '' };
+  const bcMatch = s.match(/\b(\d{1,4})\s*(?:B\.?C\.?E?\.?)\b/i);
+  if (bcMatch) {
+    const y = -parseInt(bcMatch[1], 10);
+    if (Number.isFinite(y) && y > -5000 && y < 0) {
+      return { year: y, yearLabel: `${Math.abs(y)} BC` };
+    }
+  }
+  const m = s.match(/(?:^|[^\d])(-?\d{3,4})(?:[^\d]|$)/);
+  if (m) {
+    const y = parseInt(m[1], 10);
+    if (Number.isFinite(y) && y > -5000 && y < 2100) {
+      return { year: y, yearLabel: y < 0 ? `${Math.abs(y)} BC` : String(y) };
+    }
+  }
+  return { year: null, yearLabel: '' };
+}
+
+export const SCENE_BREAK_TEXT_RE =
+  /^(?:\*(?:\s*\*){2,}|⁂|•(?:\s*•){2,}|—(?:\s*—){2,}|~(?:\s*~){2,}|§|\.(?:\s*\.){2,}|-{3,}|_{3,})$/;
+
+/**
+ * Split a flat stream of blocks (including `{ kind: 'h', level, text }`) into chapters
+ * with clean nesting metadata for building a nested TOC.
+ *
+ * Rules:
+ * - A lone leading H1 (when `h1Count === 1` and before real body content) is treated as
+ *   the document title (not a chapter split) if there are multiple H2s after it.
+ * - Multiple H1s -> split on H1 (depth 0) and H2 (depth 1). Empty H1 containers become
+ *   grouping TOC parents over their H2 children without creating empty chapters!
+ * - Else multiple H2s -> split on H2 (depth 0); if H2s act as empty part dividers over
+ *   multiple H3s, split on H2 (depth 0) and H3 (depth 1). Otherwise H3s stay as subheading
+ *   blocks inside their H2 chapter.
+ * - Else -> single chapter.
+ */
+export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', explicitTitle = '' } = {}) {
+  const nonEmpty = items.filter((it) => {
+    if (!it) return false;
+    if (it.kind === 'break' || it.kind === 'image' || it.kind === 'table' || it.kind === 'fn-inline') return true;
+    return Boolean(it.text && it.text.trim());
+  });
+
+  // Extract optional leading document title H1 if there is only one H1 in the whole document
+  let detectedDocTitle = '';
+  let working = nonEmpty;
+  const h1Indices = [];
+  for (let i = 0; i < working.length; i++) {
+    if (working[i].kind === 'h' && working[i].level === 1) h1Indices.push(i);
+  }
+  const h2Count = working.filter((it) => it.kind === 'h' && it.level === 2).length;
+  const h3Count = working.filter((it) => it.kind === 'h' && it.level === 3).length;
+
+  let firstContentIdx = working.findIndex((it) => it.kind !== 'h' && it.kind !== 'break' && it.kind !== 'fn-inline');
+  if (firstContentIdx < 0) firstContentIdx = working.length;
+
+  if (h1Indices.length === 1 && h1Indices[0] <= firstContentIdx) {
+    const h1Text = working[h1Indices[0]].text;
+    const isExplicitDivision = Boolean(parseExplicitChapterInfo(h1Text));
+    if (!isExplicitDivision) {
+      const cleanH1 = cleanHeadingTitle(h1Text);
+      const cleanExplicit = cleanHeadingTitle(explicitTitle || '');
+      const repeatsExplicitTitle = Boolean(cleanExplicit && cleanH1.toLowerCase() === cleanExplicit.toLowerCase());
+      detectedDocTitle = cleanH1;
+      // Only strip the lone H1 as a document title when no different explicit title exists (so a Word Title
+      // "My Thesis" + H1 "Introduction" + two H2s never drops "Introduction"!)
+      if (h2Count >= 1 && (!cleanExplicit || repeatsExplicitTitle)) {
+        working = working.filter((_, idx) => idx !== h1Indices[0]);
+      }
+    }
+  }
+
+  const remainingH1 = working.filter((it) => it.kind === 'h' && it.level === 1).length;
+  const remainingH2 = working.filter((it) => it.kind === 'h' && it.level === 2).length;
+
+  let topLevel = 0;
+  let subLevel = 0;
+  if (remainingH1 >= 2 || (remainingH1 === 1 && remainingH2 >= 1)) {
+    topLevel = 1;
+    subLevel = remainingH2 >= 1 ? 2 : 0;
+  } else if (remainingH2 >= 2) {
+    topLevel = 2;
+    // Check if any H2 is directly followed by an H3 with no content in between (part divider pattern)
+    let hasDividerH2 = false;
+    for (let i = 0; i < working.length - 1; i++) {
+      if (working[i].kind === 'h' && working[i].level === 2) {
+        let j = i + 1;
+        while (j < working.length && working[j].kind === 'break') j++;
+        if (j < working.length && working[j].kind === 'h' && working[j].level === 3) {
+          hasDividerH2 = true;
+          break;
+        }
+      }
+    }
+    subLevel = hasDividerH2 && h3Count >= 2 ? 3 : 0;
+  } else if (remainingH1 === 1 && remainingH2 === 0 && h3Count >= 2) {
+    topLevel = 3;
+  }
+
+  // If no multi-section heading split applies, return a single chapter
+  if (!topLevel) {
+    let bodyStart = 0;
+    let firstHeading = '';
+    if (working.length > 0 && working[0].kind === 'h') {
+      firstHeading = working[0].text;
+      // Only remove the first heading when body content follows; never drop subsequent headings!
+      if (working.length > 1) bodyStart = 1;
+    }
+    const bodyItems = working.slice(bodyStart);
+    const finalBody = bodyItems.length > 0 ? bodyItems : working;
+    const rawTitle = firstHeading || detectedDocTitle || fallbackTitle;
+    const explicit = parseExplicitChapterInfo(rawTitle);
+    const title = explicit ? (explicit.rest || explicit.label) : (cleanHeadingTitle(rawTitle) || fallbackTitle);
+    const label = explicit ? explicit.label : '';
+    return {
+      detectedDocTitle: detectedDocTitle || cleanHeadingTitle(firstHeading || ''),
+      sections: [
+        {
+          title,
+          label,
+          explicitNumber: explicit ? explicit.number : null,
+          depth: 0,
+          tocAncestors: [],
+          tocParentGroup: null,
+          bodyItems: finalBody,
+          matter: 'body',
+        },
+      ],
+    };
+  }
+
+  // Split stream on topLevel and subLevel headings
+  const rawChunks = [];
+  let current = null;
+  let currentTopGroup = null;
+
+  const ensureCurrent = () => {
+    if (!current) {
+      current = {
+        headingText: '',
+        headingLevel: topLevel,
+        depth: 0,
+        tocAncestors: [],
+        tocParentGroup: null,
+        items: [],
+        hasContent: false,
+      };
+    }
+  };
+
+  for (const it of working) {
+    const isSplitTop = it.kind === 'h' && it.level === topLevel;
+    const isSplitSub = subLevel > 0 && it.kind === 'h' && it.level === subLevel;
+
+    if (isSplitTop) {
+      if (current && (current.hasContent || current.headingText)) {
+        rawChunks.push(current);
+      }
+      const hClean = cleanHeadingTitle(it.text);
+      currentTopGroup = subLevel > 0 ? { label: hClean || 'Section', level: topLevel } : null;
+      current = {
+        headingText: it.text,
+        headingLevel: topLevel,
+        depth: 0,
+        tocAncestors: [],
+        tocParentGroup: currentTopGroup,
+        isGroupHeader: subLevel > 0,
+        items: [],
+        hasContent: false,
+      };
+      continue;
+    }
+
+    if (isSplitSub) {
+      if (current && current.hasContent) {
+        rawChunks.push(current);
+      } else if (current && current.isGroupHeader && !current.hasContent) {
+        // Empty parent H1/H2 container before its first child -> keep it as a group header only (no empty chapter!)
+        rawChunks.push({ ...current, emptyGroupOnly: true });
+      } else if (current && current.headingText) {
+        // Heading with no body under it before next sibling heading: keep it so no text is ever dropped!
+        rawChunks.push(current);
+      }
+      current = {
+        headingText: it.text,
+        headingLevel: subLevel,
+        depth: currentTopGroup ? 1 : 0,
+        tocAncestors: currentTopGroup ? [currentTopGroup.label] : [],
+        tocParentGroup: currentTopGroup,
+        isGroupHeader: false,
+        items: [],
+        hasContent: false,
+      };
+      continue;
+    }
+
+    ensureCurrent();
+    current.items.push(it);
+    if (it.kind !== 'h' && it.kind !== 'break' && it.kind !== 'fn-inline') {
+      current.hasContent = true;
+    }
+  }
+  if (current && (current.hasContent || current.headingText || current.items.length > 0)) {
+    rawChunks.push(current);
+  }
+
+  // Convert chunks into sections while remembering empty group headers for nested TOC (never drop headings!)
+  const sections = [];
+  let pendingEmptyGroup = null;
+  for (const ch of rawChunks) {
+    if (ch.emptyGroupOnly) {
+      pendingEmptyGroup = ch.tocParentGroup;
+      continue;
+    }
+    if (!ch.hasContent && !ch.headingText && ch.items.length === 0) continue;
+    const explicit = parseExplicitChapterInfo(ch.headingText);
+    const cleanH = cleanHeadingTitle(ch.headingText);
+    const title = explicit
+      ? (explicit.rest || explicit.label)
+      : (cleanH || (sections.length === 0 ? (detectedDocTitle || fallbackTitle) : `Section ${sections.length + 1}`));
+    const label = explicit ? explicit.label : '';
+    const bodyItems = ch.items.length > 0
+      ? ch.items
+      : (ch.headingText ? [{ kind: 'h', level: ch.headingLevel || topLevel || 2, text: ch.headingText }] : []);
+    if (bodyItems.length === 0) continue;
+    sections.push({
+      title,
+      label,
+      explicitNumber: explicit ? explicit.number : null,
+      depth: ch.depth || 0,
+      tocAncestors: ch.tocAncestors || [],
+      tocParentGroup: ch.tocParentGroup || pendingEmptyGroup || null,
+      isGroupHeader: Boolean(ch.isGroupHeader),
+      bodyItems,
+      matter: 'body',
+    });
+    pendingEmptyGroup = null;
+  }
+
+  if (sections.length === 0 && working.length > 0) {
+    sections.push({
+      title: detectedDocTitle || fallbackTitle,
+      label: '',
+      explicitNumber: null,
+      depth: 0,
+      tocAncestors: [],
+      tocParentGroup: null,
+      bodyItems: working,
+      matter: 'body',
+    });
+  }
+
+  return { detectedDocTitle, sections };
+}
+
+/**
+ * Assemble chapter JSON objects, nested TOC with `chars`, work metadata, and write atomically to disk.
+ * Each section in `sections` should have:
+ *   { title, label, explicitNumber?, matter?, depth?, tocAncestors?, tocParentGroup?, isGroupHeader?,
+ *     docDir?, docLang?, blocks (raw block items), resolveBlockFootnotes?: fn }
+ */
+export async function finalizeDocumentWork(archiveDir, {
+  title,
+  subtitle = '',
+  author = 'Unknown',
+  authorSort = '',
+  translator = null,
+  year = null,
+  yearLabel = '',
+  rawLang = '',
+  subjects = [],
+  tags = [],
+  collections = [],
+  note = '',
+  edition,
+  sourceFormat,
+  sourceExt,
+  filename,
+  sourceBuffer,
+  sourceHash,
+  rights = 'personal copy',
+  cover = null,
+  assets = [],
+  sections = [],
+  options = {},
+}) {
+  const cleanTitle = collapseProseWhitespace(title || '') || 'Untitled';
+  const short = parseShortTitle(cleanTitle);
+  const parsedAuthor = authorSort
+    ? { author: collapseProseWhitespace(author || 'Unknown') || 'Unknown', authorSort: collapseProseWhitespace(authorSort) }
+    : parseAuthor(author || '');
+  const language = normalizeLanguage(rawLang);
+  const baseSlug = makeWorkSlug(short, cleanTitle, filename, sourceHash);
+  const { workSlug, workId } = await resolveCollisionSafeWorkId(archiveDir, baseSlug, sourceHash, options);
+
+  const builtTexts = [];
+  let totalWords = 0;
+  let overallRtlBlocks = 0;
+  let overallTotalBlocks = 0;
+  let bodySeq = 0;
+  let backSeq = 0;
+  const usedIds = new Set();
+
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
+    const isBack = sec.matter === 'back';
+    let textId;
+    if (isBack) {
+      backSeq++;
+      textId = `t-${workSlug}-end-${backSeq}`;
+    } else {
+      bodySeq++;
+      textId = `t-${workSlug}-${bodySeq}`;
+    }
+    let idSuffix = 2;
+    const baseId = textId;
+    while (usedIds.has(textId)) textId = `${baseId}-${idSuffix++}`;
+    usedIds.add(textId);
+
+    const fileStem = String(i + 1).padStart(3, '0');
+
+    // Trim leading/trailing empty breaks and collapse consecutive breaks BEFORE numbering blocks
+    const rawItems = (sec.bodyItems || []).slice();
+    while (rawItems.length && rawItems[0].kind === 'break' && !rawItems[0].text) rawItems.shift();
+    while (rawItems.length && rawItems[rawItems.length - 1].kind === 'break' && !rawItems[rawItems.length - 1].text) {
+      rawItems.pop();
+    }
+    const compactedItems = [];
+    for (const it of rawItems) {
+      if (it.kind === 'break' && compactedItems.length > 0 && compactedItems[compactedItems.length - 1].kind === 'break') {
+        continue;
+      }
+      compactedItems.push(it);
+    }
+
+    const blocks = [];
+    const footnotes = [];
+    const fnKeyToId = new Map();
+    let poemLineNum = 0;
+
+    const registerFootnote = (fnKey, fnData, callingBlockId) => {
+      if (fnKeyToId.has(fnKey)) return fnKeyToId.get(fnKey);
+      const fnId = `${textId}:fn${footnotes.length + 1}`;
+      fnKeyToId.set(fnKey, fnId);
+      footnotes.push({
+        id: fnId,
+        mark: fnData.mark || String(footnotes.length + 1),
+        block: callingBlockId,
+        paragraphs: fnData.paragraphs,
+        ...(fnData.em && fnData.em.some((r) => r.length > 0) ? { em: fnData.em } : {}),
+        ...(fnData.strong && fnData.strong.some((r) => r.length > 0) ? { strong: fnData.strong } : {}),
+        ...(fnData.sc && fnData.sc.some((r) => r.length > 0) ? { sc: fnData.sc } : {}),
+      });
+      return fnId;
+    };
+
+    for (let bi = 0; bi < compactedItems.length; bi++) {
+      const item = compactedItems[bi];
+      const blockNum = blocks.length + 1;
+      const blockId = `${textId}:${blockNum}`;
+      const block = {
+        id: blockId,
+        n: blockNum,
+        kind: item.kind || 'p',
+        text: stripSoftHyphens(item.text || ''),
+      };
+
+      if (block.kind === 'h') {
+        block.type = 'heading';
+        block.level = item.level || 2;
+        poemLineNum = 0;
+      } else if (block.kind === 'break') {
+        block.type = 'break';
+        poemLineNum = 0;
+      } else if (block.kind === 'verse') {
+        block.type = 'stanza';
+        const lineObjs = item.lines || block.text.split('\n').map((t) => ({ text: t, indent: 0 }));
+        block.lines = lineObjs.map((l) => {
+          poemLineNum++;
+          return {
+            n: poemLineNum,
+            text: stripSoftHyphens(l.text || ''),
+            ...(l.indent ? { indent: l.indent } : {}),
+          };
+        });
+      } else if (block.kind === 'image') {
+        block.type = 'image';
+        block.src = item.src;
+        if (item.width) block.width = item.width;
+        if (item.height) block.height = item.height;
+        if (item.alt) block.alt = stripSoftHyphens(item.alt);
+        if (item.caption) block.caption = stripSoftHyphens(item.caption);
+        poemLineNum = 0;
+      } else if (block.kind === 'table') {
+        block.type = 'table';
+        if (item.caption) block.caption = stripSoftHyphens(item.caption);
+        block.headers = item.headers || [];
+        block.rows = item.rows || [];
+        poemLineNum = 0;
+      } else if (block.kind === 'letter') {
+        block.type = 'letter';
+        if (item.dateline) block.dateline = item.dateline;
+        if (item.salutation) block.salutation = item.salutation;
+        if (item.paragraphs) block.paragraphs = item.paragraphs;
+        if (item.signature) block.signature = item.signature;
+        if (item.postscript) block.postscript = item.postscript;
+        poemLineNum = 0;
+      } else if (block.kind === 'quote') {
+        block.type = 'quote';
+        if (item.attribution) block.attribution = stripSoftHyphens(item.attribution);
+        poemLineNum = 0;
+      } else {
+        block.type = 'para';
+        poemLineNum = 0;
+      }
+
+      if (item.em && item.em.length) block.em = normalizeRanges(item.em, block.text.length);
+      if (item.strong && item.strong.length) block.strong = normalizeRanges(item.strong, block.text.length);
+      if (item.sc && item.sc.length) block.sc = normalizeRanges(item.sc, block.text.length);
+      if (block.em && !block.em.length) delete block.em;
+      if (block.strong && !block.strong.length) delete block.strong;
+      if (block.sc && !block.sc.length) delete block.sc;
+      if (item.dropcap) block.dropcap = item.dropcap;
+      if (item.dir) block.dir = item.dir;
+      if (item.lang) block.lang = item.lang;
+      if (item.pageLabel) block.pageLabel = item.pageLabel;
+
+      // Resolve footnote references attached to this item (either direct `refMarks` or custom callback)
+      if (typeof sec.resolveBlockFootnotes === 'function') {
+        sec.resolveBlockFootnotes(item, block, registerFootnote);
+      } else if (Array.isArray(item.resolvedRefSpecs) && item.resolvedRefSpecs.length > 0) {
+        const refs = [];
+        const fnIds = [];
+        for (const rs of item.resolvedRefSpecs) {
+          const fnId = registerFootnote(rs.key, rs.fnData, blockId);
+          refs.push({
+            at: Math.max(0, Math.min(block.text.length, rs.at)),
+            id: fnId,
+            mark: rs.mark || rs.fnData.mark || String(footnotes.length),
+          });
+          if (!fnIds.includes(fnId)) fnIds.push(fnId);
+        }
+        if (refs.length) {
+          block.refs = refs;
+          block.fn = fnIds;
+        }
+      }
+
+      // Auto-detect block RTL direction if not explicitly set
+      if (!block.dir && block.text) {
+        const detected = detectDirection(block.text, sec.docDir || '', item.lang || sec.docLang || rawLang);
+        if (detected === 'rtl') block.dir = 'rtl';
+      }
+
+      if (block.dir === 'rtl') overallRtlBlocks++;
+      overallTotalBlocks++;
+      blocks.push(block);
+    }
+
+    // Attach any unreferenced section-level footnotes so no note is lost
+    if (Array.isArray(sec.extraFootnotes)) {
+      for (const ef of sec.extraFootnotes) {
+        if (!fnKeyToId.has(ef.key)) {
+          const caller = blocks.length > 0 ? blocks[blocks.length - 1] : null;
+          const fnId = registerFootnote(ef.key, ef.fnData, caller ? caller.id : `${textId}:1`);
+          if (caller) {
+            if (!caller.fn) caller.fn = [];
+            if (!caller.fn.includes(fnId)) caller.fn.push(fnId);
+            if (!caller.refs) caller.refs = [];
+            caller.refs.push({ at: caller.text.length, id: fnId, mark: ef.fnData.mark || '*' });
+          }
+        }
+      }
+    }
+
+    const verseBlocks = blocks.filter((b) => b.kind === 'verse').length;
+    const textBlocks = blocks.filter((b) => b.kind !== 'image' && b.kind !== 'break').length;
+    const form = textBlocks > 0 && verseBlocks / textBlocks > 0.5 ? 'verse' : 'prose';
+
+    const chapterWords =
+      blocks.reduce((sum, b) => sum + countTextWords(b.text), 0) +
+      footnotes.reduce((sum, f) => sum + countTextWords(f.paragraphs), 0);
+    const chapterChars =
+      blocks.reduce((sum, b) => sum + (b.text ? b.text.length : 0), 0) +
+      footnotes.reduce((sum, f) => sum + f.paragraphs.reduce((ps, p) => ps + p.length, 0), 0);
+    totalWords += chapterWords;
+
+    const sampleText = blocks.slice(0, 6).map((b) => b.text).join(' ');
+    const chapDir = detectDirection(sampleText, sec.docDir || '', sec.docLang || rawLang);
+    const chapLabel = sec.label || '';
+    const chapTitle = cleanHeadingTitle(sec.title) || (isBack ? 'Edition & Licence' : `Section ${i + 1}`);
+    const tocPath = [...(sec.tocAncestors || []), chapTitle].filter(Boolean);
+
+    const textObj = {
+      id: textId,
+      workId,
+      n: i + 1,
+      title: chapTitle,
+      short: chapLabel || chapTitle,
+      ...(chapLabel ? { label: chapLabel } : {}),
+      matter: isBack ? 'back' : 'body',
+      depth: sec.depth || 0,
+      ...(tocPath.length ? { tocPath } : {}),
+      ...(chapDir === 'rtl' ? { dir: 'rtl' } : {}),
+      ...(sec.docLang && sec.docLang !== rawLang ? { lang: sec.docLang } : {}),
+      form,
+      words: chapterWords,
+      chars: chapterChars,
+      blocks,
+      footnotes,
+    };
+
+    builtTexts.push({ filename: `${fileStem}.json`, data: textObj, sec });
+  }
+
+  // Build nested TOC tree with exact `chars` on every node
+  const tocTree = [];
+  const groupNodeMap = new Map(); // tocParentGroup object -> tocNode
+
+  for (const bt of builtTexts) {
+    const { data, sec } = bt;
+    const entryLabel = data.label && data.title && data.label !== data.title
+      ? `${data.label}. ${data.title}`
+      : data.title;
+
+    // Collect in-chapter H3+ subheadings as child TOC entries if this chapter is top-level (depth 0)
+    // and not already nested under a parent group with sibling chapters
+    const subNodes = [];
+    if ((data.depth || 0) === 0 && !sec.tocParentGroup) {
+      const headingIdxs = [];
+      for (let bi = 0; bi < data.blocks.length; bi++) {
+        if (data.blocks[bi].kind === 'h') headingIdxs.push(bi);
+      }
+      for (let hi = 0; hi < headingIdxs.length; hi++) {
+        const startBi = headingIdxs[hi];
+        const endBi = hi + 1 < headingIdxs.length ? headingIdxs[hi + 1] : data.blocks.length;
+        let subChars = 0;
+        for (let k = startBi; k < endBi; k++) {
+          subChars += data.blocks[k].text ? data.blocks[k].text.length : 0;
+        }
+        subNodes.push({
+          label: cleanHeadingTitle(data.blocks[startBi].text) || 'Section',
+          textId: data.id,
+          depth: 1,
+          chars: Math.max(subChars, 1),
+        });
+      }
+    }
+
+    const node = {
+      label: entryLabel,
+      textId: data.id,
+      depth: data.depth || 0,
+      chars: data.chars,
+      ...(subNodes.length ? { children: subNodes } : {}),
+    };
+
+    if (sec.isGroupHeader && sec.tocParentGroup) {
+      groupNodeMap.set(sec.tocParentGroup, node);
+      tocTree.push(node);
+    } else if (data.depth > 0 && sec.tocParentGroup) {
+      let parentNode = groupNodeMap.get(sec.tocParentGroup);
+      if (!parentNode) {
+        parentNode = {
+          label: sec.tocParentGroup.label,
+          textId: data.id,
+          depth: 0,
+          chars: 0,
+          children: [],
+          _syntheticChars: true,
+        };
+        groupNodeMap.set(sec.tocParentGroup, parentNode);
+        tocTree.push(parentNode);
+      }
+      if (!parentNode.children) parentNode.children = [];
+      parentNode.children.push(node);
+      if (parentNode._syntheticChars) {
+        parentNode.chars += data.chars;
+      }
+    } else {
+      tocTree.push(node);
+    }
+  }
+  for (const n of tocTree) {
+    if ('_syntheticChars' in n) delete n._syntheticChars;
+  }
+
+  const firstBody = builtTexts.find((t) => t.data.matter === 'body') || builtTexts[0];
+  const startTextId = firstBody ? firstBody.data.id : null;
+
+  const pages = Math.max(20, Math.round(totalWords / 275));
+  const format = pages < 120 ? 'slim paperback' : pages > 450 ? 'hardback' : 'trade paperback';
+  const cleanSubjects = [...new Set((subjects || []).map(collapseProseWhitespace).filter(Boolean))];
+  const cleanTags = [...new Set((tags || []).map(collapseProseWhitespace).filter(Boolean))];
+  const optCollections = Array.isArray(options.collections) ? options.collections : [];
+  const cleanCollections = [...new Set([...collections, ...optCollections].map(collapseProseWhitespace).filter(Boolean))];
+  const kind = inferKind(cleanTitle, cleanSubjects, builtTexts.map((t) => t.data));
+  const coverSpineColor = cover ? extractDominantSpineColor(cover.buffer, cover.ext) : null;
+  const { spineColor, heightMm, spineMm } = deterministicShelfStyle(workId, cleanTitle, pages, coverSpineColor);
+  const textIds = builtTexts.map((t) => t.data.id);
+  const workDir =
+    (overallTotalBlocks > 0 && overallRtlBlocks / overallTotalBlocks >= 0.5) ||
+    detectDirection(cleanTitle, '', rawLang) === 'rtl'
+      ? 'rtl'
+      : 'ltr';
+
+  const workMeta = {
+    id: workId,
+    title: cleanTitle,
+    short,
+    ...(subtitle ? { subtitle: collapseProseWhitespace(subtitle) } : {}),
+    author: parsedAuthor.author,
+    authorSort: parsedAuthor.authorSort,
+    ...(translator ? { translator: parseAuthor(translator).author } : {}),
+    year: typeof year === 'number' && Number.isFinite(year) ? year : null,
+    yearLabel: yearLabel || (typeof year === 'number' && Number.isFinite(year) ? (year < 0 ? `${Math.abs(year)} BC` : String(year)) : ''),
+    language,
+    originalLanguage: language,
+    dir: workDir,
+    kind,
+    subjects: cleanSubjects,
+    tags: cleanTags,
+    collections: cleanCollections,
+    motifs: [],
+    acquired: todayIso(),
+    lastOpened: null,
+    status: 'unread',
+    progress: 0,
+    timesRead: 0,
+    note: collapseProseWhitespace(note || ''),
+    edition,
+    sourceFormat,
+    sourceFilename: filename,
+    sourceHash,
+    fingerprint: computeFingerprint(cleanTitle, parsedAuthor.author),
+    pages,
+    format,
+    spineColor,
+    heightMm,
+    spineMm,
+    rights,
+    quotable: true,
+    startTextId,
+    toc: tocTree,
+    textIds,
+  };
+
+  return writeImportedWork(archiveDir, {
+    workMeta,
+    sourceBuffer,
+    sourceExt,
+    cover,
+    assets,
+    builtTexts: builtTexts.map(({ filename: fn, data }) => ({ filename: fn, data })),
+  });
 }
 
 export { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, slugify, todayIso, wordCount };
