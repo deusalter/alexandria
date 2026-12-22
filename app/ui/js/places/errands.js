@@ -52,7 +52,7 @@ function restsOn(evidence) {
 function edges(e, { lit = new Set() } = {}) {
   return h(
     'div',
-    { class: 'eg', 'data-agent': e.agent },
+    { class: e.books.length > 6 ? 'eg long' : 'eg', 'data-agent': e.agent },
     e.books.map(book => {
       const states = e.chapters.find(c => c.workId === book.id)?.chapters || [];
       const now = e.reading?.workId === book.id ? e.reading.chapter : 0;

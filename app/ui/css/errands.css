@@ -45,6 +45,8 @@ html .errands .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-4); line-hei
 
 /* the edges of the leaves it turns: a stroke for every chapter */
 .eg { --thread: var(--p-claude); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-4); align-items: end; margin: var(--s-3) 0 var(--s-5); }
+.eg.long { row-gap: calc(3 * var(--u)); }
+.eg.long .eg-leaves { height: calc(14 * var(--u)); }
 .eg[data-agent=codex] { --thread: var(--p-codex); }
 .eg[data-agent=antigravity] { --thread: var(--p-antigravity); }
 .eg-book { display: contents; }
