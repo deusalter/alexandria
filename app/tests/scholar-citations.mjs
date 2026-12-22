@@ -763,6 +763,16 @@ await check('Minimal sources, missing keys, empty markdown, and hostile CSL DOCT
     const xxe = '<!DOCTYPE foo [<!ENTITY xxe "boom">]><style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>&xxe;</title></info></style>';
     await assert.rejects(() => saveCustomStyle(archiveDir, { id: 'evil', xml: xxe }), (e) => e.statusCode === 400);
   });
+
+  // Issue #37: hard-wrapped footnote line starting with a year ("1851.") stays inside the footnote definition
+  const wrappedYearFn = 'Intro.[^n]\n\n[^n]: Published in\n1851. See [@plato-phaedrus, 274b].\n';
+  const wrappedRes = await renderManuscriptCitations(wrappedYearFn, {
+    sources: SAMPLE_SOURCES,
+    styleId: 'chicago-note-bibliography',
+  });
+  assert.equal(wrappedRes.citations.length, 1);
+  assert.equal(wrappedRes.citations[0].inFootnote, true, 'Continuation line starting with "1851." must stay inside footnote');
+  assert.equal(wrappedRes.notes.length, 0);
 });
 
 if (failed > 0) {
