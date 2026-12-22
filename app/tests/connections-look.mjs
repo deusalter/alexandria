@@ -8,7 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeArchiveIndex, ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { LEAST_FIT, chooseStart, findStart, lookFromStart } from '../server/connections/look.mjs';
-import { getDiscoverySettings, updateDiscoverySettings } from '../server/connections/store.mjs';
+import { buildLearningProfile } from '../server/connections/learning.mjs';
+import { getDiscoverySettings, saveDiscovery, updateDiscoverySettings } from '../server/connections/store.mjs';
 import { canonicalPairKey } from '../server/connections/text-utils.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { listOutbound, setExclusion } from '../server/memory/privacy.mjs';
@@ -176,6 +177,44 @@ try {
       assert.equal((await look(start, a, { profile })).status, 'none');
       assert.ok(!a.prompts.at(-1).includes('Every ferryman'), Object.keys(profile)[0]);
     }
+  });
+
+  await check('a discovery you have is not looked for again, whatever became of it', async () => {
+    const { dir, archive, look } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
+    const start = await pick(dir, 'note:tools.md');
+    await saveDiscovery(dir, (await look(start, agentThat())).discovery);
+    const a = agentThat(), res = await look(start, a, { profile: await buildLearningProfile(dir, { archive }) });
+    assert.equal(res.status, 'none'); assert.ok(!a.prompts.at(-1).includes('Every ferryman'));
+  });
+
+  await check('a look cut short begins again later; one that twice gets no use of an answer makes room for the next', async () => {
+    const { dir, look, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await updateDiscoverySettings(d, { ceiling: 1 }); });
+    assert.equal((await look(await chooseStart(dir), agentThat())).ceilingReached, true);
+    assert.equal((await chooseStart(dir))?.ref, 'note:tools.md', 'The day was used up between the two questions');
+    await updateDiscoverySettings(dir, { ceiling: 30 });
+    assert.equal((await look(await chooseStart(dir), agentThat({ words: null }))).status, 'none');
+    assert.equal(await chooseStart(dir), null, 'Looked from to the end');
+    await note(dir, 'older.md', SECRET);
+    const began = [], sorry = { runner: async () => 'I cannot help with that.' };
+    for (let start; (start = await chooseStart(dir)) && began.length < 9;) { began.push(start.ref); await look(start, sorry); }
+    assert.deepEqual(began, ['note:older.md', 'note:older.md']);
+    await note(dir, 'third.md', NOTE + ' It is a small pride.');
+    const slow = { runner: async ({ prompt }) => { if (isIdea(prompt)) return IDEA; throw new Error('timed out'); } }, before = await used();
+    for (let start, n = 0; (start = await chooseStart(dir)) && n < 9; n++) await assert.rejects(look(start, slow));
+    assert.equal(await used() - before, 3, 'The idea once, the choice twice');
+  });
+
+  await check('hundreds of newer highlights do not hide what you wrote; what a note only quotes is not yours', async () => {
+    const { dir, look } = await anArchive(async (d) => {
+      await books(d); await note(d, 'tools.md', NOTE); await note(d, 'copied.md', `> ${FERRY}`);
+      await fs.utimes(path.join(d, 'memory', 'notes', 'tools.md'), new Date('2020-01-01'), new Date('2020-01-01'));
+      await atomicWriteFile(path.join(d, 'notes', 'w-river.jsonl'), Array.from({ length: 260 }, (_, i) => JSON.stringify({ id: `a-${i}`, date: '2026-12-20', kind: 'mark', workId: 'w-river', textId: 't-river-1', target: 't-river-1:2', quote: WHEAT, note: '' })).join('\n') + '\n', 'utf8');
+    });
+    const none = agentThat({ words: null }), began = [];
+    for (let start; (start = await chooseStart(dir)) && began.length < 9;) { began.push(start.ref); await look(start, none); }
+    assert.deepEqual(began, ['note:tools.md', 't-river-1:2']);
+    const a = agentThat(); await look(await pick(dir, 'note:copied.md'), a);
+    assert.ok(!a.prompts[1]?.includes('] Every ferryman'), 'A copy never meets what it was copied from');
   });
 
   await check('a passage never meets its own book', async () => {

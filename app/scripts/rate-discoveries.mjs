@@ -26,7 +26,9 @@ const books = path.join(APP, 'dev-archive', 'books');
 for (const b of fs.readdirSync(books)) {
   const dir = path.join(books, b, 'text');
   for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-    for (const k of json(path.join(dir, f)).blocks || []) texts.set(k.id, k.text || (k.lines || []).map((l) => l.text || l).join('\n'));
+    const chapter = json(path.join(dir, f));
+    for (const k of chapter.blocks || []) texts.set(k.id, k.text || (k.lines || []).map((l) => l.text || l).join('\n'));
+    for (const [i, n] of (chapter.footnotes || []).entries()) texts.set(n.id || `${chapter.id}:fn${i + 1}`, (n.paragraphs || [n.text]).join('\n\n'));
   }
 }
 const decoys = json(DECOYS);
