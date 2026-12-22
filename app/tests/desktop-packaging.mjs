@@ -164,7 +164,11 @@ await runner.check('packaging: macOS menu conventions and macos-desktop.yml work
   const mainSrc = await fsp.readFile(path.join(APP_DIR, 'desktop', 'main.mjs'), 'utf8');
   assert.ok(mainSrc.includes('html.desktop-mac #finder .fi-field'), 'macOS CSS must clear traffic lights for Search .fi-field');
   assert.ok(mainSrc.includes('html.desktop-mac body.graph-wide #head'), 'macOS CSS must disable #head drag region in whole-window graph');
-  assert.ok(mainSrc.includes('MAC_WELCOME_CHROME_CSS') && mainSrc.includes('.drag-strip'), 'macOS setup window must inject a draggable top strip');
+
+  const welcomeCss = await fsp.readFile(path.join(APP_DIR, 'desktop', 'welcome', 'welcome.css'), 'utf8');
+  const welcomePreload = await fsp.readFile(path.join(APP_DIR, 'desktop', 'welcome-preload.cjs'), 'utf8');
+  assert.ok(welcomeCss.includes('html.desktop-mac .drag-strip') && welcomeCss.includes('-webkit-app-region: drag'), 'macOS setup window CSS must define a draggable top strip');
+  assert.ok(welcomePreload.includes('desktop-mac'), 'macOS setup preload must mark html.desktop-mac');
 
   const besideSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'studio', 'beside.js'), 'utf8');
   const agentsSeeSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', 'agents-see.js'), 'utf8');

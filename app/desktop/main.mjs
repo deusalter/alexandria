@@ -105,20 +105,6 @@ html.desktop-mac.desktop-fullscreen #finder .fi-field {
 }
 `;
 
-const MAC_WELCOME_CHROME_CSS = `
-.drag-strip {
-  display: block;
-  position: fixed;
-  inset: 0 0 auto;
-  height: 40px;
-  z-index: 10;
-  -webkit-app-region: drag;
-}
-.sheet {
-  padding-top: max(var(--s-6), 48px);
-}
-`;
-
 function parseDesktopArgs(argv, env = process.env) {
   let archiveDir =
     typeof env.ALEXANDRIA_ARCHIVE === 'string' && env.ALEXANDRIA_ARCHIVE.trim()
@@ -506,12 +492,6 @@ async function openSetupWindow({ canCancel = false } = {}) {
     show: false,
     webPreferences: getSecureWebPreferences(WELCOME_PRELOAD_PATH),
   });
-
-  if (process.platform === 'darwin') {
-    win.webContents.on('did-finish-load', () => {
-      void win.webContents.insertCSS(MAC_WELCOME_CHROME_CSS).catch(() => {});
-    });
-  }
 
   win._canCancelSetup = Boolean(canCancel);
   setupWindow = win;
