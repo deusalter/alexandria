@@ -22,8 +22,9 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .leaf.l::before { left: calc(-10 * var(--u)); }
 .leaf.r::before { right: calc(-10 * var(--u)); }
 .lf-head { display: flex; justify-content: space-between; gap: var(--s-4); padding: var(--s-4) var(--s-5) var(--s-3); text-decoration: none; font: var(--t-2)/1.35 var(--f-label); color: var(--ink-soft); }
-.lf-book { color: var(--ink); white-space: nowrap; }
-.lf-chapter { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; }
+.lf-book { color: var(--ink); }
+.lf-chapter { text-align: right; }
+.lf-head > span { text-wrap: balance; }
 a.lf-head:hover .lf-book { text-decoration: underline; text-underline-offset: 3px; }
 .leaf.r .lf-head { flex-direction: row-reverse; }
 .leaf.r .lf-chapter { text-align: left; }
@@ -146,12 +147,12 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ix-row { position: absolute; left: 0; right: 0; height: var(--row-h); padding: 0 var(--edge); display: grid; grid-template-columns: calc(128 * var(--u)) minmax(0, 1fr) calc(224 * var(--u)) minmax(0, 1fr) calc(128 * var(--u)); gap: var(--s-4); align-items: center; text-decoration: none; color: inherit; }
 .ix-row:hover, .ix-row:focus-visible { background: var(--wash-1); }
 .ix-row:focus-visible { outline-offset: -2px !important; box-shadow: none !important; }
-.ix-book { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.ix-book { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); text-wrap: balance; text-align: right; }
 .ix-book.l { text-align: left; }
 .ix-words { font-size: var(--t-2); line-height: 1.5; color: var(--ground-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ix-words.l { direction: rtl; text-align: right; }
 .ix-words bdi { unicode-bidi: isolate; direction: ltr; }
-.ix-title { text-align: center; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ix-title { text-align: center; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
 .ix-title[data-agent=claude] { color: var(--v-claude, var(--p-claude)); }
 .ix-title[data-agent=codex] { color: var(--v-codex, var(--p-codex)); }
 .ix-title[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); }

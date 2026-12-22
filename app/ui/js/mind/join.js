@@ -3,6 +3,7 @@
 import { A, agentName } from '../archive.js';
 import { h } from '../dom.js';
 import { hrefFor } from '../router.js';
+import { isNote, noteAsPage, readNotes } from './note-leaf.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 export const svg = (tag, attrs) => {
@@ -18,24 +19,33 @@ const textOf = b => b.text || (b.lines || []).map(l => (typeof l === 'string' ? 
 const isVerse = s => s.includes('\n');
 const rect = el => el.getBoundingClientRect();
 
-/** Reads the chapters a join needs that are not in memory yet. True when one of them came. */
+/** Reads the chapters and the notes a join needs that are not in memory yet. True when one of them came. */
 export async function readFor(nodes) {
-  if (typeof A.loadText !== 'function') return false;
+  const notes = readNotes(nodes.map(n => n.ref));
+  if (typeof A.loadText !== 'function') return notes;
   const read = id => (A.get(id)?.blocks || []).length > 0;
-  const missing = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(
-    id => id.startsWith('t-') && !read(id),
-  );
+  const missing = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(id => id.startsWith('t-') && !read(id));
   await Promise.all(missing.map(id => A.loadText(id).catch(() => null)));
-  return missing.some(read);
+  return (await notes) || missing.some(read);
+}
+
+/** The book or the draft some words are in. A chapter that was not read yet goes by an id made from its book's. */
+export function wholeOf(ref) {
+  const [id] = String(ref || '').split(':'),
+    t = A.get(id);
+  if (t) return A.get(t.workId || t.manuscriptId) || null;
+  const books = A.works.filter(w => id.startsWith('t-' + w.id.slice(2) + '-'));
+  return books.sort((a, b) => b.id.length - a.id.length)[0] || null;
 }
 
 /* One side of a join: { ref, start, end, quote } from the archive, with the page it stands on.
    When the words are no longer where they were, they are looked for again; if they are gone, they stand alone. */
 function pageOf(n) {
+  if (isNote(n.ref)) return { ...noteAsPage(n), href: hrefFor(n.ref) };
   const [textId] = String(n.ref || '').split(':');
   const chapter = A.get(textId),
     blocks = (chapter && Array.isArray(chapter.blocks) && chapter.blocks) || [];
-  const work = chapter && A.get(chapter.workId || chapter.manuscriptId);
+  const work = wholeOf(n.ref);
   const at = blocks.findIndex(b => b.id === n.ref);
   const own = at < 0 ? '' : textOf(blocks[at]);
   let start = n.start,
@@ -63,6 +73,7 @@ function pageOf(n) {
 /** A leaf of a book with n's words lifted out of it. side: 'l' or 'r'. */
 export function leaf(n, side) {
   const p = pageOf(n),
+    say = p.say || (text => text),
     before = [],
     after = [];
   let count = 0,
@@ -83,19 +94,20 @@ export function leaf(n, side) {
   while (/[.,;:!?”’)\]]/.test(p.text[end] || '')) end++;
   while (/[“‘(]/.test(p.text[start - 1] || '')) start--;
 
-  const para = b => h('p', { class: 'lf-p' + (b.kind === 'h' ? ' is-head' : '') + (isVerse(textOf(b)) ? ' is-verse' : '') }, textOf(b));
-  const words = h('span', null, p.text.slice(start, end));
+  const para = b =>
+    h('p', { class: 'lf-p' + (b.kind === 'h' ? ' is-head' : '') + (isVerse(textOf(b)) ? ' is-verse' : '') }, say(textOf(b)));
+  const words = h('span', null, say(p.text.slice(start, end)));
   const text = h(
     'div',
     { class: 'lf-text ' + (p.yours ? 'mk-you' : 'mk-book') },
-    opensChapter && p.chapter ? h('p', { class: 'lf-title' }, p.chapter) : null,
+    opensChapter && p.chapter && !p.say ? h('p', { class: 'lf-title' }, p.chapter) : null,
     before.map(para),
     h(
       'p',
       { class: 'lf-p' + (isVerse(p.text) ? ' is-verse' : '') },
-      p.text.slice(0, start).trimEnd(),
+      say(p.text.slice(0, start).trimEnd()),
       h('span', { class: 'lf-words' }, words),
-      p.text.slice(end).trimStart(),
+      say(p.text.slice(end).trimStart()),
     ),
     after.map(para),
   );
