@@ -425,7 +425,16 @@ function splitNocaseSegments(str) {
   return out;
 }
 
-const CASE_WORD_RE = /[\p{L}\p{N}]+(?:[’'`][\p{L}\p{N}]+)*/gu;
+const CASE_WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[’'`][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu;
+const LOWER_DOTTED_ABBREVS = new Set(['e.g.', 'i.e.', 'a.m.', 'p.m.', 's.v.', 'q.v.', 'n.d.', 'n.b.', 'a.k.a.']);
+
+function dottedClusterAt(s, start, end) {
+  let a = start;
+  let b = end;
+  while (a > 0 && /[\p{L}\p{M}.]/u.test(s[a - 1])) a--;
+  while (b < s.length && /[\p{L}\p{M}.]/u.test(s[b])) b++;
+  return s.slice(a, b);
+}
 
 function hasInternalOrAllCaps(word) {
   if (word.length > 1 && word === word.toUpperCase() && /\p{Lu}/u.test(word)) return true;
@@ -450,8 +459,14 @@ function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
 
     const afterChar = s[end] || '';
     const beforeChar = start > 0 ? s[start - 1] : '';
-    if (word.length === 1 && (afterChar === '.' || beforeChar === '.')) {
-      out += word;
+    const baseLen = word.replace(/\p{M}+/gu, '').length;
+    if (baseLen === 1 && (afterChar === '.' || beforeChar === '.')) {
+      const cluster = dottedClusterAt(s, start, end).toLowerCase();
+      if (/^(?:\p{Script=Latin}\.){2,}$/u.test(cluster) && !LOWER_DOTTED_ABBREVS.has(cluster)) {
+        out += word[0].toUpperCase() + word.slice(1);
+      } else {
+        out += word;
+      }
       continue;
     }
     if (hasInternalOrAllCaps(word)) {
