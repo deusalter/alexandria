@@ -24,6 +24,13 @@ const checks = [
     await within(() => file()?.trim() === 'The “tide” went out.\n\nNobody saw it.', 'the words in the file'); await within(() => JSON.parse(fs.readFileSync(dir + '/manuscript.json')).chapters[0]?.title === 'Low Water', 'its name');
     await p.reload(); await here(p); equal(await caret(p), 'saw it.'.padStart(8), 'the caret where it was'); equal(await p.evaluate(() => location.hash.endsWith('/01')), true, 'the address');
   }),
+  () => check('paragraphs pasted into a chapter just begun with Ctrl Enter are its words, on the page and in the file', async () => {
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'Nobody spoke.'); const P = ['The tide was out, and nobody had thought to say so to the men who stood along the wall.', 'Ines counted them twice.', 'Then she went home.'], count = a.meta().chapters.length, n = (await words(p)).length;
+    await p.keyboard.press('Control+Enter'); await p.waitForFunction((n) => AX.state.page.view.state.doc.toString().split(/\uE000[^\uE001]*\uE001/).length === n + 2, n);
+    await p.evaluate((s) => { const d = new DataTransfer(); d.setData('text/plain', s); d.setData('text/html', '<p>' + s.split('\r\n\r\n').join('</p><p>') + '</p>'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, P.join('\r\n\r\n'));
+    await p.keyboard.type(' She slept.'); await within(() => a.meta().chapters.length === count + 1, 'the chapter');
+    await within(() => Object.values(a.files()).some((x) => x.trim() === P.join('\n\n') + ' She slept.'), 'the words in the file'); equal(a.meta().chapters.filter((c) => c.title?.includes('tide')), [], 'none of it a name');
+  }),
   () => check('another theme, a wider window, another place and back: the same line stays where it was', async () => {
     const long = { title: 'Long', chapters: Array.from({ length: 12 }, (_, i) => ({ n: i + 1, title: 'Chapter ' + (i + 1), text: Array.from({ length: 30 }, (_, k) => `Line ${i + 1}.${k} ` + 'said the ferryman to nobody at all, '.repeat(8)).join('\n\n') })) }, a = await t.archive(long), p = await open(a, `/${t.MS}/07`); await here(p);
     const sight = () => p.waitForFunction(() => { const v = AX.state.page.view, r = v.coordsAtPos(v.state.selection.main.head); return r && r.top > 60 && r.top < 760; });
@@ -83,6 +90,14 @@ const checks = [
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .pp-none'); equal(await p.textContent('.desk-beside .pp-none'), 'No books yet', 'says so'); ok(await p.isHidden('.desk-beside .pp-find'), 'nothing to look through');
     for (const [theme, paper] of [['zwischenraum', '.z-leaf'], ['habitus', '.hb-leaf']]) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((s) => { const l = document.querySelector('.writing-page ' + s)?.getBoundingClientRect(), c = document.querySelector('.writing-page .cm-content').getBoundingClientRect(); return document.querySelector('.writing-page.narrow') && l && l.left < c.left && l.right > c.right - 1; }, paper); }   // the paper of a theme lies under all of the text
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+  }),
+  () => check('a note or a footnote asked for inside a word stands after the word, and no word is cut in two', async () => {
+    const text = 'She was twenty-one, and didn’t say *so much* [@weil, 12]. 今天天气很好。', a = await t.archive({ title: 'T', chapters: [{ n: 1, title: 'One', text }] }); fs.mkdirSync(a.dir + '/scholar/sources', { recursive: true }); fs.writeFileSync(a.dir + '/scholar/sources/weil.json', JSON.stringify({ id: 'weil', type: 'book', title: 'Gravity and Grace', author: [{ family: 'Weil', given: 'Simone' }] }));
+    const p = await open(a, `/${t.MS}/01`); await here(p);
+    const count = () => p.textContent('.read-n'); await p.waitForFunction(() => /word/.test(document.querySelector('.read-n')?.textContent)); const was = await count();
+    for (const [i, [at, then]] of [['twen', 'twenty-one<!-- N0 -->,'], ['did', 'didn’t<!-- N1 -->'], ['so mu', 'much<!-- N2 -->*'], ['@we', '[@weil, 12]<!-- N3 -->.'], ['She', 'She<!-- N4 --> was'], ['say ', 'say <!-- N5 -->*so']].entries()) { await put(p, at); await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('N' + i); await p.keyboard.press('Escape'); await within(() => a.files()['01'].includes(then), then); }
+    equal(await count(), was, 'as many words as before'); await put(p, '今天天'); await p.keyboard.press('Control+Alt+f'); await p.keyboard.type('F'); await within(() => /今天天气\[\^1\]很好。/.test(a.files()['01']), 'where no spaces stand, after that word and not after the sentence');
+    equal(a.files()['01'].replace(/<!--.*?-->|\[\^1\](?!:)|\n\n\[\^1\]: F$/g, ''), text, 'your words are as they were');
   }),
   () => check('a note taken out while you are in it never costs a word around it', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`), one = async () => (await words(p))[1].split('\n').slice(1).join('\n').trimEnd(), was = 'The lorries came down before light.\n\nNobody spoke.'; await here(p); await put(p, 'before light'); equal(await one(), was, 'as it was');

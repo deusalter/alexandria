@@ -72,6 +72,37 @@ await Promise.all([
     await p.evaluate(() => { at('One[^1].', 8); v.dispatch(M.split(v.state, 9)); }); equal((await all(p)).slice(0, 2).map((x) => x[2].trim()), ['One[^1].\n\n[^1]: First.', 'Two[^2].\n\n[^2]: Second.'], 'split'); await p.evaluate(() => K.undo(v)); equal(await all(p), was, 'one undo');
     await p.evaluate(() => v.dispatch(M.joinUp(v.state, 1))); equal((await all(p))[0][2], 'One[^1]. Two[^2].\n\n[^1]: First.\n[^2]: Second.\n\nThree[^3].\n\n[^3]: Third.', 'joined'); await p.evaluate(() => K.undo(v)); equal(await all(p), was, 'one undo');
   }),
+  t.runner.check('paragraphs pasted where the name stands go into the chapter, whole and in order, and one undo takes them back', async () => {
+    const P1 = 'The tide was out, and nobody had thought to say so to the men who stood along the wall with their hands in their coats, waiting.', P2 = 'Ines counted them twice.';
+    const go = (p, text, at) => p.evaluate(([text, at]) => {
+      const { v, M } = window, s = () => M.sectionOf(v.state, 'chapter', 1), seen = () => ({ title: s().title, body: M.bodyOf(v.state, s()), n: M.sections(v.state).length }), before = JSON.stringify(seen());
+      if (at === 'empty') v.dispatch({ changes: { from: s().name, to: s().head }, userEvent: 'delete' }); const from = JSON.stringify(seen());
+      v.dispatch({ selection: at === 'all' ? { anchor: s().name, head: s().head } : { anchor: s().head } }); v.dispatch(v.state.replaceSelection(text), { userEvent: 'input.paste' });
+      const out = { ...seen(), caret: M.bodyOf(v.state, s()).slice(0, v.state.selection.main.head - s().body) }; K.undo(v); out.undone = JSON.stringify(seen()) === from; if (at === 'empty') K.undo(v); out.back = JSON.stringify(seen()) === before; return out;
+    }, [text, at]);
+    const p = await open(), was = await p.evaluate(() => { const s = M.sectionOf(v.state, 'chapter', 1); return { title: s.title, body: M.bodyOf(v.state, s), n: M.sections(v.state).length }; }), rest = was.body.trim() ? '\n\n' + was.body : was.body, two = P1 + '\n\n' + P2;
+    for (const [text, at, title, body] of [
+      [two, 'empty', '', two], [two + '\n', 'empty', '', two], [P2 + '\r\n' + P1, 'empty', '', P2 + '\n' + P1], ['Low Water\n\n' + two, 'empty', 'Low Water', two], ['Low Water\n' + P1, 'empty', 'Low Water', P1],
+      [two, 'end', was.title, two], ['Low Water\n\n' + P2, 'end', was.title, 'Low Water\n\n' + P2], ['Low Water\n\n' + P2, 'all', 'Low Water', P2], ['Shall I\ncompare thee\nto a summer’s day\nThou art\nmore lovely', 'empty', '', 'Shall I\ncompare thee\nto a summer’s day\nThou art\nmore lovely'],
+    ]) { const r = await go(p, text, at); equal(r, { title, body: body + rest, n: was.n, caret: body, undone: true, back: true }, at + ': ' + text.slice(0, 30)); }
+    equal((await go(p, 'Low Water\n', 'empty')).title, 'Low Water', 'a name copied with its line break');
+  }),
+  t.runner.check('what you put in place of a selection that begins where a name ends stands there, whole, and nothing is left behind it', async () => {
+    const TWO_P = 'The tide was out, and nobody had said so.\n\nInes counted them twice.';
+    const go = (p, n, a, b, text, event = 'input.paste') => p.evaluate(([n, a, b, text, event]) => {
+      const s = (k, n) => M.sectionOf(v.state, k, n), was = JSON.stringify(all()), spot = { name: () => s('chapter', n).name, head: () => s('chapter', n).head, end: () => s('chapter', n).end, part: () => s('part', 1).head }, where = (x) => typeof x === 'number' ? s('chapter', n).body + x : x === 'name2' ? s('chapter', n).name + 2 : spot[x]();
+      const from = where(a), to = where(b); v.dispatch({ selection: { anchor: from, head: to } }); v.dispatch(v.state.replaceSelection(text), { userEvent: event }); const c = all().find((x) => x[0] === 'c' + n), h = v.state.selection.main.head, out = { title: c[1], body: c[2], caret: v.state.sliceDoc(Math.max(0, h - 4), h), n: all().length }; K.undo(v); out.back = JSON.stringify(all()) === was; return out;
+    }, [n, a, b, text, event]);
+    const p = await open(), rest = ' paragraph here.\n\nSecond *paragraph* here.\n\n***\n\nThird.\n', whole = 'First' + rest;
+    for (const [args, want] of [
+      [[1, 'head', 5, TWO_P], { title: 'Salt', body: TWO_P + rest, caret: 'ice.' }], [[1, 'head', 5, 'Last'], { title: 'Salt', body: 'Last' + rest, caret: 'Last' }], [[1, 'head', 5, 'X', 'input.type'], { title: 'Salt', body: 'X' + rest, caret: 'X' }],
+      [[1, 'part', 'name2', TWO_P], { title: 'lt', body: TWO_P + '\n\n' + whole, caret: 'ice.' }], [[1, 'part', 5, TWO_P], { title: 'Salt', body: TWO_P + '\n\n' + rest, caret: 'ice.' }],
+      [[1, 'name', 'end', TWO_P], { title: '', body: TWO_P, caret: 'ice.' }], [[1, 'head', 'end', TWO_P], { title: 'Salt', body: TWO_P, caret: 'ice.' }],
+      [[2, 'head', 'head', '\n\nLow Water\n'], { title: 'Low Water', body: '', caret: 'ater' }], [[1, 'name', 'name', 'Low Water\n'], { title: 'Low Water Salt', body: whole }],
+      ...['The tide was out, *waiting.*', 'So they say.[^1]', '(He never came.)', '潮が引いていた。'].map((x) => [[2, 'head', 'head', x + '\n\nNobody spoke.'], { title: '', body: x + '\n\nNobody spoke.' }]), [[2, 'head', 'head', 'The House (1890)\n\nNobody spoke.'], { title: 'The House (1890)', body: 'Nobody spoke.' }],
+    ]) { const { caret, n, back, ...got } = await go(p, ...args), { caret: c, ...w } = want; equal(got, w, args.slice(0, 3).join(' ') + ': ' + args[3].slice(0, 24)); if (c) ok(caret.endsWith(c), 'the caret after it: ' + caret + ', ' + args.slice(0, 3).join(' ')); ok(back && n === 4, 'one undo, and every chapter stays: ' + args.slice(0, 3).join(' ')); }
+    const q = await open({ manuscript: { chapters: [{ n: 1, title: '' }] }, texts: { '01': '' } }); await q.evaluate((x) => v.dispatch({ changes: { from: 0, insert: x }, userEvent: 'input.paste' }), 'Low Water\n\n' + TWO_P); equal(await all(q), [['c1', 'Low Water', TWO_P]], 'at the very beginning');
+  }),
   t.runner.check('what a program puts before a name goes into it on one line, and the clipboard and an empty manuscript keep words whole', async () => {
     const p = await open(), odd = '\uE000\uE003\uE011\uE001like a mark'; await p.evaluate(() => v.dispatch({ changes: { from: 0, insert: 'Foo\nBar ' }, userEvent: 'input.paste' })); equal((await all(p))[0], ['c4', 'Foo Bar Before', 'One line.'], 'on one line');
     await p.evaluate(() => { v.dispatch({ changes: { from: M.section(v.state, 0).body, insert: 'a' }, selection: { anchor: 0 } }); v.focus(); }); await p.keyboard.type('Z'); equal((await all(p))[0].slice(1), ['ZFoo Bar Before', 'aOne line.'], 'the caret stands after the mark');

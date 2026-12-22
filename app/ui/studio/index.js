@@ -4,7 +4,7 @@ import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
 import { keyLabel } from '../js/commands.js';
 import { h } from '../reader/set.js';
-import { makeTypeLine, fit } from '../reader/type.js';
+import { makeTypeLine, fit, fits } from '../reader/type.js';
 import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
 import { makeEditor } from './editor.js';
 import { openDraft } from './draft.js';
@@ -43,7 +43,7 @@ export function mount(host, route, ctx) {
     geo = { W, H: page.clientHeight, scale, write, line, measure: wide, gutter, narrow, margin: Math.round(Math.max(0, Math.min(320 * scale, (W - wide) / 2 - gutter - edge))) };
     for (const [k, v] of Object.entries({ write, line, measure: wide, gutter, 'margin-w': geo.margin })) page.style.setProperty('--' + k, v + 'px'); page.classList.toggle('narrow', narrow); root.classList.toggle('tight', W < 860 * scale);
   }
-  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(fits); if (aimed) return again(); const { from, off } = where || stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const { from, off } = where || stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
     requestAnimationFrame(() => { if (dead) return; dressing = false; if (!aimed) { view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; } sides.dress(); sides.soon(); panelWidth(); paint(); }); }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
   let aimed = null, aiming = 0;
@@ -78,9 +78,7 @@ export function mount(host, route, ctx) {
       const at = { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }; store.set(PLACE, at); if (s.kind === 'chapter') { store.set('last.studio', ms.id + '/' + two(s.n)); ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`); }
     }, 250);
   }
-  // A message that is wider than the room between the buttons stands on a line of its own above them.
-  function fits() { foot.classList.remove('tall'); if (foot.classList.contains('saying')) foot.classList.toggle('tall', status.offsetWidth > status.parentNode.clientWidth + 1); }
-  function say(text, act, long) { clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(); wake(); if (!long) sayTimer = setTimeout(hush, act ? 9000 : 2200); }
+  function say(text, act, long) { clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake(); if (!long) sayTimer = setTimeout(hush, act ? 9000 : 2200); }
   function hush() { clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); }
 
   // ---- the line of the manuscript, along the very edge: a stretch for each chapter, as long as it is ----
@@ -162,7 +160,7 @@ export function mount(host, route, ctx) {
     await draft.start(st()); if (dead) return; day = store.get('day.' + ms.id, null); landing(route); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(); press(buttons.beside, true); view.focus(); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); if (draft.trouble) hush();
   }
   const bodyless = (t) => t.replace(/<!--[\s\S]*?-->|\[\^[^\]]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').trim();
-  let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (dead || !shown()) return; if (!dressing && !aimed) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
+  let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (dead || !shown()) return; page.classList.toggle('cut', view.scrollDOM.scrollTop > 8); if (!dressing && !aimed) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
   // The chapter asked for, or the very place you left.
   function landing(r) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');

@@ -50,9 +50,11 @@ html[data-theme=mordant][data-light=night] body { background-image: none; }
 html[data-theme=mordant][data-light=night] .reading-body::after {
   background:
     radial-gradient(120% 70% at 30% 18%, rgba(233, 163, 107, .07), transparent 60%),
-    repeating-linear-gradient(0deg, rgba(255, 236, 210, .018) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, rgba(255, 236, 210, .009) 0 1px, transparent 1px 3px),
     #1C1512;
   border: 1.5px solid #6d4a33; box-shadow: 0 0 0 5px #100C0A, 0 0 0 6px rgba(109, 74, 51, .45), 0 30px 80px rgba(0, 0, 0, .55); }
+/* where the vine climbs, the vine is the edge */
+html[data-theme=mordant] .page:has(.m-vine) .reading-body::after { border-right-color: transparent; }
 html[data-theme=mordant][data-light=night] .text-title { color: #E8DCC4; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
 html[data-theme=mordant][data-light=night] .para, html[data-theme=mordant][data-light=night] .column { color: #DDCDB1; }
 html[data-theme=mordant][data-light=night] mark.hl { color: #F0E2C6; }
@@ -67,6 +69,10 @@ html[data-theme=mordant][data-light=night] .tether.you { stroke: var(--p-you); }
 /* agents: white-line letters knocked out of a bitten ground. Polarity tells who at a squint. */
 html[data-theme=mordant] .mk-agent { color: var(--on-agent); background: transparent; isolation: isolate; }
 html[data-theme=mordant] .mk-agent:not(.margin > *) { position: relative; }
+/* beside a page the ground is bitten less deep, so that the page is still what is seen first */
+html[data-theme=mordant][data-light=day] .margin > .gloss { --ag: color-mix(in srgb, var(--g-claude) 85%, #fff); }
+html[data-theme=mordant][data-light=day] .margin > .gloss[data-agent=codex] { --ag: color-mix(in srgb, var(--g-codex) 85%, #fff); }
+html[data-theme=mordant][data-light=day] .margin > .gloss[data-agent=antigravity] { --ag: color-mix(in srgb, var(--g-antigravity) 88%, #fff); }
 html[data-theme=mordant] .mk-agent::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--ag); filter: url(#edge-rough); }
 html[data-theme=mordant] .mk-agent[data-agent=claude]::before { background-image: radial-gradient(color-mix(in srgb, #fff 9%, transparent) .7px, transparent 1px); background-size: 4px 4px; }
 html[data-theme=mordant] .mk-agent[data-agent=codex]::before { background-image: repeating-linear-gradient(0deg, color-mix(in srgb, #fff 7%, transparent) 0 1px, transparent 1px 4px); }
@@ -227,7 +233,7 @@ html[data-theme=mordant]:not([data-light=night]) .note .nd { color: #A93E19; }
 html[data-theme=mordant] .db-date b { font-family: var(--f-text); }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
-html[data-theme=mordant] { --f-sc: "Libertinus Serif", serif; --rail-r: 14; }
+html[data-theme=mordant] { --f-sc: "Libertinus Serif", serif; --rail-r: 22; }
 /* ---------- the Library: books in painted cloth on an inked line (shelf.js) ---------- */
 html[data-theme=mordant] { --act: #3B2416; --bar-style: normal; }
 html[data-theme=mordant][data-light=night] { --act: #E9A36B; --on-act: #1C1512; }

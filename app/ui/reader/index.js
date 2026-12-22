@@ -2,11 +2,12 @@
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
 import { h } from './set.js';
-import { rangeOf, sentences } from './offsets.js';
+import { rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { makeNotes } from './notes.js';
+import { makePassage } from './passage.js';
 import { makePanel } from './panel.js';
-import { makeTypeLine, fit } from './type.js';
+import { makeTypeLine, fit, fits } from './type.js';
 import { makeOriginal } from './original.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
@@ -48,9 +49,11 @@ export function mount(host, route, ctx) {
     furniture: (P) => ctx.furniture?.(P), onProgress() {},
     onChapter(P) { P.flow = flow; for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); store.set('last.reader', P.id); store.set(KEY.last, P.id); if (trail.length && trail.at(-1).to !== P.id) trail = []; paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
-    onPlace(p) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); at = p; tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
+    onPlace(p) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); at = p; passage.draw(); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
+    onSet() { panel.resize(); passage.draw(); },   // a face that came late moves the margin the panel stands on
   });
-  const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say, hush });
+  const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush });
+  const passage = makePassage({ root, scroller, foot, flow: () => flow, notes: () => notes, go, announce: ctx.announce });
 
   // ---- where you are ----
   function tellPlace() {
@@ -70,11 +73,12 @@ export function mount(host, route, ctx) {
   }
   const keep = () => store.set(KEY.place, { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 });   // at once: the window may close
   let sayTimer = 0;
-  function say(text, act) {
-    clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); wake();
-    sayTimer = setTimeout(hush, act ? 9000 : 2200);
+  function say(text, act, long) {
+    clearTimeout(sayTimer); sayTimer = 0; status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake();
+    if (!long) sayTimer = setTimeout(hush, act ? 9000 : 2200);
   }
-  function hush() { clearTimeout(sayTimer); foot.classList.remove('saying'); status.replaceChildren(); }
+  // Words the archive does not have are said for as long as it is so. soft: what is being said just now is not cut short.
+  function hush(soft) { if (dead || (soft === true && sayTimer)) return; clearTimeout(sayTimer); sayTimer = 0; foot.classList.remove('saying', 'tall'); status.replaceChildren(); if (notes.trouble) say(notes.trouble, { word: 'Try again', fn: notes.retry }, true); }
 
   // ---- going somewhere, and back again ----
   const spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at }; };
@@ -151,49 +155,9 @@ export function mount(host, route, ctx) {
   document.addEventListener('pointermove', onMove, { passive: true });
 
   // ---- keys ----
-  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), j: () => choose(1), k: () => choose(-1), m: markChosen, n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
+  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }); };
   function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
-  // ---- a sentence chosen by the keyboard: selected as with the mouse, so whatever can be done with words can be done with it ----
-  let lately = null, choosing = false;                  // the last one, which the next is counted from when its selection has gone
-  const worded = (P) => [...P.blocks.values()].map((x) => x.el).filter((el) => el._text?.trim());
-  function inView(range) {
-    const rects = range ? [...range.getClientRects()].filter((q) => q.width) : [], a = rects[0], z = rects.at(-1); if (!a) return false;
-    const s = scroller.getBoundingClientRect(), c = flow.active.col.getBoundingClientRect();
-    return flow.type.turned ? a.left >= c.left - 9 && a.left < c.right : a.top >= s.top && a.bottom < foot.getBoundingClientRect().top && (z.bottom <= foot.getBoundingClientRect().top || a.top < s.top + s.height / 3);
-  }
-  async function choose(d) {
-    if (choosing || !flow.active) return; choosing = true;
-    try {
-      const sel = notes.current(), gone = !sel && lately && flow.pageOf(lately.textId)?.blocks.get(lately.block)?.el, was = sel ? (d < 0 ? sel.parts[0] : sel.parts.at(-1)) : gone && inView(rangeOf(gone, lately.start, lately.end)) ? { ...lately, el: gone } : null;
-      let P = was ? pageAt(was.el) : flow.active, el = was?.el, hit = null; if (!P) return;
-      let all = worded(P);
-      if (was) hit = d > 0 ? sentences(el._text).find((s) => s.start >= was.end) : sentences(el._text).findLast((s) => s.end <= was.start);
-      else {                                         // the first that begins on the page
-        const p = flow.place(), ids = [...P.blocks.keys()], from = ids.indexOf(p.block); el = all.find((x) => ids.indexOf(x.dataset.block) >= from) || all.at(-1);
-        if (el) hit = sentences(el._text).find((s) => s.start >= (el.dataset.block === p.block ? p.at - 2 : 0));
-      }
-      const step = was ? d : 1;
-      for (let i = all.indexOf(el); !hit;) {
-        el = all[i += step];
-        if (!el) { const id = flow.near(P.id, step); if (!id || !await go({ textId: id }) || dead) return; P = flow.active; if (P.id !== id) return; all = worded(P); el = step > 0 ? all[0] : all.at(-1); i = all.indexOf(el); if (!el) return; }
-        hit = step > 0 ? sentences(el._text)[0] : sentences(el._text).at(-1);
-      }
-      if (!inView(rangeOf(el, hit.start, hit.end)) && (!await go({ textId: P.id, block: el.dataset.block, start: hit.start, end: hit.end }) || dead)) return;
-      take(el, hit); const m = notes.marked(notes.current());
-      ctx.announce?.(el._text.slice(hit.start, hit.end) + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
-    } finally { choosing = false; }
-  }
-  const pageAt = (el) => flow.pageOf(el.closest('.book').dataset.text);
-  function take(el, { start, end }) { lately = { textId: pageAt(el).id, block: el.dataset.block, start, end }; const r = rangeOf(el, start, end), s = getSelection(); s.removeAllRanges(); s.addRange(r); }
-  // M marks what is chosen, and takes that mark away again. With nothing chosen it chooses, and the next M marks.
-  function markChosen() {
-    if (notes.held) return; const s = notes.current(); if (!s) return choose(1);
-    const part = s.parts[0], P = pageAt(part.el), old = notes.marked(s), mine = lately && lately.textId === P.id && lately.block === part.block && lately.start === part.start && lately.end === part.end;
-    if (old?.note) return ctx.announce?.('There is a note on it.');
-    if (old) notes.unmark(P, old); else { notes.mark(s); ctx.announce?.('Marked.'); }
-    if (mine) take(P.blocks.get(part.block).el, part);   // the paragraph has been set again
-  }
 
   // True when the key was the Reader's.
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
@@ -210,7 +174,7 @@ export function mount(host, route, ctx) {
     if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
     if (e.altKey && k === 'ArrowLeft' && trail.length) { done(); back(); return; }
     if (typing && !(e.altKey && letters[low])) return;
-    if (k === 'Escape') { if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
+    if (k === 'Escape') { if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     if (original?.key(e)) { done(); return; }
@@ -226,7 +190,7 @@ export function mount(host, route, ctx) {
     if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return; e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
     rolled += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX; if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
   }, { passive: false });
-  const ro = new ResizeObserver(() => { paint(); panel.resize(); original?.resize(); }); ro.observe(root);
+  const ro = new ResizeObserver(() => { paint(); fits(foot, status); panel.resize(); original?.resize(); }); ro.observe(root);
 
   // ---- opening it ----
   async function show(r, again = () => show(r)) {
@@ -250,11 +214,11 @@ export function mount(host, route, ctx) {
     ready, flow, notes, key, work: book.work.id,
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); flow.rejoin(); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
-    again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); tellPlace(); paint(); if (flow.active) ctx.opened?.(flow.active); },
+    again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere are followed on the pages that are here.
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) notes.follow(P, book.marks(P.id, P.chapter.blocks)); } }); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); notes.destroy(); panel.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); passage.destroy(); notes.destroy(); panel.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

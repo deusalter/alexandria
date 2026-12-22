@@ -27,9 +27,30 @@ await t.together([
   () => check('J goes through the chapter sentence by sentence, says each, and keeps it in view; K goes back', async () => {
     const p = await t.page('#reader/t-moby-dick-2'), all = await every(p, 't-moby-dick-2'), went = [];
     for (let i = 0; i < 25; i++) { const c = await press(p, 'j'); went.push(c.text); ok(c.seen, 'out of view: ' + c.text.slice(0, 40)); if (i < 3) equal(await said(p), c.text.replace(/\s+/g, ' '), 'said'); }
-    equal(went, all.slice(0, 25), 'in order, none left out'); equal((await press(p, 'k')).text, all[23], 'back'); ok(await p.locator('.selbar').isVisible(), 'what can be done with it');
+    equal(went, all.slice(0, 25), 'in order, none left out'); equal((await press(p, 'k')).text, all[23], 'back'); ok(!await p.locator('.selbar').isVisible(), 'nothing covers the words');
     await p.keyboard.press('Shift+ArrowRight'); await p.keyboard.press('Shift+ArrowRight'); const more = await chosen(p); ok(more.text.length > all[23].length || more.block !== (await press(p, 'k')).block, 'Shift with an arrow makes it longer');
-    await p.keyboard.press('Escape'); equal(await chosen(p), null, 'let go');
+    await p.keyboard.press('Escape'); equal(await chosen(p), null, 'let go'); equal(await p.locator('.passage-line').count(), 0, 'and the line goes');
+  }),
+  () => check('a line stands beside it from its first line to its last, in every theme, and the pointer takes over from it', async () => {
+    const p = await t.page('#reader/t-moby-dick-8'); await press(p, 'j'); await press(p, 'j');
+    const beside = () => p.evaluate(async () => {
+      const { selected, rangeOf } = await import('/ui/reader/offsets.js'), x = selected(document.querySelector('.page-run')).parts[0], q = [...rangeOf(x.el, x.start, x.end).getClientRects()].filter((r) => r.width), l = [...document.querySelectorAll('.passage-line')].map((e) => e.getBoundingClientRect());
+      return { n: l.length, top: Math.abs(l[0].top - Math.min(...q.map((r) => r.top))) < 2, bottom: Math.abs(l[0].bottom - Math.max(...q.map((r) => r.bottom))) < 2, off: Math.round(x.el.getBoundingClientRect().left - l[0].right) };
+    });
+    // The line as it is drawn against the paper as it is drawn: a page's own ground is not always the colour behind it.
+    const contrast = async () => {
+      const box = await p.locator('.passage-line').boundingBox(); if (!box) return 0; const shot = await p.screenshot({ clip: { x: Math.round(box.x) - 5, y: Math.round(box.y + box.height / 2), width: 8, height: 1 } });
+      return p.evaluate(async (png) => {
+        const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (x) => x.charCodeAt(0))])), c = Object.assign(document.createElement('canvas'), { width: 8, height: 1 }).getContext('2d'); c.drawImage(img, 0, 0); const d = c.getImageData(0, 0, 8, 1).data;
+        const lum = (x) => [0, 1, 2].map((n) => d[x * 4 + n] / 255).map((n) => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4).reduce((a, n, i) => a + n * [.2126, .7152, .0722][i], 0), paper = lum(0);
+        return Math.max(...[4, 5, 6, 7].map((x) => (Math.max(lum(x), paper) + .05) / (Math.min(lum(x), paper) + .05)));
+      }, shot.toString('base64'));
+    };
+    const faint = []; for (const theme of fs.readdirSync(new URL('../ui/themes', import.meta.url))) for (const light of ['day', 'night']) {
+      await p.evaluate(([a, b]) => { AX.userSetTheme(a); AX.setLight(b); }, [theme, light]); await p.waitForFunction(() => document.querySelector('.passage-line')); let x; await until(async () => { x = await beside(); return x.n === 1 && x.top && x.bottom && x.off >= 7 && x.off <= 9; }, theme + ' ' + light + ' ' + JSON.stringify(x)); let seen = 0; for (let i = 0; i < 20 && (seen = await contrast()) < 3; i++) await p.waitForTimeout(50); if (seen < 3) faint.push(`${theme} ${light} ${seen.toFixed(1)}`);
+    }
+    equal(faint, [], 'too faint to be seen');
+    await p.locator('.book[data-text="t-moby-dick-8"] .blk').nth(1).click({ position: { x: 60, y: 60 } }); equal(await p.locator('.passage-line').count(), 0, 'the pointer lets go');
   }),
   () => check('M marks the sentence, it stays chosen, M takes the mark away, and J goes on from there', async () => {
     const p = await t.page('#reader/t-moby-dick-3'); await p.keyboard.press('m'); await until(() => chosen(p), 'the first M chooses'); equal(kept(3).length, 0, 'and marks nothing yet'); const one = await press(p, 'j');

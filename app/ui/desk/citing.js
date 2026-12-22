@@ -85,7 +85,7 @@ export function makeCiting(room) {
     if (dead || turn !== asked) return; if (view.state.doc !== state.doc) return ask(60);
     const out = []; for (const [key, list] of Object.entries(r.chapters || {})) for (const c of list) {
       const from = begins[key] + c.from, to = begins[key] + c.to, note = c.note != null, alone = note && c.noteNumber == null;
-      out.push({ from, to, raw: state.sliceDoc(from, to), html: note ? c.noteHtml : c.html || esc(c.text), plain: c.note || c.text, note: note && !alone, no: note && !alone ? c.noteNumber : 0, name: note && /^\D/.test(c.text) ? c.text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '') : '', missing: !!c.missing });
+      out.push({ from, to, raw: state.sliceDoc(from, to), html: note ? c.noteHtml : c.html || esc(c.text), plain: c.note || c.text, note: note && !alone, alone, no: note && !alone ? c.noteNumber : 0, name: note && /^\D/.test(c.text) ? c.text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '') : '', missing: !!c.missing });
     }
     last = now; finish(view, out.sort((a, b) => a.from - b.from), r);
   }
