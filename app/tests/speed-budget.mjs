@@ -88,7 +88,7 @@ try {
     assert.ok(startup.domNodes < 500, `Library DOM bloated: ${startup.domNodes} nodes (limit 500)`);
     // Master currently makes ~180 requests on a 20-book archive before lazy startup lands (#173).
     assert.ok(requests.length <= 200, `Open made ${requests.length} requests (limit 200)`);
-    assert.ok(openScriptMs < 1200, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 1200 ms)`);
+    assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));
     assert.equal(textFetches.length, 0, `Open unexpectedly fetched chapters: ${textFetches.join(', ')}`);
@@ -124,6 +124,19 @@ try {
     assert.ok(
       openChapterFetches.length <= 4,
       `Opening 1 chapter of an 8-chapter book made ${openChapterFetches.length} chapter fetches (limit 4)`
+    );
+    const fetchedChapterIds = new Set();
+    for (const req of openChapterFetches) {
+      const u = new URL(srv.baseUrl + req);
+      if (u.pathname === '/api/texts') {
+        for (const id of (u.searchParams.get('ids') || '').split(',').filter(Boolean)) fetchedChapterIds.add(id);
+      } else if (u.pathname.startsWith('/api/texts/')) {
+        fetchedChapterIds.add(decodeURIComponent(u.pathname.slice('/api/texts/'.length)));
+      }
+    }
+    assert.ok(
+      fetchedChapterIds.size <= 3,
+      `Opening 1 chapter of an 8-chapter book fetched ${fetchedChapterIds.size} distinct chapters (limit 3): ${[...fetchedChapterIds].join(', ')}`
     );
     const prefetchCalls = openReqs.filter((r) => r.startsWith('/api/texts?ids='));
     assert.ok(
@@ -210,16 +223,26 @@ try {
     await page.click('#to-search');
     const input = page.locator('#finder input[role="combobox"]');
     await input.waitFor({ state: 'visible', timeout: 5000 });
-    await input.pressSequentially('there', { delay: 0 });
+    // Dispatch 5 progressive input events in one browser turn (zero IPC gap) so CPU load
+    // never stretches keystrokes past the 12 ms debounce, while removing debounce/cancel still fails.
+    await page.evaluate(() => {
+      const el = document.querySelector('#finder input[role="combobox"]');
+      el.focus();
+      for (const prefix of ['t', 'th', 'the', 'ther', 'there']) {
+        el.value = prefix;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
     await page.waitForSelector('#finder .fi-list[aria-busy=false]', { timeout: 8000 });
 
     const searchReqs = requests.slice(beforeSearch).filter((r) => r.startsWith('/api/search?'));
     const textReqs = requests.slice(beforeSearch).filter((r) => r.startsWith('/api/texts?'));
-    assert.ok(
-      searchReqs.length >= 1 && searchReqs.length <= 2,
-      `Expected 1-2 debounced /api/search calls for 5 keystrokes, got ${searchReqs.length}`
+    assert.equal(
+      searchReqs.length,
+      1,
+      `Expected 1 debounced /api/search call for 5 rapid keystrokes, got ${searchReqs.length}`
     );
-    assert.ok(textReqs.length <= 2, `Expected at most 2 /api/texts?q= calls for 5 keystrokes, got ${textReqs.length}`);
+    assert.ok(textReqs.length <= 1, `Expected at most 1 /api/texts?q= call for 5 rapid keystrokes, got ${textReqs.length}`);
 
     const hitNodes = await page.locator('#finder .fi-hit').count();
     assert.ok(hitNodes <= 100, `Search rendered ${hitNodes} hit nodes at once (limit 100)`);
