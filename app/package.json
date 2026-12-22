@@ -3,10 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "desktop/main.mjs",
+  "author": "Alexandria",
   "description": "Alexandria: a local-first place to read, write, research and remember.",
   "scripts": {
     "start": "node server/index.mjs",
     "desktop": "node desktop/launch.mjs",
+    "dist:dir": "electron-builder --config electron-builder.yml --dir",
+    "dist:win": "electron-builder --config electron-builder.yml --win nsis portable",
+    "dist:mac": "electron-builder --config electron-builder.yml --mac dmg --arm64 --x64",
     "seed": "node scripts/seed.mjs",
     "test": "node tests/run.mjs",
     "check": "node scripts/check.mjs"
@@ -21,6 +26,7 @@
   },
   "devDependencies": {
     "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "playwright-core": "^1.66.0"
   },
   "engines": {

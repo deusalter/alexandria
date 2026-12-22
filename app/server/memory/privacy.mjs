@@ -84,6 +84,7 @@ export function resolveAnchorRef(anchor) {
 export async function loadArchiveExclusionMap(archiveDir) {
   const textToWork = new Map();
   const annotationToWork = new Map();
+  const footnoteToBlock = new Map();
   const knownWorks = new Set();
 
   const booksDir = safeResolve(archiveDir, 'books');
@@ -118,6 +119,13 @@ export async function loadArchiveExclusionMap(archiveDir) {
       const doc = await readJsonIfExists(safeResolve(textDir, f), null);
       if (doc && typeof doc.id === 'string' && doc.id.trim()) {
         textToWork.set(doc.id.trim(), workId);
+        if (Array.isArray(doc.footnotes)) {
+          for (const fn of doc.footnotes) {
+            if (fn && typeof fn.id === 'string' && fn.id.trim() && typeof fn.block === 'string' && fn.block.trim()) {
+              footnoteToBlock.set(fn.id.trim(), fn.block.trim());
+            }
+          }
+        }
       }
     }
   }
@@ -142,7 +150,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
     }
   }
 
-  return { textToWork, annotationToWork, knownWorks };
+  return { textToWork, annotationToWork, footnoteToBlock, knownWorks };
 }
 
 /**
@@ -225,6 +233,16 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
       }
       push('note-folder:.');
     }
+  }
+
+  // Footnote -> owning block (so excluding a paragraph also excludes footnotes anchored on it)
+  if (cleanRef && archiveMap?.footnoteToBlock?.has(cleanRef)) {
+    push(archiveMap.footnoteToBlock.get(cleanRef));
+  }
+
+  // Passage id (`p-...`) or custom text id -> owning work
+  if (cleanRef && archiveMap?.textToWork?.has(cleanRef)) {
+    push(archiveMap.textToWork.get(cleanRef));
   }
 
   // Block / footnote -> text -> work

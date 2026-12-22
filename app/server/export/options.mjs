@@ -2,6 +2,7 @@
  * Plain catalog of export formats, presets, and options for the Studio interface
  * and HTTP API validation.
  */
+import { listStyles } from '../scholar/styles.mjs';
 
 export const EXPORT_OPTIONS = {
   formats: [
@@ -208,6 +209,18 @@ export const EXPORT_OPTIONS = {
         { id: 'frontMatter', label: 'YAML front matter', type: 'boolean', default: true },
         { id: 'chapterHeadings', label: 'Chapter headings', type: 'boolean', default: true },
         { id: 'includeFootnotes', label: 'Footnotes', type: 'boolean', default: true },
+        {
+          id: 'citationStyle',
+          label: 'Citation style',
+          type: 'select',
+          default: 'chicago-note-bibliography',
+          choices: [
+            { id: 'chicago-note-bibliography', label: 'Chicago notes' },
+            { id: 'chicago-author-date', label: 'Chicago author-date' },
+            { id: 'mla', label: 'MLA' },
+            { id: 'apa', label: 'APA' },
+          ],
+        },
         { id: 'includeBibliography', label: 'Bibliography', type: 'boolean', default: true },
       ],
     },
@@ -233,4 +246,36 @@ export const EXPORT_OPTIONS = {
 
 export function getExportOptions() {
   return structuredClone(EXPORT_OPTIONS);
+}
+
+/**
+ * Return export options enriched with any user-added `.csl` files in `<archive>/scholar/styles/`.
+ */
+export async function getExportOptionsForArchive(archiveDir) {
+  const catalog = getExportOptions();
+  if (!archiveDir) return catalog;
+  let styles = [];
+  try {
+    styles = await listStyles(archiveDir);
+  } catch {
+    return catalog;
+  }
+  const customChoices = styles
+    .filter((s) => !s.builtin)
+    .map((s) => ({ id: s.id, label: s.title || s.id }));
+  if (customChoices.length === 0) return catalog;
+
+  for (const fmt of catalog.formats) {
+    const opt = (fmt.options || []).find((o) => o.id === 'citationStyle');
+    if (opt && Array.isArray(opt.choices)) {
+      const seen = new Set(opt.choices.map((c) => c.id));
+      for (const ch of customChoices) {
+        if (!seen.has(ch.id)) {
+          opt.choices.push(ch);
+          seen.add(ch.id);
+        }
+      }
+    }
+  }
+  return catalog;
 }

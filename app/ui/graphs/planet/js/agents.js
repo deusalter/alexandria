@@ -110,7 +110,7 @@ export function createAgents(ctx) {
   }
   const routeBetween = (a, b) => W.routes.findIndex((r) => (r.a === a && r.b === b) || (r.a === b && r.b === a));
   const routeLen = (r) => { let s = 0; for (let q = 1; q < r.pts.length; q++) s += angle(r.pts[q - 1], r.pts[q]); return s; };
-  function kindsBetween(a, b) { const k = routeBetween(a, b); if (k < 0) return null; const r = W.routes[k]; let best = 0; for (let q = 1; q < 9; q++) if (r.kinds[q] > r.kinds[best]) best = q; return { k, kind: best, count: r.count }; }
+  function kindsBetween(a, b) { const k = routeBetween(a, b); if (k < 0) return null; const r = W.routes[k]; let best = 0; for (let q = 1; q < r.kinds.length; q++) if (r.kinds[q] > r.kinds[best]) best = q; return { k, kind: best, count: r.count }; }
   // expeditions: three hands, three ways across
   function expedition(agentKey, c) {
     const R = W.routesOfMassif;

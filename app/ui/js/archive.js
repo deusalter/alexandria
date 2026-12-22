@@ -16,7 +16,9 @@ export const provLabel = p => ({ book: 'book', human: 'yours', correspondent: 'r
 export const date = iso => (iso ? A.formatDate(iso) : '');
 
 /** Where the picture on a book's cover is. Another picture has another address, so that it is seen at once. */
-export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[w.coverSeen || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
+const covered = new Map(); // when you last chose one, for the books where you did
+export const newCover = w => covered.set(w.id, Date.now());
+export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[covered.get(w.workId || w.id) || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
 
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
@@ -178,4 +180,51 @@ export function defaultChapter() {
   if (suggested('chapter')) return suggested('chapter');
   const ch = firstChapterOf(A.get(suggested('manuscript')) || A.manuscripts[0]);
   return ch ? ch.id : null;
+}
+
+// While a cold archive is still indexing in the background, listen to /api/events so the
+// Library fills as books are read, and close the stream as soon as indexing finishes.
+if (typeof EventSource === 'function' && A && A.meta && A.meta.indexing && A.meta.indexing.active) {
+  let es = null;
+  let timer = null;
+  let pendingChanges = [];
+  const stopWatchingIndex = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (es) { try { es.close(); } catch {} es = null; }
+  };
+  const scheduleRefresh = (changes) => {
+    if (Array.isArray(changes) && changes.length) pendingChanges.push(...changes);
+    if (timer) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      const batch = pendingChanges;
+      pendingChanges = [];
+      try {
+        await refresh(batch);
+      } catch {
+        // ignore transient refresh failure during indexing
+      }
+      if (!(A && A.meta && A.meta.indexing && A.meta.indexing.active)) {
+        stopWatchingIndex();
+      }
+    }, 200);
+  };
+  api('POST', '/api/session/ticket?target=events')
+    .then(({ ticket }) => {
+      if (!(A && A.meta && A.meta.indexing && A.meta.indexing.active)) return;
+      es = new EventSource('/api/events?ticket=' + encodeURIComponent(ticket));
+      es.addEventListener('change', (ev) => {
+        try {
+          const data = JSON.parse(ev.data || '{}');
+          scheduleRefresh(data.changes || []);
+        } catch {
+          scheduleRefresh([]);
+        }
+      });
+      es.addEventListener('reset', () => scheduleRefresh([]));
+    })
+    .catch(() => {});
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('beforeunload', stopWatchingIndex);
+  }
 }

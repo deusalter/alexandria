@@ -58,12 +58,12 @@ let ready = false, glazier = null, readyResolve = null;
 const whenReady = new Promise((r) => { readyResolve = r; });
 function boot() {
   const tb = performance.now();
-  cartoon.start();
+  if (!HOSTED) cartoon.start();   // the app shows the window once it is glazed
   let worker = null;
   const fallback = (why) => {
     if (why) console.warn('[cloisonne] building on the main thread:', why);
     cartoon.stage('cutting the glass');
-    setTimeout(() => { try { finish(buildWorld(A, { n: PARAM.n, seed: PARAM.seed }), tb); } catch (e) { console.error(e); cartoon.stage('the window could not be leaded: ' + e.message); } }, 30);
+    setTimeout(() => { finish(buildWorld(A, { n: PARAM.n, seed: PARAM.seed }), tb).catch((e) => { console.error(e); cartoon.stage('the window could not be leaded: ' + e.message); }); }, 30);
   };
   try { worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); } catch (e) { return fallback(e.message); }
   worker.onmessage = (ev) => {
@@ -71,19 +71,21 @@ function boot() {
     if (m.type === 'done') {
       glazier = worker;                                       // kept: an agent's re-leading is cut here too
       const Wd = m.W;
-      Wd.g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed });   // deterministic: the same graph the worker built from
+      Wd.g = g;
       Wd.leadClass = makeLeadClass(Wd);
-      finish(Wd, tb);
+      finish(Wd, tb).catch((e) => console.error(e));
     } else if (m.type === 'releaded') onReleaded(m);
     else if (m.type === 'error') { if (m.id) onReleadFailed(m); else { worker.terminate(); fallback(m.message); } }
     else cartoon.msg(m);
   };
   worker.onerror = (e) => { e.preventDefault(); if (ready) { console.warn('[cloisonne] glazier failed', e.message); return; } worker.terminate(); fallback(e.message || 'worker failed'); };
-  const corpusScript = document.querySelector('script[src*="corpus"]');
-  const corpusUrl = corpusScript ? corpusScript.src : new URL('/api/corpus.js', location.href).href;
-  worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, corpusUrl });
+  // What the layout reads of the graph, so that the archive is not read a second time.
+  const g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), dates = {};
+  for (const { ref } of g.nodes) if (ref) dates[ref] = A.dateOf(ref);
+  const graph = { nodes: g.nodes.map(({ ref }) => ({ ref })), edges: { length: g.edges.length }, clusters: g.clusters.map(({ x, y, motif }) => ({ x, y, motif })) };
+  worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, graph, typed: A.graphToTyped(g), dates });
 }
-function finish(world, tb) {
+async function finish(world, tb) {
   W = world;
   W.yearF = W.yearF || new Float32Array(W.N);
   let maxY = new Date().getFullYear();
@@ -91,7 +93,7 @@ function finish(world, tb) {
   YEAR_END = Math.max(maxY + 0.999, new Date().getFullYear() + 0.999);
   if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
   $('#scrub .from').textContent = '2011'; $('#scrub .to').textContent = String(Math.floor(YEAR_END));
-  R = createRenderer(canvas);
+  R = await createRenderer();
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
   initFocus();
@@ -684,7 +686,7 @@ function deselect() { state.selected = -1; if (rest.open) rest.lockedTarget = re
 const SEAM_BASE = { bloom: 0, lot: 600, focus: 1300, lay: 1400 };
 function kindStyle(kind) {
   if (kind === KIND.contains || kind === KIND.wrote) return [0, 3.6];
-  if (kind === KIND.annotates || kind === KIND.cites) return [1, 2.2];
+  if (kind === KIND.annotates || kind === KIND.cites || kind === KIND.links) return [1, 2.2];
   if (kind === KIND.echoes || kind === KIND.recalls || kind === KIND.drafts) return [2, 3.0];
   if (kind === KIND.bridges) return [3, 4.0];
   return [1, 2.4]; // inferred
@@ -1240,7 +1242,7 @@ function openDetail(i) {
   const drawn = fs ? fs.list : [];
   const groups = new Map();
   for (const s of drawn) { const k = s.kind; (groups.get(k) || groups.set(k, []).get(k)).push(s); }
-  const KORDER = [8, 7, 0, 1, 2, 4, 3, 5, 6];
+  const KORDER = [8, 9, 7, 0, 1, 2, 4, 3, 5, 6];
   let rel = '';
   let letter = 0;
   for (const k of KORDER) {

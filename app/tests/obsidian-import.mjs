@@ -13,6 +13,8 @@ import {
   dryRunObsidianVault,
   importObsidianVault,
   listObsidianReports,
+  stopObsidianImport,
+  getObsidianImportProgress,
 } from '../server/notes/obsidian.mjs';
 import { spawn } from 'node:child_process';
 
@@ -41,7 +43,8 @@ function assertAccounting(report, label = '') {
     report.conflicts.length +
     report.skipped.length +
     report.excluded +
-    report.errors.length;
+    report.errors.length +
+    (Number(report.remaining) || 0);
   assert.equal(
     report.totalDiscovered,
     sum,
@@ -1516,6 +1519,176 @@ async function run() {
         closeNoteIndex(d);
         closeArchiveIndex(d);
       }
+    });
+
+    await check('stopObsidianImport and /stop + /progress endpoints stop cleanly, resume without duplicates, and ignore stream disconnects', async () => {
+      const stArchive = path.join(tmpRoot, 'stop-archive');
+      const stVault = path.join(tmpRoot, 'stop-vault');
+      await fsp.mkdir(stArchive, { recursive: true });
+      await fsp.mkdir(stVault, { recursive: true });
+
+      const TOTAL = 160;
+      for (let i = 1; i <= TOTAL; i++) {
+        await writeFixture(
+          stVault,
+          `Notes/note-${String(i).padStart(3, '0')}.md`,
+          `# Note ${i}\n\nParagraph for stoppable note ${i}.\n`
+        );
+      }
+
+      // 1. Idle progress & stop when nothing is running
+      assert.deepEqual(getObsidianImportProgress(stArchive), { running: false, stopping: false });
+      assert.deepEqual(stopObsidianImport(stArchive), { stopping: false, running: false });
+
+      // 2. Stop mid-import via onProgress hook -> leaves already-copied notes intact, private, and accounted for
+      let stopIssued = false;
+      let sawLiveProgress = null;
+      const stoppedRep = await importObsidianVault(stArchive, {
+        vaultPath: stVault,
+        folders: [{ path: 'Notes', action: 'notes', allowAgents: false }],
+        onProgress: (p) => {
+          if (!stopIssued && p.done >= 10) {
+            stopIssued = true;
+            sawLiveProgress = getObsidianImportProgress(stArchive);
+            const stopRes = stopObsidianImport(stArchive);
+            assert.equal(stopRes.stopping, true);
+            assert.equal(stopRes.running, true);
+          }
+        },
+      });
+      assert.ok(sawLiveProgress && sawLiveProgress.running === true, 'Live progress must report running: true during import');
+      assert.equal(stoppedRep.stopped, true, 'Stopped import must report stopped: true');
+      assert.ok(stoppedRep.copied >= 10 && stoppedRep.copied < TOTAL, `Expected partial copy, got ${stoppedRep.copied}/${TOTAL}`);
+      assert.equal(stoppedRep.remaining, TOTAL - stoppedRep.copied, 'remaining must equal unprocessed count');
+      assertAccounting(stoppedRep, 'stopped import');
+
+      // Already-copied notes must already be excluded from agents
+      const privAfterStop = await readPrivacyDoc(stArchive);
+      assert.equal(evaluateAgentAccess(privAfterStop, 'Notes/note-001.md').allowed, false);
+
+      // Progress after completion reports running: false with lastReport
+      const afterStopProg = getObsidianImportProgress(stArchive);
+      assert.equal(afterStopProg.running, false);
+      assert.equal(afterStopProg.lastReport?.stopped, true);
+      assert.equal(afterStopProg.lastReport?.remaining, stoppedRep.remaining);
+
+      // 3. Re-running resumes and copies ONLY the remaining files with ZERO duplicates
+      const resumedRep = await importObsidianVault(stArchive, {
+        vaultPath: stVault,
+        folders: [{ path: 'Notes', action: 'notes', allowAgents: false }],
+      });
+      assert.equal(resumedRep.stopped, false);
+      assert.equal(resumedRep.remaining, 0);
+      assert.equal(resumedRep.unchanged, stoppedRep.copied, 'Previously copied notes skipped as unchanged');
+      assert.equal(resumedRep.copied, stoppedRep.remaining, 'Only remaining notes copied on resume');
+      assert.equal(resumedRep.conflicts.length, 0);
+      assertAccounting(resumedRep, 'resumed import after stop');
+
+      // 4. HTTP endpoints: /progress, /stop, and SSE disconnect MUST NOT stop the import
+      const dcArchive = path.join(tmpRoot, 'disconnect-archive');
+      await fsp.mkdir(dcArchive, { recursive: true });
+      const stSrv = await startServer({ port: 0, archiveDir: dcArchive, host: '127.0.0.1' });
+      try {
+        const stBase = `http://127.0.0.1:${stSrv.port}`;
+        const stHeaders = { 'Content-Type': 'application/json', 'X-Alexandria-Token': stSrv.token };
+
+        // Idle GET /progress & POST /stop
+        const idleProg = await (await fetch(`${stBase}/api/notes/import/obsidian/progress`, { headers: stHeaders })).json();
+        assert.equal(idleProg.running, false);
+        const idleStop = await (
+          await fetch(`${stBase}/api/notes/import/obsidian/stop`, { method: 'POST', headers: stHeaders })
+        ).json();
+        assert.equal(idleStop.stopping, false);
+        assert.equal(idleStop.running, false);
+
+        // Start SSE import and abort the HTTP client mid-stream -> import MUST continue to completion!
+        const ac = new AbortController();
+        const streamRes = await fetch(`${stBase}/api/notes/import/obsidian/run?stream=1`, {
+          method: 'POST',
+          headers: { ...stHeaders, Accept: 'text/event-stream' },
+          body: JSON.stringify({
+            vaultPath: stVault,
+            folders: [{ path: 'Notes', action: 'notes', allowAgents: false }],
+          }),
+          signal: ac.signal,
+        });
+        assert.equal(streamRes.status, 200);
+        const reader = streamRes.body.getReader();
+        await reader.read(); // read first chunk then disconnect
+        ac.abort();
+        await reader.cancel().catch(() => {});
+
+        // Poll /progress until finished — import must complete ALL 160 notes with stopped: false
+        let finalProg = null;
+        const deadline = Date.now() + 15000;
+        while (Date.now() < deadline) {
+          finalProg = await (await fetch(`${stBase}/api/notes/import/obsidian/progress`, { headers: stHeaders })).json();
+          if (!finalProg.running && finalProg.lastReport) break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        assert.ok(finalProg && !finalProg.running && finalProg.lastReport, 'Import finished after stream disconnect');
+        assert.equal(finalProg.lastReport.stopped, false, 'Stream disconnect must NOT stop the import');
+        assert.equal(finalProg.lastReport.remaining, 0);
+        assert.equal(finalProg.lastReport.copied, TOTAL, 'All notes copied despite client disconnect');
+      } finally {
+        await stSrv.close().catch(() => {});
+        closeNoteIndex(dcArchive);
+        closeArchiveIndex(dcArchive);
+      }
+
+      closeNoteIndex(stArchive);
+      closeArchiveIndex(stArchive);
+
+      // 5. Stopping before manuscript chapters finish reading leaves NO empty manuscript folder,
+      // queued second import is also stopped, and a failed run clears stale lastReport in /progress
+      const msStopArchive = path.join(tmpRoot, 'ms-stop-archive');
+      const msStopVault = path.join(tmpRoot, 'ms-stop-vault');
+      await fsp.mkdir(msStopArchive, { recursive: true });
+      await fsp.mkdir(msStopVault, { recursive: true });
+      await writeFixture(msStopVault, 'Novel/01 First.md', '# First\n\n```dataview\nLIST\n```\nBody.\n');
+      await writeFixture(msStopVault, 'Novel/02 Second.md', '# Second\n\nBody.\n');
+
+      // Stop right on initial progress before manuscript starts -> zero empty manuscripts/ms-novel dir
+      const pFirst = importObsidianVault(msStopArchive, {
+        vaultPath: msStopVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+        onProgress: (p) => {
+          if (p.done === 0) stopObsidianImport(msStopArchive);
+        },
+      });
+      // Queue a second import behind the first; stopObsidianImport should stop it too
+      const pQueued = importObsidianVault(msStopArchive, {
+        vaultPath: msStopVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const [repFirst, repQueued] = await Promise.all([pFirst, pQueued]);
+      assert.equal(repFirst.stopped, true);
+      assert.equal(repFirst.notUnderstood.length, 0, 'Stopped report must not list notUnderstood from skipped chapters');
+      assert.equal(repQueued.stopped, true, 'Queued import must also honor stopObsidianImport');
+
+      // Next real import must allocate ms-novel (NOT ms-novel-2!)
+      const repClean = await importObsidianVault(msStopArchive, {
+        vaultPath: msStopVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      assert.equal(repClean.manuscripts.length, 1);
+      assert.equal(repClean.manuscripts[0].id, 'ms-novel', 'Must not allocate ms-novel-2 after stopped import');
+
+      // A subsequent failed run (damaged manifest) must clear stale lastReport and expose lastError
+      await fsp.writeFile(path.join(msStopArchive, 'imports', 'obsidian.json'), '{broken json', 'utf8');
+      await assert.rejects(() =>
+        importObsidianVault(msStopArchive, {
+          vaultPath: msStopVault,
+          folders: [{ path: 'Novel', action: 'manuscript' }],
+        })
+      );
+      const errProg = getObsidianImportProgress(msStopArchive);
+      assert.equal(errProg.running, false);
+      assert.equal(errProg.lastReport, undefined, 'Failed run must clear stale lastReport');
+      assert.ok(typeof errProg.lastError === 'string' && errProg.lastError.length > 0, 'Failed run must record lastError');
+
+      closeNoteIndex(msStopArchive);
+      closeArchiveIndex(msStopArchive);
     });
   } finally {
     if (srv) await srv.close().catch(() => {});

@@ -7,18 +7,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { slugify } from '../fs-atomic.mjs';
 import {
   escapeXml,
-  formatBibliographyInlines,
-  formatCitationInlines,
   inlinesToPlainText,
-  isNoteCitationStyle,
-  loadArchiveSources,
   loadManuscriptForExport,
   normalizeHref,
   parseInlines,
   parseMarkdown,
   smartenText,
-  surnameOf,
 } from './markdown-ast.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { hyphenateText } from './hyphenate.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
@@ -160,7 +156,7 @@ function toRoman(num) {
   return out;
 }
 
-function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources }) {
+function createChapterContext({ citationStyle, smartTypography, hyphenate, chapterCitations = null }) {
   const footnotes = []; // { id, num, html }
   const usedFootnoteLabels = new Set();
   let imageAltCount = 0;
@@ -171,14 +167,9 @@ function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyph
     footnotes.push({ id, num, html });
     return { id, num };
   };
-  const recordSource = (src) => {
-    if (!src) return;
-    const key = src.id || src.title;
-    if (key && !citedSources.has(key)) citedSources.set(key, src);
-  };
+  const getChapterCitation = (index) => (chapterCitations ? chapterCitations.get(index) : null);
   return {
     citationStyle,
-    sourcesMap,
     smartTypography,
     hyphenate,
     footnotes,
@@ -186,7 +177,7 @@ function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyph
     markImageAlt: () => { imageAltCount += 1; },
     getImageAltCount: () => imageAltCount,
     addFootnote,
-    recordSource,
+    getChapterCitation,
   };
 }
 
@@ -234,21 +225,21 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
       } else {
         out += escapeXml(`[${node.label}]`);
       }
-    } else if (node.type === 'citation') {
-      const { inlines: citeInlines, citedSources, resolvedCount } = formatCitationInlines(node, ctx.sourcesMap, ctx.citationStyle);
-      if (resolvedCount === 0) {
-        const fallback = parseInlines(node.raw, { smartTypography: ctx.smartTypography, disableCitations: true });
-        out += renderInlines(fallback, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen);
-        continue;
-      }
-      for (const s of citedSources) ctx.recordSource(s);
-      if (isNoteCitationStyle(ctx.citationStyle) && allowFootnotes) {
-        const { id, num } = ctx.addFootnote([{ type: 'paragraph', inlines: citeInlines }], renderBlocksFn);
+    } else if (node.type === 'scholarCitation') {
+      const cite = ctx.getChapterCitation(node.index);
+      if (!cite) continue;
+      if (cite.isNoteStyle && !cite.inFootnote && allowFootnotes) {
+        const noteInlines = cslRunsToInlines(cite.noteRuns || cite.runs || []);
+        const { id, num } = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }], renderBlocksFn);
         out = out.replace(/ +$/, '');
         out += `&#8288;<sup class="fn-ref" data-fn-id="${id}">${num}</sup>`;
       } else {
-        out += renderInlines(citeInlines, ctx, chapterFootnotes, false, renderBlocksFn, allowHyphen);
+        const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
+        out += renderInlines(inlineRuns, ctx, chapterFootnotes, false, renderBlocksFn, allowHyphen);
       }
+    } else if (node.type === 'citation') {
+      const fallback = parseInlines(node.raw, { smartTypography: ctx.smartTypography, disableCitations: true });
+      out += renderInlines(fallback, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen);
     }
   }
   return out;
@@ -1683,11 +1674,12 @@ async function printWithElectron(electronBin, htmlPath, pdfPath, statsPath, { pr
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
+    const safeCwd = fsSync.existsSync(APP_DIR) && fsSync.statSync(APP_DIR).isDirectory() ? APP_DIR : os.tmpdir();
     const args = [scriptPath, htmlPath, pdfPath, statsPath];
     if (profileDir) args.push(profileDir);
 
     const child = spawn(electronBin, args, {
-      cwd: APP_DIR,
+      cwd: safeCwd,
       env,
       // Do not open an un-drained stdout pipe; a chatty browser would deadlock once the pipe buffer fills.
       stdio: ['ignore', 'ignore', 'pipe'],
@@ -1939,7 +1931,8 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const smallCapsLeadIn = options.smallCapsLeadIn !== false;
   const includeHalfTitle = options.includeHalfTitle !== false;
   const includeBibliography = options.includeBibliography !== false;
-  const citationStyle = options.citationStyle || 'chicago-note-bibliography';
+  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  const citationStyle = citePlan.styleId;
 
   const displayTitle = smartTypography ? smartenText(ms.title) : ms.title;
   const displaySubtitle = ms.subtitle ? (smartTypography ? smartenText(ms.subtitle) : ms.subtitle) : '';
@@ -1948,8 +1941,6 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
 
   const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
-  const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
-  const citedSources = new Map();
   const warnings = [];
 
   const sections = [];
@@ -1998,14 +1989,23 @@ export async function buildBook(archiveDir, msId, options = {}) {
       );
     }
 
-    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
+    const chPlan = citePlan.chapterPlans.get(ch);
+    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(
+      chPlan ? chPlan.splicedMarkdown : ch.rawText,
+      { smartTypography }
+    );
     const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, ch.title, smartTypography);
     const chDisplayTitle = ch.title ? (smartTypography ? smartenText(ch.title) : ch.title) : '';
     const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
     const untitledLabel = isNovel ? `Chapter ${toRoman(chOrder).toUpperCase()}` : `Chapter ${chOrder}`;
     const runningLabel = chDisplayTitle || untitledLabel;
 
-    const ctx = createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources });
+    const ctx = createChapterContext({
+      citationStyle,
+      smartTypography,
+      hyphenate,
+      chapterCitations: chPlan ? chPlan.citationMap : null,
+    });
     const h1Html = headingInlines
       ? renderInlines(headingInlines, ctx, chapterFootnotes, true, (b, af) => renderChapterBlocks(b, ctx, chapterFootnotes, { smallCapsLeadIn: false }), false)
       : escapeXml(chDisplayTitle || untitledLabel);
@@ -2059,16 +2059,14 @@ export async function buildBook(archiveDir, msId, options = {}) {
   }
 
   // 3. Bibliography
-  if (includeBibliography && citedSources.size > 0) {
-    const bibHeading = citationStyle === 'mla' ? 'Works Cited' : citationStyle === 'apa' ? 'References' : 'Bibliography';
-    const sorted = [...citedSources.values()].sort((a, b) => {
-      const sa = surnameOf(Array.isArray(a.author) ? a.author[0]?.family : a.author) || a.title || '';
-      const sb = surnameOf(Array.isArray(b.author) ? b.author[0]?.family : b.author) || b.title || '';
-      return sa.localeCompare(sb);
-    });
-    const bibCtx = createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate: false, citedSources });
-    const bibParas = sorted
-      .map((src) => `<p class="flow-block bib-entry">${renderInlines(formatBibliographyInlines(src, citationStyle), bibCtx, null, false, () => '')}</p>`)
+  if (includeBibliography && citePlan.works.length > 0) {
+    const bibHeading = citePlan.bibliographyHeading;
+    const bibCtx = createChapterContext({ citationStyle, smartTypography, hyphenate: false });
+    const bibParas = citePlan.works
+      .map((work) => {
+        const inlines = cslRunsToInlines(work.runs || [{ text: work.text || '' }]);
+        return `<p class="flow-block bib-entry">${renderInlines(inlines, bibCtx, null, false, () => '', false)}</p>`;
+      })
       .join('\n');
     sections.push(
       `<section data-kind="bibliography" data-running-head="${escapeXml(bibHeading)}">` +
@@ -2110,25 +2108,45 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
 
   try {
     await fs.writeFile(htmlPath, html, 'utf8');
-    const electronBin = requestedEngine === 'playwright' ? null : await resolveElectronBinary(options);
     let engine = 'electron';
-    if (electronBin) {
-      try {
-        await printWithElectron(electronBin, htmlPath, pdfPath, statsPath, {
-          profileDir,
-          deadline,
-          signal,
-          workerScript: options.electronWorker,
-        });
-      } catch (err) {
-        if (
-          requestedEngine === 'electron' ||
-          err?.code === 'PDF_ABORTED' ||
-          err?.code === 'PDF_TIMEOUT' ||
-          signal?.aborted ||
-          deadline - Date.now() < 3000
-        ) {
-          throw err;
+    if (
+      requestedEngine !== 'playwright' &&
+      !options.electronWorker &&
+      !process.env.ALEXANDRIA_PDF_WORKER &&
+      typeof globalThis.__alexandriaPrintPdf === 'function'
+    ) {
+      await globalThis.__alexandriaPrintPdf(htmlPath, pdfPath, statsPath);
+    } else {
+      const electronBin = requestedEngine === 'playwright' ? null : await resolveElectronBinary(options);
+      if (electronBin) {
+        try {
+          await printWithElectron(electronBin, htmlPath, pdfPath, statsPath, {
+            profileDir,
+            deadline,
+            signal,
+            workerScript: options.electronWorker,
+          });
+        } catch (err) {
+          if (
+            requestedEngine === 'electron' ||
+            err?.code === 'PDF_ABORTED' ||
+            err?.code === 'PDF_TIMEOUT' ||
+            signal?.aborted ||
+            deadline - Date.now() < 3000
+          ) {
+            throw err;
+          }
+          engine = 'playwright';
+          await printWithPlaywright(htmlPath, pdfPath, statsPath, {
+            deadline,
+            signal,
+            executablePath: options.executablePath,
+            onBeforePdf: options.onBeforePdf,
+          });
+        }
+      } else {
+        if (requestedEngine === 'electron') {
+          throw makePdfError(503, 'PDF_NO_BROWSER', 'No print browser is available to make your PDF.');
         }
         engine = 'playwright';
         await printWithPlaywright(htmlPath, pdfPath, statsPath, {
@@ -2138,17 +2156,6 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
           onBeforePdf: options.onBeforePdf,
         });
       }
-    } else {
-      if (requestedEngine === 'electron') {
-        throw makePdfError(503, 'PDF_NO_BROWSER', 'No print browser is available to make your PDF.');
-      }
-      engine = 'playwright';
-      await printWithPlaywright(htmlPath, pdfPath, statsPath, {
-        deadline,
-        signal,
-        executablePath: options.executablePath,
-        onBeforePdf: options.onBeforePdf,
-      });
     }
 
     if (signal?.aborted) throw pdfAbortedError(signal.reason);

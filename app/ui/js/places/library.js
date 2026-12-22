@@ -151,7 +151,9 @@ export function mount(main, r, app) {
 
   const hold = () => {
     if (!index.hidden) markIndex();
+    const at = document.activeElement, on = strip.contains(at) && (at.matches('.primary') ? '.primary' : '.lib-go .word');
     strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? null : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
+    if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand
   };
   const draw = () => { hold(); if (shelf._update) shelf._update(ctx); };
   slot('shelf', shelf, ctx, plainShelf);
