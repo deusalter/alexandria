@@ -15,6 +15,8 @@ export const agentName = id => AGENT_NAMES[id] || id;
 export const provLabel = p => ({ book: 'book', human: 'yours', correspondent: 'received' }[p] || agentName(p));
 export const date = iso => (iso ? A.formatDate(iso) : '');
 
+/** This window's name, sent with what it writes, so that it can tell its own changes from others'. */
+export const WINDOW = 'w-' + crypto.randomUUID();
 /** Where the picture on a book's cover is. Another picture has another address, so that it is seen at once. */
 const covered = new Map(); // when you last chose one, for the books where you did
 export const newCover = w => covered.set(w.id, Date.now());
@@ -22,7 +24,7 @@ export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/
 
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
+  const headers = Object.assign({ 'X-Alexandria-Client': WINDOW }, opts.headers || {});
   const init = { method, headers, signal: opts.signal, keepalive: opts.keepalive, cache: 'no-store' };
   if (body !== undefined && body !== null) {
     if (opts.raw) init.body = body;
@@ -96,13 +98,14 @@ let writes = 0;                  // notes or conversations changed here
 let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
 
 /** Reads the archive again into the same A, so everything holding A sees what is new.
-    changes says what was written, when the caller knows. */
-export function refresh(changes = []) {
-  const next = reading.then(() => readAgain(changes));
+    changes says what was written, when the caller knows. unless: asked when all has been read; when it says
+    yes, nothing is taken in, nobody is told, and it gives back false instead of A. */
+export function refresh(changes = [], { unless = null } = {}) {
+  const next = reading.then(() => readAgain(changes, unless));
   reading = next.catch(() => {});
   return next;
 }
-async function readAgain(changes) {
+async function readAgain(changes, unless) {
   let fresh, at;
   do { // a note written meanwhile may not be in what came back
     at = writes;
@@ -132,6 +135,7 @@ async function readAgain(changes) {
     inUse.forEach(id => fresh.pinText(id));
   } while (at !== writes);
   fresh.works.forEach(nameless);
+  if (unless && unless()) return false;
   const descs = Object.getOwnPropertyDescriptors(fresh);
   for (const key of Object.keys(descs)) {
     const have = Object.getOwnPropertyDescriptor(A, key);

@@ -184,6 +184,7 @@ try {
     await slip.waitFor();
   });
 
+  let letCome;
   await runner.check('Esc stops an answer and keeps what had come; trying again asks for that turn', async () => {
     next = {
       text: 'It begins at the harbour, where the first mark was cut into the stone, and it goes on from there to the open sea.',
@@ -200,20 +201,13 @@ try {
     await page.waitForSelector('.dl-failed');
     must(asked.at(-1).retry === true && asked.at(-1).retryTurnId, `retry: ${JSON.stringify(asked.at(-1))}`);
     must((await page.textContent('.dl-failed')) === 'Codex is signed out.', 'the reason is not said');
+    // The archive is slow to be read again: that must not matter when you open it again at once.
+    const slowly = new Promise(done => (letCome = done)), wait = async r => { await slowly; await r.continue().catch(() => {}); };
+    for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.route(url, wait);
     next = { text: 'It goes on.' };
-    // Hold back both corpus refresh and /api/conversations/* so the next check proves A.summons itself has Turn 3 immediately.
-    const held = [];
-    const holdFetches = route => new Promise(done => held.push(() => { done(); route.continue(); }));
-    await page.route('**/api/corpus.js*', holdFetches);
-    await page.route('**/api/conversations/*', holdFetches);
     await page.click('.dl-again button');
     await page.waitForFunction(() => /It goes on/.test(document.querySelector('.dl-said').innerText));
     await rests();
-    page._releaseHeld = async () => {
-      await page.unroute('**/api/corpus.js*', holdFetches);
-      await page.unroute('**/api/conversations/*', holdFetches);
-      while (held.length) held.shift()();
-    };
   });
 
   await runner.check('closed, it stays in the margin in a few words; words not sent are kept; it opens right the first time even with refresh and full fetch held back', async () => {
@@ -231,6 +225,8 @@ try {
         `opened with older turns while corpus refresh and /api/conversations/* were held back: ${opened}`,
       );
       must((await gloss.count()) === 0 && (await wordsOf()).length > 0, 'it did not open where it was');
+      letCome();
+      for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.unroute(url);
       await page.keyboard.press('Escape');
       await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
       await page.keyboard.press('@');
@@ -238,7 +234,8 @@ try {
       await line.fill('');
       await page.keyboard.press('Escape');
     } finally {
-      if (page._releaseHeld) { await page._releaseHeld(); page._releaseHeld = null; }
+      if (letCome) { letCome(); letCome = null; }
+      for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.unroute(url).catch(() => {});
     }
   });
 
@@ -252,7 +249,8 @@ try {
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
     const back = () => page.evaluate(async () => (await import('/ui/js/ask.js')).askOpen());
     for (let i = 0; i < 100 && !(await back()); i++) await page.waitForTimeout(50);
-    must((await page.locator('.margin.left .dl-said').innerText()) === before, 'it says something else');
+    const after = await page.locator('.margin.left .dl-said').innerText();
+    must(after === before, 'it says something else: ' + JSON.stringify([before, after]));
     must((await page.locator('.asked').count()) === 1, 'the words are marked twice');
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });

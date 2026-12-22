@@ -384,13 +384,15 @@ function openThread(s, el) {
   closeAsk();
   const a = s.anchor || {}, saved = A.get(s.id) || s, known = item && item.anchor && item.anchor.closest('[data-block]');
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
+  // Closed a moment ago, it is what you saw: the archive may not have been read again since.
+  const had = s.turns && !s.turns.some(t => t.status === 'streaming') ? s : saved;
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
   const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
-    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(had).map(t => ({ ...t })), crux: had.crux || null });
   findWho(o);
   o.view.focus(draft);
-  if (!saved.turns) whole(o);
+  if (had === s || !saved.turns) whole(o);
   return o;
 }
 /** The conversation as it is kept: which answer was broken off, and what divides two of them. */
