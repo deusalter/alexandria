@@ -8,6 +8,7 @@ import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, st
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { openMenu } from '../menu.js';
+import { pages } from './pdf.js';
 import { sheet } from './sheet.js';
 import { failed } from './undo.js';
 
@@ -409,10 +410,14 @@ function file(P, n) {
       failed(e);
     }
   };
-  P.leaf.append(
-    PICTURE.test(name)
-      ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name }))
-      : h('div', { class: 'mind-empty' }, h('p', null, name), b('Save a copy', save, 'main big')),
-  );
+  const only = () => h('div', { class: 'mind-empty' }, h('p', null, name), b('Save a copy', save, 'main big'));
+  if (/\.pdf$/i.test(name)) {
+    const leaf = h('div', { class: 'ns scroller', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.pdf$/i, '')), b('Save a copy', save)));
+    P.leaf.append(leaf);
+    pages(P, raw(P.path)).then(
+      el => el && leaf.append(el),
+      () => P.page.isConnected && leaf.replaceWith(only()),
+    );
+  } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
   margin(P, n, P.leaf, null);
 }
