@@ -35,14 +35,13 @@ function prepare(W, isRelead) {
   return { W, transfer };
 }
 
-self.onmessage = async (ev) => {
+self.onmessage = (ev) => {
   const m = ev.data;
   try {
     if (m.cmd === 'build') {
-      const u = new URL(m.corpusUrl, self.location.href);
-      u.searchParams.set('format', 'esm');
-      const mod = await import(u.href);
-      A = mod.default || self.ALEXANDRIA; args = { n: m.n, seed: m.seed };
+      // The page sends what the layout reads of its graph. The typed arrays go back to it with the window: a copy each time.
+      A = { makeGraph: () => m.graph, graphToTyped: () => structuredClone(m.typed), dateOf: (ref) => m.dates[ref] };
+      args = { n: m.n, seed: m.seed };
       const t0 = performance.now();
       const W = buildWorld(A, { ...args, progress: (msg, transfer) => self.postMessage(msg, transfer || []) });
       const { W: out, transfer } = prepare(W, false);

@@ -20,6 +20,33 @@ import {
 } from './text-utils.mjs';
 import { extractArchiveUnitsWithStats, resolveArchiveRefText } from './units.mjs';
 import { buildUnitEmbeddings, computeConceptProfile, CONCEPT_AXES, dotProduct } from './embeddings.mjs';
+import {
+  areTwoNotesDirectlyLinkedSync,
+  getLinkedNoteBodyOffset,
+  isLinkedNoteFolderRef,
+  isLinkedNoteRef,
+  isNotesAlreadyLinked,
+  loadLinkedNoteUnits,
+  loadSpecificLinkedNoteUnits,
+  normalizeLinkedNoteRef,
+} from './linked-notes.mjs';
+
+export const UNJUDGED_LOCAL_MIN_SCORE = 0.72;
+
+/**
+ * Decide whether a candidate whose side(s) are excluded from agents is strong enough
+ * to show locally as an unjudged lead on this computer (otherwise dropped, never sent).
+ */
+export function isStrongLocalCandidate(cand) {
+  if (!cand || typeof cand !== 'object') return false;
+  if (!cand.left?.quote || !cand.right?.quote) return false;
+  const score = Number(cand.score);
+  if (!Number.isFinite(score)) return false;
+  if (score >= UNJUDGED_LOCAL_MIN_SCORE) return true;
+  if (cand.signal === 'quotation-allusion' && cand.features?.kind === 'echo' && score >= 0.70) return true;
+  if (Array.isArray(cand.signals) && cand.signals.length >= 2 && score >= 0.68) return true;
+  return false;
+}
 
 export const SIGNAL_KINDS = [
   'argument-parallel',
@@ -34,12 +61,27 @@ export const SIGNAL_KINDS = [
 const PARADOX_AXIS_IDX = CONCEPT_AXES.findIndex((x) => x.id === 'paradox-inversion');
 const EVOLUTION_AXIS_IDX = CONCEPT_AXES.findIndex((x) => x.id === 'evolution-descent');
 const FREEDOM_AXIS_IDX = CONCEPT_AXES.findIndex((x) => x.id === 'freedom-conscience');
-const ZOOLOGY_CONTEXT_RE = /\b(?:ant|ants|nest|larvae|pupae|hive|bee|bees|pigeon|pigeons|beetle|insect|insects|mollusc|crustacean|mammal|quadruped|species|varieties|hybrids|sterile|neuter)\b/gi;
+const DIST_SLICE_START = CONCEPT_AXES.length + 52; // 78 (after 26 concept + 52 sub-axis dims)
+const DIST_SLICE_END = DIST_SLICE_START + 96; // 174 (corpus-trained distributional Random Indexing dims)
+
+const BROAD_TOPICAL_AXES = new Set([
+  'nature-wild',
+  'voyage-sea',
+  'love-desire',
+  'guilt-judgement',
+  'body-mortality',
+  'art-poetry',
+  'paradox-inversion',
+]);
+
+const EMPIRICAL_SCIENCE_RE = /\b(?:species|varieties|variety|hybrids?|steril(?:e|ity)|pollen|pistil|stamen|ovules?|corolla|umbel|florets?|genera|genus|strat(?:a|um)|fossil(?:s)?|geolog(?:y|ical)|denudation|erosion|batrachians?|frogs?|toads?|newts?|molluscs?|crustaceans?|quadrupeds?|insects?|larvae|pupae|ant|ants|nest|pigeons?|seedlings?|cross-fertilis\w+|fertilis\w+|natural selection|organic beings|rudimentary|embryo(?:logy)?|hereditary|heritable|domesticated|domestication|intercross(?:ed|ing)?|nectar|hive|bees?|beetle|neuter|deviation|reversion|breeders?|monstrosit\w+|malformation)\b/gi;
+const EMPIRICAL_CHAPTER_RE = /\b(?:variation under|natural selection|hybridism|geological record|geographical distribution|mutual affinities|embryology|morphology|struggle for existence|laws of variation|difficulties on theory)\b/i;
+const PHYSICAL_BROKEN_OBJECT_RE = /\b(?:(?:boat|ship|vessel|craft|whaleboat)['’]?s\s+broken|broken\s+(?:half|boat|keel|craft|ship|vessel|deck|oar|plank|mast|wood|timber|ice|glass|branch|bough|stone|line|rope|chain|hull|spar|raft|rigging))\b/gi;
 
 // Argumentative / general-claim connectives & gnomic assertions (NO free length bonus!).
 const ARGUMENT_MARKERS_RE = /\b(?:in vain|rather than|instead of|therefore|hence|thus|whereas|although|though|yet|nevertheless|nonetheless|for this reason|not so much|more easily|nothing but|only to|cannot be|ought to|must be|we cannot|men are|most men|a man is|what we|they who|those who|every one|all things|the truth is|no antidote|misfortune|vanity|folly|mistake|paradox|illusion)\b/gi;
 const GNOMIC_PRESENT_RE = /\b(?:is not|are not|never|always|seldom|rarely|becom(?:e|es)|endur(?:e|es|ed)|outliv(?:e|es|ed)|outlast(?:s|ed)?|outrun(?:s)?|outworn|preserv(?:e|es)|destroy(?:s)?|conceal(?:s)?|reveal(?:s)?|believ(?:e|es)|forget(?:s)?|remember(?:s)?|deceiv(?:e|es)|we hope|i see|we see|serv(?:e|es|ing))\b/gi;
-const NARRATIVE_PAST_RE = /\b(?:when i was|i walked|i went|we sailed|we went|they went|he went|passed a week|years old|next morning|one day|at length|afterwards|yesterday|exclaimed|replied|answered|cried out|looked at|took his|put his|arrived at|set out|sat down|stood up|in the morning|at noon|at sunset)\b/gi;
+const NARRATIVE_PAST_RE = /\b(?:when i was|i walked|i went|we sailed|we went|they went|he went|passed a week|a week passed|years old|next morning|one day|at length|afterwards|yesterday|exclaimed|replied|answered|cried out|looked at|took his|put his|arrived at|set out|sat down|stood up|in the morning|at noon|at sunset|(?:i|we|s?he)\s+(?:listened|smoothed|walked|told|asked|felt|heard|saw|found|returned|arrived|departed|stayed|remained|waited|travelled|traveled|journeyed))\b/gi;
 
 // Assertive / explanatory markers indicating a prose passage argues or diagnoses an answer.
 const ANSWER_MARKERS_RE = /\b(?:because|therefore|hence|thus|the reason|for this reason|means that|signifies|consists in|is nothing but|depends on|arises from|explains|shows that|proves|rather|in truth|the answer|not .* but|indeed|in fact|since)\b/gi;
@@ -62,6 +104,7 @@ const ALLUSION_FIGURES = new Set([
   'browne', 'melville', 'thoreau', 'emerson', 'darwin', 'coleridge', 'keats', 'shelley', 'whitman',
   'epicurus', 'stoic', 'stoics', 'pythagoras', 'heraclitus', 'diogenes', 'plutarch', 'seneca',
   'cicero', 'lucretius', 'ovid', 'hesiod', 'galileo', 'newton', 'linnaeus', 'galvani', 'paracelsus',
+  'kant', 'hegel', 'fichte', 'schelling', 'spinoza', 'descartes', 'locke', 'hume', 'voltaire', 'rousseau', 'goethe',
 ]);
 
 // Character trait/stance dimensions for detecting character drift across chapters.
@@ -220,26 +263,75 @@ function answerDensity(text, wc, argD, form) {
   if (mCount === 0 && argD < 0.35) return 0;
   const qCount = (s.match(/\?/g) || []).length;
   if (qCount >= 2 && mCount < 2) return 0.1;
+  // Penalize dramatic narrative/exclamatory dialogue ("Come on, my enemy!", "I pursued...")
+  const exclCount = (s.match(/!/g) || []).length;
+  const narrHits = (s.match(NARRATIVE_PAST_RE) || []).length;
+  const firstPersonPast = (s.match(/\b(?:i|s?he|we)\s+(?:was|were|had|went|came|saw|heard|felt|knew|told|asked|replied|pursued|followed|escaped|fled|cried|exclaimed|seized|caught|sailed|walked|ran)\b/gi) || []).length;
+  if (exclCount >= 2 || (narrHits >= 2 && argD < 0.45) || firstPersonPast >= 3) return 0;
+  const dramaPenalty = exclCount === 1 || firstPersonPast === 2 ? 0.65 : 1.0;
   const mScore = Math.min(1, mCount / 2.0);
-  return clamp(mScore * 0.65 + argD * 0.35, 0, 1);
+  return clamp((mScore * 0.65 + argD * 0.35) * dramaPenalty, 0, 1);
 }
 
 /**
- * Damp misleading cross-domain overlap such as Darwin's slave-making ants matching
- * Thoreau's political slavery in Civil Disobedience.
+ * Cosine similarity strictly over the corpus-trained distributional Random Indexing slice
+ * (`dims 78..173`) so broad single-axis concept hits do not double-count inside semantic similarity.
  */
-function hasZoologyFreedomMismatch(uA, cpA, uB, cpB) {
-  const isZoo = (u, cp) => {
-    const evoStrong = EVOLUTION_AXIS_IDX >= 0 && cp.conceptUnit[EVOLUTION_AXIS_IDX] >= 0.45;
-    const zooHits = (u.text.match(ZOOLOGY_CONTEXT_RE) || []).length;
-    return evoStrong || zooHits >= 2;
+function distributionalCosine(embA, embB) {
+  const end = Math.min(DIST_SLICE_END, embA.length, embB.length);
+  if (end <= DIST_SLICE_START) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let d = DIST_SLICE_START; d < end; d++) {
+    const a = embA[d];
+    const b = embB[d];
+    dot += a * b;
+    na += a * a;
+    nb += b * b;
+  }
+  const denom = Math.sqrt(na * nb);
+  return denom > 1e-8 ? dot / denom : 0;
+}
+
+/**
+ * Damp misleading cross-domain overlap where one side is empirical natural history / taxonomy /
+ * botany / geology (pollen, breeding deviations, rock erosion, slave-making ants, oceanic frogs)
+ * and the other side is non-scientific literary or moral prose using figurative nature/sea terms.
+ */
+function hasEmpiricalScienceMetaphorMismatch(uA, cpA, uB, cpB) {
+  // Never block a person's own questions, notes, memories, or drafts from matching scientific books!
+  if (uA.provenance === 'human' || uB.provenance === 'human') return false;
+
+  const sciProfile = (u, cp) => {
+    const hits = (u.text.match(EMPIRICAL_SCIENCE_RE) || []).length;
+    const chSci = EMPIRICAL_CHAPTER_RE.test(String(u.chapterTitle || ''));
+    const chSciDetail = chSci && /\b(?:seeds?|eggs?|dispersal|migration|geographical|islands?|oceanic|plants?|birds?|quails?|fishes?|mammals?|flora|fauna)\b/i.test(u.text);
+    const evo = EVOLUTION_AXIS_IDX >= 0 ? cp.conceptUnit[EVOLUTION_AXIS_IDX] : 0;
+    return {
+      hits,
+      evo,
+      chSci,
+      isEmpirical: hits >= 3 || (hits >= 2 && (evo >= 0.28 || chSci)) || (chSci && hits >= 1) || chSciDetail || evo >= 0.5,
+    };
   };
-  const zooA = isZoo(uA, cpA);
-  const zooB = isZoo(uB, cpB);
-  if (zooA === zooB) return false;
-  // One side is zoology/entomology and the other is political/human freedom -> mismatch
+  const sA = sciProfile(uA, cpA);
+  const sB = sciProfile(uB, cpB);
+  if (sA.isEmpirical === sB.isEmpirical) return false;
+
+  const nonSci = sA.isEmpirical ? sB : sA;
+  // Allow only if the other passage ALSO genuinely engages empirical/scientific inquiry
+  if (nonSci.hits >= 3 || nonSci.chSci) return false;
+
+  // Always block zoological slave-making ants <-> political freedom/slavery
   const freeShared = FREEDOM_AXIS_IDX >= 0 && cpA.conceptUnit[FREEDOM_AXIS_IDX] * cpB.conceptUnit[FREEDOM_AXIS_IDX] >= 0.05;
-  return freeShared;
+  if (freeShared) return true;
+
+  // Block empirical natural-history descriptions (pollen, frogs, breeding deviations, strata)
+  // colliding with literary/philosophical passages unless BOTH strongly share extinction/oblivion
+  const shared = topSharedAxes(cpA, cpB);
+  const strongOblivionBridge = shared.some((ax) => ax.id === 'outlasting-oblivion' && ax.prod >= 0.36);
+  return !strongOblivionBridge;
 }
 
 function topSharedAxes(cpA, cpB) {
@@ -270,6 +362,8 @@ function makeEndpoint(unit, focusTerms = [], preferredSpan = null) {
     author: unit.author,
     year: unit.year ?? null,
     chapterTitle: unit.chapterTitle,
+    ...(unit.folder !== undefined ? { folder: unit.folder } : {}),
+    ...(unit.notePath ? { notePath: unit.notePath } : {}),
     text: unit.text,
     quote: span.quote,
     start: (unit.charOffset || 0) + span.start,
@@ -277,11 +371,20 @@ function makeEndpoint(unit, focusTerms = [], preferredSpan = null) {
   };
 }
 
-function canPairAcrossWorks(uA, uB) {
+function canPairAcrossWorks(uA, uB, linkedNotePairs = null) {
   if (uA.unitId === uB.unitId || uA.ref === uB.ref) return false;
   if (uA.workId === uB.workId) return false;
   if (uA.type === 'annotation' && (uA.targetRef === uB.ref || uA.sourceWorkId === uB.workId)) return false;
   if (uB.type === 'annotation' && (uB.targetRef === uA.ref || uB.sourceWorkId === uA.workId)) return false;
+  if (
+    linkedNotePairs &&
+    linkedNotePairs.size > 0 &&
+    uA.type === 'linked-note' &&
+    uB.type === 'linked-note' &&
+    isNotesAlreadyLinked(linkedNotePairs, uA.ref, uB.ref)
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -289,7 +392,7 @@ function canPairAcrossWorks(uA, uB) {
 // Detector 1: Argumentative / Conceptual Parallels (low surface word overlap!)
 // ============================================================================
 function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { conceptProfiles, embeddings, idfMap } = embData;
   const N = units.length;
 
@@ -335,8 +438,9 @@ function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
         const b = list[q].i;
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
         const uB = units[b];
-        if (!canPairAcrossWorks(uA, uB)) continue;
-        if (hasZoologyFreedomMismatch(uA, cpA, uB, conceptProfiles[b])) continue;
+        if (!canPairAcrossWorks(uA, uB, linkedNotePairs)) continue;
+        if (uA.type === 'linked-note' && uB.type === 'linked-note' && uA.contentHash === uB.contentHash) continue;
+        if (hasEmpiricalScienceMetaphorMismatch(uA, cpA, uB, conceptProfiles[b])) continue;
 
         const key = unitPairKey(uA, uB);
         if (seen.has(key)) continue;
@@ -345,25 +449,44 @@ function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
         if (cSim < 0.52) continue;
 
         const sharedAxes = topSharedAxes(cpA, conceptProfiles[b]);
-        const strongPrimary = sharedAxes.length >= 1 && sharedAxes[0].prod >= 0.36;
-        if (sharedAxes.length < 2 && !strongPrimary && cSim < 0.72) continue;
+        const nonBroadShared = sharedAxes.filter((ax) => !BROAD_TOPICAL_AXES.has(ax.id));
+        const distSim = distributionalCosine(embeddings[a], embeddings[b]);
+        const hasCorpusDist = N >= 80;
+        const sharedStems = sharedRareStems(stemSets[a], stemSets[b], idfMap);
+        const distinctiveSharedCount = sharedStems.filter((x) => x[1] >= 2.2).length;
+
+        // Require either 2+ shared axes with at least one sharp/structural axis (allowing true
+        // zero-shared-word parallels like urns <-> furniture), OR 1 sharp non-broad axis backed
+        // by BOTH strong distributional context and shared distinctive terms.
+        if (sharedAxes.length < 2) {
+          const sharpSingle = nonBroadShared.length === 1 && nonBroadShared[0].prod >= 0.44
+            && (!hasCorpusDist || (cSim >= 0.64 && distSim >= 0.3 && distinctiveSharedCount >= 2));
+          if (!sharpSingle) continue;
+        } else {
+          if (nonBroadShared.length === 0) {
+            if (hasCorpusDist ? distSim < 0.34 : cSim < 0.65) continue;
+          } else if (hasCorpusDist && sharedAxes.length === 2 && distSim < 0.24 && distinctiveSharedCount < 2) {
+            continue;
+          }
+        }
 
         const lex = fastJaccard(stemSets[a], stemSets[b]);
         const semSim = dotProduct(embeddings[a], embeddings[b]);
         const minArg = Math.min(argScores[a], argScores[b]);
         const avgArg = (argScores[a] + argScores[b]) * 0.5;
-        if (minArg < 0.32) continue;
+        if (minArg < (hasCorpusDist ? 0.36 : 0.32) || uA.words < 20 || uB.words < 20) continue;
 
-        // Calibrated geometric/weighted score in [0.40, 0.90] — never clumps at 1.0
-        const base = Math.sqrt(Math.max(0, cSim * Math.max(0.25, semSim)));
-        const argFactor = 0.65 + avgArg * 0.35;
+        // Calibrated score so argument-parallel does not crowd out higher-precision rare imagery / allusions
+        const distPart = hasCorpusDist ? Math.max(0, distSim) * 0.32 : semSim * 0.32;
+        const base = cSim * 0.42 + distPart + semSim * 0.26;
+        const argFactor = 0.66 + avgArg * 0.34;
         const axisBonus = Math.min(0.08, Math.max(0, sharedAxes.length - 1) * 0.04);
-        const lexAdj = lex < 0.08 ? 0.04 : lex > 0.22 ? -0.06 : 0;
-        const score = clamp(base * argFactor * 0.92 + axisBonus + lexAdj, 0, 0.92);
-        if (score < 0.48) continue;
+        const lexAdj = lex < 0.08 ? 0.02 : lex > 0.24 ? -0.06 : 0;
+        const score = clamp(base * argFactor * 0.88 + axisBonus + lexAdj, 0, 0.84);
+        if (score < 0.44) continue;
 
         seen.add(key);
-        hits.push({ key, a, b, score, cSim, semSim, lex, avgArg, sharedAxes });
+        hits.push({ key, a, b, score, cSim, semSim, distSim, lex, avgArg, sharedAxes });
       }
     }
   }
@@ -396,7 +519,7 @@ function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
 // Detector 2: Dense Semantic Embedding Neighbors (bucketed top-dim index)
 // ============================================================================
 function detectSemanticNeighbors(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles, idfMap, dim } = embData;
   const N = units.length;
   if (N < 2) return [];
@@ -409,8 +532,9 @@ function detectSemanticNeighbors(ctx, { aboutIndices = null } = {}) {
       const embA = embeddings[a];
       const top = [];
       for (let b = 0; b < N; b++) {
-        if (!canPairAcrossWorks(units[a], units[b])) continue;
-        if (hasZoologyFreedomMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
+        if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+        if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
+        if (hasEmpiricalScienceMetaphorMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
         const sim = dotProduct(embA, embeddings[b]);
         if (sim < 0.4) continue;
         top.push({ b, sim });
@@ -475,18 +599,34 @@ function detectSemanticNeighbors(ctx, { aboutIndices = null } = {}) {
         const a = capped[p].i;
         for (let q = p + 1; q < capped.length; q++) {
           const b = capped[q].i;
-          if (!canPairAcrossWorks(units[a], units[b])) continue;
-          if (hasZoologyFreedomMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
+          if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+          if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
+          if (hasEmpiricalScienceMetaphorMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
           const key = unitPairKey(units[a], units[b]);
           if (seen.has(key)) continue;
 
           const sim = dotProduct(embeddings[a], embeddings[b]);
           if (sim < 0.56) continue;
 
-          const lex = fastJaccard(stemSets[a], stemSets[b]);
+          const distSim = distributionalCosine(embeddings[a], embeddings[b]);
           const sharedAxes = topSharedAxes(conceptProfiles[a], conceptProfiles[b]);
-          const score = clamp(sim * 0.76 + (argScores[a] + argScores[b]) * 0.08 + (lex < 0.12 ? 0.03 : 0), 0, 0.9);
-          if (score < 0.5) continue;
+          const nonBroadShared = sharedAxes.filter((ax) => !BROAD_TOPICAL_AXES.has(ax.id));
+          const isHumanPair = units[a].provenance === 'human' || units[b].provenance === 'human';
+          const sharedRare = sharedRareStems(stemSets[a], stemSets[b], idfMap);
+          const distinctiveShared = sharedRare.filter((x) => x[1] >= 2.2).length;
+          if (N >= 80 && embData.modelTag === 'builtin-v2') {
+            if (!isHumanPair && Math.min(argScores[a], argScores[b]) < 0.3) continue;
+            if (distSim < 0.4) continue;
+            if (!isHumanPair && nonBroadShared.length === 0) continue;
+            if (!isHumanPair && distinctiveShared < 2 && sharedAxes.length < 2) continue;
+            if (sharedAxes.length <= 1 && distSim < 0.48) continue;
+          }
+
+          const lex = fastJaccard(stemSets[a], stemSets[b]);
+          const distPart = N >= 80 && embData.modelTag === 'builtin-v2' ? Math.max(0, distSim) * 0.34 : sim * 0.34;
+          const cap = (!isHumanPair && N >= 80 && embData.modelTag === 'builtin-v2') ? 0.72 : 0.85;
+          const score = clamp((sim * 0.42 + distPart + (argScores[a] + argScores[b]) * 0.08 + (lex < 0.12 ? 0.02 : 0)) * (cap === 0.72 ? 0.86 : 1), 0, cap);
+          if (score < 0.48) continue;
 
           seen.add(key);
           hits.push({ key, a, b, sim, lex, sharedAxes, score });
@@ -534,7 +674,7 @@ function extractMidSentenceCaps(text) {
 }
 
 function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles, idfMap } = embData;
   const N = units.length;
   if (N < 2) return [];
@@ -548,6 +688,8 @@ function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
 
   for (let i = 0; i < N; i++) {
     const u = units[i];
+    // Skip sprawling multi-hundred-word geographic/natural catalogues in large books (false-positive magnets)
+    if (N >= 80 && u.provenance === 'book' && u.words > 340 && (u.form === 'verse' || argScores[i] < 0.22)) continue;
     const stems = u.stems;
     const tokens = u.tokens;
     const midCaps = extractMidSentenceCaps(u.text);
@@ -593,7 +735,8 @@ function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
       for (let q = p + 1; q < list.length; q++) {
         const b = list[q];
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
-        if (!canPairAcrossWorks(units[a], units[b])) continue;
+        if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+        if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
 
         const key = unitPairKey(units[a], units[b]);
         let acc = pairAcc.get(key);
@@ -614,13 +757,15 @@ function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
   for (const acc of pairAcc.values()) {
     const sem = dotProduct(embeddings[acc.a], embeddings[acc.b]);
     const cSim = dotProduct(conceptProfiles[acc.a].conceptUnit, conceptProfiles[acc.b].conceptUnit);
+    const distSim = distributionalCosine(embeddings[acc.a], embeddings[acc.b]);
     if (acc.phrases.length < 2 && (acc.raritySum < minSingleRarity || sem < 0.36)) continue;
-    if (sem < 0.25) continue;
+    if (sem < 0.28) continue;
+    if (N >= 80 && acc.phrases.length < 3 && distSim < 0.16 && cSim < 0.45) continue;
     // Require >= 3 distinct stems across matched rare phrases OR meaningful conceptual backing
-    if (acc.stems.size < 3 && cSim < 0.4) continue;
+    if (acc.stems.size < 3 && cSim < 0.42) continue;
     const normRarity = Math.min(1, acc.raritySum / Math.max(6, minRareIdf * 6.5));
-    const score = clamp(normRarity * 0.46 + sem * 0.36 + cSim * 0.1, 0, 0.88);
-    if (score < 0.44) continue;
+    const score = clamp(0.14 + normRarity * 0.44 + sem * 0.32 + cSim * 0.1, 0, 0.9);
+    if (score < 0.5) continue;
     hits.push({ ...acc, sem, score });
   }
 
@@ -650,7 +795,7 @@ function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
 // Detector 4: Quotation, Full-Passage Verbatim Echo & Substantive Allusion
 // ============================================================================
 function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles } = embData;
   const N = units.length;
   if (N < 2) return [];
@@ -693,7 +838,8 @@ function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
       for (let q = p + 1; q < list.length; q++) {
         const b = list[q];
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
-        if (!canPairAcrossWorks(units[a], units[b])) continue;
+        if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+        if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
         const key = unitPairKey(units[a], units[b]);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -730,9 +876,12 @@ function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
         found.add(w);
       }
     }
-    if (found.size === 0) continue;
+    if (found.size === 0 || found.size >= 4) continue; // Skip encyclopedia/catalog lists naming 4+ figures in one block
+    // Skip proper-name catalog/enumeration passages (e.g., Whitman lists of cities or philosophers)
+    const capCount = (u.text.match(/(?<![.!?]\s)(?<!^)\b[A-Z][a-z]{3,16}\b/g) || []).length;
+    if (capCount >= 7 && capCount / Math.max(20, u.words) >= 0.08) continue;
     const arg = argScores[i];
-    if (arg < 0.24 && u.provenance === 'book') continue;
+    if (arg < 0.28 && u.provenance === 'book') continue;
     for (const fig of found) {
       let list = allusionPostings.get(fig);
       if (!list) {
@@ -761,24 +910,38 @@ function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
       wl.sort((x, y) => y.arg - x.arg);
       pool.push(...wl.slice(0, 6));
     }
+    pool.sort((x, y) => y.arg - x.arg);
+    const cappedPool = pool.slice(0, 80);
 
-    for (let p = 0; p < pool.length; p++) {
-      const a = pool[p].i;
-      for (let q = p + 1; q < pool.length; q++) {
-        const b = pool[q].i;
+    for (let p = 0; p < cappedPool.length; p++) {
+      const a = cappedPool[p].i;
+      for (let q = p + 1; q < cappedPool.length; q++) {
+        const b = cappedPool[q].i;
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
-        if (!canPairAcrossWorks(units[a], units[b])) continue;
+        if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+        if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
+        if (hasEmpiricalScienceMetaphorMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
         const key = unitPairKey(units[a], units[b]);
         if (seen.has(key)) continue;
 
         const sem = dotProduct(embeddings[a], embeddings[b]);
         const cSim = dotProduct(conceptProfiles[a].conceptUnit, conceptProfiles[b].conceptUnit);
-        if (sem < 0.34 && cSim < 0.38) continue;
+        const distSim = distributionalCosine(embeddings[a], embeddings[b]);
+        const sharedAxes = topSharedAxes(conceptProfiles[a], conceptProfiles[b]);
+        const nonBroadShared = sharedAxes.filter((ax) => !BROAD_TOPICAL_AXES.has(ax.id));
+        // Casual single name-drops ("Plato", "Homer", "Solomon") must share real thematic AND contextual grounding
+        if (N >= 80) {
+          if (cSim < 0.56 || distSim < 0.28 || sem < 0.46) continue;
+          if (Math.min(argScores[a], argScores[b]) < 0.32 && units[a].provenance === 'book' && units[b].provenance === 'book') continue;
+          if (sharedAxes.length < 2 && nonBroadShared.length === 0) continue;
+        } else if (sem < 0.36 && cSim < 0.42) {
+          continue;
+        }
 
         seen.add(key);
-        const avgArg = (pool[p].arg + pool[q].arg) * 0.5;
-        const score = clamp(0.36 + sem * 0.26 + cSim * 0.14 + avgArg * 0.14, 0, 0.88);
-        if (score < 0.48) continue;
+        const avgArg = (cappedPool[p].arg + cappedPool[q].arg) * 0.5;
+        const score = clamp(0.3 + sem * 0.22 + cSim * 0.18 + Math.max(0, distSim) * 0.16 + avgArg * 0.14, 0, 0.86);
+        if (score < 0.5) continue;
         hits.push({ key, a, b, sem, score, kind: 'allusion', label: fig, focus: [fig] });
       }
     }
@@ -812,8 +975,14 @@ function extractSubstantiveQuestions(unit) {
     if (!s.text.endsWith('?') && !s.text.endsWith('?”') && !s.text.endsWith('?"')) continue;
     const wc = countWords(s.text);
     if (wc < 7 || wc > 40) continue;
-    // Skip rhetorical travel/exclamation fillers ("What may not be expected...", "What do you care...")
-    if (/^(?:what may not|what do you care|what care|what matter|who knows|why not|is it not true)\b/i.test(s.text.trim())) {
+    // Skip rhetorical travel/exclamation fillers and personal letter/dialogue character questions in books
+    if (/^(?:what may not|what do you care|what care|what matter|who knows|why not|is it not true|and pray\b)/i.test(s.text.trim())) {
+      continue;
+    }
+    if (unit.provenance === 'book' && /\b(?:my\s+(?:dear|sister|brother|friend|beloved)|dear\s+[A-Z]|tell\s+me|do\s+you\s+not\s+see|would\s+you\s+not|pray\s+tell|will\s+you\s+not|shall\s+(?:i|we)\s+(?:meet|see|find|go|return)|will\s+you\s+(?:meet|see|come|go))\b/i.test(s.text)) {
+      continue;
+    }
+    if (unit.provenance === 'book' && /^(?:but|and|or|so|then)\s+when\s+(?:s?he|they|i|we)\b/i.test(s.text.trim())) {
       continue;
     }
     const { stems } = extractContentTokens(s.text);
@@ -825,7 +994,7 @@ function extractSubstantiveQuestions(unit) {
 }
 
 function detectQuestionAnswer(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles, idfMap } = embData;
   const N = units.length;
   if (N < 2) return [];
@@ -835,8 +1004,9 @@ function detectQuestionAnswer(ctx, { aboutIndices = null } = {}) {
 
   for (let i = 0; i < N; i++) {
     const u = units[i];
-    const qs = extractSubstantiveQuestions(u);
     const isExplicitQuestionNote = u.type === 'annotation' && u.annotationKind === 'question';
+    // Skip poetic/rhetorical verse questions (exclamations like "What stranger miracle?") unless explicitly asked by you
+    const qs = (u.form === 'verse' && u.provenance === 'book') ? [] : extractSubstantiveQuestions(u);
     if (qs.length > 0 || isExplicitQuestionNote) {
       const qObj = qs[0] || { text: u.text, start: 0, end: u.text.length, stems: u.stems };
       const qProfile = computeConceptProfile(qObj.stems, idfMap, countWords(qObj.text));
@@ -909,25 +1079,40 @@ function detectQuestionAnswer(ctx, { aboutIndices = null } = {}) {
     const bestForQ = [];
     for (const [aiIdx, ad] of candidateAns) {
       if (aboutIndices && !aboutIndices.has(qi) && !aboutIndices.has(aiIdx)) continue;
-      if (!canPairAcrossWorks(qUnit, units[aiIdx])) continue;
+      if (!canPairAcrossWorks(qUnit, units[aiIdx], linkedNotePairs)) continue;
+      if (hasEmpiricalScienceMetaphorMismatch(qUnit, conceptProfiles[qi], units[aiIdx], conceptProfiles[aiIdx])) continue;
 
-      // Score strictly against the QUESTION SENTENCE'S own concepts and stems (not unrelated surrounding text!)
+      // Score strictly against the QUESTION SENTENCE'S own concepts and distinctive stems
+      const isHumanQ = qUnit.provenance === 'human';
+      if (!isHumanQ && N >= 80 && (ad < 0.42 || argScores[aiIdx] < 0.34)) continue;
       const qCSim = dotProduct(qItem.qConceptUnit, conceptProfiles[aiIdx].conceptUnit);
       const shared = sharedRareStems(qItem.qStems, stemSets[aiIdx], idfMap);
+      const minQIdf = Math.min(2.1, Math.max(0.95, Math.log(1 + (N + 1) / 3) * 0.58));
+      const distinctiveShared = shared.filter((x) => x[1] >= minQIdf);
       const sem = dotProduct(embeddings[qi], embeddings[aiIdx]);
-      if (qCSim < 0.48 && shared.length < 2) continue;
-      if (qCSim < 0.32 && shared.length < 3) continue;
+      const distSim = distributionalCosine(embeddings[qi], embeddings[aiIdx]);
+      if (isHumanQ) {
+        if (qCSim < 0.48 && distinctiveShared.length < 2) continue;
+        if (distinctiveShared.length === 0 && (qCSim < 0.6 || (N >= 80 && distSim < 0.18))) continue;
+        if (qCSim < 0.34 && distinctiveShared.length < 3) continue;
+      } else {
+        if (distinctiveShared.length < 2) continue;
+        if (qCSim < 0.56 && distinctiveShared.length < 3) continue;
+        if (N >= 80 && distSim < 0.24) continue;
+      }
 
       const rareBoost = Math.min(0.16, shared.slice(0, 3).reduce((s, x) => s + x[1], 0) / 34);
-      const raw = (qCSim * 0.4 + sem * 0.16 + ad * 0.22 + rareBoost) * qItem.priority;
+      const raw = (qCSim * 0.36 + Math.max(0, distSim) * 0.16 + sem * 0.12 + ad * 0.2 + rareBoost) * qItem.priority;
       // Smooth compression avoids clamping multiple pairs at the same ceiling value
-      const score = Math.round((raw / (raw + 0.22)) * 10000) / 10000;
-      if (raw < 0.46) continue;
+      const score = isHumanQ
+        ? Math.round((raw / (raw + 0.22)) * 10000) / 10000
+        : Math.round(clamp((raw / (raw + 0.28)) * 0.96, 0, 0.78) * 10000) / 10000;
+      if (raw < (isHumanQ ? 0.46 : 0.54)) continue;
       bestForQ.push({ aiIdx, ad, sem, qCSim, score, shared });
     }
 
     bestForQ.sort((a, b) => b.score - a.score);
-    for (const hit of bestForQ.slice(0, 2)) {
+    for (const hit of bestForQ.slice(0, qUnit.provenance === 'human' ? 2 : 1)) {
       const key = unitPairKey(qUnit, units[hit.aiIdx]);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1026,10 +1211,13 @@ function prepareSentencesForDrift(text) {
 }
 
 /**
- * Compute trait vector ONLY from sentences mentioning `name` (never unrelated sentences in a long block!).
+ * Compute trait vector ONLY from tight clause-local windows around `name` (stopping at clause breaks
+ * or another character's proper name, and masking physical broken objects like "boat's broken half")
+ * so incidental bystanders do not absorb another actor's traits.
  */
 function computeLocalTraitVectorForName(preparedSentences, name) {
-  const nameRe = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const nameRe = new RegExp(`\\b${escaped}\\b`);
   const vec = new Float32Array(TRAIT_DIMENSIONS.length);
   let total = 0;
   let bestSent = null;
@@ -1038,17 +1226,66 @@ function computeLocalTraitVectorForName(preparedSentences, name) {
   for (let i = 0; i < preparedSentences.length; i++) {
     const s = preparedSentences[i];
     if (!nameRe.test(s.text)) continue;
+
+    // Split sentence into clauses so another clause's actor ("the trembling Dough-Boy", "he spared them...") doesn't bleed onto `name`
+    const masked = s.text.replace(PHYSICAL_BROKEN_OBJECT_RE, ' ');
+    const clauses = masked.split(/(?:[;:—–]|,\s+(?:but|while|though|whereas|so|when|s?he|they|i|we|it|who|which)\b)/i);
     let sentTraits = 0;
-    for (let k = 0; k < s.stems.length; k++) {
-      const dims = TRAIT_STEM_MAP.get(s.stems[k]);
-      if (!dims) continue;
-      for (let d = 0; d < dims.length; d++) {
-        vec[dims[d]] += 1;
-        total += 1;
-        sentTraits += 1;
+
+    const passivePrepRe = new RegExp(`\\b(?:to|from|for|of|with|about|near|beside|toward|towards|before|behind|against|upon)\\s+(?:(?:poor|dear|my|his|our|the)\\s+)?${escaped}\\b(?!['’]s)`, 'i');
+    for (const clause of clauses) {
+      if (!nameRe.test(clause)) continue;
+      const rawTokens = clause.match(/[A-Za-z'’-]+/g) || [];
+      const namePositions = [];
+      let hasNonPassiveMention = false;
+      for (let ti = 0; ti < rawTokens.length; ti++) {
+        const cleanTok = rawTokens[ti].replace(/^['’-]+|['’-]+$/g, '').replace(/['’]s$/i, '');
+        if (cleanTok === name) {
+          namePositions.push(ti);
+          const isPossessive = /['’]s$/i.test(rawTokens[ti]);
+          const prevTok = ti > 0 ? rawTokens[ti - 1].toLowerCase() : '';
+          const prev2Tok = ti > 1 ? rawTokens[ti - 2].toLowerCase() : '';
+          const isPrepObj = !isPossessive && (
+            /^(?:to|from|for|of|with|about|near|beside|toward|towards|before|behind|against|upon)$/.test(prevTok) ||
+            (/^(?:poor|dear|my|his|our|the)$/.test(prevTok) && /^(?:to|from|for|of|with|about|near|beside|toward|towards|before|behind|against|upon)$/.test(prev2Tok))
+          );
+          if (!isPrepObj) hasNonPassiveMention = true;
+        }
+      }
+      if (namePositions.length === 0 || (!hasNonPassiveMention && passivePrepRe.test(clause))) continue;
+
+      const countedIdx = new Set();
+      for (const pos of namePositions) {
+        // Walk left up to 9 tokens, stopping if another capitalized character name intervenes
+        for (let k = pos - 1; k >= Math.max(0, pos - 9); k--) {
+          const tok = rawTokens[k];
+          const clean = tok.replace(/^['’-]+|['’-]+$/g, '');
+          if (k > 0 && /^[A-Z][a-z]{3,16}$/.test(clean) && clean !== name && !NON_CHARACTER_CAPS.has(clean)) break;
+          if (countedIdx.has(k)) continue;
+          const st = stemWord(clean.toLowerCase());
+          const dims = TRAIT_STEM_MAP.get(st);
+          if (dims) {
+            countedIdx.add(k);
+            for (let d = 0; d < dims.length; d++) { vec[dims[d]] += 1; total += 1; sentTraits += 1; }
+          }
+        }
+        // Walk right up to 9 tokens, stopping if another capitalized character name intervenes
+        for (let k = pos + 1; k <= Math.min(rawTokens.length - 1, pos + 9); k++) {
+          const tok = rawTokens[k];
+          const clean = tok.replace(/^['’-]+|['’-]+$/g, '');
+          if (/^[A-Z][a-z]{3,16}$/.test(clean) && clean !== name && !NON_CHARACTER_CAPS.has(clean)) break;
+          if (countedIdx.has(k)) continue;
+          const st = stemWord(clean.toLowerCase());
+          const dims = TRAIT_STEM_MAP.get(st);
+          if (dims) {
+            countedIdx.add(k);
+            for (let d = 0; d < dims.length; d++) { vec[dims[d]] += 1; total += 1; sentTraits += 1; }
+          }
+        }
       }
     }
-    if (sentTraits > bestLocalTotal || !bestSent) {
+
+    if (sentTraits > bestLocalTotal || (!bestSent && sentTraits > 0)) {
       bestLocalTotal = sentTraits;
       bestSent = s;
     }
@@ -1269,7 +1506,7 @@ function detectCharacterDrift(ctx, { aboutIndices = null } = {}) {
 // Detector 7: Your Memory / Notes / Draft / Correspondent Letter Close to a Passage
 // ============================================================================
 function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles, idfMap } = embData;
   const N = units.length;
 
@@ -1286,6 +1523,8 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
   }
   if (personalIndices.length === 0) return [];
 
+  const minStemIdf = Math.min(2.4, Math.max(1.05, Math.log(1 + (N + 1) / 4) * 0.65));
+
   const bookByAxis = Array.from({ length: CONCEPT_AXES.length }, () => []);
   const bookByStem = new Map();
   for (const bi of bookIndices) {
@@ -1294,7 +1533,7 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
       if (cp.conceptUnit[ai] >= 0.34) bookByAxis[ai].push({ i: bi, val: cp.conceptUnit[ai] });
     }
     for (const st of stemSets[bi]) {
-      if ((idfMap.get(st) || 0) < 2.6) continue;
+      if ((idfMap.get(st) || 0) < minStemIdf) continue;
       let list = bookByStem.get(st);
       if (!list) {
         list = [];
@@ -1308,10 +1547,97 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
     bookByAxis[ai] = bookByAxis[ai].slice(0, 120);
   }
 
+  // Inverted indices over personal units (memories, drafts, annotations, linked notes)
+  // so 2,000–10,000 notes never hit an O(P^2) all-pairs bottleneck.
+  const personalByAxis = Array.from({ length: CONCEPT_AXES.length }, () => []);
+  const personalByStem = new Map();
+  for (const pi of personalIndices) {
+    const cp = conceptProfiles[pi];
+    for (let ai = 0; ai < CONCEPT_AXES.length; ai++) {
+      if (cp.conceptUnit[ai] >= 0.3) personalByAxis[ai].push({ i: pi, val: cp.conceptUnit[ai] });
+    }
+    for (const st of stemSets[pi]) {
+      if ((idfMap.get(st) || 0) < minStemIdf) continue;
+      let list = personalByStem.get(st);
+      if (!list) {
+        list = [];
+        personalByStem.set(st, list);
+      }
+      if (list.length < 36) list.push(pi);
+    }
+  }
+  for (let ai = 0; ai < personalByAxis.length; ai++) {
+    personalByAxis[ai].sort((a, b) => b.val - a.val);
+    personalByAxis[ai] = personalByAxis[ai].slice(0, 140);
+  }
+
+  // Select bounded personal query set (always keeping all non-linked-note personal units,
+  // all aboutIndices matches, and up to 600 folder-stratified linked-note units).
+  let queryPersonal = personalIndices;
+  if (aboutIndices && aboutIndices.size > 0) {
+    const qSet = new Set();
+    for (const pi of personalIndices) {
+      if (aboutIndices.has(pi)) qSet.add(pi);
+    }
+    for (const aiIdx of aboutIndices) {
+      if (qSet.has(aiIdx)) continue;
+      if (personalIndices.length <= 400) {
+        for (const pi of personalIndices) qSet.add(pi);
+        break;
+      }
+      const cp = conceptProfiles[aiIdx];
+      for (let ai = 0; ai < CONCEPT_AXES.length; ai++) {
+        if (cp.conceptUnit[ai] < 0.22) continue;
+        for (const item of personalByAxis[ai]) qSet.add(item.i);
+      }
+      for (const st of stemSets[aiIdx]) {
+        const list = personalByStem.get(st);
+        if (list) for (const pi of list) qSet.add(pi);
+      }
+    }
+    queryPersonal = [...qSet];
+  } else if (personalIndices.length > 650) {
+    const nonLinked = [];
+    const byFolder = new Map();
+    for (const pi of personalIndices) {
+      const u = units[pi];
+      if (u.type !== 'linked-note') {
+        nonLinked.push(pi);
+      } else {
+        const folder = u.folder || '';
+        let list = byFolder.get(folder);
+        if (!list) {
+          list = [];
+          byFolder.set(folder, list);
+        }
+        list.push(pi);
+      }
+    }
+    const buckets = [];
+    for (const list of byFolder.values()) {
+      list.sort((a, b) => (units[b].salience || 0) - (units[a].salience || 0) || argScores[b] - argScores[a]);
+      buckets.push({ list, cursor: 0 });
+    }
+    const chosenLinked = [];
+    const LINKED_QUERY_CAP = 600;
+    let progressed = true;
+    while (chosenLinked.length < LINKED_QUERY_CAP && progressed) {
+      progressed = false;
+      for (const b of buckets) {
+        if (chosenLinked.length >= LINKED_QUERY_CAP) break;
+        if (b.cursor < b.list.length) {
+          chosenLinked.push(b.list[b.cursor++]);
+          progressed = true;
+        }
+      }
+    }
+    queryPersonal = [...nonLinked, ...chosenLinked];
+  }
+
   const hits = [];
   const seen = new Set();
 
-  for (const hi of personalIndices) {
+  for (const hi of queryPersonal) {
     const hUnit = units[hi];
     const hEmb = embeddings[hi];
     const hCp = conceptProfiles[hi];
@@ -1320,19 +1646,37 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
     for (let ai = 0; ai < CONCEPT_AXES.length; ai++) {
       if (hCp.conceptUnit[ai] < 0.22) continue;
       for (const item of bookByAxis[ai]) targetPool.add(item.i);
+      for (const item of personalByAxis[ai]) {
+        if (item.i !== hi && units[item.i].workId !== hUnit.workId) targetPool.add(item.i);
+      }
     }
     for (const st of stemSets[hi]) {
-      const list = bookByStem.get(st);
-      if (list) for (const bi of list) targetPool.add(bi);
+      const bList = bookByStem.get(st);
+      if (bList) for (const bi of bList) targetPool.add(bi);
+      const pList = personalByStem.get(st);
+      if (pList) {
+        for (const pi of pList) {
+          if (pi !== hi && units[pi].workId !== hUnit.workId) targetPool.add(pi);
+        }
+      }
     }
-    for (const otherHi of personalIndices) {
-      if (otherHi !== hi && units[otherHi].workId !== hUnit.workId) targetPool.add(otherHi);
+    if (aboutIndices && aboutIndices.size <= 40) {
+      for (const aiIdx of aboutIndices) {
+        if (aiIdx !== hi && units[aiIdx].workId !== hUnit.workId) targetPool.add(aiIdx);
+      }
+    } else if (personalIndices.length <= 80) {
+      for (const otherHi of personalIndices) {
+        if (otherHi !== hi && units[otherHi].workId !== hUnit.workId) targetPool.add(otherHi);
+      }
     }
 
     const scored = [];
     for (const ti of targetPool) {
       if (aboutIndices && !aboutIndices.has(hi) && !aboutIndices.has(ti)) continue;
-      if (!canPairAcrossWorks(hUnit, units[ti])) continue;
+      const tUnit = units[ti];
+      if (!canPairAcrossWorks(hUnit, tUnit, linkedNotePairs)) continue;
+      if (hUnit.type === 'linked-note' && tUnit.type === 'linked-note' && hUnit.contentHash === tUnit.contentHash) continue;
+
       const sem = dotProduct(hEmb, embeddings[ti]);
       const cSim = dotProduct(hCp.conceptUnit, conceptProfiles[ti].conceptUnit);
       if (sem < 0.35 && cSim < 0.42) continue;
@@ -1340,7 +1684,15 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
       const shared = sharedRareStems(stemSets[hi], stemSets[ti], idfMap);
       const rareBonus = Math.min(0.14, shared.slice(0, 3).reduce((s, x) => s + x[1], 0) / 30);
       const argBonus = argScores[ti] * 0.08;
-      const score = clamp(sem * 0.44 + cSim * 0.26 + rareBonus + argBonus + 0.06, 0, 0.9);
+      let distanceAdj = 0;
+      if (hUnit.type === 'linked-note' || tUnit.type === 'linked-note') {
+        if (hUnit.type === 'linked-note' && tUnit.type === 'linked-note') {
+          distanceAdj = (hUnit.folder || '') !== (tUnit.folder || '') ? 0.025 : -0.025;
+        } else if (tUnit.provenance === 'book' || hUnit.provenance === 'book' || tUnit.type === 'chapter' || hUnit.type === 'chapter') {
+          distanceAdj = 0.03;
+        }
+      }
+      const score = clamp(sem * 0.44 + cSim * 0.26 + rareBonus + argBonus + 0.06 + distanceAdj, 0, 0.9);
       if (score < 0.46) continue;
       scored.push({ ti, sem, score, shared });
     }
@@ -1372,6 +1724,10 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
       sourceLabel = hUnit.author && hUnit.author !== 'Correspondent'
         ? `Letter from ${hUnit.author}`
         : 'Correspondent entry';
+    } else if (hUnit.type === 'linked-note') {
+      sourceLabel = hUnit.folder
+        ? `Your note "${hUnit.workTitle}" (${hUnit.folder})`
+        : `Your note "${hUnit.workTitle}"`;
     } else if (hUnit.type === 'memory') {
       sourceLabel = 'Your memory';
     } else if (hUnit.type === 'chapter') {
@@ -1469,16 +1825,35 @@ function applyPreferenceAdjustments(candidate, preferences, unitEmbeddingsMap) {
 
 function resolveAboutIndices(units, aboutRef) {
   if (!aboutRef) return null;
-  const target = String(aboutRef).trim();
+  const raw = String(aboutRef).trim();
+  const normNote = isLinkedNoteRef(raw) ? normalizeLinkedNoteRef(raw) : null;
+  const isFolder = isLinkedNoteFolderRef(raw);
+  const folderPrefix = isFolder
+    ? raw.slice('note-folder:'.length).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    : null;
+  const target = normNote || raw;
+  const targetLower = target.toLowerCase();
+  const folderLower = folderPrefix === '.' ? '' : (folderPrefix ? folderPrefix.toLowerCase() : null);
+
   const matched = new Set();
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
+    if (isFolder) {
+      if (u.type === 'linked-note') {
+        const uf = String(u.folder || '').toLowerCase();
+        if (folderLower === '' || uf === folderLower || uf.startsWith(`${folderLower}/`)) {
+          matched.add(i);
+        }
+      }
+      continue;
+    }
     if (
       u.ref === target ||
       u.unitId === target ||
       u.workId === target ||
       u.textId === target ||
-      u.manuscriptId === target
+      u.manuscriptId === target ||
+      (normNote && u.type === 'linked-note' && u.ref.toLowerCase() === targetLower)
     ) {
       matched.add(i);
     }
@@ -1488,17 +1863,39 @@ function resolveAboutIndices(units, aboutRef) {
 
 /**
  * Build ranked candidates for user-requested `between: [refA, refB]`.
- * When either side has multiple extracted paragraphs (e.g., a manuscript chapter, memory, or whole work),
- * scores paragraph pairs across both sides, skips excluded keys, and returns up to `limit` distinct pairs.
+ * When either side has multiple extracted paragraphs (e.g., a linked note, manuscript chapter,
+ * memory, or whole work), scores paragraph pairs across both sides, skips already-linked notes
+ * and excluded keys, and returns up to `limit` distinct pairs.
  */
 export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
-  const aRef = String(refA || '').trim();
-  const bRef = String(refB || '').trim();
+  const aRef = isLinkedNoteRef(refA) ? (normalizeLinkedNoteRef(refA) || String(refA || '').trim()) : String(refA || '').trim();
+  const bRef = isLinkedNoteRef(refB) ? (normalizeLinkedNoteRef(refB) || String(refB || '').trim()) : String(refB || '').trim();
   if (!aRef || !bRef || aRef === bRef) return [];
+
+  if (isLinkedNoteRef(aRef) && isLinkedNoteRef(bRef) && areTwoNotesDirectlyLinkedSync(opts.archiveDir, archive, aRef, bRef)) {
+    return [];
+  }
+
+  let extraUnits = [];
+  let linkedNotePairs = new Set();
+  const needsFolderScan = isLinkedNoteFolderRef(aRef) || isLinkedNoteFolderRef(bRef);
+  const needsSpecificNotes = !needsFolderScan && (isLinkedNoteRef(aRef) || isLinkedNoteRef(bRef));
+  if (needsFolderScan && (opts.archiveDir || Array.isArray(archive?.linkedNotes))) {
+    const ln = await loadLinkedNoteUnits(opts.archiveDir, archive, {
+      maxLinkedNoteUnits: opts.maxLinkedNoteUnits,
+      mustIncludeRefs: [aRef, bRef],
+      useCache: opts.useCache !== false,
+    });
+    extraUnits = ln.units;
+    linkedNotePairs = ln.linkedNotePairs;
+  } else if (needsSpecificNotes) {
+    extraUnits = await loadSpecificLinkedNoteUnits(opts.archiveDir, archive, [aRef, bRef]);
+  }
 
   const { units } = extractArchiveUnitsWithStats(archive, {
     ...opts,
     mustIncludeRefs: [aRef, bRef],
+    extraUnits,
   });
   const idxA = resolveAboutIndices(units, aRef);
   const idxB = resolveAboutIndices(units, bRef);
@@ -1508,6 +1905,7 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
   if (idxA && idxA.size === 1 && idxB && idxB.size === 1) {
     const uA = units[[...idxA][0]];
     const uB = units[[...idxB][0]];
+    if (!canPairAcrossWorks(uA, uB, linkedNotePairs)) return [];
     const leftEp = makeEndpoint(uA);
     const rightEp = makeEndpoint(uB);
     const cand = {
@@ -1525,13 +1923,19 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
     return isExcludedPair(excludeSet, cand) ? [] : [cand];
   }
 
-  // Fallback for direct single-block refs or short memories/turns that did not meet length thresholds for unit extraction
+  // Fallback for direct single-block refs or short memories/notes that did not meet length thresholds for unit extraction
   if ((!idxA || idxA.size === 0) || (!idxB || idxB.size === 0)) {
-    const directA = resolveArchiveRefText(archive, aRef);
-    const directB = resolveArchiveRefText(archive, bRef);
+    const directA = resolveArchiveRefText(archive, aRef, opts.archiveDir || null);
+    const directB = resolveArchiveRefText(archive, bRef, opts.archiveDir || null);
     if (directA && directB && directA.type !== 'text' && directB.type !== 'text') {
-      const spanA = extractVerbatimSpan(directA.text, [], { minWords: 1, maxWords: 40 });
-      const spanB = extractVerbatimSpan(directB.text, [], { minWords: 1, maxWords: 40 });
+      const spanForDirect = (d) => {
+        const off = d.type === 'linked-note' ? getLinkedNoteBodyOffset(d.text, d.notePath || '') : 0;
+        const body = off > 0 ? d.text.slice(off) : d.text;
+        const sp = extractVerbatimSpan(body, [], { minWords: 1, maxWords: 40 });
+        return { quote: sp.quote, start: off + sp.start, end: off + sp.end };
+      };
+      const spanA = spanForDirect(directA);
+      const spanB = spanForDirect(directB);
       const cand = {
         key: canonicalPairKey(directA.ref, directB.ref),
         signal: 'direct',
@@ -1552,6 +1956,8 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
           author: directA.author || 'Unknown',
           year: directA.year ?? null,
           chapterTitle: directA.chapterTitle || directA.ref,
+          ...(directA.folder !== undefined ? { folder: directA.folder } : {}),
+          ...(directA.notePath ? { notePath: directA.notePath } : {}),
           text: directA.text,
           ...spanA,
         },
@@ -1566,6 +1972,8 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
           author: directB.author || 'Unknown',
           year: directB.year ?? null,
           chapterTitle: directB.chapterTitle || directB.ref,
+          ...(directB.folder !== undefined ? { folder: directB.folder } : {}),
+          ...(directB.notePath ? { notePath: directB.notePath } : {}),
           text: directB.text,
           ...spanB,
         },
@@ -1575,10 +1983,10 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
     return [];
   }
 
-  // Multi-paragraph chapter, memory, or work-level between: return up to `limit` top distinct
+  // Multi-paragraph chapter, memory, linked note, or work-level between: return up to `limit` top distinct
   // unexcluded passage pairs between the two requested sources!
   const limit = Math.max(1, Number(opts.limit) || 1);
-  const embData = await buildUnitEmbeddings(units, opts);
+  const embData = await buildUnitEmbeddings(units, { ...opts, useCache: false });
   const listA = [...idxA]
     .sort((i, j) => argumentDensity(units[j].text, units[j].words) - argumentDensity(units[i].text, units[i].words))
     .slice(0, 80);
@@ -1589,7 +1997,8 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
   const scored = [];
   for (const a of listA) {
     for (const b of listB) {
-      if (units[a].unitId === units[b].unitId) continue;
+      if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+      if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
       const sem = dotProduct(embData.embeddings[a], embData.embeddings[b]);
       const cSim = dotProduct(embData.conceptProfiles[a].conceptUnit, embData.conceptProfiles[b].conceptUnit);
       const sc = sem * 0.55 + cSim * 0.35 + (argumentDensity(units[a].text, units[a].words) + argumentDensity(units[b].text, units[b].words)) * 0.1;
@@ -1656,15 +2065,29 @@ export async function generateCandidates(archive, opts = {}) {
     excludeKeys = null,
     preferences = null,
     maxPerWorkPair = 4,
-    maxPerUnit = 2,
+    maxPerUnit: maxPerUnitOpt = null,
     signals = null,
   } = opts;
 
   const excludeSet = excludeKeys ? new Set(excludeKeys) : null;
 
+  let linkedNoteData = {
+    units: [],
+    linkedNotePairs: new Set(),
+    stats: { notesScanned: 0, cacheHits: 0, selectedUnits: 0, skippedUnits: 0 },
+  };
+  if (opts.includeLinkedNotes !== false && (opts.archiveDir || Array.isArray(archive?.linkedNotes))) {
+    linkedNoteData = await loadLinkedNoteUnits(opts.archiveDir || null, archive, {
+      maxLinkedNoteUnits: opts.maxLinkedNoteUnits,
+      mustIncludeRefs: about ? [about] : null,
+      useCache: opts.useCache !== false,
+    });
+  }
+
   const { units, skippedBlocks } = extractArchiveUnitsWithStats(archive, {
     ...opts,
     mustIncludeRefs: about ? [about] : null,
+    extraUnits: linkedNoteData.units,
   });
 
   if (units.length < 2) {
@@ -1673,6 +2096,7 @@ export async function generateCandidates(archive, opts = {}) {
       stats: {
         units: units.length,
         skippedBlocks,
+        linkedNotes: linkedNoteData.stats,
         rawCandidates: 0,
         returned: 0,
         bySignal: {},
@@ -1690,6 +2114,7 @@ export async function generateCandidates(archive, opts = {}) {
       stats: {
         units: units.length,
         skippedBlocks,
+        linkedNotes: linkedNoteData.stats,
         rawCandidates: 0,
         returned: 0,
         bySignal: {},
@@ -1710,7 +2135,13 @@ export async function generateCandidates(archive, opts = {}) {
     argScores[i] = argumentDensity(units[i].text, units[i].words);
     unitEmbeddingsMap.set(units[i].unitId, embData.embeddings[i]);
   }
-  const ctx = { units, stemSets, argScores, embData };
+  const ctx = {
+    units,
+    stemSets,
+    argScores,
+    embData,
+    linkedNotePairs: linkedNoteData.linkedNotePairs,
+  };
 
   const enabled = signals ? new Set(signals) : new Set(SIGNAL_KINDS);
   const pools = [];
@@ -1739,7 +2170,16 @@ export async function generateCandidates(archive, opts = {}) {
       mergedByKey.set(cand.key, { ...cand, signals: [cand.signal] });
     } else if (!prev.signals.includes(cand.signal)) {
       prev.signals.push(cand.signal);
-      prev.score = Math.min(0.96, Math.max(prev.score, cand.score) + 0.05);
+      // Do not double-boost when built-in `semantic` merely echoes the same concept axes as `argument-parallel`
+      const redundantSemantic = embData.modelTag === 'builtin-v2' && (
+        (cand.signal === 'semantic' && prev.signals.includes('argument-parallel')) ||
+        (cand.signal === 'argument-parallel' && prev.signals.includes('semantic'))
+      );
+      if (!redundantSemantic) {
+        prev.score = Math.min(0.95, Math.max(prev.score, cand.score) + 0.04);
+      } else {
+        prev.score = Math.max(prev.score, cand.score);
+      }
       const candSpec = SIGNAL_SPECIFICITY[cand.signal] || 0;
       const prevSpec = SIGNAL_SPECIFICITY[prev.signal] || 0;
       if (candSpec > prevSpec || (candSpec === prevSpec && cand.score > prev.rawScore)) {
@@ -1773,6 +2213,7 @@ export async function generateCandidates(archive, opts = {}) {
   const selectedKeys = new Set();
   const workPairCounts = new Map();
   const unitCounts = new Map();
+  const maxPerUnit = maxPerUnitOpt != null ? maxPerUnitOpt : (units.length >= 80 ? 1 : 2);
 
   const tryAccept = (cand) => {
     if (selectedKeys.has(cand.key)) return false;
@@ -1792,16 +2233,19 @@ export async function generateCandidates(archive, opts = {}) {
     return true;
   };
 
-  const baseSignalOrder = ['memory-echo', 'question-answer', 'argument-parallel', 'quotation-allusion', 'character-drift', 'rare-phrase', 'semantic'];
+  const baseSignalOrder = ['memory-echo', 'rare-phrase', 'quotation-allusion', 'character-drift', 'question-answer', 'argument-parallel', 'semantic'];
   const sigWeights = preferences && typeof preferences.signalWeights === 'object' ? preferences.signalWeights : null;
   const signalOrder = baseSignalOrder.slice().sort((a, b) => {
     const wa = sigWeights && typeof sigWeights[a] === 'number' ? sigWeights[a] : 1;
     const wb = sigWeights && typeof sigWeights[b] === 'number' ? sigWeights[b] : 1;
     return wb - wa || baseSignalOrder.indexOf(a) - baseSignalOrder.indexOf(b);
   });
-  for (let round = 0; round < 4 && selected.length < limit; round++) {
+  for (let round = 0; round < 8 && selected.length < limit; round++) {
     for (const sig of signalOrder) {
       if (selected.length >= limit) break;
+      // Limit lowest-precision broad signals during round-robin so sharp imagery, allusion, and drift fill first
+      if (sig === 'semantic' && round >= 2) continue;
+      if (sig === 'argument-parallel' && round >= 4) continue;
       const arr = bySignalPool.get(sig) || [];
       while (arr.length > 0) {
         const next = arr.shift();
@@ -1826,6 +2270,7 @@ export async function generateCandidates(archive, opts = {}) {
     stats: {
       units: units.length,
       skippedBlocks,
+      linkedNotes: linkedNoteData.stats,
       rawCandidates: deduped.length,
       returned: selected.length,
       bySignal,

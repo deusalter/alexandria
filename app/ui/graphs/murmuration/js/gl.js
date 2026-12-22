@@ -1,37 +1,4 @@
-// Small WebGL2 helpers: programs with cached uniform locations, textures, render targets.
-
-export function compile(gl, type, src, name) {
-  const sh = gl.createShader(type);
-  gl.shaderSource(sh, src);
-  gl.compileShader(sh);
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(sh);
-    const lines = src.split('\n').map((l, i) => `${String(i + 1).padStart(4)} ${l}`).join('\n');
-    console.error(`[${name}] shader compile failed:\n${log}\n${lines}`);
-    throw new Error(`shader ${name}: ${log}`);
-  }
-  return sh;
-}
-
-export function program(gl, vs, fs, name = 'prog') {
-  const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs, name + '.vs'));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs, name + '.fs'));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(p);
-    console.error(`[${name}] link failed: ${log}`);
-    throw new Error(`link ${name}: ${log}`);
-  }
-  const u = {};
-  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < n; i++) {
-    const info = gl.getActiveUniform(p, i);
-    const key = info.name.replace(/\[0\]$/, '');
-    u[key] = gl.getUniformLocation(p, info.name);
-  }
-  return { p, u, name };
-}
+// Small WebGL2 helpers: textures and render targets.
 
 export function texture(gl, w, h, internal, format, type, data, filter = gl.NEAREST, wrap = gl.CLAMP_TO_EDGE) {
   const t = gl.createTexture();

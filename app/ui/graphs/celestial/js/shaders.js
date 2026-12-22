@@ -541,12 +541,13 @@ in vec2 vUv; out vec4 o;
 uniform sampler2D uScene, uBloom, uDens;
 uniform vec2 uVP, uOff; uniform float uTheme, uDeco, uBloomAmt, uExposure, uTime, uPlateR, uPlate, uRimRot, uMirror, uDensGain, uMilky, uScopeR, uScope, uDpr, uRimTicks;
 uniform float uFolio, uAstrolabe, uAurora, uDepth;
+uniform int uOne;   // always 1 (../../programs.js)
 uniform vec3 uPaper, uRimInk, uRimCol, uPlateTint, uSkyA, uSkyB, uMilkCol;
 uniform mat3 uViewT; uniform float uScaleD, uK, uDome; uniform vec3 uZen, uHN, uHE;
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-float fbm(vec2 p){ float a = 0.5, s = 0.0; mat2 R = mat2(0.8, -0.6, 0.6, 0.8); for (int i = 0; i < 5; i++){ s += a * vn(p); p = R * p * 2.03 + 17.0; a *= 0.5; } return s; }
+float fbm(vec2 p){ float a = 0.5, s = 0.0; mat2 R = mat2(0.8, -0.6, 0.6, 0.8); for (int i = 0; i < 5 * uOne; i++){ s += a * vn(p); p = R * p * 2.03 + 17.0; a *= 0.5; } return s; }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float lineAt(float d, float r, float w){ return 1.0 - smoothstep(w * 0.5, w * 0.5 + 1.0, abs(d - r)); }

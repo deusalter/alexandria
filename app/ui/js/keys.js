@@ -45,7 +45,7 @@ document.addEventListener('keydown', e => {
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
   const name = keyName(e), held = /^(Ctrl|Alt) /.test(name);
   if (typing(e) && !held) { if (name === 'Esc') e.target.blur(); return; }
-  const burst = !held && typingBurst(e);
+  const burst = !held && name !== '/' && typingBurst(e); // Search takes what is typed after its key
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
   if (burst) return;
   if (name === 'Esc' && closeOne()) return; // else it is the open place's

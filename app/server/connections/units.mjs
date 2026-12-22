@@ -5,11 +5,38 @@
 
 import crypto from 'node:crypto';
 import {
+  isLinkedNoteRef,
+  resolveLinkedNoteRefSync,
+} from './linked-notes.mjs';
+import {
   countWords,
   extractContentTokens,
   isBoilerplateBlock,
   isBoilerplateChapter,
+  normalizeText,
 } from './text-utils.mjs';
+
+function isEditorialFootnote(text, author) {
+  const s = String(text || '').trim();
+  if (!s) return true;
+  if (/^(?:see\s+note|cf\.|compare\s+p\.|ed\.|trans\.|editor[’']s\s+note)/i.test(s)) return true;
+  // Biographical encyclopedia glossary notes added by editors ("Baron George Cuvier (1769-1832). An illustrious...")
+  if (/^[A-Z][^\n]{1,70}\((?:c\.\s*)?\d{3,4}\s*[-–—]\s*\d{3,4}\)\.?/.test(s)) return true;
+  const rawParts = author
+    ? String(author).trim().replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\-\s]/g, ' ').split(/\s+/).filter((p) => p.length >= 4)
+    : [];
+  const last = rawParts.pop() || '';
+  if (last) {
+    // Match surname case-sensitively (TitleCase or ALLCAPS) so ordinary lowercase words like "king" are never dropped
+    const titled = last[0].toUpperCase() + last.slice(1).toLowerCase();
+    const upper = last.toUpperCase();
+    const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const namePat = titled === upper ? esc(titled) : `(?:${esc(titled)}|${esc(upper)})`;
+    const refRe = new RegExp(`\\b${namePat}(?:['’]s|\\s+(?:says|wrote|writes|refers|quotes|alludes|means|uses|had|was|is))\\b`);
+    if (refRe.test(s)) return true;
+  }
+  return false;
+}
 
 const AGENT_NAMES = {
   claude: 'Claude Code',
@@ -63,6 +90,7 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
     maxBookBlocksPerWork = Infinity,
     includeFootnotes = true,
     mustIncludeRefs = null,
+    extraUnits = null,
   } = opts;
 
   const mustInclude = mustIncludeRefs
@@ -146,7 +174,7 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
           const fn = t.footnotes[fi];
           const text = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
           const explicitlyRequested = Boolean(mustInclude && mustInclude.has(fn.id));
-          if (!explicitlyRequested && isBoilerplateBlock(text, { kind: 'p', isHuman: false })) continue;
+          if (!explicitlyRequested && (isBoilerplateBlock(text, { kind: 'p', isHuman: false }) || isEditorialFootnote(text, author))) continue;
           const wc = countWords(text);
           if (wc === 0) continue;
           rawCandidateBlocks.push({
@@ -410,6 +438,12 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
     }
   }
 
+  if (Array.isArray(extraUnits) && extraUnits.length > 0) {
+    for (const u of extraUnits) {
+      if (u && typeof u === 'object' && u.ref && u.text) units.push(u);
+    }
+  }
+
   return { units, skippedBlocks };
 }
 
@@ -419,10 +453,15 @@ export function extractArchiveUnits(archive, opts = {}) {
 
 /**
  * Resolve the exact canonical textOf(ref) AND accurate attribution metadata
- * for any archive entity, matching app/server/client-runtime.js `textOf(id)` verbatim.
+ * for any archive entity, matching app/server/client-runtime.js `textOf(id)` verbatim,
+ * plus linked notes (`note:<relPath>`) stored under `<archive>/memory/notes/**`.
  */
-export function resolveArchiveRefText(archive, ref) {
-  if (!archive || !ref) return null;
+export function resolveArchiveRefText(archive, ref, archiveDir = null) {
+  if (!ref) return null;
+  if (isLinkedNoteRef(ref)) {
+    return resolveLinkedNoteRefSync(archiveDir, archive, ref);
+  }
+  if (!archive) return null;
 
   const workById = new Map();
   for (const w of archive.works || []) workById.set(w.id, w);

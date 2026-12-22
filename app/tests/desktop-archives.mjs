@@ -263,12 +263,9 @@ try {
           `Words typed during archive switch seeding must be saved to disk, got: ${savedOldChapter}`
         );
 
-        // 3. Open an unsaved Memory entry composer and try switching -> Stay cancels switch and preserves text!
+        // 3. Write on today and try switching -> Stay cancels switch and preserves text!
         await mainPage.evaluate(() => { window.location.hash = '#human-memory'; });
-        const newEntryBtn = mainPage.locator('.live-inline-cmd, .live-empty .live-action').first();
-        await newEntryBtn.waitFor({ state: 'visible', timeout: 25000 });
-        await newEntryBtn.click();
-        const memBody = mainPage.locator('form.live-mem-form textarea');
+        const memBody = mainPage.locator('.today .db-write');
         await memBody.waitFor({ state: 'visible', timeout: 20000 });
         await memBody.fill('Half-written note that must not vanish on archive switch.');
 

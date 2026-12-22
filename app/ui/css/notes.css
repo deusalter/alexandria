@@ -1,0 +1,160 @@
+/* The bar over selected words, and the form a note is written in (js/notes.js). Theme tokens only. */
+
+/* Selection toolbar buttons */
+.selbar {
+  border-radius: 0;
+}
+.selbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  white-space: nowrap;
+  border-radius: 0;
+}
+
+/* Right-margin note actions (quiet until hover or focus-within) */
+.note .live-note-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity var(--dur, 180ms) var(--ease, ease);
+}
+.note:hover .live-note-acts,
+.note:focus-within .live-note-acts,
+.note.editing .live-note-acts {
+  opacity: 1;
+}
+@media (hover: none) {
+  .note .live-note-acts {
+    opacity: 1;
+  }
+}
+
+.live-note-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 3px 8px;
+  font: 12px var(--f-label);
+  color: var(--ink-soft);
+  background: transparent;
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-radius: 0;
+  white-space: nowrap;
+}
+.live-note-act:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.live-note-act.live-note-del:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.live-note-act:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+/* Note composer & inline editor controls */
+.note-input {
+  display: block;
+  width: 100%;
+  background: var(--leaf);
+  color: var(--ink-you, var(--ink));
+  border: 1px solid var(--p-you);
+  border-radius: 0;
+  resize: vertical;
+}
+.note-input::placeholder {
+  color: var(--ink-soft);
+}
+
+.live-note-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.live-note-save {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  font: 600 12.5px var(--f-label);
+  background: var(--accent);
+  color: var(--leaf);
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  white-space: nowrap;
+}
+.live-note-save:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.live-note-save:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.live-note-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  font: 12.5px var(--f-label);
+  color: var(--ink);
+  background: transparent;
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-radius: 0;
+  white-space: nowrap;
+}
+.live-note-cancel:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.live-note-cancel:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.live-note-err {
+  margin-top: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.live-note-err[hidden] {
+  display: none;
+}
+
+/* Your memory -> Your notes in books action buttons & inline editor */
+.hn .live-note-acts {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hn .live-note-acts[hidden] {
+  display: none;
+}
+.live-hn-edit {
+  margin: 8px 0 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.live-hn-input {
+  min-height: 76px;
+  padding: 8px 10px;
+  font-size: 16px;
+  line-height: 1.45;
+}
