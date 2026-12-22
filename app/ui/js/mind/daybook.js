@@ -210,6 +210,9 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
+  if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
+    import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
+  }
   if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
