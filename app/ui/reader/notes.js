@@ -34,19 +34,51 @@ export function makeNotes(o) {
 
   // Writes follow each other, one note at a time. What could not be written stays on the page and says so.
   function save(page, m, text, done) {
+    if (m.conflict) return m.chain || Promise.resolve();
     m.chain = safe.during((m.chain || Promise.resolve()).then(async () => {
-      const was = m.id; if (m.gone) return; if (text === m.note && text && !m.draft) return kept(page, m, was, text);
+      const was = m.id; if (m.gone || m.conflict) return; if (text === m.note && text && !m.draft) return kept(page, m, was, text);
+      const rev = m.rev ? { rev: m.rev } : {};
       try {
         if (!text.trim()) {                          // emptied: the mark stays, the note goes, once you have left it
           if (!done) return; if (m.draft) return discard(page, m);
-          if (m.note) { await ctx.api('PATCH', url(m), { note: '', kind: 'mark' }); m.note = ''; memory(m, { note: '', kind: 'mark' }); }
+          if (m.note) { const { annotation } = await ctx.api('PATCH', url(m), { note: '', kind: 'mark', ...rev }); m.note = ''; m.rev = annotation.rev; memory(m, { note: '', kind: 'mark', rev: annotation.rev }); }
           return drop(page, m);
         }
-        if (m.draft) await create(page, m, text); else { await ctx.api('PATCH', url(m), { note: text, kind: 'note' }); memory(m, { note: text, kind: 'note' }); }
-        m.note = text; m._words?.removeAttribute('data-unsaved'); kept(page, m, was, text);
-      } catch (e) { m._words?.setAttribute('data-unsaved', ''); o.say('Your note could not be saved. It is still here.', { word: 'Try again', fn: () => save(page, m, m._words.innerText.replace(/\n$/, ''), true) }); }
+        if (m.draft) await create(page, m, text); else { const { annotation } = await ctx.api('PATCH', url(m), { note: text, kind: 'note', ...rev }); m.rev = annotation.rev; memory(m, { note: text, kind: 'note', rev: annotation.rev }); }
+        m.note = text; m._words?.removeAttribute('data-unsaved'); clearConflict(m); kept(page, m, was, text);
+      } catch (e) {
+        if (e.status === 409 && e.data?.annotation) { showConflict(page, m, e.data.annotation); return; }
+        m._words?.setAttribute('data-unsaved', '');
+        o.say('Your note could not be saved. It is still here.', { word: 'Try again', fn: () => save(page, m, m._words.innerText.replace(/\n$/, ''), true) });
+      }
     }));
     return m.chain;
+  }
+  function clearConflict(m) { m.conflict = false; m._words?.parentElement?.querySelector('.note-conflict')?.remove(); }
+  // Changed elsewhere: keep the person's own words untouched and show the newer text beside them, never choosing for them.
+  function showConflict(page, m, cur) {
+    m.note = cur.note || ''; m.rev = cur.rev || null; memory(m, { note: m.note, kind: cur.kind, rev: m.rev });
+    const hostEl = m._words?.parentElement; if (!hostEl) return;
+    clearConflict(m); m.conflict = true; m._words.setAttribute('data-unsaved', '');
+    const useNewer = () => { clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id); if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
+    const keepBoth = async () => {
+      const mine = m._words.innerText.replace(/\n$/, '');
+      if (!mine.trim()) return useNewer();
+      const extra = { id: fresh(), draft: true, note: '', block: m.block, start: m.start, end: m.end, quote: m.quote };
+      add(page, extra);
+      try { await create(page, extra, mine); } catch { discard(page, extra); o.say('Your note could not be saved. It is still here.'); return; }
+      flow().add(page, 'right', item(page, extra)); useNewer();
+    };
+    const replaceMine = () => { clearConflict(m); save(page, m, m._words.innerText.replace(/\n$/, ''), true); };
+    hostEl.append(h('div', { class: 'note-conflict', role: 'region', 'aria-label': 'Changed elsewhere' },
+      h('div', { class: 'nc-head' }, 'Changed elsewhere'),
+      h('div', { class: 'nc-body' }, m.note || '(emptied)'),
+      h('div', { class: 'nc-acts' },
+        h('button', { type: 'button', onclick: keepBoth }, 'Keep both'),
+        h('button', { type: 'button', onclick: replaceMine }, 'Keep mine'),
+        h('button', { type: 'button', onclick: useNewer }, 'Use newer'))));
+    o.say('This note changed elsewhere. Both versions are kept here.');
+    flow().settle(page);
   }
   // The archive has them. What was typed meanwhile is still only here.
   function kept(page, m, was, saved) { const now = m._words?.innerText.replace(/\n$/, ''); safe.drop(was); if (now?.trim() && now !== saved) safe.put(m.id, { ...text(m), textId: page.id, note: now }); }
@@ -54,7 +86,7 @@ export function makeNotes(o) {
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
   async function create(page, m, note) {
     const { annotation } = await ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}) });
-    rename(page, m, annotation.id); m.draft = false; m.note = note || ''; m.date = annotation.date;
+    rename(page, m, annotation.id); m.draft = false; m.note = note || ''; m.date = annotation.date; m.rev = annotation.rev || null;
     ctx.remember?.('add', annotation);
   }
   function memory(m, patch) { ctx.remember?.('change', { id: m.id, ...patch }); }
@@ -68,7 +100,12 @@ export function makeNotes(o) {
 
   async function remove(page, m) {
     const kept = { ...text(m), textId: page.id }, note = m.note; m.gone = true; discard(page, m); page.col.focus({ preventScroll: true });
-    try { await (m.chain || null); if (m.draft) return; await ctx.api('DELETE', url(m)); ctx.remember?.('remove', { id: m.id }); } catch (e) { m.gone = false; page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (note) flow().add(page, 'right', item(page, m)); flow().settle(page); o.say('It could not be removed.'); return; }
+    try { await (m.chain || null); if (m.draft) return; const delUrl = m.rev ? `${url(m)}?rev=${encodeURIComponent(m.rev)}` : url(m); await ctx.api('DELETE', delUrl); ctx.remember?.('remove', { id: m.id }); } catch (e) {
+      m.gone = false;
+      if (e.status === 409 && e.data?.annotation) { const cur = e.data.annotation; m.note = cur.note || ''; m.rev = cur.rev || null; memory(m, cur); }
+      page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (m.note || note) flow().add(page, 'right', item(page, m)); flow().settle(page);
+      o.say(e.status === 409 ? 'This note changed elsewhere. The newer version is shown.' : 'It could not be removed.'); return;
+    }
     o.say('Removed.', { word: 'Undo', fn: async function again() { const back = { id: fresh(), draft: true, note: '', block: kept.block, start: kept.start, end: kept.end, quote: kept.quote }; add(page, back); try { await create(page, back, note); } catch { discard(page, back); o.say('It could not be brought back.', { word: 'Try again', fn: again }); return; } if (note) flow().add(page, 'right', item(page, back)); flow().settle(page); } });
   }
 

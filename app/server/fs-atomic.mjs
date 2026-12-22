@@ -169,6 +169,30 @@ export function contentRevision(textOrBuf) {
 }
 
 /**
+ * Deterministic revision hash of an annotation's text and fields.
+ * Excludes derived/storage fields (such as `rev`, `workId`, `targetType`) so raw JSONL
+ * rows and SQLite-normalized annotation objects always yield the exact same hash.
+ */
+export function annotationRevision(ann) {
+  if (!ann || typeof ann !== 'object') return null;
+  const quote = typeof ann.quote === 'string' ? ann.quote : '';
+  const start = typeof ann.start === 'number' && Number.isFinite(ann.start) ? ann.start : 0;
+  const end = typeof ann.end === 'number' && Number.isFinite(ann.end) ? ann.end : start + quote.length;
+  const canonical = {
+    id: typeof ann.id === 'string' ? ann.id : '',
+    kind: typeof ann.kind === 'string' && ann.kind ? ann.kind : 'note',
+    target: typeof ann.target === 'string' ? ann.target : (typeof ann.block === 'string' ? ann.block : ''),
+    quote,
+    start,
+    end,
+    note: typeof ann.note === 'string' ? ann.note : '',
+    motifs: Array.isArray(ann.motifs) ? ann.motifs.map(String) : [],
+    links: Array.isArray(ann.links) ? ann.links.map(String) : [],
+  };
+  return contentRevision(JSON.stringify(canonical));
+}
+
+/**
  * Crash-safe atomic file write:
  * 1. Open a unique temp file in the same directory exclusively ('wx').
  * 2. Write all bytes and fsync the file handle before closing.

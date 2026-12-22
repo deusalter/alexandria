@@ -1,0 +1,306 @@
+// Overwrite safety for Reader notes (annotations) and linked notes:
+// - Revision hashes go out with GET and return on PATCH / DELETE / PUT
+// - Stale revisions answer 409 with the current note and write nothing
+// - Unconfirmed overwrites without a revision back up the replaced content to .trash/ first
+// - Two Reader windows editing the same note keep both versions without overwriting either
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer } from '../server/index.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { atomicWriteJson } from '../server/fs-atomic.mjs';
+import { authenticateContext, launchBrowser } from './ui-harness.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${err && err.message ? err.message : String(err)}`);
+  }
+}
+
+async function api(srv, method, urlPath, body) {
+  const res = await fetch(`http://${srv.host}:${srv.port}${urlPath}`, {
+    method,
+    headers: {
+      'X-Alexandria-Token': srv.token,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: res.status, json, text };
+}
+
+async function listTrash(archiveDir) {
+  try {
+    return (await fs.readdir(path.join(archiveDir, '.trash'))).sort();
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+async function waitFor(fn, ms = 6000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await fn();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return null;
+}
+
+const tmpArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-notes-overwrite-'));
+let srv = null;
+let browser = null;
+
+try {
+  await ensureArchiveLayout(tmpArchive);
+  const workDir = path.join(tmpArchive, 'books', 'w-harbour');
+  await fs.mkdir(path.join(workDir, 'text'), { recursive: true });
+  await atomicWriteJson(path.join(workDir, 'meta.json'), {
+    id: 'w-harbour',
+    title: 'Harbour Ledger',
+    short: 'Harbour Ledger',
+    author: 'M. Lindholm',
+    year: 1912,
+    textIds: ['t-harbour-1'],
+    anchorTexts: ['t-harbour-1'],
+  });
+  await atomicWriteJson(path.join(workDir, 'text', '001.json'), {
+    id: 't-harbour-1',
+    n: 1,
+    title: 'Chapter I',
+    blocks: [
+      { id: 't-harbour-1:1', kind: 'p', text: 'Every stone along the northern quay carried a shallow mark cut above the spring tide.' },
+      { id: 't-harbour-1:2', kind: 'p', text: 'By midnight the bells answered each other from opposite sides of the strait.' },
+    ],
+    footnotes: [],
+  });
+
+  srv = await startServer({ archiveDir: tmpArchive, port: 0 });
+  srv.baseUrl = `http://${srv.host}:${srv.port}`;
+
+  // 1. Reader annotations: rev on GET, 409 on stale PATCH and DELETE, trash backup on unconfirmed overwrite
+  await check('Reader annotations enforce rev on PATCH/DELETE and trash replaced lines when rev is omitted', async () => {
+    const created = await api(srv, 'POST', '/api/annotations', {
+      textId: 't-harbour-1',
+      block: 't-harbour-1:1',
+      start: 0,
+      end: 11,
+      quote: 'Every stone',
+      kind: 'note',
+      note: 'Original note',
+    });
+    assert.equal(created.status, 201);
+    const annId = created.json.annotation.id;
+    const rev0 = created.json.annotation.rev;
+    assert.ok(typeof rev0 === 'string' && rev0.length === 32, `Expected 32-char rev, got ${rev0}`);
+
+    // GET /api/texts/:id and GET /api/corpus.json both carry the exact same rev
+    const fromText = await api(srv, 'GET', '/api/texts/t-harbour-1');
+    assert.equal(fromText.status, 200);
+    assert.equal(fromText.json.annotations[0].rev, rev0);
+
+    const fromCorpus = await api(srv, 'GET', '/api/corpus.json');
+    assert.equal(fromCorpus.status, 200);
+    assert.equal(fromCorpus.json.annotations.find((a) => a.id === annId).rev, rev0);
+
+    // Concurrent PATCHes with the same rev: one wins (200), one gets 409 with current annotation
+    const [p1, p2] = await Promise.all([
+      api(srv, 'PATCH', `/api/annotations/${annId}`, { note: 'Writer A text', rev: rev0 }),
+      api(srv, 'PATCH', `/api/annotations/${annId}`, { note: 'Writer B text', rev: rev0 }),
+    ]);
+    const winner = p1.status === 200 ? p1 : p2;
+    const loser = p1.status === 409 ? p1 : p2;
+    assert.equal(winner.status, 200);
+    assert.equal(loser.status, 409);
+    assert.equal(loser.json.conflict, true);
+    assert.equal(loser.json.annotation.note, winner.json.annotation.note);
+    assert.equal(loser.json.currentRev, winner.json.annotation.rev);
+    assert.notEqual(winner.json.annotation.rev, rev0);
+
+    // Stale DELETE with old rev -> 409 and note still intact on disk
+    const staleDel = await api(srv, 'DELETE', `/api/annotations/${annId}?rev=${encodeURIComponent(rev0)}`);
+    assert.equal(staleDel.status, 409);
+    assert.equal(staleDel.json.conflict, true);
+    assert.equal(staleDel.json.annotation.note, winner.json.annotation.note);
+
+    // Unconfirmed PATCH without rev succeeds AND copies the replaced line into .trash/ first
+    const trashBefore = await listTrash(tmpArchive);
+    const unconfirmed = await api(srv, 'PATCH', `/api/annotations/${annId}`, { note: 'Agent overwrite without rev' });
+    assert.equal(unconfirmed.status, 200);
+    const trashAfterPatch = await listTrash(tmpArchive);
+    const addedTrash = trashAfterPatch.filter((f) => !trashBefore.includes(f));
+    assert.equal(addedTrash.length, 1, 'Expected replaced annotation line copied to .trash/');
+    const trashedLine = await fs.readFile(path.join(tmpArchive, '.trash', addedTrash[0]), 'utf8');
+    assert.ok(trashedLine.includes(winner.json.annotation.note), 'Trash copy must contain replaced note text');
+
+    // Add a second note, then unconfirmed DELETE of the first backs up the removed line to .trash/
+    const second = await api(srv, 'POST', '/api/annotations', {
+      textId: 't-harbour-1',
+      block: 't-harbour-1:2',
+      start: 0,
+      end: 11,
+      quote: 'By midnight',
+      kind: 'note',
+      note: 'Second note',
+    });
+    assert.equal(second.status, 201);
+    const trashBeforeDel = await listTrash(tmpArchive);
+    const unconfirmedDel = await api(srv, 'DELETE', `/api/annotations/${annId}`);
+    assert.equal(unconfirmedDel.status, 200);
+    const trashAfterDel = await listTrash(tmpArchive);
+    const addedDelTrash = trashAfterDel.filter((f) => !trashBeforeDel.includes(f));
+    assert.equal(addedDelTrash.length, 1, 'Expected unconfirmed DELETE line backed up to .trash/');
+    const trashedDelLine = await fs.readFile(path.join(tmpArchive, '.trash', addedDelTrash[0]), 'utf8');
+    assert.ok(trashedDelLine.includes('Agent overwrite without rev'));
+
+    // Confirmed DELETE with matching rev succeeds cleanly
+    const confirmedDel = await api(
+      srv,
+      'DELETE',
+      `/api/annotations/${second.json.annotation.id}?rev=${encodeURIComponent(second.json.annotation.rev)}`
+    );
+    assert.equal(confirmedDel.status, 200);
+  });
+
+  // 2. Linked notes: hash-based expectedRev catches same-mtime / clock-back external edits; unconfirmed writes trash first
+  await check('Linked notes compare by content hash even when mtime matches and trash unconfirmed overwrites', async () => {
+    const created = await api(srv, 'POST', '/api/notes/file', {
+      path: 'journal/watch.md',
+      content: 'Initial linked note\n',
+    });
+    assert.equal(created.status, 201);
+    const rev0 = created.json.note.rev;
+    const mtime0 = created.json.note.mtimeMs;
+    assert.ok(typeof rev0 === 'string' && rev0.length === 32, `Expected 32-char note rev, got ${rev0}`);
+
+    // Externally modify the file AND reset its mtime to the exact original timestamp (simulating clock step-back / <5ms edit)
+    const noteDiskPath = path.join(tmpArchive, 'memory', 'notes', 'journal', 'watch.md');
+    await fs.writeFile(noteDiskPath, 'External editor words\n', 'utf8');
+    const sameDate = new Date(mtime0);
+    await fs.utimes(noteDiskPath, sameDate, sameDate);
+
+    // Save with stale expectedRev -> 409 even though mtime matches!
+    const conflict = await api(srv, 'PUT', '/api/notes/file', {
+      path: 'journal/watch.md',
+      content: 'In-app stale save\n',
+      expectedRev: rev0,
+      expectedMtimeMs: mtime0,
+    });
+    assert.equal(conflict.status, 409, `Expected 409 on hash mismatch despite equal mtime, got ${conflict.status}`);
+    assert.equal(conflict.json.conflict, true);
+    assert.equal(conflict.json.currentContent, 'External editor words\n');
+    assert.equal(await fs.readFile(noteDiskPath, 'utf8'), 'External editor words\n', 'External words must stay untouched');
+
+    // Unconfirmed save (omitting expectedRev, even with matching mtime) backs up external words to .trash/ first
+    const trashBefore = await listTrash(tmpArchive);
+    const unconfirmed = await api(srv, 'PUT', '/api/notes/file', {
+      path: 'journal/watch.md',
+      content: 'Unconfirmed overwrite\n',
+      expectedMtimeMs: mtime0,
+    });
+    assert.equal(unconfirmed.status, 200);
+    const trashAfter = await listTrash(tmpArchive);
+    const added = trashAfter.filter((f) => !trashBefore.includes(f));
+    assert.equal(added.length, 1, 'Expected unconfirmed linked-note overwrite copied to .trash/ first');
+    const backedUp = await fs.readFile(path.join(tmpArchive, '.trash', added[0]), 'utf8');
+    assert.equal(backedUp, 'External editor words\n');
+
+    // Confirmed save with matching expectedRev succeeds without creating unnecessary trash
+    const trashBeforeConfirmed = await listTrash(tmpArchive);
+    const confirmed = await api(srv, 'PUT', '/api/notes/file', {
+      path: 'journal/watch.md',
+      content: 'Confirmed next revision\n',
+      expectedRev: unconfirmed.json.note.rev,
+    });
+    assert.equal(confirmed.status, 200);
+    assert.equal((await listTrash(tmpArchive)).length, trashBeforeConfirmed.length);
+  });
+
+  // 3. Browser UI: two Reader windows edit the same note -> 409 keeps both versions on screen, never clobbers!
+  await check('Reader UI keeps both versions on 409 conflict and lets the person keep both on disk', async () => {
+    const seed = await api(srv, 'POST', '/api/annotations', {
+      textId: 't-harbour-1',
+      block: 't-harbour-1:1',
+      start: 0,
+      end: 11,
+      quote: 'Every stone',
+      kind: 'note',
+      note: 'Shared starting note',
+    });
+    assert.equal(seed.status, 201);
+    const annId = seed.json.annotation.id;
+
+    browser = await launchBrowser();
+    const ctx1 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx1, srv);
+    await authenticateContext(ctx2, srv);
+    const p1 = await ctx1.newPage();
+    const p2 = await ctx2.newPage();
+
+    await p1.goto(`${srv.baseUrl}/ui/index.html#reader/t-harbour-1`, { waitUntil: 'load' });
+    await p2.goto(`${srv.baseUrl}/ui/index.html#reader/t-harbour-1`, { waitUntil: 'load' });
+    await p1.waitForSelector(`.note[data-a="${annId}"] .nt`);
+    await p2.waitForSelector(`.note[data-a="${annId}"] .nt`);
+
+    // Window 1 edits and saves
+    await p1.locator(`.note[data-a="${annId}"] .nt`).click();
+    await p1.keyboard.press('Control+A');
+    await p1.keyboard.type('Window one revision');
+    await p1.keyboard.press('Escape');
+    const savedW1 = await waitFor(async () => {
+      const raw = await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8');
+      return raw.includes('Window one revision');
+    });
+    assert.ok(savedW1, 'Window 1 edit should save to disk');
+
+    // Window 2 edits the same stale note and blurs -> must NOT overwrite Window 1!
+    await p2.locator(`.note[data-a="${annId}"] .nt`).click();
+    await p2.keyboard.press('Control+A');
+    await p2.keyboard.type('Window two revision');
+    await p2.keyboard.press('Escape');
+
+    await p2.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 5000 });
+    const mineOnScreen = (await p2.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim();
+    const newerOnScreen = (await p2.locator(`.note[data-a="${annId}"] .note-conflict .nc-body`).innerText()).trim();
+    assert.equal(mineOnScreen, 'Window two revision', 'Person’s own words must stay intact on screen');
+    assert.equal(newerOnScreen, 'Window one revision', 'Newer disk version must be shown alongside');
+
+    // Blur / focus away must NOT silently overwrite Window 1 while conflict is unresolved
+    await p2.locator('.column').click();
+    await p2.waitForTimeout(400);
+    const diskDuringConflict = await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8');
+    assert.ok(diskDuringConflict.includes('Window one revision'), 'Disk must still hold Window 1’s words');
+    assert.ok(!diskDuringConflict.includes('Window two revision'), 'Disk must not be overwritten before user chooses');
+
+    // Click "Keep both" -> both revisions end up safely on disk!
+    await p2.locator(`.note[data-a="${annId}"] .note-conflict button:has-text("Keep both")`).click();
+    const bothOnDisk = await waitFor(async () => {
+      const raw = await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8');
+      return raw.includes('Window one revision') && raw.includes('Window two revision');
+    });
+    assert.ok(bothOnDisk, 'Clicking Keep both must save both versions on disk');
+    assert.equal(await p2.locator(`.note[data-a="${annId}"] .note-conflict`).count(), 0);
+
+    await ctx1.close();
+    await ctx2.close();
+  });
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  if (srv) await srv.close().catch(() => {});
+  await fs.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
+}
+
+console.log(`failed: ${failed}`);
+process.exit(failed === 0 ? 0 : 1);
