@@ -92,7 +92,7 @@ try {
 
     const older = await fetch(`${srv.baseUrl}/api/memory`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...srv.headers },
       body: JSON.stringify({ title: 'Morning at the Breakwater', date: '2024-05-06', body: 'The bell buoy was silent.' }),
     });
     if (!older.ok) throw new Error('Could not write an older entry: ' + older.status);

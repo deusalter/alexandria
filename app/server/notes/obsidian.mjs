@@ -16,6 +16,7 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { importEpubBuffer } from '../epub.mjs';
+import { mergePreservedUserMeta } from '../import/common.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
@@ -93,6 +94,173 @@ function safeNotifyArchive(archiveDir) {
   } catch {
     // Non-fatal if unified archive index is not active
   }
+}
+
+async function renameWithRetry(srcAbs, dstAbs) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await fsp.rename(srcAbs, dstAbs);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+async function removeWithRetry(targetAbs) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await fsp.rm(targetAbs, { force: true });
+      return true;
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Recover any interrupted two-phase manuscript chapter renames recorded in
+ * `<msDir>/.reorg-plan.json` before reading `manuscript.json` or scanning `msDir`.
+ *
+ * Phases:
+ * - `phase-a`: roll back any already-moved `tmpFile -> oldFile` (never overwriting an existing file).
+ * - `phase-b`: finish any remaining `tmpFile -> newFile` (never touching `oldFile` and never overwriting
+ *   an existing file), then update `manuscript.json` / manifest pointers if not already stamped with `reorgId`.
+ * - `done`: all file renames completed; touch ZERO chapter files, only finish metadata/manifest if
+ *   not yet stamped with `reorgId`, then remove `.reorg-plan.json`.
+ */
+async function recoverPendingChapterRenames(msDir, metaPath, { msId = null, vaultFiles = null, journalFile = null } = {}) {
+  const planPath = safeResolve(msDir, '.reorg-plan.json');
+  const plan = await readJsonIfExists(planPath, null).catch(() => null);
+  if (!plan || !Array.isArray(plan.renames)) return;
+
+  const phase = typeof plan.phase === 'string' ? plan.phase : 'legacy';
+  const reorgId = typeof plan.reorgId === 'string' && plan.reorgId ? plan.reorgId : null;
+  const planMsId = msId || plan.msId || null;
+
+  if (phase === 'phase-a') {
+    // Roll back any files moved to tmpFile during Phase A back to oldFile without overwriting
+    let allClean = true;
+    for (const r of plan.renames) {
+      if (!r || !r.oldFile || !r.tmpFile) continue;
+      const oldAbs = safeResolve(msDir, r.oldFile);
+      const tmpAbs = safeResolve(msDir, r.tmpFile);
+      if (await statIfExists(tmpAbs)) {
+        if (!(await statIfExists(oldAbs))) {
+          await renameWithRetry(tmpAbs, oldAbs);
+        } else {
+          allClean = false;
+        }
+      }
+    }
+    if (allClean) {
+      await removeWithRetry(planPath);
+    }
+    return;
+  }
+
+  // `phase-b`, `done`, or `legacy`: NEVER move oldFile -> tmpFile!
+  // For `phase-b` / `legacy`, only finish any remaining tmpFile -> newFile without overwriting existing files.
+  let hasUnresolvedCollision = false;
+  if (phase !== 'done') {
+    for (const r of plan.renames) {
+      if (!r || !r.tmpFile || !r.newFile) continue;
+      const tmpAbs = safeResolve(msDir, r.tmpFile);
+      const newAbs = safeResolve(msDir, r.newFile);
+      if (await statIfExists(tmpAbs)) {
+        if (!(await statIfExists(newAbs))) {
+          await renameWithRetry(tmpAbs, newAbs);
+        } else {
+          hasUnresolvedCollision = true;
+        }
+      }
+    }
+  }
+
+  if (hasUnresolvedCollision) return;
+
+  // Update manuscript.json file pointers ONLY if it was not already updated for this reorgId
+  const meta = await readJsonIfExists(metaPath, null).catch(() => null);
+  const metaAlreadyApplied = Boolean(reorgId && meta && meta.lastReorgId === reorgId);
+  if (meta && Array.isArray(meta.chapters) && !metaAlreadyApplied) {
+    const byOld = new Map(
+      plan.renames
+        .filter((r) => r && r.oldFile && r.newFile)
+        .map((r) => [r.oldFile.toLowerCase(), r])
+    );
+    let touched = false;
+    for (const ch of meta.chapters) {
+      if (ch && typeof ch.file === 'string') {
+        const entry = byOld.get(ch.file.toLowerCase());
+        if (entry && entry.newFile !== ch.file) {
+          ch.file = entry.newFile;
+          if (entry.newId) ch.id = entry.newId;
+          if (typeof entry.newN === 'number') ch.n = entry.newN;
+          touched = true;
+        }
+      }
+    }
+    if (touched || reorgId) {
+      if (reorgId) meta.lastReorgId = reorgId;
+      await atomicWriteJson(metaPath, meta);
+    }
+  }
+
+  // Update manifest pointers for any tracked vault chapters whose journal update hadn't run before crash
+  if (vaultFiles && planMsId) {
+    if (Array.isArray(plan.journalEntries) && plan.journalEntries.length > 0) {
+      for (const je of plan.journalEntries) {
+        if (!je || !je.relPath || !je.record || typeof je.record !== 'object') continue;
+        const cur = vaultFiles[je.relPath];
+        if (reorgId && cur && cur.reorgId === reorgId) continue;
+        const updatedRec = {
+          ...je.record,
+          ...(reorgId ? { reorgId } : {}),
+        };
+        if (typeof journalFile === 'function') {
+          await journalFile(je.relPath, updatedRec);
+        } else {
+          vaultFiles[je.relPath] = updatedRec;
+        }
+      }
+    } else {
+      for (const r of plan.renames) {
+        if (!r || !r.oldFile || !r.newFile || !r.relPath) continue;
+        const rec = vaultFiles[r.relPath];
+        if (!rec || rec.action !== 'manuscript') continue;
+        if (reorgId && rec.reorgId === reorgId) continue;
+        const expectedOld = `manuscripts/${planMsId}/${r.oldFile}`;
+        if (typeof rec.destRelPath === 'string' && rec.destRelPath.toLowerCase() === expectedOld.toLowerCase()) {
+          const updatedRec = {
+            ...rec,
+            destRelPath: `manuscripts/${planMsId}/${r.newFile}`,
+            ...(r.newId ? { chapterId: r.newId } : {}),
+            ...(typeof r.newN === 'number' ? { chapterN: r.newN } : {}),
+            ...(reorgId ? { reorgId } : {}),
+          };
+          if (typeof journalFile === 'function') {
+            await journalFile(r.relPath, updatedRec);
+          } else {
+            vaultFiles[r.relPath] = updatedRec;
+          }
+        }
+      }
+    }
+  }
+
+  await removeWithRetry(planPath);
 }
 
 async function atomicCopyFileStream(srcAbs, destAbs) {
@@ -974,6 +1142,12 @@ export async function importObsidianVault(
 
       const msDir = safeResolve(archiveDir, 'manuscripts', msId);
       const metaPath = safeResolve(msDir, 'manuscript.json');
+      await ensureDir(msDir);
+      await recoverPendingChapterRenames(msDir, metaPath, {
+        msId,
+        vaultFiles: vaultEntry.files,
+        journalFile,
+      });
       const existingMeta = await readJsonIfExists(metaPath, null);
 
       // Read all chapters read-only to compute ordering, titles, hashes, and word counts
@@ -1089,11 +1263,15 @@ export async function importObsidianVault(
 
           if (trackedDestRel && trackedDestRel.startsWith(`manuscripts/${msId}/`)) {
             destFile = trackedDestRel.slice(`manuscripts/${msId}/`.length);
-            prevChMeta =
-              existingChapters.find((c) => c && c.file && c.file.toLowerCase() === destFile.toLowerCase()) ||
-              (cls.prev?.chapterId
-                ? existingChapters.find((c) => c && c.id === cls.prev.chapterId)
-                : null);
+            prevChMeta = existingChapters.find(
+              (c) => c && c.file && c.file.toLowerCase() === destFile.toLowerCase()
+            );
+            if (!prevChMeta && cls.prev?.chapterId && !(await statIfExists(safeResolve(msDir, destFile)))) {
+              const byId = existingChapters.find(
+                (c) => c && c.id === cls.prev.chapterId && (!c.file || !handledExistingFiles.has(c.file.toLowerCase()))
+              );
+              if (byId) prevChMeta = byId;
+            }
             if (prevChMeta && typeof prevChMeta.file === 'string' && prevChMeta.file) {
               destFile = prevChMeta.file;
             }
@@ -1219,7 +1397,20 @@ export async function importObsidianVault(
         }
       }
 
-      // B1: preserve any chapters written directly in Alexandria that are not owned by a vault file
+      // B1: preserve any chapters written directly in Alexandria (or vault chapters temporarily
+      // absent from the vault) so neither text nor manifest tracking is lost across re-imports.
+      const trackedByFileLower = new Map();
+      const trackedByChapterId = new Map();
+      for (const [relPath, rec] of Object.entries(vaultEntry.files)) {
+        if (!rec || rec.action !== 'manuscript' || rec.manuscriptId !== msId) continue;
+        if (typeof rec.destRelPath === 'string' && rec.destRelPath.startsWith(`manuscripts/${msId}/`)) {
+          trackedByFileLower.set(rec.destRelPath.slice(`manuscripts/${msId}/`.length).toLowerCase(), { relPath, rec });
+        }
+        if (typeof rec.chapterId === 'string' && rec.chapterId) {
+          trackedByChapterId.set(rec.chapterId, { relPath, rec });
+        }
+      }
+
       for (const existingCh of existingChapters) {
         if (!existingCh || typeof existingCh !== 'object') continue;
         const fileKey = typeof existingCh.file === 'string' ? existingCh.file.toLowerCase() : '';
@@ -1227,19 +1418,29 @@ export async function importObsidianVault(
           continue;
         }
         let diskWords = Number(existingCh.words) || 0;
+        let fileExistsOnDisk = false;
         if (existingCh.file) {
           try {
             const diskText = await fsp.readFile(safeResolve(msDir, existingCh.file), 'utf8');
             diskWords = wordCount(diskText);
+            fileExistsOnDisk = true;
           } catch {}
         }
+        const owner = (fileKey && trackedByFileLower.get(fileKey)) || (existingCh.id && trackedByChapterId.get(existingCh.id)) || null;
+        // Skip empty ghost entries whose file does not exist on disk and whose vault source is gone
+        if (!fileExistsOnDisk && owner) continue;
+
         msWords += diskWords;
-        chapterMetaEntries.push({
+        const preservedObj = {
           ...existingCh,
           manuscriptId: msId,
           n: chapterMetaEntries.length + 1,
           words: diskWords,
-        });
+        };
+        chapterMetaEntries.push(preservedObj);
+        if (owner) {
+          vaultChapterRelByEntry.set(preservedObj, { relPath: owner.relPath, manifestRecord: owner.rec });
+        }
       }
 
       // N1: keep `n`, `id` (`<msId>/<nn>`), and the leading `<nn>-` filename prefix strictly aligned
@@ -1308,39 +1509,102 @@ export async function importObsidianVault(
         }
       }
 
+      const reorgPlanPath = safeResolve(msDir, '.reorg-plan.json');
+      const reorgId = plannedRenames.length > 0
+        ? `reorg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
+        : null;
       if (plannedRenames.length > 0) {
-        const renameWithRetry = async (srcAbs, dstAbs) => {
-          let lastErr = null;
-          for (let attempt = 0; attempt < 6; attempt++) {
-            try {
-              await fsp.rename(srcAbs, dstAbs);
-              return;
-            } catch (err) {
-              lastErr = err;
-              if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
-                await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
-                continue;
-              }
-              throw err;
+        const finalFileByEntry = new Map(plannedRenames.map((r) => [r.entryObj, r.newFile]));
+        const planEntries = plannedRenames.map((r) => {
+          const tracked = vaultChapterRelByEntry.get(r.entryObj);
+          return {
+            oldFile: r.oldFile,
+            tmpFile: r.tmpFile,
+            newFile: r.newFile,
+            newId: r.entryObj.id,
+            newN: r.entryObj.n,
+            ...(tracked?.relPath ? { relPath: tracked.relPath } : {}),
+          };
+        });
+        const journalEntries = [];
+        for (const entryObj of chapterMetaEntries) {
+          const tracked = vaultChapterRelByEntry.get(entryObj);
+          if (!tracked) continue;
+          const postFile = finalFileByEntry.get(entryObj) || entryObj.file;
+          journalEntries.push({
+            relPath: tracked.relPath,
+            record: {
+              ...tracked.manifestRecord,
+              destRelPath: `manuscripts/${msId}/${postFile}`,
+              chapterId: entryObj.id,
+              chapterN: entryObj.n,
+              reorgId,
+            },
+          });
+        }
+        // Persist rename plan (phase-a) before moving any file so an interrupted import recovers cleanly
+        await atomicWriteJson(reorgPlanPath, {
+          reorgId,
+          msId,
+          phase: 'phase-a',
+          renames: planEntries,
+          journalEntries,
+        });
+        // Phase A: move all shifting files to unique temp names so swaps/shifts never collide
+        try {
+          for (const r of plannedRenames) {
+            const oldAbs = safeResolve(msDir, r.oldFile);
+            if (await statIfExists(oldAbs)) {
+              await renameWithRetry(oldAbs, safeResolve(msDir, r.tmpFile));
+              r.movedToTmp = true;
             }
           }
-          throw lastErr;
-        };
-        // Phase A: move all shifting files to unique temp names so swaps/shifts never collide
-        for (const r of plannedRenames) {
-          const oldAbs = safeResolve(msDir, r.oldFile);
-          if (await statIfExists(oldAbs)) {
-            await renameWithRetry(oldAbs, safeResolve(msDir, r.tmpFile));
-            r.movedToTmp = true;
+        } catch (phaseAErr) {
+          // Roll back any Phase A moves so chapters stay intact at their original paths
+          let rollbackClean = true;
+          for (const r of plannedRenames) {
+            if (!r.movedToTmp) continue;
+            try {
+              const oldAbs = safeResolve(msDir, r.oldFile);
+              if (!(await statIfExists(oldAbs))) {
+                await renameWithRetry(safeResolve(msDir, r.tmpFile), oldAbs);
+              }
+            } catch {
+              rollbackClean = false;
+            }
           }
+          if (rollbackClean) {
+            await removeWithRetry(reorgPlanPath);
+          }
+          throw phaseAErr;
         }
-        // Phase B: move all temp files to their final aligned `<nn>-<slug>.md` names
+        // Transition to phase-b before placing any final files
+        await atomicWriteJson(reorgPlanPath, {
+          reorgId,
+          msId,
+          phase: 'phase-b',
+          renames: planEntries,
+          journalEntries,
+        });
+        // Phase B: move all temp files to their final aligned `<nn>-<slug>.md` names (never overwriting)
         for (const r of plannedRenames) {
           if (r.movedToTmp) {
-            await renameWithRetry(safeResolve(msDir, r.tmpFile), safeResolve(msDir, r.newFile));
+            const newAbs = safeResolve(msDir, r.newFile);
+            if (await statIfExists(newAbs)) {
+              throw new Error(`Refusing to overwrite existing chapter file "${r.newFile}" during reorganization.`);
+            }
+            await renameWithRetry(safeResolve(msDir, r.tmpFile), newAbs);
           }
           r.entryObj.file = r.newFile;
         }
+        // Mark file moves complete so recovery never replays renames if interrupted before manuscript.json
+        await atomicWriteJson(reorgPlanPath, {
+          reorgId,
+          msId,
+          phase: 'done',
+          renames: planEntries,
+          journalEntries,
+        });
       }
 
       for (let idx = 0; idx < chapterMetaEntries.length; idx++) {
@@ -1352,6 +1616,7 @@ export async function importObsidianVault(
             destRelPath: `manuscripts/${msId}/${entryObj.file}`,
             chapterId: entryObj.id,
             chapterN: entryObj.n,
+            ...(reorgId ? { reorgId } : {}),
           });
         }
       }
@@ -1371,8 +1636,12 @@ export async function importObsidianVault(
         characters: Array.isArray(existingMeta?.characters) ? existingMeta.characters : [],
         motifs: Array.isArray(existingMeta?.motifs) ? existingMeta.motifs : [],
         chapters: chapterMetaEntries,
+        ...(reorgId ? { lastReorgId: reorgId } : {}),
       };
       await atomicWriteJson(metaPath, nextMeta);
+      if (plannedRenames.length > 0) {
+        await removeWithRetry(reorgPlanPath);
+      }
 
       manuscriptsOut.push({
         id: msId,
@@ -1455,47 +1724,162 @@ export async function importObsidianVault(
           if (file.ext === '.epub') {
             // B5: stage EPUB extraction inside `.alexandria/` (invisible to agents), write the
             // exclusion to `privacy/exclusions.json` FIRST, then atomically move into `books/`.
+            // When updating an already-imported EPUB (`cls.status === 'changed' && cls.prev?.workId`),
+            // keep the existing `workId` and `workSlug` (so text IDs and highlights stay attached),
+            // preserve all user-edited & custom fields in `meta.json`, and move the replaced book
+            // folder to `trash/books/` instead of deleting it.
+            const isInPlaceUpdate = cls.status === 'changed' && Boolean(cls.prev?.workId);
+            const targetWorkId = isInPlaceUpdate ? cls.prev.workId : null;
             const stageDir = safeResolve(archiveDir, '.alexandria', `.epub-stage-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
             let imported;
+            let finalWorkId;
+            let finalTitle;
             try {
               const stageBooks = path.join(stageDir, 'books');
               await ensureDir(stageBooks);
-              // Mirror existing book directory names so importEpubBuffer allocates a collision-free workId
+              // Mirror existing book directory names (excluding targetWorkId on in-place update)
               for (const existingId of reservedWorkIds) {
+                if (isInPlaceUpdate && existingId === targetWorkId) continue;
                 await ensureDir(path.join(stageBooks, existingId));
               }
-              imported = await importEpubBuffer(stageDir, buf, file.name);
-              const workId = imported.work.id;
-              reservedWorkIds.add(workId);
+
+              const existingBookDir = isInPlaceUpdate ? safeResolve(booksRoot, targetWorkId) : null;
+              const existingWorkMeta = isInPlaceUpdate
+                ? await readJsonIfExists(safeResolve(existingBookDir, 'meta.json'), null).catch(() => null)
+                : null;
+
+              let importOpts = {};
+              if (isInPlaceUpdate) {
+                const firstTid = Array.isArray(existingWorkMeta?.textIds) ? existingWorkMeta.textIds[0] : null;
+                const tidMatch =
+                  typeof firstTid === 'string'
+                    ? /^(?:t-(.+)-(?:pre|end)-\d+|t-(.+)-\d+)$/.exec(firstTid)
+                    : null;
+                const existingWorkSlug = (tidMatch && (tidMatch[1] || tidMatch[2])) || targetWorkId.replace(/^w-/, '');
+                importOpts = {
+                  workIdOverride: targetWorkId,
+                  workSlugOverride: existingWorkSlug,
+                };
+              }
+
+              imported = await importEpubBuffer(stageDir, buf, file.name, importOpts);
+              const stagedId = imported.work.id;
+              finalWorkId = targetWorkId || stagedId;
+              reservedWorkIds.add(finalWorkId);
+              const stagedBookDir = path.join(stageBooks, stagedId);
+              const finalBookDir = safeResolve(booksRoot, finalWorkId);
+
+              if (isInPlaceUpdate && existingWorkMeta && typeof existingWorkMeta === 'object') {
+                const stagedMetaPath = path.join(stagedBookDir, 'meta.json');
+                const stagedMeta = await readJsonIfExists(stagedMetaPath, null).catch(() => null);
+                if (stagedMeta) {
+                  const mergedMeta = mergePreservedUserMeta(existingWorkMeta, stagedMeta);
+                  if (existingWorkMeta.heightMm !== undefined) mergedMeta.heightMm = existingWorkMeta.heightMm;
+                  if (existingWorkMeta.spineMm !== undefined) mergedMeta.spineMm = existingWorkMeta.spineMm;
+
+                  // Carry over custom hand-added keys, but never carry over a stale `cover` or `coverCustom`
+                  // pointer without its image file on disk.
+                  for (const [k, v] of Object.entries(existingWorkMeta)) {
+                    if (k === 'cover' || k === 'coverCustom') continue;
+                    if (!(k in mergedMeta) && v !== undefined) {
+                      mergedMeta[k] = v;
+                    }
+                  }
+
+                  // Preserve a user-chosen custom cover image and metadata cleanly (matching writeImportedWork)
+                  const existingCoverFile =
+                    existingWorkMeta.cover && typeof existingWorkMeta.cover === 'string'
+                      ? existingWorkMeta.cover
+                      : existingWorkMeta.cover && typeof existingWorkMeta.cover.file === 'string'
+                        ? existingWorkMeta.cover.file
+                        : null;
+                  const safeCoverName =
+                    existingCoverFile && !existingCoverFile.includes('/') && !existingCoverFile.includes('\\')
+                      ? existingCoverFile
+                      : null;
+                  const existingCoverAbs = safeCoverName ? safeResolve(existingBookDir, safeCoverName) : null;
+                  const existingCoverStat = existingCoverAbs ? await statIfExists(existingCoverAbs) : null;
+
+                  if (existingWorkMeta.coverCustom === true && existingCoverStat && existingCoverStat.isFile()) {
+                    const stagedCoverFile =
+                      stagedMeta.cover && typeof stagedMeta.cover === 'string'
+                        ? stagedMeta.cover
+                        : stagedMeta.cover && typeof stagedMeta.cover.file === 'string'
+                          ? stagedMeta.cover.file
+                          : null;
+                    if (
+                      stagedCoverFile &&
+                      stagedCoverFile !== safeCoverName &&
+                      !stagedCoverFile.includes('/') &&
+                      !stagedCoverFile.includes('\\')
+                    ) {
+                      await fsp.unlink(safeResolve(stagedBookDir, stagedCoverFile)).catch(() => {});
+                    }
+                    const coverBuf = await fsp.readFile(existingCoverAbs);
+                    await atomicWriteFile(safeResolve(stagedBookDir, safeCoverName), coverBuf);
+                    mergedMeta.cover = existingWorkMeta.cover;
+                    mergedMeta.coverCustom = true;
+                  } else {
+                    delete mergedMeta.coverCustom;
+                  }
+
+                  mergedMeta.id = finalWorkId;
+                  await atomicWriteJson(stagedMetaPath, mergedMeta);
+                  finalTitle = mergedMeta.title || file.stem;
+                }
+              }
+              finalTitle = finalTitle || imported.work.title || file.stem;
+
               if (!allowAgents) {
-                const privItem = { ref: workId, kind: 'work', label: imported.work.title || file.stem, allowAgents: false };
+                const privItem = { ref: finalWorkId, kind: 'work', label: finalTitle, allowAgents: false };
                 await setEntityAgentAccess(archiveDir, [privItem]);
                 entityPrivacyEntries.push(privItem);
               }
               await ensureDir(booksRoot);
-              const stagedBookDir = path.join(stageBooks, workId);
-              const finalBookDir = safeResolve(booksRoot, workId);
-              let renameErr = null;
-              for (let attempt = 0; attempt < 6; attempt++) {
-                try {
-                  await fsp.rename(stagedBookDir, finalBookDir);
-                  renameErr = null;
-                  break;
-                } catch (err) {
-                  renameErr = err;
-                  if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
-                    await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
-                    continue;
-                  }
-                  throw err;
+
+              if (isInPlaceUpdate && (await statIfExists(finalBookDir))) {
+                // Never permanently delete the previous version: move it to `<archive>/trash/books/`
+                const trashBooksDir = safeResolve(archiveDir, 'trash', 'books');
+                await ensureDir(trashBooksDir);
+                const idPrefix = finalWorkId.slice(0, 160);
+                let trashId = '';
+                let trashDir = '';
+                for (let attempt = 0; attempt < 8; attempt++) {
+                  trashId = `${idPrefix}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+                  trashDir = safeResolve(trashBooksDir, trashId);
+                  if (!(await statIfExists(trashDir))) break;
                 }
+                await renameWithRetry(finalBookDir, trashDir);
+                const trashMetaPath = safeResolve(trashDir, 'trash-meta.json');
+                const prevSourceHash =
+                  (existingWorkMeta && typeof existingWorkMeta.sourceHash === 'string' && existingWorkMeta.sourceHash) ||
+                  cls.prev?.destSha256 ||
+                  undefined;
+                await atomicWriteJson(trashMetaPath, {
+                  id: trashId,
+                  originalId: finalWorkId,
+                  title: existingWorkMeta?.title || finalTitle,
+                  author: existingWorkMeta?.author || 'Unknown',
+                  ...(prevSourceHash ? { sourceHash: prevSourceHash } : {}),
+                  trashedAt: new Date().toISOString(),
+                  reason: 'replaced-by-obsidian-import',
+                  notesPreserved: true,
+                });
+                try {
+                  await renameWithRetry(stagedBookDir, finalBookDir);
+                } catch (swapErr) {
+                  await fsp.unlink(trashMetaPath).catch(() => {});
+                  await renameWithRetry(trashDir, finalBookDir).catch(() => {});
+                  throw swapErr;
+                }
+              } else {
+                await renameWithRetry(stagedBookDir, finalBookDir);
               }
-              if (renameErr) throw renameErr;
             } finally {
               await fsp.rm(stageDir, { recursive: true, force: true }).catch(() => {});
             }
 
-            const workId = imported.work.id;
+            const workId = finalWorkId;
             const destRel = `books/${workId}/source.epub`;
             if (cls.status === 'changed') updated += 1;
             else copied += 1;
@@ -1512,7 +1896,7 @@ export async function importObsidianVault(
             });
             sourcesOut.push({
               id: workId,
-              title: imported.work.title || file.stem,
+              title: finalTitle,
               path: file.relPath,
               format: 'epub',
             });
