@@ -52,6 +52,8 @@ export function makeFlow(scroller, o) {
     const head = P.col.querySelector('.text-head'); head.style.paddingBottom = ''; if (P.page.isConnected) { const r = head.offsetHeight % g.line; if (r) head.style.paddingBottom = `calc(${getComputedStyle(head).paddingBottom} + ${g.line - r}px)`; }
   }
 
+  const normHead = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
   // ---- a chapter as a page ----
   function makePage(chapter, soften) {
     const page = h('section', { class: 'page reading reader book even', 'data-text': chapter.id, lang: chapter.lang || 'en', dir: chapter.dir });
@@ -65,11 +67,19 @@ export function makeFlow(scroller, o) {
     const n = title.length; if (n > 60) head.lastElementChild.classList.add('longer'); else if (n > 26) head.lastElementChild.classList.add('long');
     col.append(head);
     const marks = Map.groupBy(chapter.marks || [], (m) => m.target || m.block);
+    // Older imported PDFs kept the chapter title as block 0. Hide that duplicate without rewriting archive files,
+    // unless a mark, note, or footnote is anchored to it.
+    const titleNorm = normHead(title);
+    const first = chapter.blocks[0];
+    const skipFirstHead = chapter.blocks.length > 1 && first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm && !(marks.get(first.id)?.length) && !(first.refs?.length);
     let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
-    const els = chapter.blocks.map((b, i) => {
-      const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))], n = b.n ?? i + 1;
-      const el = setBlock(b, { soften, marks: marks.get(b.id), asset: o.asset, n, leaves }); P.blocks.set(b.id, { el, b, n, leaves }); return el;
-    });
+    const els = [];
+    for (let i = 0; i < chapter.blocks.length; i++) {
+      const b = chapter.blocks[i], bn = b.n ?? i + 1;
+      if (i === 0 && skipFirstHead) { P.blocks.set(b.id, { el: head, b, n: bn, leaves: [], skipped: true }); continue; }
+      const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+      const el = setBlock(b, { soften, marks: marks.get(b.id), asset: o.asset, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves }); els.push(el);
+    }
     markOpening(els); col.append(...els);
     fillNotes(P); return P;
   }
@@ -90,7 +100,7 @@ export function makeFlow(scroller, o) {
   function drop(P, el) { for (const s of ['left', 'right']) P.items[s] = P.items[s].filter((i) => i.el !== el); el.remove(); }
 
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
-    const x = P.blocks.get(id); if (!x) return;
+    const x = P.blocks.get(id); if (!x || x.skipped) return;
     const el = setBlock(x.b, { soften: P.soften, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, n: x.n, leaves: x.leaves });
     const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     x.el.replaceWith(el); x.el = el;

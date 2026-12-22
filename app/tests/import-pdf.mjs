@@ -554,10 +554,21 @@ try {
     assert.equal(p2Block.pageLabel, '2', `Expected page 2 label '2', got ${p2Block.pageLabel}`);
     assert.equal(p3Block.pageLabel, '3', `Expected page 3 label '3', got ${p3Block.pageLabel}`);
 
-    // Headings detected
+    // Headings detected: leading title matching chapter title is not duplicated as block 0,
+    // while genuine subheadings ("1 Introduction", "2 Conclusion") stay as heading blocks.
     const headings = allBlocks.filter((b) => b.kind === 'h');
-    assert.ok(headings.length >= 2, `Expected >=2 headings, got ${headings.length}`);
-    assert.ok(headings.some((h) => h.text.includes('1 Introduction')), 'Missing section heading');
+    assert.ok(headings.length >= 2, `Expected >=2 subheading blocks, got ${headings.length}`);
+    assert.ok(headings.some((h) => h.text.includes('1 Introduction')), 'Missing section subheading');
+    for (const ch of chapters) {
+      const first = ch.blocks[0];
+      if (first && first.kind === 'h') {
+        assert.notEqual(
+          first.text.trim().toLowerCase(),
+          String(ch.title || '').trim().toLowerCase(),
+          `Chapter "${ch.title}" duplicated its heading as block 0`
+        );
+      }
+    }
 
     // Hyphenation joined & compounds preserved & soft hyphens stripped
     assert.ok(!combinedText.includes('\u00AD'), 'Soft hyphen leaked into output text');
@@ -684,6 +695,20 @@ try {
 
     assert.equal(w.toc[2].label, 'Part II: Reflection');
     assert.ok(w.toc[2].textId && w.toc[2].chars > 0);
+
+    // No outlined chapter repeats its own title as block 0.
+    for (let i = 0; i < res.texts.length; i++) {
+      const ch = JSON.parse(
+        await fs.readFile(path.join(tmpDir, 'books', w.id, 'text', `${String(i + 1).padStart(3, '0')}.json`), 'utf8')
+      );
+      if (ch.blocks[0]?.kind === 'h') {
+        assert.notEqual(
+          ch.blocks[0].text.trim().toLowerCase(),
+          String(ch.title || '').trim().toLowerCase(),
+          `Outlined chapter "${ch.title}" duplicated its heading as block 0`
+        );
+      }
+    }
   });
 
   // 5. Scanned / image-only PDF

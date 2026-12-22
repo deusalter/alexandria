@@ -93,6 +93,17 @@ export function leaf(n, side) {
     count += textOf(p.blocks[k]).length;
   }
 
+  const normHead = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const chapterNorm = normHead(p.chapter);
+  if (opensChapter && chapterNorm && !p.say && before.length > 0 && before[0].kind === 'h' && normHead(textOf(before[0])) === chapterNorm) {
+    before.shift();
+  }
+  const showChapterTitle =
+    opensChapter &&
+    p.chapter &&
+    !p.say &&
+    !(p.at === 0 && p.blocks[0]?.kind === 'h' && chapterNorm && normHead(p.text) === chapterNorm);
+
   // A stop or a closing quotation mark belongs to the line it ends, not to the next one.
   let { start, end } = p;
   while (/[.,;:!?”’)\]]/.test(p.text[end] || '')) end++;
@@ -104,7 +115,7 @@ export function leaf(n, side) {
   const text = h(
     'div',
     { class: 'lf-text ' + (p.yours ? 'mk-you' : 'mk-book') },
-    opensChapter && p.chapter && !p.say ? h('p', { class: 'lf-title' }, p.chapter) : null,
+    showChapterTitle ? h('p', { class: 'lf-title' }, p.chapter) : null,
     before.map(para),
     h(
       'p',

@@ -2314,7 +2314,25 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         const textId = `t-${workSlug}-${si + 1}`;
         const fileStem = String(si + 1).padStart(3, '0');
 
-        const chapterBlocks = sec.blocks.map((rb, bi) => {
+        // When a section starts with a heading block identical to its chapter title,
+        // avoid repeating it as block 0 (the Reader and Discoveries already display sec.title).
+        // Preserve page mapping for TOC lookups and keep the block if it is the only block or carries footnotes.
+        let secBlocks = sec.blocks;
+        const secTitleNorm = normHeadingForMatch(sec.title);
+        if (
+          secBlocks.length > 1 &&
+          secBlocks[0].kind === 'h' &&
+          secTitleNorm &&
+          normHeadingForMatch(secBlocks[0].text) === secTitleNorm &&
+          !(secBlocks[0].supers && secBlocks[0].supers.length)
+        ) {
+          if (secBlocks[0].page && !pageToFirstTextId.has(secBlocks[0].page)) {
+            pageToFirstTextId.set(secBlocks[0].page, textId);
+          }
+          secBlocks = secBlocks.slice(1);
+        }
+
+        const chapterBlocks = secBlocks.map((rb, bi) => {
           const n = bi + 1;
           const blk = {
             id: `${textId}:${n}`,
