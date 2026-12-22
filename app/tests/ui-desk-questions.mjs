@@ -31,6 +31,9 @@ try {
   await check('what cannot be kept is said and stays written; another piece has its own', async () => {
     await p.route('**/notes', (r) => r.request().method() === 'POST' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }) : r.continue()); await p.fill('.new-supports', 'Not lost'); await p.press('.new-supports', 'Enter'); await p.waitForFunction(() => /could not be kept\. The disk is full/.test(document.querySelector('.ask-say').textContent)); equal(await p.inputValue('.new-supports'), 'Not lost', 'still there'); await p.unrouteAll({ behavior: 'wait' }); await p.fill('.new-supports', ''); await open('ms-b'); equal(await p.locator('.asking.empty').count(), 1, 'its own');
   });
+  await check('it is found from the page you write on', async () => {
+    await p.evaluate(() => { location.hash = '#studio'; }); await p.click('.studio-foot >> text=Questions'); await p.waitForSelector('.asking'); equal(await p.evaluate(() => location.hash.split('/')[0]), '#questions', 'from the foot'); await p.keyboard.press('Escape'); await p.waitForSelector('.studio-foot'); await p.keyboard.press('Control+k'); await p.keyboard.type('questions'); await p.locator('[role=option]:has-text("Questions")').first().click(); await p.waitForSelector('.asking');
+  });
   await check('no errors on the page', () => equal(errors, [], 'errors'));
 } finally { await browser.close(); await server.stop(false); fs.rmSync(root, { recursive: true, force: true }); }
 process.exit(finish() ? 1 : 0);

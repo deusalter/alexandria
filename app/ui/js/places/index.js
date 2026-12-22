@@ -7,6 +7,7 @@ import * as agentsMemory from './agents-memory.js';
 import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
 import * as settings from './settings.js';
+import * as exporting from './export.js';
 import * as questions from './questions.js';
 
 export const places = {
@@ -18,5 +19,6 @@ export const places = {
   discovery: discoveries,
   graph,
   settings,
+  export: exporting,
   questions,
 };
