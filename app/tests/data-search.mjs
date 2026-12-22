@@ -346,6 +346,14 @@ async function run() {
       assert.equal(after.counts.memory, 1, `Expected 1 memory hit for kestrel, got ${after.counts.memory}`);
       assert.equal(after.counts.manuscript, 1, `Expected 1 manuscript hit for kestrel, got ${after.counts.manuscript}`);
       assert.equal(after.total, 3, `Expected 3 total hits for kestrel, got ${after.total}`);
+
+      // order=reading honors kind and author filters
+      const readWrongKind = await (await authFetch(`${base}/api/search?q=whale&workId=w-alpha&order=reading&kind=note`)).json();
+      assert.equal(readWrongKind.total, 0, 'order=reading with kind=note should exclude book passages');
+      const readWrongAuthor = await (await authFetch(`${base}/api/search?q=whale&workId=w-alpha&order=reading&author=nonexistent`)).json();
+      assert.equal(readWrongAuthor.total, 0, 'order=reading with mismatched author should return 0 hits');
+      const readRightAuthor = await (await authFetch(`${base}/api/search?q=whale&workId=w-alpha&order=reading&author=melville`)).json();
+      assert.ok(readRightAuthor.total >= 1, 'order=reading with matching author should return book passage hits');
     });
 
     // 9. Real 10-book dev-archive search speed & accuracy (warm query)
