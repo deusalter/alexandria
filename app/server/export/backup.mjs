@@ -14,7 +14,9 @@ import {
 } from '../fs-atomic.mjs';
 import { ensureArchiveLayout } from '../archive.mjs';
 import { getActiveArchiveIndex, closeArchiveIndex, retainArchiveIndex } from '../index-db.mjs';
-import { closeNoteIndex } from '../notes/index-db.mjs';
+import { flushAndCloseNoteIndex } from '../notes/index-db.mjs';
+import { attachArchiveEvents } from '../events.mjs';
+import { withExclusiveArchiveAccess } from '../archive-gate.mjs';
 
 export const BACKUP_FORMAT = 'alexandria-archive-backup';
 export const BACKUP_VERSION = 1;
@@ -561,8 +563,10 @@ function buildZipTrailers(entryCount, centralSize, cdOffset) {
 
 /**
  * Build an in-memory ZIP archive Buffer (for small archives without a disk destination).
+ * Captures each file's bytes once and writes `backup-manifest.json` last from the exact
+ * sizes and SHA-256 digests written, so concurrent live writes (e.g. `state.json`) never fail the backup.
  */
-async function buildZipBufferFromFiles(manifestBuf, files, now) {
+async function buildZipBufferFromFiles(files, now, { maxBytes }) {
   const localParts = [];
   const centralParts = [];
   const { dosTime, dosDate } = toDosTimeDate(now);
@@ -608,26 +612,51 @@ async function buildZipBufferFromFiles(manifestBuf, files, now) {
     centralParts.push(centralHeader);
   }
 
-  appendInMemoryEntry('backup-manifest.json', manifestBuf);
+  const writtenFiles = [];
+  let totalBytes = 0;
 
   for (const file of files) {
     const data = await fs.readFile(file.fullPath);
-    if (data.length !== file.size || sha256Hex(data) !== file.sha256) {
-      throw httpError(409, `Archive file changed during backup: ${file.path}`);
+    totalBytes += data.length;
+    if (totalBytes > maxBytes) {
+      throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
     }
     appendInMemoryEntry(`archive/${file.path}`, data);
+    writtenFiles.push({
+      path: file.path,
+      fullPath: file.fullPath,
+      size: data.length,
+      sha256: sha256Hex(data),
+    });
   }
+
+  const counts = await computeManifestCounts(writtenFiles);
+  const manifest = {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    createdAt: now.toISOString(),
+    counts,
+    files: writtenFiles.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+  };
+  const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  if (manifestBuf.length + totalBytes > maxBytes) {
+    throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
+  }
+  appendInMemoryEntry('backup-manifest.json', manifestBuf);
 
   const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
   const trailer = buildZipTrailers(centralParts.length, centralSize, offset);
-  return Buffer.concat([...localParts, ...centralParts, trailer]);
+  const buffer = Buffer.concat([...localParts, ...centralParts, trailer]);
+  return { buffer, size: buffer.length, manifest, fileCount: writtenFiles.length, totalBytes };
 }
 
 /**
  * Stream a complete ZIP (with ZIP64 support) atomically to `destPath` using a temp file
  * and file handle, keeping peak RAM bounded even for multi-gigabyte archives.
+ * Writes `backup-manifest.json` last from the exact bytes written so concurrent updates
+ * to live files (like `state.json`) never cause false failures.
  */
-async function streamZipToDisk(destPath, manifestBuf, files, now) {
+async function streamZipToDisk(destPath, files, now, { maxBytes }) {
   const dir = path.dirname(destPath);
   await ensureDir(dir);
   const tmpName = `.${path.basename(destPath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
@@ -686,14 +715,16 @@ async function streamZipToDisk(destPath, manifestBuf, files, now) {
       const localHeaderOffset = offset;
 
       if (storeDirectly) {
+        // Reserve ZIP64 sizes in local header so actual streamed size always fits cleanly.
         const localHeader = buildLocalHeaderBuffer({
           nameBuf,
           method: 0,
           dosTime,
           dosDate,
           crc: 0,
-          compressedSize: file.size,
-          uncompressedSize: file.size,
+          compressedSize: 0,
+          uncompressedSize: 0,
+          forceZip64Sizes: true,
         });
         await writeFullBuffer(fh, localHeader);
         offset += localHeader.length;
@@ -717,14 +748,17 @@ async function streamZipToDisk(destPath, manifestBuf, files, now) {
           await srcFh.close().catch(() => {});
         }
 
-        if (bytesReadTotal !== file.size || hash.digest('hex') !== file.sha256) {
-          throw httpError(409, `Archive file changed during backup: ${file.path}`);
-        }
+        const actualSha = hash.digest('hex');
         offset += bytesReadTotal;
 
         const crcPatch = Buffer.alloc(4);
         crcPatch.writeUInt32LE(runningCrc >>> 0, 0);
         await writeAtPosition(fh, crcPatch, localHeaderOffset + 14);
+
+        const sizesPatch = Buffer.alloc(16);
+        sizesPatch.writeBigUInt64LE(BigInt(bytesReadTotal), 0);
+        sizesPatch.writeBigUInt64LE(BigInt(bytesReadTotal), 8);
+        await writeAtPosition(fh, sizesPatch, localHeaderOffset + 30 + nameBuf.length + 4);
 
         centralParts.push(
           buildCentralHeaderBuffer({
@@ -738,7 +772,7 @@ async function streamZipToDisk(destPath, manifestBuf, files, now) {
             localHeaderOffset,
           })
         );
-        return;
+        return { size: bytesReadTotal, sha256: actualSha };
       }
 
       // Large compressible file: reserve ZIP64 sizes in local header so patched sizes always fit.
@@ -782,9 +816,7 @@ async function streamZipToDisk(destPath, manifestBuf, files, now) {
         }
       );
 
-      if (uncompressedTotal !== file.size || hash.digest('hex') !== file.sha256) {
-        throw httpError(409, `Archive file changed during backup: ${file.path}`);
-      }
+      const actualSha = hash.digest('hex');
       offset += compressedTotal;
 
       const crcPatch = Buffer.alloc(4);
@@ -808,21 +840,54 @@ async function streamZipToDisk(destPath, manifestBuf, files, now) {
           localHeaderOffset,
         })
       );
+      return { size: uncompressedTotal, sha256: actualSha };
     }
 
-    await writeBufferedEntry('backup-manifest.json', manifestBuf);
+    const writtenFiles = [];
+    let totalBytes = 0;
 
     for (const file of files) {
       if (file.size > STREAM_FILE_THRESHOLD) {
-        await writeStreamedLargeEntry(file);
+        const streamed = await writeStreamedLargeEntry(file);
+        totalBytes += streamed.size;
+        if (totalBytes > maxBytes) {
+          throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
+        }
+        writtenFiles.push({
+          path: file.path,
+          fullPath: file.fullPath,
+          size: streamed.size,
+          sha256: streamed.sha256,
+        });
       } else {
         const data = await fs.readFile(file.fullPath);
-        if (data.length !== file.size || sha256Hex(data) !== file.sha256) {
-          throw httpError(409, `Archive file changed during backup: ${file.path}`);
+        totalBytes += data.length;
+        if (totalBytes > maxBytes) {
+          throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
         }
         await writeBufferedEntry(`archive/${file.path}`, data);
+        writtenFiles.push({
+          path: file.path,
+          fullPath: file.fullPath,
+          size: data.length,
+          sha256: sha256Hex(data),
+        });
       }
     }
+
+    const counts = await computeManifestCounts(writtenFiles);
+    const manifest = {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      createdAt: now.toISOString(),
+      counts,
+      files: writtenFiles.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+    };
+    const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    if (manifestBuf.length + totalBytes > maxBytes) {
+      throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
+    }
+    await writeBufferedEntry('backup-manifest.json', manifestBuf);
 
     const cdOffset = offset;
     let centralSize = 0;
@@ -837,7 +902,7 @@ async function streamZipToDisk(destPath, manifestBuf, files, now) {
     await fh.close();
     closed = true;
     await renameWithRetry(tmpPath, destPath);
-    return { size: totalZipSize };
+    return { size: totalZipSize, manifest, fileCount: writtenFiles.length, totalBytes };
   } catch (err) {
     if (!closed) {
       await fh.close().catch(() => {});
@@ -1541,7 +1606,7 @@ async function pickUniqueBackupPath(resolvedDir, prefix, timeStr, { timestamped 
  */
 function assertLocalBackupPath(rawPath, label = 'Backup path') {
   const s = String(rawPath || '').trim();
-  if (/^(?:\\\\|\/\/)/.test(s)) {
+  if (/^[\\/]{2}/.test(s)) {
     throw httpError(400, `${label} must be a local folder, not a network share.`);
   }
 }
@@ -1578,47 +1643,25 @@ export async function createArchiveBackup(archiveDir, options = {}) {
       forbiddenDestReal = await resolveRealIfPossible(resolvedDir);
     }
 
-    let files = null;
-    let counts = null;
     let manifest = null;
-    let manifestBuf = null;
+    let fileCount = 0;
     let totalBytes = 0;
     let writtenPath = null;
     let archiveId = null;
     let buffer = null;
     let zipSize = 0;
 
-    // Retry briefly if a live file (such as state.json) is rewritten mid-backup.
-    const maxAttempts = 3;
+    // Retry on vanished/renamed files (ENOENT) or transient OS busy/lock errors so a fresh listing
+    // captures moved files instead of silently omitting them; in-place atomic updates succeed in one pass.
+    const maxAttempts = 5;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        files = await collectArchiveFileEntries(base, {
+        const files = await collectArchiveFileEntries(base, {
           includeTrash,
           maxEntries,
           maxBytes,
           forbiddenDestReal,
         });
-        counts = await computeManifestCounts(files);
-
-        manifest = {
-          format: BACKUP_FORMAT,
-          version: BACKUP_VERSION,
-          createdAt: now.toISOString(),
-          counts,
-          files: files.map((f) => ({
-            path: f.path,
-            size: f.size,
-            sha256: f.sha256,
-          })),
-        };
-
-        manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-        totalBytes = files.reduce((sum, f) => sum + f.size, 0);
-
-        // Enforce the exact same uncompressed byte budget (manifest + archive files) that inspectBackup checks.
-        if (manifestBuf.length + totalBytes > maxBytes) {
-          throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
-        }
 
         writtenPath = null;
         archiveId = null;
@@ -1644,26 +1687,34 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             });
           }
 
-          const streamed = await streamZipToDisk(writtenPath, manifestBuf, files, now);
+          const streamed = await streamZipToDisk(writtenPath, files, now, { maxBytes });
           zipSize = streamed.size;
+          manifest = streamed.manifest;
+          fileCount = streamed.fileCount;
+          totalBytes = streamed.totalBytes;
           if (zipSize <= RETURN_BUFFER_THRESHOLD && options.returnBuffer !== false) {
             buffer = await fs.readFile(writtenPath);
           }
         } else {
-          buffer = await buildZipBufferFromFiles(manifestBuf, files, now);
-          zipSize = buffer.length;
+          const built = await buildZipBufferFromFiles(files, now, { maxBytes });
+          buffer = built.buffer;
+          zipSize = built.size;
+          manifest = built.manifest;
+          fileCount = built.fileCount;
+          totalBytes = built.totalBytes;
         }
         break;
       } catch (err) {
         const msg = String(err?.message || '');
-        const isConcurrentChange =
+        const isTransient =
           err?.code === 'ENOENT' ||
           err?.code === 'EBUSY' ||
+          err?.code === 'EPERM' ||
           /changed (?:size )?while reading|file changed during backup/i.test(msg);
-        if (!isConcurrentChange || attempt >= maxAttempts) {
+        if (!isTransient || attempt >= maxAttempts) {
           throw err;
         }
-        await new Promise((resolve) => setTimeout(resolve, attempt * 60));
+        await new Promise((resolve) => setTimeout(resolve, attempt * 40));
       }
     }
 
@@ -1671,7 +1722,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
       buffer,
       size: zipSize,
       manifest,
-      fileCount: files.length,
+      fileCount,
       totalBytes,
       archiveId,
       path: writtenPath,
@@ -1948,7 +1999,7 @@ async function moveLiveEntryToInterrupted(base, topName, interruptedDir) {
  * a file or directory created concurrently during restore.
  * Any pre-existing entry at `dest` is moved into `interruptedDir` first.
  */
-async function moveStagedEntryWithoutClobber(src, dest, base, entryName, interruptedDir) {
+async function moveStagedEntryWithoutClobber(src, dest, base, entryName, interruptedDir, linkFn = fs.link) {
   let preservedConcurrent = false;
 
   if (await pathExists(dest)) {
@@ -1962,7 +2013,7 @@ async function moveStagedEntryWithoutClobber(src, dest, base, entryName, interru
     // Hardlink never overwrites an existing file (throws EEXIST atomically on POSIX and NTFS).
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await fs.link(src, dest);
+        await linkFn(src, dest);
         await fs.unlink(src);
         return preservedConcurrent;
       } catch (err) {
@@ -2008,23 +2059,38 @@ async function moveStagedEntryWithoutClobber(src, dest, base, entryName, interru
  * - Retrying recovery in `phase === 'recovering'` never moves already-recovered files back out.
  */
 async function withClosedArchiveIndexes(base, fn) {
-  const active = getActiveArchiveIndex(base);
-  const hadActive = Boolean(active);
-  const wasWatching = Boolean(active?.watching);
-  closeArchiveIndex(base);
-  closeNoteIndex(base);
-  try {
-    return await fn();
-  } finally {
-    if (hadActive) {
+  return withExclusiveArchiveAccess(base, async () => {
+    const active = getActiveArchiveIndex(base);
+    const hadActive = Boolean(active);
+    const wasWatching = Boolean(active?.watching);
+    if (active) {
       try {
-        const reopened = retainArchiveIndex(base, { watch: wasWatching });
-        await reopened.warmStart({ watch: wasWatching });
-      } catch {
-        // Index rebuild will retry lazily on next request if warmStart fails
+        if (typeof active.stopWatching === 'function') active.stopWatching();
+      } catch {}
+      if (active._syncQueue) {
+        await active._syncQueue.catch(() => {});
       }
     }
-  }
+    closeArchiveIndex(base);
+    await flushAndCloseNoteIndex(base);
+    if (process.platform === 'win32') {
+      // Allow Windows IOCP / SQLite WAL handles to finish releasing before directory rename.
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    try {
+      return await fn();
+    } finally {
+      if (hadActive) {
+        try {
+          const reopened = retainArchiveIndex(base, { watch: wasWatching });
+          await reopened.warmStart({ watch: wasWatching });
+          attachArchiveEvents(base);
+        } catch {
+          // Index rebuild will retry lazily on next request if warmStart fails
+        }
+      }
+    }
+  });
 }
 
 export async function recoverInterruptedRestore(archiveDir, options = {}) {
@@ -2213,14 +2279,42 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       };
       await atomicWriteJson(markerPath, { ...markerBase, phase: 'preserving' });
 
-      // 3. Preserve all current archive contents (excluding .trash/ and local backup-settings.json).
+      // 3. Preserve all current archive contents (excluding .trash/, local backup-settings.json, and rebuildable .alexandria/ caches).
       await ensureDir(preservedAt);
       const movedToPreserved = [];
+
+      // Remove rebuildable .alexandria/ caches cleanly (they are excluded from backups and rebuilt on reopen).
+      const cacheDir = safeResolve(base, CACHE_DIR_NAME);
+      if (await pathExists(cacheDir)) {
+        try {
+          await fs.rm(cacheDir, { recursive: true, force: true, maxRetries: 12, retryDelay: 50 });
+        } catch {
+          // On Windows, a transient directory-watcher handle can briefly hold the empty folder;
+          // remove every cache file inside so the SQLite indexes still rebuild cleanly from scratch.
+          try {
+            const cacheEntries = await fs.readdir(cacheDir, { withFileTypes: true });
+            for (const ce of cacheEntries) {
+              await fs.rm(safeResolve(cacheDir, ce.name), {
+                recursive: true,
+                force: true,
+                maxRetries: 8,
+                retryDelay: 40,
+              }).catch(() => {});
+            }
+          } catch {}
+        }
+      }
 
       try {
         const existingTop = await fs.readdir(base, { withFileTypes: true });
         for (const entry of existingTop) {
-          if (entry.name === '.trash' || entry.name === BACKUP_SETTINGS_FILE) continue;
+          if (
+            entry.name === '.trash' ||
+            entry.name === BACKUP_SETTINGS_FILE ||
+            entry.name === CACHE_DIR_NAME
+          ) {
+            continue;
+          }
           const src = safeResolve(base, entry.name);
           const dest = safeResolve(preservedAt, entry.name);
           await renameWithRetry(src, dest);
@@ -2289,12 +2383,14 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
 
           const src = safeResolve(stagingDir, entry.name);
           const dest = safeResolve(base, entry.name);
+          const linkFn = typeof options._linkFn === 'function' ? options._linkFn : fs.link;
           const hadConflict = await moveStagedEntryWithoutClobber(
             src,
             dest,
             base,
             entry.name,
-            interruptedDir
+            interruptedDir,
+            linkFn
           );
           if (hadConflict) preservedConcurrent = true;
           movedIntoArchive.add(entry.name);
@@ -2317,7 +2413,13 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
         try {
           const currentTop = await fs.readdir(base, { withFileTypes: true });
           for (const entry of currentTop) {
-            if (entry.name === '.trash' || entry.name === BACKUP_SETTINGS_FILE) continue;
+            if (
+              entry.name === '.trash' ||
+              entry.name === BACKUP_SETTINGS_FILE ||
+              entry.name === CACHE_DIR_NAME
+            ) {
+              continue;
+            }
             if (movedIntoArchive.has(entry.name)) {
               const kept = await cleanStagedOrPreserveLiveEntry(
                 base,
@@ -2333,8 +2435,18 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
             }
           }
 
+          // Transition marker to `recovering` BEFORE moving original entries back so an
+          // interrupted rollback never sweeps already-restored entries into interrupted-restore-*/.
+          await atomicWriteJson(markerPath, {
+            ...markerBase,
+            phase: 'recovering',
+          }).catch(() => {});
+
           for (const name of movedToPreserved) {
             try {
+              if (typeof options._onRollbackEntry === 'function') {
+                await options._onRollbackEntry(name, { base, preservedAt, markerPath });
+              }
               await renameWithRetry(safeResolve(preservedAt, name), safeResolve(base, name));
             } catch {
               allRestored = false;
