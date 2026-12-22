@@ -46,8 +46,9 @@ await t.together([
   }),
   () => check('an address that names a passage stays while its chapter is on its way and until you read on', async () => {
     const p = await t.page(M + '5'), asked = '#reader/t-moby-dick-70?at=t-moby-dick-70:3', hash = () => p.evaluate(() => location.hash); let answer; const held = new Promise((r) => { answer = r; });
-    await p.route('**/api/texts/t-moby-dick-70', async (r) => { await held; await r.continue(); }); await p.evaluate((to) => { location.hash = to; }, asked);
-    await p.mouse.move(600, 400); await p.mouse.wheel(0, 300); await p.setViewportSize({ width: 1200, height: 780 }); await p.waitForTimeout(500); equal(await hash(), asked, 'on its way');
+    await p.route('**/api/texts/t-moby-dick-70', async (r) => { await held; await r.continue(); }); const going = p.waitForRequest('**/api/texts/t-moby-dick-70'); await p.evaluate((to) => { location.hash = to; }, asked); await going;
+    const top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop), y = await top();   // a slow computer may turn the wheel late, and then it would be you, reading on in the new chapter
+    await p.mouse.move(600, 400); await p.mouse.wheel(0, 300); await p.waitForFunction((y) => document.querySelector('.page-run').scrollTop !== y, y); await p.setViewportSize({ width: 1200, height: 780 }); await p.waitForTimeout(500); equal(await hash(), asked, 'on its way');
     answer(); await active(p, 't-moby-dick-70'); await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash'); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
     await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
   }),
