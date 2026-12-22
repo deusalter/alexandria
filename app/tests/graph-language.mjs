@@ -83,5 +83,15 @@ for (const rule of RULES) {
   });
 }
 
+await check('A direction that names a note of yours is refused, whatever it asks', async () => {
+  const { graphLooks } = await import('../ui/js/graph-looks.js');
+  const note = 'note:Navigation/Soundings.md';
+  for (const d of [{ verb: 'frame', target: { record: note } }, { verb: 'tour', params: { stops: [{ record: note }] } }, { verb: 'fold', target: { motifs: ['note-folder:Navigation'] } }]) {
+    const { ok, refused } = graphLooks.validateList('planet', [d]);
+    if (ok || !/your notes/i.test(refused[0].reason)) throw new Error(JSON.stringify([d, refused]));
+  }
+  if (!graphLooks.validateList('planet', [{ verb: 'frame', target: { record: 't-walden-3' } }]).ok) throw new Error('a book is refused too');
+});
+
 console.log(`graph-language: ${failed ? 'FAILED' : 'ok'} (failed: ${failed})`);
 process.exit(failed ? 1 : 0);

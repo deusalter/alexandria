@@ -109,6 +109,7 @@ An agent that cannot do what was asked says so in one sentence and changes nothi
 
 - It fills everything under the bar. Nothing is laid over it at rest but one line at the foot: *Find* and the drawing in use. *Ask* is in the bar, as everywhere. `F` hides the bar as well, except an agent's signature.
 - Five drawings, one behaviour: Uranographia, Cloisonné, Murmuration, Pixelfield, Planet. Finding, choosing, opening, following a link and going back are the same keys and the same card in all five.
+- Your own notes are never drawn as one more book. The books are laid out as if the notes were not there, and the notes have a place of their own, in your hand, with the names of your folders: the ring round the Planet, the Milky Way in Uranographia, lanterns on the water under Murmuration's flocks, the written page in the middle of Pixelfield, and in Cloisonné panes of opal glass. They are found, chosen, followed and opened like everything else.
 - Pressing a thing shows its name, whose it is, and what it is tied to. *Enter* opens it.
 - Pressing a link brings both ends into view and opens the join over the graph: the two passages, and why. `Esc` gives you back exactly the view you had.
 - It moves when you move it, or when an agent does. Twenty seconds after the last touch it is still, and then it draws nothing and uses nothing.

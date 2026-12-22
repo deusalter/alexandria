@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeAllArchiveIndexes, ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir } from '../server/fs-atomic.mjs';
-import { createAppServer } from '../server/index.mjs';
+import { createAppServer, startServer } from '../server/index.mjs';
 import { setFoldersAgentAccess, readPrivacyDoc } from '../server/notes/privacy.mjs';
 import { setExclusion, listOutbound } from '../server/memory/privacy.mjs';
 import { syncNoteIndex, closeAllNoteIndexes } from '../server/notes/index-db.mjs';
@@ -559,6 +559,32 @@ await test('note-folder and note exclusions never send text, title, or folder to
     // Verify `isStrongLocalCandidate` threshold directly
     assert.equal(isStrongLocalCandidate({ score: 0.75, signal: 'memory-echo', left: { quote: 'a' }, right: { quote: 'b' } }), true);
     assert.equal(isStrongLocalCandidate({ score: 0.55, signal: 'memory-echo', left: { quote: 'a' }, right: { quote: 'b' } }), false);
+
+    // Separate sendable vs localOnly budgets: adding dozens of excluded notes must NOT reduce sendable book/allowed slots!
+    const baselineResp = await fetch(`${base}/api/discoveries/candidates?limit=15`, { headers });
+    assert.equal(baselineResp.status, 200);
+    const baselineCount = (await baselineResp.json()).candidates.length;
+    for (let k = 0; k < 30; k++) {
+      await writeNote(
+        dir,
+        `${SECRET_FOLDER}/extra-${String(k).padStart(2, '0')}.md`,
+        `# Private Echo ${k}\n\nThe relic always outlives the purpose for which it was kept, turning the owner into the captive of his own storehouse — observation number ${k} on earthen urns and monuments.\n`
+      );
+    }
+    const floodedResp = await fetch(`${base}/api/discoveries/candidates?limit=15`, { headers });
+    assert.equal(floodedResp.status, 200);
+    const floodedBody = await floodedResp.json();
+    assert.ok(
+      floodedBody.candidates.length >= baselineCount,
+      `Excluded notes stole sendable candidate slots (${floodedBody.candidates.length} < ${baselineCount})`
+    );
+    const isExcludedSecret = (ref) => ref.includes(SECRET_FOLDER) && !ref.includes(`${SECRET_FOLDER}/PublicShare/`);
+    assert.equal(
+      floodedBody.candidates.some((c) => isExcludedSecret(c.left.ref) || isExcludedSecret(c.right.ref)),
+      false,
+      'Excluded folder note leaked into sendable candidates under separate budget'
+    );
+    assert.ok(floodedBody.localOnly.length >= 1, 'Strong excluded-side matches should still surface in localOnly');
   } finally {
     resetConnectionsTestHooks();
     if (server) await new Promise((resolve) => server.close(resolve));
@@ -1056,6 +1082,104 @@ await test('front matter and comments (above, middle, wrapping fenced code, uncl
       'Paragraph inside unclosed comment must not be extracted as a candidate unit'
     );
   } finally {
+    closeAllNoteIndexes();
+    await closeAllArchiveIndexes();
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// Test 7: Hundreds of excluded notes never crowd out allowed notes inside
+//         detectors (default, `about` one allowed note, or `about` folder)
+// ============================================================================
+await test('hundreds of excluded notes sharing the same themes never crowd out allowed Zopen notes', async () => {
+  const dir = await makeTempArchive('ln-no-crowding');
+  let srv = null;
+  try {
+    const sharedThemes = [
+      'Buried earthen urns and quiet clay sepulchres outlast marble monuments and gilded vaults because oblivion spares the nameless vessel while erasing the proud inscription.',
+      'Young farmers encumbered by inherited barns, chattel, furniture, and storehouses discover that possessions outlive the owner and turn custody into lifelong servitude.',
+      'Surveyors lowering weighted brass sounding leads along frozen tidal estuaries find that compasses and depth lines register the drift of the vessel itself rather than fixed stone.',
+      'Written scrolls and archival ledgers preserve external tokens of speech while quietly dulling living recollection, leaving posterity with silent catalogues instead of voice.',
+    ];
+
+    // Seed 240 excluded notes in Aprivate/ sharing the exact same vocabulary and themes as Zopen/
+    for (let i = 0; i < 240; i++) {
+      const theme = sharedThemes[i % sharedThemes.length];
+      const theme2 = sharedThemes[(i + 1) % sharedThemes.length];
+      await writeNote(
+        dir,
+        `Aprivate/priv-${String(i).padStart(3, '0')}.md`,
+        `# Private Ledger ${i}\n\n${theme} Entry ${i} on inherited vessels and quiet archives.\n\n${theme2} Companion remark ${i} on custody and drift.\n`
+      );
+    }
+
+    // Seed 14 allowed notes in Zopen/ (alphabetically AFTER Aprivate/)
+    for (let i = 0; i < 14; i++) {
+      const theme = sharedThemes[i % sharedThemes.length];
+      const theme2 = sharedThemes[(i + 2) % sharedThemes.length];
+      await writeNote(
+        dir,
+        `Zopen/open-${String(i).padStart(2, '0')}.md`,
+        `# Open Essay ${i}\n\n${theme} Open reflection ${i} on urns, tools, and endurance.\n\n${theme2} Second note ${i} on winter estuaries and memory.\n`
+      );
+    }
+
+    // Exclude root `.` and explicitly allow `Zopen`
+    await setFoldersAgentAccess(dir, [
+      { folder: '', allowAgents: false },
+      { folder: 'Zopen', allowAgents: true },
+    ]);
+
+    await loadArchive(dir);
+    await closeAllArchiveIndexes();
+    srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+    const base = `http://${srv.host}:${srv.port}`;
+    const headers = { 'X-Alexandria-Token': srv.token };
+
+    const hasExcludedLeak = (cands) => cands.some((c) =>
+      (c.left.ref.startsWith('note:') && !c.left.ref.startsWith('note:Zopen/')) ||
+      (c.right.ref.startsWith('note:') && !c.right.ref.startsWith('note:Zopen/'))
+    );
+
+    // 1. Default candidates MUST still surface allowed Zopen notes (not 0!) with zero leaks
+    const defResp = await fetch(`${base}/api/discoveries/candidates?limit=20`, { headers });
+    assert.equal(defResp.status, 200);
+    const defBody = await defResp.json();
+    assert.equal(hasExcludedLeak(defBody.candidates), false, 'Excluded note leaked into default sendable candidates');
+    const defWithZopen = defBody.candidates.filter(
+      (c) => c.left.ref.startsWith('note:Zopen/') || c.right.ref.startsWith('note:Zopen/')
+    ).length;
+    assert.ok(defWithZopen >= 4, `Expected >= 4 default candidates involving allowed Zopen notes, got ${defWithZopen}`);
+    assert.ok(defBody.localOnly.length >= 1, 'Expected strong excluded pairs to remain available in localOnly');
+
+    // 2. Looking `about` a single allowed Zopen note MUST return strong sendable candidates (not 0-2!)
+    const aboutOneResp = await fetch(
+      `${base}/api/discoveries/candidates?limit=20&about=${encodeURIComponent('note:Zopen/open-00.md')}`,
+      { headers }
+    );
+    assert.equal(aboutOneResp.status, 200);
+    const aboutOneBody = await aboutOneResp.json();
+    assert.equal(hasExcludedLeak(aboutOneBody.candidates), false, 'Excluded note leaked into about-note sendable candidates');
+    assert.ok(
+      aboutOneBody.candidates.length >= 10,
+      `Allowed note was crowded out by excluded notes: got only ${aboutOneBody.candidates.length} sendable candidates`
+    );
+
+    // 3. Looking `about` the allowed folder Zopen MUST fill strong sendable candidates with zero leaks
+    const aboutFolderResp = await fetch(
+      `${base}/api/discoveries/candidates?limit=20&about=${encodeURIComponent('note-folder:Zopen')}`,
+      { headers }
+    );
+    assert.equal(aboutFolderResp.status, 200);
+    const aboutFolderBody = await aboutFolderResp.json();
+    assert.equal(hasExcludedLeak(aboutFolderBody.candidates), false, 'Excluded note leaked into about-folder sendable candidates');
+    assert.ok(
+      aboutFolderBody.candidates.length >= 12,
+      `Allowed folder Zopen was crowded out by excluded notes: got only ${aboutFolderBody.candidates.length} sendable candidates`
+    );
+  } finally {
+    if (srv) await srv.close().catch(() => {});
     closeAllNoteIndexes();
     await closeAllArchiveIndexes();
     await fsp.rm(dir, { recursive: true, force: true });

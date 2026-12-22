@@ -4,7 +4,7 @@ import { goOnAdding } from './adding.js';
 import { askOnRedraw } from './ask.js';
 import { on } from './bus.js';
 import { commands, keyLabel, run } from './commands.js';
-import { h } from './dom.js';
+import { h, twin } from './dom.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
@@ -144,7 +144,7 @@ export function start() {
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else render({ keepScroll: true }); }); // Settings shows a theme by wearing it
+  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh });
   startUnsent();
   goOnAdding();

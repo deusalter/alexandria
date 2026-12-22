@@ -1,12 +1,14 @@
 /* Asking an agent. A question is asked beside what it is about, the answer comes back there, and the two grow down
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, refresh } from './archive.js';
-import { arrangeOnRedraw, arrangeOpen, closeArrange, shouldArrange, startArrange } from './arrange.js';
+import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
 import { on } from './bus.js';
 import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
+import { hand } from './hand.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
 import { apart, beside, twoOf } from './mind/open-out.js';
+import { travel } from './mind/travel.js';
 import { agentGloss } from './page.js';
 import { toast } from './pieces.js';
 import { go, lastText } from './router.js';
@@ -217,6 +219,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
     too: agent => ask(o, { agent, blind: true }),
+    lay: t => lay(o, t),
     out: () => openOut(o),
     close: () => (o.out ? o.back() : closeAsk()),
     grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
@@ -319,7 +322,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const anchor = about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
     : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null;
   const known = !!(retry && o.id); // the archive has the question already
-  askServer('/api/summon', { agent, prompt: retry && !known ? lastQuestion(o) : prompt, anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: false }, {
+  askServer('/api/summon', { agent, prompt: retry && !known ? lastQuestion(o) : prompt, anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) }, {
     ctrl, otherwise: 'delta', letGoBy: o.letGoBy, onFail: message => ended('failed', message),
     unfinished: () => ended(turn.text.trim() ? 'stopped' : 'failed'),
     onEvent(kind, data) {
@@ -329,7 +332,10 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
         o.id = s.id || o.id;
         if (Array.isArray(s.turns) && s.turns.length) { o.turns = s.turns; o.crux = s.crux || null; turn = o.turns.find(t => data.turn && t.id === data.turn.id) || o.turns.at(-1); }
         else turn.text = turn.text || answerOf(s);
-        ended(turn.text.trim() ? 'done' : 'failed', 'The answer was empty.');
+        const asked = Array.isArray(data && data.do) ? data.do : [];
+        if (asked.length) turn.directives = asked;
+        ended(turn.text.trim() || asked.length ? 'done' : 'failed', 'The answer was empty.');
+        if (asked.length && open === o) lay(o, turn); // else it waits in the answer until you press it
         return true;
       }
       const text = typeof data === 'string' ? data : data && (data.text || data.delta);
@@ -339,6 +345,14 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   });
 }
 const stop = o => { if (o.run) o.run.stop(); };
+/** What an agent may rearrange from here. In the Graph a question is about what you chose, so the drawing stays as it is. */
+const rearrangeable = place => ({ state: arrangeState(place === 'graph' ? 'library' : place).state });
+/** Carries out what came with an answer, signed by whoever gave it. */
+async function lay(o, t) {
+  const agent = handName(t.by);
+  const did = await travel(() => hand.direct(t.directives.map(d => ({ agent, verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || '' }))));
+  if (open === o && !did.some(r => r.status === 'applied')) draw(o, (did[0] && did[0].why) || 'That could not be done.');
+}
 
 // ---------- opened out ----------
 /** The dialogue on the left and what it is about on the right; or two answers that differ, as two leaves. */

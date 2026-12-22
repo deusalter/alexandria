@@ -50,7 +50,7 @@ export function makeEntry(source, { change, done }) {
     };
     x.addEventListener('input', () => { if (!x.textContent.trim()) x.textContent = ''; x.classList.toggle('gap', !x.textContent); });
     x.addEventListener('blur', keep);
-    x.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); keep(); done?.(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (failed.delete(f)) source = { ...source, [f]: kept[f] }; x.textContent = was(); x.classList.toggle('gap', !was()); done?.(); } });
+    x.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); keep(); done?.(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (failed.delete(f)) source = { ...source, [f]: kept[f] }; stops(); x.textContent = was(); x.classList.toggle('gap', !was()); done?.(); } });
     return x;
   };
   // “Frances A.” already ends in the full stop that would follow it.
@@ -67,7 +67,7 @@ export function makeEntry(source, { change, done }) {
     stops(line); const more = [...form.need.filter(without), ...form.more].filter((f) => !has(source, f) && !asked.has(f)); el.replaceChildren(line, more.length ? h('div', { class: 'src-more' }, more.map((f) => h('button', { type: 'button', onclick: () => { asked.add(f); draw(); open(f); } }, partName(kind, f)))) : '');
   }
   function open(f) { const x = (f && el.querySelector(`[data-field="${f}"]`)) || el.querySelector('.gap') || el.querySelector('.part'); x?.focus({ preventScroll: true }); if (x?.textContent) getSelection().selectAllChildren(x); }
-  const write = (f, text) => { if (!el.querySelector(`[data-field="${f}"]`)) { asked.add(f); draw(); } const x = el.querySelector(`[data-field="${f}"]`); if (x) { x.textContent = text; x.classList.toggle('gap', !text); failed.add(f); } };
+  const write = (f, text) => { source = { ...source, [f]: readPart(source, f, text) }; if (!el.querySelector(`[data-field="${f}"]`)) { asked.add(f); draw(); } const x = el.querySelector(`[data-field="${f}"]`); if (x) { x.textContent = text; x.classList.toggle('gap', !text); failed.add(f); } };
   // What the archive made of it is shown, but not in the part you are writing in, nor over words not kept yet.
   const now = (s) => { kept = s; source = { ...s, ...Object.fromEntries(going) }; for (const x of el.querySelectorAll('.part')) { const f = x.dataset.field; if (x === document.activeElement || failed.has(f)) continue; const t = wordsOf(source, f); if (x.textContent !== t) x.textContent = t; x.classList.toggle('gap', !t); } stops(); };
   const left = () => [...failed].map((f) => [f, el.querySelector(`[data-field="${f}"]`)?.textContent || '']).filter(([, t]) => t);

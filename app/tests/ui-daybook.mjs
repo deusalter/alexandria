@@ -46,6 +46,15 @@ try {
     return { status: r.status, body: await r.json() };
   };
 
+  /** Until the server has heard of a file another program wrote: the system tells it a moment later. */
+  const heard = async test => {
+    for (let i = 0; i < 100; i++) {
+      if ((await call('GET', '/api/corpus.json')).body.memories.some(test)) return;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    throw new Error('the server never heard of the file');
+  };
+
   await runner.check('an entry is read as it is in its file, and saved without touching the rest of it', async () => {
     const was = (await call('GET', '/api/memory/h-2025-03-04')).body.body;
     must(was === BODY, `read: ${JSON.stringify(was)}`);
@@ -109,7 +118,7 @@ try {
 
   await runner.check('a box is ticked on a day that is not open, and a press between paragraphs opens the one above', async () => {
     put('2025-02-02-list.md', '---\nid: h-2025-02-02\ndate: 2025-02-02\ntitle: List\n---\n\n- [ ] rope\n- [ ] lamp\n\nSecond.\n\nThird.\n');
-    await call('GET', '/api/corpus.json');
+    await heard(m => m.id === 'h-2025-02-02');
     await page.goto(page.url().replace(/#.*/, '#human-memory/h-2025-02-02'));
     await page.reload();
     await page.waitForSelector('.db-day.found .md-box');
@@ -223,7 +232,7 @@ try {
 
   await runner.check('two files that ask for the same name are never taken for each other', async () => {
     put('2024-02-10-beta.md', '---\ndate: 2024-02-10\ntitle: Beta\n---\n\nBody of beta.\n');
-    await call('GET', '/api/corpus.json');
+    await heard(m => m.title === 'Beta');
     put('2024-02-10-alpha.md', '---\ndate: 2024-02-10\ntitle: Alpha\n---\n\nBody of alpha.\n');
     let entries;
     for (let i = 0; i < 80; i++) {
