@@ -240,18 +240,33 @@ export async function openNoteIndex(archiveDir) {
     initSchema(db);
   }
 
-  const entry = { db, dbPath, lastSyncMs: 0, bgSync: null, watcher: null, watchTimer: null, recentInAppPaths: new Map() };
+  const entry = {
+    db,
+    dbPath,
+    lastSyncMs: 0,
+    bgSync: null,
+    watcher: null,
+    watchTimer: null,
+    watchDirty: false,
+    pendingWatchFiles: new Set(),
+    pendingWatchUnknown: false,
+    recentInAppPaths: new Map(),
+  };
   dbCache.set(key, entry);
   attachNotesWatcher(archiveDir, entry);
   return db;
 }
 
-function markInAppPath(archiveDir, relPath) {
+export function markInAppPath(archiveDir, relPath) {
   const entry = dbCache.get(path.resolve(archiveDir));
   if (!entry || !relPath) return;
   const now = Date.now();
   const norm = String(relPath).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
   entry.recentInAppPaths.set(norm, now + 600);
+  const parent = path.posix.dirname(norm);
+  if (parent && parent !== '.') {
+    entry.recentInAppPaths.set(parent, now + 600);
+  }
   if (entry.recentInAppPaths.size > 256) {
     for (const [k, exp] of entry.recentInAppPaths) {
       if (exp <= now) entry.recentInAppPaths.delete(k);
@@ -259,42 +274,119 @@ function markInAppPath(archiveDir, relPath) {
   }
 }
 
+async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
+  const root = notesRootDir(archiveDir);
+  const now = Date.now();
+  const lookupStmt = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ? OR lower(path) = ? LIMIT 1');
+  for (const rel of pendingFiles) {
+    const keyLower = rel.toLowerCase();
+    const exp = entry.recentInAppPaths?.get(keyLower);
+    if (!exp || exp <= now) return false;
+    let absPath;
+    try {
+      absPath = safeResolve(root, rel);
+    } catch {
+      return false;
+    }
+    let st = null;
+    try {
+      st = await fsp.lstat(absPath);
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') return false;
+    }
+    if (!st) {
+      // File removed on disk: self-echo only if already removed from index
+      const row = lookupStmt.get(rel, keyLower);
+      if (row) return false;
+      continue;
+    }
+    if (st.isDirectory()) {
+      // Parent directory mtime notification from atomicWriteFile on Windows
+      continue;
+    }
+    if (!st.isFile()) return false;
+    const row = lookupStmt.get(rel, keyLower);
+    if (!row) return false;
+    if (Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function triggerWatcherSync(archiveDir, key, entry) {
+  const latest = dbCache.get(key);
+  if (!latest || latest !== entry) return;
+  if (latest.bgSync) {
+    latest.watchDirty = true;
+    return;
+  }
+  latest.watchDirty = false;
+  latest.bgSync = syncNoteIndex(archiveDir)
+    .catch(() => {})
+    .finally(() => {
+      const c = dbCache.get(key);
+      if (!c || c !== entry) return;
+      c.bgSync = null;
+      if (c.watchDirty) {
+        c.watchDirty = false;
+        triggerWatcherSync(archiveDir, key, entry);
+      }
+    });
+}
+
 function attachNotesWatcher(archiveDir, entry) {
   if (!entry || entry.watcher) return;
   const root = notesRootDir(archiveDir);
   if (!fs.existsSync(root)) return;
   const key = path.resolve(archiveDir);
-  try {
-    const watcher = fs.watch(
-      root,
-      { recursive: process.platform === 'win32' || process.platform === 'darwin', persistent: false },
-      (_eventType, filename) => {
-        if (filename) {
-          const normFile = String(filename).replace(/\\/g, '/').replace(/^\/+/, '');
-          const base = path.posix.basename(normFile);
-          if (base.startsWith('.') || base.endsWith('.tmp')) return;
-          const exp = entry.recentInAppPaths?.get(normFile.toLowerCase());
-          if (exp && exp > Date.now()) return;
-        }
-        const cur = dbCache.get(key);
-        if (!cur || cur !== entry) return;
-        if (cur.watchTimer) clearTimeout(cur.watchTimer);
-        cur.watchTimer = setTimeout(() => {
-          const latest = dbCache.get(key);
-          if (!latest || latest !== entry) return;
-          latest.watchTimer = null;
-          if (!latest.bgSync) {
-            latest.bgSync = syncNoteIndex(archiveDir)
-              .catch(() => {})
-              .finally(() => {
-                const c = dbCache.get(key);
-                if (c) c.bgSync = null;
-              });
-          }
-        }, 120);
-        if (typeof cur.watchTimer.unref === 'function') cur.watchTimer.unref();
+  const onWatchEvent = (_eventType, filename) => {
+    const cur = dbCache.get(key);
+    if (!cur || cur !== entry) return;
+    if (filename) {
+      const normFile = String(filename).replace(/\\/g, '/').replace(/^\/+/, '');
+      const base = path.posix.basename(normFile);
+      if (base.startsWith('.') || base.endsWith('.tmp')) return;
+      cur.pendingWatchFiles.add(normFile);
+    } else {
+      cur.pendingWatchUnknown = true;
+    }
+    if (cur.watchTimer) clearTimeout(cur.watchTimer);
+    cur.watchTimer = setTimeout(() => {
+      const latest = dbCache.get(key);
+      if (!latest || latest !== entry) return;
+      latest.watchTimer = null;
+      const pendingFiles = [...latest.pendingWatchFiles];
+      const pendingUnknown = latest.pendingWatchUnknown;
+      latest.pendingWatchFiles.clear();
+      latest.pendingWatchUnknown = false;
+
+      if (!pendingUnknown && pendingFiles.length > 0) {
+        isBatchSelfEcho(archiveDir, latest, pendingFiles)
+          .then((selfEcho) => {
+            if (!selfEcho) triggerWatcherSync(archiveDir, key, entry);
+          })
+          .catch(() => {
+            triggerWatcherSync(archiveDir, key, entry);
+          });
+      } else {
+        triggerWatcherSync(archiveDir, key, entry);
       }
-    );
+    }, 120);
+    if (typeof cur.watchTimer.unref === 'function') cur.watchTimer.unref();
+  };
+
+  try {
+    let watcher;
+    try {
+      watcher = fs.watch(root, { recursive: true, persistent: false }, onWatchEvent);
+    } catch (err) {
+      if (err && (err.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' || err.code === 'ENOSYS')) {
+        watcher = fs.watch(root, { recursive: false, persistent: false }, onWatchEvent);
+      } else {
+        throw err;
+      }
+    }
     if (typeof watcher.unref === 'function') watcher.unref();
     watcher.on('error', () => {
       try { watcher.close(); } catch {}
@@ -302,7 +394,7 @@ function attachNotesWatcher(archiveDir, entry) {
     });
     entry.watcher = watcher;
   } catch {
-    // Non-fatal on platforms without recursive fs.watch support
+    // Non-fatal on platforms without fs.watch support
   }
 }
 
@@ -949,7 +1041,10 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
         throw err;
       }
       const entry = dbCache.get(path.resolve(archiveDir));
-      if (entry) entry.lastSyncMs = Date.now();
+      if (entry) {
+        entry.lastSyncMs = Date.now();
+        attachNotesWatcher(archiveDir, entry);
+      }
       return { db, folders, addedOrUpdated: 0, deleted: 0 };
     }
 
@@ -1027,12 +1122,7 @@ export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
   const key = path.resolve(archiveDir);
   const cached = dbCache.get(key);
   if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
-    cached.bgSync = syncNoteIndex(archiveDir)
-      .catch(() => {})
-      .finally(() => {
-        const cur = dbCache.get(key);
-        if (cur) cur.bgSync = null;
-      });
+    triggerWatcherSync(archiveDir, key, cached);
   }
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);

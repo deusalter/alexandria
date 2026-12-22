@@ -1174,7 +1174,7 @@ async function run() {
     });
 
     await check('issue #38 fixes: interrupted rename recovery, missing-then-returning chapter dedup, and in-place EPUB update', async () => {
-      // 1. Interrupted two-phase chapter rename recovery via .reorg-plan.json
+      // 1a. Interrupted two-phase chapter rename recovery via .reorg-plan.json (phase-b partial)
       const recArchive = path.join(tmpRoot, 'reorg-rec-archive');
       const recVault = path.join(tmpRoot, 'reorg-rec-vault');
       await fsp.mkdir(recArchive, { recursive: true });
@@ -1187,11 +1187,16 @@ async function run() {
       });
       const recMsId = recR1.manuscripts[0].id;
       const recMsDir = path.join(recArchive, 'manuscripts', recMsId);
-      // Simulate a kill halfway through Phase A -> Phase B rename of 02-hall.md -> 03-hall.md
+      // Simulate a kill halfway through Phase B rename of 02-hall.md -> 03-hall.md
       await fsp.rename(path.join(recMsDir, '02-hall.md'), path.join(recMsDir, '.reorg-sim.md.tmp'));
       await fsp.writeFile(
         path.join(recMsDir, '.reorg-plan.json'),
-        JSON.stringify({ msId: recMsId, renames: [{ oldFile: '02-hall.md', tmpFile: '.reorg-sim.md.tmp', newFile: '03-hall.md' }] })
+        JSON.stringify({
+          reorgId: 'reorg-sim-1',
+          msId: recMsId,
+          phase: 'phase-b',
+          renames: [{ oldFile: '02-hall.md', tmpFile: '.reorg-sim.md.tmp', newFile: '03-hall.md', relPath: 'Novel/02 Hall.md' }],
+        })
       );
       await writeFixture(recVault, 'Novel/02 Stair.md', '# Stair\n\nStair text.\n');
       await importObsidianVault(recArchive, {
@@ -1207,6 +1212,115 @@ async function run() {
       const recDirFiles = await fsp.readdir(recMsDir);
       assert.ok(!recDirFiles.includes('.reorg-plan.json'), 'Plan file cleaned up after recovery');
       assert.ok(!recDirFiles.some((f) => f.endsWith('.tmp')), 'No leftover .tmp files after recovery');
+
+      // 1b. Same-slug (Cyrillic) chapters killed right before manuscript.json write AND after manuscript.json write
+      // Must NEVER overwrite a chapter or lose any chapter text on recovery
+      const cyrKillArchive = path.join(tmpRoot, 'reorg-cyr-kill-archive');
+      const cyrKillVault = path.join(tmpRoot, 'reorg-cyr-kill-vault');
+      await fsp.mkdir(cyrKillArchive, { recursive: true });
+      await fsp.mkdir(cyrKillVault, { recursive: true });
+      await writeFixture(cyrKillVault, 'Novel/02 b.md', '# Дверь\n\nAAA\n');
+      await writeFixture(cyrKillVault, 'Novel/03 c.md', '# Зал\n\nBBB\n');
+      const ckR1 = await importObsidianVault(cyrKillArchive, {
+        vaultPath: cyrKillVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const ckMsId = ckR1.manuscripts[0].id;
+      const ckMsDir = path.join(cyrKillArchive, 'manuscripts', ckMsId);
+
+      // Insert 01 a.md and kill the import child process right when it is about to rename manuscript.json into place
+      await writeFixture(cyrKillVault, 'Novel/01 a.md', '# Крыша\n\nCCC\n');
+      const killScript = `
+        import fsp from 'node:fs/promises';
+        import path from 'node:path';
+        const origRename = fsp.rename;
+        fsp.rename = async (src, dst) => {
+          if (path.basename(String(dst)) === 'manuscript.json') {
+            process.exit(137);
+          }
+          return origRename(src, dst);
+        };
+        const { importObsidianVault } = await import(${JSON.stringify(new URL('../server/notes/obsidian.mjs', import.meta.url).href)});
+        await importObsidianVault(${JSON.stringify(cyrKillArchive)}, {
+          vaultPath: ${JSON.stringify(cyrKillVault)},
+          folders: [{ path: 'Novel', action: 'manuscript' }],
+        });
+      `;
+      await new Promise((resolve) => {
+        const child = spawn(process.execPath, ['--input-type=module', '-e', killScript], { stdio: 'ignore' });
+        child.on('close', () => resolve());
+      });
+      assert.ok(
+        (await fsp.readdir(ckMsDir)).includes('.reorg-plan.json'),
+        'Interrupted child must have left .reorg-plan.json behind'
+      );
+
+      // Re-run import -> recovery must preserve AAA, BBB, CCC with zero errors/conflicts
+      const ckR2 = await importObsidianVault(cyrKillArchive, {
+        vaultPath: cyrKillVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      assert.equal(ckR2.errors.length, 0, 'No errors on recovery import');
+      assert.equal(ckR2.conflicts.length, 0, 'No conflicts on recovery import');
+      const ckMeta = JSON.parse(await fsp.readFile(path.join(ckMsDir, 'manuscript.json'), 'utf8'));
+      assert.equal(ckMeta.chapters.length, 3, 'All 3 Cyrillic chapters intact after kill-before-manuscript.json');
+      const ckTexts = await Promise.all(
+        ckMeta.chapters.map((c) => fsp.readFile(path.join(ckMsDir, c.file), 'utf8'))
+      );
+      assert.ok(ckTexts.some((t) => t.includes('CCC')), 'CCC preserved after recovery');
+      assert.ok(ckTexts.some((t) => t.includes('AAA')), 'AAA preserved after recovery');
+      assert.ok(ckTexts.some((t) => t.includes('BBB')), 'BBB preserved after recovery');
+
+      // Also simulate leftover .reorg-plan.json after manuscript.json was ALREADY written
+      await fsp.writeFile(
+        path.join(ckMsDir, '.reorg-plan.json'),
+        JSON.stringify({
+          reorgId: ckMeta.lastReorgId,
+          msId: ckMsId,
+          phase: 'done',
+          renames: [
+            { oldFile: '01-chapter.md', tmpFile: '.reorg-stale-1.md.tmp', newFile: '02-chapter.md', relPath: 'Novel/02 b.md' },
+            { oldFile: '02-chapter.md', tmpFile: '.reorg-stale-2.md.tmp', newFile: '03-chapter.md', relPath: 'Novel/03 c.md' },
+          ],
+        })
+      );
+      const ckR3 = await importObsidianVault(cyrKillArchive, {
+        vaultPath: cyrKillVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      assert.equal(ckR3.errors.length, 0);
+      const ckMetaAfterStale = JSON.parse(await fsp.readFile(path.join(ckMsDir, 'manuscript.json'), 'utf8'));
+      const ckTextsAfterStale = await Promise.all(
+        ckMetaAfterStale.chapters.map((c) => fsp.readFile(path.join(ckMsDir, c.file), 'utf8'))
+      );
+      assert.ok(ckTextsAfterStale.some((t) => t.includes('CCC')), 'CCC preserved with stale done plan');
+      assert.ok(ckTextsAfterStale.some((t) => t.includes('AAA')), 'AAA preserved with stale done plan');
+      assert.ok(ckTextsAfterStale.some((t) => t.includes('BBB')), 'BBB preserved with stale done plan');
+      assert.ok(!(await fsp.readdir(ckMsDir)).includes('.reorg-plan.json'), 'Stale plan cleaned up');
+
+      // Also verify phase-a rollback (interrupted mid-Phase-A moves tmp files back to oldFile without overwriting)
+      await fsp.rename(path.join(ckMsDir, '03-chapter.md'), path.join(ckMsDir, '.reorg-phasea-1.md.tmp'));
+      await fsp.writeFile(
+        path.join(ckMsDir, '.reorg-plan.json'),
+        JSON.stringify({
+          reorgId: 'reorg-phasea-sim',
+          msId: ckMsId,
+          phase: 'phase-a',
+          renames: [
+            { oldFile: '03-chapter.md', tmpFile: '.reorg-phasea-1.md.tmp', newFile: '04-chapter.md', relPath: 'Novel/03 c.md' },
+          ],
+        })
+      );
+      const ckR4 = await importObsidianVault(cyrKillArchive, {
+        vaultPath: cyrKillVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      assert.equal(ckR4.errors.length, 0);
+      assert.ok(
+        (await fsp.readFile(path.join(ckMsDir, '03-chapter.md'), 'utf8')).includes('BBB'),
+        'Phase A rollback restores chapter 3 back to 03-chapter.md intact'
+      );
+      assert.ok(!(await fsp.readdir(ckMsDir)).includes('.reorg-plan.json'), 'Phase A plan cleaned up');
 
       // 2. Chapter file temporarily missing for one import, then returning -> zero empty duplicates
       const misArchive = path.join(tmpRoot, 'missing-ch-archive');
@@ -1237,12 +1351,15 @@ async function run() {
       assert.equal(misMeta.chapters.length, 3, `Expected 3 chapters (no empty duplicate), got ${misMeta.chapters.length}`);
       assert.ok(misMeta.chapters.every((c) => c.words > 0), 'Every chapter has non-zero word count');
 
-      // 3. Changed EPUB source updates existing work in place and preserves user meta.json fields
+      // 3. Changed EPUB source updates existing work in place, preserves ALL user & custom meta.json fields,
+      // keeps textIds stable when the EPUB title changes (so highlights stay attached), and moves the
+      // previous version into trash/books/ instead of permanently deleting it.
       const epArchive = path.join(tmpRoot, 'epub-upd-archive');
       const epVault = path.join(tmpRoot, 'epub-upd-vault');
       await fsp.mkdir(epArchive, { recursive: true });
       await fsp.mkdir(epVault, { recursive: true });
-      await writeFixture(epVault, 'Sources/almanac.epub', buildMinimalEpubBuffer('Harbor Almanac', 'Ada Mariner'));
+      const origEpubBuf = buildMinimalEpubBuffer('Harbor Almanac', 'Ada Mariner');
+      await writeFixture(epVault, 'Sources/almanac.epub', origEpubBuf);
       const epR1 = await importObsidianVault(epArchive, {
         vaultPath: epVault,
         folders: [{ path: 'Sources', action: 'sources' }],
@@ -1250,12 +1367,22 @@ async function run() {
       const epWorkId = epR1.sources[0].id;
       const epMetaPath = path.join(epArchive, 'books', epWorkId, 'meta.json');
       const epMeta1 = JSON.parse(await fsp.readFile(epMetaPath, 'utf8'));
+      const origTextIds = [...epMeta1.textIds];
       epMeta1.note = 'Essential harbor log';
       epMeta1.status = 'reading';
       epMeta1.progress = 0.45;
+      epMeta1.translator = 'My Translator';
+      epMeta1.translationYear = 1900;
+      epMeta1.year = 1851;
+      epMeta1.yearLabel = 'c. 1851';
+      epMeta1.edition = 'My edition';
+      epMeta1.kind = 'poetry';
+      epMeta1.language = 'de';
+      epMeta1.originalLanguage = 'fr';
+      epMeta1.customCatalogNo = 'CAT-42';
       await fsp.writeFile(epMetaPath, JSON.stringify(epMeta1, null, 2), 'utf8');
 
-      // Update the EPUB in the vault and re-import
+      // Update the EPUB in the vault with a DIFFERENT title and re-import
       await writeFixture(epVault, 'Sources/almanac.epub', buildMinimalEpubBuffer('Harbor Almanac Revised', 'Ada Mariner'));
       const epR2 = await importObsidianVault(epArchive, {
         vaultPath: epVault,
@@ -1268,8 +1395,32 @@ async function run() {
       assert.equal(epMeta2.note, 'Essential harbor log');
       assert.equal(epMeta2.status, 'reading');
       assert.equal(epMeta2.progress, 0.45);
+      assert.equal(epMeta2.translator, 'My Translator', 'translator preserved');
+      assert.equal(epMeta2.translationYear, 1900, 'translationYear preserved');
+      assert.equal(epMeta2.year, 1851, 'year preserved');
+      assert.equal(epMeta2.yearLabel, 'c. 1851', 'yearLabel preserved');
+      assert.equal(epMeta2.edition, 'My edition', 'edition preserved');
+      assert.equal(epMeta2.kind, 'poetry', 'kind preserved');
+      assert.equal(epMeta2.language, 'de', 'language preserved');
+      assert.equal(epMeta2.originalLanguage, 'fr', 'originalLanguage preserved');
+      assert.equal(epMeta2.customCatalogNo, 'CAT-42', 'custom meta.json key preserved');
+      assert.deepEqual(epMeta2.textIds, origTextIds, 'textIds must stay identical across EPUB title changes so highlights stay attached');
+      const firstTextFile = JSON.parse(
+        await fsp.readFile(path.join(epArchive, 'books', epWorkId, 'text', '001.json'), 'utf8')
+      );
+      assert.equal(firstTextFile.id, origTextIds[0], 'Chapter text id matches original workSlug');
+      assert.equal(firstTextFile.workId, epWorkId, 'Chapter workId matches original workId');
 
-      for (const d of [recArchive, misArchive, epArchive]) {
+      // Previous version of the book must be in trash/books/, NOT permanently deleted
+      const trashedBookDirs = await fsp.readdir(path.join(epArchive, 'trash', 'books'));
+      assert.equal(trashedBookDirs.length, 1, 'Previous EPUB book folder moved to trash/books/');
+      const trashedDir = path.join(epArchive, 'trash', 'books', trashedBookDirs[0]);
+      const trashMeta = JSON.parse(await fsp.readFile(path.join(trashedDir, 'trash-meta.json'), 'utf8'));
+      assert.equal(trashMeta.originalId, epWorkId);
+      const trashedEpubBuf = await fsp.readFile(path.join(trashedDir, 'source.epub'));
+      assert.ok(trashedEpubBuf.equals(origEpubBuf), 'Trashed source.epub matches previous version byte-for-byte');
+
+      for (const d of [recArchive, cyrKillArchive, misArchive, epArchive]) {
         closeNoteIndex(d);
         closeArchiveIndex(d);
       }

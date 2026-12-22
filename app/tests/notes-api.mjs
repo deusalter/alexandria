@@ -317,23 +317,58 @@ async function run() {
       assert.equal(badTitle.status, 400);
     });
 
-    // 8. External edits to memory/notes/ are picked up automatically without ?sync=1 or restart
+    // 8. External edits to memory/notes/ (including subfolders and right after an in-app save)
+    // are picked up automatically without ?sync=1 or restart
     await check('external edits to memory/notes/ are picked up automatically by the live watcher', async () => {
       const curBase = `http://127.0.0.1:${srv.port}`;
       const extPath = path.join(tmpArchive, 'memory', 'notes', 'ExternalDrop.md');
       await fsp.writeFile(extPath, '# External Drop\n\nAdded outside Alexandria with rarewordxyz.\n', 'utf8');
 
-      let found = false;
-      const deadline = Date.now() + 3000;
-      while (Date.now() < deadline) {
-        const res = await apiJson(curBase, 'GET', '/api/notes/list?q=rarewordxyz');
-        if (res.status === 200 && res.json.notes.some((n) => n.path === 'ExternalDrop.md')) {
-          found = true;
-          break;
+      const waitForQuery = async (q, expectedPath) => {
+        const deadline = Date.now() + 4000;
+        while (Date.now() < deadline) {
+          const res = await apiJson(curBase, 'GET', `/api/notes/list?q=${encodeURIComponent(q)}`);
+          if (res.status === 200 && res.json.notes.some((n) => n.path === expectedPath)) {
+            return true;
+          }
+          await new Promise((r) => setTimeout(r, 60));
         }
-        await new Promise((r) => setTimeout(r, 60));
-      }
-      assert.ok(found, 'Externally created note must appear in /api/notes/list without ?sync=1');
+        return false;
+      };
+
+      assert.ok(
+        await waitForQuery('rarewordxyz', 'ExternalDrop.md'),
+        'Externally created note must appear in /api/notes/list without ?sync=1'
+      );
+
+      // Immediate external edit to the SAME file right after an in-app save must NOT be swallowed as self-echo
+      const saved = await apiJson(curBase, 'PUT', '/api/notes/file', {
+        path: 'ExternalDrop.md',
+        content: '# External Drop\n\nIn-app save firstword111.\n',
+      });
+      assert.equal(saved.status, 200);
+      await fsp.writeFile(
+        extPath,
+        '# External Drop\n\nImmediate external follow-up secondword222 added right away.\n',
+        'utf8'
+      );
+      assert.ok(
+        await waitForQuery('secondword222', 'ExternalDrop.md'),
+        'Immediate external edit right after an in-app save must be picked up by watcher'
+      );
+
+      // External file inside a nested subfolder must also be detected
+      const subDir = path.join(tmpArchive, 'memory', 'notes', 'WatchSub');
+      await fsp.mkdir(subDir, { recursive: true });
+      await fsp.writeFile(
+        path.join(subDir, 'NestedDrop.md'),
+        '# Nested Drop\n\nDeep subfolder token nestedtok999.\n',
+        'utf8'
+      );
+      assert.ok(
+        await waitForQuery('nestedtok999', 'WatchSub/NestedDrop.md'),
+        'External note inside subfolder must appear automatically'
+      );
     });
   } finally {
     if (srv) await srv.close().catch(() => {});
