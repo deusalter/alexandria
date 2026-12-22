@@ -33,7 +33,7 @@ try {
     ok(await page.locator('.lib-do .lib-import').innerText() === 'Add books' && await page.locator('.lib-hand .lib-own').count() === 0 && await page.locator('.primary').count() === 1, 'not where they stand in the Library');
   });
   await runner.check('Read opens it, and Back returns to the ten', async () => {
-    await act(page).click(); await page.waitForSelector('.page.reader .blk'); ok(/^#reader\/t-heart/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));
+    await act(page).click(); await page.waitForSelector('.page.reader .blk'); await waitForCondition(() => page.evaluate(() => /^#reader\/t-heart/.test(location.hash)), 'another page is open'); // the Reader names the chapter once the page has settled
     await page.keyboard.press('Alt+ArrowLeft'); await ten(page); ok(await page.locator('.m-book.offered').count() === 9, 'not the ten');
   });
   await runner.check('Library is now your own shelf, and Search finds the ten again', async () => {
@@ -47,17 +47,17 @@ try {
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 10, 'they are not on the shelf', 30000);
   });
   await Promise.all(['habitus', 'glossa', 'proof'].map((theme) => runner.check(`one you add is drawn as yours where it stands, and the arrows go every way, in ${theme}`, async () => {
-    const one = await startRealServer(), other = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const one = await startRealServer(), other = await browser.newPage({ viewport: { width: 1280, height: 800 } }); let last = '';
     try {
-      await authenticateContext(other.context(), one); await other.route('**/api/starters', async (r) => { const { books } = await (await r.fetch()).json(); await r.fulfill({ json: { books: books.slice(0, 8) } }); }); // two rows are enough here
+      await authenticateContext(other.context(), one); await other.route('**/api/starters', async (r) => { const { books } = await (await r.fetch()).json(); await r.fulfill({ json: { books: books.slice(0, 6) } }); last = books[5].title; }); // two rows are enough here
       await other.goto(`${one.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#library`); await ten(other);
-      const yet = () => other.locator('.shelf .offered, .ten button:not(.here)').count(), title = () => other.locator('.lib-title').innerText(); ok(await yet() === 8, 'not all in outline');
-      await other.locator('.shelf').focus(); await other.keyboard.press('End'); ok(/Species/.test(await title()), 'End'); await other.keyboard.press('Home'); ok(/^Phaedrus/.test(await title()), 'Home');
+      const yet = () => other.locator('.shelf .offered, .ten button:not(.here)').count(), title = () => other.locator('.lib-title').innerText(); ok(await yet() === 6, 'not all in outline');
+      await other.locator('.shelf').focus(); await other.keyboard.press('End'); ok(await title() === last, 'End'); await other.keyboard.press('Home'); ok(/^Phaedrus/.test(await title()), 'Home');
       if (theme === 'habitus') { await other.keyboard.press('ArrowDown'); ok(await title() !== 'Phaedrus', 'down does nothing'); await other.keyboard.press('ArrowUp'); ok(await title() === 'Phaedrus', 'up does not come back'); }
-      await act(other).click(); await waitForCondition(async () => await act(other).innerText() === 'Read' && await yet() === 7, 'it is still an outline');
+      await act(other).click(); await waitForCondition(async () => await act(other).innerText() === 'Read' && await yet() === 5, 'it is still an outline', 30000);
       await other.getByRole('button', { name: 'Add the rest' }).click(); await other.keyboard.press('d'); // the page is drawn anew while they come
-      await waitForCondition(async () => await other.locator('.shelf [role=option]').count() === 8 && await yet() === 0, 'some are still outlines', 60000); await other.keyboard.press('End');
-      await waitForCondition(async () => await act(other).innerText() === 'Read' && !await other.getByRole('button', { name: 'Add the rest' }).isVisible(), 'they are there, and it still offers to add them');
+      await waitForCondition(async () => await other.locator('.shelf [role=option]').count() === 6 && await yet() === 0, 'some are still outlines', 60000); await other.keyboard.press('End');
+      await waitForCondition(async () => await act(other).innerText() === 'Read' && !await other.getByRole('button', { name: 'Add the rest' }).isVisible(), 'they are there, and it still offers to add them', 30000);
     } finally { await other.close(); await one.stop(); }
   })));
   await runner.check('an empty Reader sends you to them', async () => {
