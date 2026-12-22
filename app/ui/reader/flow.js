@@ -132,7 +132,8 @@ export function makeFlow(scroller, o) {
   function settle(P = active) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
-    if (!geo.narrow) layoutMargins(P, { view: view(P) }); else { P.tethers.replaceChildren(); for (const it of P.items.right) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
+    for (const it of P.items.right) if (geo.narrow || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
+    if (!geo.narrow) layoutMargins(P, { view: view(P) }); else P.tethers.replaceChildren();
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P);
   }
   const stride = () => geo.spread ? 2 * (geo.measure + geo.fold) : geo.measure + geo.fold;
