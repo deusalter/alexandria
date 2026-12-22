@@ -986,6 +986,90 @@ await check('CSL disambiguate-add-names rollback, English language variants, Uni
   assert.equal(tcBib[3].text, '4. Saline Solution of β-Carotine');
 });
 
+await check('Chicago Notes & Bibliography omits stray comma for two authors in notes and avoids trailing stop-words in short titles', async () => {
+  const twoAuthors = {
+    id: 'muller2024',
+    type: 'article-journal',
+    title: 'Sounding Leads and the Rhetoric of Blank Space on Nineteenth-Century Charts',
+    author: [
+      { family: 'Müller', given: 'Klara' },
+      { family: 'Lefèvre', given: 'Henri' },
+    ],
+    'container-title': 'Imago Mundi',
+    volume: '76',
+    issue: '1',
+    page: '110-132',
+    issued: { 'date-parts': [[2024]] },
+  };
+  const threeAuthors = {
+    id: 'genealogy2023',
+    type: 'book',
+    title: 'On the Genealogy of Morals and the History of European Ethics in Practice',
+    author: [
+      { family: 'Vance', given: 'Eleanor' },
+      { family: 'Müller', given: 'Klara' },
+      { family: 'Lefèvre', given: 'Henri' },
+    ],
+    publisher: 'Archival Press',
+    'publisher-place': 'Oxford',
+    issued: { 'date-parts': [[2023]] },
+  };
+  const twoEditors = {
+    id: 'eds2022',
+    type: 'book',
+    title: 'Sounding Leads, and the Rhetoric of Blank Space on Nineteenth-Century Charts',
+    editor: [
+      { family: 'Müller', given: 'Klara' },
+      { family: 'Lefèvre', given: 'Henri' },
+    ],
+    publisher: 'Archival Press',
+    issued: { 'date-parts': [[2022]] },
+  };
+
+  const md = [
+    'First [@muller2024, 112].',
+    'Second [@genealogy2023, 45].',
+    'Third [@muller2024, 118].',
+    'Fourth [@genealogy2023, 52].',
+    'Fifth [@eds2022, 9].',
+    'Sixth [@muller2024, 120].',
+    'Seventh [@eds2022, 14].',
+  ].join('\n\n');
+
+  const res = await renderManuscriptCitations(md, {
+    sources: [twoAuthors, threeAuthors, twoEditors],
+    styleId: 'chicago-note-bibliography',
+  });
+
+  // 1. Two-author first footnote has no comma before "and" (CMOS 14.76)
+  assert.ok(
+    res.notes[0].text.startsWith('Klara Müller and Henri Lefèvre, “Sounding Leads and the Rhetoric'),
+    `Expected no comma before "and" in two-author note, got: ${res.notes[0].text}`
+  );
+  // 2. Three-author first footnote keeps the serial comma before "and"
+  assert.ok(
+    res.notes[1].text.startsWith('Eleanor Vance, Klara Müller, and Henri Lefèvre, On the Genealogy'),
+    `Expected serial comma in three-author note, got: ${res.notes[1].text}`
+  );
+  // 3. Subsequent short-title note trims trailing stop-words ("and the") to a crisp noun phrase
+  assert.equal(res.notes[2].text, 'Müller and Lefèvre, “Sounding Leads,” 118.');
+  // 4. Subsequent short-title note extends cleanly when trimming leaves only one content word
+  assert.equal(res.notes[3].text, 'Vance, Müller, and Lefèvre, On the Genealogy of Morals, 52.');
+  // 5. Trailing comma before trimmed conjunction does not double up in short title
+  assert.equal(res.notes[6].text, 'Müller and Lefèvre, Sounding Leads, 14.');
+
+  // 6. Bibliography keeps the comma after inverted first author/editor (CMOS 14.76)
+  const bibTexts = res.bibliography.map((b) => b.text);
+  assert.ok(
+    bibTexts.some((t) => t.startsWith('Müller, Klara, and Henri Lefèvre. “Sounding Leads')),
+    `Expected inverted bibliography entry with comma before "and", got: ${bibTexts.join(' | ')}`
+  );
+  assert.ok(
+    bibTexts.some((t) => t.startsWith('Müller, Klara, and Henri Lefèvre, eds.')),
+    `Expected inverted editor bibliography entry with comma before "and", got: ${bibTexts.join(' | ')}`
+  );
+});
+
 if (failed > 0) {
   console.log(`scholar-citations: ${failed} failed`);
   process.exit(1);

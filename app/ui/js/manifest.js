@@ -43,6 +43,7 @@ export const PLACE_CSS_ORDER = [
   'css/page.css',
   'css/desk.css',
   'css/citing.css',
+  'css/suggesting.css',
   'css/settings.css',
   'css/agents-see.css',
   'css/backup.css',
@@ -57,7 +58,7 @@ export const PLACE_CSS_ORDER = [
 export const PLACE_CSS = {
   library: ['css/library.css', 'css/adding.css', 'css/stand.css', 'css/details.css'],
   reader: ['css/notes.css', 'css/adding.css', 'css/page.css'],
-  studio: ['css/notes.css', 'css/page.css', 'css/desk.css', 'css/citing.css', 'css/sources.css'],
+  studio: ['css/notes.css', 'css/page.css', 'css/desk.css', 'css/citing.css', 'css/suggesting.css', 'css/sources.css'],
   'human-memory': ['css/notes.css', 'css/mind.css'],
   'agent-memory': ['css/mind.css'],
   discovery: ['css/mind.css'],

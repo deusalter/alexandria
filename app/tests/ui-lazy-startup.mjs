@@ -169,7 +169,7 @@ try {
     await page.addInitScript(() => { window.requestIdleCallback = () => 0; });
 
     for (const [hash, sel, expectedCss] of [
-      ['#studio', '.page.desk-begin, .page.studio', ['css/desk.css', 'css/citing.css', 'css/page.css', 'css/sources.css']],
+      ['#studio', '.page.desk-begin, .page.studio', ['css/desk.css', 'css/citing.css', 'css/suggesting.css', 'css/page.css', 'css/sources.css']],
       ['#settings/agents', '.page.settings', ['css/settings.css', 'css/agents-see.css', 'css/backup.css']],
       ['#sources', '.page.sources', ['css/page.css', 'css/sources.css']],
     ]) {

@@ -7,7 +7,7 @@
 
   <macro name="author-note">
     <names variable="author">
-      <name and="text" delimiter=", " delimiter-precedes-last="always"/>
+      <name and="text" delimiter=", " delimiter-precedes-last="contextual"/>
       <substitute>
         <names variable="editor">
           <name and="text" delimiter=", "/>
@@ -40,11 +40,11 @@
       <name name-as-sort-order="first" and="text" sort-separator=", " delimiter=", " delimiter-precedes-last="always"/>
       <substitute>
         <names variable="editor">
-          <name name-as-sort-order="first" and="text" sort-separator=", " delimiter=", "/>
+          <name name-as-sort-order="first" and="text" sort-separator=", " delimiter=", " delimiter-precedes-last="always"/>
           <label form="short" prefix=", "/>
         </names>
         <names variable="translator">
-          <name name-as-sort-order="first" and="text" sort-separator=", " delimiter=", "/>
+          <name name-as-sort-order="first" and="text" sort-separator=", " delimiter=", " delimiter-precedes-last="always"/>
           <label form="short" prefix=", "/>
         </names>
       </substitute>

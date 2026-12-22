@@ -1624,11 +1624,13 @@ export async function deleteSource(archiveDir, id) {
   });
 }
 
+const SYNTHETIC_EDITION_RE = /^(?:pdf|word|docx?|html?|xhtml|markdown|md|plain\s*text|txt|rtf|odt|epub|mobi|azw3?|e-?book)(?:\s+(?:file|format|version|edition|ed\.?))?$/i;
+
 function isSyntheticEditionLabel(edition) {
   if (!edition || typeof edition !== 'string') return true;
   const s = edition.trim();
   if (!s) return true;
-  return /\b(?:epub|project gutenberg)\b/i.test(s);
+  return SYNTHETIC_EDITION_RE.test(s) || /\b(?:epub|project gutenberg)\b/i.test(s);
 }
 
 /**
