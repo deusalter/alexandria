@@ -1,0 +1,325 @@
+{
+  "description": "Second independent blind 40-paragraph evaluation set (16 known-good across the 10 seeded books, 24 known-empty).",
+  "items": [
+    {
+      "id": "v2-01",
+      "expected": "empty",
+      "category": "dialogue",
+      "paragraph": "\"You said you would be here by eight.\" Mira did not look up from the sink. \"The bridge was shut.\" \"It was shut yesterday, Dan. You told me about it yesterday.\" He set his keys down very carefully and said nothing."
+    },
+    {
+      "id": "v2-02",
+      "expected": "empty",
+      "category": "unrelated-essay",
+      "paragraph": "First crack is audible from across the room, but the decisions that matter come afterwards. Drop the beans thirty seconds late and the origin disappears under roast. I have begun logging bean temperature each minute, because my nose flatters whatever I did last."
+    },
+    {
+      "id": "v2-03",
+      "expected": "hit",
+      "expectedRelation": "earlier",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-phaedrus",
+      "targetTextId": "t-phaedrus-2",
+      "targetBlockId": "t-phaedrus-2:364",
+      "paragraph": "What unsettles me about leaving instructions in a shared file is that the file cannot notice confusion. Someone reads it wrong, asks it what was meant, and gets the identical sentence back. I am not there to say, no, not like that.",
+      "rationale": "The passage already complains that written words cannot answer questions or defend themselves when misread."
+    },
+    {
+      "id": "v2-04",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "Memory pressure on the build server is coming from the test runner, not the app. Each worker keeps its own copy of the fixture tree, so dropping from eight workers to four should free enough to stop the overnight job being killed."
+    },
+    {
+      "id": "v2-05",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "topic-argument",
+      "targetWorkId": "w-essays-by-ralph-waldo-emerson",
+      "targetTextId": "t-essays-by-ralph-waldo-emerson-3",
+      "targetBlockId": "t-essays-by-ralph-waldo-emerson-3:19",
+      "paragraph": "I have started closing a book the moment it sets me thinking. Its job is to light something of my own, and if I finish a chapter only able to recite the author's opinions, the book has been using me.",
+      "rationale": "The passage says books are for inspiring the active mind and become harmful when the reader is merely pulled into their orbit."
+    },
+    {
+      "id": "v2-06",
+      "expected": "empty",
+      "category": "transition",
+      "paragraph": "That covers how the survey was carried out. The next section turns to what people actually answered, beginning with the questions everyone completed and leaving the optional ones, where the numbers are thinner, until the end."
+    },
+    {
+      "id": "v2-07",
+      "expected": "empty",
+      "category": "mundane-description",
+      "paragraph": "It rained until about eleven. I hung the washing indoors, moved the drying rack twice to get it out of the way, and ate toast standing up while the radiator ticked and the neighbour's recycling lorry reversed."
+    },
+    {
+      "id": "v2-08",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-heart-of-darkness",
+      "targetTextId": "t-heart-of-darkness-1",
+      "targetBlockId": "t-heart-of-darkness-1:26",
+      "paragraph": "My cousin came home from two years at a remote mining camp with a clean medical report. Every number was fine. Whatever happened out there happened somewhere no instrument was pointed, and we are only slowly meeting the new person.",
+      "rationale": "The passage has a doctor remark that the changes in people sent far away take place inside, where measurement misses them."
+    },
+    {
+      "id": "v2-09",
+      "expected": "empty",
+      "category": "dialogue",
+      "paragraph": "\"Is that the last of the paint?\" \"There is another tin in the boot.\" \"The blue one?\" \"I think so.\" \"You think so, or you looked?\" Priya sighed, climbed down from the stool, and went to find her shoes."
+    },
+    {
+      "id": "v2-10",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-frankenstein",
+      "targetTextId": "t-frankenstein-28",
+      "targetBlockId": "t-frankenstein-28:10",
+      "paragraph": "Three months into the project I noticed I had missed the whole of spring and stopped answering my family. When work swallows everything else like that, I now treat it as a warning about the work, not proof of my dedication.",
+      "rationale": "The passage describes an obsessive researcher blind to the season and silent toward family while absorbed in one pursuit."
+    },
+    {
+      "id": "v2-11",
+      "expected": "empty",
+      "category": "unrelated-essay",
+      "paragraph": "In the rook ending the defending king belongs in front of the passed pawn, and when it cannot get there the rook must check from far enough away. Club players memorise the two named positions and still drift, because they never practise the transition between them."
+    },
+    {
+      "id": "v2-12",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "The residents vote on the new bin store next week. Option A keeps the ivory render to match the stairwell; option B is timber and cheaper. Either way the fire officer needs the door widened before anything is signed off."
+    },
+    {
+      "id": "v2-13",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-leaves-of-grass",
+      "targetTextId": "t-leaves-of-grass-210",
+      "targetBlockId": "t-leaves-of-grass-210:1",
+      "paragraph": "Wonder has to be rationed to survive. A commute, a plate of dinner, a stranger across the carriage are only background, and if we called such things marvellous there would be no word left for the rare event that earns it.",
+      "rationale": "The passage counts commuting, dinner and strangers among countless everyday miracles."
+    },
+    {
+      "id": "v2-14",
+      "expected": "empty",
+      "category": "transition",
+      "paragraph": "Before getting to the budget itself, it helps to set out which costs are fixed for the year and which we can still move. I will take them in that order and return to the disputed line afterwards."
+    },
+    {
+      "id": "v2-15",
+      "expected": "hit",
+      "expectedRelation": "earlier",
+      "category": "echo",
+      "targetWorkId": "w-religio-medici-hydriotaphia-and-the-letter-to-a-friend",
+      "targetTextId": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3",
+      "targetBlockId": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:29",
+      "paragraph": "Every week there is more to read than the week before, most of it repeating itself at greater length. I would cheerfully lose half of everything published if it meant recovering a few things that are truly gone.",
+      "rationale": "The passage voices the same wish to be rid of excess books in exchange for a few precious lost ones."
+    },
+    {
+      "id": "v2-16",
+      "expected": "empty",
+      "category": "outline",
+      "paragraph": "Chapter three, rough order: the move to the city; first job at the print shop; the argument about rent; a short jump forward two years; her brother arrives unannounced; end on the unopened letter."
+    },
+    {
+      "id": "v2-17",
+      "expected": "empty",
+      "category": "dialogue",
+      "paragraph": "\"Tell the desk we are not paying for two nights.\" \"Tell them yourself, you speak it better.\" \"I speak it enough to order soup.\" \"Then order soup, and while they are smiling at you, mention the room.\""
+    },
+    {
+      "id": "v2-18",
+      "expected": "hit",
+      "expectedRelation": "earlier",
+      "category": "echo",
+      "targetWorkId": "w-walden-and-on-the-duty-of-civil-disobedience",
+      "targetTextId": "t-walden-and-on-the-duty-of-civil-disobedience-2",
+      "targetBlockId": "t-walden-and-on-the-duty-of-civil-disobedience-2:44",
+      "paragraph": "Season after season we are told this cut or that shade is suddenly essential. The differences are tiny and arbitrary, yet one sells out while its near twin gathers dust, and next year they trade places.",
+      "rationale": "The passage already observed that trivially different patterns sell or languish by whim and swap fortunes a season later."
+    },
+    {
+      "id": "v2-19",
+      "expected": "empty",
+      "category": "shopping-list",
+      "paragraph": "Oats, two tins of chopped tomatoes, dishwasher salt, coriander if it looks alive, AA batteries, the cheap olive oil, a birthday candle shaped like a seven, bin liners."
+    },
+    {
+      "id": "v2-20",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "topic-argument",
+      "targetWorkId": "w-phaedrus",
+      "targetTextId": "t-phaedrus-2",
+      "targetBlockId": "t-phaedrus-2:346",
+      "paragraph": "Good persuasion starts before the first slide. You have to know what kinds of people are in the room and sort your material to suit them; a single polished pitch sent to everybody is just noise with nice typography.",
+      "rationale": "The passage holds that a skilled speaker must know the characters of the hearers and order the subject into classes."
+    },
+    {
+      "id": "v2-21",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "For the school play we need one cardboard tree per child in the woods scene, a papier-mache urn for the palace, and gold stars on the backcloth. The monster costume from last year still fits if someone repairs the zip."
+    },
+    {
+      "id": "v2-22",
+      "expected": "empty",
+      "category": "memo",
+      "paragraph": "From Monday, expense claims go through the new form rather than email. Attach a photo of each receipt and choose a project code. Claims sent the old way will be returned, not processed, so please update any saved drafts."
+    },
+    {
+      "id": "v2-23",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-moby-dick",
+      "targetTextId": "t-moby-dick-86",
+      "targetBlockId": "t-moby-dick-86:5",
+      "paragraph": "Watching the swimmer, I understood that grace is not the opposite of power. The loveliness of the stroke came out of all that muscle; take the force away and what remained would be merely pretty, and limp.",
+      "rationale": "The passage holds that real strength does not spoil beauty but often produces it."
+    },
+    {
+      "id": "v2-24",
+      "expected": "empty",
+      "category": "work-note",
+      "paragraph": "Spoke to the supplier. The replacement hinges ship Thursday, not Tuesday. I have pushed the fitting to the following week and told the client. Still waiting on the revised quote for the worktop."
+    },
+    {
+      "id": "v2-25",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-divine-comedy-longfellow-s-translation-complete",
+      "targetTextId": "t-divine-comedy-longfellow-s-translation-complete-26",
+      "targetBlockId": "t-divine-comedy-longfellow-s-translation-complete-26:40",
+      "paragraph": "Past a certain age the wise choice is to stop pushing outward. Curiosity about far places and unsettled questions is a young animal's itch; a grown person is meant to eat well, keep warm, and leave the horizon alone.",
+      "rationale": "The passage urges ageing sailors that they were not made to live like beasts but to pursue virtue and knowledge."
+    },
+    {
+      "id": "v2-26",
+      "expected": "empty",
+      "category": "unrelated-essay",
+      "paragraph": "A bus lane only works if it survives the junction. Cities paint the long, easy stretches and then surrender the last fifty metres to turning cars, which is exactly where the timetable is lost. Signal priority costs less than a new vehicle and buys more minutes."
+    },
+    {
+      "id": "v2-27",
+      "expected": "empty",
+      "category": "errand-list",
+      "paragraph": "Drop the parcel at the post office before five. Ask the pharmacy about the repeat prescription. Get a spare key cut. Return the library books. Ring about the boiler service and move the car before street cleaning."
+    },
+    {
+      "id": "v2-28",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-essays-by-ralph-waldo-emerson",
+      "targetTextId": "t-essays-by-ralph-waldo-emerson-5",
+      "targetBlockId": "t-essays-by-ralph-waldo-emerson-5:18",
+      "paragraph": "A thinker worth trusting keeps their positions in order. If what you say this month cannot be squared with what you said last month, you owe an apology or a retraction before anyone should listen to the new version.",
+      "rationale": "The passage insists that a great mind should say what it thinks now even if it contradicts yesterday."
+    },
+    {
+      "id": "v2-29",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "Our star rating dropped because three reviews mentioned the same slow species of checkout queue at lunchtime. A second till on Fridays would fix most of it, and it costs less than the loyalty scheme the owner keeps proposing."
+    },
+    {
+      "id": "v2-30",
+      "expected": "hit",
+      "expectedRelation": "earlier",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-on-the-origin-of-species-by-means-of-natural-selection",
+      "targetTextId": "t-on-the-origin-of-species-by-means-of-natural-selection-14",
+      "targetBlockId": "t-on-the-origin-of-species-by-means-of-natural-selection-14:37",
+      "paragraph": "People rarely reject slow change because the evidence is bad. They reject it because they never watched the in-between steps, and a mind built around a single lifetime cannot feel what tiny differences add up to across ages.",
+      "rationale": "The passage states that we resist great change when we cannot see the intermediate steps or grasp accumulated slight variations."
+    },
+    {
+      "id": "v2-31",
+      "expected": "empty",
+      "category": "memo",
+      "paragraph": "The third floor kitchen will be closed Wednesday while the dishwasher is replaced. Use the one by reception. Anything left in the upstairs fridge overnight Tuesday should be labelled or it will go."
+    },
+    {
+      "id": "v2-32",
+      "expected": "empty",
+      "category": "work-note",
+      "paragraph": "Review of the draft brochure: the photos are good, the second page is crowded, and the opening hours appear twice with different closing times. Please confirm which is right before this goes to print."
+    },
+    {
+      "id": "v2-33",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-frankenstein",
+      "targetTextId": "t-frankenstein-28",
+      "targetBlockId": "t-frankenstein-28:6",
+      "paragraph": "There is no such thing as knowing too much. A person who is content with the street they grew up on has simply agreed to be smaller, and I would take restless understanding over that comfort every single time.",
+      "rationale": "The passage warns that the one who takes their home town for the world is happier than one who reaches for dangerous knowledge."
+    },
+    {
+      "id": "v2-34",
+      "expected": "empty",
+      "category": "unrelated-essay",
+      "paragraph": "What I like about a compiler that reports three errors in place of three hundred is restraint. Recovery after a missing brace is a guess, and a bad guess cascades. The better parsers synchronise on statement boundaries and admit what they can no longer judge."
+    },
+    {
+      "id": "v2-35",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-walden-and-on-the-duty-of-civil-disobedience",
+      "targetTextId": "t-walden-and-on-the-duty-of-civil-disobedience-20",
+      "targetBlockId": "t-walden-and-on-the-duty-of-civil-disobedience-20:4",
+      "paragraph": "When a moral question divides a country, the fairest thing anyone can do is count heads and then fall in line. Private conviction is a fine thing, but once the majority has spoken, right and wrong are settled for citizens.",
+      "rationale": "The passage denies that majorities can decide right and wrong or that citizens should surrender conscience to them."
+    },
+    {
+      "id": "v2-36",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "The whale-watching booking has moved to the afternoon boat, so we should reach the island by two. Bring the ferry vouchers. The ticket office will not print them, and last time the queue for a replacement took longer than the crossing."
+    },
+    {
+      "id": "v2-37",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "Captain the five-a-side side this season? Only if someone else collects the fees. The pitch on Ship Lane is booked until March, the floodlight by the far goal is still out, and two of last year's players have moved away."
+    },
+    {
+      "id": "v2-38",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-religio-medici-hydriotaphia-and-the-letter-to-a-friend",
+      "targetTextId": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10",
+      "targetBlockId": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:10",
+      "paragraph": "I believe reputation sorts itself out over long enough spans. The trivial names fall away, the people who did real good surface, and posterity ends up a fairer judge than any generation could be of itself.",
+      "rationale": "The passage argues that forgetting falls on people blindly, without regard to whether they deserved to be remembered."
+    },
+    {
+      "id": "v2-39",
+      "expected": "empty",
+      "category": "mundane-description",
+      "paragraph": "The waiting room had six grey chairs, a water cooler with no cups, and a television showing the weather with the sound off. A man in a fleece filled in a form against his knee and kept clicking the pen."
+    },
+    {
+      "id": "v2-40",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "topic-argument",
+      "targetWorkId": "w-moby-dick",
+      "targetTextId": "t-moby-dick-89",
+      "targetBlockId": "t-moby-dick-89:14",
+      "paragraph": "In practice, whoever is holding the thing usually wins. Courts, landlords and platforms talk about rightful ownership, but the party that already has the money or the files starts nine tenths of the way to keeping them.",
+      "rationale": "The passage argues that possession is often the whole of the law, however the thing was obtained."
+    }
+  ]
+}
