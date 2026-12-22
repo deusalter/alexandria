@@ -52,7 +52,7 @@ export function mount(main, route, ctx) {
     const done = await api('POST', `/api/history/days/${encodeURIComponent(id)}/restore`, { keepNewerFiles: true });
     kept.clear();
     await refresh([{ kind: 'notes' }, { kind: 'memory' }]).catch(e => console.error(e));
-    if (!gone) { await list(); if (!gone) { strip.set(items()); await show(strip.at() ?? days[0].id); } }
+    if (!gone) await list().then(() => { if (!gone) { strip.set(items()); return show(strip.at() ?? days[0].id); } }).catch(e => console.error(e)); // the archive is as it should be, whatever the screen says
     return done;
   }
   async function bringBack(v, button) {
@@ -82,7 +82,7 @@ export function mount(main, route, ctx) {
     const mine = ++turn, v = days.find(x => x.id === id);
     if (!v) return;
     replace('#days?v=' + encodeURIComponent(id));
-    const day = dayOf(v), d = new Date(v.at), title = h('h1', null, longDate(day)), sub = h('span', { class: 'ad-when' }, new Date(day + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' }) + ', ' + clock(d));
+    const day = dayOf(v), d = new Date(v.at), title = h('h1', null, longDate(day)), sub = h('span', { class: 'ad-when' }, new Date(day + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' }) + ', ' + clock(d) + (v.name ? ' · ' + v.name : ''));
     head.replaceChildren(h('div', null, title, sub));
     text.classList.add('old');
     let got;
@@ -93,7 +93,7 @@ export function mount(main, route, ctx) {
     const by = new Map();
     for (const f of apart) { const name = PLACES.find(p => p[0] === f.domain)?.[1] || 'Other files'; by.set(name, [...(by.get(name) || []), f]); }
     const names = [...new Set([...PLACES.map(p => p[1]), 'Other files'])].filter(n => by.has(n));
-    for (const files of by.values()) files.sort((a, b) => (a.status === b.status ? named(a)[0].localeCompare(named(b)[0]) : a.status === 'removed-since' ? -1 : 1));
+    for (const files of by.values()) files.sort((a, b) => (a.status === b.status ? named(a)[0].localeCompare(named(b)[0], undefined, { numeric: true }) : a.status === 'removed-since' ? -1 : 1));
     text.classList.remove('old');
     text.replaceChildren(...(names.length ? names.map(n => group(n, by.get(n), v)) : [h('p', { class: 'ad-none' }, 'Everything is as it was.')]));
     scroll.scrollTop = 0;
@@ -107,6 +107,7 @@ export function mount(main, route, ctx) {
     const want = route.query.get('v'), first = days.find(v => v.id === want) || days[0];
     strip = edge(items(), { chosen: first.id, choose: show, plain: true });
     side.replaceChildren(strip.el);
+    strip.el.addEventListener('keydown', e => { const to = e.key === 'Enter' && text.querySelector('a, button'); if (to) { e.preventDefault(); to.focus(); } }); // from the day to its pages
     show(first.id);
     if (!page.contains(document.activeElement)) side.querySelector('.eg-list').focus({ preventScroll: true });
   }

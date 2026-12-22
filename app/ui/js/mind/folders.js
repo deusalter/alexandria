@@ -520,7 +520,7 @@ export async function trash(P) {
           { class: 'tr-row' },
           h('span', null, stem(t.originalPath)),
           h('i', null, parent(t.originalPath)),
-          t.isDir ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
+          t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
           b('Put back', async () => {
             try {
               await api('POST', '/api/notes/trash/restore', { id: t.id });

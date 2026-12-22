@@ -14,11 +14,12 @@ try {
   const put = (n, text) => fs.writeFileSync(file(n), text), day = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
   const take = n => captureArchiveSnapshot(srv.archiveDir, { auto: true, day: day(n) });
   fs.mkdirSync(root, { recursive: true });
-  put('One', 'First.\n'); put('Two', 'First.\n'); await take(9);
+  put('One', 'First.\n'); put('Two', 'First.\n'); put('Later', 'Early words.\n'); await take(9);
   put('One', 'Second.\n'); put('Lost', 'Two posts in line.\n'); await take(5);
   await take(4); // nothing changed
   for (let i = 0; i < 45; i++) put('Many ' + i, 'Old.\n');
-  await take(3);
+  put('Later', 'Middle words.\n'); await take(3);
+  put('Later', 'Last words.\n');
   put('One', 'Third.\n'); fs.unlinkSync(file('Lost')); await take(2);
   put('New', 'Written since.\n');
 
@@ -42,15 +43,23 @@ try {
   await runner.check('an earlier day says what is gone and what has changed, and leaves out what is new', async () => {
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
     await page.waitForFunction(d => location.hash.includes(d), 'v=' + day(5));
-    await page.waitForFunction(() => document.querySelectorAll('.ad-text:not(.old) .ad-row').length === 2);
-    must((await rows()).join() === 'Lost:Gone,One:Changed', (await rows()).join());
+    await page.waitForFunction(() => document.querySelectorAll('.ad-text:not(.old) .ad-row').length === 3);
+    must((await rows()).join() === 'Lost:Gone,Later:Changed,One:Changed', (await rows()).join());
     must((await page.textContent('.ad-text h2')) === 'Notes', 'the place');
   });
   await runner.check('a page there leads to itself on that day, and Back to the day', async () => {
     await page.locator('.ad-row').first().press('Enter');
     await page.waitForFunction(() => /Two posts in line/.test(document.querySelector('.tw-text')?.textContent));
     must((await page.getByRole('link', { name: 'All pages' }).count()) === 1, 'no way back to all pages');
-    await page.goBack(); await page.waitForFunction(() => document.querySelectorAll('.ad-row').length === 2);
+    await page.goBack(); await page.waitForFunction(() => document.querySelectorAll('.ad-row').length === 3);
+  });
+  await runner.check('a page that did not change on that day opens with the words it had on it, not with later ones', async () => {
+    await page.locator('.eg-list').press('Enter'); // from the day to its pages
+    must(await page.evaluate(() => document.activeElement.matches('.ad-row')), 'Enter does not lead to the pages');
+    await page.locator('.ad-row', { hasText: 'Later' }).press('Enter');
+    await page.waitForFunction(() => document.querySelector('.tw-fork')); const said = await page.textContent('.tw-text');
+    must(/Early/.test(said) && !/Middle/.test(said), said);
+    await page.goBack(); await page.waitForFunction(() => document.querySelectorAll('.ad-row').length === 3);
   });
   await runner.check('the whole day comes back, what you wrote since stays, and Undo is exact', async () => {
     await button('Bring this day back').press('Enter'); await said('is back');
@@ -58,7 +67,7 @@ try {
     await page.waitForFunction(() => /Everything is as it was/.test(document.querySelector('.ad-text').textContent));
     await page.locator('#toast button').click(); await said('As it was');
     must(is('One') === 'Third.\n' && is('Lost') === null && is('New') === 'Written since.\n', 'not undone: ' + is('One') + is('Lost'));
-    await page.waitForFunction(() => document.querySelectorAll('.ad-text:not(.old) .ad-row').length === 2);
+    await page.waitForFunction(() => document.querySelectorAll('.ad-text:not(.old) .ad-row').length === 3);
   });
   await runner.check('many pages of one place are not all drawn at once', async () => {
     for (let i = 0; i < 45; i++) put('Many ' + i, 'Newer.\n');
