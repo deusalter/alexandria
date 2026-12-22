@@ -474,7 +474,9 @@ function scanUserFootnotes(markdown) {
     const label = m[1];
     existingLabels.add(label);
     const afterChar = markdown[m.index + m[0].length];
-    if (afterChar !== ':' && !firstRefOffset.has(label)) {
+    const lineStart = markdown.lastIndexOf('\n', m.index - 1) + 1;
+    const isDefHeader = afterChar === ':' && /^\s{0,3}$/.test(markdown.slice(lineStart, m.index));
+    if (!isDefHeader && !firstRefOffset.has(label)) {
       firstRefOffset.set(label, m.index);
     }
   }
