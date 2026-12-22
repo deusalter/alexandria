@@ -117,9 +117,8 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT } = {}) {
 
   // Root redirect. It names no theme: a theme in the address would stand above the one the person chose.
   if (decodedPath === '/') {
-    const asked = new URL(req.url, 'http://127.0.0.1').search.slice(1);
     res.writeHead(302, {
-      Location: `${START_PATH}?${asked ? `${asked}&` : ''}nohint`,
+      Location: START_PATH + new URL(req.url, 'http://127.0.0.1').search,
       'Cache-Control': 'no-store',
     });
     res.end();
