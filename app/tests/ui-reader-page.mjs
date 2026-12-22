@@ -81,8 +81,8 @@ await t.together([
     equal(wrong, {}, 'themes');
   }),
   () => check('in Legenda a note is in the hand from its first letter, and in italic once it is long', async () => {
-    const p = await t.page(M + '35'); await p.evaluate(() => AX.userSetTheme('legenda')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'legenda' && AX.state.page?.page.isConnected); await settle(p);
-    const first = await p.evaluate(() => [...document.querySelectorAll('.book[data-text="t-moby-dick-35"] .blk')].find((b) => b._text?.length > 80)._text.slice(0, 20).trim()), block = await p.evaluate(() => [...document.querySelectorAll('.book[data-text="t-moby-dick-35"] .blk')].find((b) => b._text?.length > 80).dataset.block);
+    const p = await t.page(M + '88'); await p.evaluate(() => AX.userSetTheme('legenda')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'legenda' && AX.state.page?.page.isConnected); await settle(p);
+    const first = await p.evaluate(() => [...document.querySelectorAll('.book[data-text="t-moby-dick-88"] .blk')].find((b) => b._text?.length > 80)._text.slice(0, 20).trim()), block = await p.evaluate(() => [...document.querySelectorAll('.book[data-text="t-moby-dick-88"] .blk')].find((b) => b._text?.length > 80).dataset.block);
     await select(p, block, first); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); const hand = () => p.evaluate(() => document.querySelector('.note .nt').classList.contains('lg-hand'));
     await p.keyboard.type('A short'); ok(await hand(), 'short'); await p.keyboard.insertText(' note that goes on and on'.repeat(8)); ok(!await hand(), 'long'); await press(p, 'Escape'); ok(!await hand(), 'and stays so');
   }),
