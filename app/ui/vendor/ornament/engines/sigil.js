@@ -158,12 +158,12 @@ export function draw(target, data, options) {
 
 export const meta = {
   id: 'sigil', n: 'VI', title: 'Seals & devices', kicker: 'Whose words these are',
-  blurb: 'Provenance has to be legible at a glance, so each voice has a mark that differs in kind, not in colour: Claude is a ring, Codex a solid block, Antigravity has no enclosure at all, and Ines’s device is her father’s bench mark. Every work gets an ex-libris cut from its own title.',
+  blurb: 'Provenance has to be legible at a glance, so each voice has a mark that differs in kind, not in colour: Claude is a ring, Codex a solid block, Antigravity has no enclosure at all, and yours is an arrow. Every work gets an ex-libris cut from its own title.',
   legend: [
     ['Claude', 'a ring: lens and pupil. Inside, the path of the name through Bruno’s wheel (alphabet on a circle, vowels on an inner ring), begun with a ring and closed with a bar'],
     ['Codex', 'a block, cut white-line. Each letter of the name is a column of bars set by its five-bit code, joined boustrophedon and read right to left'],
     ['Antigravity', 'no frame. Rays from an eccentric focus to each distinct letter on the wheel; one body that does not fall'],
-    ['ex libris', 'author’s surname (first four letters) → a path round the wheel, folded into an interlaced ribbon · its motifs + 1 → order of symmetry · title → the initial at the centre · kind → shape of frame · times read → ticks at the foot · her own book is printed solid'],
+    ['ex libris', 'author’s surname (first four letters) → a path round the wheel, folded into an interlaced ribbon · its motifs + 1 → order of symmetry · title → the initial at the centre · kind → shape of frame · times read → ticks at the foot · your own book is printed solid'],
     ['at 16 px', 'ring · block · burst · arrow: told apart by silhouette alone'],
   ],
   box: [S, S],
