@@ -2,7 +2,7 @@
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
-import { keyLabel } from '../js/commands.js';
+import { altKeyName, keyLabel } from '../js/commands.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit } from '../reader/type.js';
 import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
@@ -141,7 +141,7 @@ export function mount(host, route, ctx) {
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) go(s.kind === 'chapter' ? s.body : s.name); };
   function key(e) {
-    if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */ if (beside?.key(e)) return true; const k = [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', e.key.toLowerCase()].filter(Boolean).join('+');
+    if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */ if (beside?.key(e)) return true; const k = [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', altKeyName(e).toLowerCase()].filter(Boolean).join('+');
     if (e.key === 'Escape' && root.contains(e.target)) { if (line.open) { line.close(); return true; } if (root.classList.contains('away')) { wake(); return true; } return false; }
     if (e.key === 'Escape' && e.target === document.body) { const p = [contents, find, versions, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } }   // what you pressed last has gone, and the panel is still open
     if (!doing[k] || (e.shiftKey && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; doing[k](); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs

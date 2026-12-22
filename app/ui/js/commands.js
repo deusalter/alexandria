@@ -31,6 +31,13 @@ export function keyName(e) {
   const letter = code || /^[a-z]$/i.test(e.key), key = code ? code[1] : NAMES[e.key] || (letter ? e.key.toUpperCase() : e.key);
   return [!sign && (e.ctrlKey || e.metaKey) && 'Ctrl', !sign && e.altKey && 'Alt', e.shiftKey && (letter || e.key.length > 1) && 'Shift', key].filter(Boolean).join(' ');
 }
+/** e.key, except that with Alt held it is still the letter: Option on a Mac reports the sign it would type (Option T is †).
+ *  A dead key (Option N) is left as it is, since its mark would be typed all the same. */
+export function altKeyName(e) {
+  if (!e.altKey || e.key.length !== 1 || /^[a-z]$/i.test(e.key) || e.getModifierState?.('AltGraph')) return e.key;
+  const code = /^Key([A-Z])$/.exec(e.code || '');
+  return code ? (e.shiftKey ? code[1] : code[1].toLowerCase()) : e.key;
+}
 const mac = /mac/i.test(navigator.platform) || (typeof window !== 'undefined' && window.alexandriaDesktop?.platform === 'darwin');
 /** The same, as it is written on this computer's keyboard. */
 export const keyLabel = key => (mac ? String(key).replace(/\bCtrl /g, '⌘ ').replace(/\bAlt /g, '⌥ ').replace(/\bShift /g, '⇧ ') : key);

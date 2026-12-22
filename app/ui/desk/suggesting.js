@@ -5,6 +5,7 @@ import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
 import { h } from '../js/dom.js';
+import { altKeyName } from '../js/commands.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
 import { anchor, locate, runs } from './passage.js';
 
@@ -100,7 +101,7 @@ export function makeSuggesting(room) {
   const doing = { n: () => next(1), N: () => next(-1), t: () => { const x = current(room.view().state); return !!x && take([x.id]); }, T: takeAlike, l: () => { const x = current(room.view().state); return !!x && leave([x.id]); } };
   const onKey = (e) => {
     if (e.key === 'Escape' && strip.open && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); strip.close(); return; }
-    if (!e.altKey || e.ctrlKey || e.metaKey || e.getModifierState?.('AltGraph') || !room.view() || !open(room.view().state).length) return; const k = e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase(); if (doing[k]) { e.preventDefault(); e.stopPropagation(); doing[k](); }
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.getModifierState?.('AltGraph') || !room.view() || !open(room.view().state).length) return; const name = altKeyName(e), k = e.shiftKey ? name.toUpperCase() : name.toLowerCase(); if (doing[k]) { e.preventDefault(); e.stopPropagation(); doing[k](); }
   }; room.root.addEventListener('keydown', onKey);
 
   // ---- asking ----
