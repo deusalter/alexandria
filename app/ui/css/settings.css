@@ -1,0 +1,32 @@
+/* Settings: the parts at the left, one of them open. */
+.page.settings { display: grid; grid-template-columns: calc(208 * var(--u)) minmax(0, 1fr); gap: var(--s-6); height: 100%; padding: var(--s-5) var(--edge) 0; box-sizing: border-box; font-family: var(--f-label); color: var(--ground-ink); }
+.set-nav { display: flex; flex-direction: column; margin-left: calc(var(--s-3) * -1); }
+.set-nav a { height: var(--row-h); display: flex; align-items: center; padding: 0 var(--s-3); text-decoration: none; font-style: var(--bar-style, normal); }
+.set-nav a:hover { background: var(--wash-1); }
+.set-nav a.on { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
+.set-part { padding-bottom: var(--s-6); }
+.set-soft { color: var(--ground-soft); } .set-path { font-family: var(--f-mono); font-size: var(--t-2); overflow-wrap: anywhere; }
+.set-line { display: grid; grid-template-columns: calc(168 * var(--u)) minmax(0, 1fr); align-items: center; min-height: calc(52 * var(--u)); }
+.set-line + .set-line { border-top: 1px solid var(--rule); }
+.set-name { color: var(--ground-soft); } .set-what { display: flex; align-items: center; gap: var(--s-4); }
+.set-agent { min-height: calc(84 * var(--u)); } .set-agent .set-name { font-size: var(--t-4); }
+.set-agent .voice[data-agent=claude] { color: var(--v-claude, var(--p-claude)); font-family: var(--f-claude); }
+.set-agent .voice[data-agent=codex] { color: var(--v-codex, var(--p-codex)); font-family: var(--f-codex); }
+.set-agent .voice[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); font-family: var(--f-antigravity); }
+.set-title { margin: 0; font: var(--title-style) var(--title-weight) var(--t-7)/var(--l-7) var(--f-display); letter-spacing: -.02em; }
+.set-title + .set-lines, .looks + .set-lines { margin-top: var(--s-4); }
+
+/* The themes stand side by side like books; the one that is on is open. */
+.looks { display: flex; gap: calc(3 * var(--u)); height: clamp(calc(300 * var(--u)), 60vh, calc(620 * var(--u))); align-items: flex-end; padding-top: var(--s-2); border-bottom: calc(1.5 * var(--u)) solid color-mix(in srgb, var(--ground-ink) 70%, transparent); }
+.look { flex: 1 1 0; min-width: 0; height: 94%; position: relative; overflow: hidden; text-align: left; background: var(--ground); color: var(--ground-ink); border-bottom: calc(5 * var(--u)) solid var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 45%, transparent); transition: flex-grow var(--m-3) cubic-bezier(.3, .7, .2, 1), height var(--m-2); }
+.look:hover { height: 97%; } .look[aria-checked=true] { flex-grow: 7.6; height: 100%; }
+.look-name { position: absolute; top: var(--s-4); left: 0; right: 0; margin: auto; writing-mode: vertical-rl; display: flex; align-items: center; font: var(--title-style, normal) var(--title-weight, 400) var(--t-4)/1 var(--f-display); white-space: nowrap; }
+.look-in { display: none; position: absolute; inset: 0; padding: var(--s-4) var(--s-5); } .look-in b { display: block; font: var(--title-style, normal) var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); }
+.look-words { display: block; white-space: pre-line; margin-top: var(--s-3); font: 400 var(--t-3)/var(--l-prose) var(--f-text); }
+.look[aria-checked=true] .look-name { display: none; } .look[aria-checked=true] .look-in { display: block; }
+
+.set-sheet { columns: 4 calc(180 * var(--u)); column-gap: var(--s-6); }
+.set-sheet section { break-inside: avoid; padding-bottom: var(--s-5); } .set-sheet h2 { margin: 0; font: inherit; font-size: var(--t-2); color: var(--ground-soft); padding-bottom: var(--s-1); }
+.set-sheet dl { margin: 0; } .set-sheet dl > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: calc(34 * var(--u)); } .set-sheet dl > div + div { border-top: 1px solid var(--rule); }
+.set-sheet dd { margin: 0; color: var(--ground-soft); font-size: var(--t-2); white-space: pre; }
+@media (max-width: 1099px) { .page.settings { grid-template-columns: calc(148 * var(--u)) minmax(0, 1fr); gap: var(--s-5); } .set-line { grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr); } }

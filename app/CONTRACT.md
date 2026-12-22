@@ -63,6 +63,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
 | `GET /api/works/:id/cover` | | Cover image bytes for the work |
 | `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |
+| `GET /api/works/:id/source` | | Original imported source file (`source.pdf`, `source.epub`, etc.) with HTTP `Range` support |
 | `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `format`, `rights`, `quotable`) | `{ work }` |
 | `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
 | `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
@@ -102,6 +103,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
 | `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
 | `POST /api/notes/import/obsidian/dry-run` | `{ vaultPath }` | Strictly read-only Obsidian vault preview: folder list (`path`, `depth`, `notes`, `words`, `attachments`, `new`, `changed`, `same`, `conflict`, `suggest`, `allowAgents: false`, optional `chapters`), totals, and `skipped[]` |
+| `POST /api/notes/import/obsidian/run` | `{ vaultPath, folders?: [{ path, action, allowAgents?, title?, chapterOrder? }] }` (`?stream=1` or `Accept: text/event-stream` for SSE) | Copies from the vault strictly read-only into `notes`, `daybook`, `manuscript`, `sources`, or `exclude` with incremental hash tracking, keep-both conflicts, and default `allowAgents: false`; returns `{ report }` (or SSE `progress` events followed by `done { report }`) |
 | `GET /api/notes/import/obsidian/reports` | | `{ reports }` — saved Obsidian import reports, newest first |
 | `GET /api/export/options` | | `{ formats, citationStyles, citationFormats, draftImportFormats }` (plain option definitions for Studio) |
 | `POST /api/export/manuscript/:msId` | `{ format: 'docx'\|'epub'\|'pdf'\|'markdown', ...options }` | Binary download (`Content-Disposition: attachment`, `X-Export-Word-Count`, `X-Export-Page-Count` for PDF) |
