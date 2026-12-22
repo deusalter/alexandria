@@ -170,22 +170,29 @@ export function contentRevision(textOrBuf) {
 
 /**
  * Deterministic revision hash of an annotation's text and fields.
- * Excludes derived/storage fields (such as `rev`, `workId`, `targetType`) so raw JSONL
- * rows and SQLite-normalized annotation objects always yield the exact same hash.
+ * Uses the same fallback rules as SQLite indexing so raw JSONL rows and indexed
+ * annotation objects always yield the exact same hash.
  */
-export function annotationRevision(ann) {
+export function annotationRevision(ann, fallbackTarget = '') {
   if (!ann || typeof ann !== 'object') return null;
-  const quote = typeof ann.quote === 'string' ? ann.quote : '';
+  const quote = typeof ann.quote === 'string' ? ann.quote : (ann.quote != null ? String(ann.quote) : '');
   const start = typeof ann.start === 'number' && Number.isFinite(ann.start) ? ann.start : 0;
   const end = typeof ann.end === 'number' && Number.isFinite(ann.end) ? ann.end : start + quote.length;
+  const rawTarget = ann.target ?? ann.block ?? ann.textId ?? fallbackTarget;
+  const target =
+    typeof rawTarget === 'string'
+      ? rawTarget
+      : rawTarget != null
+        ? String(rawTarget)
+        : String(fallbackTarget || '');
   const canonical = {
     id: typeof ann.id === 'string' ? ann.id : '',
     kind: typeof ann.kind === 'string' && ann.kind ? ann.kind : 'note',
-    target: typeof ann.target === 'string' ? ann.target : (typeof ann.block === 'string' ? ann.block : ''),
+    target,
     quote,
     start,
     end,
-    note: typeof ann.note === 'string' ? ann.note : '',
+    note: typeof ann.note === 'string' ? ann.note : (ann.note != null ? String(ann.note) : ''),
     motifs: Array.isArray(ann.motifs) ? ann.motifs.map(String) : [],
     links: Array.isArray(ann.links) ? ann.links.map(String) : [],
   };
@@ -375,6 +382,24 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
   }
 }
 
+const MAX_TRASH_REL_LEN = 96;
+
+function buildTrashFileName(rel) {
+  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
+  const unique = crypto.randomBytes(4).toString('hex');
+  const flatRel = rel.replace(/[\\/]+/g, '__');
+  if (flatRel.length <= MAX_TRASH_REL_LEN) {
+    return `${timestamp}-${unique}-${flatRel}`;
+  }
+  const pathHash = crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
+  const rawExt = path.extname(rel);
+  const ext = rawExt.length <= 16 ? rawExt : '';
+  const rawBase = path.basename(rel, ext).replace(/[\\/]+/g, '_');
+  const maxBase = Math.max(12, MAX_TRASH_REL_LEN - 12 - ext.length);
+  const shortBase = rawBase.length > maxBase ? rawBase.slice(0, maxBase) : rawBase;
+  return `${timestamp}-${unique}-${pathHash}-${shortBase}${ext}`;
+}
+
 /**
  * Atomically copy an existing file into <archive>/.trash/<timestamp>-<unique>-<relative-path>
  * without modifying or removing the source file.
@@ -399,10 +424,7 @@ export async function copyToTrash(archiveDir, targetPath, opts = {}) {
   }
 
   const trashDir = safeResolve(base, '.trash');
-  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
-  const unique = crypto.randomBytes(4).toString('hex');
-  const flatRel = rel.replace(/[\\/]+/g, '__');
-  const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-${flatRel}`);
+  const trashPath = safeResolve(trashDir, buildTrashFileName(rel));
 
   const writeOpts = opts && typeof opts === 'object' ? { ...opts } : {};
   delete writeOpts.beforeRename;
@@ -502,10 +524,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
   }
 
   const trashDir = safeResolve(base, '.trash');
-  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
-  const unique = crypto.randomBytes(4).toString('hex');
-  const flatRel = rel.replace(/[\\/]+/g, '__');
-  const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-${flatRel}`);
+  const trashPath = safeResolve(trashDir, buildTrashFileName(rel));
 
   const maxAttempts =
     Number.isInteger(opts?.maxRenameAttempts) && opts.maxRenameAttempts > 0

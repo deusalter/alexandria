@@ -85,8 +85,8 @@ async function trashAnnotationLine(archiveDir, workId, id, rawLine) {
   const trashDir = safeResolve(archiveDir, '.trash');
   const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
   const unique = crypto.randomBytes(4).toString('hex');
-  const safeWork = slugify(workId, 'work');
-  const safeId = slugify(id, 'note');
+  const safeWork = slugify(workId, 'work').slice(0, 40);
+  const safeId = slugify(id, 'note').slice(0, 32);
   const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-notes__${safeWork}__${safeId}.jsonl`);
   await atomicWriteFile(trashPath, `${rawLine}\n`, 'utf8');
   return trashPath;
@@ -450,8 +450,9 @@ export async function updateAnnotation(archiveDir, id, body) {
     }
 
     const { filePath, items, index } = found;
+    const workKey = path.basename(filePath, '.jsonl');
     const current = items[index].obj;
-    const currentRev = annotationRevision(current);
+    const currentRev = annotationRevision(current, workKey);
     if (checkRev && expectedRev !== currentRev) {
       throw annotationConflictError(current, currentRev);
     }
@@ -469,7 +470,6 @@ export async function updateAnnotation(archiveDir, id, body) {
     const prevRaw = items[index].raw;
     let trashBackupPath = null;
     if (!checkRev && nextRaw !== prevRaw) {
-      const workKey = path.basename(filePath, '.jsonl');
       trashBackupPath = await trashAnnotationLine(archiveDir, workKey, id, prevRaw);
     }
 
@@ -482,7 +482,7 @@ export async function updateAnnotation(archiveDir, id, body) {
       throw writeErr;
     }
 
-    return { annotation: { ...updated, rev: annotationRevision(updated) } };
+    return { annotation: { ...updated, rev: annotationRevision(updated, workKey) } };
   });
 }
 
@@ -501,7 +501,7 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
       : undefined;
   let checkRev = false;
   let expectedRev = null;
-  if (rawExpected !== undefined && rawExpected !== null && rawExpected !== '') {
+  if (rawExpected !== undefined) {
     if (typeof rawExpected !== 'string' || !rawExpected.trim()) {
       throw httpError(400, 'Annotation revision must be a non-empty string.');
     }
@@ -516,8 +516,9 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
     }
 
     const { filePath, items, index } = found;
+    const workKey = path.basename(filePath, '.jsonl');
     const current = items[index].obj;
-    const currentRev = annotationRevision(current);
+    const currentRev = annotationRevision(current, workKey);
     if (checkRev && expectedRev !== currentRev) {
       throw annotationConflictError(current, currentRev);
     }

@@ -46,6 +46,7 @@ export async function note(P, at) {
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   let mtime = n.mtimeMs,
+    rev = n.rev || null,
     saved = n.content,
     busy = null,
     timer = null,
@@ -180,8 +181,14 @@ export async function note(P, at) {
     if (!P.path) return make(text);
     if (text === saved) return;
     try {
-      const s = await api('PUT', '/api/notes/file', { path: P.path, content: text, expectedMtimeMs: mtime });
+      const s = await api('PUT', '/api/notes/file', {
+        path: P.path,
+        content: text,
+        expectedMtimeMs: mtime,
+        ...(rev ? { expectedRev: rev } : {}),
+      });
       mtime = s.note.mtimeMs;
+      rev = s.note.rev || null;
       saved = text;
       learn(s.note);
       aside.say(s.note);
@@ -248,6 +255,7 @@ export async function note(P, at) {
     }
     P.path = made.note.path;
     mtime = made.note.mtimeMs;
+    rev = made.note.rev || null;
     saved = text;
     untitled = !title.value.trim();
     learn(made.note);
@@ -296,6 +304,7 @@ export async function note(P, at) {
       linksFollowed(done);
       const { note: now } = await ask('/api/notes/file', { path: to });
       mtime = now.mtimeMs;
+      rev = now.rev || null;
       // A link to itself is renamed too: take that over, unless you have written more since.
       if (now.content !== saved && body.text() === saved) body.set(now.content);
       saved = now.content;

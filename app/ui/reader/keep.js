@@ -29,10 +29,16 @@ export function makeKeep(ctx) {
       try {
         let a = was;
         if (!was) a = (await ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note' })).annotation;
-        else if (was.note !== w.note) { await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(was.id), { note: w.note, kind: 'note' }); a = { ...was, note: w.note, kind: 'note' }; }
+        else if (was.note !== w.note) {
+          const res = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(was.id), { note: w.note, kind: 'note', ...(w.rev ? { rev: w.rev } : {}) });
+          a = res.annotation || { ...was, note: w.note, kind: 'note' };
+        }
         ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push(a);
         const all = read(); if (all[key]?.at === w.at) { delete all[key]; write(all); }
-      } catch { /* still kept; tried again when a book is opened */ }
+      } catch (e) {
+        if (e.status === 409 && e.data?.annotation) done.push({ conflict: true, id: was?.id || w.id, textId: w.textId, note: w.note, rev: w.rev || null, current: e.data.annotation });
+        /* still kept; tried again when a book is opened or resolved */
+      }
     }
     return done;
   }

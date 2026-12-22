@@ -171,10 +171,24 @@ try {
       `/api/annotations/${second.json.annotation.id}?rev=${encodeURIComponent(second.json.annotation.rev)}`
     );
     assert.equal(confirmedDel.status, 200);
+
+    // Empty rev on DELETE is rejected with 400 (consistent with PATCH)
+    const emptyRevDel = await api(srv, 'DELETE', `/api/annotations/${second.json.annotation.id}?rev=`);
+    assert.equal(emptyRevDel.status, 400);
+
+    // Hand-written JSONL row missing target/kind/end gets identical rev from corpus GET and PATCH
+    const handPath = path.join(tmpArchive, 'notes', 'w-harbour.jsonl');
+    const handRow = JSON.stringify({ id: 'a-777', quote: 'Every stone', note: 'Handwritten row' });
+    await fs.writeFile(handPath, handRow + '\n', 'utf8');
+    const corpusAfterHand = await api(srv, 'GET', '/api/corpus.json');
+    const handAnn = corpusAfterHand.json.annotations.find((a) => a.id === 'a-777');
+    assert.ok(handAnn && handAnn.rev, 'Handwritten annotation should have rev');
+    const handPatch = await api(srv, 'PATCH', '/api/annotations/a-777', { note: 'Updated handwritten', rev: handAnn.rev });
+    assert.equal(handPatch.status, 200, `Handwritten row rev must match on PATCH, got ${handPatch.status}`);
   });
 
-  // 2. Linked notes: hash-based expectedRev catches same-mtime / clock-back external edits; unconfirmed writes trash first
-  await check('Linked notes compare by content hash even when mtime matches and trash unconfirmed overwrites', async () => {
+  // 2. Linked notes: hash-based expectedRev catches same-mtime / clock-back external edits; deep paths & unconfirmed writes trash first
+  await check('Linked notes compare by content hash even when mtime matches, handle deep paths, and trash unconfirmed overwrites', async () => {
     const created = await api(srv, 'POST', '/api/notes/file', {
       path: 'journal/watch.md',
       content: 'Initial linked note\n',
@@ -225,10 +239,30 @@ try {
     });
     assert.equal(confirmed.status, 200);
     assert.equal((await listTrash(tmpArchive)).length, trashBeforeConfirmed.length);
+
+    // Deeply nested path (~190 chars) saves cleanly even when unconfirmed backup copies into .trash/
+    const deepRel = [
+      'archive-collection-section-one',
+      'subdivision-northern-soundings',
+      'harbour-observations-winter-quarter',
+      'ledger-entries-verification-folder',
+      'deeply-nested-linked-note-record-file.md',
+    ].join('/');
+    assert.ok(deepRel.length >= 170, `Expected deep path >= 170 chars, got ${deepRel.length}`);
+    const deepCreated = await api(srv, 'POST', '/api/notes/file', { path: deepRel, content: 'Deep v1\n' });
+    assert.equal(deepCreated.status, 201);
+    const deepUnconfirmed = await api(srv, 'PUT', '/api/notes/file', { path: deepRel, content: 'Deep v2\n' });
+    assert.equal(deepUnconfirmed.status, 200, `Deep path unconfirmed save must succeed, got ${deepUnconfirmed.status}: ${deepUnconfirmed.text}`);
+    const deepConfirmed = await api(srv, 'PUT', '/api/notes/file', {
+      path: deepRel,
+      content: 'Deep v3\n',
+      expectedRev: deepUnconfirmed.json.note.rev,
+    });
+    assert.equal(deepConfirmed.status, 200);
   });
 
-  // 3. Browser UI: two Reader windows edit the same note -> 409 keeps both versions on screen, never clobbers!
-  await check('Reader UI keeps both versions on 409 conflict and lets the person keep both on disk', async () => {
+  // 3. Browser UI: two Reader windows edit the same note -> 409 keeps both versions across reload/leave, never clobbers!
+  await check('Reader UI keeps both versions on 409 conflict across reload and leave-and-return', async () => {
     const seed = await api(srv, 'POST', '/api/annotations', {
       textId: 't-harbour-1',
       block: 't-harbour-1:1',
@@ -277,12 +311,23 @@ try {
     assert.equal(mineOnScreen, 'Window two revision', 'Person’s own words must stay intact on screen');
     assert.equal(newerOnScreen, 'Window one revision', 'Newer disk version must be shown alongside');
 
-    // Blur / focus away must NOT silently overwrite Window 1 while conflict is unresolved
-    await p2.locator('.column').click();
-    await p2.waitForTimeout(400);
-    const diskDuringConflict = await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8');
-    assert.ok(diskDuringConflict.includes('Window one revision'), 'Disk must still hold Window 1’s words');
-    assert.ok(!diskDuringConflict.includes('Window two revision'), 'Disk must not be overwritten before user chooses');
+    // Reloading without choosing MUST NOT settle the conflict or overwrite Window 1 on disk!
+    await p2.reload({ waitUntil: 'load' });
+    await p2.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 8000 });
+    const diskAfterReload = await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8');
+    assert.ok(diskAfterReload.includes('Window one revision'), 'Disk must still hold Window 1’s words after reload');
+    assert.ok(!diskAfterReload.includes('Window two revision'), 'Reload must not overwrite disk during unresolved conflict');
+    assert.equal((await p2.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim(), 'Window two revision');
+    assert.equal((await p2.locator(`.note[data-a="${annId}"] .note-conflict .nc-body`).innerText()).trim(), 'Window one revision');
+
+    // Leaving the book and returning MUST also keep the conflict unresolved!
+    await p2.evaluate(() => window.AX.go('#library'));
+    await p2.waitForSelector('.page.library');
+    await p2.evaluate(() => window.AX.go('#reader/t-harbour-1'));
+    await p2.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 8000 });
+    const diskAfterReturn = await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8');
+    assert.ok(diskAfterReturn.includes('Window one revision'));
+    assert.ok(!diskAfterReturn.includes('Window two revision'));
 
     // Click "Keep both" -> both revisions end up safely on disk!
     await p2.locator(`.note[data-a="${annId}"] .note-conflict button:has-text("Keep both")`).click();
@@ -295,6 +340,59 @@ try {
 
     await ctx1.close();
     await ctx2.close();
+  });
+
+  // 4. Notes UI (mind/note.js): sends expectedRev, avoids .trash noise on normal edits, and catches same-mtime external edits
+  await check('Notes UI sends expectedRev (no trash spam on normal saves; catches same-mtime external edits)', async () => {
+    const noteRes = await api(srv, 'POST', '/api/notes/file', {
+      path: 'field/harbour-ui.md',
+      content: 'Opening note text\n',
+    });
+    assert.equal(noteRes.status, 201);
+    const noteDiskPath = path.join(tmpArchive, 'memory', 'notes', 'field', 'harbour-ui.md');
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    await page.goto(`${srv.baseUrl}/ui/index.html#human-memory`, { waitUntil: 'load' });
+    await page.locator('.nc-dir', { hasText: 'field' }).first().click();
+    await page.locator('.fp-row', { hasText: 'harbour-ui' }).first().click();
+    await page.waitForSelector('.sheet .md-block', { timeout: 8000 });
+    await page.waitForTimeout(250);
+
+    // Normal edit via UI: must save with expectedRev and create ZERO .trash/ copies
+    const trashBeforeEdit = await listTrash(tmpArchive);
+    const firstPutDone = page.waitForResponse(
+      (r) => r.url().includes('/api/notes/file') && r.request().method() === 'PUT' && r.status() === 200
+    );
+    await page.locator('.sheet .md-block').first().click({ position: { x: 8, y: 8 } });
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' plus normal edit');
+    await firstPutDone;
+    const diskAfterNormal = await fs.readFile(noteDiskPath, 'utf8');
+    assert.ok(diskAfterNormal.includes('plus normal edit'), 'Normal Notes UI edit should save');
+    assert.equal((await listTrash(tmpArchive)).length, trashBeforeEdit.length, 'Confirmed Notes UI save must not write .trash/ copies');
+
+    // External edit preserving the EXACT same mtimeMs -> UI save must get 409 and save companion note beside it!
+    const stBefore = await fs.stat(noteDiskPath);
+    await fs.writeFile(noteDiskPath, 'External same-mtime words\n', 'utf8');
+    await fs.utimes(noteDiskPath, stBefore.atime, stBefore.mtime);
+
+    await page.keyboard.press('End');
+    await page.keyboard.type(' and in-app words');
+    const companionCreated = await waitFor(async () => {
+      const files = await fs.readdir(path.join(tmpArchive, 'memory', 'notes', 'field'));
+      return files.length >= 2 ? files : null;
+    }, 6000);
+    assert.ok(companionCreated, 'Same-mtime external edit must trigger 409 and create a companion note beside it');
+    assert.equal(await fs.readFile(noteDiskPath, 'utf8'), 'External same-mtime words\n', 'External words must remain untouched');
+    const allContents = await Promise.all(
+      companionCreated.map((f) => fs.readFile(path.join(tmpArchive, 'memory', 'notes', 'field', f), 'utf8'))
+    );
+    assert.ok(allContents.some((c) => c.includes('and in-app words')), 'In-app words must be preserved in companion note');
+
+    await ctx.close();
   });
 } finally {
   if (browser) await browser.close().catch(() => {});

@@ -66,6 +66,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .note-conflict .nc-acts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .book .note-conflict .nc-acts button { font-family: var(--f-label); font-size: var(--t-1); padding: 0; background: none; border: 0; color: var(--ink-soft); text-decoration: underline; cursor: pointer; }
 .book .note-conflict .nc-acts button:hover, .book .note-conflict .nc-acts button:focus-visible { color: var(--ink); }
+.book .note:has(.note-conflict) .note-acts { display: none; }
 .book .fnote { font-family: var(--f-text); font-size: var(--t-2); line-height: 1.45; color: var(--ink); font-variant-numeric: oldstyle-nums; }
 .book .fpara { margin: 0; } .book .fpara + .fpara { text-indent: 1.2em; }
 .book .fnmark { color: var(--accent); }
