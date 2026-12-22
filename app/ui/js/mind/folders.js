@@ -250,7 +250,7 @@ export function column(P) {
       let at = 0;
       for (let i; (i = text.toLowerCase().indexOf(low, at)) >= 0; at = i + q.length)
         parts.push(text.slice(at, i), h('mark', null, text.slice(i, i + q.length)));
-      return h('span', { class: 'nc-say mk-you' }, cut + from ? '… ' : '', parts, text.slice(at), to < whole.length ? ' …' : '');
+      return h('span', { class: 'nc-say mk-you' }, cut + from ? '…\u00a0' : '', parts, text.slice(at), to < whole.length ? '\u00a0…' : '');
     };
     const rows = (found.notes || [])
       .map(n =>
