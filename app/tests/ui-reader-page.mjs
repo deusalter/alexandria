@@ -195,12 +195,16 @@ await check('two windows on one book: each changes only its own bookmarks', asyn
   await press(a, 'b'); await then('41', 'taken away here'); await a.click('.read-status >> text=Undo'); await then('41,50', 'undone here');
   await a.close(); await b.close();
 });
-await check('a bookmark that could not be saved is saved with the next one', async () => {
+await check('a bookmark that could not be saved is saved with the next one, also after a reload', async () => {
   const p = await t.page(M + '70'), marks = async () => (await p.evaluate(async () => (await fetch('/api/state')).json())).state['bookmarks.w-moby-dick'].map((m) => +m.textId.split('-').at(-1)).sort((x, y) => x - y);
-  const before = await marks(); let refused = 0;
-  await p.route('**/api/state', (r) => r.request().method() === 'PUT' && r.request().postData()?.includes('"bookmarks.') ? (refused++, r.abort()) : r.fallback());
-  await press(p, 'b'); for (let i = 0; i < 100 && !refused; i++) await p.waitForTimeout(80); ok(refused, 'the save was tried'); await p.waitForTimeout(300);
-  await p.unroute('**/api/state'); await press(p, ']'); await active(p, 't-moby-dick-71'); await settle(p); await press(p, 'b');
+  const before = await marks();
+  // Refused inside the page, so that the save a closing page sends is refused too.
+  await p.addInitScript(() => { const real = window.fetch; window.fetch = (url, o) => (sessionStorage.getItem('refuse') && o?.method === 'PUT' && String(o.body).includes('"bookmarks.') ? ((window.refused = (window.refused || 0) + 1), Promise.reject(new TypeError('refused'))) : real.call(window, url, o)); });
+  const refused = () => p.waitForFunction(() => window.refused);
+  await p.reload(); await p.waitForSelector('.book .blk'); await settle(p); await p.evaluate(() => sessionStorage.setItem('refuse', '1'));
+  await press(p, 'b'); await refused();
+  await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await refused(); await settle(p); // and still refused
+  await p.evaluate(() => sessionStorage.removeItem('refuse')); await press(p, ']'); await active(p, 't-moby-dick-71'); await settle(p); await press(p, 'b');
   const want = [...before, 70, 71].sort((x, y) => x - y).join(); let got;
   for (let i = 0; i < 100 && (got = (await marks()).join()) !== want; i++) await p.waitForTimeout(80);
   equal(got, want, 'both, and the ones there before'); await p.close();
