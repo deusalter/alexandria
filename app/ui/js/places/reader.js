@@ -14,7 +14,7 @@ import { mount as openReader, waiting } from '../../reader/index.js';
 import { chooseBook } from './library.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the same words stay under the eye.
-let now = null; // { host, arg, reader, page, leaving, kept }; no reader yet while a book's chapters are on their way
+let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
 
 // What agents said about this chapter: thoughts from their memory, and answers you asked for here.
 function glosses(P) {
@@ -42,7 +42,7 @@ const context = shell => ({
   asset: (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`, // a picture is written down as assets/<name>
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
-  opened(P) { if (now) { now.page = P; if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
+  opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('reading-quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
@@ -82,12 +82,15 @@ export function mount(main, route, shell) {
   else if (now?.reader?.flow && (!route.query.get('at') && (now.arg === route.arg || !route.arg || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();
-    const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, leaving: 0 };
+    const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };
     main.append(it.host);
     open(it, route, shell);
   } else now.arg = route.arg;
-  const it = now;
+  const it = now, asked = toOpen(route.arg);
+  // What wants to stand beside the words of this chapter waits until they are here, however often you have to try again.
+  if (!it.page || (it.page.id !== asked && isChapter(asked))) it.arriving ||= new Promise(done => { it.here = () => { it.arriving = null; done(); }; });
   return {
+    arriving: it.arriving,
     get page() { return it.page; },
     key: e => (it.reader?.key ? it.reader.key(e) : false),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),

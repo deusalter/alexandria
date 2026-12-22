@@ -77,7 +77,7 @@ await check('a bookmark is kept, listed, and taken away with undo', async () => 
   await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back');
 });
 await check('opened from the Library, a book is where you left it, also after another', async () => {
-  const p = await t.page(M + '55'), kept = () => p.waitForResponse((r) => r.url().endsWith('/api/state') && r.request().postData()?.includes('place.')); await kept(); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.open-btn'); await p.click('.open-btn'); await p.waitForSelector('.book .blk'); };
+  const p = await t.page(M + '55'), kept = () => p.waitForResponse((r) => r.url().endsWith('/api/state') && r.request().postData()?.includes('place.')); await kept(); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };
   await open(); await active(p, 't-moby-dick-55'); await settle(p); equal(await p.evaluate(() => AX.state.page.id), 't-moby-dick-55', 'Read'); await p.close();
 });
 await check('it opens where you left it, on the last screen of a chapter too', async () => {
