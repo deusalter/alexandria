@@ -121,10 +121,12 @@ addEventListener('beforeunload', e => {
 
 const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && fresh.text.trim());
 keeps(async () => {
-  for (let i = 0; i < 30 && loose(); i++) {
+  const all = () => [...new Set(kept.values())];
+  for (let i = 0; i < 3 && loose(); i++) {
+    while ((fresh && fresh.making) || all().some(k => k.busy)) await new Promise(r => setTimeout(r, 25));
     if (fresh && !fresh.id) await begin();
-    await Promise.all([...new Set(kept.values())].map(send));
-    if (loose()) await new Promise(r => setTimeout(r, 50));
+    await Promise.all(all().map(send));
+    if ((fresh && !fresh.id && fresh.late) || all().some(k => k.late)) break; // it could not be saved: you are asked
   }
   return !loose();
 });

@@ -295,6 +295,27 @@ try {
         assert.equal(await memBody.inputValue(), 'Half-written note that must not vanish on archive switch.');
         assert.equal(await memBody.evaluate((el) => el.readOnly), false, 'Choosing Stay must keep composer editable');
 
+        // Reload Anyway is asked once: the page does not ask again, or promise a copy that is not there.
+        await run1.electronApp.evaluate(({ dialog }) => {
+          dialog.showMessageBoxSync = (_win, opts) => {
+            globalThis.__composerDialogs.push(opts);
+            return 0;
+          };
+        });
+        await Promise.all([
+          mainPage.waitForEvent('load', { timeout: 30000 }),
+          run1.electronApp.evaluate(({ Menu }) => {
+            const find = (items) => items.flatMap((i) => [i, ...(i.submenu ? find(i.submenu.items) : [])]);
+            find(Menu.getApplicationMenu().items).find((i) => i.label === 'Reload').click();
+          }),
+        ]);
+        assert.deepEqual(
+          await run1.electronApp.evaluate(() => globalThis.__composerDialogs.splice(1).map((d) => d.buttons[0])),
+          ['Reload Anyway'],
+          'Reload must be asked about once'
+        );
+        await memBody.waitFor({ state: 'visible', timeout: 20000 });
+
         // Once it can be saved, nobody is asked: the last words are in their file before the archive is switched.
         await mainPage.unroute('**/api/memory');
         await memBody.fill('Written just before the switch.');
