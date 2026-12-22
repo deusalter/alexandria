@@ -7,6 +7,7 @@ const MONTHS = 'January February March April May June July August September Octo
 const ROW = 22, BIG = 46, GAP = 10, NAME = 22, REST = 90, RAMP = [22, 22, 22, 18, 13, 8, 5]; // in units of the page; RAMP by how far a line is from the open one
 /** The address of a page's earlier days, by where its file is. version: the one to open at. */
 export const daysHref = (path, version = null) => '#days/' + path.split('/').map(encodeURIComponent).join('/') + (version ? '?v=' + encodeURIComponent(version) : '');
+let edges = 0;
 const two = n => String(n).padStart(2, '0');
 
 /** Where each line stands, for `n` lines of which `open` is the open one, in a height of `room`.
@@ -28,28 +29,30 @@ export function lay(n, open, room, gaps = () => 0, more = () => 0) {
 
 /** items: [{ key, at, words, name? }], newest first; name: one the person gave it, which stands under its line. chosen: a key.
     choose(key) is called when you choose another: at once, and while a key is held when it rests. now: how many words the page has today, or null.
-    Gives { el, choose(key), set(items, now), beneath(el or null), destroy }. What lies beneath the chosen day goes when you choose another. */
+    Gives { el, choose(key), set(items, now), beneath(el or null), destroy }. What lies beneath the chosen day goes when you choose another.
+    Its colours are the ground's; on a leaf set --eg-ink and --eg-soft on anything around it. */
 export function edge(items, { chosen = null, choose = () => {}, now = null, label = 'Earlier days' } = {}) {
+  const own = 'eg-' + ++edges + '-'; // two edges may stand in one window
   let days = [], rows = [], names = [], at = 0, open = 0, places = [], most = 1, called = 0, timer = null;
   const dayOf = x => `${x.d.getFullYear()}-${x.d.getMonth()}-${x.d.getDate()}`;
   /** A line from nothing to all its words. before: how many there were the time before, or null. */
   function line(words = 0, before = null) {
     const part = n => 100 * n / most + '%', by = before === null ? 0 : words - before;
-    return h('div', { class: 'ed-line' }, h('i', { style: `width:${part(words)}` }, by > 0 ? h('u', { style: `width:${words ? 100 * by / words : 0}%` }) : null), by < 0 ? h('s', { style: `width:${part(-by)}` }) : null);
+    return h('div', { class: 'eg-line' }, h('i', { style: `width:${part(words)}` }, by > 0 ? h('u', { style: `width:${words ? 100 * by / words : 0}%` }) : null), by < 0 ? h('s', { style: `width:${part(-by)}` }) : null);
   }
-  const list = h('div', { class: 'ed-list', role: 'listbox', tabindex: '0', 'aria-label': label }), top = h('div', { class: 'ed-now' }), below = h('div', { class: 'ed-beneath', hidden: true });
-  const probe = h('i', { class: 'ed-unit' }), unit = () => probe.offsetWidth / 100 || 1;
+  const list = h('div', { class: 'eg-list', role: 'listbox', tabindex: '0', 'aria-label': label }), top = h('div', { class: 'eg-now' }), below = h('div', { class: 'eg-beneath', hidden: true });
+  const probe = h('i', { class: 'eg-unit' }), unit = () => probe.offsetWidth / 100 || 1;
   const el = h('div', { class: 'edge' }, top, list, below, probe);
   function fill(given, today) {
     days = given.map(x => { const d = new Date(x.at); return { ...x, d, month: d.getFullYear() * 12 + d.getMonth() }; });
     most = Math.max(1, today || 0, ...days.map(x => x.words || 0));
     rows = days.map((x, i) => {
       const again = i && dayOf(days[i - 1]) === dayOf(x), time = two(x.d.getHours()) + ':' + two(x.d.getMinutes());
-      return h('div', { class: 'ed-row' + (again ? ' again' : ''), role: 'option', id: 'ed-' + i, 'aria-selected': 'false',
+      return h('div', { class: 'eg-row' + (again ? ' again' : ''), role: 'option', id: own + i, 'aria-selected': 'false',
         'aria-label': `${x.d.getDate()} ${MONTHS[x.d.getMonth()]} ${x.d.getFullYear()}, ${time}${x.name ? ', ' + x.name : ''}` },
-      h('b', null, x.d.getDate()), line(x.words, days[i + 1]?.words ?? null), x.name ? h('span', { class: 'ed-name' }, x.name) : null);
+      h('b', null, x.d.getDate()), line(x.words, days[i + 1]?.words ?? null), x.name ? h('span', { class: 'eg-name' }, x.name) : null);
     });
-    names = days.map((x, i) => (!i || days[i - 1].month !== x.month ? h('span', { class: 'ed-month', 'aria-hidden': 'true' }) : null));
+    names = days.map((x, i) => (!i || days[i - 1].month !== x.month ? h('span', { class: 'eg-month', 'aria-hidden': 'true' }) : null));
     list.replaceChildren(...rows, ...names.filter(Boolean));
     top.hidden = today === null;
     top.replaceChildren(h('b', null, 'Now'), line(today || 0, days[0]?.words ?? null));
@@ -68,10 +71,10 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
     places = spot(open);
     let slot = -9;
     rows.forEach((r, i) => {
-      const { y, tall, line: own } = places[i], mid = (y + own / 2) * u, close = own < 14, named = days[i].name && (i === open || said.has(i));
+      const { y, tall, line: high } = places[i], mid = (y + high / 2) * u, close = high < 14, named = days[i].name && (i === open || said.has(i));
       const hide = close && mid - slot < 2 && i !== open && !named; // lines that would lie on each other are drawn as one
       if (!hide) slot = mid;
-      r.style.cssText = `top:${y * u}px;height:${(tall - (i === at ? low : 0)) * u}px;grid-template-rows:${own * u}px`;
+      r.style.cssText = `top:${y * u}px;height:${(tall - (i === at ? low : 0)) * u}px;grid-template-rows:${high * u}px`;
       r.className = r.className.replace(/ (close|gone|open|named)\b/g, '') + (hide ? ' gone' : close ? ' close' : '') + (i === open ? ' open' : '') + (named ? ' named' : '');
       r.setAttribute('aria-selected', String(i === at));
     });
@@ -86,7 +89,7 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
     const begins = i => (i > 0 && days[i - 1].d.getFullYear() !== days[i].d.getFullYear()) || (i === 0 && days[i].d.getFullYear() !== new Date().getFullYear());
     const all = names.map((s, i) => (s ? i : -1)).filter(i => i >= 0), mine = all.filter(i => i <= open).pop();
     [...new Set([mine, ...all.filter(begins), ...all])].forEach(i => i !== undefined && put1(i));
-    list.setAttribute('aria-activedescendant', 'ed-' + at);
+    list.setAttribute('aria-activedescendant', own + at);
   }
   const measure = () => { const k = unit(), l = below.hidden ? 0 : below.offsetHeight / k; if (list.clientHeight === room && k === u && Math.abs(l - low) < .5) return; u = k; room = list.clientHeight; put(); };
   const seen = new ResizeObserver(measure);

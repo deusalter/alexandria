@@ -165,9 +165,9 @@ export function mount(main, route, ctx) {
     strip = edge(list.map(v => ({ key: v.id, at: v.source === 'snapshot' ? v.day + 'T' + (new Date(v.at).toTimeString().slice(0, 8)) : v.at, words: v.words })), { chosen: first.id, choose, now: all.currentExists ? all.currentWords : null });
     side.replaceChildren(strip.el, ...(all.versions.some(v => v.source === 'manuscript-version') ? [] : [forget()])); // the versions you keep in the Studio are not days
     await choose(first.id, given);
-    if (!gone && !page.contains(document.activeElement)) side.querySelector('.ed-list').focus({ preventScroll: true });
+    if (!gone && !page.contains(document.activeElement)) side.querySelector('.eg-list').focus({ preventScroll: true });
   }
   read();
   ctx.onKey(['Escape'], () => (back ? back() : ctx.back()));
-  return { focus: () => page.querySelector('.ed-list, a, button')?.focus(), destroy: () => { gone = true; strip?.destroy(); } };
+  return { focus: () => page.querySelector('.eg-list, a, button')?.focus(), destroy: () => { gone = true; strip?.destroy(); } };
 }

@@ -44,20 +44,20 @@ try {
     await page.locator('.ns .nc-more').press('Enter');
     await page.getByRole('menuitem', { name: 'Earlier days' }).or(button('Earlier days')).first().click();
     await shows('Seven');
-    must((await page.locator('.ed-row').count()) === 3, 'lines: ' + await page.locator('.ed-row').count());
+    must((await page.locator('.eg-row').count()) === 3, 'lines: ' + await page.locator('.eg-row').count());
     must((await page.locator('.tw-side mark').allTextContents()).join('|') === 'Nine|Seven|Box 14.', 'marked: ' + await page.locator('.tw-side mark').allTextContents());
   });
   await runner.check('Down goes to the day before, and the address keeps it', async () => {
-    must(await page.evaluate(() => document.activeElement.classList.contains('ed-list')), 'the edge does not have the focus');
+    must(await page.evaluate(() => document.activeElement.classList.contains('eg-list')), 'the edge does not have the focus');
     await page.keyboard.press('ArrowDown'); await shows('Six');
     await page.keyboard.press('ArrowDown'); await shows('Five');
     await page.keyboard.press('Home'); await shows('Seven');
     await page.keyboard.press('End'); await shows('Five');
     await page.reload(); await shows('Five');
-    must((await page.locator('.ed-row[aria-selected=true]').count()) === 1, 'one is chosen');
+    must((await page.locator('.eg-row[aria-selected=true]').count()) === 1, 'one is chosen');
   });
   await runner.check('a line is chosen by pressing it', async () => {
-    await page.locator('.ed-row').nth(1).click(); await shows('Six');
+    await page.locator('.eg-row').nth(1).click(); await shows('Six');
   });
   await runner.check('it is brought back as it was, and Undo gives you today’s again', async () => {
     const now = read('Back');
@@ -116,13 +116,13 @@ try {
   await runner.check('one passage of an earlier day goes into a day of the daybook, and the top of its file stays', async () => {
     fs.writeFileSync(yours, fog('Nine boats went out.\n\nNone came back.'));
     await goTo('#library'); await goTo('#days/memory/yours/2026-12-10-fog.md'); await page.waitForFunction(() => /None came back/.test(document.querySelector('.tw-text')?.textContent));
-    await page.keyboard.press('Home'); await page.locator('.ed-row').last().click(); await shows('Five boats');
+    await page.keyboard.press('Home'); await page.locator('.eg-row').last().click(); await shows('Five boats');
     await side(1).press('Enter'); await button('Put together').press('Enter');
     must((await page.inputValue('.tw-hand')) === 'Five boats went out.\n', 'made: ' + JSON.stringify(await page.inputValue('.tw-hand')));
     await page.keyboard.press('Control+End'); await page.keyboard.type('Fog.');
     // another day and back: what was pressed and written is still there
-    await page.locator('.ed-row').first().click(); await page.waitForSelector('.tw-fork');
-    await page.locator('.ed-row').last().click(); await shows('Five boats');
+    await page.locator('.eg-row').first().click(); await page.waitForSelector('.tw-fork');
+    await page.locator('.eg-row').last().click(); await shows('Five boats');
     await button('Put together').press('Enter');
     must((await page.inputValue('.tw-hand')).endsWith('Fog.'), 'what you wrote is gone');
     await button('Keep this').press('Enter');
@@ -159,25 +159,29 @@ try {
       box.style.cssText = 'position:fixed;inset:0 auto 0 0;width:300px;height:700px;display:flex;flex-direction:column;z-index:99';
       const e = edge(all, { chosen: 'k0', now: 80010, choose: k => asked.push(k) }); e.el.style.flex = '1';
       box.append(e.el); document.body.append(box); await wait(60);
-      const list = box.querySelector('.ed-list'), key = k => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
-      const named = () => [...box.querySelectorAll('.ed-name')].filter(x => x.offsetHeight > 10 && x.getBoundingClientRect().bottom <= 701).map(x => x.textContent).join();
+      const list = box.querySelector('.eg-list'), key = k => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+      const named = () => [...box.querySelectorAll('.eg-name')].filter(x => x.offsetHeight > 10 && x.getBoundingClientRect().bottom <= 701).map(x => x.textContent).join();
       out.names = named();
-      out.marks = [0, 2, 3].map(i => box.querySelectorAll('.ed-row')[i].querySelector('u, s')?.tagName).join();
+      out.marks = [0, 2, 3].map(i => box.querySelectorAll('.eg-row')[i].querySelector('u, s')?.tagName).join();
       list.focus(); for (let i = 0; i < 20; i++) { key('ArrowDown'); await wait(8); } await wait(160);
       out.asked = [asked[0], asked.at(-1), asked.length];
       const b = document.createElement('button'); b.textContent = 'One'; b.style.height = '120px'; e.beneath(b); await wait(60);
-      const row = box.querySelector('[aria-selected=true]').getBoundingClientRect(), at = b.getBoundingClientRect(), next = box.querySelectorAll('.ed-row')[21].getBoundingClientRect();
+      const row = box.querySelector('[aria-selected=true]').getBoundingClientRect(), at = b.getBoundingClientRect(), next = box.querySelectorAll('.eg-row')[21].getBoundingClientRect();
       out.room = at.top >= row.bottom - 1 && next.top >= at.bottom - 1; out.after = named();
       key('Enter'); out.inside = document.activeElement === b; key('Escape'); out.back = document.activeElement === list;
       e.set([{ key: 'new', at: day(-1), words: 5 }, ...all], 80010); out.kept = box.querySelector('[aria-selected=true]').id;
       e.set(all.filter(x => x.key !== 'k20'), 80010); await wait(160); out.gone = asked.at(-1);
-      e.destroy(); box.remove(); return out;
+      const two = edge(all.slice(0, 3)), ink = getComputedStyle(box.querySelector('.eg-row')).color; box.append(two.el);
+      out.ids = new Set([...box.querySelectorAll('[id]')].map(x => x.id)).size === box.querySelectorAll('[id]').length;
+      box.style.setProperty('--eg-soft', 'rgb(1, 2, 3)'); out.ink = getComputedStyle(box.querySelector('.eg-row')).color === 'rgb(1, 2, 3)' && ink !== 'rgb(1, 2, 3)';
+      two.destroy(); e.destroy(); box.remove(); return out;
     });
     must(got.names === 'Before Lena read it,First whole draft' && got.after === got.names, 'names: ' + got.names + ' / ' + got.after);
     must(got.marks === 'U,S,U', 'added and taken out: ' + got.marks);
     must(got.asked[0] === 'k1' && got.asked[1] === 'k20' && got.asked[2] < 5, 'asked: ' + got.asked);
+    must(got.ids && got.ink, 'two edges, and their ink: ' + got.ids + ', ' + got.ink);
     must(got.room && got.inside && got.back, 'beneath the day: ' + JSON.stringify(got));
-    must(got.kept === 'ed-21' && got.gone && got.gone !== 'k20', 'after new days: ' + got.kept + ', ' + got.gone);
+    must(/^eg-\d+-21$/.test(got.kept) && got.gone && got.gone !== 'k20', 'after new days: ' + got.kept + ', ' + got.gone);
   });
   await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
 } catch (e) {
