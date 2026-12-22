@@ -88,7 +88,7 @@ try {
     const at = () => page.locator('#main .scroller').evaluate(s => Math.round(s.scrollTop));
     await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 1200; });
     await until('the server has the new position', async () => (await stateOf(srv))['scroll.' + id] === 1200);
-    const back = async how => { await page.waitForSelector('.page.reader'); await page.waitForTimeout(700); expect(await at(), 1200, how); };
+    const back = async how => { await page.waitForSelector('.page.reader'); await page.waitForTimeout(700); const got = await at(); if (Math.abs(got - 1200) > 8) throw new Error(how + ': expected 1200, got ' + got); }; // the faces may settle by a few pixels
     await page.reload(); await back('the position after a reload');
     await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: away }) });
     await page.context().close();
