@@ -40,7 +40,7 @@ const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () =>
 
 /* Chapters, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and are kept while the archive stays as it is. */
-const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, inflight = null; // wanted: Enter was pressed before they came
+const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, inflight = null, inflightMore = null; // wanted: Enter was pressed before they came
 const hitOf = x => { const w = A.get(x.workId) || {}; return { group: 'words', line: x.snippet.map(s => s[0]).join('').replace(/…$/, ''), under: joined([w.short || w.title, x.subtitle !== w.title && x.subtitle]), hash: x.open, work: w, chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block }; };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^[\p{L}\p{N}]*$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
@@ -55,11 +55,13 @@ async function chapters(words, signal) {
 function cancelAsking() {
   clearTimeout(asking); asking = 0;
   if (inflight) { inflight.abort(); inflight = null; }
+  if (inflightMore) { inflightMore.abort(); inflightMore = null; }
+  for (const [k, v] of asked) if (!v) asked.delete(k);
 }
 function askFor(words) {
   if (asked.has(words)) return asked.get(words) || { chapters: [], words: [], total: 0 };
-  asked.set(words, null); cancelAsking();
-  for (const [k, v] of asked) if (!v && k !== words) asked.delete(k); // typed over before it was asked
+  cancelAsking();
+  asked.set(words, null);
   const delay = words.trim().length < 2 ? 40 : 12;
   asking = setTimeout(async () => {
     const ctrl = new AbortController();
@@ -69,12 +71,12 @@ function askFor(words) {
       const [names, found] = await Promise.all([chapters(words, ctrl.signal), passages(words, 0, FIRST_PART, ctrl.signal)]);
       got = { chapters: names, words: found.hits.map(hitOf), total: found.total };
     } catch (e) {
-      if (ctrl.signal.aborted) { if (asked.get(words) === null) asked.delete(words); return; }
+      if (ctrl.signal.aborted) return;
       got = { chapters: [], words: [], total: 0, why: e.message };
     } finally {
       if (inflight === ctrl) inflight = null;
     }
-    if (!asked.has(words)) return;
+    if (ctrl.signal.aborted || !asked.has(words)) return;
     asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted) open(rows[chosen]); } wanted = false;
     if (got.why) asked.delete(words); // the next time it is asked again
   }, delay);
@@ -85,14 +87,27 @@ async function further() {
   const got = asked.get(typed), words = typed;
   if (!got || got.words.length >= got.total || got.on) return;
   got.on = true;
-  try { const { hits } = await passages(words, got.words.length); got.words.push(...hits.map(hitOf)); if (!hits.length) got.total = got.words.length; } catch { got.total = got.words.length; }
-  got.on = false; if (searching() && typed === words) { const upTo = shown; look(false); more(upTo); }
+  const ctrl = new AbortController();
+  inflightMore = ctrl;
+  try {
+    const { hits } = await passages(words, got.words.length, PART, ctrl.signal);
+    if (!ctrl.signal.aborted) {
+      got.words.push(...hits.map(hitOf));
+      if (!hits.length) got.total = got.words.length;
+    }
+  } catch {
+    if (!ctrl.signal.aborted) got.total = got.words.length;
+  } finally {
+    if (inflightMore === ctrl) inflightMore = null;
+    got.on = false;
+  }
+  if (!ctrl.signal.aborted && searching() && typed === words) { const upTo = shown; look(false); more(upTo, false); }
 }
 
 /** Every hit, group by group: { books: […], do: […], … }. */
 function find(typed) {
   const terms = termsOf(typed), loose = terms.map(t => ({ ...t, whole: false })), hits = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
-  if (!terms.length) return { terms, hits, count: () => 0 };
+  if (!terms.length) { cancelAsking(); return { terms, hits, count: () => 0 }; }
   if (!things) things = gather();
   for (const x of [...things, ...doable()]) {
     if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: at === 0 ? 0 : 1 }); continue; }
@@ -129,12 +144,12 @@ function look(afresh = true) {
   rows = !terms.length ? lately() : only !== 'all' ? found.hits[only] : some.flatMap(([id, name, few]) => { const all = found.hits[id]; return all.length <= few ? all : [...all.slice(0, few), { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }]; });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.name === was.name); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
-  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(); list.scrollTop = at;
+  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(60, false); list.scrollTop = at;
   if (!rows.length && asked.get(typed) !== null) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
   mark(afresh);
 }
 /** Draws the next rows, as far as they are wanted. */
-function more(upTo = shown + 60) {
+function more(upTo = shown + 60, loadMore = true) {
   for (; shown < Math.min(rows.length, upTo); shown++) {
     const x = rows[shown], i = shown, before = rows[i - 1];
     if (!terms.length ? !before || before.group !== x.group : only === 'all' && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1]));
@@ -144,10 +159,11 @@ function more(upTo = shown + 60) {
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line && x.name ? joined([x.name, x.under]) : text(x.under)) : null),
       x.key ? h('kbd', null, keyLabel(x.key)) : null));
   }
-  if (rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
+  if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
 }
 function mark(into = true) {
-  if (chosen >= shown) more(chosen + 30);
+  if (chosen >= shown) more(chosen + 30, true);
+  else if (chosen >= Math.max(0, rows.length - 40) && rows.length && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
   const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
   if (was) was.setAttribute('aria-selected', 'false');
   if (now) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
