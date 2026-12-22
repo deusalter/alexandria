@@ -1,6 +1,6 @@
 /* Agents’ memory: what each agent holds, one thing open at a time in a reading column. Your replies stand
    on the right. An agent's words are in its own face with its rule, never in your ink. */
-import { A, AGENTS, agentName, date } from '../archive.js';
+import { A, AGENTS, agentName, date, isChapter } from '../archive.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { confMeter, emptyState, linkTo, restList, where } from '../pieces.js';
@@ -82,7 +82,7 @@ function thing(agent, x) {
     interpretation: () => [x.target ? h('div', { class: 'am-on label' }, 'on ', linkTo(x.target)) : null, voice(x.text), x.confidence != null ? confMeter(x.confidence) : null],
     research: () => [voice(x.summary),
       x.findings && x.findings.length ? section('What it found', h('ul', { class: 'am-ev' }, x.findings.map(f => h('li', { html: md(f) })))) : null,
-      x.sources && x.sources.length ? section('Sources', h('ul', { class: 'am-src' }, x.sources.map(s => h('li', null, s.ref && A.get(s.ref) ? linkTo(s.ref) : h('span', null, s.title),
+      x.sources && x.sources.length ? section('Sources', h('ul', { class: 'am-src' }, x.sources.map(s => h('li', null, s.ref && (A.typeOf(s.ref) || isChapter(s.ref)) ? linkTo(s.ref) : h('span', null, s.title),
         h('span', { class: 'label' }, ' · ' + [s.author, s.year].filter(Boolean).join(', ')))))) : null],
   }[x.kind]();
   return h('article', { class: 'entry am-entry', 'data-agent': agent, 'data-id': x.id },

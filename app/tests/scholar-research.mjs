@@ -279,6 +279,11 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
     const resTrailing = await verifyQuotations(archiveDir, { markdown: trailingPhrase });
     assert.equal(resTrailing.ok, false);
     assert.equal(resTrailing.changed, 1);
+
+    // Issue #37: inline quotation pasted inside a '>' blockquote verifies exact when untouched and changed when tampered
+    const inlineInBq = `> ${innerCopy.markdown}`;
+    assert.equal((await verifyQuotations(archiveDir, { markdown: inlineInBq })).ok, true);
+    assert.equal((await verifyQuotations(archiveDir, { markdown: inlineInBq.replace('will not forget', 'will forget') })).ok, false);
   });
 });
 
@@ -439,6 +444,7 @@ await check('Research projects and notes persist in plain files, preserve hand-w
       'id: rn-051',
       'kind: hypothesis',
       'status: open',
+      '  # indented comment directly under status',
       '# comment right after status',
       '',
       'référence: Plato 275a',
@@ -462,6 +468,7 @@ await check('Research projects and notes persist in plain files, preserve hand-w
     await updateResearchNote(archiveDir, proj.id, 'rn-051', { status: 'done' });
     const hand2After = await fs.readFile(handNote2Path, 'utf8');
     assert.ok(hand2After.includes('kind: hypothesis'), 'Custom kind must stay untouched');
+    assert.ok(hand2After.includes('  # indented comment directly under status'), 'Indented comment under patched status must stay untouched');
     assert.ok(hand2After.includes('# comment right after status'), 'Comment after patched status must stay untouched');
     assert.ok(hand2After.includes('référence: Plato 275a'), 'Non-ASCII key after patched status must stay untouched');
     assert.ok(hand2After.includes('"see: also": Phaedrus'), 'Quoted key after patched status must stay untouched');
@@ -524,6 +531,10 @@ await check('Research projects and notes persist in plain files, preserve hand-w
     const delProj = await deleteProject(archiveDir, proj.id);
     assert.ok(delProj.trashedTo.startsWith('trash/scholar/projects/'));
     assert.equal(await getProject(archiveDir, proj.id), null);
+
+    // Issue #37: re-creating a project with the exact same title after trashing never reuses the old project id
+    const recreatedProj = await createProject(archiveDir, { title: 'Memory and Writing' });
+    assert.notEqual(recreatedProj.id, proj.id, 'Trashed project ID must never be reused');
   });
 });
 

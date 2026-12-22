@@ -1183,6 +1183,62 @@ await check('Regression pass 4: re-import overwrite stability, safe-vs-slugified
     const exportedCsl = await exportSources(ckDir, { format: 'csl-json' });
     await importSourcesFromText(ckDir, { format: 'csl-json', content: exportedCsl.content, onDuplicate: 'overwrite' });
     assert.equal((await listSources(ckDir)).length, 2);
+
+    // Issue #37: adding a citation-key to an existing record that previously had only id updates it without duplicating
+    await importSourcesFromText(ckDir, {
+      format: 'csl-json',
+      content: JSON.stringify([{ id: 'plain-id', title: 'Original' }]),
+    });
+    await importSourcesFromText(ckDir, {
+      format: 'csl-json',
+      content: JSON.stringify([{ id: 'plain-id', 'citation-key': 'added-key', title: 'Updated With Key' }]),
+      onDuplicate: 'overwrite',
+    });
+    assert.equal((await listSources(ckDir)).length, 3);
+    assert.equal((await getSource(ckDir, 'plain-id')).title, 'Updated With Key');
+
+    // Issue #37: BibTeX balanced last field without trailing comma containing @misc{...} is NOT cut off
+    const lastFieldEx = parseBibtex('@book{k,\n title={T},\n year={2000},\n note={Cite as:\n@misc{x, title={Y}}\nthanks}\n}');
+    assert.equal(lastFieldEx.items.length, 1);
+    assert.equal(lastFieldEx.warnings.length, 0);
+    assert.ok(lastFieldEx.items[0].note.includes('thanks'));
+
+    // Issue #37: Zotero overwrite with partial attachments keeps previously saved missing attachment alongside updated one
+    const zpDir = path.join(archiveDir, '_z_partial_src');
+    const zpArch = path.join(archiveDir, '_z_partial_arch');
+    await fs.mkdir(path.join(zpDir, 'files', '1'), { recursive: true });
+    await fs.writeFile(path.join(zpDir, 'files', '1', 'a.pdf'), Buffer.from('A-v1'));
+    await fs.writeFile(path.join(zpDir, 'files', '1', 'b.pdf'), Buffer.from('B-v1'));
+    await fs.writeFile(
+      path.join(zpDir, 'export.bib'),
+      '@book{zp1, title={Two Files}, file={A:files/1/a.pdf:application/pdf;B:files/1/b.pdf:application/pdf}}',
+      'utf8'
+    );
+    const zp1 = await importZoteroDirectory(zpArch, zpDir, { onDuplicate: 'overwrite' });
+    assert.equal(zp1.imported[0]['x-alexandria'].attachments.length, 2);
+
+    await fs.writeFile(path.join(zpDir, 'files', '1', 'a.pdf'), Buffer.from('A-v2'));
+    await fs.rm(path.join(zpDir, 'files', '1', 'b.pdf'));
+    const zp2 = await importZoteroDirectory(zpArch, zpDir, { onDuplicate: 'overwrite' });
+    assert.equal(zp2.imported[0]['x-alexandria'].attachments.length, 2, 'Missing b.pdf must be kept alongside updated a.pdf');
+    assert.ok(zp2.warnings.some((w) => w.includes('not found in the export')));
+    assert.equal(await fs.readFile(path.join(zpArch, 'scholar', 'files', 'zp1', 'a.pdf'), 'utf8'), 'A-v2');
+    assert.equal(await fs.readFile(path.join(zpArch, 'scholar', 'files', 'zp1', 'b.pdf'), 'utf8'), 'B-v1');
+
+    // Issue #37: concurrent save during large index load (200 existing sources) is never overwritten
+    const largeRaceDir = path.join(archiveDir, '_large_race');
+    const seed200 = Array.from({ length: 200 }, (_, i) => `@book{ex${i}, title={Existing ${i}}}`).join('\n');
+    await importSourcesFromText(largeRaceDir, { format: 'bibtex', content: seed200 });
+    const raceImport = importSourcesFromText(largeRaceDir, {
+      format: 'bibtex',
+      content: '@book{race-target, title={Imported Target}}',
+      onDuplicate: 'rename',
+    });
+    const raceManual = createSource(largeRaceDir, { id: 'race-target', title: 'Manual Note', note: 'KEEP' });
+    await Promise.all([raceImport, raceManual]);
+    const raceAll = await listSources(largeRaceDir);
+    assert.ok(raceAll.some((s) => s.title === 'Manual Note' && s.note === 'KEEP'), 'Concurrent manual save during large index load must survive');
+    assert.ok(raceAll.some((s) => s.title === 'Imported Target'), 'Imported record must also survive under rename');
   });
 });
 

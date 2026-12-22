@@ -1,5 +1,5 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. */
-import { A, AGENTS, agentName, date, defaultText, defaultWork } from '../archive.js';
+import { A, AGENTS, agentName, canOpen, date, defaultText, defaultWork, hasWords, isChapter, keepChapter, openChapter } from '../archive.js';
 import { openAsk } from '../ask.js';
 import { emit } from '../bus.js';
 import { esc, h, lead, md } from '../dom.js';
@@ -183,7 +183,7 @@ function selected(P) {
   if (text.slice(start, end) !== quote && text.includes(quote)) { start = text.indexOf(quote); end = start + quote.length; }
   return { blk, block: blk.dataset.block, start, end, quote };
 }
-const saved = (P, sel, kind, note) => addNote({ textId: P.kind === 'text' ? P.textId : null, block: sel.block, start: sel.start, end: sel.end, quote: sel.quote, kind, note });
+const saved = (P, sel, kind, note) => addNote({ workId: P.workId, textId: P.kind === 'text' ? P.textId : null, block: sel.block, start: sel.start, end: sel.end, quote: sel.quote, kind, note });
 
 /** What M and N act on: the selection, or the one you had when you pressed a button over it. */
 function takeSelection(P, key) {
@@ -297,6 +297,8 @@ function chapterNav(work, text, chapters, extra = []) {
 
 // ---------- original PDF pages beside the text ----------
 let pdfjsPromise = null;
+const pdfOpenWorks = new Set(); // remember open PDF split pane across redraws and chapters
+
 async function loadPdfJs() {
   if (!pdfjsPromise) {
     pdfjsPromise = import('/api/pdfjs/pdf.min.mjs').then((lib) => {
@@ -309,7 +311,7 @@ async function loadPdfJs() {
   return pdfjsPromise;
 }
 
-function pdfSourceViewer(work, blocks, { scanned = false } = {}) {
+function pdfSourceViewer(work, blocks, { scanned = false, onOpenChange = null } = {}) {
   let totalPages = Math.max(
     Number(work.pageCount) || 0,
     ...blocks.map(b => Number(b.page) || 0),
@@ -323,11 +325,12 @@ function pdfSourceViewer(work, blocks, { scanned = false } = {}) {
     }
   }
   const srcBase = `/api/works/${encodeURIComponent(work.id)}/source`;
-  let open = Boolean(scanned);
+  let open = Boolean(scanned || pdfOpenWorks.has(work.id));
   let curPage = firstPageBlock ? Number(firstPageBlock.page) : 1;
   let zoomFactor = 1;
   let manualUntil = 0;
   let destroyed = false;
+  let loadingTask = null;
   let docPromise = null;
   let pdfDoc = null;
   let activeRender = null;
@@ -358,20 +361,57 @@ function pdfSourceViewer(work, blocks, { scanned = false } = {}) {
     stage);
 
   let wrapEl = null;
+  let scrollerEl = null;
+  let colEl = null;
+
+  const findVisibleBlock = () => {
+    if (!scrollerEl || !colEl) return null;
+    const top = scrollerEl.getBoundingClientRect().top + 90;
+    const nodes = colEl.querySelectorAll('[data-block]');
+    let best = null;
+    for (const el of nodes) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= top) best = el;
+      else if (!best) { best = el; break; }
+      else break;
+    }
+    return best;
+  };
+
+  const findVisiblePage = () => {
+    if (!scrollerEl || !colEl) return curPage;
+    const top = scrollerEl.getBoundingClientRect().top + 90;
+    const nodes = colEl.querySelectorAll('[data-page]');
+    let best = null;
+    for (const el of nodes) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= top) best = el;
+      else if (!best) { best = el; break; }
+      else break;
+    }
+    const p = best ? Number(best.dataset.page) : 0;
+    return p > 0 ? p : curPage;
+  };
 
   const ensureDoc = async () => {
     if (pdfDoc) return pdfDoc;
     if (!docPromise) {
-      docPromise = loadPdfJs().then((lib) =>
-        lib.getDocument({
+      docPromise = loadPdfJs().then((lib) => {
+        if (destroyed) return null;
+        loadingTask = lib.getDocument({
           url: srcBase,
           cMapUrl: '/api/pdfjs/cmaps/',
           cMapPacked: true,
           standardFontDataUrl: '/api/pdfjs/standard_fonts/',
+          wasmUrl: '/api/pdfjs/wasm/',
           disableAutoFetch: true,
-        }).promise
-      ).then((doc) => {
-        if (destroyed) { doc.destroy().catch(() => {}); return null; }
+        });
+        return loadingTask.promise;
+      }).then((doc) => {
+        if (!doc || destroyed) {
+          if (loadingTask) loadingTask.destroy().catch(() => {});
+          return null;
+        }
         pdfDoc = doc;
         if (doc.numPages > 0) totalPages = doc.numPages;
         return doc;
@@ -450,16 +490,31 @@ function pdfSourceViewer(work, blocks, { scanned = false } = {}) {
     }
   };
 
-  const setOpen = (nextOpen) => {
+  const setOpen = (nextOpen, { restoreFocus = false } = {}) => {
+    const anchor = findVisibleBlock();
+    const anchorOffset = anchor && scrollerEl ? anchor.getBoundingClientRect().top - scrollerEl.getBoundingClientRect().top : null;
     open = Boolean(nextOpen);
+    if (!scanned) {
+      if (open) pdfOpenWorks.add(work.id);
+      else pdfOpenWorks.delete(work.id);
+    }
+    if (open && !scanned) {
+      curPage = findVisiblePage();
+    }
     updateControls();
+    if (typeof onOpenChange === 'function') onOpenChange(open);
+    if (anchor && anchorOffset != null && scrollerEl) {
+      const nextTop = anchor.getBoundingClientRect().top - scrollerEl.getBoundingClientRect().top;
+      scrollerEl.scrollTop += nextTop - anchorOffset;
+    }
     if (open) {
       requestAnimationFrame(() => {
         window.dispatchEvent(new Event('resize'));
         renderCurrentPage();
       });
-    } else if (wrapEl) {
-      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    } else {
+      if (restoreFocus && toggleBtn.isConnected) toggleBtn.focus();
+      if (wrapEl) requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     }
   };
 
@@ -469,8 +524,12 @@ function pdfSourceViewer(work, blocks, { scanned = false } = {}) {
     const opening = openPane && !open;
     const changed = next !== curPage;
     curPage = next;
-    if (opening) open = true;
+    if (opening) {
+      open = true;
+      if (!scanned) pdfOpenWorks.add(work.id);
+    }
     updateControls();
+    if (opening && typeof onOpenChange === 'function') onOpenChange(true);
     if (opening) {
       requestAnimationFrame(() => {
         window.dispatchEvent(new Event('resize'));
@@ -489,13 +548,16 @@ function pdfSourceViewer(work, blocks, { scanned = false } = {}) {
   zoomOutBtn.addEventListener('click', () => { zoomFactor = Math.max(0.6, Math.round((zoomFactor - 0.2) * 10) / 10); updateControls(); renderCurrentPage(); });
   zoomFitBtn.addEventListener('click', () => { zoomFactor = 1; updateControls(); renderCurrentPage(); });
   zoomInBtn.addEventListener('click', () => { zoomFactor = Math.min(2.4, Math.round((zoomFactor + 0.2) * 10) / 10); updateControls(); renderCurrentPage(); });
-  if (closeBtn) closeBtn.addEventListener('click', () => setOpen(false));
+  if (closeBtn) closeBtn.addEventListener('click', () => setOpen(false, { restoreFocus: true }));
 
   return {
     toggleBtn,
     pane,
     attach(wrap, scroller, col) {
       wrapEl = wrap;
+      scrollerEl = scroller;
+      colEl = col;
+      if (open && !scanned) curPage = findVisiblePage();
       updateControls();
       if (open) requestAnimationFrame(() => renderCurrentPage());
 
@@ -504,19 +566,8 @@ function pdfSourceViewer(work, blocks, { scanned = false } = {}) {
         if (!open || scanned || Date.now() < manualUntil) return;
         clearTimeout(scrollTimer);
         scrollTimer = setTimeout(() => {
-          const top = scroller.getBoundingClientRect().top + 90;
-          const nodes = col.querySelectorAll('[data-page]');
-          let best = null;
-          for (const el of nodes) {
-            const rect = el.getBoundingClientRect();
-            if (rect.top <= top) best = el;
-            else if (!best) { best = el; break; }
-            else break;
-          }
-          if (best) {
-            const p = Number(best.dataset.page);
-            if (p > 0 && p !== curPage) goPage(p, { manual: false });
-          }
+          const p = findVisiblePage();
+          if (p > 0 && p !== curPage) goPage(p, { manual: false });
         }, 140);
       };
       scroller.addEventListener('scroll', onScroll, { passive: true });
@@ -540,7 +591,8 @@ function pdfSourceViewer(work, blocks, { scanned = false } = {}) {
         scroller.removeEventListener('scroll', onScroll);
         if (ro) ro.disconnect();
         if (activeRender) { try { activeRender.cancel(); } catch {} }
-        if (pdfDoc) { pdfDoc.destroy().catch(() => {}); pdfDoc = null; }
+        if (loadingTask) { loadingTask.destroy().catch(() => {}); loadingTask = null; }
+        pdfDoc = null;
       };
     },
     toggle: () => setOpen(!open),
@@ -573,11 +625,45 @@ function nearby(work) {
 }
 
 // ---------- the place ----------
-/** What an address opens: a chapter, or a book of which only passages are on file. */
+/** What an address opens: a chapter (perhaps one of which only the id is known yet), or a book of which only passages are on file. */
 function whatToOpen(arg) {
-  const thing = [arg, lastText('reader'), defaultText(), defaultWork()].map(id => id && A.get(id)).find(x => x && (x.blocks || x.passages || x.anchorTexts));
-  if (!thing || thing.blocks) return thing;
-  return (!(thing.passages || []).length && A.get((thing.anchorTexts || [])[0])) || thing;
+  const chapter = id => A.get(id) || { id };
+  const id = [arg, lastText('reader'), defaultText(), defaultWork()].find(x => canOpen(x) && (isChapter(x) || A.typeOf(x) === 'work'));
+  if (!id) return null;
+  if (isChapter(id)) return chapter(id);
+  const work = A.get(id), first = (work.anchorTexts || [])[0];
+  return !(work.passages || []).length && canOpen(first) ? chapter(first) : work;
+}
+/** The book a chapter is in. */
+const bookOf = text => A.get(text.workId) || A.works.find(w => (w.anchorTexts || []).includes(text.id))
+  || { id: text.id, title: text.title, author: text.author, anchorTexts: [text.id] };
+const chaptersOf = work => (work.anchorTexts || []).map(id => A.get(id)).filter(Boolean);
+
+/** What stands over a text: its book, its place in it, its title, and the way to the other chapters. */
+function textHead(work, open, line, nav) {
+  const title = open.title || work.title || '';
+  const running = [work.author, work.title, work.yearLabel || work.year].filter(Boolean).join(' · ');
+  return h('header', { class: 'text-head' },
+    running ? h('div', { class: 'running label' }, running) : null,
+    line && line.trim().toLowerCase() !== title.trim().toLowerCase() ? h('div', { class: 'chap label' }, line) : null,
+    title ? h('h1', { class: 'text-title' }, title) : null, nav);
+}
+
+/** A chapter whose words are not here yet: its title and place at once, and the page as soon as they are. */
+function mountWaiting(main, open, ctx) {
+  const work = bookOf(open), chapters = chaptersOf(work), P = readingPage('reader');
+  P.col.append(textHead(work, open, open.label, chapters.length > 1 ? chapterNav(work, open, chapters) : null));
+  P.col.style.minHeight = '100vh'; // the paper is there before the words
+  main.append(h('div', { class: 'scroller' }, P.page));
+  settle(P);
+  let left = false, failed = null;
+  const bring = () => openChapter(open.id).then(() => { if (!left) ctx.again(); }, e => {
+    if (left) return;
+    if (!canOpen(open.id)) return ctx.again(); // not in the archive any more: open what is
+    failed = emptyState(e.message, { label: 'Try again', onclick: () => { failed.remove(); bring(); } });
+    P.col.append(failed);
+  });
+  return { page: P, arriving: bring(), destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
 }
 
 let arrivedAt = null; // the arrival whose ?at= has been shown: drawing the place again must not jump there again
@@ -589,27 +675,32 @@ export function mount(main, r, ctx) {
     main.append(h('div', { class: 'scroller' }, h('div', { class: 'page reading reader live-reader-empty' }, empty)));
     return { focus: () => empty.querySelector('button') };
   }
-  const isText = !!open.blocks, work = isText ? A.get(open.workId) || { id: open.id, title: open.title, author: open.author, anchorTexts: [open.id] } : open;
-  const chapters = (work.anchorTexts || []).map(id => A.get(id)).filter(Boolean), footnotes = open.footnotes || [];
+  const isText = isChapter(open.id);
+  if (isText && !hasWords(open.id)) return mountWaiting(main, open, ctx);
+  const work = isText ? bookOf(open) : open;
+  const chapters = chaptersOf(work), footnotes = open.footnotes || [];
   const blocks = isText ? open.blocks : (work.passages || []).map((p, i) => ({ id: p.id, n: p.n || i + 1, kind: p.form === 'verse' ? 'verse' : 'para', text: p.text, loc: p.loc }));
 
   const P = readingPage('reader'), L = hand.layout;
   const title = open.title || work.title || '';
   Object.assign(P, { title, textId: open.id, workId: work.id, kind: isText ? 'text' : 'work', inline: L.notes === 'inline' });
   if (L.glosses === 'folded') P.page.classList.add('glosses-folded');
+  if (isText) P.cleanups.push(keepChapter(open.id));
 
   const isPdf = work.sourceFormat === 'pdf';
   const isScannedPdf = Boolean(isPdf && (work.scanned || blocks.some(b => b.kind === 'pdf-page')));
-  const pdfViewer = isPdf ? pdfSourceViewer(work, blocks, { scanned: isScannedPdf }) : null;
+  let placeNotes = null;
+  const pdfViewer = isPdf ? pdfSourceViewer(work, blocks, {
+    scanned: isScannedPdf,
+    onOpenChange: (isOpen) => {
+      P.inline = Boolean(isOpen || L.notes === 'inline');
+      if (placeNotes) placeNotes(P.inline);
+    },
+  }) : null;
+  if (pdfViewer && pdfViewer.isOpen()) P.inline = true;
 
   // ----- the text -----
-  const running = [work.author, work.title, work.yearLabel || work.year].filter(Boolean).join(' · ');
-  const line = isText ? open.label || '' : blocks.length ? 'Your passages from this book' : '';
-  const head = h('header', { class: 'text-head' },
-    running ? h('div', { class: 'running label' }, running) : null,
-    line && line.trim().toLowerCase() !== title.trim().toLowerCase() ? h('div', { class: 'chap label' }, line) : null,
-    h('h1', { class: 'text-title' }, title), chapterNav(work, open, chapters, pdfViewer && !isScannedPdf ? [pdfViewer.toggleBtn] : []));
-  P.col.append(head);
+  P.col.append(textHead(work, open, isText ? open.label : blocks.length ? 'Your passages from this book' : '', chapterNav(work, open, chapters, pdfViewer && !isScannedPdf ? [pdfViewer.toggleBtn] : [])));
   if (!isText && !blocks.length) {
     const none = h('p', { class: 'no-text label' }, 'No text on file.');
     P.col.append(none);
@@ -639,15 +730,43 @@ export function mount(main, r, ctx) {
 
   // ----- the margins -----
   const ids = new Set([...blocks, ...footnotes].map(b => b.id));
-  const under = new Map(); // notes set inline stand together under their paragraph
+  const savedNotes = [];
   for (const a of A.annotations) {
     const anchor = a.note && ids.has(blockOf(a)) && (byData(P.col, 'a', a.id) || byData(P.col, 'block', blockOf(a)));
     if (!anchor) continue;
-    const el = noteCard(P, a), blk = anchor.closest('[data-block]');
-    if (!P.inline) { standNote(P, el, anchor, { id: a.id }); continue; }
-    if (!under.has(blk)) { under.set(blk, h('div', { class: 'inline-notes' })); blk.after(under.get(blk)); }
-    el.classList.add('inline'); under.get(blk).append(el);
+    savedNotes.push({ el: noteCard(P, a), anchor, blk: anchor.closest('[data-block]') || anchor, id: a.id });
   }
+  placeNotes = (inline) => {
+    P.col.querySelectorAll('.inline-notes').forEach(w => w.remove());
+    const under = new Map();
+    for (const n of savedNotes) {
+      n.el.remove();
+      const idx = P.items.right.findIndex(item => item.el === n.el);
+      if (idx >= 0) P.items.right.splice(idx, 1);
+      if (inline) {
+        if (!under.has(n.blk)) { under.set(n.blk, h('div', { class: 'inline-notes' })); n.blk.after(under.get(n.blk)); }
+        n.el.classList.add('inline');
+        n.el.style.top = '';
+        under.get(n.blk).append(n.el);
+      } else {
+        n.el.classList.remove('inline');
+        standNote(P, n.el, n.anchor, { id: n.id, inline: false });
+      }
+    }
+    if (P.writing && P.writing.text) {
+      const card = P.writing.text.closest('.note');
+      const rItem = card && P.items.right.find(item => item.el === card);
+      if (card && inline && rItem) {
+        const idx = P.items.right.indexOf(rItem);
+        if (idx >= 0) P.items.right.splice(idx, 1);
+        card.classList.add('inline');
+        card.style.top = '';
+        (rItem.anchor.closest('[data-block]') || rItem.anchor).after(card);
+      }
+    }
+    if (P.body.isConnected) layoutMargins(P);
+  };
+  placeNotes(P.inline);
   for (const g of glossesFor(ids, isText ? open.id : null, blocks.length ? blocks[0].id : null)) {
     P.left.append(g.el);
     P.items.left.push({ el: g.el, anchor: byData(P.col, 'block', g.target), agent: g.agent, summons: g.id });
@@ -704,9 +823,12 @@ export function mount(main, r, ctx) {
   }
 
   const turn = by => {
-    const texts = isText && chapters.length > 1 ? chapters : A.texts, i = texts.indexOf(open);
-    if (texts === chapters && !texts[i + by]) return toast(by > 0 ? 'Last chapter of this book.' : 'First chapter of this book.');
-    if (texts.length > 1) go('#reader/' + texts[i < 0 ? 0 : (i + by + texts.length) % texts.length].id);
+    if (isText && chapters.length > 1) {
+      const to = chapters[chapters.indexOf(open) + by];
+      return to ? go('#reader/' + to.id) : toast(by > 0 ? 'Last chapter of this book.' : 'First chapter of this book.');
+    }
+    const books = A.works.filter(w => w.anchorTexts && w.anchorTexts.length), i = books.indexOf(work); // a book of one chapter: the next book
+    if (books.length > 1) go('#reader/' + books[i < 0 ? 0 : (i + by + books.length) % books.length].anchorTexts[0]);
   };
   const scroll = top => scroller.scrollBy({ top });
   ctx.onKey([']'], () => turn(1));

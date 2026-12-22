@@ -459,18 +459,17 @@ mark.hl.k-highlight:hover {
   flex: 1 1 auto;
   overflow: auto;
   padding: 18px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
+  text-align: center;
   background: var(--ground, var(--leaf));
 }
 .pdf-pane-canvas {
   display: block;
+  margin: 0 auto;
   background: #fff;
   border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
 }
 .pdf-pane-msg {
+  margin-bottom: 10px;
   color: var(--ink-soft);
 }
 .pdf-pane-msg[hidden] {
@@ -538,12 +537,17 @@ mark.hl.k-highlight:hover {
   }
   .reader-pdf-wrap.is-split > .scroller,
   .reader-pdf-wrap.is-scanned > .scroller {
-    flex: 1 1 48%;
+    flex: 1 1 50%;
+    height: 50%;
     min-width: 0;
+    min-height: 0;
   }
-  .pdf-pane {
-    flex: 1 1 52%;
+  .pdf-pane,
+  .reader-pdf-wrap.is-scanned > .pdf-pane {
+    flex: 1 1 50%;
+    height: 50%;
     min-width: 0;
+    min-height: 0;
     max-width: none;
     border-left: 0;
     border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);

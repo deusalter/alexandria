@@ -41,7 +41,10 @@ function drawHead() {
 const ctx = {
   go, replace, back, onKey,
   furniture: drawFurniture,
+  /** Draws the open place once more, now that what it waited for is here, where it was to be scrolled to. */
+  again: () => render({ restore: landing }),
 };
+let landing = null; // where the last drawing was to be scrolled to
 
 function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
@@ -49,7 +52,7 @@ function drawOrnament() {
 }
 function render({ restore = null, keepScroll = false } = {}) {
   const r = state.route, main = document.getElementById('main');
-  const keep = keepScroll ? scrollTop() : null;
+  const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw();
   if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
@@ -62,7 +65,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   drawOrnament();
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
-  const scroll = restore != null ? restore : keep != null ? keep : savedScroll(r);
+  const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
   if (scroll != null) requestAnimationFrame(() => { const s = main.querySelector('.scroller'); if (s) s.scrollTop = scroll; });
@@ -116,6 +119,7 @@ export async function start() {
   wireHead();
   on('route', render);
   on('route', rememberPlace);
+  on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else render({ keepScroll: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh });

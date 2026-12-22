@@ -13,6 +13,7 @@ const PDFJS_DATA_MIME = {
   '.ttf': 'font/ttf',
   '.otf': 'font/otf',
   '.wasm': 'application/wasm',
+  '.js': 'text/javascript; charset=utf-8',
 };
 
 async function sendStaticAsset(res, filePath, contentType, httpError) {
@@ -255,6 +256,21 @@ export const routes = [
       await sendStaticAsset(
         res,
         safeResolve(PDFJS_ROOT, 'standard_fonts', params.name),
+        PDFJS_DATA_MIME[ext],
+        httpError
+      );
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/pdfjs/wasm/:name',
+    paramLabels: { name: 'wasm file' },
+    async handler(_req, res, { params, httpError }) {
+      const ext = path.extname(params.name).toLowerCase();
+      if (ext !== '.wasm' && ext !== '.js') throw httpError(404, 'Asset not found.');
+      await sendStaticAsset(
+        res,
+        safeResolve(PDFJS_ROOT, 'wasm', params.name),
         PDFJS_DATA_MIME[ext],
         httpError
       );
