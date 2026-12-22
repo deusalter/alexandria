@@ -115,7 +115,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-name { width: calc(100% - var(--s-3)); border: 0; border-bottom: 1px solid var(--accent); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0; margin-bottom: var(--s-2); }
 .nc-name:focus { outline: none; }
 .nc-foot { padding: var(--s-3) 0; margin-left: calc(-1 * var(--s-3)); }
-.nc-foot .mbt { color: var(--ground-soft); }
+.nc-foot .mbt, .nc-make { color: var(--ground-soft); }
+.nc-list .nc-make { margin-left: 0; padding: 0 var(--s-3); }
 .mind .nc-none { font: var(--t-3)/1.5 var(--f-label); color: var(--ground-soft); padding: var(--s-3) 0; }
 .nc-none + .mbt { margin-left: calc(-1 * var(--s-3)); }
 .nc-list .nc-hit { padding: var(--s-3) 0; margin-left: var(--s-3); }
