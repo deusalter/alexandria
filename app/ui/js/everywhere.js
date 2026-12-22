@@ -7,6 +7,7 @@ import { hand } from './hand.js';
 import { graphHost } from './places/graph.js';
 import { PLACES, back, behind, go, lastText } from './router.js';
 import { state } from './state.js';
+import { travel } from './mind/travel.js';
 import { currentTheme, nextTheme, toggleLight } from './themes.js';
 
 /** The manuscript that is open in the Studio. */
@@ -26,7 +27,7 @@ export function addEverywhere() {
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
     { id: 'hand', name: 'Agents’ changes', keys: ['H'], group: 'Everywhere', slow: true, run: () => hand.toggle() },
-    { id: 'step-back', name: 'Step back', group: 'Everywhere', when: () => hand.anyActive(), run: () => hand.stepBack() },
+    { id: 'step-back', name: 'Step back', keys: ['⌫'], group: 'Everywhere', when: () => hand.anyActive(), run: () => travel(hand.stepBack) },
     { id: 'light', name: 'Day or night', keys: ['D'], group: 'Everywhere', slow: true, when: () => currentTheme().conditions.length > 1, run: toggleLight },
     { id: 'theme', name: 'Next theme', keys: ['T'], group: 'Everywhere', slow: true, run: nextTheme },
     { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => graphHost.post({ type: 'graph.control', op: 'legend' }) },
@@ -41,7 +42,7 @@ export const HELD = { key: 'U', name: 'Without the agents' };
 export const PLACE_KEYS = {
   library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it'], ['E', 'Details']],
   reader: [['C', 'Contents'], ['F', 'Search'], ['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['B', 'Bookmark'], ['O', 'The printed page of a PDF'], ['Y', 'Type']],
-  studio: [['[ ]', 'Chapter'], ['Enter', 'Write'], ['Esc', 'Leave the text']],
+  studio: [['Alt C', 'Contents'], ['Alt Page ↑ ↓', 'Chapter'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['@', 'Cite'], ['Alt S', 'Sources'], ['Alt V', 'Versions'], ['Alt B', 'A book beside it'], ['Alt Enter', 'Where a quotation is from'], ['Alt Y', 'Type']],
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],

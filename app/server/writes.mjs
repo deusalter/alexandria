@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -8,6 +9,7 @@ import {
   copyToTrash,
   moveToTrash,
   renameWithRetry,
+  annotationRevision,
   contentRevision,
   readJsonIfExists,
   slugify,
@@ -69,6 +71,25 @@ function conflictError(currentRevision, currentText, message = 'This chapter cha
   err.currentRevision = currentRevision;
   err.currentText = currentText;
   return err;
+}
+
+function annotationConflictError(currentObj, currentRev, message = 'This note changed since you opened it.') {
+  const err = httpError(409, message);
+  err.conflict = true;
+  err.currentRev = currentRev;
+  err.annotation = { ...currentObj, rev: currentRev };
+  return err;
+}
+
+async function trashAnnotationLine(archiveDir, workId, id, rawLine) {
+  const trashDir = safeResolve(archiveDir, '.trash');
+  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
+  const unique = crypto.randomBytes(4).toString('hex');
+  const safeWork = slugify(workId, 'work').slice(0, 40);
+  const safeId = slugify(id, 'note').slice(0, 32);
+  const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-notes__${safeWork}__${safeId}.jsonl`);
+  await atomicWriteFile(trashPath, `${rawLine}\n`, 'utf8');
+  return trashPath;
 }
 
 async function readTextIfExists(filePath) {
@@ -346,7 +367,11 @@ export async function createAnnotation(archiveDir, body) {
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
     const already = madeKey && madeNotes.get(madeKey) ? await findAnnotationFile(archiveDir, madeNotes.get(madeKey)) : null;
-    if (already) return { annotation: already.items[already.index].obj };
+    if (already) {
+      const existing = already.items[already.index].obj;
+      const fallbackWork = path.basename(already.filePath, '.jsonl');
+      return { annotation: { ...existing, rev: annotationRevision(existing, fallbackWork) } };
+    }
 
     const workId = await resolveWorkIdForAnnotation(archiveDir, textId, body.workId);
 
@@ -404,7 +429,7 @@ export async function createAnnotation(archiveDir, body) {
       if (madeNotes.size > MADE_NOTES_KEPT) madeNotes.delete(madeNotes.keys().next().value);
     }
 
-    return { annotation };
+    return { annotation: { ...annotation, rev: annotationRevision(annotation) } };
   });
 }
 
@@ -420,32 +445,20 @@ export async function updateAnnotation(archiveDir, id, body) {
     }
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
-    const found = await findAnnotationFile(archiveDir, id);
-    if (!found) {
-      throw httpError(404, 'Annotation not found.');
+  const rawExpected =
+    body.rev !== undefined
+      ? body.rev
+      : body.expectedRev !== undefined
+        ? body.expectedRev
+        : body.baseRevision;
+  let checkRev = false;
+  let expectedRev = null;
+  if (rawExpected !== undefined) {
+    if (typeof rawExpected !== 'string' || !rawExpected.trim()) {
+      throw httpError(400, 'Annotation revision must be a non-empty string.');
     }
-
-    const { filePath, items, index } = found;
-    const updated = { ...items[index].obj };
-    if (body.note !== undefined) {
-      updated.note = body.note === null ? '' : String(body.note);
-    }
-    if (body.kind !== undefined) {
-      updated.kind = body.kind;
-    }
-
-    items[index] = { raw: JSON.stringify(updated), obj: updated };
-    const output = items.map((x) => x.raw).join('\n') + '\n';
-    await atomicWriteFile(filePath, output, 'utf8');
-
-    return { annotation: updated };
-  });
-}
-
-export async function deleteAnnotation(archiveDir, id) {
-  if (typeof id !== 'string' || !/^a-[a-z0-9-]+$/i.test(id)) {
-    throw httpError(400, 'Invalid annotation id.');
+    checkRev = true;
+    expectedRev = rawExpected.trim();
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
@@ -455,6 +468,80 @@ export async function deleteAnnotation(archiveDir, id) {
     }
 
     const { filePath, items, index } = found;
+    const workKey = path.basename(filePath, '.jsonl');
+    const current = items[index].obj;
+    const currentRev = annotationRevision(current, workKey);
+    if (checkRev && expectedRev !== currentRev) {
+      throw annotationConflictError(current, currentRev);
+    }
+
+    const updated = { ...current };
+    delete updated.rev;
+    if (body.note !== undefined) {
+      updated.note = body.note === null ? '' : String(body.note);
+    }
+    if (body.kind !== undefined) {
+      updated.kind = body.kind;
+    }
+
+    const nextRaw = JSON.stringify(updated);
+    const prevRaw = items[index].raw;
+    let trashBackupPath = null;
+    if (!checkRev && nextRaw !== prevRaw) {
+      trashBackupPath = await trashAnnotationLine(archiveDir, workKey, id, prevRaw);
+    }
+
+    items[index] = { raw: nextRaw, obj: updated };
+    const output = items.map((x) => x.raw).join('\n') + '\n';
+    try {
+      await atomicWriteFile(filePath, output, 'utf8');
+    } catch (writeErr) {
+      await safeUnlink(trashBackupPath);
+      throw writeErr;
+    }
+
+    return { annotation: { ...updated, rev: annotationRevision(updated, workKey) } };
+  });
+}
+
+export async function deleteAnnotation(archiveDir, id, opts = {}) {
+  if (typeof id !== 'string' || !/^a-[a-z0-9-]+$/i.test(id)) {
+    throw httpError(400, 'Invalid annotation id.');
+  }
+
+  const rawExpected =
+    opts && typeof opts === 'object'
+      ? (opts.rev !== undefined
+          ? opts.rev
+          : opts.expectedRev !== undefined
+            ? opts.expectedRev
+            : opts.baseRevision)
+      : undefined;
+  let checkRev = false;
+  let expectedRev = null;
+  if (rawExpected !== undefined) {
+    if (typeof rawExpected !== 'string' || !rawExpected.trim()) {
+      throw httpError(400, 'Annotation revision must be a non-empty string.');
+    }
+    checkRev = true;
+    expectedRev = rawExpected.trim();
+  }
+
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const found = await findAnnotationFile(archiveDir, id);
+    if (!found) {
+      throw httpError(404, 'Annotation not found.');
+    }
+
+    const { filePath, items, index } = found;
+    const workKey = path.basename(filePath, '.jsonl');
+    const current = items[index].obj;
+    const currentRev = annotationRevision(current, workKey);
+    if (checkRev && expectedRev !== currentRev) {
+      throw annotationConflictError(current, currentRev);
+    }
+
+    const removedRaw = items[index].raw;
     items.splice(index, 1);
     // The next note may be given this id.
     const here = `${path.resolve(archiveDir)}\n`;
@@ -463,8 +550,18 @@ export async function deleteAnnotation(archiveDir, id) {
     if (items.length === 0) {
       await moveToTrash(archiveDir, filePath);
     } else {
+      let trashBackupPath = null;
+      if (!checkRev) {
+        const workKey = path.basename(filePath, '.jsonl');
+        trashBackupPath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw);
+      }
       const output = items.map((x) => x.raw).join('\n') + '\n';
-      await atomicWriteFile(filePath, output, 'utf8');
+      try {
+        await atomicWriteFile(filePath, output, 'utf8');
+      } catch (writeErr) {
+        await safeUnlink(trashBackupPath);
+        throw writeErr;
+      }
     }
 
     return { ok: true };

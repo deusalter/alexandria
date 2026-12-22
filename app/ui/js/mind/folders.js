@@ -2,6 +2,7 @@
 import { A, api } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
+import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { iso, longDate } from './daybook.js';
@@ -160,7 +161,11 @@ export function column(P) {
       [
         moving
           ? null
-          : h('a', { class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new)/.test(day) ? ' on' : ''), href: HOME }, 'Daybook'),
+          : h('a', {
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new)/.test(day) ? ' on' : ''),
+              href: HOME,
+              onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
+            }, 'Daybook'),
         up.length
           ? h(
               'div',
@@ -362,11 +367,12 @@ function nameIt(P, was, done) {
 /** An empty page. It has no file until something is written on it. */
 export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
 async function move(from, to, isFolder) {
+  const here = openPage;
   await openPage?.save?.(); // the last words go with it
   const done = await api('POST', '/api/notes/move', { from, to, updateLinks: true });
   forget();
   linksFollowed(done);
-  go((isFolder ? toFolder : toNote)(to), { replace: true });
+  if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
   return done;
 }
 export function linksFollowed(done) {
@@ -392,9 +398,10 @@ export async function throwAway(path, then) {
     forget();
     if (openPage === from) go(then, { replace: true });
     sayUndo('In the trash.', async () => {
+      const here = openPage;
       await api('POST', '/api/notes/trash/restore', { id: trashed.id });
       forget();
-      go((isNote(path) ? toNote : toFolder)(path), { replace: true });
+      if (openPage === here) go((isNote(path) ? toNote : toFolder)(path), { replace: true });
     });
   } catch (e) {
     failed(e);

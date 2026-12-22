@@ -3,6 +3,7 @@
 import { A, agentName } from '../archive.js';
 import { h } from '../dom.js';
 import { hrefFor } from '../router.js';
+import { isNote, noteAsPage, readNotes } from './note-leaf.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 export const svg = (tag, attrs) => {
@@ -18,27 +19,36 @@ const textOf = b => b.text || (b.lines || []).map(l => (typeof l === 'string' ? 
 const isVerse = s => s.includes('\n');
 const rect = el => el.getBoundingClientRect();
 
-/** Reads the chapters a join needs that are not in memory yet. True when one of them came. */
+/** Reads the chapters and the notes a join needs that are not in memory yet. True when one of them came. */
 export async function readFor(nodes) {
-  if (typeof A.loadText !== 'function') return false;
+  const notes = readNotes(nodes.map(n => n.ref));
+  if (typeof A.loadText !== 'function') return notes;
   const read = id => (A.get(id)?.blocks || []).length > 0;
-  const missing = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(
-    id => id.startsWith('t-') && !read(id),
-  );
+  const missing = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(id => id.startsWith('t-') && !read(id));
   await Promise.all(missing.map(id => A.loadText(id).catch(() => null)));
-  return missing.some(read);
+  return (await notes) || missing.some(read);
+}
+
+/** The book or the draft some words are in. A chapter that was not read yet goes by an id made from its book's. */
+export function wholeOf(ref) {
+  const [id] = String(ref || '').split(':'),
+    t = A.get(id);
+  if (t) return A.get(t.workId || t.manuscriptId) || null;
+  const books = A.works.filter(w => id.startsWith('t-' + w.id.slice(2) + '-'));
+  return books.sort((a, b) => b.id.length - a.id.length)[0] || null;
 }
 
 /* One side of a join: { ref, start, end, quote } from the archive, with the page it stands on.
    When the words are no longer where they were, they are looked for again; if they are gone, they stand alone. */
 function pageOf(n) {
+  if (isNote(n.ref)) return { ...noteAsPage(n), href: hrefFor(n.ref) };
   const [textId] = String(n.ref || '').split(':');
   const chapter = A.get(textId);
   // A chapter of your own has its paragraphs as plain text.
   const blocks =
     (chapter && chapter.manuscriptId ? (chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), text })) : chapter && chapter.blocks) ||
     [];
-  const work = chapter && A.get(chapter.workId || chapter.manuscriptId);
+  const work = wholeOf(n.ref);
   let at = blocks.findIndex(b => b.id === n.ref);
   if (at < 0 && n.quote) at = blocks.findIndex(b => textOf(b).includes(n.quote)); // only the chapter is known, and the words
   const own = at < 0 ? '' : textOf(blocks[at]);
@@ -67,6 +77,7 @@ function pageOf(n) {
 /** A leaf of a book with n's words lifted out of it. side: 'l' or 'r'. */
 export function leaf(n, side) {
   const p = pageOf(n),
+    say = p.say || (text => text),
     before = [],
     after = [];
   let count = 0,
@@ -87,19 +98,20 @@ export function leaf(n, side) {
   while (/[.,;:!?”’)\]]/.test(p.text[end] || '')) end++;
   while (/[“‘(]/.test(p.text[start - 1] || '')) start--;
 
-  const para = b => h('p', { class: 'lf-p' + (b.kind === 'h' ? ' is-head' : '') + (isVerse(textOf(b)) ? ' is-verse' : '') }, textOf(b));
-  const words = h('span', null, p.text.slice(start, end));
+  const para = b =>
+    h('p', { class: 'lf-p' + (b.kind === 'h' ? ' is-head' : '') + (isVerse(textOf(b)) ? ' is-verse' : '') }, say(textOf(b)));
+  const words = h('span', null, say(p.text.slice(start, end)));
   const text = h(
     'div',
     { class: 'lf-text ' + (p.yours ? 'mk-you' : 'mk-book') },
-    opensChapter && p.chapter ? h('p', { class: 'lf-title' }, p.chapter) : null,
+    opensChapter && p.chapter && !p.say ? h('p', { class: 'lf-title' }, p.chapter) : null,
     before.map(para),
     h(
       'p',
       { class: 'lf-p' + (isVerse(p.text) ? ' is-verse' : '') },
-      p.text.slice(0, start).trimEnd(),
+      say(p.text.slice(0, start).trimEnd()),
       h('span', { class: 'lf-words' }, words),
-      p.text.slice(end).trimStart(),
+      say(p.text.slice(end).trimStart()),
     ),
     after.map(para),
   );
@@ -118,6 +130,19 @@ export function leaf(n, side) {
   return Object.assign(el, { words, text, view });
 }
 
+/** Settles leaves now, and again when their room or a typeface changes, for as long as el is on the page. */
+export function keepSettled(el, settle) {
+  const again = () => {
+    if (el.isConnected) return settle();
+    document.fonts.removeEventListener('loadingdone', again);
+    room.disconnect();
+  };
+  const room = new ResizeObserver(again);
+  document.fonts.addEventListener('loadingdone', again);
+  settle();
+  room.observe(el);
+}
+
 /** Sets the leaf so its words stand at the given height, and shows whole lines only. */
 export function settleLeaf(el, height = HEIGHT) {
   const { view, text, words } = el;
@@ -125,17 +150,24 @@ export function settleLeaf(el, height = HEIGHT) {
   view.style.clipPath = 'none';
   const v = rect(view),
     w = rect(words);
-  text.style.transform = `translateY(${Math.round(view.clientHeight * height - (w.top - v.top + w.height / 2))}px)`;
+  // On a small leaf the first of the words comes before their middle: they are never cut at the top.
+  text.style.transform = `translateY(${Math.round(Math.max(0, view.clientHeight * height - w.height / 2) - (w.top - v.top))}px)`;
   let top = v.top,
     foot = v.bottom;
   for (const p of text.children) {
     const r = rect(p);
     if (r.bottom < v.top - 2 || r.top > v.bottom + 2 || (r.top > v.top + 60 && r.bottom < v.bottom - 60)) continue;
-    const range = document.createRange();
-    range.selectNodeContents(p);
-    for (const l of range.getClientRects()) {
+    // The lines of its text alone: an element in it would count as one tall line.
+    const texts = document.createTreeWalker(p, NodeFilter.SHOW_TEXT),
+      lines = [];
+    while (texts.nextNode()) {
+      const range = document.createRange();
+      range.selectNodeContents(texts.currentNode);
+      lines.push(...range.getClientRects());
+    }
+    for (const l of lines) {
       if (l.top < v.top - 1 && l.bottom > v.top) top = Math.max(top, l.bottom + 4);
-      if (l.bottom > v.bottom + 1 && l.top < v.bottom) foot = Math.min(foot, l.top);
+      if (l.bottom > v.bottom + 1 && l.top < v.bottom) foot = Math.min(foot, l.top - 3); // its tallest letters stand a little above it
     }
   }
   view.style.clipPath = `inset(${top - v.top}px -20px ${v.bottom - foot}px -20px)`;

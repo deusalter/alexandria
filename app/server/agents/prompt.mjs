@@ -1,35 +1,37 @@
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { GRAPH_IDS, loadVocab } from '../vocab/validate.mjs';
+import { compactVocabForPrompt } from '../arrange.mjs';
 
 function escapeMaterial(str) {
-  return String(str || '').replace(/<\/\s*archive-material\b[^>]*>/gi, '<\\/archive-material>');
+  return String(str || '').replace(/<(\/?)\s*archive-material\b/gi, '<\\$1archive-material');
 }
 
 function escapePromptTag(str) {
-  return String(str || '').replace(/<\/\s*reader-prompt\b[^>]*>/gi, '<\\/reader-prompt>');
+  return String(str || '').replace(/<(\/?)\s*reader-prompt\b/gi, '<\\$1reader-prompt');
 }
 
-function compactShellSummary(shellVocab, supportedVerbs = null) {
-  if (!shellVocab || !shellVocab.verbs) return '';
-  const archiveRefVerbs = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set']);
-  const supported = Array.isArray(supportedVerbs) ? new Set(supportedVerbs) : null;
-  const lines = [];
-  for (const [verb, spec] of Object.entries(shellVocab.verbs)) {
-    if (archiveRefVerbs.has(verb) && !(supported && supported.has(verb))) continue;
-    const paramParts = [];
-    if (spec.params && typeof spec.params === 'object') {
-      for (const [k, p] of Object.entries(spec.params)) {
-        if (p.type === 'enum' && Array.isArray(p.values)) {
-          paramParts.push(`${k}:${p.values.join('|')}`);
-        } else {
-          paramParts.push(`${k}:${p.type || 'any'}`);
-        }
-      }
-    }
-    const sig = paramParts.length > 0 ? ` {${paramParts.join(', ')}}` : '';
-    lines.push(`- ${verb}${sig}: ${spec.description || ''}`);
+function safeJson(v) {
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return '{}';
   }
-  return lines.join('\n');
+}
+
+function formatStateSnapshot(state) {
+  if (!state || typeof state !== 'object') return '';
+  const snap = {};
+  if (state.theme) snap.theme = state.theme;
+  if (state.light) snap.light = state.light;
+  if (state.openText) snap.openText = state.openText;
+  if (state.lastOpen) snap.lastOpen = state.lastOpen;
+  if (Array.isArray(state.motifs) && state.motifs.length > 0) snap.motifs = state.motifs;
+  if (state.graphName) snap.graphName = state.graphName;
+  if (typeof state.graphDescription === 'string' && state.graphDescription.trim()) {
+    snap.graphDescription = state.graphDescription.trim().slice(0, 1200);
+  }
+  if (state.layout && typeof state.layout === 'object') snap.layout = state.layout;
+  return Object.keys(snap).length > 0 ? safeJson(snap) : '';
 }
 
 /**
@@ -143,31 +145,66 @@ export function buildConversationPrompt({
   }
 
   // Unified answer-or-rearrange + optional memory / crux protocol.
+  const supportedSet = Array.isArray(state?.supportedVerbs)
+    ? new Set(state.supportedVerbs.filter((v) => typeof v === 'string'))
+    : null;
+  const hasVerb = (v) => Boolean(supportedSet && supportedSet.has(v));
+  const hasAnyArchiveVerb =
+    hasVerb('desk.set') ||
+    hasVerb('passages.gather') ||
+    hasVerb('thread.follow') ||
+    hasVerb('page.fold') ||
+    hasVerb('library.group');
+  const rearrangeExamples = hasAnyArchiveVerb
+    ? ' ("put what I wrote about X beside this chapter", "show me the three chapters where the argument turns", "which of my notes contradict this page", "lay out everything I have on solitude, oldest first", "make the graph show only what touches this essay", "make it look like a winter sky")'
+    : ' ("make this easier on my eyes", "sort my library by year", "show only my kept discoveries", "make the graph show only what touches this essay", "make it look like a winter sky")';
+
   const actionRules = [
-    '--- Response & Optional Actions ---',
-    'Decide for yourself whether the reader wants an answer in words, a rearrangement of the page/graph, or BOTH.',
+    '--- Response & Optional Actions (Words vs. Rearranging) ---',
+    'Decide well between answering in words, rearranging the page/graph, or BOTH:',
+    '1. Factual, interpretive, or literary questions ("who is…", "why does…", "what does X mean?", "explain…", "summarize…", "does book A mention B?") -> answer in clear prose ONLY and OMIT the ```alexandria-actions block completely.',
+    `2. Requests to rearrange the page or graph${rearrangeExamples} -> write ONE concise prose sentence saying what you moved, AND append ONE fenced \`\`\`alexandria-actions block at the very end.`,
     'Rearrangements are purely visual JSON directives applied safely by Alexandria\'s interface (they never edit disk files); you are always permitted to emit them when asked.',
-    '- Write your prose reply first so it streams immediately to the reader (keep it brief if you are only rearranging).',
-    '- If you also want to rearrange the interface, record/revise an entry in your own memory, or name the crux of a disagreement with another agent, append ONE fenced block at the very end:',
     '```alexandria-actions',
-    '{ "do": [ ... ], "memory": [ ... ], "crux": null }',
+    '{ "do": [ { "verb": "...", "target": ..., "params": { ... }, "why": "<one short sentence>" } ], "memory": [], "crux": null }',
     '```',
     '- Omit the block entirely when a plain prose answer needs no rearrangement, memory update, or crux.',
+    '- Use ONLY real archive refs, exact verbatim quotes/offsets, real motif names from State, and real themes/verbs from the vocabulary below. Never edit the person\'s words or hide labels/provenance.',
   ];
 
   if (allowRearrange) {
+    const stateSnap = formatStateSnapshot(state);
+    if (stateSnap) {
+      actionRules.push(`Current interface state: ${stateSnap}`);
+    }
     const shellVocab = loadVocab('shell');
     const isGraph = place === 'graph' && graph && GRAPH_IDS.includes(graph);
     if (isGraph) {
       const graphVocab = loadVocab(graph);
-      const verbs = Object.keys(graphVocab?.verbs || {}).join(', ');
-      actionRules.push(`Available ${graph} graph verbs for "do": ${verbs}.`);
+      const compactGraph = compactVocabForPrompt(graphVocab, state);
+      actionRules.push(
+        `Graph vocabulary (${graph}) — use ONLY live motif names from Current interface state (never example placeholders). To focus on what touches a book/essay, foreground its motif(s)/record(s) with promote/gather/frame/mask and fold/dim unrelated ones (never hide labels or real relations):`
+      );
+      actionRules.push(safeJson(compactGraph));
+      actionRules.push(
+        'If instead the reader asks to switch graphs, switch shell theme, or revert, emit ONLY shell verbs (layout.arrange {region:"graph"}, theme.switch, or view.revert) — never mix graph and shell verbs in one "do" array.'
+      );
     } else {
-      const summary = compactShellSummary(shellVocab, state?.supportedVerbs);
-      if (summary) {
-        actionRules.push('Available shell verbs for "do" (each directive needs verb, target (use {} for shell-wide verbs like theme.switch/tokens.tune/passages.gather/thread.follow/page.fold/library.group/desk.set, or a region/list object when required), params, and one-sentence why):');
-        actionRules.push(summary);
-      }
+      const compactShell = compactVocabForPrompt(shellVocab, state);
+      const hints = [];
+      if (hasVerb('desk.set')) hints.push('put notes/passages beside open chapter -> desk.set');
+      if (hasVerb('passages.gather')) hints.push('compare passages or contradicting notes side by side -> passages.gather');
+      if (hasVerb('thread.follow')) hints.push('trace turning chapters or lay out items on a topic in order -> thread.follow');
+      if (hasVerb('page.fold')) hints.push('fold a chapter to key paragraphs -> page.fold');
+      hints.push("sort/filter Notes, Agents' memory, or Discoveries -> list.arrange");
+      hints.push(
+        hasVerb('library.group')
+          ? 'order/pull/group Library -> library.order / library.pull / library.group'
+          : 'order/pull Library -> library.order / library.pull'
+      );
+      hints.push('look/readability -> theme.switch / tokens.tune / layout.arrange');
+      actionRules.push(`Shell vocabulary (match intent cleanly: ${hints.join('; ')}):`);
+      actionRules.push(safeJson(compactShell));
     }
   }
 

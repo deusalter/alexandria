@@ -12,6 +12,11 @@ export const PASSAGE_REF_TYPES = new Set([
   'linked-note',
 ]);
 
+export const THREAD_STOP_REF_TYPES = new Set([
+  ...PASSAGE_REF_TYPES,
+  'text',
+]);
+
 export const BESIDE_REF_TYPES = new Set([
   'block',
   'passage',
@@ -34,7 +39,7 @@ function blockPlainText(block) {
 }
 
 function escapeMaterialTag(str) {
-  return String(str || '').replace(/<\/\s*archive-material\b[^>]*>/gi, '<\\/archive-material>');
+  return String(str || '').replace(/<(\/?)\s*archive-material\b/gi, '<\\$1archive-material');
 }
 
 function clipText(str, max) {
@@ -224,6 +229,9 @@ function createIndexApi(byRef, textBlocks, workAndManuscriptIds, chapterIds, tex
     hasChapter(id) {
       return typeof id === 'string' && chapterIds.has(id);
     },
+    hasChapterOrText(id) {
+      return typeof id === 'string' && (chapterIds.has(id) || textIds.has(id));
+    },
     hasBesideRef(ref) {
       const entry = typeof ref === 'string' ? byRef.get(ref) : null;
       return Boolean(entry && BESIDE_REF_TYPES.has(entry.type));
@@ -306,25 +314,59 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     const allBlocks = (openText.blocks || []).filter(
       (b) => !isExcluded(b.id, { workId: openText.workId, textId: openText.id, kind: 'block' })
     );
-    const openBudget = Math.floor(maxChars * 0.8);
+    const openBudget = Math.floor(maxChars * 0.72);
     const idOverhead = openText.id.length + 10;
     const snippetMax = allBlocks.length > 0
       ? Math.max(12, Math.min(80, Math.floor((openBudget - 120) / allBlocks.length) - idOverhead))
       : 60;
     if (allBlocks.length > 0) {
-      push(`Open chapter blocks (${openText.id}, ${allBlocks.length} blocks, use for page.fold / passages.gather):`, openBudget);
+      push(`Open chapter blocks (${openText.id}, ${allBlocks.length} blocks):`, openBudget);
       for (const b of allBlocks) {
         const txt = clipVerbatim(blockPlainText(b), snippetMax);
         if (!push(`- ${b.id}: ${txt}`, openBudget)) break;
       }
     }
+    // Also list sibling chapters of the open book so thread.follow can trace chapters where an argument turns.
+    if (openText.workId) {
+      const siblingTexts = archive.texts.filter(
+        (t) => t.workId === openText.workId && !isExcluded(t.id, { workId: t.workId, textId: t.id, kind: 'text' })
+      );
+      if (siblingTexts.length > 1) {
+        push(`Chapters of open book (${openText.workId}):`);
+        for (const st of siblingTexts.slice(0, 30)) {
+          const firstB = (st.blocks || []).find(
+            (b) => blockPlainText(b).trim().length > 10 && !isExcluded(b.id, { workId: st.workId, textId: st.id, kind: 'block' })
+          );
+          const snip = firstB ? `: ${clipVerbatim(blockPlainText(firstB), 55)}` : '';
+          if (!push(`- ${st.id} (${clipText(st.title, 45)})${snip}`)) break;
+        }
+      }
+    }
+  }
+
+  // When on Graph or Library, surface lastOpen (e.g., the essay or book you just came from) if not excluded.
+  if (state?.lastOpen && typeof state.lastOpen === 'object') {
+    const lo = state.lastOpen;
+    const loLines = [];
+    if (lo.manuscript?.id && !isExcluded(lo.manuscript.id, { manuscriptId: lo.manuscript.id, kind: 'manuscript' })) {
+      loLines.push(`- Last open manuscript: ${lo.manuscript.id} (${clipText(lo.manuscript.title || lo.manuscript.id, 60)})`);
+    }
+    if (lo.book?.id && !isExcluded(lo.book.id, { workId: lo.book.workId || lo.book.id, textId: lo.book.textId, kind: 'work' })) {
+      loLines.push(`- Last open book: ${lo.book.id} (${clipText(lo.book.title || lo.book.id, 60)})`);
+    }
+    if (loLines.length > 0) {
+      push('Recently open in Reader / Studio:');
+      for (const l of loLines) push(l);
+    }
   }
 
   const visibleWorks = archive.works.filter((w) => !isExcluded(w.id, { workId: w.id, kind: 'work' }));
   if (visibleWorks.length > 0) {
-    push('Works (use for library.group):');
+    push('Works:');
     for (const w of visibleWorks.slice(0, 40)) {
-      if (!push(`- ${w.id}: ${clipText(w.title, 60)} (${clipText(w.author, 35)})`)) break;
+      const byParts = [clipText(w.author, 35), Number.isFinite(w.year) ? String(w.year) : ''].filter(Boolean).join(', ');
+      const suffix = byParts ? ` (${byParts})` : '';
+      if (!push(`- ${w.id}: ${clipText(w.title, 60)}${suffix}`)) break;
     }
   }
 
@@ -332,7 +374,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     (ms) => !isExcluded(ms.id, { manuscriptId: ms.id, kind: 'manuscript' })
   );
   if (visibleManuscripts.length > 0) {
-    push('Manuscripts & chapters (use chapter ids for desk.set):');
+    push('Manuscripts & chapters:');
     for (const ms of visibleManuscripts.slice(0, 15)) {
       if (!push(`- ${ms.id}: ${clipText(ms.title, 60)}`)) break;
       for (const ch of (ms.chapters || []).slice(0, 10)) {
@@ -374,28 +416,33 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
       !(a.target && isExcluded(a.target, { workId: a.workId, textId: a.textId }))
   );
   if (visibleNotes.length > 0) {
-    push('Recent notes (use for desk.set / passages.gather):');
-    for (const a of visibleNotes.slice(-10)) {
+    push('Recent notes in books:');
+    for (const a of visibleNotes.slice(-15)) {
       const txt = clipVerbatim(a.note || a.quote, 80);
-      if (!push(`- ${a.id} on ${a.target}: ${txt}`)) break;
+      const dateStr = a.date ? ` [${a.date}]` : '';
+      if (!push(`- ${a.id}${dateStr} on ${a.target}: ${txt}`)) break;
     }
   }
 
   const visibleMemories = archive.memories.filter((m) => !isExcluded(m.id, { kind: 'memory' }));
   if (visibleMemories.length > 0 && place !== 'graph') {
-    push('Personal memories:');
-    for (const m of visibleMemories.slice(-6)) {
-      if (!push(`- ${m.id}: ${clipText(m.title, 60)}`)) break;
+    push('Personal daybook / memories:');
+    for (const m of visibleMemories.slice(-12)) {
+      const dateStr = m.date ? ` [${m.date}]` : '';
+      const firstPara = Array.isArray(m.text) ? m.text[0] : (typeof m.text === 'string' ? m.text : '');
+      const snip = firstPara ? `: ${clipVerbatim(firstPara, 60)}` : '';
+      if (!push(`- ${m.id}${dateStr} ${clipText(m.title, 50)}${snip}`)) break;
     }
   }
 
-  const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 12 });
+  const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 15 });
   if (linkedList.notes.length > 0 && place !== 'graph') {
-    push('Linked notes (use for desk.set / passages.gather):');
-    for (const n of linkedList.notes.slice(0, 10)) {
+    push('Linked notes:');
+    for (const n of linkedList.notes.slice(0, 15)) {
       const displayTitle = n.folder ? `${n.folder} · ${n.title}` : n.title;
+      const dateStr = n.updated ? ` [${String(n.updated).slice(0, 10)}]` : '';
       const snip = clipVerbatim(n.opening || n.title, 80);
-      if (!push(`- ${n.ref} (${clipText(displayTitle, 45)}): ${snip}`)) break;
+      if (!push(`- ${n.ref}${dateStr} (${clipText(displayTitle, 45)}): ${snip}`)) break;
     }
   }
 

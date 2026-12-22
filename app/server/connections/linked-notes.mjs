@@ -16,21 +16,22 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { atomicWriteFile, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { parseFrontMatter } from '../notes/markdown.mjs';
 import { noteIndexDbPath, notesRootDir } from '../notes/index-db.mjs';
 import { normalizeNotePath } from '../notes/privacy.mjs';
 import {
   canonicalPairKey,
   countWords,
+  createYieldBudget,
   extractContentTokens,
   isBoilerplateBlock,
 } from './text-utils.mjs';
 
 const CACHE_VERSION = 3;
 const CACHE_REL = ['.alexandria', 'connections-notes-cache.json'];
-const WALK_CONCURRENCY = 48;
-const READ_CONCURRENCY = 48;
+const WALK_CONCURRENCY = 16;
+const READ_CONCURRENCY = 16;
 const MAX_SCAN_READ_BYTES = 192 * 1024; // Covers up to ~28,000 words per note while guarding multi-MB files
 const MAX_FULL_READ_BYTES = 8 * 1024 * 1024;
 const MAX_CACHED_PARAS_PER_NOTE = 8;
@@ -1273,7 +1274,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     maxLinkedNoteUnits = DEFAULT_MAX_LINKED_NOTE_UNITS,
     mustIncludeRefs = null,
     useCache = true,
+    isPathExcluded = null,
   } = opts;
+  const maybeYield = createYieldBudget(12);
 
   const { paths: mustNotePaths, folderPrefixes: mustFolders } = normalizeMustIncludeNotePaths(mustIncludeRefs);
   const linkedNotePairs = new Set();
@@ -1324,7 +1327,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     const toRead = [];
     const diskRecMap = new Map();
 
-    for (const f of diskFiles) {
+    for (let fi = 0; fi < diskFiles.length; fi++) {
+      if ((fi & 255) === 255) await maybeYield();
+      const f = diskFiles[fi];
       const cached = prevFiles[f.relPath];
       if (
         useCache &&
@@ -1347,6 +1352,7 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     await runConcurrent(toRead, READ_CONCURRENCY, async (f) => {
       try {
         const { text, truncated } = await readPrefixUtf8(f.absPath, f.size, MAX_SCAN_READ_BYTES);
+        await maybeYield();
         const parsed = parseLinkedNoteContent(text, f.relPath, {
           mtimeMs: f.mtimeMs,
           maxParas: MAX_CACHED_PARAS_PER_NOTE,
@@ -1394,7 +1400,8 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     if (useCache && cacheDirty && (diskFiles.length > 0 || existingCache)) {
       try {
         await ensureDir(path.dirname(cachePath));
-        await atomicWriteJson(cachePath, { version: CACHE_VERSION, files: nextCacheFiles });
+        await maybeYield();
+        await atomicWriteFile(cachePath, JSON.stringify({ version: CACHE_VERSION, files: nextCacheFiles }), 'utf8');
       } catch {
         // Disposable cache write failure is non-fatal
       }
@@ -1427,7 +1434,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     }
   }
   const lookup = buildLinkLookup(records);
-  for (const rec of records) {
+  for (let ri = 0; ri < records.length; ri++) {
+    if ((ri & 255) === 255) await maybeYield();
+    const rec = records[ri];
     const links = rec.rawLinks;
     if (!links || links.length === 0) continue;
     const srcRef = `note:${rec.relPath}`;
@@ -1439,7 +1448,8 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     }
   }
 
-  // 4. Stratified paragraph selection across folders (always keeping explicitly requested notes)
+  // 4. Stratified paragraph selection across folders (always keeping explicitly requested notes,
+  //    and prioritizing allowed notes ahead of excluded notes when privacy rules exist)
   const cap = Number.isFinite(maxLinkedNoteUnits) && maxLinkedNoteUnits > 0
     ? Math.floor(maxLinkedNoteUnits)
     : Infinity;
@@ -1453,7 +1463,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
   const matchesMustFolder = (folder) => mustFolders.some(
     (pref) => pref === '' || folder === pref || folder.startsWith(`${pref}/`)
   );
-  for (const rec of records) {
+  for (let ri = 0; ri < records.length; ri++) {
+    if ((ri & 255) === 255) await maybeYield();
+    const rec = records[ri];
     if (!rec.explicit && !mustNotePaths.has(rec.relPath) && !matchesMustFolder(rec.folder)) continue;
     includedNotePaths.add(rec.relPath);
     const minStems = (rec.explicit || mustNotePaths.has(rec.relPath)) ? 1 : 2;
@@ -1465,7 +1477,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
 
   // 4B. Fast path when everything fits inside the unit cap
   if (totalAvailableParas <= cap) {
-    for (const rec of records) {
+    for (let ri = 0; ri < records.length; ri++) {
+      if ((ri & 63) === 63) await maybeYield();
+      const rec = records[ri];
       if (includedNotePaths.has(rec.relPath)) continue;
       for (let pi = 0; pi < (rec.paras || []).length; pi++) {
         const u = buildUnitFromNotePara(rec, rec.paras[pi], pi);
@@ -1473,67 +1487,95 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
       }
     }
   } else {
-    // 4C. Large vault (2,000–10,000+ notes): round-robin across folders, picking top-salience
-    //     paragraphs from distinct notes first so every folder is evenly represented!
-    const byFolder = new Map();
-    for (const rec of records) {
-      if (includedNotePaths.has(rec.relPath)) continue;
-      if (!rec.paras || rec.paras.length === 0) continue;
-      const rankedParas = rec.paras
-        .map((p, idx) => ({ p, idx }))
-        .sort((a, b) => b.p.salience - a.p.salience || a.idx - b.idx);
-      let list = byFolder.get(rec.folder);
-      if (!list) {
-        list = [];
-        byFolder.set(rec.folder, list);
+    // 4C. Large vault (2,000–10,000+ notes): round-robin across folders, picking allowed notes
+    //     FIRST so thousands of excluded notes can never crowd out allowed folders, then filling
+    //     remaining budget with excluded notes for local-only matches.
+    const checkExcludedPath = typeof isPathExcluded === 'function' ? isPathExcluded : null;
+    const fillFromRecs = async (subset, subsetCap) => {
+      if (!subset.length || units.length >= subsetCap) return;
+      const byFolder = new Map();
+      for (let si = 0; si < subset.length; si++) {
+        if ((si & 255) === 255) await maybeYield();
+        const rec = subset[si];
+        if (includedNotePaths.has(rec.relPath)) continue;
+        if (!rec.paras || rec.paras.length === 0) continue;
+        const rankedParas = rec.paras
+          .map((p, idx) => ({ p, idx }))
+          .sort((a, b) => b.p.salience - a.p.salience || a.idx - b.idx);
+        let list = byFolder.get(rec.folder);
+        if (!list) {
+          list = [];
+          byFolder.set(rec.folder, list);
+        }
+        list.push({ rec, rankedParas, bestSalience: rankedParas[0].p.salience });
       }
-      list.push({ rec, rankedParas, bestSalience: rankedParas[0].p.salience });
-    }
 
-    const folderBuckets = [];
-    for (const [folder, items] of byFolder) {
-      items.sort((a, b) => b.bestSalience - a.bestSalience || (a.rec.relPath < b.rec.relPath ? -1 : 1));
-      folderBuckets.push({ folder, items, cursor: 0 });
-    }
-    folderBuckets.sort((a, b) => (a.folder < b.folder ? -1 : 1));
-
-    // Pass 1: pick 1 top paragraph per note, round-robin across folders
-    let progress = true;
-    while (units.length < cap && progress) {
-      progress = false;
-      for (const bucket of folderBuckets) {
-        if (units.length >= cap) break;
-        if (bucket.cursor >= bucket.items.length) continue;
-        const item = bucket.items[bucket.cursor++];
-        progress = true;
-        const first = item.rankedParas[0];
-        const u = buildUnitFromNotePara(item.rec, first.p, first.idx);
-        if (u) units.push(u);
+      const folderBuckets = [];
+      for (const [folder, items] of byFolder) {
+        items.sort((a, b) => b.bestSalience - a.bestSalience || (a.rec.relPath < b.rec.relPath ? -1 : 1));
+        folderBuckets.push({ folder, items, cursor: 0 });
       }
-    }
+      folderBuckets.sort((a, b) => (a.folder < b.folder ? -1 : 1));
 
-    // Pass 2: if budget remains, pick second-best paragraphs round-robin across folders
-    if (units.length < cap) {
-      for (const bucket of folderBuckets) bucket.cursor = 0;
-      let passIdx = 1;
-      while (units.length < cap && passIdx < MAX_CACHED_PARAS_PER_NOTE) {
-        let addedAny = false;
+      // Pass 1: pick 1 top paragraph per note, round-robin across folders
+      let progress = true;
+      let built = 0;
+      while (units.length < subsetCap && progress) {
+        progress = false;
         for (const bucket of folderBuckets) {
-          if (units.length >= cap) break;
-          for (const item of bucket.items) {
-            if (units.length >= cap) break;
-            if (passIdx >= item.rankedParas.length) continue;
-            const entry = item.rankedParas[passIdx];
-            const u = buildUnitFromNotePara(item.rec, entry.p, entry.idx);
-            if (u) {
-              units.push(u);
-              addedAny = true;
+          if (units.length >= subsetCap) break;
+          if (bucket.cursor >= bucket.items.length) continue;
+          const item = bucket.items[bucket.cursor++];
+          progress = true;
+          const first = item.rankedParas[0];
+          const u = buildUnitFromNotePara(item.rec, first.p, first.idx);
+          if (u) units.push(u);
+          if ((++built & 63) === 63) await maybeYield();
+        }
+      }
+
+      // Pass 2: if budget remains, pick second-best paragraphs round-robin across folders
+      if (units.length < subsetCap) {
+        let passIdx = 1;
+        while (units.length < subsetCap && passIdx < MAX_CACHED_PARAS_PER_NOTE) {
+          let addedAny = false;
+          for (const bucket of folderBuckets) {
+            if (units.length >= subsetCap) break;
+            for (const item of bucket.items) {
+              if (units.length >= subsetCap) break;
+              if (passIdx >= item.rankedParas.length) continue;
+              const entry = item.rankedParas[passIdx];
+              const u = buildUnitFromNotePara(item.rec, entry.p, entry.idx);
+              if (u) {
+                units.push(u);
+                addedAny = true;
+              }
+              if ((++built & 63) === 63) await maybeYield();
             }
           }
+          if (!addedAny) break;
+          passIdx += 1;
         }
-        if (!addedAny) break;
-        passIdx += 1;
       }
+    };
+
+    if (checkExcludedPath) {
+      const allowedRecs = [];
+      const excludedRecs = [];
+      for (let ri = 0; ri < records.length; ri++) {
+        if ((ri & 255) === 255) await maybeYield();
+        const rec = records[ri];
+        if (includedNotePaths.has(rec.relPath)) continue;
+        if (checkExcludedPath(rec.relPath)) excludedRecs.push(rec);
+        else allowedRecs.push(rec);
+      }
+      const allowedCap = excludedRecs.length > 0 && Number.isFinite(cap)
+        ? Math.max(1, cap - Math.min(200, Math.floor(cap * 0.08)))
+        : cap;
+      await fillFromRecs(allowedRecs, allowedCap);
+      await fillFromRecs(excludedRecs, cap);
+    } else {
+      await fillFromRecs(records, cap);
     }
   }
 

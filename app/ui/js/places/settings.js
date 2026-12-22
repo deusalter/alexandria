@@ -9,6 +9,7 @@ import { choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { state } from '../state.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
+import { command, mayRead, sent } from './agents-see.js';
 import { putBack } from './details.js';
 
 const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
@@ -67,13 +68,17 @@ function look(host) {
 function agents(host) {
   const list = h('div', { class: 'set-lines' }); host.append(list);
   const rows = AGENTS.map(id => {
-    const said = h('span', { class: 'set-soft' });
-    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, said)));
-    return { id, said };
+    const said = h('span', { class: 'set-soft' }), what = h('div', { class: 'set-what' }, said);
+    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), what));
+    return { id, said, what };
   });
+  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); };
+  wide('Private', mayRead);
+  wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
-  api('GET', '/api/agents').then(found => rows.forEach(({ id, said }) => {
+  Promise.all([api('GET', '/api/agents'), api('GET', '/api/mcp/commands').catch(() => ({}))]).then(([found, commands]) => rows.forEach(({ id, said, what }) => {
     const a = found.find(x => x.id === id);
+    if (a && a.installed && commands[id]) what.append(command(commands[id].command));
     said.textContent = a && a.installed ? (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed';
   })).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
 }

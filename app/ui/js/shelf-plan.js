@@ -7,6 +7,13 @@
 const FACE = .66;                                   // a cover's width for its height
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
+/** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
+export function spineTitle(title) {
+  if (title.length <= 125) return title;
+  const cut = title.slice(0, 110), at = cut.lastIndexOf(' ');
+  return (at > 40 ? cut.slice(0, at) : cut).replace(/[\s,;:.–—-]+$/, '') + '…';
+}
+
 /** How many lines a title takes along a spine of this length. A word longer than the spine is broken. */
 export function linesOf(title, px, length, measure) {
   const gap = measure(' ', px);

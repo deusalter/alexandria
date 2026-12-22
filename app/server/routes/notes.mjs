@@ -110,11 +110,34 @@ export const routes = [
       if (typeof body.path !== 'string' || !body.path.trim()) {
         throw httpError(400, 'Note path is required.');
       }
-      const note = await saveNote(archiveDir, body.path, body.content, {
-        expectedMtimeMs: body.expectedMtimeMs ?? null,
-        allowEncodingConversion: Boolean(body.allowEncodingConversion),
-      });
-      sendJson(res, 200, { note });
+      const expectedRev =
+        body.expectedRev !== undefined
+          ? body.expectedRev
+          : body.baseRevision !== undefined
+            ? body.baseRevision
+            : body.rev !== undefined
+              ? body.rev
+              : null;
+      try {
+        const note = await saveNote(archiveDir, body.path, body.content, {
+          expectedRev,
+          expectedMtimeMs: body.expectedMtimeMs ?? null,
+          allowEncodingConversion: Boolean(body.allowEncodingConversion),
+        });
+        sendJson(res, 200, { note });
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.conflict) {
+          sendJson(res, 409, {
+            error: err.message || 'This note changed on disk since you opened it.',
+            conflict: true,
+            currentRev: err.currentRev ?? null,
+            currentContent: err.currentContent ?? null,
+            diskMtimeMs: err.diskMtimeMs ?? null,
+          });
+          return;
+        }
+        throw err;
+      }
     },
   },
 

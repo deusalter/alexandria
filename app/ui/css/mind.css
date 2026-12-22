@@ -22,8 +22,9 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .leaf.l::before { left: calc(-10 * var(--u)); }
 .leaf.r::before { right: calc(-10 * var(--u)); }
 .lf-head { display: flex; justify-content: space-between; gap: var(--s-4); padding: var(--s-4) var(--s-5) var(--s-3); text-decoration: none; font: var(--t-2)/1.35 var(--f-label); color: var(--ink-soft); }
-.lf-book { color: var(--ink); white-space: nowrap; }
-.lf-chapter { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; }
+.lf-book { color: var(--ink); }
+.lf-chapter { text-align: right; }
+.lf-head > span { text-wrap: balance; }
 a.lf-head:hover .lf-book { text-decoration: underline; text-underline-offset: 3px; }
 .leaf.r .lf-head { flex-direction: row-reverse; }
 .leaf.r .lf-chapter { text-align: left; }
@@ -233,10 +234,12 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mg path { fill: none; stroke: var(--p-you); stroke-width: 1; opacity: .7; }
 .wl.lit { background: var(--wash-2); text-decoration-thickness: 2px; }
 .ns-file { padding: var(--s-5); display: grid; place-items: center; min-height: 0; }
+.is-pdf > .ns-head { max-width: calc(760 * var(--u)); }
+.mind .ns.is-pdf:focus-visible { outline-offset: -4px !important; box-shadow: none !important; }
 .ns-pdf { display: grid; gap: var(--s-4); max-width: calc(760 * var(--u)); }
 .ns-page { background: #fff; box-shadow: 0 0 0 1px var(--rule); }
 .ns-page canvas { display: block; width: 100%; height: 100%; }
-html[data-light=night] .ns-page canvas { filter: brightness(.82); }
+html[data-light=night] .ns-page { filter: brightness(.82); }
 .ns-head > .mbt { color: var(--ink-soft); }
 .ns-file img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .mind .tr-title { margin-bottom: var(--s-5); }
@@ -334,6 +337,7 @@ html[data-light=night] .ns-page canvas { filter: brightness(.82); }
 .leaf.r .pick { align-items: flex-end; text-align: right; }
 .pick button { font: var(--t-3)/1.3 var(--f-text); color: var(--ink-soft); padding: var(--s-1) 0; text-align: inherit; }
 .pick button.on { font-size: var(--t-5); color: var(--ink); }
+.pick button.mk-you { font-family: var(--f-you); color: var(--ink-you); }
 .pick button:hover { color: var(--ink); }
 .mind .th-working { font: var(--t-4)/1.4 var(--f-label); margin-bottom: var(--s-4); text-wrap: balance; }
 .ix { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; }
@@ -345,12 +349,12 @@ html[data-light=night] .ns-page canvas { filter: brightness(.82); }
 .ix-row { position: absolute; left: 0; right: 0; height: var(--row-h); padding: 0 var(--edge); display: grid; grid-template-columns: calc(128 * var(--u)) minmax(0, 1fr) calc(224 * var(--u)) minmax(0, 1fr) calc(128 * var(--u)); gap: var(--s-4); align-items: center; text-decoration: none; color: inherit; }
 .ix-row:hover, .ix-row:focus-visible { background: var(--wash-1); }
 .ix-row:focus-visible { outline-offset: -2px !important; box-shadow: none !important; }
-.ix-book { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.ix-book { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); text-wrap: balance; text-align: right; }
 .ix-book.l { text-align: left; }
 .ix-words { font-size: var(--t-2); line-height: 1.5; color: var(--ground-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ix-words.l { direction: rtl; text-align: right; }
 .ix-words bdi { unicode-bidi: isolate; direction: ltr; }
-.ix-title { text-align: center; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ix-title { text-align: center; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
 .ix-title[data-agent=claude] { color: var(--v-claude, var(--p-claude)); }
 .ix-title[data-agent=codex] { color: var(--v-codex, var(--p-codex)); }
 .ix-title[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); }
@@ -492,6 +496,52 @@ html .dl-out .dl-side .summon.mk-agent[data-agent] { font-size: var(--t-4); line
 .dl-between .dl-crux { font-size: var(--t-6); line-height: 1.12; }
 .dl-between .dl-said { display: none; }
 .dl-between .dlg { text-align: left; }
+
+/* ---------- what an agent lays out ---------- */
+.dl-lay { margin-top: var(--s-2); }
+.dl-lay .mbt { border: 1px solid currentColor; height: auto; min-height: var(--control-h); text-align: left; }
+.dl-lay .mbt::first-letter { text-transform: uppercase; }
+
+/* side by side: a leaf for each passage, the words that matter at one height */
+.mind.gathered { height: 100%; }
+html .mind .ga-table.mk-agent[data-agent] { height: 100%; margin: 0; display: flex; flex-direction: column; padding: var(--s-5) var(--s-6) var(--s-5); box-sizing: border-box; font-size: var(--t-3); text-decoration: none; }
+.ga-head { display: flex; align-items: baseline; gap: var(--s-4); }
+.mind .ga-title { margin: 0; font: var(--title-weight, 400) var(--t-6)/1.12 var(--f-display); font-style: var(--title-style); color: inherit; text-wrap: balance; }
+.ga-head .mk-name { margin: 0; font-size: var(--t-2); white-space: nowrap; }
+.ga-row { flex: 1 1 0; display: grid; grid-template-rows: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(36 * var(--u)); min-height: 0; }
+.ga-row:is([data-count="5"], [data-count="6"]) { grid-auto-flow: row; grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); }
+/* The words on the leaves are the books': nothing of the agent's hand is on them. */
+.ga-row .leaf { margin: calc(12 * var(--u)) 0; min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto; font-style: normal; font-weight: 400; letter-spacing: normal; text-shadow: none; text-transform: none; }
+html .mind.gathered .ga-table[data-agent] p { text-decoration: none; }
+.mind .ga-row .leaf .lf-head { flex-flow: row wrap; gap: 0 var(--s-3); }
+.mind .ga-row .leaf .lf-chapter { text-align: left; white-space: normal; overflow: visible; }
+.ga-row:not([data-count="2"], [data-count="3"]) .lf-words { font-size: var(--t-4); line-height: 1.3; }
+.ga-row .leaf:focus-within { box-shadow: 0 0 0 1px var(--ink); }
+.ga-note { margin: 0 var(--s-5) var(--s-4); padding-top: var(--s-3); border-top: 1px solid var(--rule); font-size: var(--t-3); }
+
+/* a path: the thread along the foot, a bead for each page, and why you are on this one */
+.path { position: absolute; left: 0; right: 0; bottom: 0; z-index: 24; box-sizing: border-box; min-height: calc(104 * var(--u)); display: grid; grid-template: auto 1fr / minmax(0, 1fr) minmax(0, calc(640 * var(--u))) minmax(0, 1fr); align-items: center; gap: 0 var(--s-5); padding: calc(4 * var(--u)) var(--s-6) var(--s-3); background: var(--ground); color: var(--ground-ink); --soft: var(--ground-soft); }
+.pa-line { grid-column: 1 / -1; position: relative; display: flex; justify-content: space-between; align-items: center; height: calc(28 * var(--u)); margin: 0 calc(-1 * var(--s-6)); padding: 0 var(--s-6); }
+.pa-line::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px dotted currentColor; opacity: .5; }
+.pa-bead { --bead: color-mix(in oklab, var(--cloth, currentColor) 72%, currentColor); position: relative; width: calc(28 * var(--u)); height: 100%; padding: 0; background: none; border: 0; }
+.pa-bead::before { content: ""; position: absolute; left: 50%; top: 50%; box-sizing: border-box; width: calc(10 * var(--u)); aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%); background: var(--ground); border: 2px solid var(--bead); }
+.pa-bead.been::before { background: var(--bead); }
+.pa-bead.on::before { width: calc(17 * var(--u)); background: var(--bead); box-shadow: 0 0 0 3px var(--ground), 0 0 0 4px var(--bead); }
+.pa-bead:hover::before { width: calc(17 * var(--u)); }
+.pa-turn { display: flex; align-items: center; gap: var(--s-2); min-width: 0; min-height: var(--control-h); font: var(--t-3)/1.3 var(--f-label); color: var(--ground-ink); text-align: left; background: none; border: 0; padding: 0; }
+.pa-turn.on { justify-content: flex-end; text-align: right; }
+.pa-turn.on::after { content: "→"; }
+.pa-turn.back::before { content: "←"; }
+button.pa-turn:hover .pa-to { text-decoration: underline; text-underline-offset: 4px; }
+html .path .pa-why.mk-agent[data-agent] { margin: 0; font-size: var(--t-3); text-align: center; text-wrap: balance; }
+html[data-theme] .path .pa-why.mk-agent[data-agent] .mk-name { font-size: inherit; }
+/* The page ends where the path begins. */
+body.on-path #main > .reader-place { position: relative; height: calc(100% - var(--path-h, 0px)); }
+body.on-path #main > :not(.path, .reader-place) { padding-bottom: var(--path-h, 0px); box-sizing: border-box; }
+
+/* a rearrangement is watched: what stays travels, what is new comes in */
+::view-transition-group(*) { animation-duration: var(--m-3); animation-timing-function: cubic-bezier(.3, .7, .2, 1); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--m-2); }
 
 /* ---------- Agents' memory ---------- */
 /* An agent's words alone on the page: its own face and ink on the bare ground, never on a leaf. */
