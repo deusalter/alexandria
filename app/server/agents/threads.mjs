@@ -15,6 +15,7 @@ import {
   selectRelevantMemory,
   previewOutbound,
   recordOutbound,
+  listOutbound,
   resolveAnchorRef,
   getExclusions,
   loadArchiveExclusionMap,
@@ -418,6 +419,357 @@ function parseCruxResponse(raw) {
   return null;
 }
 
+const ARCHIVE_REF_IN_TEXT_RE = /\b(?:w|t|h|a|ms)-[a-z0-9][a-z0-9:/_-]*\b|\b(?:cl|cx|ag)-[uihr]-\d+\b|note:[^\s\]"'`<>),;]+/gi;
+const QUOTED_IN_TEXT_RE = /(?:["“]([^"”\n]{12,400})["”]|‘([^’\n]{12,400})’)/g;
+const MAX_EXCLUDED_SCAN_ITEMS = 25;
+const MAX_EXCLUDED_SCAN_BYTES = 200_000;
+
+function normalizeMatchText(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function findExcludedRefInText(text, exclusions, archiveMap) {
+  if (!text || typeof text !== 'string') return null;
+  for (const m of text.matchAll(ARCHIVE_REF_IN_TEXT_RE)) {
+    const ref = m[0].replace(/[.,;:!?)]+$/, '');
+    if (!ref) continue;
+    const hit = matchExclusion(exclusions, ref, {}, archiveMap);
+    if (hit) return { ref, hit };
+  }
+  return null;
+}
+
+function findExcludedRefInValue(val, exclusions, archiveMap, depth = 0) {
+  if (val == null || depth > 4) return null;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (/^(?:(?:w|t|h|a|ms)-|note:|note-folder:|(?:cl|cx|ag)-[uihr]-\d+)/i.test(trimmed)) {
+      const hit = matchExclusion(exclusions, trimmed, {}, archiveMap);
+      if (hit) return { ref: trimmed, hit };
+    }
+    return null;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      const found = findExcludedRefInValue(item, exclusions, archiveMap, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (typeof val === 'object') {
+    for (const v of Object.values(val)) {
+      const found = findExcludedRefInValue(v, exclusions, archiveMap, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+async function loadExcludedSourceTexts(archiveDir, exclusions, archiveMap, outboundRecords) {
+  const sources = [];
+  let bytesRead = 0;
+
+  const pushSource = (ref, hit, rawChunks) => {
+    const chunks = [];
+    for (const c of rawChunks) {
+      const norm = normalizeMatchText(c);
+      if (norm.length >= 12) chunks.push(norm);
+    }
+    if (chunks.length === 0) return;
+    sources.push({ ref, hit, chunks, fullText: chunks.join(' ') });
+  };
+
+  // 1. Collect texts from any prior outbound items that are now excluded.
+  for (const rec of outboundRecords) {
+    if (!Array.isArray(rec?.items)) continue;
+    for (const it of rec.items) {
+      if (!it || it.kind === 'conversation-turn' || it.kind === 'conversation-question' || it.kind === 'archive-context') continue;
+      const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
+      if (hit && typeof it.text === 'string' && it.text.trim()) {
+        pushSource(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/));
+      }
+    }
+  }
+
+  // 2. Collect text blocks from directly excluded books, chapters, notes, memories, and manuscripts.
+  const directItems = (Array.isArray(exclusions?.items) ? exclusions.items : []).slice(0, MAX_EXCLUDED_SCAN_ITEMS);
+  for (const ex of directItems) {
+    if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
+    const ref = typeof ex?.ref === 'string' ? ex.ref.trim() : '';
+    if (!ref || ref.startsWith('all:')) continue;
+
+    try {
+      if (ref.startsWith('w-')) {
+        const textDir = safeResolve(archiveDir, 'books', ref, 'text');
+        const files = (await fs.readdir(textDir).catch(() => [])).filter((f) => f.endsWith('.json'));
+        const chunks = [];
+        for (const fname of files) {
+          if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
+          const doc = await readJsonIfExists(safeResolve(textDir, fname), null);
+          if (!doc || !Array.isArray(doc.blocks)) continue;
+          if (doc.id && !matchExclusion(exclusions, doc.id, { workId: ref, textId: doc.id, kind: 'text' }, archiveMap)) {
+            continue;
+          }
+          for (const b of doc.blocks) {
+            const t = extractBlockText(b);
+            if (!t) continue;
+            bytesRead += t.length;
+            chunks.push(t);
+            if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
+          }
+        }
+        pushSource(ref, ex, chunks);
+      } else if (ref.startsWith('t-')) {
+        const [textId, blockPart] = ref.split(':');
+        const workId = archiveMap?.textToWork?.get(textId) || null;
+        if (workId) {
+          const textDir = safeResolve(archiveDir, 'books', workId, 'text');
+          const files = (await fs.readdir(textDir).catch(() => [])).filter((f) => f.endsWith('.json'));
+          for (const fname of files) {
+            const doc = await readJsonIfExists(safeResolve(textDir, fname), null);
+            if (!doc || doc.id !== textId || !Array.isArray(doc.blocks)) continue;
+            const blocks = blockPart
+              ? doc.blocks.filter((b, i) => b && (b.id === ref || String(b.n) === blockPart || String(i + 1) === blockPart))
+              : doc.blocks;
+            const chunks = blocks.map((b) => extractBlockText(b)).filter(Boolean);
+            bytesRead += chunks.reduce((a, b) => a + b.length, 0);
+            pushSource(ref, ex, chunks);
+            break;
+          }
+        }
+      } else if (ref.startsWith('note:')) {
+        const rel = ref.slice('note:'.length);
+        const filePath = safeResolve(archiveDir, 'memory', 'notes', rel);
+        const content = (await fs.readFile(filePath, 'utf8').catch(() => '')).replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
+        if (content) {
+          bytesRead += content.length;
+          pushSource(ref, ex, content.split(/\n+/));
+        }
+      } else if (ref.startsWith('note-folder:')) {
+        const folderRel = ref.slice('note-folder:'.length);
+        const rootDir = folderRel && folderRel !== '.'
+          ? safeResolve(archiveDir, 'memory', 'notes', folderRel)
+          : safeResolve(archiveDir, 'memory', 'notes');
+        const notesRoot = safeResolve(archiveDir, 'memory', 'notes');
+        const queue = [rootDir];
+        const chunks = [];
+        let filesRead = 0;
+        while (queue.length > 0 && filesRead < 25 && bytesRead < MAX_EXCLUDED_SCAN_BYTES) {
+          const cur = queue.shift();
+          const entries = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
+          for (const ent of entries) {
+            if (filesRead >= 25 || bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
+            const full = path.join(cur, ent.name);
+            if (ent.isDirectory()) {
+              if (!ent.name.startsWith('.')) queue.push(full);
+            } else if (ent.isFile() && /\.(?:md|markdown|txt)$/i.test(ent.name)) {
+              const relNote = path.relative(notesRoot, full).split(path.sep).join('/');
+              const noteRef = `note:${relNote}`;
+              if (!matchExclusion(exclusions, noteRef, { kind: 'linked-note' }, archiveMap)) continue;
+              const content = (await fs.readFile(full, 'utf8').catch(() => '')).replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
+              if (content) {
+                filesRead += 1;
+                bytesRead += content.length;
+                chunks.push(...content.split(/\n+/));
+              }
+            }
+          }
+        }
+        pushSource(ref, ex, chunks);
+      } else if (ref.startsWith('h-')) {
+        const yoursDir = safeResolve(archiveDir, 'memory', 'yours');
+        const files = (await fs.readdir(yoursDir).catch(() => [])).filter((f) => f.endsWith('.md'));
+        for (const fname of files) {
+          if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
+          const raw = await fs.readFile(safeResolve(yoursDir, fname), 'utf8').catch(() => '');
+          if (raw && (raw.includes(`id: ${ref}`) || fname.includes(ref))) {
+            const body = raw.replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
+            bytesRead += body.length;
+            pushSource(ref, ex, body.split(/\n+/));
+            break;
+          }
+        }
+      } else if (ref.startsWith('ms-')) {
+        const [msId] = ref.split('/');
+        const chDir = safeResolve(archiveDir, 'manuscripts', msId, 'chapters');
+        const files = (await fs.readdir(chDir).catch(() => [])).filter((f) => f.endsWith('.md'));
+        const chunks = [];
+        for (const fname of files) {
+          if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
+          const content = (await fs.readFile(safeResolve(chDir, fname), 'utf8').catch(() => '')).replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
+          if (content) {
+            bytesRead += content.length;
+            chunks.push(...content.split(/\n+/));
+          }
+        }
+        pushSource(ref, ex, chunks);
+      }
+    } catch {
+      // Best-effort scan of excluded source text.
+    }
+  }
+
+  return sources;
+}
+
+function textContainsExcludedMaterial(turnText, excludedSources) {
+  const normTurn = normalizeMatchText(turnText);
+  if (normTurn.length < 12 || excludedSources.length === 0) return null;
+
+  const quotes = [];
+  for (const m of String(turnText || '').matchAll(QUOTED_IN_TEXT_RE)) {
+    const q = normalizeMatchText(m[1] || m[2] || '');
+    if (q.length >= 12) quotes.push(q);
+  }
+
+  for (const src of excludedSources) {
+    if (quotes.length > 0 && src.fullText) {
+      for (const q of quotes) {
+        if (src.fullText.includes(q)) return { ref: src.ref, hit: src.hit };
+      }
+    }
+    for (const chunk of src.chunks) {
+      if (chunk.length >= 20 && normTurn.includes(chunk)) {
+        return { ref: src.ref, hit: src.hit };
+      }
+      if (chunk.length > 80) {
+        for (const sent of chunk.split(/(?<=[.!?])\s+/)) {
+          if (sent.length >= 24 && normTurn.includes(sent)) {
+            return { ref: src.ref, hit: src.hit };
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Re-check earlier conversation turns against current privacy exclusions so follow-up turns
+ * and crux comparisons never re-send material that was marked private after those turns ran.
+ */
+async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
+  const list = Array.isArray(turns) ? turns : [];
+  if (list.length === 0) return { allowed: [], excluded: [], excludedIds: new Set() };
+
+  const exclusions = await getExclusions(archiveDir);
+  if (exclusions.items.length === 0) {
+    return { allowed: list.slice(), excluded: [], excludedIds: new Set() };
+  }
+
+  const [archiveMap, outboundRecords] = await Promise.all([
+    loadArchiveExclusionMap(archiveDir),
+    listOutbound(archiveDir, { limit: 1000 }),
+  ]);
+  const outboundById = new Map(outboundRecords.map((r) => [r.id, r]));
+  const excludedSources = await loadExcludedSourceTexts(archiveDir, exclusions, archiveMap, outboundRecords);
+
+  const checkOutboundRecord = (rec, excludedTurnRefs) => {
+    if (!rec || !Array.isArray(rec.items)) return null;
+    for (const it of rec.items) {
+      if (!it) continue;
+      if (it.kind === 'conversation-turn' || it.kind === 'conversation-question') {
+        if (it.ref && excludedTurnRefs.has(it.ref)) {
+          return { ref: it.ref, hit: { ref: it.ref, reason: 'Earlier turn drew on now-private material.' } };
+        }
+        continue;
+      }
+      if (it.kind === 'archive-context') {
+        const found = findExcludedRefInText(it.text, exclusions, archiveMap);
+        if (found) return found;
+        continue;
+      }
+      if (it.ref || it.workId) {
+        const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
+        if (hit) return { ref: it.ref || it.workId, hit };
+      }
+    }
+    return null;
+  };
+
+  const allowed = [];
+  const excluded = [];
+  const excludedIds = new Set();
+  const excludedTurnRefs = new Set();
+
+  let prevAtMs = thread?.createdAt ? Date.parse(thread.createdAt) : 0;
+
+  for (const pt of list) {
+    if (!pt) continue;
+    const turnRef = thread?.id && pt.id ? `${thread.id}:${pt.id}` : (pt.id || 'turn');
+    let match = null;
+
+    // 1. Check items recorded in this turn's own outbound ledger entry.
+    const ownRec = pt.outboundId ? outboundById.get(pt.outboundId) : null;
+    if (ownRec) {
+      match = checkOutboundRecord(ownRec, excludedTurnRefs);
+    }
+
+    // 2. Check any MCP tool reads made by this turn's agent while the turn was running.
+    if (!match && pt.by && pt.by !== 'you') {
+      const startMs = ownRec?.at ? Date.parse(ownRec.at) - 50 : (prevAtMs ? prevAtMs - 50 : 0);
+      const endMs = pt.at ? Date.parse(pt.at) + 50 : 0;
+      if (startMs && endMs && endMs >= startMs) {
+        for (const rec of outboundRecords) {
+          if (!rec || rec.agent !== pt.by || !String(rec.purpose || '').startsWith('mcp:')) continue;
+          const recMs = Date.parse(rec.at || '');
+          if (Number.isFinite(recMs) && recMs >= startMs && recMs <= endMs) {
+            const mcpHit = checkOutboundRecord(rec, excludedTurnRefs);
+            if (mcpHit) { match = mcpHit; break; }
+          }
+        }
+      }
+    }
+
+    // 3. Check directives and memory updates attached to the turn.
+    if (!match && Array.isArray(pt.memoryUpdates)) {
+      for (const mu of pt.memoryUpdates) {
+        if (mu?.id) {
+          const hit = matchExclusion(exclusions, mu.id, { kind: 'agent-memory' }, archiveMap);
+          if (hit) { match = { ref: mu.id, hit }; break; }
+        }
+      }
+    }
+    if (!match && Array.isArray(pt.directives)) {
+      for (const d of pt.directives) {
+        const found = findExcludedRefInValue(d?.target, exclusions, archiveMap)
+          || findExcludedRefInValue(d?.params, exclusions, archiveMap);
+        if (found) { match = found; break; }
+      }
+    }
+
+    // 4. Check explicit archive refs in the turn text.
+    if (!match && pt.text) {
+      match = findExcludedRefInText(pt.text, exclusions, archiveMap);
+    }
+
+    // 5. Check quoted or verbatim material from currently excluded archive items / outbound items.
+    if (!match && pt.text) {
+      match = textContainsExcludedMaterial(pt.text, excludedSources);
+    }
+
+    if (pt.at) {
+      const ms = Date.parse(pt.at);
+      if (Number.isFinite(ms)) prevAtMs = ms;
+    }
+
+    if (match) {
+      excludedIds.add(pt.id);
+      excludedTurnRefs.add(turnRef);
+      excluded.push({
+        ref: turnRef,
+        matchedExclusion: match.hit?.ref || match.ref,
+        title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
+        reason: match.hit?.reason || `Earlier turn draws on private item (${match.hit?.label || match.ref}).`,
+      });
+    } else {
+      allowed.push(pt);
+    }
+  }
+
+  return { allowed, excluded, excludedIds };
+}
+
 /**
  * Compare the latest two independent agent answers to the same question in a conversation
  * and persist { text, by } or null on thread.crux.
@@ -470,6 +822,22 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     throw httpError(403, preview.blockedReason || 'This item is marked never to be sent to agents.');
   }
 
+  const turnsToScan = lastHumanIdx >= 0
+    ? turns
+    : (question ? [{ id: 'question', by: 'you', text: question }, ...turns] : turns);
+  const cruxPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, turnsToScan);
+  const cruxTargetIds = new Set([
+    lastHumanIdx >= 0 ? turns[lastHumanIdx]?.id : (question ? 'question' : null),
+    first.id,
+    second.id,
+  ].filter(Boolean));
+  if ([...cruxTargetIds].some((id) => cruxPrivacy.excludedIds.has(id))) {
+    throw httpError(
+      403,
+      'Cannot compare answers because an earlier turn draws on material marked never to be sent to agents.'
+    );
+  }
+
   await recordOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     purpose: 'conversation:crux',
@@ -514,7 +882,11 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     return latest;
   });
 
-  return { crux: cruxObj, thread: updated || thread };
+  if (!updated) {
+    throw httpError(404, `Conversation "${threadId}" was deleted.`);
+  }
+
+  return { crux: cruxObj, thread: updated };
 }
 
 /**
@@ -523,7 +895,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
  */
 export async function previewConversationOutbound(
   archiveDir,
-  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader' } = {}
+  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null } = {}
 ) {
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
@@ -540,7 +912,7 @@ export async function previewConversationOutbound(
     ? { ...resolvedAnchor, workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
     : null;
 
-  return previewOutbound(archiveDir, {
+  const preview = await previewOutbound(archiveDir, {
     agent: canonicalAgent,
     prompt,
     place,
@@ -548,6 +920,19 @@ export async function previewConversationOutbound(
     contextItems: ctx.blocks,
     memoryEntries,
   });
+  if (existing && Array.isArray(existing.turns) && existing.turns.length > 0) {
+    const priorPrivacy = await filterPriorTurnsForPrivacy(archiveDir, existing, existing.turns);
+    if (priorPrivacy.excluded.length > 0) {
+      preview.excluded = [...(preview.excluded || []), ...priorPrivacy.excluded];
+    }
+    if (replyToTurnId && priorPrivacy.excludedIds.has(replyToTurnId)) {
+      preview.allowed = false;
+      if (!preview.blockedReason) {
+        preview.blockedReason = 'That earlier reply draws on material marked never to be sent to agents.';
+      }
+    }
+  }
+  return preview;
 }
 
 async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusions, archiveMap) {
@@ -816,6 +1201,13 @@ export async function runConversationTurn(
     });
   }
 
+  if (replyToTurn && existingThread) {
+    const replyPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, existingThread, existingThread.turns);
+    if (replyPrivacy.excludedIds.has(replyToTurn.id)) {
+      throw httpError(403, 'That earlier reply draws on material marked never to be sent to agents.');
+    }
+  }
+
   // Reserve/create thread + turns atomically before streaming starts.
   const nowIso = new Date().toISOString();
   let thread;
@@ -953,6 +1345,11 @@ export async function runConversationTurn(
     await saveThreadRecord(resolvedArchiveDir, thread);
   });
 
+  // Re-check earlier turns against current privacy exclusions so material marked private
+  // after those turns ran is never sent again in follow-ups.
+  const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
+  priorTurnsForPrompt = priorPrivacy.allowed;
+
   // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
   const ledgerItems = [...preview.willSend];
   if (archiveContext) {
@@ -979,7 +1376,7 @@ export async function runConversationTurn(
     threadId: thread.id,
     place: resolvedPlace,
     items: ledgerItems,
-    excluded: preview.excluded,
+    excluded: [...(preview.excluded || []), ...priorPrivacy.excluded],
     promptChars: effectivePrompt.length,
   });
 

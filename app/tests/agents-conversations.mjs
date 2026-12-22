@@ -15,6 +15,8 @@ import {
   resetConversationRunner,
   runConversationTurn,
   stopConversation,
+  computeCrux,
+  deleteConversation,
   getConversation,
   listConversations,
   previewConversationOutbound,
@@ -658,6 +660,130 @@ async function main() {
       } finally {
         resetConversationRunner();
         await started.close();
+      }
+    });
+
+    await check('Follow-up and crux re-exclude earlier turns whose material was later marked private, and deleted crux returns 404', async () => {
+      const privDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-conv-priv-'));
+      try {
+        await seedFixtureArchive(privDir);
+
+        // Turn 1 (claude) quotes a line from w-inland while w-inland is still public.
+        const r1 = await runConversationTurn(privDir, {
+          agent: 'claude',
+          prompt: 'Compare the harbor dawn with Inland Journal.',
+          anchor: { textId: 't-sea-log-1', block: '1' },
+          place: 'reader',
+          runner: async ({ onDelta }) => {
+            onDelta('Notice the parallel with "The first frost held the meadow before sunrise."');
+          },
+        });
+        const threadId = r1.thread.id;
+        const turn2Id = r1.turn.id;
+
+        // Blind second answer (codex) stays strictly on w-sea-log.
+        await runConversationTurn(privDir, {
+          threadId,
+          agent: 'codex',
+          blind: true,
+          skipCrux: true,
+          runner: async ({ onDelta }) => {
+            onDelta('The harbor mist marks a quiet pause before the voyage.');
+          },
+        });
+
+        // Now the person marks w-inland private.
+        await setExclusion(privDir, 'w-inland', { label: 'Inland Journal' });
+
+        // Preview reports the tainted earlier turn as excluded.
+        const preview = await previewConversationOutbound(privDir, {
+          agent: 'claude',
+          threadId,
+          prompt: 'Go further on the harbor.',
+          place: 'reader',
+        });
+        assert.equal(preview.allowed, true, 'Public anchor follow-up remains allowed');
+        assert.ok(
+          preview.excluded.some((e) => e.ref === `${threadId}:${turn2Id}`),
+          'Preview must report excluded earlier turn'
+        );
+
+        // Crux on a thread whose compared answer quotes now-private material is refused with 403.
+        let cruxCalled = false;
+        await assert.rejects(
+          () => computeCrux(privDir, threadId, {
+            agent: 'codex',
+            runner: async () => { cruxCalled = true; return '{"crux":"nope"}'; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        assert.equal(cruxCalled, false);
+
+        // Follow-up omits the tainted turn from prompt and outbound items, while keeping the clean codex turn.
+        let followUpPrompt = '';
+        const r3 = await runConversationTurn(privDir, {
+          threadId,
+          agent: 'claude',
+          prompt: 'Go further on the harbor.',
+          place: 'reader',
+          runner: async ({ prompt, onDelta }) => {
+            followUpPrompt = prompt;
+            onDelta('The harbor calm foreshadows the open sea.');
+          },
+        });
+        assert.ok(!followUpPrompt.includes('first frost held the meadow'), 'Tainted turn must not be re-sent in follow-up prompt');
+        assert.ok(followUpPrompt.includes('quiet pause before the voyage'), 'Clean prior turn must stay in follow-up prompt');
+        assert.ok(
+          !r3.outbound.items.some((it) => it.ref === `${threadId}:${turn2Id}`),
+          'Tainted turn must not appear in outbound items'
+        );
+        assert.ok(
+          r3.outbound.excluded.some((e) => e.ref === `${threadId}:${turn2Id}`),
+          'Tainted turn must be recorded in outbound excluded list'
+        );
+
+        // Replying directly to the tainted turn is refused with 403 and sends nothing.
+        let replyCalled = false;
+        await assert.rejects(
+          () => runConversationTurn(privDir, {
+            threadId,
+            agent: 'codex',
+            replyToTurnId: turn2Id,
+            prompt: 'Respond to that comparison.',
+            place: 'reader',
+            runner: async () => { replyCalled = true; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        assert.equal(replyCalled, false);
+
+        // Concurrent delete during computeCrux returns 404 instead of the deleted conversation.
+        const c1 = await runConversationTurn(privDir, {
+          agent: 'claude',
+          prompt: 'What does the harbor mist mean?',
+          anchor: { textId: 't-sea-log-1', block: '1' },
+          place: 'reader',
+          runner: async ({ onDelta }) => { onDelta('It signals hesitation.'); },
+        });
+        await runConversationTurn(privDir, {
+          threadId: c1.thread.id,
+          agent: 'codex',
+          blind: true,
+          skipCrux: true,
+          runner: async ({ onDelta }) => { onDelta('It signals calm resolve.'); },
+        });
+        await assert.rejects(
+          () => computeCrux(privDir, c1.thread.id, {
+            agent: 'codex',
+            runner: async () => {
+              await deleteConversation(privDir, c1.thread.id);
+              return '{"crux":"Hesitation versus calm resolve."}';
+            },
+          }),
+          (err) => err && err.statusCode === 404
+        );
+      } finally {
+        await fs.rm(privDir, { recursive: true, force: true }).catch(() => {});
       }
     });
   } finally {
