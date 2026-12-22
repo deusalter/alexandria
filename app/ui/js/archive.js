@@ -51,6 +51,8 @@ const CHAPTER = /^t-[^:]+$/;
 
 /** Whether an id is a chapter, one of which nothing is known here yet included. */
 export const isChapter = id => A.typeOf(id) === 'text' || (onDemand() && !A.get(id) && CHAPTER.test(id || '') && !missing.has(id));
+/** The chapter that something named by its place in one (t-…:2) is in. */
+export const chapterOf = ref => { const id = String(ref || '').split(':')[0]; return id !== ref && isChapter(id) ? id : null; };
 /** Whether an id can be opened: it is here, or it is a chapter that can be asked for. */
 export const canOpen = id => !!id && (!!A.get(id) || isChapter(id));
 /** Whether a chapter's words are here. */
