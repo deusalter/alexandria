@@ -378,6 +378,7 @@ html[data-surface=discovery] #stamp { bottom: calc(56 * var(--u) + var(--s-2)); 
 .cm-mid { z-index: 2; min-width: 0; max-height: 100%; overflow-y: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-5)); padding: var(--s-5); }
 
 .claim .th-say p { font-size: var(--t-5); line-height: 1.28; }
+.mind .claim .th-say :is(p, .voice) { text-align: start; }
 .mind .cm-sure { list-style: none; display: flex; justify-content: center; gap: var(--s-2); margin: var(--s-3) 0; padding: 0; font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); }
 .cm-sure li:last-child { color: var(--ground-ink); }
 .cm-sure button { font: inherit; color: inherit; padding: 0; text-decoration: underline dotted 1px; text-underline-offset: .3em; }
