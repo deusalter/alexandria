@@ -5,7 +5,7 @@
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, closeAsk, openAsk } from '../ask.js';
-import { A, AGENTS, agentName, isChapter, provLabel } from '../archive.js';
+import { A, AGENTS, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { searchFor, searching } from '../search.js';
@@ -127,7 +127,7 @@ let selEl = null;
 function openTargetFor(id) {
   if (!id) return null;
   const t = A.typeOf(id), it = A.get(id);
-  if (isChapter(id) || t === 'block' || t === 'footnote' || t === 'passage') return { hash: hrefFor(id), label: 'Open in Reader' }; // its words may not be here yet
+  if (isChapter(id) || chapterOf(id) || t === 'passage') return { hash: hrefFor(id), label: 'Open in Reader' }; // its words may not be here yet
   if (!t || !it) return null;
   if (t === 'work') return { hash: openTarget(id), label: 'Open in Reader' };
   if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Notes', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
