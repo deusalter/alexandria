@@ -52,6 +52,8 @@ export function makeNear(room) {
   function drop() { flight?.abort(); flight = about = null; wentOn = false; take(); }
   function leave() { clearTimeout(timer); here = null; quiet = false; drop(); }
   const map = (p, ch) => { if (p) { p.from = ch.mapPos(p.from, 1); p.to = ch.mapPos(p.to, -1); } };
+  // Your sentence keeps its place while you write around it, and is let go once it says something else.
+  function moved(u) { const s = it?.said; if (!s) return; const from = u.changes.mapPos(s.from, 1), to = u.changes.mapPos(s.to, -1); it.said = u.state.sliceDoc(from, Math.max(from, to)) === s.words ? { ...s, from, to } : null; }
   // Whether you are in the paragraph it is about, or have gone on writing into the one directly after it.
   function by(state, wrote) {
     const at = state.selection.main.head; if (at >= about.from && at <= about.to) { wentOn = false; return true; } if (at < about.from || !(wentOn || wrote)) return false;
@@ -59,7 +61,7 @@ export function makeNear(room) {
   }
   function update(u) {
     if (!on()) { if (here || about) leave(); return; }
-    if (u.docChanged) { map(here, u.changes); map(about, u.changes); typed = performance.now(); }
+    if (u.docChanged) { map(here, u.changes); map(about, u.changes); if (about) about.to = u.state.doc.lineAt(about.to).to; moved(u); typed = performance.now(); }
     const r = u.state.selection.main, inside = !u.docChanged && !r.empty && here && r.from >= here.from && r.to <= here.to;   // words chosen in the same paragraph: you are still there
     if ((u.docChanged || u.selectionSet) && !inside) {
       const p = paragraph(u.state), same = p && here && p.from <= here.to && p.to >= here.from && p.n === here.n, wrote = u.docChanged && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete')), was = here;
@@ -81,11 +83,11 @@ export function makeNear(room) {
     while (current() && performance.now() - typed < REST / 2) await new Promise((d) => setTimeout(d, 100));   // never while you type
     if (!current()) return; flight = null; const now = room.view().state.sliceDoc(about.from, about.to); if (room.busy() || quiet || !samePlace(now, p.text)) { about = null; return; }
     const s = found?.sentence, words = s && sent.slice(s.start, s.end), at = words ? now.indexOf(words) : -1;
-    if (question) { sitting.asked++; it = { asks: true }; } else it = { ...found, rest, said: at < 0 ? null : { from: about.from + at, to: about.from + at + words.length } }; draw(); settle(true);
+    if (question) { sitting.asked++; it = { asks: true }; } else it = { ...found, rest, said: at < 0 ? null : { from: about.from + at, to: about.from + at + words.length, words } }; draw(); settle(true);
   }
 
   // ---- how it stands ----
-  const from = () => (it.provenance === 'human' && !it.judged ? ['You have written this already', it.title] : [it.author, it.title]).filter(Boolean).join(', '), word = (name, fn) => h('button', { type: 'button', class: 'word', onclick: (e) => { e.stopPropagation(); fn(); } }, name);
+  const from = () => (it.provenance === 'human' && it.relation === 'earlier' ? ['You have written this already', it.title] : [it.author, it.title]).filter(Boolean).join(', '), word = (name, fn) => h('button', { type: 'button', class: 'word', onclick: (e) => { e.stopPropagation(); fn(); } }, name);
   // After the update that is going on, never inside it.
   function line(yes) { const x = yes && it?.said; queueMicrotask(() => { const view = room.view(); if (dead || !view || (x && (!whole || it?.said !== x)) || (!x && !view.state.field(said, false)?.size)) return; view.dispatch({ effects: setSaid.of(x && x.to <= view.state.doc.length ? x : null) }); }); }
   // How it bears on the paragraph is said only by an agent that has read both, and signs it.
@@ -101,7 +103,8 @@ export function makeNear(room) {
     const P = room.sides()?.P; if (!P) return drop(); el = h('div', { class: 'near even asks', role: 'group', 'aria-label': 'While you write' }, h('p', { class: 'near-words' }, room.yes.ASKS), h('div', { class: 'near-acts' }, word('Yes', () => answer(true)), word('No', () => answer(false)))); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => e.preventDefault()); el.addEventListener('keydown', keys);
   }
   async function answer(yes) {
-    const p = about; try { await room.yes.setWhileWriting({ allowed: yes }); } catch (e) { return room.say(e.message); } if (dead) return; const ours = it?.asks; if (ours) { room.view().focus(); take(); about = null; }
+    try { await room.yes.setWhileWriting({ allowed: yes }); } catch (e) { return room.say(e.message); } if (dead) return; const ours = it?.asks, p = about && { ...about, text: room.view().state.sliceDoc(about.from, about.to) };   // as it stands now
+    if (ours) { room.view().focus(); take(); about = null; }
     if (yes && ours && p) { asked = asked.filter((x) => x !== p.text); ask(p, wentOn); }
   }
   // Beside its paragraph, where nothing else stands. A footnote that needs the place has it.
