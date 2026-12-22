@@ -1,11 +1,13 @@
 import path from 'node:path';
 import { parseDocument } from 'htmlparser2';
 import {
+  httpError,
   collapseProseWhitespace,
   detectDirection,
   normalizeRanges,
   stripSoftHyphens,
 } from './common.mjs';
+import { IMPORT_LIMITS, assertSafeDomDepth } from '../import-guard.mjs';
 
 export const FORBIDDEN_TAGS = new Set([
   'script',
@@ -989,7 +991,10 @@ export function looksLikeVerseParagraph(pNode, cssHints = null) {
   const lines = res.text.split('\n').map((l) => l.trim()).filter(Boolean);
   if (lines.length < 3) return false;
   const avgLen = lines.reduce((sum, l) => sum + l.length, 0) / lines.length;
-  const maxLen = Math.max(...lines.map((l) => l.length));
+  let maxLen = 0;
+  for (const l of lines) {
+    if (l.length > maxLen) maxLen = l.length;
+  }
   return avgLen < 95 && maxLen < 160;
 }
 
@@ -1365,9 +1370,29 @@ export function extractHtmlDocument(html, {
   resolveImage = null,
   defaultDir = '',
   defaultLang = '',
+  budget = null,
 } = {}) {
   const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
+  assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, sourcePath || 'HTML document');
   const mergedCss = collectInlineStyles(doc, cssHints || createEmptyCssHints());
+
+  function chargeBudget(blocksDelta, charsDelta) {
+    if (!budget) return;
+    budget.blocks += blocksDelta;
+    budget.chars += charsDelta;
+    if (budget.blocks > budget.maxBlocks) {
+      throw httpError(
+        413,
+        `EPUB exceeds maximum extracted block count (${budget.maxBlocks}).`
+      );
+    }
+    if (budget.chars > budget.maxChars) {
+      throw httpError(
+        413,
+        `EPUB exceeds maximum extracted text size (${budget.maxChars} characters).`
+      );
+    }
+  }
   const htmlEl = findFirstTag(doc, 'html');
   const body = findFirstTag(doc, 'body') || doc;
 
@@ -1389,6 +1414,8 @@ export function extractHtmlDocument(html, {
   function registerFootnote(node, extraIds = []) {
     const entry = extractFootnoteEntry(node, { sourcePath, cssHints: mergedCss, extraIds });
     if (entry) {
+      const fnChars = entry.paragraphs.reduce((sum, p) => sum + p.length, 0);
+      chargeBudget(entry.paragraphs.length, fnChars);
       entry.domOrder = ++domCounter;
       footnoteEntries.push(entry);
       footnoteByNode.set(node, entry);
@@ -1513,6 +1540,7 @@ export function extractHtmlDocument(html, {
   }
 
   function pushTextItem(item, node, curDir, curLang) {
+    chargeBudget(1, item.text ? item.text.length : 0);
     const nodeDir = node ? getNodeDirection(node, mergedCss, curDir) : curDir;
     const nodeLang = (node && isElement(node) ? getLang(node) : '') || curLang;
     const effectiveDir = nodeDir || detectDirection(item.text, '', nodeLang || docLang);
@@ -2218,6 +2246,7 @@ export function extractHtmlDocument(html, {
     }
 
     if (tag === 'hr') {
+      chargeBudget(1, 0);
       const ids = flushPendingIds(collectAnchorIds(node));
       items.push({ kind: 'break', text: '', ids });
       return;
