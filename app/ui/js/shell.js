@@ -69,7 +69,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
   // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
-  if (scroll != null && scroller) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
+  if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
   document.body.classList.remove('quiet');
 }
 

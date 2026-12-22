@@ -352,13 +352,16 @@ function mountWaiting(main, open, ctx) {
   main.append(h('div', { class: 'scroller' }, P.page));
   settle(P);
   let left = false, failed = null;
-  const bring = () => openChapter(open.id).then(() => { if (!left) ctx.again(); }, e => {
+  let here; const arriving = new Promise(done => { here = done; });
+  const draw = () => { ctx.again(); here(); };
+  const bring = () => openChapter(open.id).then(() => { if (!left) draw(); }, e => {
     if (left) return;
-    if (!canOpen(open.id)) return ctx.again(); // not in the archive any more: open what is
+    if (!canOpen(open.id)) return draw(); // not in the archive any more: open what is
     failed = emptyState(e.message, { label: 'Try again', onclick: () => { failed.remove(); bring(); } });
     P.col.append(failed);
   });
-  return { page: P, arriving: bring(), destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
+  bring();
+  return { page: P, arriving, destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
 }
 
 let arrivedAt = null; // the arrival whose ?at= has been shown: drawing the place again must not jump there again
