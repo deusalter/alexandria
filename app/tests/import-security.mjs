@@ -235,7 +235,7 @@ async function bootServer(archiveDir) {
       );
     }
   };
-  return { baseUrl, close };
+  return { baseUrl, token: res?.token || '', close };
 }
 
 async function run() {
@@ -269,7 +269,11 @@ async function run() {
 
       const res = await fetch(`${srv.baseUrl}/api/import`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'bomb.epub' },
+        headers: {
+          'Content-Type': 'application/epub+zip',
+          'x-filename': 'bomb.epub',
+          'X-Alexandria-Token': srv.token,
+        },
         body: buf,
       });
       assert.ok(
@@ -697,7 +701,7 @@ ${BILLION_LAUGHS_DOCTYPE}
       const postPath = async (p) => {
         const res = await fetch(`${srv.baseUrl}/api/import`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
           body: JSON.stringify({ path: p }),
         });
         return { status: res.status, text: await res.text() };
@@ -1179,7 +1183,11 @@ ${BILLION_LAUGHS_DOCTYPE}
 
       const res = await fetch(`${srv.baseUrl}/api/import`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'deep-nesting.epub' },
+        headers: {
+          'Content-Type': 'application/epub+zip',
+          'x-filename': 'deep-nesting.epub',
+          'X-Alexandria-Token': srv.token,
+        },
         body: buf,
       });
       assert.equal(res.status, 400, `Expected HTTP 400 for 3000 nested divs, got ${res.status}`);
