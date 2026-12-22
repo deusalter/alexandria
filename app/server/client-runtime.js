@@ -405,6 +405,8 @@
       if (A.meta && A.meta.indexing && A.meta.indexing.active) return false;
       return true;
     }
+    // Every chapter can be known one by one, through a note in each: the list the book is read by is still to come then.
+    if ((w.anchorTexts || []).length < expected) return false;
     var count = 0;
     for (var i = 0; i < A.texts.length; i++) {
       if (A.texts[i].workId === workId) count++;
