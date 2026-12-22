@@ -1,0 +1,792 @@
+#!/usr/bin/env node
+// History ("back to any day"): plain-file snapshots, incremental hashing, two-computer day files,
+// reference-only book sources, unified page history, safe single-page restore, forgetting,
+// GFS + byte-cap pruning, and backup includeHistory opt-out.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { startServer } from '../server/index.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { atomicWriteFile, atomicWriteJson, copyToTrash, ensureDir } from '../server/fs-atomic.mjs';
+import { createVersionSnapshot } from '../server/manuscripts/versions.mjs';
+import {
+  captureArchiveSnapshot,
+  listHistoryDays,
+  pruneHistory,
+} from '../server/history/engine.mjs';
+import { inspectBackup } from '../server/export/backup.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.message ? err.message.replace(/\s+/g, ' ').trim() : String(err);
+    console.log(`FAIL: ${name} — ${msg}`);
+  }
+}
+
+async function listAllFiles(dir, prefix = '') {
+  const out = [];
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return out;
+    throw err;
+  }
+  for (const e of entries) {
+    const rel = prefix ? `${prefix}/${e.name}` : e.name;
+    const abs = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      out.push(...(await listAllFiles(abs, rel)));
+    } else if (e.isFile()) {
+      out.push({ rel, abs });
+    }
+  }
+  return out;
+}
+
+async function apiJson(srv, method, urlPath, body = undefined) {
+  const baseUrl = `http://${srv.host}:${srv.port}`;
+  const headers = {
+    Origin: baseUrl,
+    'X-Alexandria-Token': srv.token,
+  };
+  let payload;
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  const res = await fetch(`${baseUrl}${urlPath}`, { method, headers, body: payload });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  return { status: res.status, json, text };
+}
+
+async function seedFixtureArchive(archiveDir) {
+  await ensureArchiveLayout(archiveDir);
+
+  await ensureDir(path.join(archiveDir, 'manuscripts', 'ms-voyage'));
+  await atomicWriteJson(path.join(archiveDir, 'manuscripts', 'ms-voyage', 'manuscript.json'), {
+    id: 'ms-voyage',
+    title: 'Voyage Notes',
+    kind: 'essay',
+    chapters: [{ n: 1, title: 'Harbour', file: '01-harbour.md' }],
+  });
+  await atomicWriteFile(
+    path.join(archiveDir, 'manuscripts', 'ms-voyage', '01-harbour.md'),
+    '# Harbour\n\nFirst draft of the harbour chapter.\n',
+    'utf8'
+  );
+
+  await ensureDir(path.join(archiveDir, 'memory', 'notes', 'Research'));
+  await atomicWriteFile(
+    path.join(archiveDir, 'memory', 'notes', 'Research', 'Tides.md'),
+    '# Tides\n\nSpring tides rise highest at new and full moon.\n',
+    'utf8'
+  );
+
+  await ensureDir(path.join(archiveDir, 'memory', 'yours'));
+  await atomicWriteFile(
+    path.join(archiveDir, 'memory', 'yours', '2026-12-18-morning.md'),
+    '---\nid: h-2026-12-18\ntitle: Morning walk\ndate: 2026-12-18\n---\n\nCold mist over the quay.\n',
+    'utf8'
+  );
+
+  await ensureDir(path.join(archiveDir, 'notes'));
+  await atomicWriteFile(
+    path.join(archiveDir, 'notes', 'w-moby.jsonl'),
+    `${JSON.stringify({ id: 'a-001', workId: 'w-moby', textId: 't-moby-1', body: 'Watch the loomings.' })}\n`,
+    'utf8'
+  );
+
+  await ensureDir(path.join(archiveDir, 'books', 'w-moby'));
+  await atomicWriteJson(path.join(archiveDir, 'books', 'w-moby', 'meta.json'), {
+    id: 'w-moby',
+    title: 'Moby-Dick',
+    author: 'Herman Melville',
+  });
+  // Synthetic 256 KB source EPUB — must be hashed by reference and NEVER copied into history/objects/.
+  const fakeEpub = Buffer.alloc(256 * 1024, 0x50);
+  await atomicWriteFile(path.join(archiveDir, 'books', 'w-moby', 'source.epub'), fakeEpub);
+}
+
+const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-history-test-'));
+
+try {
+  // 1. Multi-day plain-file snapshots, reference-only book sources, incremental hashing
+  const archiveDir = path.join(tmpRoot, 'archive-main');
+  await seedFixtureArchive(archiveDir);
+
+  let day1Snap;
+  let day2Snap;
+  let checkpointSnap;
+
+  await check('plain-file day snapshot hashes book source by reference without copying it', async () => {
+    day1Snap = await captureArchiveSnapshot(archiveDir, {
+      auto: true,
+      day: '2026-12-18',
+      now: Date.parse('2026-12-18T10:00:00Z'),
+      machineTag: 'win32-a1b2c3',
+    });
+    assert.equal(day1Snap.id, '2026-12-18-win32-a1b2c3');
+    assert.equal(day1Snap.auto, true);
+    assert.equal(day1Snap.machineTag, 'win32-a1b2c3');
+
+    const manifestPath = path.join(archiveDir, 'history', 'days', `${day1Snap.id}.json`);
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    assert.equal(manifest.format, 'alexandria-day-snapshot');
+
+    const epubEntry = manifest.files.find((f) => f.path === 'books/w-moby/source.epub');
+    assert.ok(epubEntry, 'source.epub recorded in manifest');
+    assert.equal(epubEntry.referenceOnly, true);
+    assert.equal(epubEntry.obj, null);
+    assert.equal(epubEntry.size, 256 * 1024);
+    assert.match(epubEntry.sha256, /^[0-9a-f]{64}$/);
+
+    const objFiles = await listAllFiles(path.join(archiveDir, 'history', 'objects'));
+    assert.ok(objFiles.length >= 5, 'text files stored in content-addressed history/objects/');
+    assert.equal(
+      objFiles.filter((f) => f.rel.endsWith('.epub')).length,
+      0,
+      'source.epub must never be copied into history/objects/'
+    );
+  });
+
+  await check('second snapshot reuses unchanged files and only hashes what changed', async () => {
+    const noteAbs = path.join(archiveDir, 'memory', 'notes', 'Research', 'Tides.md');
+    const updatedText = '# Tides\n\nSpring tides rise highest at new and full moon.\nNeap tides follow at quarter moon.\n';
+    await atomicWriteFile(noteAbs, updatedText, 'utf8');
+    // Ensure mtime differs on fast filesystems
+    const futureTime = new Date(Date.now() + 5000);
+    await fs.utimes(noteAbs, futureTime, futureTime);
+
+    day2Snap = await captureArchiveSnapshot(archiveDir, {
+      auto: true,
+      day: '2026-12-19',
+      now: Date.parse('2026-12-19T10:00:00Z'),
+      machineTag: 'win32-a1b2c3',
+    });
+
+    assert.ok(day2Snap.captureStats.filesReused >= 5, `expected >= 5 reused, got ${day2Snap.captureStats.filesReused}`);
+    assert.equal(day2Snap.captureStats.filesHashed, 1, 'only the single edited note should be hashed');
+    assert.equal(day2Snap.captureStats.bytesRead, Buffer.byteLength(updatedText, 'utf8'));
+  });
+
+  await check('two computers capture the same day without overwriting and share objects once', async () => {
+    const winSnap = await captureArchiveSnapshot(archiveDir, {
+      auto: true,
+      day: '2026-12-20',
+      now: Date.parse('2026-12-20T09:00:00Z'),
+      machineTag: 'win32-a1b2c3',
+    });
+    const macSnap = await captureArchiveSnapshot(archiveDir, {
+      auto: true,
+      day: '2026-12-20',
+      now: Date.parse('2026-12-20T09:05:00Z'),
+      machineTag: 'darwin-d4e5f6',
+    });
+
+    assert.equal(winSnap.id, '2026-12-20-win32-a1b2c3');
+    assert.equal(macSnap.id, '2026-12-20-darwin-d4e5f6');
+
+    const listed = await listHistoryDays(archiveDir);
+    const ids = new Set(listed.days.map((d) => d.id));
+    assert.ok(ids.has(winSnap.id) && ids.has(macSnap.id), 'both computers day manifests survive');
+
+    const objectsBefore = await listAllFiles(path.join(archiveDir, 'history', 'objects'));
+    const statsBefore = await listHistoryDays(archiveDir);
+    // Cap just above ONE copy of the shared objects (well below 2x): both machines' manifests must stay.
+    const pruneRes = await pruneHistory(archiveDir, { maxBytes: statsBefore.stats.objectBytes + 64 });
+    const objectsAfter = await listAllFiles(path.join(archiveDir, 'history', 'objects'));
+    assert.equal(pruneRes.prunedSnapshots, 0, 'shared objects across two computers are counted once under maxBytes');
+    assert.equal(objectsAfter.length, objectsBefore.length);
+  });
+
+  // Update manuscript chapter and create a named checkpoint, manuscript version, and trash copy
+  const chAbs = path.join(archiveDir, 'manuscripts', 'ms-voyage', '01-harbour.md');
+  await copyToTrash(archiveDir, chAbs);
+  await createVersionSnapshot(archiveDir, 'ms-voyage', {
+    meta: {
+      id: 'ms-voyage',
+      title: 'Voyage Notes',
+      chapters: [{ n: 1, title: 'Harbour', file: '01-harbour.md' }],
+    },
+    name: 'After first edit',
+    auto: false,
+  });
+  await atomicWriteFile(
+    chAbs,
+    '# Harbour\n\nSecond revised draft of the harbour chapter with lanterns along the wall.\n',
+    'utf8'
+  );
+  checkpointSnap = await captureArchiveSnapshot(archiveDir, {
+    name: 'Before winter edit',
+    checkpoint: true,
+    now: Date.parse('2026-12-21T12:00:00Z'),
+    machineTag: 'win32-a1b2c3',
+  });
+  await atomicWriteFile(
+    chAbs,
+    '# Harbour\n\nThird current draft with iron bollards and salt spray.\n',
+    'utf8'
+  );
+
+  const srv = await startServer({ archiveDir, port: 0 });
+  try {
+    await check('HTTP day list, day inspection, and verbatim day file match two-version diff shape', async () => {
+      const daysRes = await apiJson(srv, 'GET', '/api/history/days');
+      assert.equal(daysRes.status, 200);
+      assert.ok(daysRes.json.days.length >= 5);
+      assert.equal(daysRes.json.days[0].id, checkpointSnap.id);
+
+      const dayRes = await apiJson(srv, 'GET', `/api/history/days/${encodeURIComponent(day1Snap.id)}`);
+      assert.equal(dayRes.status, 200);
+      assert.ok(dayRes.json.diffSummary.changed >= 2, 'harbour and tides changed since day 1');
+      const harbourRow = dayRes.json.files.find((f) => f.path === 'manuscripts/ms-voyage/01-harbour.md');
+      assert.equal(harbourRow.status, 'changed');
+      assert.equal(harbourRow.openRoute, '#studio/ms-voyage/01');
+
+      const filtered = await apiJson(
+        srv,
+        'GET',
+        `/api/history/days/${encodeURIComponent(day1Snap.id)}?domain=note&q=tides`
+      );
+      assert.equal(filtered.status, 200);
+      assert.equal(filtered.json.files.length, 1);
+      assert.equal(filtered.json.files[0].path, 'memory/notes/Research/Tides.md');
+
+      const fileRes = await apiJson(
+        srv,
+        'GET',
+        `/api/history/days/${encodeURIComponent(day1Snap.id)}/file?path=${encodeURIComponent('manuscripts/ms-voyage/01-harbour.md')}`
+      );
+      assert.equal(fileRes.status, 200);
+      assert.equal(fileRes.json.current.by, null);
+      assert.equal(fileRes.json.other.by, null);
+      assert.ok(fileRes.json.current.rev);
+      assert.ok(fileRes.json.other.rev);
+      assert.match(fileRes.json.current.text, /iron bollards/);
+      assert.match(fileRes.json.other.text, /First draft/);
+      assert.ok(Array.isArray(fileRes.json.diff) && fileRes.json.diff.some((d) => d.type === 'added'));
+
+      const epubFileRes = await apiJson(
+        srv,
+        'GET',
+        `/api/history/days/${encodeURIComponent(day1Snap.id)}/file?path=${encodeURIComponent('books/w-moby/source.epub')}`
+      );
+      assert.equal(epubFileRes.status, 415);
+    });
+
+    await check('unified page history combines snapshots, manuscript versions, and trash', async () => {
+      const pageRes = await apiJson(srv, 'GET', '/api/history/page?ref=ms-voyage/01');
+      assert.equal(pageRes.status, 200);
+      assert.equal(pageRes.json.path, 'manuscripts/ms-voyage/01-harbour.md');
+      assert.equal(pageRes.json.openRoute, '#studio/ms-voyage/01');
+
+      const sources = new Set(pageRes.json.versions.map((v) => v.source));
+      assert.ok(sources.has('snapshot'), 'includes daily snapshots');
+      assert.ok(sources.has('manuscript-version'), 'includes manuscript versions');
+      assert.ok(sources.has('trash'), 'includes trashed copies');
+
+      for (const source of ['snapshot', 'manuscript-version', 'trash']) {
+        const sample = pageRes.json.versions.find((v) => v.source === source);
+        const det = await apiJson(
+          srv,
+          'GET',
+          `/api/history/page/version?ref=ms-voyage/01&versionId=${encodeURIComponent(sample.id)}`
+        );
+        assert.equal(det.status, 200, `detail failed for ${source}`);
+        assert.equal(det.json.current.by, null);
+        assert.equal(det.json.other.by, null);
+        assert.ok(det.json.current.rev);
+        assert.ok(det.json.other.rev);
+        assert.ok(Array.isArray(det.json.diff));
+      }
+    });
+
+    await check('restore page checks rev (409), supports keep-both, and preserves current on replace', async () => {
+      const pageRes = await apiJson(srv, 'GET', '/api/history/page?ref=ms-voyage/01');
+      const currentRev = pageRes.json.currentRev;
+      const day1VerId = `snap:${day1Snap.id}`;
+
+      // 1. Stale rev -> 409
+      const staleRes = await apiJson(srv, 'POST', '/api/history/page/restore', {
+        ref: 'ms-voyage/01',
+        versionId: day1VerId,
+        mode: 'replace',
+        expectedCurrentRev: 'stale-rev-does-not-match',
+      });
+      assert.equal(staleRes.status, 409);
+      assert.equal(staleRes.json.currentRev, currentRev);
+
+      // 2. keep-both writes sibling without modifying current chapter
+      const keepBothRes = await apiJson(srv, 'POST', '/api/history/page/restore', {
+        ref: 'ms-voyage/01',
+        versionId: day1VerId,
+        mode: 'keep-both',
+        expectedCurrentRev: currentRev,
+      });
+      assert.equal(keepBothRes.status, 200);
+      assert.equal(keepBothRes.json.mode, 'keep-both');
+      assert.equal(keepBothRes.json.createdPath, 'manuscripts/ms-voyage/harbour-2026-12-18.md');
+      const siblingText = await fs.readFile(path.join(archiveDir, keepBothRes.json.createdPath), 'utf8');
+      assert.match(siblingText, /First draft of the harbour chapter/);
+      const stillCurrent = await fs.readFile(chAbs, 'utf8');
+      assert.match(stillCurrent, /iron bollards/);
+
+      // 3. replace brings back Day 1 and preserves Third draft in trash + checkpoint
+      const replaceRes = await apiJson(srv, 'POST', '/api/history/page/restore', {
+        ref: 'ms-voyage/01',
+        versionId: day1VerId,
+        mode: 'replace',
+        expectedCurrentRev: currentRev,
+      });
+      assert.equal(replaceRes.status, 200);
+      assert.equal(replaceRes.json.mode, 'replace');
+      assert.ok(replaceRes.json.checkpointId, 'created pre-restore checkpoint');
+      assert.ok(replaceRes.json.trashedPath, 'saved current page into .trash/');
+
+      const restoredText = await fs.readFile(chAbs, 'utf8');
+      assert.match(restoredText, /First draft of the harbour chapter/);
+      const preservedTrashText = await fs.readFile(path.join(archiveDir, replaceRes.json.trashedPath), 'utf8');
+      assert.match(preservedTrashText, /iron bollards/);
+    });
+
+    await check('forgetting a page removes it from every snapshot manifest and purges its objects', async () => {
+      const secretRel = 'memory/notes/Secret/Private.md';
+      const secretAbs = path.join(archiveDir, ...secretRel.split('/'));
+      await ensureDir(path.dirname(secretAbs));
+
+      const sentinelA = 'FORGET_SENTINEL_ALPHA_918273';
+      const sentinelB = 'FORGET_SENTINEL_BETA_445566';
+      await atomicWriteFile(secretAbs, `# Private\n\n${sentinelA}\n`, 'utf8');
+      const s1 = await apiJson(srv, 'POST', '/api/history/snapshot', { name: 'With secret v1' });
+      assert.equal(s1.status, 201);
+
+      await atomicWriteFile(secretAbs, `# Private\n\n${sentinelB}\n`, 'utf8');
+      const s2 = await apiJson(srv, 'POST', '/api/history/snapshot', { name: 'With secret v2' });
+      assert.equal(s2.status, 201);
+
+      // Forget the page from all history
+      const forgetRes = await apiJson(srv, 'POST', '/api/history/forget', {
+        ref: 'note:Secret/Private.md',
+      });
+      assert.equal(forgetRes.status, 200);
+      assert.equal(forgetRes.json.ok, true);
+      assert.ok(forgetRes.json.updatedSnapshots >= 2, 'updated both snapshots');
+      assert.ok(forgetRes.json.removedEntries >= 2, 'removed both entries');
+      assert.ok(forgetRes.json.removedObjects >= 2, 'deleted both content-addressed objects');
+      assert.ok(forgetRes.json.freedBytes > 0, 'reported freed bytes');
+
+      const pageAfter = await apiJson(srv, 'GET', '/api/history/page?ref=note:Secret/Private.md');
+      assert.equal(pageAfter.status, 200);
+      assert.equal(pageAfter.json.versions.filter((v) => v.source === 'snapshot').length, 0);
+
+      // Scan EVERY file inside history/ to confirm neither sentinel survives on disk.
+      const histFiles = await listAllFiles(path.join(archiveDir, 'history'));
+      for (const hf of histFiles) {
+        const raw = await fs.readFile(hf.abs, 'utf8');
+        assert.ok(!raw.includes(sentinelA), `sentinelA leaked in ${hf.rel}`);
+        assert.ok(!raw.includes(sentinelB), `sentinelB leaked in ${hf.rel}`);
+      }
+    });
+
+    await check('backup includes history by default and allows opting out with includeHistory: false', async () => {
+      const backupDir = path.join(tmpRoot, 'backups');
+      await ensureDir(backupDir);
+
+      const settingsRes = await apiJson(srv, 'GET', '/api/backup/settings');
+      assert.equal(settingsRes.status, 200);
+      assert.equal(settingsRes.json.settings.includeHistory, true);
+
+      // Configure backup folder so /api/backup/inspect can inspect saved zips
+      const putRes = await apiJson(srv, 'PUT', '/api/backup/settings', {
+        folder: backupDir,
+        includeHistory: true,
+      });
+      assert.equal(putRes.status, 200);
+      assert.equal(putRes.json.settings.includeHistory, true);
+
+      // 1. Default backup (includeHistory: true)
+      const withHistRes = await apiJson(srv, 'POST', '/api/backup', {
+        save: true,
+        destDir: backupDir,
+        timestamped: true,
+      });
+      assert.equal(withHistRes.status, 200);
+      assert.equal(withHistRes.json.manifest.includeHistory, true);
+      assert.ok(
+        withHistRes.json.manifest.files.some((f) => f.path.startsWith('history/days/')),
+        'default backup includes history/days/'
+      );
+      const inspectWith = await apiJson(
+        srv,
+        'GET',
+        `/api/backup/inspect?file=${encodeURIComponent(withHistRes.json.filename)}`
+      );
+      assert.equal(inspectWith.status, 200);
+      assert.equal(inspectWith.json.includeHistory, true);
+
+      // 2. Opt-out backup (includeHistory: false)
+      const noHistRes = await apiJson(srv, 'POST', '/api/backup', {
+        save: true,
+        destDir: backupDir,
+        timestamped: true,
+        includeHistory: false,
+      });
+      assert.equal(noHistRes.status, 200);
+      assert.equal(noHistRes.json.manifest.includeHistory, false);
+      assert.equal(
+        noHistRes.json.manifest.files.some((f) => f.path.startsWith('history/')),
+        false,
+        'opt-out backup excludes history/'
+      );
+      const inspectNo = await apiJson(
+        srv,
+        'GET',
+        `/api/backup/inspect?file=${encodeURIComponent(noHistRes.json.filename)}`
+      );
+      assert.equal(inspectNo.status, 200);
+      assert.equal(inspectNo.json.includeHistory, false);
+
+      // Verify manifest on disk directly too
+      const verified = await inspectBackup(noHistRes.json.path);
+      assert.equal(verified.manifest.includeHistory, false);
+    });
+  } finally {
+    await srv.close();
+  }
+
+  // 7. GFS retention & strict maxBytes cap
+  await check('GFS retention thins 400 simulated days and hard maxBytes cap prunes objects', async () => {
+    const gfsDir = path.join(tmpRoot, 'archive-gfs');
+    await ensureArchiveLayout(gfsDir);
+    await ensureDir(path.join(gfsDir, 'memory', 'notes'));
+
+    const daysDir = path.join(gfsDir, 'history', 'days');
+    const objDir = path.join(gfsDir, 'history', 'objects');
+    await ensureDir(daysDir);
+    await ensureDir(objDir);
+
+    // Seed 400 daily auto manifests with distinct ~1 KB blobs (no full disk walks needed).
+    const startMs = Date.parse('2025-01-01T12:00:00Z');
+    const crypto = await import('node:crypto');
+    for (let i = 0; i < 400; i++) {
+      const dt = new Date(startMs + i * 86_400_000);
+      const day = dt.toISOString().slice(0, 10);
+      const payload = Buffer.from(`Day ${i} (${day}) — ${'x'.repeat(1000)}\n`, 'utf8');
+      const sha = crypto.createHash('sha256').update(payload).digest('hex');
+      const objRel = `${sha.slice(0, 2)}/${sha}.md`;
+      const objAbs = path.join(objDir, sha.slice(0, 2), `${sha}.md`);
+      await ensureDir(path.dirname(objAbs));
+      await fs.writeFile(objAbs, payload);
+
+      const id = `${day}-win32-gfs123`;
+      await atomicWriteJson(path.join(daysDir, `${id}.json`), {
+        format: 'alexandria-day-snapshot',
+        version: 1,
+        id,
+        day,
+        at: dt.toISOString(),
+        name: null,
+        auto: true,
+        machineTag: 'win32-gfs123',
+        counts: { manuscripts: 0, notes: 1, memories: 0, annotations: 0, books: 0, totalFiles: 1 },
+        totalBytes: payload.length,
+        files: [
+          {
+            path: 'memory/notes/Daily.md',
+            domain: 'note',
+            title: 'Daily',
+            openRoute: '#human-memory/n/Daily.md',
+            size: payload.length,
+            mtimeMs: dt.getTime(),
+            words: 4,
+            sha256: sha,
+            obj: objRel,
+          },
+        ],
+      });
+    }
+
+    const gfsRes = await pruneHistory(gfsDir, {
+      keepDaily: 30,
+      keepWeekly: 12,
+      keepMonthly: 24,
+      maxBytes: 256 * 1024 * 1024,
+    });
+    // 30 daily + up to 12 weekly + up to 24 monthly <= 66 kept, > 330 pruned
+    assert.ok(gfsRes.kept >= 40 && gfsRes.kept <= 66, `expected 40..66 kept under GFS, got ${gfsRes.kept}`);
+    assert.ok(gfsRes.prunedSnapshots > 330, `expected > 330 pruned, got ${gfsRes.prunedSnapshots}`);
+    assert.equal(gfsRes.removedObjects, gfsRes.prunedSnapshots, 'unreferenced objects garbage-collected');
+
+    // Now enforce a tight 8 KB byte cap
+    const capRes = await pruneHistory(gfsDir, {
+      keepDaily: 30,
+      keepWeekly: 12,
+      keepMonthly: 24,
+      maxBytes: 8 * 1024,
+    });
+    assert.ok(capRes.objectBytes <= 8 * 1024, `expected objectBytes <= 8192, got ${capRes.objectBytes}`);
+    assert.ok(capRes.kept >= 1 && capRes.kept <= 8, `expected 1..8 snapshots under 8 KB cap, got ${capRes.kept}`);
+  });
+
+  // 8. Regression checks for blind-review findings:
+  //    (a) live archive > maxBytes keeps named checkpoints & delta history
+  //    (b) filenames containing `..` (e.g. `Wait... what.md`) work everywhere while `../` traversal fails
+  //    (c) keep-both on a daybook entry assigns a fresh unique frontmatter id
+  //    (d) retitled manuscript chapter preserves full history and restores in place
+  //    (e) truncated manifest does not 500, fresh synced objects are spared, wrong-page trash restore is 400
+  await check('review regressions: large live cap, ellipsis filenames, daybook keep-both id, retitled chapter, damaged manifest', async () => {
+    const regDir = path.join(tmpRoot, 'archive-regressions');
+    await seedFixtureArchive(regDir);
+
+    // (b) Ellipsis filename
+    const ellipRel = 'memory/notes/Wait... what.md';
+    const ellipAbs = path.join(regDir, ...ellipRel.split('/'));
+    await atomicWriteFile(ellipAbs, '# Wait... what\n\nVersion one with ellipsis.\n', 'utf8');
+
+    // Named checkpoint on Day 1
+    const cp1 = await captureArchiveSnapshot(regDir, {
+      name: 'Named checkpoint',
+      checkpoint: true,
+      now: Date.parse('2026-12-18T10:00:00Z'),
+      machineTag: 'win32-reg001',
+    });
+
+    // (a) Add a 12 KB attachment exceeding tight 8 KB cap + edit diary
+    await atomicWriteFile(path.join(regDir, 'memory', 'notes', 'big-attachment.bin'), Buffer.alloc(12 * 1024, 0x7a));
+    await atomicWriteFile(ellipAbs, '# Wait... what\n\nVersion two with ellipsis.\n', 'utf8');
+    await captureArchiveSnapshot(regDir, {
+      auto: true,
+      day: '2026-12-19',
+      now: Date.parse('2026-12-19T10:00:00Z'),
+      machineTag: 'win32-reg001',
+      pruneOpts: { maxBytes: 8 * 1024 },
+    });
+    const daysAfterOverCap = await listHistoryDays(regDir);
+    assert.ok(
+      daysAfterOverCap.days.some((d) => d.id === cp1.id),
+      'named checkpoint must survive when current snapshot alone exceeds maxBytes'
+    );
+
+    // (e1) Truncated manifest in history/days/ must not cause 500
+    await fs.writeFile(path.join(regDir, 'history', 'days', '2026-12-17-broken.json'), '{"format":"alexandria', 'utf8');
+
+    // (e2) Fresh unreferenced object (simulating sync from Computer B before manifest arrives) is spared by pruneHistory
+    const freshObjAbs = path.join(regDir, 'history', 'objects', 'aa', `${'a'.repeat(64)}.md`);
+    await ensureDir(path.dirname(freshObjAbs));
+    await fs.writeFile(freshObjAbs, 'Synced from Computer B before manifest arrived\n', 'utf8');
+    await pruneHistory(regDir);
+    assert.ok(await fs.stat(freshObjAbs).then(() => true).catch(() => false), 'fresh synced object must be spared');
+
+    const regSrv = await startServer({ archiveDir: regDir, port: 0 });
+    try {
+      // Truncated manifest does not break GET /api/history/days
+      const daysRes = await apiJson(regSrv, 'GET', '/api/history/days');
+      assert.equal(daysRes.status, 200);
+
+      // (b) Ellipsis filename works on file, page, and forget; real `../` traversal still fails with 400
+      const ellipFile = await apiJson(
+        regSrv,
+        'GET',
+        `/api/history/days/${encodeURIComponent(cp1.id)}/file?path=${encodeURIComponent(ellipRel)}`
+      );
+      assert.equal(ellipFile.status, 200);
+      assert.match(ellipFile.json.other.text, /Version one/);
+
+      const ellipPage = await apiJson(regSrv, 'GET', `/api/history/page?path=${encodeURIComponent(ellipRel)}`);
+      assert.equal(ellipPage.status, 200);
+      assert.ok(ellipPage.json.versions.length >= 2);
+
+      const travRes = await apiJson(
+        regSrv,
+        'GET',
+        `/api/history/page?path=${encodeURIComponent('memory/notes/../state.json')}`
+      );
+      assert.equal(travRes.status, 400);
+
+      const forgetEllip = await apiJson(regSrv, 'POST', '/api/history/forget', { path: ellipRel });
+      assert.equal(forgetEllip.status, 200);
+      assert.ok(forgetEllip.json.removedEntries >= 2);
+
+      // (c) keep-both on a daybook entry assigns a fresh id so GET /api/memory/h-2026-12-18 still returns current text
+      const memAbs = path.join(regDir, 'memory', 'yours', '2026-12-18-morning.md');
+      await atomicWriteFile(
+        memAbs,
+        '---\nid: h-2026-12-18\ntitle: Morning walk\ndate: 2026-12-18\n---\n\nCurrent afternoon revision.\n',
+        'utf8'
+      );
+      const kbMem = await apiJson(regSrv, 'POST', '/api/history/page/restore', {
+        ref: 'h-2026-12-18',
+        versionId: `snap:${cp1.id}`,
+        mode: 'keep-both',
+      });
+      assert.equal(kbMem.status, 200);
+      const kbText = await fs.readFile(path.join(regDir, kbMem.json.createdPath), 'utf8');
+      assert.ok(!/^id:\s*h-2026-12-18\s*$/m.test(kbText), 'keep-both daybook copy must get a distinct frontmatter id');
+      assert.match(kbText, /Cold mist over the quay/);
+      const liveMem = await apiJson(regSrv, 'GET', '/api/memory/h-2026-12-18');
+      assert.equal(liveMem.status, 200);
+      assert.match(JSON.stringify(liveMem.json), /Current afternoon revision/);
+
+      // (d) Retitle chapter 1 via API -> history timeline still finds Day 1 and restores into current chapter file
+      const retitle = await apiJson(regSrv, 'PUT', '/api/manuscripts/ms-voyage/chapters/1', {
+        title: 'The Lighthouse',
+        text: '# The Lighthouse\n\nRenamed chapter text.\n',
+      });
+      assert.equal(retitle.status, 200);
+      const chHist = await apiJson(regSrv, 'GET', '/api/history/page?ref=ms-voyage/1');
+      assert.equal(chHist.status, 200);
+      assert.ok(
+        chHist.json.versions.some((v) => v.id === `snap:${cp1.id}`),
+        'retitled chapter must keep earlier snapshots in its timeline'
+      );
+      const restoreRetitled = await apiJson(regSrv, 'POST', '/api/history/page/restore', {
+        path: 'manuscripts/ms-voyage/01-harbour.md',
+        versionId: `snap:${cp1.id}`,
+        mode: 'replace',
+      });
+      assert.equal(restoreRetitled.status, 200);
+      const msEntries = (await fs.readdir(path.join(regDir, 'manuscripts', 'ms-voyage'))).filter((n) =>
+        /^0*1-.*\.md$/i.test(n)
+      );
+      assert.equal(msEntries.length, 1, 'restoring retitled chapter must not create a duplicate 01-*.md file');
+
+      // (e3) Wrong-page trash restore must be rejected with 400
+      const otherTrash = await copyToTrash(regDir, path.join(regDir, 'memory', 'notes', 'Research', 'Tides.md'));
+      const wrongRestore = await apiJson(regSrv, 'POST', '/api/history/page/restore', {
+        ref: 'ms-voyage/1',
+        versionId: `trash:${path.basename(otherTrash)}`,
+        mode: 'replace',
+      });
+      assert.equal(wrongRestore.status, 400);
+    } finally {
+      await regSrv.close();
+    }
+  });
+
+  // 9. Round-2 review regressions:
+  //    (A) undeclared 01-*.md sibling (e.g. 01-harbour-LAPTOP.md) never conflated with chapter 1
+  //    (B) named checkpoint holding > maxBytes (later deleted) never wipes subsequent daily snapshots
+  //    (C) unreadable/damaged manifest pauses object GC so its objects survive when restored
+  await check('round-2 regressions: 01-sync copy isolated, oversized checkpoint keeps dailies, unreadable manifest spares objects', async () => {
+    const r2Dir = path.join(tmpRoot, 'archive-round2');
+    await seedFixtureArchive(r2Dir);
+
+    // (B) Named checkpoint with 12 KB attachment exceeding tight 8 KB cap, then delete attachment
+    const bigAtt = path.join(r2Dir, 'memory', 'notes', 'heavy.bin');
+    await atomicWriteFile(bigAtt, Buffer.alloc(12 * 1024, 0x61));
+    await atomicWriteFile(path.join(r2Dir, 'memory', 'notes', 'OnlyInCp.md'), 'UNIQUE CHECKPOINT PAGE\n', 'utf8');
+    const heavyCp = await captureArchiveSnapshot(r2Dir, {
+      name: 'Heavy checkpoint',
+      checkpoint: true,
+      now: Date.parse('2026-12-17T10:00:00Z'),
+      machineTag: 'win32-r20001',
+    });
+    await fs.unlink(bigAtt);
+    await fs.unlink(path.join(r2Dir, 'memory', 'notes', 'OnlyInCp.md'));
+
+    // Take Day 2 and Day 3 auto snapshots under tight 8 KB cap -> both dailies must survive!
+    await atomicWriteFile(path.join(r2Dir, 'memory', 'notes', 'Research', 'Tides.md'), 'DAY 2 TIDES\n', 'utf8');
+    const d2 = await captureArchiveSnapshot(r2Dir, {
+      auto: true,
+      day: '2026-12-18',
+      now: Date.parse('2026-12-18T10:00:00Z'),
+      machineTag: 'win32-r20001',
+      pruneOpts: { maxBytes: 8 * 1024 },
+    });
+    await atomicWriteFile(path.join(r2Dir, 'memory', 'notes', 'Research', 'Tides.md'), 'DAY 3 TIDES\n', 'utf8');
+    const d3 = await captureArchiveSnapshot(r2Dir, {
+      auto: true,
+      day: '2026-12-19',
+      now: Date.parse('2026-12-19T10:00:00Z'),
+      machineTag: 'win32-r20001',
+      pruneOpts: { maxBytes: 8 * 1024 },
+    });
+    const daysAfterHeavy = (await listHistoryDays(r2Dir)).days.map((d) => d.id);
+    assert.ok(daysAfterHeavy.includes(heavyCp.id), 'heavy named checkpoint kept');
+    assert.ok(daysAfterHeavy.includes(d2.id), 'earlier daily snapshot kept despite heavy named checkpoint');
+    assert.ok(daysAfterHeavy.includes(d3.id), 'newest daily snapshot kept');
+
+    // (C) Temporarily damage heavyCp's manifest, run pruneHistory, restore manifest -> OnlyInCp.md still readable!
+    const cpManifestAbs = path.join(r2Dir, 'history', 'days', `${heavyCp.id}.json`);
+    const cpRawBackup = await fs.readFile(cpManifestAbs, 'utf8');
+    await fs.writeFile(cpManifestAbs, '{"broken', 'utf8');
+    // Age objects > 2h so grace period alone wouldn't save them
+    const oldTime = new Date(Date.now() - 2 * 3600 * 1000);
+    for (const ofile of await listAllFiles(path.join(r2Dir, 'history', 'objects'))) {
+      await fs.utimes(ofile.abs, oldTime, oldTime);
+    }
+    await pruneHistory(r2Dir);
+    await fs.writeFile(cpManifestAbs, cpRawBackup, 'utf8');
+
+    // (A) Sync conflict copy 01-harbour-LAPTOP.md beside real 01-harbour.md
+    const realChAbs = path.join(r2Dir, 'manuscripts', 'ms-voyage', '01-harbour.md');
+    const copyChRel = 'manuscripts/ms-voyage/01-harbour-LAPTOP.md';
+    const copyChAbs = path.join(r2Dir, ...copyChRel.split('/'));
+    await atomicWriteFile(realChAbs, 'REAL CHAPTER V1\n', 'utf8');
+    await atomicWriteFile(copyChAbs, 'SYNC COPY V1\n', 'utf8');
+    const snapWithCopy = await captureArchiveSnapshot(r2Dir, {
+      name: 'With sync copy',
+      checkpoint: true,
+      now: Date.parse('2026-12-20T10:00:00Z'),
+      machineTag: 'win32-r20001',
+    });
+    await atomicWriteFile(realChAbs, 'REAL CHAPTER V2\n', 'utf8');
+    await atomicWriteFile(copyChAbs, 'SYNC COPY V2\n', 'utf8');
+
+    const srv = await startServer({ archiveDir: r2Dir, port: 0 });
+    try {
+      // (C) Verify OnlyInCp.md survived pruneHistory while manifest was temporarily damaged
+      const cpFile = await apiJson(
+        srv,
+        'GET',
+        `/api/history/days/${encodeURIComponent(heavyCp.id)}/file?path=${encodeURIComponent('memory/notes/OnlyInCp.md')}`
+      );
+      assert.equal(cpFile.status, 200);
+      assert.match(cpFile.json.other.text, /UNIQUE CHECKPOINT PAGE/);
+
+      // (A1) Restoring the sync copy touches ONLY the sync copy, never real 01-harbour.md
+      const restoreCopy = await apiJson(srv, 'POST', '/api/history/page/restore', {
+        path: copyChRel,
+        versionId: `snap:${snapWithCopy.id}`,
+        mode: 'replace',
+      });
+      assert.equal(restoreCopy.status, 200);
+      assert.equal(restoreCopy.json.path, copyChRel);
+      assert.equal(await fs.readFile(copyChAbs, 'utf8'), 'SYNC COPY V1\n');
+      assert.equal(await fs.readFile(realChAbs, 'utf8'), 'REAL CHAPTER V2\n');
+
+      // (A2) Forgetting the sync copy removes ONLY the sync copy, preserving real 01-harbour.md history
+      const forgetCopy = await apiJson(srv, 'POST', '/api/history/forget', { path: copyChRel });
+      assert.equal(forgetCopy.status, 200);
+      const realHist = await apiJson(srv, 'GET', '/api/history/page?ref=ms-voyage/1');
+      assert.equal(realHist.status, 200);
+      assert.ok(
+        realHist.json.versions.some((v) => v.id === `snap:${snapWithCopy.id}`),
+        'forgetting 01-harbour-LAPTOP.md must never erase real 01-harbour.md history'
+      );
+    } finally {
+      await srv.close();
+    }
+  });
+} finally {
+  await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+}
+
+if (failed > 0) {
+  console.error(`\n${failed} check(s) failed.`);
+  process.exit(1);
+}
+console.log('\nAll data-history-any-day checks passed.');

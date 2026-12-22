@@ -73,7 +73,7 @@ export function makeSources(given) {
       if (q && !unfinished && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
     }
     rows.replaceChildren(...out); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }
-    if (!shown.length) rows.append(h('p', { class: 'pp-none' }, list.length ? 'Nothing found' : 'No sources yet'));
+    if (!shown.length) rows.append(h('p', { class: list.length ? 'pp-none' : 'pp-none yet' }, list.length ? 'Nothing found' : 'No sources yet'));
   }
   // The citations have been read, or read again. The list is drawn anew, but not under your hand, nor while you write in it.
   let down = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
