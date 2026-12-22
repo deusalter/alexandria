@@ -337,6 +337,17 @@ try {
       ok(check.match, `${label}: lit ends do not match card ends`);
       ok(check.overlap.length === 0, `${label}: focus label runs under .gc card: ${JSON.stringify(check.overlap)}`);
       if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(/\.png$/, `-${gid}-night.png`) });
+      if (gid === 'planet') {
+        // Names may stand in all of the room there is once the window is larger, without choosing anything again.
+        const across = () => page.evaluate(() => {
+          const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
+          return Math.max(0, ...[...f.contentDocument.querySelectorAll('#labels .lb')].filter(lb => f.contentWindow.getComputedStyle(lb).visibility !== 'hidden' && parseFloat(f.contentWindow.getComputedStyle(lb).opacity) > 0.05).map(lb => lb.getBoundingClientRect().right));
+        });
+        await page.setViewportSize({ width: 1920, height: 1000 });
+        const edge = await page.evaluate(() => document.querySelector('.gc').getBoundingClientRect().left);
+        await waitForCondition(async () => { const x = await across(); return x > 912 && x <= edge; }, 'Planet: names keep to the old, smaller room', PATIENCE);
+        await page.setViewportSize({ width: 1280, height: 800 });
+      }
       await page.keyboard.press('Escape');
       await page.waitForSelector('.gc[hidden]', { state: 'attached' });
     }

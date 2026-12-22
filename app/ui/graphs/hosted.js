@@ -23,6 +23,7 @@
      chooseLink(e)              draws link e whole with both ends named, the rest receding; -1: none
      light(set)                 a Set of nodes that stand out while the rest recedes; null: as it was
      bring(nodes, free)         eases the camera until these nodes lie inside the rectangle free { x, y, w, h } and can be read
+     freed(free)                that rectangle has another size while something is chosen; only a drawing that keeps to it needs this
      at(i)                      [x, y] of node i in the window, or null when it is out of sight
      view(), giveBack(view)     where the camera is; and easing back to exactly there
      move(dx, dy)               by a part of the window, 1 being all of it
@@ -79,6 +80,12 @@ export function hosted(g) {
     touching[e.target].push(k);
   });
   const room = { left: 0, top: 0, right: 0, bottom: 0 };
+  const free = () => ({
+    x: room.left,
+    y: room.top,
+    w: Math.max(80, innerWidth - room.left - room.right),
+    h: Math.max(80, innerHeight - room.top - room.bottom),
+  });
   const plain = text =>
     String(text || '')
       .normalize('NFD')
@@ -127,13 +134,10 @@ export function hosted(g) {
   };
   const bring = list => {
     before ??= g.view();
-    g.bring(list, {
-      x: room.left,
-      y: room.top,
-      w: Math.max(80, innerWidth - room.left - room.right),
-      h: Math.max(80, innerHeight - room.top - room.bottom),
-    });
+    g.bring(list, free());
   };
+  const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0) && g.freed(free());
+  addEventListener('resize', freed);
 
   function choose(i, seek = false) {
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
@@ -185,7 +189,10 @@ export function hosted(g) {
       chooseLink(Number(m.id));
     },
     clear: m => void clear({ back: !!m.back, quiet: true }),
-    room: m => void Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0))),
+    room(m) {
+      Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0)));
+      freed();
+    },
     whole: () => g.whole(),
     nearer: () => g.zoom(1.5),
     further: () => g.zoom(1 / 1.5),
