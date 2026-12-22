@@ -294,6 +294,8 @@ try {
       { timeout: 6000 }
     );
 
+    const notesFile = path.join(srv.archiveDir, 'notes', `${workId}.jsonl`);
+    await waitForCondition(() => !/1857 ledger|mark cut into stone/.test(fs.readFileSync(notesFile, 'utf8')), 'Removed note or mark is still on disk');
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     const remainingText = await page.locator('.margin.right').first().innerText();
