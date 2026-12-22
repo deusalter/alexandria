@@ -196,9 +196,6 @@ html[data-theme=legenda] .place-title {
   letter-spacing: -.008em;
   color: var(--ink);
 }
-html[data-theme=legenda] .graph-bar .place-title {
-  font-size: calc(var(--title-size) * .62 * var(--ax-scale, 1));
-}
 html[data-theme=legenda] .place-title .ep {
   font: 500 10.5px/1 var(--f-label);
   font-style: normal;
@@ -1463,23 +1460,12 @@ html[data-theme=legenda] .verdicts { gap: 18px; margin-top: 18px; }
 html[data-theme=legenda] .verdicts .vb { font-size: 11px; padding: 6px 4px 4px; }
 
 /* ------------------------------------------------------------------ Graph (Bestiary / Book VII) */
-html[data-theme=legenda] .graph-bar { background: var(--ground); }
-html[data-theme=legenda] .graph-btn {
-  font: italic 400 calc(16px * var(--ax-scale, 1))/1.2 var(--f-display);
-  color: var(--ink);
-  border-bottom: 1px solid var(--ink-soft);
-}
-html[data-theme=legenda] .graph-btn:hover { color: var(--accent); border-bottom-color: var(--accent); }
 
 /* ------------------------------------------------------------------ Chrome overlays (#hand, #stamp, #keys, .menu, #toast) */
 html[data-theme=legenda] .menu,
 html[data-theme=legenda] #hand {
   background: var(--leaf);
   border-color: var(--ink);
-}
-html[data-theme=legenda] #graph-menu small.of {
-  opacity: 1;
-  color: var(--ink-soft);
 }
 html[data-theme=legenda] .he.st-stepped-back,
 html[data-theme=legenda] .he.st-superseded,

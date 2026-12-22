@@ -20,8 +20,10 @@ import {
   recordIndexedFolder,
   isFullSyncDone,
   indexSingleFile,
+  applyMoveIndexUpdate,
   removeIndexedPaths,
-  buildLookupFromDb,
+  markInAppPath,
+  getCachedLookup,
   resolveLinkTarget,
   queryBacklinks,
   queryOutgoingLinks,
@@ -824,7 +826,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
     const content = decoded.text;
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && content.trim() === '';
     const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
-    const lookup = buildLookupFromDb(db);
+    const lookup = getCachedLookup(archiveDir, db);
     const aboutFile = db.prepare('SELECT title, opening FROM files WHERE path = ?');
     const outgoingLinks = parsed.links.map((link) => {
       const resolved = resolveLinkTarget(lookup, link, normPath);
@@ -1042,6 +1044,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
       throw httpError(409, `A note already exists at "${relPath}".`);
     }
 
+    markInAppPath(archiveDir, relPath);
     await atomicWriteFile(absPath, content, 'utf8');
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);
@@ -1095,6 +1098,7 @@ export async function saveNote(
     }
 
     // Write the person's words verbatim, atomically.
+    markInAppPath(archiveDir, normPath);
     await atomicWriteFile(absPath, content, 'utf8');
 
     // Guarantee mtime advances strictly beyond prevDiskMs so concurrent saves with
@@ -1126,6 +1130,7 @@ export async function createFolder(archiveDir, folderPath) {
       throw httpError(409, `A file already exists at "${norm}".`);
     }
     await ensureDir(absDir);
+    markInAppPath(archiveDir, norm);
     await recordIndexedFolder(archiveDir, norm);
     return { folder: norm, ref: `note-folder:${norm}` };
   });
@@ -1143,6 +1148,7 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
     if (!overwrite && (await pathStat(absPath))) {
       throw httpError(409, `A file already exists at "${normPath}".`);
     }
+    markInAppPath(archiveDir, normPath);
     await atomicWriteFile(absPath, buffer);
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
@@ -1322,9 +1328,9 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       throw httpError(409, `Destination "${toPath}" already exists.`);
     }
 
-    // Ensure index is current BEFORE the move so we know exact pre-move link resolutions!
+    // Ensure index is current BEFORE the move so any externally written notes/canvas files are included
     const { db } = await syncNoteIndex(archiveDir, { alreadyQueued: true });
-    const preLookup = buildLookupFromDb(db);
+    const preLookup = getCachedLookup(archiveDir, db);
 
     // Build map of every moved file: oldRelPath -> newRelPath
     const movedMap = new Map();
@@ -1409,6 +1415,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
 
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
+    markInAppPath(archiveDir, fromPath);
+    markInAppPath(archiveDir, toPath);
     if (isCaseOnlyRename) {
       const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
       await moveFileOrDirAtomic(srcAbs, tmpAbs);
@@ -1553,6 +1561,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         }
 
         if (changes > 0) {
+          markInAppPath(archiveDir, newSourceRel);
           await atomicWriteFile(sourceAbs, rewritten, 'utf8');
           updatedFiles.push({ path: newSourceRel, count: changes });
         }
@@ -1578,14 +1587,35 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         }
         const { content: rewrittenCanvas, changes: canvasChanges } = rewriteCanvasFileRefs(decoded.text, movedMap);
         if (canvasChanges > 0) {
+          markInAppPath(archiveDir, newCanvasRel);
           await atomicWriteFile(canvasAbs, rewrittenCanvas, 'utf8');
           updatedFiles.push({ path: newCanvasRel, count: canvasChanges });
         }
       }
     }
 
-    // Resync index cleanly after move + rewrites
-    await syncNoteIndex(archiveDir, { alreadyQueued: true });
+    // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
+    if (movedMap.size + updatedFiles.length <= 100) {
+      const addedFolders = [];
+      if (isDir) {
+        addedFolders.push(toPath);
+        for (const dest of movedMap.values()) {
+          const d = path.posix.dirname(dest);
+          if (d && d !== '.') addedFolders.push(d);
+        }
+      } else {
+        const d = path.posix.dirname(toPath);
+        if (d && d !== '.') addedFolders.push(d);
+      }
+      await applyMoveIndexUpdate(archiveDir, {
+        deletedPaths: [...movedMap.keys()],
+        updatedPaths: [...movedMap.values(), ...updatedFiles.map((f) => f.path)],
+        removedFolderPrefix: isDir ? fromPath : null,
+        addedFolders,
+      });
+    } else {
+      await syncNoteIndex(archiveDir, { alreadyQueued: true });
+    }
     safeNotifyDataIndex(archiveDir, [
       ...movedMap.keys(),
       ...movedMap.values(),
@@ -1658,6 +1688,7 @@ export async function trashPath(archiveDir, relPath) {
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
 
+    markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
 
     const entry = {
@@ -1714,6 +1745,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
       throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
     }
 
+    markInAppPath(archiveDir, destRel);
     await moveFileOrDirAtomic(srcAbs, destAbs);
     // Clean empty wrapper dir `<archive>/trash/notes/<trashId>`
     await fsp.rmdir(safeResolve(archiveDir, 'trash', 'notes', trashId)).catch(() => {});
@@ -1746,7 +1778,7 @@ export async function getOutgoingLinks(archiveDir, relPath, { sync = false } = {
 
 export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
-  const lookup = buildLookupFromDb(db);
+  const lookup = getCachedLookup(archiveDir, db);
   const fromNorm = fromPath ? validateRelPath(fromPath) : '';
 
   const hashIdx = String(rawTarget || '').indexOf('#');
