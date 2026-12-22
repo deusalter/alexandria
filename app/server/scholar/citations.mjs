@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { createCslProcessor } from './csl-engine.mjs';
 import { getStyleXml } from './styles.mjs';
+import { getCachedSourcesMap } from './sources.mjs';
 
 const AGENT_HANDLES = new Set(['claude', 'codex', 'antigravity']);
 
@@ -663,6 +665,29 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
   return results;
 }
 
+const MANUSCRIPT_BIB_CACHE = new Map();
+const MAX_MANUSCRIPT_BIB_CACHE = 32;
+
+export function formatBibliographyCached(processor, orderedIds, cacheKey = null) {
+  if (!orderedIds.length) return [];
+  if (cacheKey) {
+    const hit = MANUSCRIPT_BIB_CACHE.get(cacheKey);
+    if (hit) {
+      MANUSCRIPT_BIB_CACHE.delete(cacheKey);
+      MANUSCRIPT_BIB_CACHE.set(cacheKey, hit);
+      return hit;
+    }
+  }
+  const bib = processor.formatBibliography(orderedIds);
+  if (cacheKey) {
+    if (MANUSCRIPT_BIB_CACHE.size >= MAX_MANUSCRIPT_BIB_CACHE) {
+      MANUSCRIPT_BIB_CACHE.delete(MANUSCRIPT_BIB_CACHE.keys().next().value);
+    }
+    MANUSCRIPT_BIB_CACHE.set(cacheKey, bib);
+  }
+  return bib;
+}
+
 /**
  * Render all citations and bibliography for a Markdown text string synchronously.
  * Preserves exact UTF-16 `start`/`end` offsets into `markdown`.
@@ -677,55 +702,61 @@ export function renderManuscriptCitationsSync(
     firstNote = 1,
     priorClusters = [],
     allManuscriptCitedIds = null,
+    bibCacheScope = null,
   } = {}
 ) {
   const t0 = performance.now();
   const text = String(markdown ?? '');
   const startNote = Number.isInteger(Number(firstNote)) && Number(firstNote) >= 1 ? Number(firstNote) : 1;
 
-  const sourceMap = new Map();
-  const rawEntries = sources instanceof Map
-    ? [...sources.entries()]
-    : (Array.isArray(sources) ? sources : Object.values(sources || {})).filter(Boolean).map((s) => [s.id, s]);
-  for (const [k, s] of rawEntries) {
-    if (!s || typeof s !== 'object') continue;
-    const cid = s.id || k;
-    sourceMap.set(k, s);
-    sourceMap.set(cid, s);
-    if (typeof s['citation-key'] === 'string' && s['citation-key'].trim() && !sourceMap.has(s['citation-key'].trim())) {
-      sourceMap.set(s['citation-key'].trim(), s);
+  let sourceMap;
+  if (sources instanceof Map && sources.__axCanonicalMap === true) {
+    sourceMap = sources;
+  } else {
+    sourceMap = new Map();
+    const rawEntries = sources instanceof Map
+      ? [...sources.entries()]
+      : (Array.isArray(sources) ? sources : Object.values(sources || {})).filter(Boolean).map((s) => [s.id, s]);
+    for (const [k, s] of rawEntries) {
+      if (!s || typeof s !== 'object') continue;
+      const cid = s.id || k;
+      sourceMap.set(k, s);
+      sourceMap.set(cid, s);
+      if (typeof s['citation-key'] === 'string' && s['citation-key'].trim() && !sourceMap.has(s['citation-key'].trim())) {
+        sourceMap.set(s['citation-key'].trim(), s);
+      }
     }
   }
 
-  const knownKeys = new Set(sourceMap.keys());
-  const parsedClusters = parseCitations(text, { knownKeys });
+  const parsedClusters = parseCitations(text, { knownKeys: sourceMap });
 
   // Resolve all cited items to canonical source.id so citation-key aliases never duplicate works
   const citedIds = new Set();
+  const citedSourceMap = new Map();
   const chapterCitedIds = [];
   const chapterCitedSet = new Set();
 
+  function addCitedSource(key) {
+    const s = sourceMap.get(key);
+    if (!s) return null;
+    citedIds.add(s.id);
+    if (!citedSourceMap.has(s.id)) citedSourceMap.set(s.id, s);
+    if (key !== s.id && !citedSourceMap.has(key)) citedSourceMap.set(key, s);
+    return s;
+  }
+
   if (allManuscriptCitedIds) {
-    for (const k of allManuscriptCitedIds) {
-      const s = sourceMap.get(k);
-      if (s) citedIds.add(s.id);
-    }
+    for (const k of allManuscriptCitedIds) addCitedSource(k);
   }
   for (const pc of priorClusters) {
-    for (const it of pc.items || []) {
-      const s = sourceMap.get(it.key);
-      if (s) citedIds.add(s.id);
-    }
+    for (const it of pc.items || []) addCitedSource(it.key);
   }
   for (const cluster of parsedClusters) {
     for (const it of cluster.items) {
-      const s = sourceMap.get(it.key);
-      if (s) {
-        citedIds.add(s.id);
-        if (!chapterCitedSet.has(s.id)) {
-          chapterCitedSet.add(s.id);
-          chapterCitedIds.push(s.id);
-        }
+      const s = addCitedSource(it.key);
+      if (s && !chapterCitedSet.has(s.id)) {
+        chapterCitedSet.add(s.id);
+        chapterCitedIds.push(s.id);
       }
     }
   }
@@ -733,7 +764,7 @@ export function renderManuscriptCitationsSync(
   const processor = createCslProcessor({
     styleXml,
     styleId,
-    sources: sourceMap,
+    sources: citedSourceMap,
     localeXml,
     citedIds,
   });
@@ -851,10 +882,24 @@ export function renderManuscriptCitationsSync(
   }
 
   const renderedCitations = renderedByIndex;
-  const bibliography = processor.formatBibliography(chapterCitedIds);
-  const manuscriptBibliography = (priorClusters.length || allManuscriptCitedIds?.size)
-    ? processor.formatBibliography([...citedIds])
-    : bibliography;
+  const allCitedOrdered = [...citedIds];
+  let manuscriptBibCacheKey = null;
+  if (bibCacheScope && allCitedOrdered.length > 0) {
+    const styleHash = crypto.createHash('sha1').update(String(styleXml || '')).digest('hex').slice(0, 12);
+    manuscriptBibCacheKey = `${bibCacheScope}\0${styleId}\0${styleHash}\0${allCitedOrdered.join('\u001f')}`;
+  }
+
+  let bibliography;
+  let manuscriptBibliography;
+  if (priorClusters.length || allManuscriptCitedIds?.size) {
+    manuscriptBibliography = formatBibliographyCached(processor, allCitedOrdered, manuscriptBibCacheKey);
+    bibliography = chapterCitedSet.size === allCitedOrdered.length
+      ? manuscriptBibliography
+      : manuscriptBibliography.filter((entry) => chapterCitedSet.has(entry.id));
+  } else {
+    bibliography = formatBibliographyCached(processor, chapterCitedIds, manuscriptBibCacheKey);
+    manuscriptBibliography = bibliography;
+  }
 
   // Build renderedMarkdown (preserving user text verbatim, splicing citations)
   // and safely escaped renderedHtml (escaping all non-citation user text so raw HTML cannot execute)
@@ -955,6 +1000,7 @@ export async function renderManuscriptCitations(
     priorClusters = [],
     allManuscriptCitedIds = null,
     archiveDir = null,
+    bibCacheScope = null,
   } = {}
 ) {
   let xml = styleXml;
@@ -972,6 +1018,7 @@ export async function renderManuscriptCitations(
     firstNote,
     priorClusters,
     allManuscriptCitedIds,
+    bibCacheScope,
   });
 }
 
@@ -985,44 +1032,101 @@ async function readJsonBomSafe(filePath) {
   }
 }
 
-async function loadArchiveSourcesMap(archiveDir) {
-  const map = new Map();
-  const dirs = [
-    safeResolve(archiveDir, 'sources'),
-    safeResolve(archiveDir, 'scholar', 'sources'),
-  ];
-  for (const dir of dirs) {
-    let entries;
-    try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const d of entries) {
-      if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
-      try {
-        const data = await readJsonBomSafe(safeResolve(dir, d.name));
-        if (data && typeof data === 'object' && !Array.isArray(data)) {
-          const id = data.id || path.basename(d.name, '.json');
-          const record = { ...data, id };
-          map.set(id, record);
-          if (typeof data['citation-key'] === 'string' && data['citation-key'].trim() && !map.has(data['citation-key'].trim())) {
-            map.set(data['citation-key'].trim(), record);
-          }
-        }
-      } catch {
-        // Ignore malformed source JSON files
+const CHAPTER_PARSE_CACHE = new Map();
+const MAX_CHAPTER_PARSE_CACHE = 256;
+
+export function parseChapterMarkdown(markdown, { knownKeys = null } = {}) {
+  const text = String(markdown ?? '');
+  const clusters = parseCitations(text, { knownKeys });
+  const { existingLabels, ordered } = orderClustersInReadingOrder(text, clusters);
+  let nonFootnoteCount = 0;
+  const citedKeys = [];
+  const seenKeys = new Set();
+  for (const entry of ordered) {
+    if (!entry.inFootnote) nonFootnoteCount += 1;
+    for (const it of entry.cluster.items) {
+      if (!seenKeys.has(it.key)) {
+        seenKeys.add(it.key);
+        citedKeys.push(it.key);
       }
     }
   }
-  return map;
+  return { clusters, existingLabels, ordered, nonFootnoteCount, citedKeys };
+}
+
+export async function parseChapterFileCached(filePath, { knownKeys = null, keysVersion = 0 } = {}) {
+  let st;
+  try {
+    st = await fs.stat(filePath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return { clusters: [], existingLabels: new Set(), ordered: [], nonFootnoteCount: 0, citedKeys: [] };
+    }
+    throw err;
+  }
+
+  const cached = CHAPTER_PARSE_CACHE.get(filePath);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size && cached.keysVersion === keysVersion) {
+    CHAPTER_PARSE_CACHE.delete(filePath);
+    CHAPTER_PARSE_CACHE.set(filePath, cached);
+    return cached.parsed;
+  }
+
+  const md = await fs.readFile(filePath, 'utf8');
+  const parsed = parseChapterMarkdown(md, { knownKeys });
+  if (CHAPTER_PARSE_CACHE.size >= MAX_CHAPTER_PARSE_CACHE) {
+    CHAPTER_PARSE_CACHE.delete(CHAPTER_PARSE_CACHE.keys().next().value);
+  }
+  CHAPTER_PARSE_CACHE.set(filePath, {
+    mtimeMs: st.mtimeMs,
+    size: st.size,
+    keysVersion,
+    parsed,
+  });
+  return parsed;
+}
+
+async function loadArchiveSourcesMapWithVersion(archiveDir) {
+  const { sourceMap: scholarMap, version } = await getCachedSourcesMap(archiveDir);
+  const legacyDir = safeResolve(archiveDir, 'sources');
+  let legacyEntries = null;
+  try {
+    legacyEntries = await fs.readdir(legacyDir, { withFileTypes: true });
+  } catch {
+    // Fast path: no legacy <archive>/sources/ directory, reuse cached Map directly without copying.
+    scholarMap.__axCanonicalMap = true;
+    return { sourceMap: scholarMap, version };
+  }
+
+  const map = new Map();
+  for (const d of legacyEntries) {
+    if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
+    try {
+      const data = await readJsonBomSafe(safeResolve(legacyDir, d.name));
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        const id = data.id || path.basename(d.name, '.json');
+        const record = { ...data, id };
+        map.set(id, record);
+        if (typeof data['citation-key'] === 'string' && data['citation-key'].trim() && !map.has(data['citation-key'].trim())) {
+          map.set(data['citation-key'].trim(), record);
+        }
+      }
+    } catch {
+      // Ignore malformed source JSON files
+    }
+  }
+  for (const [k, v] of scholarMap.entries()) {
+    map.set(k, v);
+  }
+  map.__axCanonicalMap = true;
+  return { sourceMap: map, version: `${version}:legacy:${legacyEntries.length}` };
 }
 
 /**
  * Collect citation clusters and note count from all chapters preceding `chapterId` in a manuscript
  * so note numbers, subsequent/ibid position state, and manuscriptBibliography carry cleanly across chapters.
  */
-export async function collectPriorChapterState(archiveDir, manuscriptId, chapterId, knownKeys) {
+export async function collectPriorChapterState(archiveDir, manuscriptId, chapterId, knownKeys, keysVersion = 0) {
   if (!archiveDir || !manuscriptId || !chapterId) {
     return { firstNote: 1, priorClusters: [], allManuscriptCitedIds: null };
   }
@@ -1040,32 +1144,33 @@ export async function collectPriorChapterState(archiveDir, manuscriptId, chapter
     return false;
   });
 
-  // Collect all cited keys across the entire manuscript so year-suffix disambiguation stays consistent across chapters.
+  // Collect all cited keys across other chapters in parallel so year-suffix disambiguation stays consistent
+  // while the live markdown for `targetIdx` remains authoritative for that chapter.
+  const chapterParses = await Promise.all(
+    sorted.map(async (ch, idx) => {
+      if (!ch.file || idx === targetIdx) return null;
+      try {
+        return await parseChapterFileCached(safeResolve(msDir, ch.file), { knownKeys, keysVersion });
+      } catch {
+        return null;
+      }
+    })
+  );
+
   const allManuscriptCitedIds = new Set();
   let noteOffset = 1;
   const priorClusters = [];
 
-  for (let idx = 0; idx < sorted.length; idx++) {
-    const ch = sorted[idx];
-    if (!ch.file) continue;
-    try {
-      const md = await fs.readFile(safeResolve(msDir, ch.file), 'utf8');
-      const cites = parseCitations(md, { knownKeys });
-      const { defRanges, firstRefOffset } = scanUserFootnotes(md);
+  for (let idx = 0; idx < chapterParses.length; idx++) {
+    const parsed = chapterParses[idx];
+    if (!parsed) continue;
+    for (const k of parsed.citedKeys) allManuscriptCitedIds.add(k);
 
-      for (const c of cites) {
-        for (const it of c.items) allManuscriptCitedIds.add(it.key);
+    if (targetIdx !== -1 && idx < targetIdx) {
+      for (const { cluster, inFootnote } of parsed.ordered) {
+        priorClusters.push({ ...cluster, inFootnote });
+        if (!inFootnote) noteOffset += 1;
       }
-
-      if (targetIdx !== -1 && idx < targetIdx) {
-        const { ordered } = orderClustersInReadingOrder(md, cites);
-        for (const { cluster, inFootnote } of ordered) {
-          priorClusters.push({ ...cluster, inFootnote });
-          if (!inFootnote) noteOffset += 1;
-        }
-      }
-    } catch {
-      // Skip unreadable chapter
     }
   }
 
@@ -1085,14 +1190,13 @@ export async function renderManuscriptCitationsForArchive(
     firstNote = null,
   } = {}
 ) {
-  const sources = await loadArchiveSourcesMap(archiveDir);
-  const knownKeys = new Set(sources.keys());
+  const { sourceMap: sources, version: keysVersion } = await loadArchiveSourcesMapWithVersion(archiveDir);
   let resolvedFirstNote = firstNote;
   let priorClusters = [];
   let allManuscriptCitedIds = null;
 
   if (manuscriptId && chapterId) {
-    const prior = await collectPriorChapterState(archiveDir, manuscriptId, chapterId, knownKeys);
+    const prior = await collectPriorChapterState(archiveDir, manuscriptId, chapterId, sources, keysVersion);
     priorClusters = prior.priorClusters;
     allManuscriptCitedIds = prior.allManuscriptCitedIds;
     if (resolvedFirstNote == null) {
@@ -1107,5 +1211,6 @@ export async function renderManuscriptCitationsForArchive(
     priorClusters,
     allManuscriptCitedIds,
     archiveDir,
+    bibCacheScope: `${path.resolve(archiveDir).toLowerCase()}\0${keysVersion}`,
   });
 }

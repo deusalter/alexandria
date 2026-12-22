@@ -1,3 +1,4 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -438,42 +439,19 @@ export function sourceFilePath(archiveDir, id) {
   return safeResolve(archiveDir, 'scholar', 'sources', `${id}.json`);
 }
 
-function sourceQueryScore(source, q) {
-  const needle = foldText(q).trim();
+function entryQueryScore(entry, needle) {
   if (!needle) return 1;
 
-  const id = foldText(source.id);
-  const title = foldText(source.title);
-  const shortTitle = foldText(source['title-short']);
-  const authors = foldText((source.author || []).map(formatNamePlain).join(' '));
-  const otherContributors = foldText([
-    ...(source.editor || []).map(formatNamePlain),
-    ...(source.translator || []).map(formatNamePlain),
-  ].join(' '));
-
-  if (id === needle) return 100;
-  if (title === needle || shortTitle === needle) return 95;
-  if (id.startsWith(needle)) return 90;
-  if (title.startsWith(needle) || shortTitle.startsWith(needle)) return 85;
-  if (authors.startsWith(needle)) return 80;
-  if (title.includes(needle) || shortTitle.includes(needle)) return 70;
-  if (authors.includes(needle)) return 65;
-  if (id.includes(needle)) return 60;
-  if (otherContributors.includes(needle)) return 50;
-
-  const rest = foldText([
-    source['container-title'],
-    source['collection-title'],
-    source.publisher,
-    source.DOI,
-    source.ISBN,
-    source.ISSN,
-    source.note,
-    source.keyword,
-  ]
-    .filter(Boolean)
-    .join(' '));
-  return rest.includes(needle) ? 30 : 0;
+  if (entry.foldedId === needle || (entry.foldedKey && entry.foldedKey === needle)) return 100;
+  if (entry.foldedTitle === needle || entry.foldedShortTitle === needle) return 95;
+  if (entry.foldedId.startsWith(needle) || (entry.foldedKey && entry.foldedKey.startsWith(needle))) return 90;
+  if (entry.foldedTitle.startsWith(needle) || entry.foldedShortTitle.startsWith(needle)) return 85;
+  if (entry.foldedAuthors.startsWith(needle)) return 80;
+  if (entry.foldedTitle.includes(needle) || entry.foldedShortTitle.includes(needle)) return 70;
+  if (entry.foldedAuthors.includes(needle)) return 65;
+  if (entry.foldedId.includes(needle) || (entry.foldedKey && entry.foldedKey.includes(needle))) return 60;
+  if (entry.foldedContrib.includes(needle)) return 50;
+  return entry.foldedRest.includes(needle) ? 30 : 0;
 }
 
 /**
@@ -497,43 +475,492 @@ export function formatSourcePickerRow(source) {
   };
 }
 
-export async function listSources(archiveDir, filter = {}) {
-  const dir = sourcesDir(archiveDir);
-  const entries = (await safeReadDir(dir))
-    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
-    .map((d) => d.name)
-    .sort(naturalSort);
+// ---------------------------------------------------------------------------
+// Per-archive pre-indexed in-memory source cache (plain files remain the source of truth)
+// ---------------------------------------------------------------------------
 
-  const scored = [];
-  const hasQuery = Boolean(filter.q && String(filter.q).trim());
-  for (const name of entries) {
-    let data;
+const SOURCE_CACHE = new Map();
+const MAX_SOURCE_CACHES = 16;
+const READ_BATCH_CONCURRENCY = 64;
+
+function buildIndexedEntry(data, diskId) {
+  const id = data.id || diskId;
+  const rawKey = typeof data['citation-key'] === 'string' ? data['citation-key'].trim() : '';
+  const workId = data['x-alexandria']?.workId || null;
+  const hasAttach = Array.isArray(data['x-alexandria']?.attachments) && data['x-alexandria'].attachments.length > 0;
+  const rawPicker = formatSourcePickerRow(data);
+  if (rawKey) rawPicker.key = rawKey;
+  const finalPickerRow = Object.freeze(rawPicker);
+  return {
+    id,
+    diskId,
+    lowerDiskId: diskId.toLowerCase(),
+    rawKey,
+    data,
+    pickerRow: finalPickerRow,
+    type: data.type || 'document',
+    workId,
+    hasFile: Boolean(workId || hasAttach),
+    sortRank: 0,
+    foldedId: foldText(id),
+    foldedKey: rawKey ? foldText(rawKey) : '',
+    foldedTitle: foldText(data.title),
+    foldedShortTitle: foldText(data['title-short']),
+    foldedAuthors: foldText((data.author || []).map(formatNamePlain).join(' ')),
+    foldedContrib: foldText([
+      ...(data.editor || []).map(formatNamePlain),
+      ...(data.translator || []).map(formatNamePlain),
+    ].join(' ')),
+    foldedRest: foldText([
+      data['container-title'],
+      data['collection-title'],
+      data.publisher,
+      data.DOI,
+      data.ISBN,
+      data.ISSN,
+      data.note,
+      data.keyword,
+    ].filter(Boolean).join(' ')),
+  };
+}
+
+function closeCacheWatcher(cache) {
+  if (!cache || !cache.watcher) return;
+  try {
+    cache.watcher.close();
+  } catch {
+    // Ignore already-closed watcher errors
+  }
+  cache.watcher = null;
+}
+
+export function closeSourceCache(archiveDir = null) {
+  if (archiveDir == null) {
+    for (const cache of SOURCE_CACHE.values()) closeCacheWatcher(cache);
+    SOURCE_CACHE.clear();
+    return;
+  }
+  const key = archiveGenKey(archiveDir);
+  const cache = SOURCE_CACHE.get(key);
+  if (cache) {
+    closeCacheWatcher(cache);
+    SOURCE_CACHE.delete(key);
+  }
+}
+
+function attachCacheWatcher(cache) {
+  if (cache.watcher || !cache.dirExists) return;
+  try {
+    const w = fsSync.watch(cache.dir, { persistent: false }, (eventType, filename) => {
+      if (!fsSync.existsSync(cache.dir)) {
+        closeCacheWatcher(cache);
+        cache.fullDirty = true;
+        return;
+      }
+      if (!filename) {
+        cache.fullDirty = true;
+        return;
+      }
+      const name = String(filename);
+      if (name.startsWith('.')) return; // ignore atomicWriteJson .tmp-* files
+      if (name.toLowerCase().endsWith('.json')) {
+        cache.dirtyFiles.add(name);
+      } else if (eventType === 'rename') {
+        cache.fullDirty = true;
+      }
+    });
+    w.on('error', () => {
+      closeCacheWatcher(cache);
+      cache.fullDirty = true;
+    });
+    if (typeof w.unref === 'function') w.unref();
+    cache.watcher = w;
+  } catch {
+    // Watchers may be unavailable on some filesystems or under descriptor limits; stat fallback remains active.
+    cache.watcher = null;
+  }
+}
+
+async function readSourceEntryFile(dir, fileName) {
+  const filePath = safeResolve(dir, fileName);
+  let raw;
+  try {
+    raw = await fs.readFile(filePath, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    return null;
+  }
+  let data;
+  try {
+    data = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const diskId = path.basename(fileName, path.extname(fileName));
+  if (!data.id) data.id = diskId;
+  return buildIndexedEntry(data, diskId);
+}
+
+function rebuildDerivedMaps(cache) {
+  const entries = cache.entries;
+  for (let i = 0; i < entries.length; i++) {
+    entries[i].sortRank = i;
+  }
+  cache.sourceMap = new Map();
+  cache.byWorkId = new Map();
+  for (const e of entries) {
+    cache.sourceMap.set(e.id, e.data);
+    if (e.rawKey && !cache.sourceMap.has(e.rawKey)) {
+      cache.sourceMap.set(e.rawKey, e.data);
+    }
+    if (e.workId) {
+      let bucket = cache.byWorkId.get(e.workId);
+      if (!bucket) {
+        bucket = [];
+        cache.byWorkId.set(e.workId, bucket);
+      }
+      bucket.push(e);
+    }
+  }
+}
+
+function binaryInsertIndex(entries, entry) {
+  let lo = 0;
+  let hi = entries.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const cmp = naturalSort(entries[mid].id, entry.id);
+    if (cmp < 0 || (cmp === 0 && naturalSort(entries[mid].diskId, entry.diskId) < 0)) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+function removeEntryFromCache(cache, lowerDiskId) {
+  const prev = cache.byDiskId.get(lowerDiskId);
+  if (!prev) return false;
+  cache.byDiskId.delete(lowerDiskId);
+  const idx = cache.entries.indexOf(prev);
+  if (idx !== -1) cache.entries.splice(idx, 1);
+  return true;
+}
+
+function upsertEntryInCache(cache, entry) {
+  removeEntryFromCache(cache, entry.lowerDiskId);
+  cache.byDiskId.set(entry.lowerDiskId, entry);
+  const insertAt = binaryInsertIndex(cache.entries, entry);
+  cache.entries.splice(insertAt, 0, entry);
+}
+
+function getOrCreateCache(archiveDir) {
+  const key = archiveGenKey(archiveDir);
+  let cache = SOURCE_CACHE.get(key);
+  if (cache) {
+    // Refresh LRU order
+    SOURCE_CACHE.delete(key);
+    SOURCE_CACHE.set(key, cache);
+    return cache;
+  }
+  if (SOURCE_CACHE.size >= MAX_SOURCE_CACHES) {
+    const oldestKey = SOURCE_CACHE.keys().next().value;
+    const oldest = SOURCE_CACHE.get(oldestKey);
+    closeCacheWatcher(oldest);
+    SOURCE_CACHE.delete(oldestKey);
+  }
+  cache = {
+    key,
+    archiveDir,
+    dir: sourcesDir(archiveDir),
+    dirExists: false,
+    dirMtimeMs: 0,
+    dirCtimeMs: 0,
+    loadedGen: -1,
+    fullDirty: true,
+    dirtyFiles: new Set(),
+    watcher: null,
+    entries: [],
+    byDiskId: new Map(),
+    byWorkId: new Map(),
+    sourceMap: new Map(),
+    version: 0,
+    loadPromise: null,
+  };
+  SOURCE_CACHE.set(key, cache);
+  return cache;
+}
+
+async function fullReloadCache(cache) {
+  for (let pass = 0; pass < 3; pass++) {
+    const startGen = getArchiveGeneration(cache.archiveDir);
+    cache.dirtyFiles.clear();
+
+    let st = null;
     try {
-      data = await readJsonIfExists(safeResolve(dir, name), null);
-    } catch {
+      st = await fs.stat(cache.dir);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        closeCacheWatcher(cache);
+        cache.dirExists = false;
+        cache.dirMtimeMs = 0;
+        cache.dirCtimeMs = 0;
+        cache.entries = [];
+        cache.byDiskId.clear();
+        cache.byWorkId.clear();
+        cache.sourceMap = new Map();
+        cache.loadedGen = startGen;
+        cache.fullDirty = false;
+        cache.version += 1;
+        return;
+      }
+      throw err;
+    }
+
+    cache.dirExists = true;
+    cache.dirMtimeMs = st.mtimeMs;
+    cache.dirCtimeMs = st.ctimeMs;
+    attachCacheWatcher(cache);
+
+    const fileNames = (await safeReadDir(cache.dir))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .map((d) => d.name);
+
+    const loaded = new Array(fileNames.length);
+    let cursor = 0;
+    const workers = Math.min(READ_BATCH_CONCURRENCY, Math.max(fileNames.length, 1));
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        while (cursor < fileNames.length) {
+          const i = cursor++;
+          loaded[i] = await readSourceEntryFile(cache.dir, fileNames[i]);
+        }
+      })
+    );
+
+    // If an internal write occurred mid-scan, reload so we never serve stale data from an earlier snapshot.
+    if (getArchiveGeneration(cache.archiveDir) !== startGen) {
       continue;
     }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
-    if (!data.id) data.id = path.basename(name, '.json');
 
-    if (filter.type && data.type !== filter.type) continue;
-    if (filter.workId && data['x-alexandria']?.workId !== filter.workId) continue;
-    if (filter.hasFile === true) {
-      const hasWork = Boolean(data['x-alexandria']?.workId);
-      const hasAttach = Array.isArray(data['x-alexandria']?.attachments) && data['x-alexandria'].attachments.length > 0;
-      if (!hasWork && !hasAttach) continue;
+    const validEntries = [];
+    const byDiskId = new Map();
+    for (const entry of loaded) {
+      if (!entry) continue;
+      validEntries.push(entry);
+      byDiskId.set(entry.lowerDiskId, entry);
     }
-    const score = hasQuery ? sourceQueryScore(data, filter.q) : 0;
-    if (hasQuery && score === 0) continue;
-    scored.push({ data, score });
+    validEntries.sort((a, b) => naturalSort(a.id, b.id) || naturalSort(a.diskId, b.diskId));
+
+    cache.entries = validEntries;
+    cache.byDiskId = byDiskId;
+    rebuildDerivedMaps(cache);
+    cache.loadedGen = startGen;
+    cache.fullDirty = false;
+    cache.version += 1;
+    return;
+  }
+  cache.fullDirty = true;
+}
+
+async function refreshDirtyFiles(cache) {
+  const files = [...cache.dirtyFiles];
+  cache.dirtyFiles.clear();
+  if (files.length > 64) {
+    cache.fullDirty = true;
+    await fullReloadCache(cache);
+    return;
+  }
+  const results = await Promise.all(
+    files.map(async (name) => ({
+      name,
+      diskId: path.basename(name, path.extname(name)),
+      entry: await readSourceEntryFile(cache.dir, name),
+    }))
+  );
+  let changed = false;
+  for (const { diskId, entry } of results) {
+    const lowerDiskId = diskId.toLowerCase();
+    if (!entry) {
+      if (removeEntryFromCache(cache, lowerDiskId)) changed = true;
+    } else {
+      upsertEntryInCache(cache, entry);
+      changed = true;
+    }
+  }
+  if (changed) {
+    rebuildDerivedMaps(cache);
+    cache.version += 1;
+  }
+}
+
+async function ensureSourceCache(archiveDir) {
+  const cache = getOrCreateCache(archiveDir);
+  if (cache.loadPromise) {
+    await cache.loadPromise;
   }
 
-  if (hasQuery) {
-    scored.sort((a, b) => b.score - a.score || naturalSort(a.data.id, b.data.id));
-  } else {
-    scored.sort((a, b) => naturalSort(a.data.id, b.data.id));
+  const currentGen = getArchiveGeneration(archiveDir);
+  if (cache.loadedGen !== currentGen) {
+    cache.fullDirty = true;
   }
-  return scored.map((s) => s.data);
+
+  let st = null;
+  try {
+    st = await fs.stat(cache.dir);
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') throw err;
+  }
+
+  if (!st) {
+    if (cache.dirExists || cache.fullDirty) {
+      closeCacheWatcher(cache);
+      cache.dirExists = false;
+      cache.dirMtimeMs = 0;
+      cache.dirCtimeMs = 0;
+      cache.entries = [];
+      cache.byDiskId.clear();
+      cache.byWorkId.clear();
+      cache.sourceMap = new Map();
+      cache.dirtyFiles.clear();
+      cache.loadedGen = currentGen;
+      cache.fullDirty = false;
+      cache.version += 1;
+    }
+    return cache;
+  }
+
+  if (!cache.dirExists) {
+    cache.fullDirty = true;
+  } else if (st.mtimeMs !== cache.dirMtimeMs || st.ctimeMs !== cache.dirCtimeMs) {
+    if (cache.dirtyFiles.size === 0 || !cache.watcher) {
+      cache.fullDirty = true;
+    }
+    cache.dirMtimeMs = st.mtimeMs;
+    cache.dirCtimeMs = st.ctimeMs;
+  }
+
+  if (cache.fullDirty) {
+    const p = fullReloadCache(cache).finally(() => {
+      if (cache.loadPromise === p) cache.loadPromise = null;
+    });
+    cache.loadPromise = p;
+    await p;
+    if (cache.dirtyFiles.size > 0 && !cache.fullDirty) {
+      await refreshDirtyFiles(cache);
+    }
+    return cache;
+  }
+
+  if (cache.dirtyFiles.size > 0) {
+    const p = refreshDirtyFiles(cache).finally(() => {
+      if (cache.loadPromise === p) cache.loadPromise = null;
+    });
+    cache.loadPromise = p;
+    await p;
+  }
+
+  return cache;
+}
+
+async function syncCacheAfterWrite(archiveDir, { saved = null, removedDiskId = null, newGen = null } = {}) {
+  const key = archiveGenKey(archiveDir);
+  const cache = SOURCE_CACHE.get(key);
+  if (!cache || cache.fullDirty) return;
+
+  if (removedDiskId) {
+    removeEntryFromCache(cache, removedDiskId.toLowerCase());
+    cache.dirtyFiles.delete(`${removedDiskId}.json`);
+  }
+  if (saved) {
+    const entry = buildIndexedEntry(saved, saved.id);
+    upsertEntryInCache(cache, entry);
+    cache.dirtyFiles.delete(`${saved.id}.json`);
+  }
+  rebuildDerivedMaps(cache);
+  cache.version += 1;
+
+  if (newGen != null && cache.loadedGen + 1 === newGen) {
+    cache.loadedGen = newGen;
+  } else {
+    cache.fullDirty = true;
+  }
+
+  try {
+    const st = await fs.stat(cache.dir);
+    cache.dirExists = true;
+    cache.dirMtimeMs = st.mtimeMs;
+    cache.dirCtimeMs = st.ctimeMs;
+    attachCacheWatcher(cache);
+  } catch {
+    // Ignore stat errors; next read will reconcile.
+  }
+}
+
+function queryCacheEntries(cache, filter = {}) {
+  const hasQuery = Boolean(filter.q && String(filter.q).trim());
+  const needle = hasQuery ? foldText(filter.q).trim() : '';
+  const hasType = Boolean(filter.type);
+  const hasWorkId = Boolean(filter.workId);
+  const wantHasFile = filter.hasFile === true;
+
+  // Fast path: filter by workId uses O(1) index
+  const baseList = hasWorkId ? (cache.byWorkId.get(filter.workId) || []) : cache.entries;
+
+  if (!hasQuery && !hasType && !wantHasFile) {
+    return baseList;
+  }
+
+  if (!hasQuery) {
+    const out = [];
+    for (let i = 0; i < baseList.length; i++) {
+      const e = baseList[i];
+      if (hasType && e.type !== filter.type) continue;
+      if (wantHasFile && !e.hasFile) continue;
+      out.push(e);
+    }
+    return out;
+  }
+
+  const scored = [];
+  for (let i = 0; i < baseList.length; i++) {
+    const e = baseList[i];
+    if (hasType && e.type !== filter.type) continue;
+    if (wantHasFile && !e.hasFile) continue;
+    const score = entryQueryScore(e, needle);
+    if (score === 0) continue;
+    scored.push({ entry: e, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.entry.sortRank - b.entry.sortRank);
+  return scored.map((s) => s.entry);
+}
+
+export async function listSources(archiveDir, filter = {}) {
+  const cache = await ensureSourceCache(archiveDir);
+  const entries = queryCacheEntries(cache, filter);
+  return entries.map((e) => e.data);
+}
+
+export async function listSourcePickerRows(archiveDir, filter = {}) {
+  const cache = await ensureSourceCache(archiveDir);
+  const entries = queryCacheEntries(cache, filter);
+  return entries.map((e) => e.pickerRow);
+}
+
+export async function listSourcesWithPicker(archiveDir, filter = {}) {
+  const cache = await ensureSourceCache(archiveDir);
+  const entries = queryCacheEntries(cache, filter);
+  return {
+    sources: entries.map((e) => e.data),
+    picker: entries.map((e) => e.pickerRow),
+  };
+}
+
+export async function getCachedSourcesMap(archiveDir) {
+  const cache = await ensureSourceCache(archiveDir);
+  return { sourceMap: cache.sourceMap, version: cache.version };
 }
 
 /**
@@ -887,7 +1314,12 @@ async function createSourceUnlocked(archiveDir, input, { overwrite = false, rena
   await ensureDir(sourcesDir(archiveDir));
   const filePath = sourceFilePath(archiveDir, normalized.id);
   await atomicWriteJson(filePath, normalized);
-  bumpArchiveGeneration(archiveDir);
+  const nextGen = bumpArchiveGeneration(archiveDir);
+  await syncCacheAfterWrite(archiveDir, {
+    saved: normalized,
+    removedDiskId: overwrite ? collisionActualId : null,
+    newGen: nextGen,
+  });
   return normalized;
 }
 
@@ -1008,6 +1440,16 @@ export async function importSingleSource(
     await atomicWriteJson(filePath, normalized);
     const nextGen = bumpArchiveGeneration(archiveDir);
     idx.recordWrite(normalized, replacedId, nextGen);
+    if (batchIndex) {
+      const existingCache = SOURCE_CACHE.get(archiveGenKey(archiveDir));
+      if (existingCache) existingCache.fullDirty = true;
+    } else {
+      await syncCacheAfterWrite(archiveDir, {
+        saved: normalized,
+        removedDiskId: replacedId,
+        newGen: nextGen,
+      });
+    }
     if (batchCreatedIds) batchCreatedIds.add(normalized.id.toLowerCase());
     return { source: normalized, replacedId };
   });
@@ -1029,7 +1471,8 @@ export async function updateSource(archiveDir, id, patch) {
     const updated = normalizeSource(patch, { existingId: id, existing });
     const filePath = sourceFilePath(archiveDir, id);
     await atomicWriteJson(filePath, updated);
-    bumpArchiveGeneration(archiveDir);
+    const nextGen = bumpArchiveGeneration(archiveDir);
+    await syncCacheAfterWrite(archiveDir, { saved: updated, newGen: nextGen });
     return updated;
   });
 }
@@ -1044,7 +1487,8 @@ export async function deleteSource(archiveDir, id) {
 
     const filePath = sourceFilePath(archiveDir, id);
     const trashedTo = await moveToTrash(archiveDir, filePath, 'sources');
-    bumpArchiveGeneration(archiveDir);
+    const nextGen = bumpArchiveGeneration(archiveDir);
+    await syncCacheAfterWrite(archiveDir, { removedDiskId: id, newGen: nextGen });
     const filesDir = safeResolve(archiveDir, 'scholar', 'files', id);
     let trashedFilesTo = null;
     if (await pathExists(filesDir)) {

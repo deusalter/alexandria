@@ -1,0 +1,360 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { startServer } from '../server/index.mjs';
+import { closeSourceCache, listSources } from '../server/scholar/sources.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.error(`FAIL: ${name}\n  ${err?.stack || err}`);
+  }
+}
+
+async function httpJson(base, urlPath, opts = {}) {
+  const res = await fetch(`${base}${urlPath}`, {
+    ...opts,
+    headers: {
+      ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(opts.headers || {}),
+    },
+  });
+  const body = await res.json();
+  return { status: res.status, body };
+}
+
+const SOURCE_COUNT = 5000;
+const CHAPTER_COUNT = 10;
+const CITES_PER_CHAPTER = 60; // 600 citations total across ~100,000 words
+const SEARCH_BUDGET_MS = process.env.CI ? 100 : 50;
+const CITE_BUDGET_MS = process.env.CI ? 200 : 100;
+
+const SURNAMES = [
+  'Alvarez', 'Bauer', 'Chen', 'Diallo', 'Evans', 'Fox', 'Gruber', 'Havelock',
+  'Ibrahim', 'Jensen', 'Keller', 'Laurent', 'Manguel', 'Novak', 'Okafor', 'Pereira',
+  'Quinn', 'Richter', 'Sato', 'Tavares', 'Ueda', 'Vargas', 'Weber', 'Xu', 'Yates', 'Zimmermann',
+];
+const GIVEN = [
+  'Ada', 'Bruno', 'Clara', 'David', 'Elena', 'Felix', 'Grace', 'Hugo',
+  'Iris', 'Julian', 'Klara', 'Lukas', 'Maria', 'Nadia', 'Oscar', 'Paul',
+];
+const TOPICS = [
+  'Cartography', 'Archival Memory', 'Maritime Optics', 'Typography', 'Bookbinding',
+  'Chronometry', 'Botanical Illustration', 'Philology', 'Marginalia', 'Navigation',
+  'Hydrography', 'Manuscript Culture', 'Printing Presses', 'Paper Mills', 'Cataloguing',
+];
+
+function buildSyntheticSource(i) {
+  const num = String(i + 1).padStart(4, '0');
+  const family = SURNAMES[i % SURNAMES.length];
+  const given = GIVEN[Math.floor(i / SURNAMES.length) % GIVEN.length];
+  const topic = TOPICS[Math.floor(i / 7) % TOPICS.length];
+  const year = 1850 + (i % 175);
+  const id = `${family.toLowerCase()}-${year}-s${num}`;
+  return {
+    id,
+    type: i % 3 === 0 ? 'article-journal' : 'book',
+    title: `${topic} in the ${Math.floor(year / 10) * 10}s: Study ${num}`,
+    author: [{ family, given }],
+    ...(i % 3 === 0
+      ? { 'container-title': `Journal of ${topic}`, volume: String((i % 80) + 1), page: `${10 + (i % 90)}-${40 + (i % 90)}` }
+      : { publisher: 'Meridian Press', 'publisher-place': 'London' }),
+    issued: { 'date-parts': [[year]] },
+    'x-alexandria': {
+      created: '2026-01-01T00:00:00.000Z',
+      updated: '2026-01-01T00:00:00.000Z',
+    },
+  };
+}
+
+function buildChapterMarkdown(chapterIdx, sourceIds) {
+  // ~166 words per section * 60 sections = ~10,000 words and 60 citations per chapter
+  const sentence = 'The archivist inspected the foliation and compared the watermark against the register before entering the variant reading in the ledger. ';
+  const block = sentence.repeat(8); // ~160 words
+  const sections = [];
+  for (let c = 0; c < CITES_PER_CHAPTER; c++) {
+    // Mix repeated citations (for Ibid. and subsequent short forms) with distinct works across the 5,000-source library
+    const globalCite = chapterIdx * CITES_PER_CHAPTER + c;
+    const prevGlobal = Math.max(0, globalCite - 1);
+    const srcIdx = c % 5 === 1 ? (prevGlobal * 7) % sourceIds.length : (globalCite * 7) % sourceIds.length;
+    const key = sourceIds[srcIdx];
+    const page = 12 + (globalCite % 300);
+    sections.push(`${block}This passage records the earlier sighting [@${key}, p. ${page}].`);
+  }
+  return `# Chapter ${chapterIdx + 1}\n\n${sections.join('\n\n')}\n`;
+}
+
+async function writePool(items, concurrency, fn) {
+  let cursor = 0;
+  const workers = Math.min(concurrency, Math.max(items.length, 1));
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (cursor < items.length) {
+        const i = cursor++;
+        await fn(items[i], i);
+      }
+    })
+  );
+}
+
+async function run() {
+  const archiveDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-scholar-scale-'));
+  let srv = null;
+
+  try {
+    const sourcesDir = path.join(archiveDir, 'scholar', 'sources');
+    const msDir = path.join(archiveDir, 'manuscripts', 'ms-scale');
+    await fs.mkdir(sourcesDir, { recursive: true });
+    await fs.mkdir(msDir, { recursive: true });
+
+    const sourceIds = new Array(SOURCE_COUNT);
+    const sources = new Array(SOURCE_COUNT);
+    for (let i = 0; i < SOURCE_COUNT; i++) {
+      const s = buildSyntheticSource(i);
+      sources[i] = s;
+      sourceIds[i] = s.id;
+    }
+
+    // Add one distinctive uncited needle source (index 4999 > 600 * 7 so chapters 01..10 never cite it)
+    sources[4999] = {
+      id: 'quintilian-institutes-5000',
+      type: 'book',
+      title: 'Astrolabe Calibration in Northern Harbours',
+      author: [{ family: 'Quintilian', given: 'Marcus' }],
+      publisher: 'North Sea Press',
+      'publisher-place': 'Leiden',
+      issued: { 'date-parts': [[1974]] },
+      'x-alexandria': {
+        created: '2026-01-01T00:00:00.000Z',
+        updated: '2026-01-01T00:00:00.000Z',
+      },
+    };
+    sourceIds[4999] = sources[4999].id;
+
+    const tSetup = performance.now();
+    await writePool(sources, 64, async (s) => {
+      await fs.writeFile(path.join(sourcesDir, `${s.id}.json`), JSON.stringify(s), 'utf8');
+    });
+
+    const chaptersMeta = [];
+    const chapterTexts = [];
+    let totalWords = 0;
+    for (let ch = 0; ch < CHAPTER_COUNT; ch++) {
+      const num = ch + 1;
+      const file = `${String(num).padStart(2, '0')}.md`;
+      const md = buildChapterMarkdown(ch, sourceIds);
+      chapterTexts.push(md);
+      totalWords += md.split(/\s+/).filter(Boolean).length;
+      chaptersMeta.push({ id: `ms-scale/${String(num).padStart(2, '0')}`, n: num, title: `Chapter ${num}`, file });
+      await fs.writeFile(path.join(msDir, file), md, 'utf8');
+    }
+    await fs.writeFile(
+      path.join(msDir, 'manuscript.json'),
+      JSON.stringify({ id: 'ms-scale', title: 'Scale Manuscript', style: 'chicago-note-bibliography', chapters: chaptersMeta }),
+      'utf8'
+    );
+    const setupMs = Math.round(performance.now() - tSetup);
+    assert.ok(totalWords >= 95000, `Expected ~100,000 words, got ${totalWords}`);
+
+    srv = await startServer({ port: 0, archiveDir, host: '127.0.0.1' });
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    await check(`5,000 sources search while typing stays under 50 ms (setup ${setupMs} ms)`, async () => {
+      // Prime source cache once (simulates opening the archive)
+      const warm = await httpJson(base, '/api/sources?q=astrolabe');
+      assert.equal(warm.status, 200);
+      assert.equal(warm.body.length, 1);
+      assert.equal(warm.body[0].id, 'quintilian-institutes-5000');
+
+      const queries = ['astrolabe', 'quintilian', 'havelock', 'cartography', 'study 4998', 'maritime optics'];
+      let maxMs = 0;
+      const timings = [];
+      for (const q of queries) {
+        const t0 = performance.now();
+        const r = await httpJson(base, `/api/sources?q=${encodeURIComponent(q)}`);
+        const elapsed = performance.now() - t0;
+        assert.equal(r.status, 200);
+        assert.ok(r.body.length >= 1, `Expected hits for "${q}"`);
+        timings.push(`${q}=${elapsed.toFixed(1)}ms(${r.body.length})`);
+        if (elapsed > maxMs) maxMs = elapsed;
+      }
+
+      const tScholar = performance.now();
+      const sr = await httpJson(base, '/api/scholar/sources?q=astrolabe');
+      const scholarMs = performance.now() - tScholar;
+      assert.equal(sr.status, 200);
+      assert.equal(sr.body.picker.length, 1);
+      assert.equal(sr.body.sources[0].id, 'quintilian-institutes-5000');
+
+      console.log(`  metrics: /api/sources [${timings.join(', ')}], /api/scholar/sources=${scholarMs.toFixed(1)}ms (5,000 sources)`);
+      assert.ok(maxMs < SEARCH_BUDGET_MS, `Expected /api/sources?q= under ${SEARCH_BUDGET_MS} ms, got ${maxMs.toFixed(1)} ms`);
+      assert.ok(scholarMs < SEARCH_BUDGET_MS, `Expected /api/scholar/sources?q= under ${SEARCH_BUDGET_MS} ms, got ${scholarMs.toFixed(1)} ms`);
+    });
+
+    await check('100,000-word manuscript (600 citations) chapter render stays under 100 ms with accurate numbering and bibliography', async () => {
+      const ch10Key = '10';
+      const ch10Text = chapterTexts[9];
+
+      // First call warms chapter parse cache for unchanged chapters 01..09
+      const first = await httpJson(base, '/api/manuscripts/ms-scale/citations', {
+        method: 'POST',
+        body: JSON.stringify({ texts: { [ch10Key]: ch10Text } }),
+      });
+      assert.equal(first.status, 200);
+      assert.equal(first.body.chapters[ch10Key].length, CITES_PER_CHAPTER);
+      // 9 earlier chapters * 60 citations = 540 prior notes -> chapter 10 starts at note 541 and ends at 600
+      assert.equal(first.body.chapters[ch10Key][0].noteNumber, 541);
+      assert.equal(first.body.chapters[ch10Key][CITES_PER_CHAPTER - 1].noteNumber, 600);
+      assert.equal(first.body.chapters[ch10Key][1].note.startsWith('Ibid.'), true, `Expected Ibid., got: ${first.body.chapters[ch10Key][1].note}`);
+      assert.ok(first.body.works.length >= 400, `Expected full manuscript bibliography (>=400 distinct works), got ${first.body.works.length}`);
+
+      // Simulate typing edits in chapter 10 (different text each keystroke, no full cache hit on chapter 10)
+      const editedCh10 = ch10Text + '\nA new sentence added while typing in the draft.\n';
+      const tBatch = performance.now();
+      const second = await httpJson(base, '/api/manuscripts/ms-scale/citations', {
+        method: 'POST',
+        body: JSON.stringify({ texts: { [ch10Key]: editedCh10 } }),
+      });
+      const batchMs = performance.now() - tBatch;
+      assert.equal(second.status, 200);
+      assert.equal(second.body.chapters[ch10Key].length, CITES_PER_CHAPTER);
+      assert.equal(second.body.chapters[ch10Key][0].noteNumber, 541);
+      assert.equal(second.body.chapters[ch10Key][CITES_PER_CHAPTER - 1].noteNumber, 600);
+
+      // Also verify /api/scholar/citations/render on chapter 10 with manuscriptId + chapterId
+      const tRender = performance.now();
+      const rendered = await httpJson(base, '/api/scholar/citations/render', {
+        method: 'POST',
+        body: JSON.stringify({
+          markdown: editedCh10,
+          style: 'chicago-note-bibliography',
+          manuscriptId: 'ms-scale',
+          chapterId: '10',
+        }),
+      });
+      const renderMs = performance.now() - tRender;
+      assert.equal(rendered.status, 200);
+      assert.equal(rendered.body.firstNote, 541);
+      assert.equal(rendered.body.nextNote, 601);
+      assert.equal(rendered.body.citations.length, CITES_PER_CHAPTER);
+
+      // Also verify adding a brand-new citation (uncached bibliography recompute) stays under 100 ms
+      const withNewCite = editedCh10 + '\nCompare also [@quintilian-institutes-5000, p. 88].\n';
+      const tNewCite = performance.now();
+      const third = await httpJson(base, '/api/manuscripts/ms-scale/citations', {
+        method: 'POST',
+        body: JSON.stringify({ texts: { [ch10Key]: withNewCite } }),
+      });
+      const newCiteMs = performance.now() - tNewCite;
+      assert.equal(third.status, 200);
+      assert.equal(third.body.chapters[ch10Key].length, CITES_PER_CHAPTER + 1);
+      assert.equal(third.body.chapters[ch10Key][CITES_PER_CHAPTER].noteNumber, 601);
+      assert.equal(third.body.works.length, second.body.works.length + 1);
+
+      console.log(
+        `  metrics: batch=${batchMs.toFixed(1)}ms (server ${second.body.ms}ms), newCite=${newCiteMs.toFixed(1)}ms (server ${third.body.ms}ms), scholar/render=${renderMs.toFixed(1)}ms (server ${rendered.body.ms}ms), works=${third.body.works.length}`
+      );
+      assert.ok(batchMs < CITE_BUDGET_MS, `Expected POST /api/manuscripts/:id/citations under ${CITE_BUDGET_MS} ms, got ${batchMs.toFixed(1)} ms`);
+      assert.ok(newCiteMs < CITE_BUDGET_MS, `Expected POST /api/manuscripts/:id/citations (new cite) under ${CITE_BUDGET_MS} ms, got ${newCiteMs.toFixed(1)} ms`);
+      assert.ok(renderMs < CITE_BUDGET_MS, `Expected POST /api/scholar/citations/render under ${CITE_BUDGET_MS} ms, got ${renderMs.toFixed(1)} ms`);
+    });
+
+    await check('source cache stays faithful to API writes and external edits on plain files', async () => {
+      // 1. API create -> immediately searchable under 50 ms
+      const created = await httpJson(base, '/api/scholar/sources', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: 'brand-new-scale-source',
+          type: 'book',
+          title: 'Zirconium Chronometers at Sea',
+          author: [{ family: 'Mercator', given: 'Gerardus' }],
+          issued: { 'date-parts': [[1569]] },
+        }),
+      });
+      assert.equal(created.status, 201);
+
+      const tAfterCreate = performance.now();
+      const found = await httpJson(base, '/api/sources?q=zirconium');
+      const afterCreateMs = performance.now() - tAfterCreate;
+      assert.equal(found.status, 200);
+      assert.equal(found.body.length, 1);
+      assert.equal(found.body[0].id, 'brand-new-scale-source');
+      assert.ok(afterCreateMs < SEARCH_BUDGET_MS, `Search after API create took ${afterCreateMs.toFixed(1)} ms`);
+
+      // 2. External file addition on disk -> reflected immediately
+      const externalFile = path.join(sourcesDir, 'hand-added-external.json');
+      await fs.writeFile(
+        externalFile,
+        JSON.stringify({
+          id: 'hand-added-external',
+          type: 'book',
+          title: 'Sextant Tables for Winter Voyages',
+          author: [{ family: 'Bowditch', given: 'Nathaniel' }],
+          issued: { 'date-parts': [[1802]] },
+        }),
+        'utf8'
+      );
+      const extFound = await httpJson(base, '/api/sources?q=sextant');
+      assert.equal(extFound.status, 200);
+      assert.equal(extFound.body.length, 1);
+      assert.equal(extFound.body[0].id, 'hand-added-external');
+
+      // 3. External in-place edit to an existing file on disk -> watcher refreshes just that file
+      await fs.writeFile(
+        externalFile,
+        JSON.stringify({
+          id: 'hand-added-external',
+          type: 'book',
+          title: 'Updated Chronometer Tables for Winter Voyages',
+          author: [{ family: 'Bowditch', given: 'Nathaniel' }],
+          issued: { 'date-parts': [[1802]] },
+        }),
+        'utf8'
+      );
+      // Wait briefly for OS fs.watch event delivery (poll up to 500 ms)
+      let sawEdit = false;
+      for (let attempt = 0; attempt < 25; attempt++) {
+        const res = await httpJson(base, '/api/sources?q=updated+chronometer+tables');
+        if (res.status === 200 && res.body.some((r) => r.id === 'hand-added-external')) {
+          sawEdit = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.equal(sawEdit, true, 'Expected external in-place file edit to refresh source cache');
+
+      // 4. API delete -> immediately gone from search
+      const del = await httpJson(base, '/api/scholar/sources/brand-new-scale-source', { method: 'DELETE' });
+      assert.equal(del.status, 200);
+      const afterDel = await httpJson(base, '/api/sources?q=zirconium');
+      assert.equal(afterDel.status, 200);
+      assert.equal(afterDel.body.length, 0);
+
+      // Direct listSources consistency check
+      const all = await listSources(archiveDir);
+      assert.equal(all.length, SOURCE_COUNT + 1); // 5,000 + hand-added-external
+    });
+  } finally {
+    if (srv) await srv.close().catch(() => {});
+    closeSourceCache(archiveDir);
+    await fs.rm(archiveDir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  if (failed > 0) {
+    console.log(`scholar-scale: ${failed} failed`);
+    process.exit(1);
+  }
+  console.log('scholar-scale: all passed');
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

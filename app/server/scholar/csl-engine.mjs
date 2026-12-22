@@ -1301,12 +1301,14 @@ function extractSortKey(sortEl, item, ctx) {
   return parts;
 }
 
+const SORT_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 function compareSortKeys(a, b) {
   const len = Math.max(a.length, b.length);
   for (let i = 0; i < len; i++) {
     const av = a[i]?.val ?? '';
     const bv = b[i]?.val ?? '';
-    const cmp = av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
+    const cmp = SORT_COLLATOR.compare(av, bv);
     if (cmp !== 0) return a[i]?.desc ? -cmp : cmp;
   }
   return 0;
