@@ -182,6 +182,30 @@ try {
     await send('DELETE', '/api/annotations/' + await mine.getAttribute('data-a')); await mine.waitFor({ state: 'detached' });
   });
 
+  await check('what you write while Keep both is saving goes into your copy, and the other two words wait for it', async () => {
+    await start('#reader/' + one); await page.waitForSelector('.page.reader [data-block]');
+    const { annotation: { id } } = await send('POST', '/api/annotations', { textId: one, block: 9, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Ours' });
+    const at = `.note[data-a="${id}"]`, words = page.locator(at + ' .nt'), choose = name => page.locator(at + ' .nc-acts button', { hasText: name });
+    const onDisk = async () => (await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json()).annotations.filter(a => a.target === one + ':9').map(a => a.note).sort();
+    await words.waitFor(); await words.click(); await page.keyboard.press('Control+End');
+    await elsewhere(() => send('PATCH', '/api/annotations/' + id, { note: 'Theirs', kind: 'note' }));
+    await page.keyboard.type(', mine'); await choose('Keep both').waitFor();
+    let answer; const held = new Promise(done => { answer = done; });
+    await page.route('**/api/annotations', async r => { if (r.request().method() === 'POST') await held; await r.continue(); });
+    await choose('Keep both').click();
+    await words.click(); await page.keyboard.press('Control+End'); await page.keyboard.type(' and late');
+    await choose('Keep mine').click(); await choose('Use newer').click();
+    await words.click(); await page.keyboard.press('Control+End');
+    answer(); await page.locator(at + ' .note-conflict').waitFor({ state: 'detached' });
+    await page.unroute('**/api/annotations');
+    await page.keyboard.type(', still'); await page.keyboard.press('Escape');
+    try { await waitForCondition(async () => JSON.stringify(await onDisk()) === JSON.stringify(['Ours, mine and late, still', 'Theirs']), ''); }
+    catch { throw new Error('On disk: ' + JSON.stringify(await onDisk())); }
+    equal(await words.innerText(), 'Theirs', 'The other words, where they stood');
+    for (const x of await page.locator('.note[data-a]').evaluateAll(all => all.map(n => n.dataset.a))) await send('DELETE', '/api/annotations/' + x);
+    await page.waitForSelector('.note[data-a]', { state: 'detached' });
+  });
+
   await check('a note you remove does not come back while it is on its way out, and Undo brings it once, whatever comes from elsewhere', async () => {
     await start('#reader/' + one); await page.waitForSelector('.page.reader [data-block]');
     const { annotation: { id } } = await send('POST', '/api/annotations', { textId: one, block: 5, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Out and in again' });
