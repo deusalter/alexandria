@@ -312,6 +312,7 @@ export function makeNotes(o) {
     // What was left behind by a closed window goes into the archive, and stands on its page.
     async recover() {
       const { done, refused } = await safe.recover(); if (refused && !dead) o.say(refused > 1 ? `${refused} of your notes are not in the archive yet.` : 'A note of yours is not in the archive yet.', { word: 'Try again', fn: () => this.recover() });
+      if (refused) ctx.unsaved?.();
       for (const a of done) {
         const page = !dead && flow().pageOf?.(a.textId); if (!page) continue;
         if (a.conflict) {
@@ -331,9 +332,10 @@ export function makeNotes(o) {
         }
         const m = (page.chapter.marks || []).find((x) => x.id === a.id);
         if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date, rev: a.rev || null }); flow().add(page, 'right', item(page, n)); }
-        else if (!m.conflict && m._words !== document.activeElement) { m.note = a.note; m.rev = a.rev || m.rev; if (m._words) m._words.textContent = a.note; else flow().add(page, 'right', item(page, m)); }
+        else if (m.conflict) { m.note = a.note; m.rev = a.rev || m.rev; m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); save(page, m, m._words.innerText.replace(/\n$/, ''), true); }   // it was no longer so
+        else if (m._words !== document.activeElement) { m.note = a.note; m.rev = a.rev || m.rev; if (m._words) m._words.textContent = a.note; else flow().add(page, 'right', item(page, m)); }
         flow().settle(page);
       }
     },
-    destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; off.forEach((f) => f()); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
+    destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 }

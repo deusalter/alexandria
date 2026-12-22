@@ -258,6 +258,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   const includeChapterHeadings = options.chapterHeadings !== false;
   const includeFootnotes = options.includeFootnotes !== false;
   const includeBibliography = options.includeBibliography !== false;
+  const keepScholar = options.preserveQuoteMarkers === true;
   const slug = slugify(ms.title, ms.id);
 
   const citePlan = includeBibliography
@@ -291,7 +292,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     zipEntries.push({ name: `${slug}/README.md`, data: readmeContent });
 
     for (const ch of ms.chapters) {
-      let body = stripHtmlComments(ch.rawText || '', { keepScholar: true }).replace(/\r\n?/g, '\n');
+      let body = stripHtmlComments(ch.rawText || '', { keepScholar }).replace(/\r\n?/g, '\n');
       if (!includeFootnotes) body = stripFootnotesFromMarkdown(body);
       const chHeading = ch.title || `Chapter ${ch.order}`;
       let chDoc = '';
@@ -366,7 +367,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
         : `Part ${ch.part}: ${rawPartTitle}`;
       sections.push(`## ${partLabel}`);
     }
-    const stripped = stripHtmlComments(ch.rawText || '', { keepScholar: true });
+    const stripped = stripHtmlComments(ch.rawText || '', { keepScholar });
     let cleanBody = includeChapterHeadings && ch.title
       ? stripLeadingDuplicateTitle(stripped, ch.title).trimEnd()
       : stripped.trimEnd();
