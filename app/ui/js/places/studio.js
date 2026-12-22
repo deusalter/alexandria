@@ -214,7 +214,7 @@ function buildManuscriptForm(opts) {
       titleIn,
       h('div', { class: 'live-kind-toggle', role: 'group', 'aria-label': 'Manuscript kind' }, novelBtn, essayBtn)
     ),
-    h('div', { class: 'live-ms-actions' }, createBtn, cancelBtn, status)
+    h('div', { class: 'live-ms-actions' }, createBtn, h('button', { type: 'button', class: 'live-btn-quiet', onclick: () => { if (!submitting) go('#bring-in'); } }, 'Bring in a draft'), cancelBtn, status)
   );
 
   return { form, titleIn };
@@ -253,6 +253,7 @@ function renderEmptyStudio(main) {
   const empty = h('div', { class: 'live-empty live-studio-empty-box' },
     h('p', { class: 'live-empty-line' }, 'No manuscripts yet.'),
     startBtn,
+    h('a', { class: 'live-btn-quiet', href: '#bring-in' }, 'Bring in a draft'),
     formHost
   );
 

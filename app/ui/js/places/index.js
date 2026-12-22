@@ -7,6 +7,7 @@ import * as agentsMemory from './agents-memory.js';
 import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
 import * as settings from './settings.js';
+import * as bringIn from './bring-in.js';
 
 export const places = {
   library,
@@ -17,4 +18,5 @@ export const places = {
   discovery: discoveries,
   graph,
   settings,
+  'bring-in': bringIn,
 };
