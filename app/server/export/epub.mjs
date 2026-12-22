@@ -751,9 +751,21 @@ function sniffImageType(buf) {
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
     return { ext: 'jpg', mediaType: 'image/jpeg' };
   }
-  // SVG: XML/SVG markup near the start
-  const head = buf.subarray(0, Math.min(buf.length, 512)).toString('utf8').trimStart();
-  if (/^(?:<\?xml[\s\S]*?)?<svg\b/i.test(head)) {
+  // SVG: XML/SVG markup near the start (allowing BOM, XML declaration, comments, and DOCTYPE)
+  let head = buf.subarray(0, Math.min(buf.length, 4096)).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    const stripped = head
+      .replace(/^<\?xml[\s\S]*?\?>\s*/i, '')
+      .replace(/^<!--[\s\S]*?-->\s*/, '')
+      .replace(/^<!DOCTYPE\s+svg\b[^>]*>\s*/i, '');
+    if (stripped.length !== head.length) {
+      head = stripped;
+      progressed = true;
+    }
+  }
+  if (/^<svg\b/i.test(head)) {
     return { ext: 'svg', mediaType: 'image/svg+xml' };
   }
   return null;

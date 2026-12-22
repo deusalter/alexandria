@@ -739,29 +739,52 @@ try {
     assert.ok(!md.content.includes('secret') && !md.content.includes('second private para'), 'Private comments leaked in Markdown');
   });
 
-  await check('no-words-lost: nested comments, blank-line inline comments, stray heading/quote/arrow openers, heading footnotes, and export warnings', async () => {
+  await check('no-words-lost: nested comments, literal <!-- inside comments, stray mid-line openers, commented quotes/headings, heading footnotes, and export warnings', async () => {
     const { manuscript: m5 } = await createManuscript(tmpDir, { title: 'No Words Lost', kind: 'essay' });
     const body = [
       "# Don't Look[^1]",
       '',
       '<!-- outer <!-- inner --> still private -->',
       '',
-      'Before <!-- first draft',
+      '<!-- outer',
+      '<!-- inner -->',
+      'still private multiline -->',
       '',
-      'second draft --> after.',
+      '<!-- note <!-- again',
+      '-->',
       '',
-      '# Heading <!-- stray',
+      'Paragraph one kept.',
       '',
-      'Kept after heading.',
+      'Hello. <!-- outer <!-- inner',
+      'x -->',
       '',
-      '<!-- stray',
-      '> Quoted paragraph kept.',
+      'Rest of the chapter kept.',
       '',
-      '<!-- line-start stray',
+      'He typed <!-- by mistake.',
       '',
-      'Kept before arrow.',
+      'KEEPME paragraph.',
       '',
-      'A --> B arrow kept.',
+      'The pipeline is input --> output.',
+      '',
+      '<!--',
+      '> PRIVATE quoted draft',
+      '-->',
+      '',
+      '<!-- SECRET head',
+      '> SECRET quoted',
+      '-->',
+      '',
+      'Text <!-- SECRET',
+      '> SECRET quoted -->',
+      'after quote comment.',
+      '',
+      '## Sub <!-- PRIVATE heading note',
+      'more PRIVATE -->',
+      '',
+      '<!--',
+      'SECRET plan',
+      '',
+      'SECRET --> Visible after one-word close.',
       '',
       'See ![harbour sketch](harbour.png) here.',
       '',
@@ -777,19 +800,25 @@ try {
     const fnXml = xmlText.get('word/footnotes.xml');
 
     assert.ok(!docXml.includes('still private'), 'Nested HTML comment leaked private text in Word');
-    assert.ok(!docXml.includes('first draft') && !docXml.includes('second draft'), 'Blank-line inline comment leaked in Word');
-    assert.ok(docXml.includes('Before ') && docXml.includes('after.'), 'Text around blank-line inline comment was lost');
-    assert.ok(docXml.includes('Kept after heading.'), 'Stray <!-- on heading line swallowed prose');
-    assert.ok(docXml.includes('Quoted paragraph kept.'), 'Stray <!-- before blockquote swallowed quote');
-    assert.ok(docXml.includes('Kept before arrow.'), 'Line-start stray <!-- before A --> B swallowed paragraph');
+    assert.ok(!docXml.includes('PRIVATE') && !docXml.includes('SECRET'), 'Commented-out quote/heading/block note leaked in Word');
+    assert.ok(docXml.includes('Paragraph one kept.'), 'Comment mentioning <!-- dropped following paragraph');
+    assert.ok(docXml.includes('Hello.') && docXml.includes('Rest of the chapter kept.'), 'Inline comment mentioning <!-- dropped rest of chapter');
+    assert.ok(docXml.includes('KEEPME paragraph.') && docXml.includes('input') && docXml.includes('output.'), 'Stray mid-line <!-- swallowed paragraph before multi-word arrow');
+    assert.ok(docXml.includes('after quote comment.'), 'Text after mid-line quoted comment lost');
+    assert.ok(docXml.includes('Visible after one-word close.'), 'Text after one-word block comment close lost');
     assert.ok(fnXml && fnXml.includes('Heading note kept.'), 'Duplicate chapter heading footnote dropped in Word');
     assert.ok(Array.isArray(docx.warnings) && docx.warnings.some((w) => /never referenced/i.test(w)), `Missing unreferenced footnote warning: ${JSON.stringify(docx.warnings)}`);
     assert.ok(docx.warnings.some((w) => /image/i.test(w)), `Missing image alt-text warning: ${JSON.stringify(docx.warnings)}`);
 
     const md = await exportManuscriptMarkdown(tmpDir, m5.id);
     assert.ok(!md.content.includes('still private'), 'Nested HTML comment leaked in Markdown');
-    assert.ok(!md.content.includes('first draft') && !md.content.includes('second draft'), 'Blank-line inline comment leaked in Markdown');
-    assert.ok(md.content.includes('Kept after heading.') && md.content.includes('Quoted paragraph kept.') && md.content.includes('Kept before arrow.'));
+    assert.ok(!md.content.includes('PRIVATE') && !md.content.includes('SECRET'), 'Commented-out quote/heading/block note leaked in Markdown');
+    assert.ok(
+      md.content.includes('Paragraph one kept.') &&
+        md.content.includes('Rest of the chapter kept.') &&
+        md.content.includes('KEEPME paragraph.') &&
+        md.content.includes('Visible after one-word close.')
+    );
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });

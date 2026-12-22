@@ -1164,6 +1164,12 @@ try {
     assert.ok(parsedMdHeadingFn.chapters[0].text.includes('[^1]: HEADING NOTE'));
     assert.ok(parsedMdHeadingFn.warnings.some((w) => /title or chapter headings/i.test(w)));
 
+    // Heading footnote on a code-block-only chapter (with blank line inside fence) must never corrupt the fence
+    const mdCodeOnlyHeadingFn = '# Code[^a]\n\n```js\nconst x = 1;\n\nconst y = 2;\n```\n\n[^a]: CODE NOTE\n';
+    const parsedCodeOnly = await parseDraftBuffer(Buffer.from(mdCodeOnlyHeadingFn, 'utf8'), 'code-heading-fn.md');
+    assert.ok(!parsedCodeOnly.chapters[0].text.includes('```[^a]'), `Closing fence corrupted: ${parsedCodeOnly.chapters[0].text}`);
+    assert.ok(parsedCodeOnly.chapters[0].text.includes('[^a]\n\n```js') && parsedCodeOnly.chapters[0].text.includes('[^a]: CODE NOTE'));
+
     // 2. YAML front matter with unindented list and capitalized known keys, while keeping epistolary rules as prose
     const yamlDraft = [
       '---',

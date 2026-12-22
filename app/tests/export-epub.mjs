@@ -490,8 +490,11 @@ try {
       (err) => err && err.statusCode === 400
     );
 
-    // Valid SVG cover bytes succeed
-    const tinySvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 150"><rect width="100" height="150"/></svg>', 'utf8');
+    // Valid SVG cover bytes succeed (including SVGs with leading comments and DOCTYPE)
+    const tinySvg = Buffer.from(
+      '<!-- Generator comment -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 150"><rect width="100" height="150"/></svg>',
+      'utf8'
+    );
     const svgRes = await exportManuscriptEpub(tmpDir, warnId, { coverImage: tinySvg, coverMimeType: 'image/svg+xml' });
     validateEpub3(svgRes.buffer);
   });

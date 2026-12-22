@@ -2106,13 +2106,51 @@ function attachHeadingFootnoteRefsToBody(body, headingRefs) {
   if (!trimmed) {
     return { body: suffix, attached: true };
   }
-  const blocks = trimmed.split(/\n{2,}/);
-  let targetIdx = blocks.findIndex(
-    (b) => !isSceneBreakText(b) && !/^\s*(?:`{3,}|~{3,})/.test(b) && !/^<!--[\s\S]*-->$/.test(b.trim())
-  );
-  if (targetIdx < 0) targetIdx = 0;
-  blocks[targetIdx] = `${blocks[targetIdx].replace(/[ \t]+$/, '')}${suffix}`;
-  return { body: blocks.join('\n\n'), attached: true };
+
+  // Scan lines while tracking fenced code blocks so we never split inside a code block
+  // or append footnote markers onto a closing fence.
+  const lines = trimmed.split('\n');
+  let fenceChar = null;
+  let fenceLen = 0;
+  let targetLineIdx = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!fenceChar) {
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && line.trim() === marker) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    if (fenceChar) continue;
+    const t = line.trim();
+    if (!t || isSceneBreakText(t) || /^<!--[\s\S]*-->$/.test(t)) continue;
+
+    // Found the start of the first prose block outside fences: advance to its last line.
+    let endIdx = i;
+    while (
+      endIdx + 1 < lines.length &&
+      lines[endIdx + 1].trim() !== '' &&
+      !/^\s*(`{3,}|~{3,})/.test(lines[endIdx + 1]) &&
+      !isSceneBreakText(lines[endIdx + 1].trim())
+    ) {
+      endIdx += 1;
+    }
+    targetLineIdx = endIdx;
+    break;
+  }
+
+  if (targetLineIdx < 0) {
+    return { body: `${suffix}\n\n${trimmed}`, attached: true };
+  }
+  lines[targetLineIdx] = `${lines[targetLineIdx].replace(/[ \t]+$/, '')}${suffix}`;
+  return { body: lines.join('\n'), attached: true };
 }
 
 function redistributeMarkdownFootnotes(rawChapters, warnings = null) {
