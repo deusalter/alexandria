@@ -415,6 +415,30 @@ function objectRelPath(sha256, ext) {
   return `${sha256.slice(0, 2)}/${sha256}${ext}`;
 }
 
+/**
+ * Run `fn(item, index)` for every item, a few at once: a safe write waits for the disk, and thousands
+ * one after another would keep you waiting. After a failure no new item is begun, and the error is
+ * thrown only once everything already begun has ended.
+ */
+export async function eachAtOnce(items, fn, limit = 16) {
+  let next = 0;
+  let failure = null;
+  const work = async () => {
+    while (next < items.length && !failure) {
+      const i = next++;
+      try {
+        await fn(items[i], i);
+      } catch (err) {
+        failure = failure || { err };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, work));
+  if (failure) throw failure.err;
+}
+
+const objectsBeingWritten = new Map(); // absolute path -> promise, so two equal pages write one object
+
 async function storeHistoryObject(archiveDir, relPath, buf) {
   const sha256 = sha256Buf(buf);
   const ext = safeExtForObject(relPath);
@@ -425,8 +449,18 @@ async function storeHistoryObject(archiveDir, relPath, buf) {
   if (existing && existing.isFile() && existing.size === buf.length) {
     return { sha256, objRel, written: false };
   }
-  await ensureDir(path.dirname(objAbs));
-  await atomicWriteFile(objAbs, buf);
+  const underway = objectsBeingWritten.get(objAbs);
+  if (underway) {
+    await underway;
+    return { sha256, objRel, written: false };
+  }
+  const writing = ensureDir(path.dirname(objAbs)).then(() => atomicWriteFile(objAbs, buf));
+  objectsBeingWritten.set(objAbs, writing);
+  try {
+    await writing;
+  } finally {
+    objectsBeingWritten.delete(objAbs);
+  }
   return { sha256, objRel, written: true };
 }
 
@@ -681,14 +715,14 @@ export async function captureArchiveSnapshotUnlocked(
   }
 
   const tracked = await collectTrackedArchiveFiles(base);
-  const files = [];
+  const found = new Array(tracked.length);
   let filesReused = 0;
   let filesHashed = 0;
   let bytesRead = 0;
 
-  for (const item of tracked) {
+  await eachAtOnce(tracked, async (item, i) => {
     const st = await safeStat(item.abs);
-    if (!st || !st.isFile()) continue;
+    if (!st || !st.isFile()) return;
     const mtimeRounded = Math.round(st.mtimeMs);
     const prev = prevByPath.get(item.path);
 
@@ -701,9 +735,9 @@ export async function captureArchiveSnapshotUnlocked(
         if (!objSt || !objSt.isFile()) reusable = false;
       }
       if (reusable) {
-        files.push({ ...prev });
+        found[i] = { ...prev };
         filesReused += 1;
-        continue;
+        return;
       }
     }
 
@@ -713,7 +747,7 @@ export async function captureArchiveSnapshotUnlocked(
       filesHashed += 1;
       bytesRead += st.size;
       const cls = classifyHistoryPath(item.path);
-      files.push({
+      found[i] = {
         path: item.path,
         domain: cls.domain,
         title: cls.title,
@@ -724,8 +758,8 @@ export async function captureArchiveSnapshotUnlocked(
         sha256,
         obj: null,
         referenceOnly: true,
-      });
-      continue;
+      };
+      return;
     }
 
     if (st.size > MAX_SINGLE_OBJECT_BYTES && !isTextFileName(item.path)) {
@@ -733,7 +767,7 @@ export async function captureArchiveSnapshotUnlocked(
       filesHashed += 1;
       bytesRead += st.size;
       const cls = classifyHistoryPath(item.path);
-      files.push({
+      found[i] = {
         path: item.path,
         domain: cls.domain,
         title: cls.title,
@@ -744,12 +778,12 @@ export async function captureArchiveSnapshotUnlocked(
         sha256,
         obj: null,
         referenceOnly: true,
-      });
-      continue;
+      };
+      return;
     }
 
     const buf = await safeReadBuf(item.abs);
-    if (!buf) continue;
+    if (!buf) return;
     filesHashed += 1;
     bytesRead += buf.length;
     const { sha256, objRel } = await storeHistoryObject(base, item.path, buf);
@@ -757,7 +791,7 @@ export async function captureArchiveSnapshotUnlocked(
     const cls = classifyHistoryPath(item.path, decoded);
     const words = decoded != null ? wordCount(decoded) : 0;
 
-    files.push({
+    found[i] = {
       path: item.path,
       domain: cls.domain,
       title: cls.title,
@@ -767,8 +801,9 @@ export async function captureArchiveSnapshotUnlocked(
       words,
       sha256,
       obj: objRel,
-    });
-  }
+    };
+  });
+  const files = found.filter(Boolean);
 
   const { counts, totalBytes } = computeSnapshotCounts(files);
 

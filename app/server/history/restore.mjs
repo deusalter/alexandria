@@ -17,6 +17,7 @@ import {
   assertValidSnapshotId,
   captureArchiveSnapshotUnlocked,
   collectTrackedArchiveFiles,
+  eachAtOnce,
   getMachineHistoryTag,
   readHistoryObject,
   withHistoryLock,
@@ -165,11 +166,11 @@ export async function restoreArchiveToDay(
       let unchangedFiles = 0;
       const snapshotPathSet = new Set();
 
-      for (const f of record.files) {
-        if (!f || typeof f.path !== 'string') continue;
+      await eachAtOnce(record.files, async (f) => {
+        if (!f || typeof f.path !== 'string') return;
         const rel = normalizePosix(f.path);
         snapshotPathSet.add(rel);
-        if (staysAsItIs(rel)) continue;
+        if (staysAsItIs(rel)) return;
         if (f.referenceOnly || !f.obj) {
           // Book source binaries (EPUB/PDF) are never copied into history/objects/.
           const liveAbs = safeResolve(base, ...rel.split('/'));
@@ -177,7 +178,7 @@ export async function restoreArchiveToDay(
           if (!liveSt || !liveSt.isFile()) {
             warnings.push(`Book source "${rel}" is recorded by hash only and is not currently on disk.`);
           }
-          continue;
+          return;
         }
         const buf = await readHistoryObject(base, f.obj, f.sha256);
         if (!buf) {
@@ -189,10 +190,12 @@ export async function restoreArchiveToDay(
         const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
         if (curBuf && curBuf.equals(buf)) {
           unchangedFiles += 1;
-          continue;
+          return;
         }
         toRestore.push({ path: rel, existedBefore: Boolean(curBuf), buf });
-      }
+      });
+
+      toRestore.sort((a, b) => (a.path < b.path ? -1 : 1));
 
       // 2. Files that came after that day.
       const currentTracked = await collectTrackedArchiveFiles(base);
@@ -269,18 +272,18 @@ export async function restoreArchiveToDay(
       await ensureDir(stagingAbs);
       await ensureDir(preservedAbs);
 
-      const restorePlan = [];
-      for (const item of toRestore) {
+      const restorePlan = new Array(toRestore.length);
+      await eachAtOnce(toRestore, async (item, i) => {
         const stagedAbs = safeResolve(stagingAbs, ...item.path.split('/'));
         await ensureDir(path.dirname(stagedAbs));
         await atomicWriteFile(stagedAbs, item.buf);
-        restorePlan.push({
+        restorePlan[i] = {
           path: item.path,
           existedBefore: item.existedBefore,
           stagedRel: `${stagingRel}/${item.path}`,
           backupRel: item.existedBefore ? `${preservedRel}/${item.path}` : null,
-        });
-      }
+        };
+      });
 
       const removePlan = toRemove.map((rel) => ({
         path: rel,
@@ -312,46 +315,30 @@ export async function restoreArchiveToDay(
       try {
         // 5. Preserve all overwritten / removed current files into `.trash/pre-history-restore-.../`
         //    BEFORE changing a single live file, then advance journal to `swapping`.
-        for (const item of restorePlan) {
-          if (!item.existedBefore || !item.backupRel) continue;
-          const liveAbs = safeResolve(base, ...item.path.split('/'));
-          const curBuf = await safeReadBuf(liveAbs);
-          if (curBuf) {
-            const bakAbs = safeResolve(base, ...item.backupRel.split('/'));
-            await ensureDir(path.dirname(bakAbs));
-            await atomicWriteFile(bakAbs, curBuf);
-          }
-        }
-        for (const item of removePlan) {
-          const liveAbs = safeResolve(base, ...item.path.split('/'));
-          const curBuf = await safeReadBuf(liveAbs);
-          if (curBuf) {
-            const bakAbs = safeResolve(base, ...item.backupRel.split('/'));
-            await ensureDir(path.dirname(bakAbs));
-            await atomicWriteFile(bakAbs, curBuf);
-          }
-        }
+        await eachAtOnce([...restorePlan, ...removePlan], async (item) => {
+          if (!item.backupRel) return;
+          const curBuf = await safeReadBuf(safeResolve(base, ...item.path.split('/')));
+          if (!curBuf) return;
+          const bakAbs = safeResolve(base, ...item.backupRel.split('/'));
+          await ensureDir(path.dirname(bakAbs));
+          await atomicWriteFile(bakAbs, curBuf);
+        });
 
         journal.phase = 'swapping';
         await atomicWriteJson(journalPath(base), journal);
 
         // 6. Atomically write each differing/missing file in place (never deleting directories!).
-        const faultMidIdx =
-          _faultAfter === 'mid-swap' ? Math.max(0, Math.floor(restorePlan.length / 2) - 1) : -1;
-
-        for (let i = 0; i < restorePlan.length; i++) {
-          const item = restorePlan[i];
-          const stagedAbs = safeResolve(base, ...item.stagedRel.split('/'));
+        const half = Math.max(1, Math.floor(restorePlan.length / 2));
+        await eachAtOnce(_faultAfter === 'mid-swap' ? restorePlan.slice(0, half) : restorePlan, async (item) => {
+          const bytes = await fs.readFile(safeResolve(base, ...item.stagedRel.split('/')));
           const liveAbs = safeResolve(base, ...item.path.split('/'));
-          const bytes = await fs.readFile(stagedAbs);
           await ensureDir(path.dirname(liveAbs));
           await atomicWriteFile(liveAbs, bytes);
-
-          if (faultMidIdx !== -1 && i === faultMidIdx) {
-            const err = new Error('Simulated crash halfway through restore swap.');
-            err.code = 'SIMULATED_CRASH';
-            throw err;
-          }
+        });
+        if (_faultAfter === 'mid-swap') {
+          const err = new Error('Simulated crash halfway through restore swap.');
+          err.code = 'SIMULATED_CRASH';
+          throw err;
         }
 
         for (const item of removePlan) {
