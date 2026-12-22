@@ -58,7 +58,7 @@ Your own words. It holds your days and your folders. In the bar it takes the pla
 - The headings of a long note unfold under its name in the column.
 - *Find*, `F`, takes the place of the column as you type, titles first, then the words in their sentence, as they are read and not as they are typed.
 - `N` starts a note in the open folder with the cursor in it. A note has no name until it has a first line.
-- **Moving in** from another program is one page: every folder, what it holds and where it goes (*Notes*, *Your days*, *Studio*, *Library*, *Leave out*), and beside it what stays behind, by the reason it does. A folder follows the one above it until you say otherwise. One question is asked, once and for all of it, and it is off: *Agents may read them*. Each folder can be told otherwise later, from its own menu. Nothing is written before *Copy them in*, and the folder you came from is never touched. The report opens when it is done.
+- **Moving in** from another program is one page: every folder, what it holds and where it goes (*Notes*, *Your days*, *Studio*, *Library*, *Leave out*), and beside it what stays behind, by the reason it does. A folder follows the one above it until you say otherwise. A box beside each folder says whether agents may read it, and one above them says it for all. They are empty. Each folder can be told otherwise later, from its own menu. Nothing is written before *Copy them in*, and the folder you came from is never touched. The report opens when it is done.
 
 ## Agents' memory
 

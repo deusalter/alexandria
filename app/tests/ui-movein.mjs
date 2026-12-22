@@ -22,6 +22,7 @@ const files = {
   'Board.canvas': '{"nodes":[],"edges":[]}',
   ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Tools/script ${i}.js`, 'x()'])),
   'Work/Payroll.md': 'Not for here.\n',
+  'Work/Plan.canvas': '{"nodes":[],"edges":[]}',
   'Days/2026-03-01.md': 'Rain all day.\n',
   'Days/2026-03-02.md': 'Sun.\n',
 };
@@ -76,6 +77,18 @@ try {
     must(/Your days/.test(await row('Days').textContent()), 'dated notes are your days');
   });
 
+  await runner.check('an empty folder is said to have nothing in it', async () => {
+    const none = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-none-'));
+    await at('human-memory/movein');
+    await page.reload();
+    await page.fill('.mv-where', none);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.mv-error >> text=nothing in this folder');
+    fs.rmdirSync(none);
+    await start();
+    await row('Tides').locator('button.mv-name').click();
+  });
+
   await runner.check('a choice goes for the folders inside, and Leave out leaves them out', async () => {
     await send('Work', 'Leave out');
     await page.waitForSelector('.mv-row.out');
@@ -83,8 +96,10 @@ try {
     const stays = await page.innerText('.mv-stays');
     must(/You leave it out\s+Work/.test(stays), stays);
     must(/Only Obsidian can show it\s+Board\.canvas/.test(stays), 'a canvas is not named: ' + stays);
+    must(!stays.includes('Plan.canvas'), 'what stays behind is said to come');
     must(!/script 29\.js/.test(stays) || !/script 3\.js/.test(stays), 'all are told at once');
     await page.click('.mv-all');
+    must(await page.evaluate(() => document.activeElement.matches('.mv-stays')), 'the focus is lost');
     must((await page.innerText('.mv-stays')).split('.js').length > 30, 'not every one that stays behind is named');
     must(/Obsidian configuration folder\s+\.obsidian/.test(stays), 'what stays behind and why is not said before the copy: ' + stays);
   });
@@ -140,6 +155,18 @@ try {
     must(/40 notes are here/.test(said) && /860 files still to come/.test(said), said);
     await page.unroute('**/api/notes/import/obsidian/progress');
     await page.unroute('**/api/notes/import/obsidian/stop');
+  });
+
+  await runner.check('a copy that failed while the page was away says why', async () => {
+    let state = { running: true, done: 5, total: 900, folder: 'Research' };
+    await page.route('**/api/notes/import/obsidian/progress', r => r.fulfill({ json: state }));
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#human-memory/movein`);
+    await page.reload();
+    await page.waitForSelector('.mv-now');
+    state = { running: false, lastError: 'The disk is full.' };
+    await page.waitForSelector('.mv-error >> text=The disk is full.');
+    must((await page.inputValue('.mv-where')) === vault, 'where it was is forgotten');
+    await page.unroute('**/api/notes/import/obsidian/progress');
   });
 
   await runner.check('Settings leads there', async () => {
