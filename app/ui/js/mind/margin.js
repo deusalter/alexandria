@@ -1,6 +1,6 @@
 /* What stands beside a note: the notes it leads to and the sentences that lead to it. */
 import { h } from '../dom.js';
-import { asRead, b, isNote, stem, toNote } from './folders.js';
+import { b, isNote, opening, stem, toNote } from './folders.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
     together where there is room for them. A thread runs from the edge of the page, never over your words. */
@@ -25,7 +25,7 @@ export function margin(P, n, scroll, body) {
           'a',
           { class: 'mg-to', href },
           h('span', { class: 'mg-title' }, l.title || stem(path)),
-          l.opening ? h('span', { class: 'mg-say' }, asRead(l.opening)) : null,
+          l.opening ? h('span', { class: 'mg-say' }, opening(l.opening)) : null,
         ),
         lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
       for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
