@@ -206,7 +206,7 @@ try {
       if (turned ? now[0] !== was[0] : Math.abs(now[1] - was[1]) > 3) throw new Error(`The passage moved from ${was} to ${now}, ${width}${turned ? ', turned' : ''}`);
       await page.unroute('**/api/texts/' + one + '*');
       for (const id of made) await send('DELETE', '/api/annotations/' + id);
-      await page.locator('.note').first().waitFor({ state: 'detached' });
+      for (const id of made) await page.waitForSelector(`.note[data-a="${id}"]`, { state: 'detached' });
     }
     await page.evaluate(async () => { const { store } = await import('./js/store.js'); store.set('type', { ...store.get('type', {}), turned: false }); });
     await page.setViewportSize({ width: 1280, height: 800 });
