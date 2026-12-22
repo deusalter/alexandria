@@ -72,6 +72,7 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `places/sources.js` | Sources: `#sources`, or `#sources/<source>` with that one open. What you cite, finished where it is listed, from `ui/desk/sources.js` |
 | `places/questions.js` | Questions: `#questions/<manuscript>`. Questions, claims, and what speaks for and against them, from `ui/desk/questions.js` |
 | `places/versions.js` | A page two computers wrote on: `#versions/<conflict>`. Both versions as one text that parts where they differ (`two.js`), and the ways to settle it. `versions.js` knows what there is and hangs the tab on the page it is about |
+| `places/days.js` | A page on an earlier day: `#days/<file>`. `edge.js` is its edge of days, for any list of versions; `beside.js` draws two texts as one, here and for two versions |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
 | `ui/reader/` | the Reader’s book: its page, margins, marks, contents, search and type. `places/reader.js` gives it the archive and an address |
 | `ui/studio/` | the Studio: a whole manuscript in one editor (CodeMirror), its structure, notes, search, versions, and a book beside it. `places/studio.js` gives it the archive and an address |

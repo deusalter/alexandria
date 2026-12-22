@@ -248,6 +248,22 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet pre { margin: 0; font: var(--t-2)/1.55 var(--f-mono); overflow-x: auto; padding: var(--s-3) 0; border-block: 1px solid var(--rule); }
 .sheet code { font: .88em var(--f-mono); }
 .sheet pre code { font: inherit; }
+.sheet .md-math.is-rendered { font-family: inherit; font-size: inherit; color: inherit; }
+.sheet pre.md-math.is-rendered { border-block: 0; padding: var(--s-2) 0; overflow-x: auto; max-width: 100%; }
+.sheet .md-math-display.is-rendered { display: block; overflow-x: auto; max-width: 100%; padding: var(--s-2) 0; }
+.sheet .md-math.is-rendered math { color: inherit; font-size: 1em; }
+.sheet pre.md-mermaid { border-block: 0; padding: var(--s-3) 0; font-family: var(--f-label); overflow-x: auto; }
+.md-mermaid-svg { display: block; }
+.md-mermaid-svg svg { margin-inline: auto; display: block; height: auto; }
+.md-mermaid-svg .cluster rect,
+.md-mermaid-svg [data-role="cluster"] rect { fill: none !important; stroke-dasharray: 4 3; }
+.md-mermaid-svg .node rect,
+.md-mermaid-svg rect.actor,
+.md-mermaid-svg rect.task,
+.md-mermaid-svg .edgeLabel rect { rx: 0; ry: 0; }
+.sheet [data-fade="right"] { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+.sheet [data-fade="left"] { mask-image: linear-gradient(to right, transparent, #000 24px); }
+.sheet [data-fade="both"] { mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
 .sheet hr { border: 0; border-top: 1px solid var(--rule); padding: 4px 0; }
 .sheet mark { background: color-mix(in srgb, var(--p-you) 18%, transparent); color: inherit; }
 .sheet img { max-width: 100%; height: auto; display: block; }
@@ -537,6 +553,7 @@ body.graph-wide :is(#main, #hand) { top: 0; }
 /* The card is a leaf of the book the thing is in: its cloth shows behind the outer edge. */
 .gc { position: absolute; right: var(--s-5); top: var(--s-5); bottom: calc(72 * var(--u)); height: fit-content; max-height: calc(100% - 96 * var(--u)); width: calc(344 * var(--u)); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); z-index: 2; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent); overflow: auto; }
 .gc[hidden] { display: none; }
+.gc-in { display: contents; }
 body.asking :is(.gc, .gc-over) { visibility: hidden; }
 .gc-head { display: grid; justify-items: start; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-4); }
 .mind .gc-head h2 { font: var(--title-weight, 400) var(--t-6)/1.12 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
