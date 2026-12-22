@@ -1795,6 +1795,59 @@ async function run() {
       closeNoteIndex(msStopArchive);
       closeArchiveIndex(msStopArchive);
     });
+
+    await check('chunked privacy batching keeps multi-chunk daybook/sources excluded and avoids redundant exclusions.json rewrites on unchanged re-import', async () => {
+      const bArchive = path.join(tmpRoot, 'batch-priv-archive');
+      const bVault = path.join(tmpRoot, 'batch-priv-vault');
+      await fsp.mkdir(bArchive, { recursive: true });
+      await fsp.mkdir(bVault, { recursive: true });
+
+      // 40 daybook entries + 40 source documents (spans multiple 32-item batches)
+      for (let i = 1; i <= 40; i++) {
+        const day = String(((i - 1) % 28) + 1).padStart(2, '0');
+        const month = i <= 28 ? '01' : '02';
+        await writeFixture(bVault, `Journal/2025-${month}-${day}.md`, `# Entry ${i}\n\nJournal paragraph ${i}.\n`);
+        await writeFixture(bVault, `Sources/doc-${String(i).padStart(2, '0')}.md`, `# Source Doc ${i}\n\nSource text ${i}.\n`);
+      }
+
+      const choices = [
+        { path: 'Journal', action: 'daybook', allowAgents: false },
+        { path: 'Sources', action: 'sources', allowAgents: false },
+      ];
+      const r1 = await importObsidianVault(bArchive, { vaultPath: bVault, folders: choices });
+      assertAccounting(r1, 'chunked first import');
+      assert.equal(r1.copied, 80);
+      assert.equal(r1.daybookEntries, 40);
+      assert.equal(r1.sources.length, 40);
+
+      const privPath = path.join(bArchive, 'privacy', 'exclusions.json');
+      const priv1 = await readPrivacyDoc(bArchive);
+      assert.equal(priv1.items.length, 80, 'All 40 daybook entries and 40 sources must be excluded');
+      const rawBeforeReimport = await fsp.readFile(privPath, 'utf8');
+
+      // Re-import unchanged -> zero redundant rewrite of privacy/exclusions.json (same updated timestamp)
+      const r2 = await importObsidianVault(bArchive, { vaultPath: bVault, folders: choices });
+      assertAccounting(r2, 'chunked unchanged re-import');
+      assert.equal(r2.unchanged, 80);
+      assert.equal(r2.copied, 0);
+      const rawAfterReimport = await fsp.readFile(privPath, 'utf8');
+      assert.equal(rawAfterReimport, rawBeforeReimport, 'Unchanged re-import must not rewrite privacy/exclusions.json');
+
+      // Removing one source exclusion manually and re-importing with allowAgents: false restores it
+      const firstWorkId = r1.sources[0].id;
+      const pruned = JSON.parse(rawAfterReimport);
+      pruned.items = pruned.items.filter((x) => x.ref !== firstWorkId);
+      await fsp.writeFile(privPath, JSON.stringify(pruned, null, 2), 'utf8');
+      assert.equal((await readPrivacyDoc(bArchive)).items.length, 79);
+
+      const r3 = await importObsidianVault(bArchive, { vaultPath: bVault, folders: choices });
+      assert.equal(r3.unchanged, 80);
+      const priv3 = await readPrivacyDoc(bArchive);
+      assert.ok(priv3.items.some((x) => x.ref === firstWorkId), 'Removed exclusion must be restored on re-import');
+
+      closeNoteIndex(bArchive);
+      closeArchiveIndex(bArchive);
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(archiveDir);

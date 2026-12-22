@@ -1002,6 +1002,27 @@ export async function importObsidianVault(
     // (`allowAgents: false`) or explicit `allowAgents: true` on folders not already excluded.
     const existingPriv = await readPrivacyDoc(archiveDir);
     const existingExcludedRefs = new Set(existingPriv.items.map((x) => x.ref.toLowerCase()));
+    const existingAllowRefs = new Set(existingPriv.allow.map((x) => x.ref.toLowerCase()));
+    const PRIVACY_BATCH_SIZE = 32;
+    const ensureEntityExclusions = async (items) => {
+      const needed = [];
+      const seen = new Set();
+      for (const item of items) {
+        if (!item || item.allowAgents || typeof item.ref !== 'string' || !item.ref.trim()) continue;
+        const refLower = item.ref.trim().toLowerCase();
+        if (seen.has(refLower)) continue;
+        if (existingExcludedRefs.has(refLower) && !existingAllowRefs.has(refLower)) continue;
+        seen.add(refLower);
+        needed.push(item);
+      }
+      if (needed.length === 0) return;
+      await setEntityAgentAccess(archiveDir, needed);
+      for (const item of needed) {
+        const refLower = item.ref.trim().toLowerCase();
+        existingExcludedRefs.add(refLower);
+        existingAllowRefs.delete(refLower);
+      }
+    };
 
     const notesPrivacyEntries = [...importedNotesFolders.entries()]
       .sort(([a], [b]) => {
@@ -1150,167 +1171,229 @@ export async function importObsidianVault(
       }
     });
 
-    // ----- 2. Process `daybook` bucket -----
+    // ----- 2. Process `daybook` bucket (chunked fail-closed privacy batching, atomic per-file writes) -----
     if (daybookBucket.length > 0 && !isStopping()) {
       const yourDir = safeResolve(archiveDir, 'memory', 'yours');
       await ensureDir(yourDir);
       const { existingIds, existingFiles } = await scanExistingMemories(archiveDir);
 
-      for (const { file, allowAgents } of daybookBucket) {
+      for (let offset = 0; offset < daybookBucket.length; offset += PRIVACY_BATCH_SIZE) {
         if (isStopping()) break;
-        try {
-          const buf = await fsp.readFile(file.absPath);
-          const srcHash = sha256(buf);
-          const decoded = decodeStrictUtf8(buf);
-          const parsed = decoded.ok && file.isMarkdown
-            ? parseMarkdown(decoded.text, { fallbackTitle: file.stem || file.name })
-            : null;
-          collectNotUnderstood(file, buf, decoded, parsed, notUnderstood);
+        const chunk = daybookBucket.slice(offset, offset + PRIVACY_BATCH_SIZE);
+        const prepared = [];
+        const samePrivToApply = [];
+        const preparedPrivToApply = [];
 
-          const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'daybook');
-          if (cls.status === 'same') {
-            unchanged += 1;
-            if (cls.prev?.memoryId) {
-              entityPrivacyEntries.push({
-                ref: cls.prev.memoryId,
-                kind: 'memory',
-                label: file.stem,
-                allowAgents,
+        for (const { file, allowAgents } of chunk) {
+          if (isStopping()) break;
+          try {
+            const buf = await fsp.readFile(file.absPath);
+            const srcHash = sha256(buf);
+            const decoded = decodeStrictUtf8(buf);
+            const parsed = decoded.ok && file.isMarkdown
+              ? parseMarkdown(decoded.text, { fallbackTitle: file.stem || file.name })
+              : null;
+
+            const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'daybook');
+            if (cls.status === 'same') {
+              collectNotUnderstood(file, buf, decoded, parsed, notUnderstood);
+              unchanged += 1;
+              if (cls.prev?.memoryId) {
+                const privItem = {
+                  ref: cls.prev.memoryId,
+                  kind: 'memory',
+                  label: file.stem,
+                  allowAgents,
+                };
+                if (!allowAgents) samePrivToApply.push(privItem);
+                entityPrivacyEntries.push(privItem);
+              }
+              doneCount += 1;
+              emitProgress(file.folder);
+              continue;
+            }
+
+            // Determine date: filename YYYY-MM-DD -> front matter date -> mtime
+            const nameDateMatch = ANY_DATE_IN_NAME_RE.exec(file.stem);
+            const nameDate = nameDateMatch && isValidIsoDate(nameDateMatch[1]) ? nameDateMatch[1] : null;
+            const fmDate = parsed
+              ? parseIsoDateCandidate(parsed.frontMatter?.data?.date ?? parsed.frontMatter?.data?.created)
+              : null;
+            const entryDate = nameDate || fmDate || mtimeToIsoDate(file.mtimeMs);
+
+            // Determine title & verbatim body
+            const cleanedStem = file.stem.replace(/^\d{4}-\d{2}-\d{2}[\s._-]*/, '').trim();
+            const title =
+              (parsed && typeof parsed.frontMatter?.data?.title === 'string' && parsed.frontMatter.data.title.trim()) ||
+              (parsed && parsed.headings?.find((h) => h.level === 1)?.text) ||
+              cleanedStem ||
+              file.stem;
+            const kind =
+              (parsed && typeof parsed.frontMatter?.data?.kind === 'string' && parsed.frontMatter.data.kind.trim()) ||
+              'journal';
+
+            const slug = slugify(cleanedStem || title, 'entry');
+
+            let bodyBuf;
+            let entryWords = 0;
+            if (decoded.ok) {
+              const bodyStart = parsed && parsed.frontMatter.hasFrontMatter
+                ? parsed.frontMatter.endOffset
+                : (decoded.text.startsWith('\uFEFF') ? 1 : 0);
+              const verbatimBody = decoded.text.slice(bodyStart);
+              entryWords = wordCount(verbatimBody);
+              bodyBuf = Buffer.from(verbatimBody, 'utf8');
+            } else {
+              bodyBuf = buf;
+            }
+
+            const buildMemoryBuf = (memId) => {
+              const fmText = [
+                '---',
+                `id: ${yamlScalar(memId)}`,
+                `date: ${entryDate}`,
+                `title: ${yamlScalar(title)}`,
+                `kind: ${yamlScalar(kind)}`,
+                '---',
+                '',
+                '',
+              ].join('\n');
+              return Buffer.concat([Buffer.from(fmText, 'utf8'), bodyBuf]);
+            };
+
+            if (cls.status === 'conflict') {
+              const origAbs = safeResolve(archiveDir, ...cls.prev.destRelPath.split('/'));
+              const siblingAbs = await pickConflictSiblingPath(origAbs, today);
+              existingFiles.add(path.basename(siblingAbs).toLowerCase());
+              const conflictId = allocateDaybookId(entryDate, slug, existingIds);
+              const outBuf = buildMemoryBuf(conflictId);
+              const privItems = [];
+              if (!allowAgents) {
+                privItems.push({ ref: conflictId, kind: 'memory', label: title, allowAgents: false });
+                if (cls.prev.memoryId) {
+                  privItems.push({ ref: cls.prev.memoryId, kind: 'memory', label: title, allowAgents: false });
+                }
+                preparedPrivToApply.push(...privItems);
+              }
+              prepared.push({
+                kind: 'conflict',
+                file,
+                buf,
+                decoded,
+                parsed,
+                srcHash,
+                cls,
+                destAbs: siblingAbs,
+                outBuf,
+                entryWords,
+                privItems,
+              });
+            } else if (cls.status === 'changed' && cls.prev?.destRelPath) {
+              const destAbs = safeResolve(archiveDir, ...cls.prev.destRelPath.split('/'));
+              const memId = cls.prev.memoryId || allocateDaybookId(entryDate, slug, existingIds);
+              const outBuf = buildMemoryBuf(memId);
+              const privItems = !allowAgents
+                ? [{ ref: memId, kind: 'memory', label: title, allowAgents: false }]
+                : [];
+              if (privItems.length) preparedPrivToApply.push(...privItems);
+              prepared.push({
+                kind: 'changed',
+                file,
+                buf,
+                decoded,
+                parsed,
+                srcHash,
+                cls,
+                memId,
+                destAbs,
+                destRel: cls.prev.destRelPath,
+                outBuf,
+                entryWords,
+                privItems,
+              });
+            } else {
+              const memId = allocateDaybookId(entryDate, slug, existingIds);
+              const filename = allocateDaybookFilename(entryDate, slug, existingFiles);
+              const destAbs = safeResolve(yourDir, filename);
+              const destRel = `memory/yours/${filename}`;
+              const outBuf = buildMemoryBuf(memId);
+              const privItems = !allowAgents
+                ? [{ ref: memId, kind: 'memory', label: title, allowAgents: false }]
+                : [];
+              if (privItems.length) preparedPrivToApply.push(...privItems);
+              prepared.push({
+                kind: 'new',
+                file,
+                buf,
+                decoded,
+                parsed,
+                srcHash,
+                cls,
+                memId,
+                destAbs,
+                destRel,
+                outBuf,
+                entryWords,
+                privItems,
               });
             }
+          } catch (err) {
+            errors.push({ path: file.relPath, error: err?.message || String(err) });
             doneCount += 1;
             emitProgress(file.folder);
-            continue;
           }
+        }
 
-          // Determine date: filename YYYY-MM-DD -> front matter date -> mtime
-          const nameDateMatch = ANY_DATE_IN_NAME_RE.exec(file.stem);
-          const nameDate = nameDateMatch && isValidIsoDate(nameDateMatch[1]) ? nameDateMatch[1] : null;
-          const fmDate = parsed
-            ? parseIsoDateCandidate(parsed.frontMatter?.data?.date ?? parsed.frontMatter?.data?.created)
-            : null;
-          const entryDate = nameDate || fmDate || mtimeToIsoDate(file.mtimeMs);
+        // B5: persist fail-closed privacy exclusions for the chunk BEFORE any daybook file hits disk
+        if (isStopping()) {
+          if (samePrivToApply.length > 0) await ensureEntityExclusions(samePrivToApply);
+          break;
+        }
+        const daybookPrivBatch = [...samePrivToApply, ...preparedPrivToApply];
+        if (daybookPrivBatch.length > 0) {
+          await ensureEntityExclusions(daybookPrivBatch);
+        }
 
-          // Determine title & verbatim body
-          const cleanedStem = file.stem.replace(/^\d{4}-\d{2}-\d{2}[\s._-]*/, '').trim();
-          const title =
-            (parsed && typeof parsed.frontMatter?.data?.title === 'string' && parsed.frontMatter.data.title.trim()) ||
-            (parsed && parsed.headings?.find((h) => h.level === 1)?.text) ||
-            cleanedStem ||
-            file.stem;
-          const kind =
-            (parsed && typeof parsed.frontMatter?.data?.kind === 'string' && parsed.frontMatter.data.kind.trim()) ||
-            'journal';
+        for (const item of prepared) {
+          if (isStopping()) break;
+          try {
+            collectNotUnderstood(item.file, item.buf, item.decoded, item.parsed, notUnderstood);
+            if (item.privItems.length) entityPrivacyEntries.push(...item.privItems);
+            await atomicWriteFile(item.destAbs, item.outBuf);
 
-          const slug = slugify(cleanedStem || title, 'entry');
-
-          let bodyBuf;
-          let entryWords = 0;
-          if (decoded.ok) {
-            const bodyStart = parsed && parsed.frontMatter.hasFrontMatter
-              ? parsed.frontMatter.endOffset
-              : (decoded.text.startsWith('\uFEFF') ? 1 : 0);
-            const verbatimBody = decoded.text.slice(bodyStart);
-            entryWords = wordCount(verbatimBody);
-            bodyBuf = Buffer.from(verbatimBody, 'utf8');
-          } else {
-            bodyBuf = buf;
+            if (item.kind === 'conflict') {
+              const keptRel = toArchiveRelPosix(archiveDir, item.destAbs);
+              conflicts.push({
+                path: item.file.relPath,
+                kept: keptRel,
+                reason: item.cls.conflictReason || 'edited-in-both',
+              });
+              await journalFile(item.file.relPath, {
+                ...item.cls.prev,
+                sourceSha256: item.srcHash,
+                lastConflictCopy: keptRel,
+                importedAt: new Date().toISOString(),
+              });
+            } else {
+              if (item.kind === 'changed') updated += 1;
+              else copied += 1;
+              await journalFile(item.file.relPath, {
+                action: 'daybook',
+                sourceSha256: item.srcHash,
+                destRelPath: item.destRel,
+                destSha256: sha256(item.outBuf),
+                memoryId: item.memId,
+                importedAt: new Date().toISOString(),
+              });
+            }
+            daybookEntries += 1;
+            totalWords += item.entryWords;
+          } catch (err) {
+            errors.push({ path: item.file.relPath, error: err?.message || String(err) });
+          } finally {
+            doneCount += 1;
+            emitProgress(item.file.folder);
           }
-
-          const buildMemoryBuf = (memId) => {
-            const fmText = [
-              '---',
-              `id: ${yamlScalar(memId)}`,
-              `date: ${entryDate}`,
-              `title: ${yamlScalar(title)}`,
-              `kind: ${yamlScalar(kind)}`,
-              '---',
-              '',
-              '',
-            ].join('\n');
-            return Buffer.concat([Buffer.from(fmText, 'utf8'), bodyBuf]);
-          };
-
-          if (cls.status === 'conflict') {
-            const origAbs = safeResolve(archiveDir, ...cls.prev.destRelPath.split('/'));
-            const siblingAbs = await pickConflictSiblingPath(origAbs, today);
-            const conflictId = allocateDaybookId(entryDate, slug, existingIds);
-            const outBuf = buildMemoryBuf(conflictId);
-            if (!allowAgents) {
-              const items = [{ ref: conflictId, kind: 'memory', label: title, allowAgents: false }];
-              if (cls.prev.memoryId) {
-                items.push({ ref: cls.prev.memoryId, kind: 'memory', label: title, allowAgents: false });
-              }
-              await setEntityAgentAccess(archiveDir, items);
-              entityPrivacyEntries.push(...items);
-            }
-            await atomicWriteFile(siblingAbs, outBuf);
-            existingFiles.add(path.basename(siblingAbs).toLowerCase());
-            const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
-
-            conflicts.push({
-              path: file.relPath,
-              kept: keptRel,
-              reason: cls.conflictReason || 'edited-in-both',
-            });
-            await journalFile(file.relPath, {
-              ...cls.prev,
-              sourceSha256: srcHash,
-              lastConflictCopy: keptRel,
-              importedAt: new Date().toISOString(),
-            });
-            daybookEntries += 1;
-            totalWords += entryWords;
-          } else if (cls.status === 'changed' && cls.prev?.destRelPath) {
-            const destAbs = safeResolve(archiveDir, ...cls.prev.destRelPath.split('/'));
-            const memId = cls.prev.memoryId || allocateDaybookId(entryDate, slug, existingIds);
-            const outBuf = buildMemoryBuf(memId);
-            if (!allowAgents) {
-              const privItem = { ref: memId, kind: 'memory', label: title, allowAgents: false };
-              await setEntityAgentAccess(archiveDir, [privItem]);
-              entityPrivacyEntries.push(privItem);
-            }
-            await atomicWriteFile(destAbs, outBuf);
-            updated += 1;
-            daybookEntries += 1;
-            totalWords += entryWords;
-            await journalFile(file.relPath, {
-              action: 'daybook',
-              sourceSha256: srcHash,
-              destRelPath: cls.prev.destRelPath,
-              destSha256: sha256(outBuf),
-              memoryId: memId,
-              importedAt: new Date().toISOString(),
-            });
-          } else {
-            const memId = allocateDaybookId(entryDate, slug, existingIds);
-            const filename = allocateDaybookFilename(entryDate, slug, existingFiles);
-            const destAbs = safeResolve(yourDir, filename);
-            const destRel = `memory/yours/${filename}`;
-            const outBuf = buildMemoryBuf(memId);
-            if (!allowAgents) {
-              const privItem = { ref: memId, kind: 'memory', label: title, allowAgents: false };
-              await setEntityAgentAccess(archiveDir, [privItem]);
-              entityPrivacyEntries.push(privItem);
-            }
-            await atomicWriteFile(destAbs, outBuf);
-            copied += 1;
-            daybookEntries += 1;
-            totalWords += entryWords;
-            await journalFile(file.relPath, {
-              action: 'daybook',
-              sourceSha256: srcHash,
-              destRelPath: destRel,
-              destSha256: sha256(outBuf),
-              memoryId: memId,
-              importedAt: new Date().toISOString(),
-            });
-          }
-        } catch (err) {
-          errors.push({ path: file.relPath, error: err?.message || String(err) });
-        } finally {
-          doneCount += 1;
-          emitProgress(file.folder);
         }
       }
     }
@@ -1908,7 +1991,7 @@ export async function importObsidianVault(
       const epubSources = sourcesBucket.filter((x) => x.file.ext === '.epub');
       const otherSources = sourcesBucket.filter((x) => x.file.ext !== '.epub');
 
-      const processOneSource = async ({ file, allowAgents }) => {
+      const processOneEpubSource = async ({ file, allowAgents }) => {
         if (isStopping()) return;
         try {
           const buf = await fsp.readFile(file.absPath);
@@ -1919,7 +2002,7 @@ export async function importObsidianVault(
             unchanged += 1;
             if (cls.prev?.workId && !allowAgents) {
               const privItem = { ref: cls.prev.workId, kind: 'work', label: file.stem, allowAgents: false };
-              await setEntityAgentAccess(archiveDir, [privItem]);
+              await ensureEntityExclusions([privItem]);
               entityPrivacyEntries.push(privItem);
             }
             return;
@@ -1930,7 +2013,7 @@ export async function importObsidianVault(
             const siblingAbs = await pickConflictSiblingPath(origAbs, today);
             if (cls.prev.workId && !allowAgents) {
               const privItem = { ref: cls.prev.workId, kind: 'work', label: file.stem, allowAgents: false };
-              await setEntityAgentAccess(archiveDir, [privItem]);
+              await ensureEntityExclusions([privItem]);
               entityPrivacyEntries.push(privItem);
             }
             await atomicWriteFile(siblingAbs, buf);
@@ -2060,7 +2143,7 @@ export async function importObsidianVault(
 
               if (!allowAgents) {
                 const privItem = { ref: finalWorkId, kind: 'work', label: finalTitle, allowAgents: false };
-                await setEntityAgentAccess(archiveDir, [privItem]);
+                await ensureEntityExclusions([privItem]);
                 entityPrivacyEntries.push(privItem);
               }
               await ensureDir(booksRoot);
@@ -2128,26 +2211,87 @@ export async function importObsidianVault(
               path: file.relPath,
               format: 'epub',
             });
-          } else {
+          }
+        } catch (err) {
+          errors.push({ path: file.relPath, error: err?.message || String(err) });
+        } finally {
+          doneCount += 1;
+          emitProgress(file.folder);
+        }
+      };
+
+      for (const item of epubSources) {
+        if (isStopping()) break;
+        await processOneEpubSource(item);
+      }
+
+      // Process non-EPUB sources in fail-closed privacy batches so `privacy/exclusions.json`
+      // is written once per chunk (before any book files in the chunk hit disk) instead of
+      // once per file, while keeping every book write atomic and stoppable between files.
+      for (let offset = 0; offset < otherSources.length; offset += PRIVACY_BATCH_SIZE) {
+        if (isStopping()) break;
+        const chunk = otherSources.slice(offset, offset + PRIVACY_BATCH_SIZE);
+        const prepared = [];
+        const samePrivToApply = [];
+        const preparedPrivToApply = [];
+
+        await mapConcurrent(chunk, COPY_CONCURRENCY, async ({ file, allowAgents }) => {
+          if (isStopping()) return;
+          try {
+            const buf = await fsp.readFile(file.absPath);
+            const srcHash = sha256(buf);
+            const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'sources');
+
+            if (cls.status === 'same') {
+              unchanged += 1;
+              if (cls.prev?.workId && !allowAgents) {
+                const privItem = { ref: cls.prev.workId, kind: 'work', label: file.stem, allowAgents: false };
+                samePrivToApply.push(privItem);
+                entityPrivacyEntries.push(privItem);
+              }
+              doneCount += 1;
+              emitProgress(file.folder);
+              return;
+            }
+
+            if (cls.status === 'conflict') {
+              const origAbs = safeResolve(archiveDir, ...cls.prev.destRelPath.split('/'));
+              const siblingAbs = await pickConflictSiblingPath(origAbs, today);
+              const privItem = cls.prev.workId && !allowAgents
+                ? { ref: cls.prev.workId, kind: 'work', label: file.stem, allowAgents: false }
+                : null;
+              if (privItem) preparedPrivToApply.push(privItem);
+              prepared.push({
+                kind: 'conflict',
+                file,
+                buf,
+                srcHash,
+                cls,
+                siblingAbs,
+                privItem,
+              });
+              return;
+            }
+
             let title = file.stem || file.name;
             let author = 'Unknown';
             let rawBlocks = [];
+            let decoded = null;
+            let parsed = null;
 
             if (file.isMarkdown) {
-              const decoded = decodeStrictUtf8(buf);
+              decoded = decodeStrictUtf8(buf);
               if (decoded.ok) {
-                const { parsed, blocks } = markdownToBookBlocks(decoded.text);
-                collectNotUnderstood(file, buf, decoded, parsed, notUnderstood);
+                const mdRes = markdownToBookBlocks(decoded.text);
+                parsed = mdRes.parsed;
                 title = parsed.title || title;
                 if (typeof parsed.frontMatter?.data?.author === 'string' && parsed.frontMatter.data.author.trim()) {
                   author = parsed.frontMatter.data.author.trim();
                 }
-                rawBlocks = blocks;
-              } else {
-                collectNotUnderstood(file, buf, decoded, null, notUnderstood);
+                rawBlocks = mdRes.blocks;
               }
             } else if (file.ext === '.txt') {
-              const decoded = decodeStrictUtf8(buf);
+              decoded = decodeStrictUtf8(buf);
               if (decoded.ok) {
                 rawBlocks = decoded.text
                   .replace(/\r\n?/g, '\n')
@@ -2155,11 +2299,9 @@ export async function importObsidianVault(
                   .map((p) => p.trim())
                   .filter(Boolean)
                   .map((text) => ({ kind: 'p', text }));
-              } else {
-                collectNotUnderstood(file, buf, decoded, null, notUnderstood);
               }
             } else if (file.ext === '.html' || file.ext === '.htm') {
-              const decoded = decodeStrictUtf8(buf);
+              decoded = decodeStrictUtf8(buf);
               const htmlStr = decoded.ok ? decoded.text : buf.toString('latin1');
               const parsedHtml = htmlToBookBlocks(htmlStr);
               if (parsedHtml.title) title = parsedHtml.title;
@@ -2178,18 +2320,74 @@ export async function importObsidianVault(
               cls.status === 'changed' && cls.prev?.workId
                 ? cls.prev.workId
                 : allocateSyncWorkId(title);
-            const workSlug = workId.replace(/^w-/, '');
-            const textId = `t-${workSlug}-1`;
+            const privItem = !allowAgents
+              ? { ref: workId, kind: 'work', label: title, allowAgents: false }
+              : null;
+            if (privItem) preparedPrivToApply.push(privItem);
 
-            // B5: write exclusion BEFORE writing any book files to disk
-            if (!allowAgents) {
-              const privItem = { ref: workId, kind: 'work', label: title, allowAgents: false };
-              await setEntityAgentAccess(archiveDir, [privItem]);
-              entityPrivacyEntries.push(privItem);
+            prepared.push({
+              kind: 'doc',
+              file,
+              buf,
+              decoded,
+              parsed,
+              srcHash,
+              cls,
+              workId,
+              title,
+              author,
+              rawBlocks,
+              privItem,
+            });
+          } catch (err) {
+            errors.push({ path: file.relPath, error: err?.message || String(err) });
+            doneCount += 1;
+            emitProgress(file.folder);
+          }
+        });
+
+        // B5: write fail-closed privacy exclusions for the chunk BEFORE any book files hit disk
+        if (isStopping()) {
+          if (samePrivToApply.length > 0) await ensureEntityExclusions(samePrivToApply);
+          break;
+        }
+        const sourcePrivBatch = [...samePrivToApply, ...preparedPrivToApply];
+        if (sourcePrivBatch.length > 0) {
+          await ensureEntityExclusions(sourcePrivBatch);
+        }
+
+        await mapConcurrent(prepared, COPY_CONCURRENCY, async (item) => {
+          if (isStopping()) return;
+          const { file } = item;
+          try {
+            if (item.privItem) entityPrivacyEntries.push(item.privItem);
+
+            if (item.kind === 'conflict') {
+              await atomicWriteFile(item.siblingAbs, item.buf);
+              const keptRel = toArchiveRelPosix(archiveDir, item.siblingAbs);
+              conflicts.push({
+                path: file.relPath,
+                kept: keptRel,
+                reason: item.cls.conflictReason || 'edited-in-both',
+              });
+              await journalFile(file.relPath, {
+                ...item.cls.prev,
+                sourceSha256: item.srcHash,
+                lastConflictCopy: keptRel,
+                importedAt: new Date().toISOString(),
+              });
+              return;
             }
 
-            const bookDir = safeResolve(archiveDir, 'books', workId);
+            if (file.isMarkdown || file.ext === '.txt') {
+              collectNotUnderstood(file, item.buf, item.decoded, item.parsed, notUnderstood);
+            }
+
+            const { workId, title, author, rawBlocks, cls, srcHash, buf } = item;
+            const textId = `t-${workId.replace(/^w-/, '')}-1`;
+            const bookDir = safeResolve(booksRoot, workId);
             const textDir = safeResolve(bookDir, 'text');
+
             // B4: preserve user-edited book metadata (note, status, progress, author, motifs, tags, etc.) on update
             const existingWorkMeta = cls.status === 'changed'
               ? await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null).catch(() => null)
@@ -2279,21 +2477,13 @@ export async function importObsidianVault(
               path: file.relPath,
               format: (file.ext || '').replace(/^\./, '') || 'file',
             });
+          } catch (err) {
+            errors.push({ path: file.relPath, error: err?.message || String(err) });
+          } finally {
+            doneCount += 1;
+            emitProgress(file.folder);
           }
-        } catch (err) {
-          errors.push({ path: file.relPath, error: err?.message || String(err) });
-        } finally {
-          doneCount += 1;
-          emitProgress(file.folder);
-        }
-      };
-
-      for (const item of epubSources) {
-        if (isStopping()) break;
-        await processOneSource(item);
-      }
-      if (!isStopping()) {
-        await mapConcurrent(otherSources, COPY_CONCURRENCY, processOneSource);
+        });
       }
     }
 
