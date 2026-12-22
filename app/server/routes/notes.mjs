@@ -1,0 +1,353 @@
+import {
+  getNotesTree,
+  listNotes,
+  getNote,
+  createNote,
+  saveNote,
+  createFolder,
+  saveAttachment,
+  readAttachment,
+  moveNoteOrFolder,
+  trashPath,
+  listTrash,
+  restoreTrash,
+  getBacklinks,
+  getOutgoingLinks,
+  resolveLink,
+  listTags,
+  listTasks,
+  searchNotes,
+} from '../notes/store.mjs';
+import {
+  getNotesPrivacy,
+  setFolderAgentAccess,
+  setFoldersAgentAccess,
+} from '../notes/privacy.mjs';
+import {
+  dryRunObsidianVault,
+  listObsidianReports,
+} from '../notes/obsidian-scan.mjs';
+import { MAX_UPLOAD_BYTES } from '../http.mjs';
+
+function parseBoolParam(val, fallback) {
+  if (val === null || val === undefined || val === '') return fallback;
+  const s = String(val).trim().toLowerCase();
+  if (s === '1' || s === 'true' || s === 'yes') return true;
+  if (s === '0' || s === 'false' || s === 'no') return false;
+  return fallback;
+}
+
+export const routes = [
+  // One-level folder tree + trail + counts
+  {
+    method: 'GET',
+    path: '/api/notes/tree',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const folder = query.get('folder') || '';
+      const includeAttachments = parseBoolParam(query.get('includeAttachments'), true);
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync });
+      sendJson(res, 200, result);
+    },
+  },
+
+  // Filtered list + live `q=` search (titles first, then body words with match offsets)
+  {
+    method: 'GET',
+    path: '/api/notes/list',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const folder = query.get('folder') || '';
+      const recursive = parseBoolParam(query.get('recursive'), true);
+      const tag = query.get('tag') || null;
+      const kind = query.get('kind') || null;
+      const q = query.get('q') || null;
+      const sort = query.get('sort') || 'name';
+      const limit = query.get('limit') ? Number(query.get('limit')) : 500;
+      const offset = query.get('offset') ? Number(query.get('offset')) : 0;
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync });
+      sendJson(res, 200, result);
+    },
+  },
+
+  // Read single note (instant verbatim read + backlinks + outgoing links + privacy)
+  {
+    method: 'GET',
+    path: '/api/notes/file',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const relPath = query.get('path');
+      if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      const note = await getNote(archiveDir, relPath);
+      sendJson(res, 200, { note });
+    },
+  },
+
+  // Create note (or untitled note when called with only `{ folder }`)
+  {
+    method: 'POST',
+    path: '/api/notes/file',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const note = await createNote(archiveDir, body);
+      sendJson(res, 201, { note });
+    },
+  },
+
+  // Save note verbatim atomically
+  {
+    method: 'PUT',
+    path: '/api/notes/file',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.path !== 'string' || !body.path.trim()) {
+        throw httpError(400, 'Note path is required.');
+      }
+      const note = await saveNote(archiveDir, body.path, body.content, {
+        expectedMtimeMs: body.expectedMtimeMs ?? null,
+        allowEncodingConversion: Boolean(body.allowEncodingConversion),
+      });
+      sendJson(res, 200, { note });
+    },
+  },
+
+  // DELETE /api/notes/file?path=... moves to archive trash (never permanently deletes)
+  {
+    method: 'DELETE',
+    path: '/api/notes/file',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const relPath = query.get('path');
+      if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      const result = await trashPath(archiveDir, relPath);
+      sendJson(res, 200, result);
+    },
+  },
+
+  // Create folder
+  {
+    method: 'POST',
+    path: '/api/notes/folder',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.path !== 'string' || !body.path.trim()) {
+        throw httpError(400, 'Folder path is required.');
+      }
+      const result = await createFolder(archiveDir, body.path);
+      sendJson(res, 201, result);
+    },
+  },
+
+  // Rename / move note, folder, or attachment with surgical link updates
+  {
+    method: 'POST',
+    path: '/api/notes/move',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.from !== 'string' || typeof body.to !== 'string') {
+        throw httpError(400, 'Both "from" and "to" paths are required.');
+      }
+      const updateLinks = body.updateLinks !== false;
+      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks });
+      sendJson(res, 200, result);
+    },
+  },
+
+  // Trash & restore
+  {
+    method: 'POST',
+    path: '/api/notes/trash',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.path !== 'string' || !body.path.trim()) {
+        throw httpError(400, 'Path to trash is required.');
+      }
+      const result = await trashPath(archiveDir, body.path);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/trash',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await listTrash(archiveDir);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/notes/trash/restore',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.id !== 'string' || !body.id.trim()) {
+        throw httpError(400, 'Trash id is required.');
+      }
+      const result = await restoreTrash(archiveDir, body.id, {
+        targetPath: typeof body.targetPath === 'string' && body.targetPath.trim() ? body.targetPath : null,
+      });
+      sendJson(res, 200, result);
+    },
+  },
+
+  // Backlinks, outgoing links, link resolution, tags, tasks, search
+  {
+    method: 'GET',
+    path: '/api/notes/backlinks',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const relPath = query.get('path');
+      if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await getBacklinks(archiveDir, relPath, { sync });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/links',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const relPath = query.get('path');
+      if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await getOutgoingLinks(archiveDir, relPath, { sync });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/resolve',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const target = query.get('target');
+      if (target === null) throw httpError(400, 'Query parameter "target" is required.');
+      const from = query.get('from') || '';
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await resolveLink(archiveDir, target, from, { sync });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/tags',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await listTags(archiveDir, { sync });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/tasks',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const status = query.get('status') || 'all';
+      const folder = query.get('folder') || '';
+      const tag = query.get('tag') || null;
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await listTasks(archiveDir, { status, folder, tag, sync });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/search',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const q = query.get('q') || '';
+      const folder = query.get('folder') || null;
+      const tag = query.get('tag') || null;
+      const limit = query.get('limit') ? Number(query.get('limit')) : 50;
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await searchNotes(archiveDir, q, { folder, tag, limit, sync });
+      sendJson(res, 200, result);
+    },
+  },
+
+  // Raw attachment download / safe inline serving & binary upload
+  {
+    method: 'GET',
+    path: '/api/notes/raw',
+    async handler(_req, res, { archiveDir, query, httpError }) {
+      const relPath = query.get('path');
+      if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      const file = await readAttachment(archiveDir, relPath);
+      const headers = {
+        'Content-Type': file.mimeType,
+        'Content-Length': String(file.data.length),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      };
+      if (file.sandbox) {
+        headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
+      }
+      res.writeHead(200, headers);
+      res.end(file.data);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/notes/attachment',
+    async handler(req, res, { archiveDir, query, readRawBody, httpError, sendJson }) {
+      const relPath = query.get('path') || String(req.headers['x-path'] || '').trim();
+      if (!relPath) throw httpError(400, 'Attachment "path" query parameter is required.');
+      const overwrite = parseBoolParam(query.get('overwrite'), false);
+      const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
+      const note = await saveAttachment(archiveDir, relPath, buf, { overwrite });
+      sendJson(res, 201, { note });
+    },
+  },
+
+  // Folder-level agent access policy (synced with privacy/exclusions.json)
+  {
+    method: 'GET',
+    path: '/api/notes/privacy',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await getNotesPrivacy(archiveDir);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/notes/privacy',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (Array.isArray(body.folders)) {
+        for (const item of body.folders) {
+          if (
+            !item ||
+            typeof item !== 'object' ||
+            Array.isArray(item) ||
+            typeof item.folder !== 'string' ||
+            typeof item.allowAgents !== 'boolean'
+          ) {
+            throw httpError(400, 'Each entry in "folders" must be { folder: string, allowAgents: boolean }.');
+          }
+        }
+        const result = await setFoldersAgentAccess(archiveDir, body.folders);
+        sendJson(res, 200, result);
+        return;
+      }
+      if (typeof body.folder !== 'string' || typeof body.allowAgents !== 'boolean') {
+        throw httpError(400, 'Provide { folder, allowAgents } or { folders: [...] }.');
+      }
+      const result = await setFolderAgentAccess(archiveDir, body.folder, body.allowAgents);
+      sendJson(res, 200, result);
+    },
+  },
+
+  // Obsidian vault read-only dry-run preview and saved import reports
+  {
+    method: 'POST',
+    path: '/api/notes/import/obsidian/dry-run',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.vaultPath !== 'string' || !body.vaultPath.trim()) {
+        throw httpError(400, 'Vault path is required.');
+      }
+      const result = await dryRunObsidianVault(archiveDir, { vaultPath: body.vaultPath });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/import/obsidian/reports',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const reports = await listObsidianReports(archiveDir);
+      sendJson(res, 200, { reports });
+    },
+  },
+];

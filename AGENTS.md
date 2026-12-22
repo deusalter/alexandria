@@ -47,7 +47,8 @@ npm test                        all suites in parallel, about ten seconds
    - From the third review on, only a blocking problem that the last changes caused, or an earlier blocking one that is still there, holds the merge. The rest goes to the issue.
    - Code that no route or screen uses yet can merge with a blocking problem written in the issue, as long as it is fixed before anything uses it. Say so in the description.
    - A pull request that only changes documents needs passing checks, not a review.
-10. Merge it yourself (squash, delete the branch) when the verdict is merge, checks pass and it is up to date. Never merge around a failing check or a blocking finding. Never push to `master` directly.
+10. When the verdict is merge, land it yourself from `app/`: `node scripts/land.mjs <number>`. It lands one pull request at a time across this computer: it brings the branch up to date, waits for the checks on that exact commit, and squashes it in. Expect two minutes, longer when others are ahead, so run it in the background or allow ten. Do not use `gh pr merge` or the merge button: two requests that pass alone have broken `master` together. Never merge around a failing check or a blocking finding. Never push to `master` directly.
+11. If `master` breaks because of your change, fix that first, in its own small pull request.
 
 If your change needs a file another area owns, ask that thread or make the smallest possible edit and say so in the description.
 
