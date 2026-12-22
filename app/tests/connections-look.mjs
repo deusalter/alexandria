@@ -41,7 +41,8 @@ const note = (dir, name, text) => atomicWriteFile(path.join(dir, 'memory', 'note
 const mark = (dir, work, n, quote, date) => atomicWriteFile(path.join(dir, 'notes', `w-${work}.jsonl`), `${JSON.stringify({ id: `a-${work}`, date, kind: 'mark', workId: `w-${work}`, textId: `t-${work}-1`, target: `t-${work}-1:${n}`, quote, note: '' })}\n`, 'utf8');
 
 const IDEA = JSON.stringify({ idea: true, same: ['A man who owns his crossing never waits upon another for his bread.'], against: ['The toll keeper grew rich by standing still.'], recalled: [{ text: 'PLANTED WORDS nobody ever wrote about ferrymen and rope.', from: 'Memory' }] });
-const isIdea = (prompt) => prompt.includes('Say what to search the rest of the library for');
+const isIdea = (prompt) => prompt.includes('what to search the rest of the library for');
+const severalIn = (prompt) => (prompt.includes('<PASSAGES_') ? prompt.match(/\n\[\d+\] /g).length : 0);
 /** An agent that chooses the passage holding `words`. */
 function agentThat({ idea = IDEA, words = 'Every ferryman', left = 'owning the tools of my own trade matters more to me than any wage', right = 'a man who owns his crossing never waits upon another for his bread', ...more } = {}) {
   const prompts = [];
@@ -49,6 +50,7 @@ function agentThat({ idea = IDEA, words = 'Every ferryman', left = 'owning the t
     prompts,
     runner: async ({ prompt }) => {
       prompts.push(prompt);
+      if (severalIn(prompt)) return JSON.stringify({ passages: Array.from({ length: severalIn(prompt) }, (_, i) => ({ n: i + 1, ...JSON.parse(idea) })) });
       if (isIdea(prompt)) return idea;
       const at = words && prompt.includes(words) ? prompt.slice(0, prompt.indexOf(words)).match(/\n\[(\d+)\] /g) : null;
       if (!at) return JSON.stringify({ choice: null });
@@ -279,10 +281,33 @@ try {
 
   await check('the number of calls is kept to, and what was begun goes on the next time', async () => {
     const { dir, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await note(d, 'debt.md', SECRET); });
-    const a = agentThat({ words: null }), res = await one(dir, a, { maxAttempts: 3, unasked: true });
-    assert.deepEqual([res.status, res.attempts, await used(), a.prompts.map(isIdea)], ['none', 3, 3, [true, false, true]]);
-    const b = agentThat({ words: null }); await one(dir, b, { maxAttempts: 3, unasked: true });
-    assert.deepEqual(b.prompts.map(isIdea), [false]);
+    const a = agentThat({ words: null }), res = await one(dir, a, { maxAttempts: 2, unasked: true });
+    assert.deepEqual([res.status, res.attempts, await used(), a.prompts.map(isIdea)], ['none', 2, 2, [true, false]]);
+    const b = agentThat({ words: null }); await one(dir, b, { maxAttempts: 2, unasked: true });
+    assert.deepEqual(b.prompts.map(isIdea), [false], 'Both ideas were read with the first call');
+  });
+
+  await check('several are read with one call: the dull go, the rest cost one call each, private ones are not among them', async () => {
+    const { dir, used } = await anArchive(async (d) => {
+      await books(d); for (let i = 0; i < 9; i++) await note(d, `list-${i}.md`, `Rope, timber, nails and paint number ${i} from the shop by the bridge before noon, then the bank, then home.`);
+      await note(d, 'tools.md', NOTE); await note(d, 'Kept/debt.md', SECRET); await mark(d, 'roads', 1, TOLL, '2026-12-19');
+      await updateDiscoverySettings(d, { ceiling: 50 });
+    });
+    await setFolderAgentAccess(dir, 'Kept', false);
+    const prompts = [], a = agentThat({ words: null }), runner = async (c) => {
+      prompts.push(c.prompt); const n = severalIn(c.prompt); if (!n) return a.runner(c);
+      return JSON.stringify({ passages: Array.from({ length: n }, (_, i) => (c.prompt.split(`\n[${i + 1}] `)[1].startsWith('Rope') ? { n: i + 1, idea: false } : { n: i + 1, ...JSON.parse(IDEA) })) });
+    };
+    const res = await one(dir, { runner }, { maxAttempts: 9, unasked: true });
+    assert.deepEqual([res.status, prompts.map(severalIn).filter(Boolean), await used()], ['none', [8, 3], 4], 'Eleven passages with four calls, two of them for the two ideas');
+    assert.ok(!prompts.some((p) => p.includes('my brother')));
+    const seen = (await listOutbound(dir, { limit: 9 })); assert.equal(seen.length, 4);
+  });
+
+  await check('an answer that skips some, or none at all, is asked once more and then left', async () => {
+    const { dir } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await note(d, 'debt.md', SECRET); await updateDiscoverySettings(d, { ceiling: 50 }); });
+    let n = 0; const res = await one(dir, { runner: async () => { n++; return 'I cannot help with that.'; } }, { maxAttempts: 9, unasked: true });
+    assert.deepEqual([res.status, n], ['none', 2]);
   });
 
   await check('Off, your first key or a private book stop it between the two calls; Off beforehand asks nothing', async () => {
@@ -300,8 +325,8 @@ try {
   await check('two looks at once do not begin with the same passage', async () => {
     const { dir } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await note(d, 'debt.md', SECRET); });
     const began = [], a = agentThat({ words: null }), slow = { runner: async (c) => { await new Promise((r) => setTimeout(r, 60)); return a.runner(c); } };
-    await Promise.all([1, 2].map(() => one(dir, slow, { maxAttempts: 2, onLooking: (x) => began.push(x.left.ref) })));
-    assert.deepEqual([...began].sort(), ['note:debt.md', 'note:debt.md', 'note:tools.md', 'note:tools.md']);
+    await Promise.all([1, 2].map(() => one(dir, slow, { maxAttempts: 9, onLooking: (x) => began.push(x.left.ref) })));
+    assert.equal(a.prompts.filter((p) => !isIdea(p) && !isPair(p)).length, 2, 'Each is looked from once');
   });
 } finally {
   for (const dir of dirs) { closeArchiveIndex(dir); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {}); }

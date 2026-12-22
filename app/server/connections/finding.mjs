@@ -10,8 +10,12 @@ import { todayIso } from '../fs-atomic.mjs';
 import { isBroadContainerRef, lookForDiscovery, withLook } from './index.mjs';
 import { assertIsolatedJudgeAgent, checkRefsPrivacy, normalizeAgentId } from './judge.mjs';
 import { buildLearningProfile } from './learning.mjs';
-import { SIGNAL, chooseStart, findStart, lookFromStart, startKey } from './look.mjs';
+import { SIGNAL, chooseStarts, findStart, lookFromStart, readIdeas, startKey } from './look.mjs';
 import { getDiscoverySettings, recordJudgedPair, saveDiscovery } from './store.mjs';
+
+// Most of what anybody writes down holds no idea to look for, so your agent reads several passages with one
+// call. Eight take it half a minute; when you are waiting it is four.
+const AT_ONCE = { asked: 4, unasked: 8 };
 
 const underWay = new Set(); // passages being looked from now, so that two looks at once don't begin alike
 
@@ -61,17 +65,18 @@ export async function lookForOne(archiveDir, options = {}) {
     const stop = (more) => ({ status: 'none', attempts, ...more });
     while (attempts < most) {
       if (now.signal.aborted) return stop({ aborted: true, ...(now.reason() ? { modeOff: true } : {}), reason: now.reason() || 'Search was cancelled.' });
-      const start = from && !inside
-        ? await findStart(archiveDir, from)
-        : await chooseStart(archiveDir, { date, inside, skip: (key) => underWay.has(`${root}\0${key}`) });
-      if (!start) break;
-      const mark = `${root}\0${startKey(start)}`;
-      if (underWay.has(mark)) {
+      const starts = from && !inside
+        ? [await findStart(archiveDir, from)].filter(Boolean)
+        : await chooseStarts(archiveDir, { count: unasked ? AT_ONCE.unasked : AT_ONCE.asked, date, inside, skip: (key) => underWay.has(`${root}\0${key}`) });
+      if (!starts.length) break;
+      const [start] = starts;
+      const marks = starts.map((p) => `${root}\0${startKey(p)}`);
+      if (marks.some((m) => underWay.has(m))) {
         // Another look chose it at the same moment: this one chooses again, unless you pointed at it.
         if (from && !inside) return stop({ reason: 'That passage is being looked from already.' });
         continue;
       }
-      underWay.add(mark);
+      for (const m of marks) underWay.add(m);
       const before = attempts;
       began += 1;
       try {
@@ -86,6 +91,14 @@ export async function lookForOne(archiveDir, options = {}) {
           if (typeof onLooking === 'function') await onLooking({ left: sideOf(start), right: null, signal: SIGNAL, attempt: attempts + 1, total: most });
           return null;
         };
+        if (starts.length > 1) {
+          const read = await readIdeas(archiveDir, starts, { agent, runner, signal: now.signal, date, gate });
+          attempts = before + read.calls;
+          if (read.modeOff || read.paused || read.ceilingReached) return stop(read);
+          if (read.enough) break;
+          reason = read.reason || 'None of what your agent read holds an idea to look for.';
+          continue;
+        }
         const profile = await buildLearningProfile(archiveDir, { archive, includeTasteDigest: false });
         const res = await lookFromStart(archiveDir, archive, start, { agent, runner, signal: now.signal, date, profile, gate });
         attempts = before + res.calls;
@@ -104,7 +117,7 @@ export async function lookForOne(archiveDir, options = {}) {
         if (now.reason() && err?.aborted) return stop({ aborted: true, modeOff: true, reason: now.reason() });
         throw err;
       } finally {
-        underWay.delete(mark);
+        for (const m of marks) underWay.delete(m);
       }
       if (from && !inside) break;
     }

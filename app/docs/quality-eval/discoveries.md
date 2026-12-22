@@ -2,11 +2,12 @@
 
 Two ways of spending the same calls, from the same starting passages:
 
-- **pairs**, how Discoveries works now: the computer proposes pairs, your agent judges each.
-- **bears** (`server/connections/look.mjs`, not used by any route yet): your agent says the idea of one passage in plain sentences, the computer searches the archive with them, and your agent picks the one passage that bears on it, for or against, or none. Two calls; one when the idea is already kept.
+- **pairs**, how Discoveries worked before, and still does between two books you choose: the computer proposes pairs, your agent judges each.
+- **bears** (`server/connections/look.mjs`, `finding.mjs`): your agent reads passages you wrote or marked, eight with one call when nobody is waiting and four when you are, and says the idea of each that has one, in plain sentences; the computer searches the archive with them, and your agent picks the one passage that bears on it, for or against, or none. One call for each idea.
 
 ```
-node scripts/eval-discoveries.mjs --set <set.json> --notes <notes.json> --way bears|pairs --out <run.json>
+node scripts/eval-discoveries.mjs --set <set.json> --notes <notes.json> --way bears --together 8 --out <run.json>
+node scripts/eval-discoveries.mjs --set <set.json> --notes <notes.json> --way pairs --out <run.json>
 node scripts/rate-discoveries.mjs --notes <notes.json> <run.json> <run.json>
 ```
 
@@ -21,17 +22,19 @@ The agent is Claude Code with its own model (Opus 5.6). 23 starts, 12 from an in
 | | calls | finds | good | good that contradict | fair | wrong |
 |---|---|---|---|---|---|---|
 | pairs | 42 | 7 | 4 | 3 | 3 | 0 |
-| bears | 42 | 13 | 12 | 5 | 0 | 1 |
+| bears, one passage a call | 42 | 13 | 12 | 5 | 0 | 1 |
+| **bears, eight passages a call** | **22** | **14** | **12** | 2 | 1 | 1 |
 | decoys | | 10 | 1 | 1 | 6 | 3 |
 
-- The four starts without an idea cost one call each and gave nothing.
+- The starts of this set were picked by hand, so nearly all hold an idea. In 160 everyday notes as they come, most don't: one passage a call spent five of nine calls on them and found one thing. Eight a call: 4 finds in 8 calls, on the same archive.
+- Reading eight takes your agent 28 to 39 seconds, four about 15, choosing about 8.
 - The one called wrong got 3 from one rater and 0 from the other. Rated a second time, decoys and finds move by a point here and there; no decoy was good the first time.
 - 18 present-day opinions (parking, pension defaults, boss fights) in an archive of only the ten old books and each other: 13 gave nothing. The other 5 were matched among themselves, and the raters gave them 2s and 3s.
 - The agent has to be 60 sure of 100, the same for what agrees and what contradicts. "While you write" asks for 85, since there it interrupts. Finds between 60 and 85 were rated as high as those above, and at 85 only 4 of the 13 would have been shown.
 
 ## The sealed set
 
-Frozen before it exists: both prompts, 60, 20 passages from books and 20 of the person's own, everything in `look.mjs` and `bearing.mjs`, the raters, their question and the meaning of good and wrong above.
+Frozen before it exists: the prompts, 60, eight passages a call, 20 passages from books and 20 of the person's own, everything in `look.mjs` and `bearing.mjs`, the raters, their question and the meaning of good and wrong above.
 
 - Written by an agent from another maker (Gemini 4 Neon) that sees neither the code nor this page's numbers: 36 starts, at least 12 from the notes and essays of an invented person, 12 with no good answer in the archive.
 - Opened once. Both ways run once with Claude Code, and once with Codex for comparison.

@@ -2,7 +2,7 @@
 // Two ways of looking for a discovery, from the same starting passages, with the person's own agent CLI,
 // on a throwaway copy of an archive: `pairs` (how it is done now) and `bears` (server/connections/look.mjs).
 //
-//   node scripts/eval-discoveries.mjs --set <file.json> --way pairs|bears [--notes <notes.json>] [--agent claude] [--at-once 6] [--out <file.json>]
+//   node scripts/eval-discoveries.mjs --set <file.json> --way pairs|bears [--notes <notes.json>] [--together 8] [--agent claude] [--at-once 6] [--out <file.json>]
 //
 // A set is { items: [{ id, start: '<ref of a block>' or '<ref of a note>' }] }. Each start may spend two calls.
 // The finds are rated blind afterwards, mixed together, without the way that found them.
@@ -14,12 +14,12 @@ import { fileURLToPath } from 'node:url';
 import { closeArchiveIndex, ensureArchiveLayout, loadArchive, releaseArchiveIndex, retainArchiveIndex } from '../server/archive.mjs';
 import { lookForDiscovery } from '../server/connections/index.mjs';
 import { runIsolatedAgentPrompt } from '../server/connections/judge.mjs';
-import { CALLS_PER_LOOK, findStart, lookFromStart } from '../server/connections/look.mjs';
+import { CALLS_PER_LOOK, findStart, lookFromStart, readIdeas } from '../server/connections/look.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export async function evaluateDiscoveries({ setFile, notesFile = null, way, agent = 'claude', atOnce = 6, runner = null, archiveDir = path.join(APP, 'dev-archive') }) {
+export async function evaluateDiscoveries({ setFile, notesFile = null, way, together = 1, agent = 'claude', atOnce = 6, runner = null, archiveDir = path.join(APP, 'dev-archive') }) {
   const { items } = JSON.parse(await fs.readFile(setFile, 'utf8'));
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-look-eval-'));
   try {
@@ -37,6 +37,21 @@ export async function evaluateDiscoveries({ setFile, notesFile = null, way, agen
     await idx.sync({ force: true });
     await idx.waitForColdIndex();
     const archive = await loadArchive(tmp);
+
+    let callsForIdeas = 0;
+    const ideas = [];
+    if (way === 'bears' && together > 1) {
+      const groups = Array.from({ length: Math.ceil(items.length / together) }, (_, g) => items.slice(g * together, (g + 1) * together));
+      await Promise.all(groups.map(async (group, g) => {
+        const starts = [];
+        for (const item of group) starts.push(await findStart(tmp, item.start));
+        const res = await readIdeas(tmp, starts.filter(Boolean), {
+          agent, date: `2000-01-01#ideas-${g}`,
+          runner: async (c) => { const raw = runner ? await runner({ ...c, group }) : await runIsolatedAgentPrompt({ ...c, agent, archiveDir: tmp, allowContestAgents: true }); ideas[g] = raw; return raw; },
+        });
+        callsForIdeas += res.calls;
+      }));
+    }
 
     const rows = new Array(items.length);
     const waiting = items.map((item, i) => ({ item, i }));
@@ -79,12 +94,13 @@ export async function evaluateDiscoveries({ setFile, notesFile = null, way, agen
     const found = rows.filter((r) => r.status === 'found');
     return {
       summary: {
-        way, agent, starts: rows.length, found: found.length,
+        way, together, agent, starts: rows.length, found: found.length,
         agrees: found.filter((r) => r.relation === 'agrees').length,
         contradicts: found.filter((r) => r.relation === 'contradicts').length,
-        calls: rows.reduce((n, r) => n + r.calls, 0),
+        calls: callsForIdeas + rows.reduce((n, r) => n + r.calls, 0),
         trouble: rows.filter((r) => r.trouble).length,
       },
+      ideas,
       rows,
     };
   } finally {
@@ -102,7 +118,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(2);
   }
   const report = await evaluateDiscoveries({
-    setFile: value('--set'), notesFile: value('--notes'), way: value('--way'), agent: value('--agent') || 'claude', atOnce: Number(value('--at-once') || 6),
+    setFile: value('--set'), notesFile: value('--notes'), way: value('--way'), together: Number(value('--together') || 1), agent: value('--agent') || 'claude', atOnce: Number(value('--at-once') || 6),
   });
   if (value('--out')) await fs.writeFile(value('--out'), `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify(report.summary));
