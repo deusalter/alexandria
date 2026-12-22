@@ -113,6 +113,13 @@ async function main() {
     emptyServer = await startServer({ archiveDir: emptyDir, port: 0, quiet: true });
     const base = `http://127.0.0.1:${server.port}`;
     const emptyBase = `http://127.0.0.1:${emptyServer.port}`;
+    const rawFetch = globalThis.fetch;
+    const fetch = (url, init = {}) => {
+      const token = String(url).startsWith(emptyBase) ? emptyServer.token : server.token;
+      const headers = new Headers(init.headers || {});
+      if (token && !headers.has('X-Alexandria-Token')) headers.set('X-Alexandria-Token', token);
+      return rawFetch(url, { ...init, headers });
+    };
 
     await check('Routes: empty archive returns empty lists cleanly and read-me emits none', async () => {
       const [cRes, aRes, mRes, pRes, oRes, propRes] = await Promise.all([
