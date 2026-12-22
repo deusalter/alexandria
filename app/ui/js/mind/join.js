@@ -46,8 +46,9 @@ function pageOf(n) {
   const chapter = A.get(textId);
   // A chapter of your own has its paragraphs as plain text.
   const blocks =
-    (chapter && chapter.manuscriptId ? (chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), text })) : chapter && chapter.blocks) ||
-    [];
+    (chapter && chapter.manuscriptId
+      ? (chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), text }))
+      : chapter && chapter.blocks) || [];
   const work = wholeOf(n.ref);
   let at = blocks.findIndex(b => b.id === n.ref);
   if (at < 0 && n.quote) at = blocks.findIndex(b => textOf(b).includes(n.quote)); // only the chapter is known, and the words
@@ -70,7 +71,7 @@ function pageOf(n) {
     end: found ? end : n.quote.length,
     blocks: found ? blocks : [],
     at,
-    yours: !!(chapter && chapter.manuscriptId),
+    yours: !!(n.yours || (chapter && chapter.manuscriptId)),
   };
 }
 
@@ -129,7 +130,7 @@ export function leaf(n, side) {
   const view = h('div', { class: 'lf-view' }, text);
   const el = h(
     'article',
-    { class: 'leaf ' + side, style: { '--cloth': p.cloth || null } },
+    { class: 'leaf ' + side + (p.yours ? ' own' : ''), style: { '--cloth': p.cloth || null } },
     h(
       p.href ? 'a' : 'div',
       { class: 'lf-head', href: p.href },
@@ -184,23 +185,34 @@ export function settleLeaf(el, height = HEIGHT) {
   view.style.clipPath = `inset(${top - v.top}px -20px ${v.bottom - foot}px -20px)`;
 }
 
-/** A dotted thread with its knot at x1, y1. Coordinates are the window's. */
-export function thread(canvas, x1, y1, x2, y2, side) {
-  const o = rect(canvas.parentElement),
-    m = (x1 + x2) / 2 - o.left;
+/** A dotted thread with its knot at x1, y1. Coordinates are the window's. With an edge it does not go straight there: it
+    runs out level to that edge, down or up along it, and in again, so it crosses no line of the text. */
+export function thread(canvas, x1, y1, x2, y2, side, edge = null) {
+  const box = canvas.parentElement,
+    o = rect(box),
+    top = o.top - box.scrollTop;
+  const [ax, ay, bx, by] = [x1 - o.left, y1 - top, x2 - o.left, y2 - top],
+    m = edge == null ? (ax + bx) / 2 : edge - o.left;
+  let d = `M${ax},${ay} C${m},${ay} ${m},${by} ${bx},${by}`;
+  if (edge != null) {
+    const out = Math.sign(m - ax),
+      back = Math.sign(bx - m),
+      down = Math.sign(by - ay),
+      r = Math.min(22, Math.abs(by - ay) / 2, Math.abs(m - ax));
+    d = `M${ax},${ay} H${m - out * r} Q${m},${ay} ${m},${ay + down * r}`;
+    d += back ? ` V${by - down * r} Q${m},${by} ${m + back * Math.min(r, Math.abs(bx - m))},${by} H${bx}` : ` V${by}`;
+  }
   const g = svg('g', { class: side });
-  g.append(
-    svg('path', { d: `M${x1 - o.left},${y1 - o.top} C${m},${y1 - o.top} ${m},${y2 - o.top} ${x2 - o.left},${y2 - o.top}` }),
-    svg('circle', { cx: x1 - o.left, cy: y1 - o.top, r: 3.4 }),
-  );
+  g.append(svg('path', { d }), svg('circle', { cx: ax, cy: ay, r: 3.4 }));
   canvas.append(g);
 }
 export const threads = () => svg('svg', { class: 'threads', 'aria-hidden': 'true' });
 
 /* d: { title, agent, thesis, strength, status, nodes: [left, right], wrongIf? }
-   below: what stands under the thought (your reply, the buttons).
+   talk: what you and the agents have said about it since. It scrolls in its place, so that the thought above it and what
+   you can do below it stay in sight. below: what stands under that (the buttons).
    arriving: it is being handed over for the first time. Call settle() once it is in the page. */
-export function join(d, { below = [], arriving = false } = {}) {
+export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const left = leaf(d.nodes[0], 'l'),
     right = leaf(d.nodes[1], 'r');
   const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis));
@@ -225,15 +237,39 @@ export function join(d, { below = [], arriving = false } = {}) {
           },
           sureWord(d.strength),
         );
+  const spoken =
+    talk && h('div', { class: 'th-talk', role: 'group', 'aria-label': 'What was said about it', onscroll: () => faded() }, talk);
   const middle = h(
     'div',
-    { class: 'thought' },
+    { class: 'thought', onscroll: () => settle() },
     d.title ? h('h1', { class: 'th-title' }, d.title) : null,
     say,
     h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': d.agent }, agentName(d.agent)), sure),
     doubt,
+    spoken,
     below,
   );
+  let opened = false;
+  /** Where more of it lies above or below, its edge is soft. */
+  const faded = () => {
+    spoken.toggleAttribute('data-above', spoken.scrollTop > 1);
+    spoken.toggleAttribute('data-below', spoken.scrollTop + spoken.clientHeight < spoken.scrollHeight - 1);
+  };
+  /** The room there is: what was said gives way first, and only when little of it would be left, all of it scrolls. */
+  const fit = () => {
+    if (spoken) {
+      spoken.style.setProperty('--all', '0px');
+      spoken.style.setProperty('--all', spoken.scrollHeight + 'px');
+      const long = spoken.scrollHeight > spoken.clientHeight + 1,
+        last = spoken.querySelector('.th-answer:last-child');
+      if (long) spoken.tabIndex = 0;
+      else spoken.removeAttribute('tabindex');
+      if (long && last && !opened) spoken.scrollTop += rect(last).top - rect(spoken).top - 12; // the newest answer, from its first word
+      opened = true;
+      faded();
+    }
+    middle.toggleAttribute('data-tall', middle.scrollHeight > middle.clientHeight + 1);
+  };
   const canvas = threads();
   const el = h('section', { class: 'join', 'data-agent': d.agent, 'data-status': d.status || 'new' }, left, middle, right, canvas);
 
@@ -255,6 +291,7 @@ export function join(d, { below = [], arriving = false } = {}) {
     const all = rect(el),
       level = rect(left.view).top + left.view.clientHeight * HEIGHT;
     middle.style.transform = 'none';
+    fit();
     const s = rect(say),
       m = rect(middle);
     const shift = Math.max(all.top - m.top + 10, Math.min(level - (s.top + s.height / 2), all.bottom - m.bottom - 10));
@@ -264,20 +301,29 @@ export function join(d, { below = [], arriving = false } = {}) {
     canvas.replaceChildren();
     canvas.setAttribute('width', all.width);
     canvas.setAttribute('height', all.height);
-    const nearest = (words, onLeft) => {
-      // the end of the line that reaches furthest towards the thought
-      const lines = [...words.getClientRects()],
+    const nearest = ({ words, view }, onLeft) => {
+      // the end of the line that reaches furthest towards the thought, of those in sight
+      const every = [...words.getClientRects()],
+        seen = every.filter(l => l.bottom < rect(view).bottom + 2),
+        lines = seen.length ? seen : every,
         edge = onLeft ? Math.max(...lines.map(l => l.right)) : Math.min(...lines.map(l => l.left));
       return lines
         .filter(l => Math.abs((onLeft ? l.right : l.left) - edge) < 14)
         .reduce((x, l) => (Math.abs(l.top + l.height / 2 - level) < Math.abs(x.top + x.height / 2 - level) ? l : x));
     };
-    const a = nearest(left.words, true),
-      z = nearest(right.words, false),
+    const a = nearest(left, true),
+      z = nearest(right, false),
       ya = a.top + a.height / 2,
       yz = z.top + z.height / 2;
-    thread(canvas, a.right + 9, ya, b.left, within(ya), 'l');
-    thread(canvas, z.left - 9, yz, b.right, within(yz), 'r');
+    if (rect(left).bottom <= b.top) {
+      // A narrow window: the leaves lie above and below the thought, and the threads go round by the margins.
+      const l = rect(left);
+      thread(canvas, a.right + 9, ya, b.right + 4, (b.top + b.bottom) / 2, 'l', (l.right + all.right) / 2 + 2);
+      thread(canvas, z.left - 9, yz, b.left - 4, (b.top + b.bottom) / 2, 'r', (l.left + all.left) / 2 - 2);
+    } else {
+      thread(canvas, a.right + 9, ya, b.left, within(ya), 'l');
+      thread(canvas, z.left - 9, yz, b.right, within(yz), 'r');
+    }
     if (arriving && matchMedia('(prefers-reduced-motion: reduce)').matches) arriving = false;
     if (arriving) {
       arriving = false;
