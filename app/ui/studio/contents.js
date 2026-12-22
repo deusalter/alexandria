@@ -66,7 +66,7 @@ export function makeContents(o) {
     if (k === 'Escape') { done(); if (drag) return drop(false); if (!inList && e.target.matches('input, textarea')) { e.target.blur(); list.focus({ preventScroll: true }); return; } if (was) o.back(was); was = null; return close(); }
     if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(k) && inList) { done(); (k.toLowerCase() === 'y' || e.shiftKey ? o.redo : o.undo)(); draw(rows[on]?.key); return; }
     if (k === 'Enter' && e.target.matches('input')) { done(); e.target.blur(); if (e.target === name) { was = null; const r = rows[on]; close(true); o.go(head(r)); } else list.focus({ preventScroll: true }); return; }
-    if (!inList) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k];
+    if (!inList) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k]; if (d || k === 'Home' || k === 'End') was ||= o.spot();
     if (d && e.altKey) { done(); if (Math.abs(d) === 1) shift(d); } else if (d) { done(); step(on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); }
     else if (k === 'Enter') { done(); const r = rows[on]; was = null; close(true); o.go(head(r)); } else if (k === 'Delete') { done(); take(); } else if (k === 'Insert') { done(); fresh('chapter'); } else if (k === 'F2') { done(); if (!card.hidden) name.focus(); }
   });
@@ -78,7 +78,8 @@ export function makeContents(o) {
     const end = rows.at(-1).el, y = next ? next.el.offsetTop : (drag.r.scene != null ? may.at(-1).el : end).offsetTop + (drag.r.scene != null ? may.at(-1).el : end).offsetHeight; gap.hidden = false; gap.style.top = y + 'px';
   });
   function drop(yes) {
-    const g = drag; drag = null; gap.hidden = true; if (!g) return; g.r.el.classList.remove('dragged'); if (!g.on) { if (yes) { choose(rows.indexOf(g.r)); see(g.r); draw(g.r.key); } return; } if (!yes || !g.at) return;
+    const g = drag; drag = null; gap.hidden = true; if (!g) return; g.r.el.classList.remove('dragged'); if (!g.on) { if (yes) { was = null; choose(rows.indexOf(g.r)); see(g.r); draw(g.r.key); } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
+    if (!yes || !g.at) return;
     const state = st(), l = state.field(places); if (g.r.scene != null) { const n = scenes(state, g.r.s).length, to = g.to ? (g.to.scene > g.r.scene ? g.to.scene - 1 : g.to.scene) : n - 1, t = moveScene(state, g.r.s, g.r.scene, to); if (t) { view.dispatch({ ...t, scrollIntoView: false }); draw(`s${g.r.s.n}.${to}`); } return; }
     const t = move(state, g.r.i, g.to ? g.to.i : l.length); if (t) { view.dispatch({ ...t, scrollIntoView: false }); draw(g.r.key); see(rows[on]); }
   }

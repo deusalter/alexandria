@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
 import { answersFor, drawFurniture } from '../page.js';
-import { go, PLACES } from '../router.js';
+import { go } from '../router.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -43,17 +43,6 @@ const context = shell => ({
   unsaved,
   kept(m) { wrote = true; const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); },
 });
-
-// You came here with its number key, and the caret stands in your words. A number pressed next, before anything else,
-// goes on to that place as it would from anywhere; it is not written into the manuscript.
-let came = false;
-addEventListener('pointerdown', () => { came = false; }, true);
-addEventListener('keydown', e => {
-  const typing = e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
-  const to = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing && PLACES.find(p => p.key === e.key);
-  if (typing && to && came && now?.host.contains(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); if (to.id !== 'studio') go('#' + to.id); return; }
-  came = !typing && !!to && to.id === 'studio';
-}, true);
 
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); }

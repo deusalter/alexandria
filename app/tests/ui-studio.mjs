@@ -37,7 +37,7 @@ const checks = [
   () => check('a number key brings you here and the next one takes you on; once you write, numbers are words', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); await p.evaluate(() => document.activeElement?.blur());
     const inText = () => p.waitForFunction(() => document.activeElement?.closest('.cm-content')); const was = (await words(await (async () => { await p.waitForTimeout(800); await p.keyboard.press('3'); await here(p); await inText(); return p; })())).join('|');
-    await p.keyboard.press('3'); await p.keyboard.press('4'); await p.waitForSelector('.page.memory'); await p.evaluate(() => document.activeElement?.blur()); await p.waitForTimeout(800); await p.keyboard.press('3'); await here(p); await inText(); equal((await words(p)).join('|'), was, 'nothing written');
+    await p.waitForTimeout(800); await p.keyboard.press('4'); await p.waitForFunction(() => AX.state.route.surface === 'human-memory' && !document.querySelector('.writing-page')); await p.evaluate(() => document.activeElement?.blur()); await p.waitForTimeout(800); await p.keyboard.press('3'); await here(p); await inText(); equal((await words(p)).join('|'), was, 'nothing written');
     await put(p, 'Nobody spoke.'); await p.keyboard.type(' 3 4'); await within(() => a.files()['01'].includes('Nobody spoke. 3 4'), 'numbers in the text');
   }),
   () => check('contents: chapters are added, named, moved, joined and taken away by keyboard', async () => {
@@ -46,6 +46,8 @@ const checks = [
     await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); await p.keyboard.press('Alt+ArrowDown'); await within(() => order().join() === 'The Weighbridge,Toll,Bridge,Sea', 'moved');
     await p.click('.pp-acts button:has-text("Join")'); await within(() => order().join() === 'The Weighbridge,Toll,Sea', 'joined'); await p.keyboard.press('Escape'); ok((await words(p)).some((w) => /Third\.\n\nOn the bridge\.\s*$/.test(w)), 'its words with them');
     equal(await p.evaluate(() => document.querySelector('.desk-panel:not([hidden])')), null, 'closed');
+    const chapter = () => p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc.toString(); return (d.slice(0, v.state.selection.main.head).match(/\uE000\uE003/g) || []).length; }), row = (name) => p.locator('.desk-panel .pp-row.chapter', { hasText: name });
+    await p.keyboard.press('Alt+c'); await row('Weighbridge').click(); await settle(p); await p.keyboard.press('Escape'); equal(await chapter(), 1, 'a click goes there, and Escape only closes'); await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); await p.keyboard.press('ArrowDown'); await settle(p); await p.keyboard.press('Escape'); await settle(p); equal(await chapter(), 1, 'what you only looked at with the arrows is taken back');
   }),
   () => check('find and replace: every place shown, one left out, and one undo', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.keyboard.press('Control+h'); await p.keyboard.type('line'); await p.waitForFunction(() => document.querySelectorAll('.pp-row.words').length === 1);
