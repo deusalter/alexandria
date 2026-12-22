@@ -223,6 +223,7 @@ export class ImportQueue extends EventEmitter {
         sourcePath: this._fromStoredPath(r.sourcePath),
         sourceDir: this._fromStoredPath(r.sourceDir),
         collections: Array.isArray(r.collections) ? r.collections : [],
+        calibreMeta: r.calibreMeta && typeof r.calibreMeta === 'object' ? r.calibreMeta : null,
         mode: r.mode || 'normal',
         replaceWorkId: typeof r.replaceWorkId === 'string' ? r.replaceWorkId : null,
       };
@@ -429,6 +430,38 @@ export class ImportQueue extends EventEmitter {
       total: added.length,
       items: added.map(toPublicItem),
     };
+  }
+
+  async enqueueCalibreEntries(entries) {
+    await this.ensureLoaded();
+    if (!Array.isArray(entries) || entries.length === 0) return [];
+    const added = [];
+    for (const entry of entries) {
+      if (!entry || typeof entry.filePath !== 'string' || !entry.filePath) continue;
+      const id = this._nextId();
+      const rec = {
+        id,
+        filename: String(entry.filename || path.basename(entry.filePath)),
+        state: 'waiting',
+        stagedPath: null,
+        sourcePath: entry.filePath,
+        sourceDir: path.dirname(entry.filePath),
+        collections: Array.isArray(entry.collections)
+          ? entry.collections.map((c) => String(c || '').trim()).filter(Boolean)
+          : [],
+        calibreMeta: entry.calibreMeta || null,
+        mode: 'normal',
+        replaceWorkId: null,
+      };
+      this.records.push(rec);
+      added.push(rec);
+    }
+    if (added.length > 0) {
+      await this._persist();
+      for (const rec of added) this._emitItem(rec);
+      this._kickWorker();
+    }
+    return added.map(toPublicItem);
   }
 
   async act(id, action) {
@@ -680,9 +713,19 @@ export class ImportQueue extends EventEmitter {
 
       const res = await importBuffer(this.archiveDir, buf, rec.filename, importOptions);
 
+      // Apply Calibre library metadata & cover when enqueued from a Calibre library
+      let finalWork = res.work;
+      if (rec.calibreMeta && finalWork && finalWork.id) {
+        const { applyCalibreMetadata } = await import('./calibre.mjs');
+        const updated = await applyCalibreMetadata(this.archiveDir, finalWork.id, rec.calibreMeta, {
+          preserveExisting: rec.mode === 'replace',
+        });
+        if (updated) finalWork = updated;
+      }
+
       // Once committed, always finish as 'done' and notify the index — never report 'cancelled' for a written book.
       rec.state = 'done';
-      rec.work = res.work;
+      rec.work = finalWork;
       rec.same = undefined;
       rec.error = undefined;
       await safeUnlink(rec.stagedPath);

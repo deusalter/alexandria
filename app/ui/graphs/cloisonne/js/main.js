@@ -1,7 +1,7 @@
 // main.js — Cloisonné: camera, seams, semantic zoom, inscriptions, the glazier's ticket, ambient light.
 import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_NAMES, PROV_NAMES } from './build.js';
 import { createRenderer } from './render.js';
-import { createRest } from '../../rest.js';
+import { createRest, FAST } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
 import { compose, facts } from '../../composed.js';
 
@@ -352,7 +352,7 @@ function clampPan() {
 }
 function initFigsCanvas() {
   const fc = $('#figs'); if (!fc) return;
-  const fw = Math.round(state.W * state.dpr), fh = Math.round(state.H * state.dpr);
+  const fw = Math.round(state.W * finest()), fh = Math.round(state.H * finest());
   if (fc.width !== fw || fc.height !== fh) {
     fc.width = fw; fc.height = fh;
     fc.style.width = state.W + 'px'; fc.style.height = state.H + 'px';
@@ -360,11 +360,14 @@ function initFigsCanvas() {
     if (fctx) fctx.clearRect(0, 0, fw, fh);
   }
 }
+const finest = () => Math.min(devicePixelRatio || 1, 2);
+let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+function pixels() { state.dpr = finest() * grain; R.resize(Math.round(state.W * state.dpr), Math.round(state.H * state.dpr)); }
 function resize() {
   if (innerWidth <= 0 || innerHeight <= 0) return;
-  state.W = innerWidth; state.H = innerHeight; state.dpr = Math.min(devicePixelRatio || 1, 2);
+  state.W = innerWidth; state.H = innerHeight;
   canvas.style.width = state.W + 'px'; canvas.style.height = state.H + 'px';
-  R.resize(Math.round(state.W * state.dpr), Math.round(state.H * state.dpr));
+  pixels();
   initFigsCanvas();
   if (W) { const zf = state.zoom / fitZoom; computeFit(); state.zoom = clampZ(zf * fitZoom); state.logZ = state.targetLogZ = Math.log(state.zoom); clampPan(); }
   planChrome();
@@ -2825,7 +2828,7 @@ function drawFigures(placedNames = [], occIns = []) {
   const figs = rest.untouched ? [] : rest.cur.figures;
   const rl = rest.releading;
   if (!figs.length && !rl && !rest.figDrawn) return;
-  const dpr = state.dpr, w = state.W, h = state.H;
+  const dpr = finest(), w = state.W, h = state.H;
   if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
   rest.figDrawn = figs.length > 0 || !!rl;
@@ -3118,6 +3121,8 @@ const sched = createRest({
   hasDecor: () => state.decor > 0.01,
   keepWind: () => state.ambient,
   onResize: () => { if (ready) resize(); },
+  travels: () => !!state.fly || state.dragging || state.keys.size > 0 || (Math.abs(state.vx) + Math.abs(state.vy)) * state.zoom > FAST || Math.abs(state.targetLogZ - state.logZ) > 0.004,
+  onGrain: (k) => { grain = k; if (ready) pixels(); },
 });
 // ------------------------------------------------------------------------------ inside the app (../../hosted.js)
 let app = null, hostFree = null, linkSeam = null;

@@ -10,6 +10,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
@@ -116,6 +117,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
     const textFiles = await fs.readdir(textDir).catch(() => []);
     for (const f of textFiles) {
       if (!f.endsWith('.json')) continue;
+      if (isSyncTempFile(f) || parseConflictFilename(f, textFiles, { allowAmbiguous: true }) !== null) continue;
       const doc = await readJsonIfExists(safeResolve(textDir, f), null);
       if (doc && typeof doc.id === 'string' && doc.id.trim()) {
         textToWork.set(doc.id.trim(), workId);
@@ -134,6 +136,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
   const noteFiles = await fs.readdir(notesDir).catch(() => []);
   for (const f of noteFiles) {
     if (!f.endsWith('.jsonl')) continue;
+    if (isSyncTempFile(f) || parseConflictFilename(f, noteFiles, { allowAmbiguous: true }) !== null) continue;
     const fileWorkId = path.basename(f, '.jsonl');
     const raw = await fs.readFile(safeResolve(notesDir, f), 'utf8').catch(() => '');
     for (const line of raw.split(/\r?\n/)) {
@@ -937,6 +940,7 @@ export async function recordOutbound(
     const cleanExcluded = (Array.isArray(excluded) ? excluded : []).map((ex) => ({
       ref: ex.ref || null,
       matchedExclusion: ex.matchedExclusion || null,
+      ...(typeof ex.title === 'string' && ex.title.trim() ? { title: ex.title.trim() } : {}),
       reason: typeof ex.reason === 'string' ? ex.reason : 'Marked never to be sent.',
     }));
 

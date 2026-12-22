@@ -8,7 +8,7 @@
 import { gl, programs } from './early.js';
 import { texture, target, bindTex } from './gl.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
-import { createRest } from '../../rest.js';
+import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
@@ -501,18 +501,23 @@ for (const [loc, data, n] of [[1, bAB, 4], [2, bInfo, 4], [3, bClu, 2]]) {
 gl.bindVertexArray(null);
 
 let W = 0, H = 0, DPR = 1, uiScale = 1, vpScale = 1, absT = null, skyT = null, initDone = false;
+const finest = () => Math.min(window.devicePixelRatio || 1, 2);
+let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+function pixels() {
+  DPR = finest() * grain; canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  for (const t of [absT, skyT]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); }
+  absT = target(gl, canvas.width, canvas.height, gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
+  skyT = target(gl, Math.ceil(canvas.width / 3), Math.ceil(canvas.height / 3), gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
+  skyDirty = true;
+}
 function resize() {
   if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
   const prevFit = fitZoom;
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
   uiScale = clamp(Math.min(W / 1440, H / 900), 0.86, 1.38);
   vpScale = clamp(Math.sqrt((W * H) / (1600 * 1000)), 0.82, 1.50);
   document.documentElement.style.setProperty('--ui-scale', uiScale.toFixed(3));
-  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
-  absT = target(gl, canvas.width, canvas.height, gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
-  skyT = target(gl, Math.ceil(canvas.width / 3), Math.ceil(canvas.height / 3), gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
-  skyDirty = true;
+  pixels();
   computeFit();
   if (initDone) {
     if (!cam.fly && prevFit > 0 && Math.abs(cam.zoom - prevFit) / prevFit < 0.04) {
@@ -2359,14 +2364,14 @@ function updateMarks() {
 function drawNotationLayer() {
   const want = ui.deco && (choreo.active() || choreo.proposal) && !choreo.untouched;
   if (!want && !notationOn) return;
-  const w = Math.round(W * DPR), h = Math.round(H * DPR);
+  const w = Math.round(W * finest()), h = Math.round(H * finest());
   if (notation.width !== w || notation.height !== h) { notation.width = w; notation.height = h; }
   ng.clearRect(0, 0, w, h);
   notationOn = want;
   notationRects = [];
   if (!want) return;
   ng.globalAlpha = 1 - smooth(4, 7, relZ());
-  notationRects = choreo.drawNotation(ng, toScreen, cam.zoom, isDarkAt, DPR, capRects);
+  notationRects = choreo.drawNotation(ng, toScreen, cam.zoom, isDarkAt, finest(), capRects);
 }
 const scoreEl = $('#score'), arrMarkEl = $('#arr-mark');
 const verbWord = (d) => d.verb;
@@ -2634,6 +2639,8 @@ sched = createRest({
   keepWind: () => ui.ambient,
   onResize: resize,
   onShow: () => { skyDirty = true; chromeDirty = true; },
+  travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
+  onGrain: (k) => { grain = k; pixels(); },
 });
 mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);

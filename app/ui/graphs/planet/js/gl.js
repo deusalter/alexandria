@@ -795,7 +795,7 @@ void main(){
 // An agent's mood, and the strokes on steep ground that only show close by, wait for the whole program.
 const NO_MOOD = { uMood: 'vec4(0.0)', uMood2: 'vec4(0.0)', uHach: '0.0' };
 const early = (() => {
-  const canvas = document.getElementById('gl');
+  const canvas = typeof document !== 'undefined' && document.getElementById('gl');
   const gl = canvas && canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
   if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
   return { canvas, gl, programs: beginPrograms(gl, {
@@ -806,17 +806,32 @@ const early = (() => {
 
 export const RES = { L: 128, F: 384, C: 1536, READ: 192 };
 
-function detectSoftwareGL(gl) {
+const SOFTWARE_RE = /swiftshader|llvmpipe|softpipe|software|basic render|mesa offscreen|lavapipe/i;
+
+export function rendererBudget(rendererName) {
+  const isSoftware = SOFTWARE_RE.test(String(rendererName || ''));
+  return {
+    isSoftware,
+    globeM: isSoftware ? 48 : 160,
+    patchM: isSoftware ? 80 : 300,
+    resF: isSoftware ? 256 : RES.F,
+    resC: isSoftware ? 512 : RES.C,
+    dprCap: isSoftware ? 1 : 2,
+  };
+}
+
+function detectRendererName(gl) {
   const names = [String(gl.getParameter(gl.RENDERER) || '')];
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
   if (dbg) names.push(String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || ''));
-  return /swiftshader|llvmpipe|softpipe|software|basic render|mesa offscreen|lavapipe/i.test(names.join(' '));
+  return names.join(' ');
 }
 
 export async function createRenderer() {
   if (!early) return null;
   const { gl, programs } = early;
-  const isSoftware = detectSoftwareGL(gl);
+  const budget = rendererBudget(detectRendererName(gl));
+  const { isSoftware } = budget;
   const floatBlend = !!gl.getExtension('EXT_float_blend');
   const floatLinear = !!gl.getExtension('OES_texture_float_linear');
   const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
@@ -870,9 +885,7 @@ export async function createRenderer() {
     const inst = new Float32Array(Math.max(1, N) * 5);
     for (let i = 0; i < N; i++) { inst[5 * i] = dirs[3 * i]; inst[5 * i + 1] = dirs[3 * i + 1]; inst[5 * i + 2] = dirs[3 * i + 2]; inst[5 * i + 3] = nw[i]; inst[5 * i + 4] = year[i]; }
     R.splatQ = quadVAO(SQ, () => { gl.bufferData(gl.ARRAY_BUFFER, inst, gl.STATIC_DRAW); attr(1, 3, 20, 0); attr(2, 1, 20, 12); attr(3, 1, 20, 16); });
-    const resF = isSoftware ? 256 : RES.F;
-    const resC = isSoftware ? 512 : RES.C;
-    R.L = arr(RES.L, fmt2); R.F = arr(resF, fmt2); R.C = arr(resC, fmt1);
+    R.L = arr(RES.L, fmt2); R.F = arr(budget.resF, fmt2); R.C = arr(budget.resC, fmt1);
     R.readT = tex2(RES.READ, RES.READ, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST); R.readF = fbo(R.readT);
     // the strata table: sixteen year heights per massif, four texels to a massif
     const syH = Math.max(1, world.C);
@@ -880,20 +893,22 @@ export async function createRenderer() {
     if (world.Sy && world.Sy.length) sy.set(world.Sy.subarray(0, sy.length));
     R.syT = tex2(4, syH, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST, sy);
     // the globe: a cube-sphere (full 160 cells/face on hardware GPUs; lighter 48 cells/face on software WebGL)
-    const M = isSoftware ? 48 : 160;
-    R.globe = gridMesh(M, (vtx, idx) => {
+    const globe = (M) => gridMesh(M, (vtx, idx) => {
       for (let f = 0; f < 6; f++) {
         const [n, s, t] = FACES[f]; const base = vtx.length / 3;
         for (let j = 0; j <= M; j++) for (let i = 0; i <= M; i++) { const u = i / M * 2 - 1, v = j / M * 2 - 1; vtx.push(n[0] + s[0] * u + t[0] * v, n[1] + s[1] * u + t[1] * v, n[2] + s[2] * u + t[2] * v); }
         for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const a = base + i + (M + 1) * j, b = a + 1, c = a + M + 1, dd = c + 1; idx.push(a, b, c, b, dd, c); }
       }
     });
+    R.globe = globe(budget.globeM);
     // the patch under the eye (full 300x300 on hardware GPUs; 80x80 on software WebGL)
-    const PM = isSoftware ? 80 : 300;
-    R.patch = gridMesh(PM, (vtx, idx) => {
+    const patch = (PM) => gridMesh(PM, (vtx, idx) => {
       for (let j = 0; j <= PM; j++) for (let i = 0; i <= PM; i++) vtx.push(i / PM * 2 - 1, j / PM * 2 - 1, 0);
       for (let j = 0; j < PM; j++) for (let i = 0; i < PM; i++) { const a = i + (PM + 1) * j, b = a + 1, c = a + PM + 1, dd = c + 1; idx.push(a, b, c, b, dd, c); }
     });
+    R.patch = patch(budget.patchM);
+    // and both with a fifth of the cells, for a computer that needs it while the globe turns (../../pace.js)
+    let few = null; R.light = false; R.meshes = () => (R.light && !isSoftware ? (few ||= { globe: globe(72), patch: patch(130) }) : R);
     R.lines = quadVAO(LQ, () => { gl.bufferData(gl.ARRAY_BUFFER, 56 * 1024, gl.DYNAMIC_DRAW); attr(1, 4, 56, 0); attr(2, 4, 56, 16); attr(3, 4, 56, 32); attr(4, 2, 56, 48); });
     R.lines.cap = 1024; R.lines.n = 0;
     R.marks = quadVAO(SQ, () => { gl.bufferData(gl.ARRAY_BUFFER, 44 * 1024, gl.DYNAMIC_DRAW); attr(1, 4, 44, 0); attr(2, 4, 44, 16); attr(3, 2, 44, 32); attr(4, 1, 44, 40); });
@@ -991,10 +1006,10 @@ export async function createRenderer() {
     let sub = false;
     if (C.patchR > 0) {
       gl.uniform1i(T.u.uMode, 1); gl.uniform1f(T.u.uPR, C.patchR);
-      gl.bindVertexArray(R.patch.vao); gl.drawElements(gl.TRIANGLES, R.patch.n, gl.UNSIGNED_INT, 0); sub = true;
+      const { patch } = R.meshes(); gl.bindVertexArray(patch.vao); gl.drawElements(gl.TRIANGLES, patch.n, gl.UNSIGNED_INT, 0); sub = true;
     }
     if (sub) { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 16); }
-    gl.uniform1i(T.u.uMode, 0); gl.bindVertexArray(R.globe.vao); gl.drawElements(gl.TRIANGLES, R.globe.n, gl.UNSIGNED_INT, 0);
+    const { globe } = R.meshes(); gl.uniform1i(T.u.uMode, 0); gl.bindVertexArray(globe.vao); gl.drawElements(gl.TRIANGLES, globe.n, gl.UNSIGNED_INT, 0);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.CULL_FACE);
   }
 

@@ -159,18 +159,15 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 
 /* ---------- memories ---------- */
 .page.memory, .page.discovery { display: flex; flex-direction: column; height: 100%; }
-.modes, .agent-switch { display: flex; gap: 22px; font: 14px var(--f-label); }
-.modes a, .agent-switch a { text-decoration: none; padding-bottom: 3px; border-bottom: 2px solid transparent; }
+.modes { display: flex; gap: 22px; font: 14px var(--f-label); }
+.modes a { text-decoration: none; padding-bottom: 3px; border-bottom: 2px solid transparent; }
 .modes a { color: var(--ground-soft); }
 .modes a.on, .modes a:hover { color: var(--ground-ink); }
-.modes a.on, .agent-switch a.on { border-bottom-color: currentColor; }
-.agent-switch .as { font-size: 17px; }
-.mem-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 380px 1fr; margin-top: 22px; border-top: var(--rule-w) var(--rule-style) var(--rule); }
-.mem-index { border-right: var(--rule-w) var(--rule-style) var(--rule); padding: 8px 0 60px; }
+.modes a.on { border-bottom-color: currentColor; }
 .yr { font: 600 13px var(--f-label); padding: 16px 28px 4px 56px; color: var(--accent); }
 /* Group headings in the long lists stay in view while their rows scroll under them (eighth pass).
    --list-ground and --stick-top are set by AX.restList from the list's own ground and padding. */
-.mem-index .yr, .disc-list .dl-h { position: sticky; top: var(--stick-top, 0); z-index: 2; margin-top: 0; background-color: var(--list-ground, var(--ground)); }
+.disc-list .dl-h { position: sticky; top: var(--stick-top, 0); z-index: 2; margin-top: 0; background-color: var(--list-ground, var(--ground)); }
 .mi { display: grid; grid-template-columns: 58px 1fr; padding: 5px 20px 5px 56px; text-decoration: none; font-size: 14.5px; line-height: 1.3; }
 .mi .mk { grid-column: 2; font-size: 10.5px; }
 /* Rows without a .md date cell (Your notes in books): book title takes 1fr, note count stays right-aligned. */
@@ -182,7 +179,6 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 .mi:not(:has(.md)) .mk { grid-column: auto; white-space: nowrap; }
 .mi:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .mi.on { background: color-mix(in srgb, var(--accent) 13%, transparent); }
-.mem-pane { padding: 34px 0 80px; }
 .entry { max-width: calc(var(--measure) + 4ch); margin: 0 auto; }
 .entry-title { font-family: var(--f-display); font-weight: var(--title-weight); font-size: 40px; line-height: 1.1; margin: 8px 0 8px; }
 .prov-line { margin-bottom: 28px; }
@@ -200,16 +196,8 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 .go { font: 12.5px var(--f-label); }
 /* agents' memory: a different place, a different material */
 .agents .scroller { flex: 1; min-height: 0; height: auto; padding: 22px 56px 80px; }
-.agent-intro { max-width: 1100px; padding: 16px 20px; margin-bottom: 26px; font-size: 16px; line-height: 1.5; }
-.agent-intro p { margin: 6px 0; }
 .not-yours { margin-top: 6px; }
-.am-grid { display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 36px; }
-.am-h { font-family: var(--f-display); font-weight: var(--title-weight); font-size: 26px; margin: 0 0 4px; }
-.am-sub { margin-bottom: 14px; }
-.am-item { padding: 12px 14px; margin-bottom: 12px; font-size: 14px; line-height: 1.45; }
-.am-item p { margin: 4px 0; }
 .ai-t { font-size: 15.5px; font-weight: 600; line-height: 1.35; }
-.am-item.focus { outline: 2px solid var(--accent); outline-offset: 3px; }
 .your-reply { margin-top: 8px; padding: 8px 10px; background: var(--leaf); color: var(--ink-you); font-size: 14px; }
 
 /* ---------- discoveries ---------- */
@@ -302,27 +290,6 @@ body.hand-slim .hand-ctl button { font-size: 12px; padding: 4px 7px; }
 html[data-surface=graph] #main { pointer-events: none; }
 
 /* agents' memory: an index and one item at a time, as calm as the reader */
-.am-index .am-g { margin-top: 0; padding-top: 20px; }
-.am-index .am-g:first-child { padding-top: 10px; }
-.am-mi.st-refuted, .am-mi.st-abandoned, .am-mi.st-withdrawn { color: var(--soft); }
-.am-mi.st-refuted .mt { text-decoration: line-through; }
-.am-by { display: flex; gap: 12px; align-items: center; margin: 6px 0 24px; }
-.am-badge { display: inline-block; padding: 3px 10px; font-size: 13px; position: relative; line-height: 1.4; }
-.am-voice { font-family: var(--f-claude); font-size: calc(var(--text-size) - 1px); line-height: var(--leading); border-left: 3px solid var(--p-claude); padding-left: 20px; margin-left: -23px; }
-.am-voice[data-agent=codex] { font-family: var(--f-codex); border-left-color: var(--p-codex); font-size: calc(var(--text-size) - 3.5px); }
-.am-voice[data-agent=antigravity] { font-family: var(--f-antigravity); border-left-color: var(--p-antigravity); font-size: calc(var(--text-size) - 1.5px); }
-.am-voice.mk-inferred { border-left-style: dashed; }
-.am-voice p { margin: 0 0 .8em; }
-.am-on { margin-bottom: 14px; }
-.am-status { margin-top: 4px; }
-.am-sec { margin-top: 30px; }
-.am-sh { margin-bottom: 6px; }
-.am-hist, .am-ev, .am-src { list-style: none; padding: 0; margin: 0; font-size: 15px; line-height: 1.45; }
-.am-hist li, .am-ev li, .am-src li { padding: 7px 0; border-top: 1px solid var(--rule); }
-.am-entry { position: relative; }
-.am-you { position: absolute; top: 132px; left: calc(100% + 52px); width: 250px; font-family: var(--f-you); color: var(--ink-you); font-size: 15.5px; line-height: 1.45; border-left: 2px solid var(--p-you); padding-left: 12px; }
-.am-you p { margin: 4px 0; }
-@media (max-width: 1500px) { .am-you { position: static; width: auto; margin-top: 26px; } }
 
 /* the head at narrower windows: the same controls in the same order, tighter. Plain weight, so a theme's own
    head sizes win; the head is then fitted by core.js (AX.fitHead), which condenses step by step. */
@@ -346,8 +313,7 @@ html[data-surface=graph] #main { pointer-events: none; }
 #hand button,
 .ask-a,
 .selbar button,
-.disc-list button,
-.am-index button { min-height: 28px; }
+.disc-list button { min-height: 28px; }
 
 /* the selection bar hides when hidden */
 .selbar[hidden] { display: none !important; }
@@ -356,8 +322,7 @@ html[data-surface=graph] #main { pointer-events: none; }
 
 /* the graph chooser: two groups */
 /* Prevent older per-theme opacity workarounds from stacking on top of --ink-soft / --ground-soft. */
-html[data-theme] .page.memory .modes a,
-html[data-theme] .page.memory .agent-switch a { opacity: 1; }
+html[data-theme] .page.memory .modes a { opacity: 1; }
 /* the key numbers live in Help and in each place's tooltip, not before every name */
 
 /* a book with no text on file: the plain line, then onward by its motifs */

@@ -11,6 +11,9 @@
  *     onResize: () => void,    // optional: called when viewport dimensions change (including after unhiding)
  *     onShow: () => void,      // optional: called right before drawing after unhiding
  *     onHide: () => void,      // optional: called when nobody can see the graph any more; no frame is drawn until onShow
+ *     travels: () => boolean,  // optional: true while the camera moves so fast (FAST pixels a second) that nobody sees the grain
+ *     onGrain: (k) => void,    // optional: called right before drawing when it is to be drawn with k times the pixels each way
+ *                              // (0.5 to 1; pace.js). At rest k is always 1.
  *   });
  *
  *   rest.loop((now, dt, wind) => {
@@ -27,7 +30,11 @@
  * Query parameter ?calm=<seconds> overrides the 20 s calm window (for tests).
  */
 
+import { createPace } from './pace.js';
+
+export const FAST = 60;
 const DEFAULT_CALM_SEC = 20;
+const SETTLES_MS = 160; // after the camera stops, before the picture is drawn finely again
 
 function parseCalmSeconds() {
   try {
@@ -70,6 +77,10 @@ export function createRest(opts = {}) {
   const onResizeFn = typeof opts.onResize === 'function' ? opts.onResize : null;
   const onShowFn = typeof opts.onShow === 'function' ? opts.onShow : null;
   const onHideFn = typeof opts.onHide === 'function' ? opts.onHide : null;
+  const travelsFn = typeof opts.travels === 'function' ? opts.travels : () => false;
+  const onGrainFn = typeof opts.onGrain === 'function' ? opts.onGrain : null;
+  const pace = onGrainFn && createPace();
+  let grain = 1, travelledAt = -Infinity;
 
   const reducedMQ = typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -187,6 +198,12 @@ export function createRest(opts = {}) {
     windEased = windRaw * windRaw * (3 - 2 * windRaw);
 
     needDraw = false;
+    if (pace) {
+      if (travelsFn()) travelledAt = now;
+      const how = now - travelledAt < SETTLES_MS ? 'travels' : windRaw > 0 ? 'drifts' : 'still';
+      pace.took(real * 1000, how, now);
+      if (pace.grain(how) !== grain) onGrainFn((grain = pace.grain(how)));
+    }
     inTick = true;
     try {
       if (frameFn) frameFn(now, dt, windEased, real);
@@ -201,7 +218,7 @@ export function createRest(opts = {}) {
 
     const wantBusy = !!busyFn();
     const wantDecor = decorOn && (stayAwake || inCalmWindow || windRaw > 0);
-    if (wantBusy || wantDecor || needDraw) {
+    if (wantBusy || wantDecor || needDraw || grain !== 1) {
       schedule();
     } else {
       lastNow = 0;

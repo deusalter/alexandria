@@ -9,7 +9,7 @@ import { createCamera, D_ORBIT } from './camera.js';
 import { createLabels } from './labels.js';
 import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from './text.js';
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
-import { createRest } from '../../rest.js';
+import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
@@ -198,10 +198,14 @@ const yIdx = () => Math.max(0, Math.min(16, Math.floor(S.year) - Y0 + 1));
 
 // ------------------------------------------------------------------ the sheet and the eye
 const MARGIN = (PARAM.embed || PARAM.hosted) ? { l: 0, t: 0, r: 0, b: 0 } : { l: 24, t: 46, r: 78, b: 24 };
+let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+function pixels() {
+  S.dpr = (R && R.isSoftware ? 1 : Math.min(devicePixelRatio || 1, 2)) * grain; if (R) R.light = grain < 1;
+  canvas.width = Math.round(S.W * S.dpr); canvas.height = Math.round(S.H * S.dpr);
+}
 function resize() {
   if (innerWidth <= 0 || innerHeight <= 0) { S.unsized = true; return; }
-  S.W = innerWidth; S.H = innerHeight; S.dpr = R && R.isSoftware ? 1 : Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(S.W * S.dpr); canvas.height = Math.round(S.H * S.dpr);
+  S.W = innerWidth; S.H = innerHeight; pixels();
   canvas.style.width = S.W + 'px'; canvas.style.height = S.H + 'px';
   S.vl = MARGIN.l; S.vt = MARGIN.t; S.vr = S.W - MARGIN.r; S.vb = S.H - MARGIN.b;
   S.vw = S.vr - S.vl; S.vh = S.vb - S.vt; S.vcx = (S.vl + S.vr) / 2; S.vcy = (S.vt + S.vb) / 2;
@@ -1820,6 +1824,8 @@ sched = createRest({
   onResize: () => { resize(); if (W) { buildColumn(); colGeom.yi = null; } },
   onShow: () => { dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
   onHide: () => queueMicrotask(finishUnseen),
+  travels: () => !!(S.fly || S.drag || (S.spin && Math.abs(S.spin.w) * C.fpx / C.D > FAST) || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.004 || S.introAt != null || S.yearAnim),
+  onGrain: (k) => { grain = k; pixels(); },
 });
 
 function hud() {
