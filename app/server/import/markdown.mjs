@@ -147,19 +147,19 @@ function isWordChar(ch) {
   return Boolean(ch && /[\p{L}\p{N}]/u.test(ch));
 }
 
-function findMatchingDelim(str, startIdx, delim, requireWordBoundary) {
+function findMatchingDelim(str, startIdx, endIdx, delim, requireWordBoundary) {
   const len = delim.length;
   let i = startIdx;
-  while (i <= str.length - len) {
-    if (str[i] === '\\' && i + 1 < str.length) {
+  while (i <= endIdx - len) {
+    if (str[i] === '\\' && i + 1 < endIdx) {
       i += 2;
       continue;
     }
     if (str[i] === '`') {
       let ticks = 0;
-      while (i + ticks < str.length && str[i + ticks] === '`') ticks++;
+      while (i + ticks < endIdx && str[i + ticks] === '`') ticks++;
       const closeTick = str.indexOf('`'.repeat(ticks), i + ticks);
-      if (closeTick >= 0) {
+      if (closeTick >= 0 && closeTick + ticks <= endIdx) {
         i = closeTick + ticks;
         continue;
       }
@@ -168,7 +168,7 @@ function findMatchingDelim(str, startIdx, delim, requireWordBoundary) {
     }
     if (str.slice(i, i + len) === delim) {
       const prev = i > 0 ? str[i - 1] : '';
-      const next = i + len < str.length ? str[i + len] : '';
+      const next = i + len < endIdx ? str[i + len] : '';
       // Avoid matching a longer run of the same delimiter when looking for shorter (e.g. ** inside ***)
       const extraSame = next === delim[0];
       if (!extraSame && prev && !/\s/.test(prev) && (!requireWordBoundary || !isWordChar(next))) {
@@ -179,6 +179,8 @@ function findMatchingDelim(str, startIdx, delim, requireWordBoundary) {
   }
   return -1;
 }
+
+const MAX_INLINE_SCAN_DEPTH = 64;
 
 function computePairMatches(str, openCh, closeCh) {
   const map = new Map();
@@ -191,75 +193,42 @@ function computePairMatches(str, openCh, closeCh) {
   return map;
 }
 
-function findLinkEnd(str, openBracketIdx, bracketMatches = null, parenMatches = null) {
-  let closeBracket = -1;
-  if (bracketMatches) {
-    const matched = bracketMatches.get(openBracketIdx);
-    if (matched === undefined) return null;
-    closeBracket = matched;
-  } else {
-    let depth = 0;
-    let i = openBracketIdx;
-    while (i < str.length) {
-      if (str[i] === '\\' && i + 1 < str.length) { i += 2; continue; }
-      if (str[i] === '[') depth++;
-      else if (str[i] === ']') {
-        depth--;
-        if (depth === 0) break;
-      }
-      i++;
-    }
-    if (depth !== 0 || i >= str.length) return null;
-    closeBracket = i;
-  }
-  if (str[closeBracket + 1] !== '(') return null;
-
-  if (parenMatches) {
-    const closeParen = parenMatches.get(closeBracket + 1);
-    if (closeParen === undefined) return null;
-    return {
-      label: str.slice(openBracketIdx + 1, closeBracket),
-      dest: str.slice(closeBracket + 2, closeParen).trim(),
-      endIdx: closeParen + 1,
-    };
-  }
-
-  let pDepth = 0;
-  let j = closeBracket + 1;
-  while (j < str.length) {
-    if (str[j] === '\\' && j + 1 < str.length) { j += 2; continue; }
-    if (str[j] === '(') pDepth++;
-    else if (str[j] === ')') {
-      pDepth--;
-      if (pDepth === 0) {
-        return {
-          label: str.slice(openBracketIdx + 1, closeBracket),
-          dest: str.slice(closeBracket + 2, j).trim(),
-          endIdx: j + 1,
-        };
-      }
-    }
-    j++;
-  }
-  return null;
+function findLinkEnd(str, openBracketIdx, end, bracketMatches, parenMatches) {
+  if (!bracketMatches || !parenMatches) return null;
+  const closeBracket = bracketMatches.get(openBracketIdx);
+  if (closeBracket === undefined || closeBracket >= end) return null;
+  if (closeBracket + 1 >= end || str[closeBracket + 1] !== '(') return null;
+  const closeParen = parenMatches.get(closeBracket + 1);
+  if (closeParen === undefined || closeParen >= end) return null;
+  return {
+    labelStart: openBracketIdx + 1,
+    labelEnd: closeBracket,
+    endIdx: closeParen + 1,
+  };
 }
 
 function parseMarkdownInline(rawText, footnoteDefs = null) {
   const input = decodeHtmlEntities(stripSoftHyphens(rawText || '')).replace(/\u00A0/g, ' ');
   const segments = [];
+  // Precompute bracket/paren pairs ONCE over `input` so both unmatched brackets and deeply nested links stay O(N) time & memory
+  const bracketMatches = input.includes('[') ? computePairMatches(input, '[', ']') : null;
+  const parenMatches = bracketMatches && input.includes('](') ? computePairMatches(input, '(', ')') : null;
 
-  function scan(str, flags) {
-    // Memoize unmatched delimiters and precompute bracket/paren pairs so unmatched `*`/`_`/`[`/`(` stays O(N)
+  function scan(start, end, flags, depth = 0) {
+    if (start >= end) return;
+    if (depth >= MAX_INLINE_SCAN_DEPTH) {
+      segments.push({ text: input.slice(start, end), ...flags });
+      return;
+    }
+    // Memoize unmatched delimiters per scan call so unmatched `*`/`_` stays O(N), never O(N^2)
     const noMatchDelims = new Set();
-    const bracketMatches = str.includes('[') ? computePairMatches(str, '[', ']') : null;
-    const parenMatches = bracketMatches && str.includes('](') ? computePairMatches(str, '(', ')') : null;
-    let i = 0;
-    while (i < str.length) {
-      const ch = str[i];
+    let i = start;
+    while (i < end) {
+      const ch = input[i];
 
       // Backslash escape
-      if (ch === '\\' && i + 1 < str.length && /[\\`*_{}[\]()#+\-.!~|<>]/.test(str[i + 1])) {
-        segments.push({ text: str[i + 1], ...flags });
+      if (ch === '\\' && i + 1 < end && /[\\`*_{}[\]()#+\-.!~|<>]/.test(input[i + 1])) {
+        segments.push({ text: input[i + 1], ...flags });
         i += 2;
         continue;
       }
@@ -267,10 +236,10 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
       // Inline code span
       if (ch === '`') {
         let ticks = 0;
-        while (i + ticks < str.length && str[i + ticks] === '`') ticks++;
-        const close = str.indexOf('`'.repeat(ticks), i + ticks);
-        if (close >= 0) {
-          let code = str.slice(i + ticks, close);
+        while (i + ticks < end && input[i + ticks] === '`') ticks++;
+        const close = input.indexOf('`'.repeat(ticks), i + ticks);
+        if (close >= 0 && close + ticks <= end) {
+          let code = input.slice(i + ticks, close);
           if (code.length >= 2 && code.startsWith(' ') && code.endsWith(' ') && code.trim().length > 0) {
             code = code.slice(1, -1);
           }
@@ -281,10 +250,10 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
       }
 
       // Footnote reference [^id]
-      if (ch === '[' && str[i + 1] === '^') {
-        const close = str.indexOf(']', i + 2);
-        if (close > i + 2) {
-          const fnId = str.slice(i + 2, close).trim();
+      if (ch === '[' && i + 1 < end && input[i + 1] === '^') {
+        const close = input.indexOf(']', i + 2);
+        if (close > i + 2 && close < end) {
+          const fnId = input.slice(i + 2, close).trim();
           if (fnId && !/\s/.test(fnId) && footnoteDefs && footnoteDefs.has(fnId)) {
             segments.push({ refId: fnId });
             i = close + 1;
@@ -294,10 +263,10 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
       }
 
       // Inline image ![alt](url) -> keep alt text cleanly
-      if (ch === '!' && str[i + 1] === '[') {
-        const parsed = findLinkEnd(str, i + 1, bracketMatches, parenMatches);
+      if (ch === '!' && i + 1 < end && input[i + 1] === '[') {
+        const parsed = findLinkEnd(input, i + 1, end, bracketMatches, parenMatches);
         if (parsed) {
-          if (parsed.label) scan(parsed.label, flags);
+          if (parsed.labelEnd > parsed.labelStart) scan(parsed.labelStart, parsed.labelEnd, flags, depth + 1);
           i = parsed.endIdx;
           continue;
         }
@@ -305,9 +274,9 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
 
       // Link [label](url) -> keep label text cleanly
       if (ch === '[') {
-        const parsed = findLinkEnd(str, i, bracketMatches, parenMatches);
+        const parsed = findLinkEnd(input, i, end, bracketMatches, parenMatches);
         if (parsed) {
-          scan(parsed.label, flags);
+          scan(parsed.labelStart, parsed.labelEnd, flags, depth + 1);
           i = parsed.endIdx;
           continue;
         }
@@ -315,26 +284,26 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
 
       // Emphasis / Strong delimiters: ***, ___, **, __, *, _
       if (ch === '*' || ch === '_') {
-        const prev = i > 0 ? str[i - 1] : '';
+        const prev = i > start ? input[i - 1] : '';
         const wb = ch === '_';
         if (!wb || !isWordChar(prev)) {
           let matched = false;
           for (const len of [3, 2, 1]) {
             const delim = ch.repeat(len);
             if (noMatchDelims.has(delim)) continue;
-            if (str.slice(i, i + len) !== delim) continue;
-            if (str[i + len] === ch) continue;
-            const afterOpen = str[i + len];
+            if (i + len >= end) continue;
+            if (input.slice(i, i + len) !== delim) continue;
+            if (input[i + len] === ch) continue;
+            const afterOpen = input[i + len];
             if (!afterOpen || /\s/.test(afterOpen)) continue;
-            const closeIdx = findMatchingDelim(str, i + len, delim, wb);
+            const closeIdx = findMatchingDelim(input, i + len, end, delim, wb);
             if (closeIdx > i + len) {
-              const inner = str.slice(i + len, closeIdx);
               const nextFlags = {
                 em: flags.em || len === 1 || len === 3,
                 strong: flags.strong || len === 2 || len === 3,
                 sc: flags.sc,
               };
-              scan(inner, nextFlags);
+              scan(i + len, closeIdx, nextFlags, depth + 1);
               i = closeIdx + len;
               matched = true;
               break;
@@ -348,12 +317,13 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
 
       // Strip unsafe inline <script>/<style> blocks and handle simple inline <br>
       if (ch === '<') {
-        const scriptMatch = /^<(script|style)\b[^>]*>[\s\S]*?<\/\1>/i.exec(str.slice(i));
+        const rest = input.slice(i, end);
+        const scriptMatch = /^<(script|style)\b[^>]*>[\s\S]*?<\/\1>/i.exec(rest);
         if (scriptMatch) {
           i += scriptMatch[0].length;
           continue;
         }
-        const brMatch = /^<br\s*\/?>/i.exec(str.slice(i));
+        const brMatch = /^<br\s*\/?>/i.exec(rest);
         if (brMatch) {
           segments.push({ text: ' ', ...flags });
           i += brMatch[0].length;
@@ -366,7 +336,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
     }
   }
 
-  scan(input, { em: false, strong: false, sc: false });
+  scan(0, input.length, { em: false, strong: false, sc: false }, 0);
 
   // Collapse whitespace cleanly while preserving exact UTF-16 ranges & ref offsets
   let out = '';

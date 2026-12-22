@@ -936,7 +936,7 @@ function extractDocxTable(tblNode, { styles, rels, resolveRelImage, allNotes }) 
     }
   }
 
-  if (!text) return { table: null, images: cellImages };
+  if (!text && resolvedRefSpecs.length === 0) return { table: null, images: cellImages };
 
   return {
     table: {

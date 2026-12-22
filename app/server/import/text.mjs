@@ -324,8 +324,9 @@ const MINOR_TITLE_WORDS = new Set([
 function humanizeFileStem(stem) {
   const s = collapseProseWhitespace(stem || '');
   if (!s) return '';
-  // Only humanize slug-like stems that use hyphens/underscores without spaces
-  if (/\s/.test(s) || !/[-_]/.test(s)) return s;
+  // Only humanize slug-like stems that contain letters and use hyphens/underscores without spaces
+  if (/\s/.test(s) || !/[-_]/.test(s) || !/\p{L}/u.test(s)) return s;
+  if (/^\d{4}[-_]\d{2}(?:[-_]\d{2})?$/.test(s)) return s;
   const words = s.split(/[-_]+/).filter(Boolean);
   if (words.length < 2) return s;
   return words.map((w, idx) => {
@@ -336,10 +337,19 @@ function humanizeFileStem(stem) {
   }).join(' ');
 }
 
-const NON_AUTHOR_STARTERS = new Set([
+const NAME_PARTICLES = new Set([
+  'de', 'del', 'della', 'di', 'da', 'du', 'la', 'le', 'van', 'von', 'der', 'den',
+  'ter', 'ten', 'bin', 'ibn', 'al', 'el', 'ben', 'af', 'av', 'zu', 'dos', 'das', 'do',
+]);
+
+const NON_NAME_WORDS = new Set([
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+  'september', 'october', 'november', 'december',
+  'morning', 'afternoon', 'evening', 'night', 'noon', 'midnight', 'today', 'tomorrow', 'yesterday',
   'the', 'a', 'an', 'my', 'our', 'his', 'her', 'their', 'this', 'that', 'these', 'those',
   'then', 'now', 'all', 'which', 'whom', 'what', 'how', 'one', 'two', 'some', 'each', 'every',
-  'no', 'not', 'any', 'both', 'many', 'most', 'such', 'other', 'another',
+  'no', 'not', 'any', 'both', 'many', 'most', 'such', 'other', 'another', 'me', 'us', 'you', 'them',
 ]);
 
 function parseBylineAuthor(line) {
@@ -347,14 +357,31 @@ function parseBylineAuthor(line) {
   const m = /^by\s+(.{2,80})$/i.exec(trimmed);
   if (!m) return null;
   const cand = m[1].trim();
-  if (!cand || /[!?]$/.test(cand)) return null;
+  if (!cand || /[!?;:()]/.test(cand)) return null;
   // Reject prose clauses ending in a period unless it looks like an initial or suffix (e.g. "J. K. Rowling" or "Jr.")
   if (/\.$/.test(cand) && !/(?:\b[A-Z]\.|\b(?:Jr|Sr|Ph\.D|M\.D)\.)$/i.test(cand)) return null;
-  if (!/^\p{Lu}/u.test(cand)) return null;
   const words = cand.split(/\s+/);
-  if (words.length > 8) return null;
-  if (NON_AUTHOR_STARTERS.has(words[0].toLowerCase())) return null;
-  if (/[;:]/.test(cand)) return null;
+  // Require at least two name tokens so single words ("By Friday", "by Train", "by Me") are never mistaken for authors
+  if (words.length < 2 || words.length > 6) return null;
+  let capCount = 0;
+  for (let idx = 0; idx < words.length; idx++) {
+    const w = words[idx];
+    const bare = w.replace(/[.,]+$/, '').toLowerCase();
+    if (!bare || NON_NAME_WORDS.has(bare)) return null;
+    if (/^(?:[A-Z]\.)+$/.test(w)) {
+      capCount += 1;
+      continue;
+    }
+    if (/^\p{Lu}[\p{L}'’.-]*$/u.test(w)) {
+      capCount += 1;
+      continue;
+    }
+    if (idx > 0 && idx < words.length - 1 && NAME_PARTICLES.has(bare)) {
+      continue;
+    }
+    return null;
+  }
+  if (capCount < 2) return null;
   return cand;
 }
 
@@ -370,8 +397,9 @@ function isLikelyPlainTitleLine(line) {
 }
 
 /**
- * Extract leading Title / "by Author" lines (or plain Title:/Author: header lines)
- * from a non-Project-Gutenberg plain text document, only when body text follows them.
+ * Extract leading Title / "by Author" metadata (or explicit Title:/Author: header lines)
+ * from a non-Project-Gutenberg plain text document. Never drops prose lines from the body
+ * for plain Title + "by Author" openings so the person's words are always preserved.
  */
 function extractLeadingTextHeader(bodyText) {
   const lines = bodyText.split('\n');
@@ -388,7 +416,7 @@ function extractLeadingTextHeader(bodyText) {
   if (start >= 0) blocks.push({ start, end: lines.length, lines: lines.slice(start) });
   if (blocks.length < 2) return { meta: {}, body: bodyText };
 
-  // Pattern 1: Leading key: value header block ("Title: ...", "Author: ...")
+  // Pattern 1: Leading key: value metadata block ("Title: ...", "Author: ...")
   const firstLines = blocks[0].lines.map((l) => collapseProseWhitespace(l));
   if (firstLines.every((l) => /^(?:title|author|translator|language):\s*.+$/i.test(l))) {
     const meta = {};
@@ -402,21 +430,18 @@ function extractLeadingTextHeader(bodyText) {
     }
   }
 
-  // Pattern 2: Two-line block ("The Brass Astrolabe\nby Thomas Halstead") followed by body
+  // Pattern 2: Two-line block ("The Brass Astrolabe\nby Thomas Halstead") followed by body (keep body text intact)
   if (blocks[0].lines.length === 2 && isLikelyPlainTitleLine(blocks[0].lines[0])) {
     const author = parseBylineAuthor(blocks[0].lines[1]);
     if (author) {
-      const rest = lines.slice(blocks[1].start).join('\n').trim();
-      if (rest) {
-        return {
-          meta: { title: collapseProseWhitespace(blocks[0].lines[0]), author },
-          body: rest,
-        };
-      }
+      return {
+        meta: { title: collapseProseWhitespace(blocks[0].lines[0]), author },
+        body: bodyText,
+      };
     }
   }
 
-  // Pattern 3: One-line title block, blank line, one-line "by Author" block, followed by body
+  // Pattern 3: One-line title block, blank line, one-line "by Author" block, followed by body (keep body text intact)
   if (
     blocks.length >= 3 &&
     blocks[0].lines.length === 1 &&
@@ -425,13 +450,10 @@ function extractLeadingTextHeader(bodyText) {
   ) {
     const author = parseBylineAuthor(blocks[1].lines[0]);
     if (author) {
-      const rest = lines.slice(blocks[2].start).join('\n').trim();
-      if (rest) {
-        return {
-          meta: { title: collapseProseWhitespace(blocks[0].lines[0]), author },
-          body: rest,
-        };
-      }
+      return {
+        meta: { title: collapseProseWhitespace(blocks[0].lines[0]), author },
+        body: bodyText,
+      };
     }
   }
 

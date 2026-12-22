@@ -872,13 +872,27 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const thesisTocStr = JSON.stringify(rThesis.work.toc);
       assert.ok(thesisTocStr.includes('Introduction'), `Lost lone H1 Introduction when frontmatter title differs: ${thesisTocStr}`);
 
-      // 7f. Plain text extracts leading Title + "by Author" lines and humanizes hyphenated filename slugs (#190)
+      // 7f. Plain text extracts leading Title + "by Author" lines without dropping words, rejects non-author "By Friday"/"By Monday morning", and humanizes hyphenated slugs while keeping dates (#190)
       const txtWithByline = 'The Brass Astrolabe\nby Thomas Halstead\n\nChapter 1: First Sighting\n\nWe measured the horizon at dawn.\n';
       const rAstro = await importTextBuffer(tmpArchive, Buffer.from(txtWithByline, 'utf8'), 'the-brass-astrolabe.txt');
       assert.equal(rAstro.work.title, 'The Brass Astrolabe');
       assert.equal(rAstro.work.author, 'Thomas Halstead');
-      const astroCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rAstro.work.id, 'text', '001.json'), 'utf8'));
-      assert.ok(astroCh.blocks[0].text.includes('We measured the horizon at dawn.'));
+      const astroDir = path.join(tmpArchive, 'books', rAstro.work.id, 'text');
+      const astroFiles = (await fs.readdir(astroDir)).filter((f) => f.endsWith('.json')).sort();
+      const astroAll = (await Promise.all(astroFiles.map((f) => fs.readFile(path.join(astroDir, f), 'utf8')))).join('\n');
+      assert.ok(astroAll.includes('We measured the horizon at dawn.'));
+
+      const txtMeeting = 'Meeting notes\n\nBy Friday\n\nSend the draft to the printer.\n';
+      const rMeeting = await importTextBuffer(tmpArchive, Buffer.from(txtMeeting, 'utf8'), 'meeting.txt');
+      assert.equal(rMeeting.work.author, 'Unknown', '"By Friday" must not be treated as an author');
+      const meetCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rMeeting.work.id, 'text', '001.json'), 'utf8'));
+      const meetText = meetCh.blocks.map((b) => b.text).join('\n');
+      assert.ok(meetText.includes('Meeting notes') && meetText.includes('By Friday') && meetText.includes('Send the draft to the printer.'), 'Every line of plain text notes must remain intact');
+
+      const txtMonday = 'Things to do\n\nBy Monday morning\n\nCall the bindery.\n';
+      const rMonday = await importTextBuffer(tmpArchive, Buffer.from(txtMonday, 'utf8'), '2024-03-01.txt');
+      assert.equal(rMonday.work.author, 'Unknown', '"By Monday morning" must not be treated as an author');
+      assert.equal(rMonday.work.title, '2024-03-01', 'Date filename must keep its hyphens');
 
       const txtSlugOnly = 'We sailed north before sunrise and charted the outer shoal.\n';
       const rSlug = await importTextBuffer(tmpArchive, Buffer.from(txtSlugOnly, 'utf8'), 'notes-on-tidal-clocks.txt');
@@ -909,13 +923,19 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       assert.equal(nTbl.text.slice(0, nTbl.refs[0].at), 'Outer Row A; Inner', 'Nested table footnote offset must align right after Inner');
       assert.ok((nCh.footnotes || []).some((f) => f.paragraphs.join(' ').includes('Nested table note.')));
 
-      // 7h. Markdown unmatched `[` and `](` stay O(N) while preserving nested valid links (#40)
+      // 7h. Markdown unmatched `[` / `](` and 20,000 deeply nested links stay O(N) time & memory while preserving nested valid links (#40)
       const tBracket = Date.now();
       const bigBrackets = '# Brackets\n\n' + '['.repeat(30000) + ' and [outer [inner](https://example.test)] and ' + '[a]('.repeat(15000) + '\n';
       const rBrackets = await importMarkdownBuffer(tmpArchive, Buffer.from(bigBrackets, 'utf8'), 'stress-brackets.md');
       assert.ok(Date.now() - tBracket < 5_000, `Unmatched brackets took too long: ${Date.now() - tBracket}ms`);
       const bCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rBrackets.work.id, 'text', '001.json'), 'utf8'));
       assert.ok(bCh.blocks[0].text.includes('and [outer inner] and'), 'Nested valid link inside unmatched bracket must still parse');
+
+      const tDeep = Date.now();
+      const deepNested = '# Deep\n\n' + '['.repeat(20000) + 'a' + '](u)'.repeat(20000) + '\n';
+      const rDeep = await importMarkdownBuffer(tmpArchive, Buffer.from(deepNested, 'utf8'), 'deep-links.md');
+      assert.ok(Date.now() - tDeep < 5_000, `Deeply nested links took too long: ${Date.now() - tDeep}ms`);
+      assert.ok(rDeep.work && rDeep.work.id);
     });
   } finally {
     await fs.rm(tmpArchive, { recursive: true, force: true });
