@@ -220,13 +220,21 @@ try {
     await page.keyboard.press('Escape');
   });
 
-  await runner.check('a new theme leaves the dialogue open where it was', async () => {
+  await runner.check('a new theme leaves the dialogue open where it was, though the Reader has written its address meanwhile', async () => {
+    const address = hash => page.evaluate(async to => (await import('/ui/js/router.js')).replace(to), hash);
+    await address('#reader');
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
+    await address('#reader/' + book.text);
     const before = await page.locator('.dl-said').innerText();
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
-    await page.waitForFunction(said => document.querySelector('.margin.left .dl-said')?.innerText === said, before);
+    const back = () => page.evaluate(async () => (await import('/ui/js/ask.js')).askOpen());
+    for (let i = 0; i < 100 && !(await back()); i++) await page.waitForTimeout(50);
+    must((await page.locator('.margin.left .dl-said').innerText()) === before, 'it says something else');
+    must((await page.locator('.asked').count()) === 1, 'the words are marked twice');
     await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    must((await page.locator('.asked').count()) === 1, 'the words of a conversation in the margin stay marked, once');
   });
 
   await runner.check('opened another day, the whole conversation is there', async () => {

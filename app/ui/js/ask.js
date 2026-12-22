@@ -2,6 +2,7 @@
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, closeArrange, shouldArrange, startArrange } from './arrange.js';
+import { on } from './bus.js';
 import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
@@ -170,20 +171,26 @@ export function closeAsk() {
   draft = o.view.words.trim();
   leave(o);
 }
+let drawing = 0; // which drawing of a place this is
 /** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was. */
 export function askOnRedraw() {
   arrangeOnRedraw();
+  const mine = ++drawing;
   if (!open) return;
   const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement);
   open = null;
   document.body.classList.remove('asking');
+  // A Reader keeps its page and only moves it: what is let go of has to be taken off it.
+  const letGo = () => { draft = words.trim(); leave(o); };
+  if (o.hash !== whereOf(o.about)) { letGo(); return; }
   if (o.out) o.out.remove();
   o.out = null;
-  if (o.hash !== whereOf(o.about)) { draft = words.trim(); return; }
+  o.mark = unmark(o.mark);
   requestAnimationFrame(() => {
-    if (open || o.hash !== whereOf(o.about)) return;
-    const P = marginPage(), block = P && blockIn(P.col, o.about.blockId);
-    if (o.about.P && !block) return;
+    if (open) { leave(o); return; }
+    if (mine !== drawing) { letGo(); return; }
+    const P = (o.about.P && state.place.pageOf && state.place.pageOf(o.about.textId)) || marginPage(), block = P && blockIn(P.col, o.about.blockId);
+    if (o.about.P && !block) { letGo(); return; }
     Object.assign(o.about, { P: o.about.P && P, block });
     o.mark = markWords(P && rangeOf(block, o.about.quote), o.view.agent);
     open = o;
@@ -196,6 +203,8 @@ export function askOnRedraw() {
 // ---------- the question ----------
 /** The page a dialogue belongs to. Without a margin it belongs to the place, whatever you choose there next. */
 const whereOf = about => state.route.surface + (about.P ? '/' + (state.route.arg || '') : '');
+// A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
+on('address', () => { if (open) open.hash = whereOf(open.about); });
 function begin(about, { id = null, turns = [], crux = null } = {}) {
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about) };
   o.view = dialogue({
