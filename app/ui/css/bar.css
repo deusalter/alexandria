@@ -18,6 +18,7 @@
 .place.here::after, .tool.here::after { content: ""; position: absolute; left: var(--bar-pad, var(--s-3)); right: var(--bar-pad, var(--s-3)); bottom: calc(2 * var(--u)); height: calc(2 * var(--u)); background: var(--bar-mark, var(--accent)); }
 #places { display: flex; margin-left: calc(var(--bar-pad, var(--s-3)) * -1); }
 .place.apart { margin-left: var(--bar-gap, var(--s-4)); }
+#unsent { color: var(--bar-mark, var(--accent)); } #unsent[hidden] { display: none; } /* words the archive does not have yet */
 #tools { display: flex; margin: 0 calc(var(--bar-pad, var(--s-3)) * -1) 0 auto; }
 
 #back { position: absolute; left: 0; width: var(--edge); height: 100%; display: grid; place-items: center; }
@@ -49,6 +50,9 @@ html:is([data-bar="4"], [data-bar="5"]) #stamp .st-rest { display: none; }
 html:is([data-bar="4"], [data-bar="5"]) #stamp .st-few { display: inline; }
 html[data-bar="5"] { --bar-pad: calc(4 * var(--u)); --bar-t: var(--t-1); }
 html[data-bar="5"] #stamp { font-size: var(--t-1); padding-left: var(--s-2); }
+/* In a window too narrow for all of it the signature hangs under the bar. */
+html[data-hangs] #stamp { position: absolute; top: 100%; right: var(--edge); padding: 0 var(--s-1); font-size: var(--t-2); background: var(--ground); border: solid currentColor; border-width: 0 1px 1px; }
+html[data-hangs] #stamp + #tools { margin-left: auto; }
 
 /* Out of the way while you read on or write. Reaching for it, or scrolling up, brings it back; a signature stays. */
 body.quiet #head:not(:hover):not(:focus-within) > :not(#stamp), body.chrome-quiet #head:not(:hover):not(:focus-within) > :not(#stamp) { opacity: 0; }

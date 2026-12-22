@@ -61,7 +61,7 @@ export const ring = ({ S, C, reduced }) => (notes) => {
     font: (px) => `400 ${px}px "La Belle Aurore", "EB Garamond", cursive`,
     moving: () => !!after || Math.abs(goal - turn) > 1e-3,
     step(dt, wind) {
-      if (after) { aim(after); if ((after.left -= dt) < 0) after = null; }
+      if (after) { aim(after); if (reduced || (after.left -= dt) <= 0) after = null; }
       if (Math.abs(goal - turn) > 1e-3 && !reduced) turn += (goal - turn) * (1 - Math.exp(-dt / 0.28)); else turn = goal;
       if (!reduced) drift += dt * wind * 0.006;
       const E = C.Ew, d = (v) => -(v[0] * E[0] + v[1] * E[1] + v[2] * E[2]);
@@ -116,7 +116,7 @@ export const ring = ({ S, C, reduced }) => (notes) => {
       });
       pen.globalAlpha = 1;
     },
-    bring(list, free) { after = { list, free, left: 1.2 }; },
+    bring(list, free) { after = { list, free, left: reduced ? 0 : 1.2 }; },
     view: () => goal,
     giveBack: (v) => { after = null; if (v !== null) goal = v; },
   };

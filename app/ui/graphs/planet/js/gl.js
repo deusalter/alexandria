@@ -763,15 +763,23 @@ const early = (() => {
 
 export const RES = { L: 128, F: 384, C: 1536, READ: 192 };
 
+function detectSoftwareGL(gl) {
+  const names = [String(gl.getParameter(gl.RENDERER) || '')];
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  if (dbg) names.push(String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || ''));
+  return /swiftshader|llvmpipe|softpipe|software|basic render|mesa offscreen|lavapipe/i.test(names.join(' '));
+}
+
 export async function createRenderer() {
   if (!early) return null;
   const { gl, programs } = early;
+  const isSoftware = detectSoftwareGL(gl);
   const floatBlend = !!gl.getExtension('EXT_float_blend');
   const floatLinear = !!gl.getExtension('OES_texture_float_linear');
   const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   const P = await programs.ready();
   const emptyVAO = gl.createVertexArray();
-  const R = { gl, P, floatBlend, floatLinear, timerExt, gpuMs: 0, queries: [] };
+  const R = { gl, P, isSoftware, floatBlend, floatLinear, timerExt, gpuMs: 0, queries: [] };
   // storage: with float blending, one or two 32-bit channels; without it, half floats in four
   const fmt1 = floatBlend ? [gl.R32F, gl.RED, gl.FLOAT] : [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT];
   const fmt2 = floatBlend ? [gl.RG32F, gl.RG, gl.FLOAT] : [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT];
@@ -819,15 +827,17 @@ export async function createRenderer() {
     const inst = new Float32Array(Math.max(1, N) * 5);
     for (let i = 0; i < N; i++) { inst[5 * i] = dirs[3 * i]; inst[5 * i + 1] = dirs[3 * i + 1]; inst[5 * i + 2] = dirs[3 * i + 2]; inst[5 * i + 3] = nw[i]; inst[5 * i + 4] = year[i]; }
     R.splatQ = quadVAO(SQ, () => { gl.bufferData(gl.ARRAY_BUFFER, inst, gl.STATIC_DRAW); attr(1, 3, 20, 0); attr(2, 1, 20, 12); attr(3, 1, 20, 16); });
-    R.L = arr(RES.L, fmt2); R.F = arr(RES.F, fmt2); R.C = arr(RES.C, fmt1);
+    const resF = isSoftware ? 256 : RES.F;
+    const resC = isSoftware ? 512 : RES.C;
+    R.L = arr(RES.L, fmt2); R.F = arr(resF, fmt2); R.C = arr(resC, fmt1);
     R.readT = tex2(RES.READ, RES.READ, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST); R.readF = fbo(R.readT);
     // the strata table: sixteen year heights per massif, four texels to a massif
     const syH = Math.max(1, world.C);
     const sy = new Float32Array(4 * syH * 4);
     if (world.Sy && world.Sy.length) sy.set(world.Sy.subarray(0, sy.length));
     R.syT = tex2(4, syH, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST, sy);
-    // the globe: a cube-sphere, 128 cells a face
-    const M = 160;
+    // the globe: a cube-sphere (full 160 cells/face on hardware GPUs; lighter 48 cells/face on software WebGL)
+    const M = isSoftware ? 48 : 160;
     R.globe = gridMesh(M, (vtx, idx) => {
       for (let f = 0; f < 6; f++) {
         const [n, s, t] = FACES[f]; const base = vtx.length / 3;
@@ -835,8 +845,8 @@ export async function createRenderer() {
         for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const a = base + i + (M + 1) * j, b = a + 1, c = a + M + 1, dd = c + 1; idx.push(a, b, c, b, dd, c); }
       }
     });
-    // the patch under the eye
-    const PM = 300;
+    // the patch under the eye (full 300x300 on hardware GPUs; 80x80 on software WebGL)
+    const PM = isSoftware ? 80 : 300;
     R.patch = gridMesh(PM, (vtx, idx) => {
       for (let j = 0; j <= PM; j++) for (let i = 0; i <= PM; i++) vtx.push(i / PM * 2 - 1, j / PM * 2 - 1, 0);
       for (let j = 0; j < PM; j++) for (let i = 0; i < PM; i++) { const a = i + (PM + 1) * j, b = a + 1, c = a + PM + 1, dd = c + 1; idx.push(a, b, c, b, dd, c); }
@@ -882,8 +892,8 @@ export async function createRenderer() {
       for (let f = 0; f < 6; f++) { gl.uniform1f(P.read.u.uLayer, f); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, G, G, gl.RGBA, gl.FLOAT, out.subarray(f * G * G * 4, (f + 1) * G * G * 4)); }
       gl.enable(gl.BLEND);
     }
-    gl.useProgram(P.add.p); gl.uniform1i(P.add.u.uL, 0); gl.uniform1i(P.add.u.uF, 1); gl.uniform2f(P.add.u.uRes, RES.C, RES.C);
-    for (let f = 0; f < 6; f++) { gl.bindFramebuffer(gl.FRAMEBUFFER, R.C.fbs[f]); gl.viewport(0, 0, RES.C, RES.C); gl.uniform1f(P.add.u.uLayer, f); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    gl.useProgram(P.add.p); gl.uniform1i(P.add.u.uL, 0); gl.uniform1i(P.add.u.uF, 1); gl.uniform2f(P.add.u.uRes, R.C.size, R.C.size);
+    for (let f = 0; f < 6; f++) { gl.bindFramebuffer(gl.FRAMEBUFFER, R.C.fbs[f]); gl.viewport(0, 0, R.C.size, R.C.size); gl.uniform1f(P.add.u.uLayer, f); gl.drawArrays(gl.TRIANGLES, 0, 3); }
     gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return out;
   };

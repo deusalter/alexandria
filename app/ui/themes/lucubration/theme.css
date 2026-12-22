@@ -34,6 +34,8 @@ html[data-theme=lucubration][data-light=night] {
   --on-agent: #D3CAB7;
 
   --hl: rgba(233, 169, 91, .22);
+  /* Inline SVG wash rather than CSS linear-gradient: Chromium drops CSS gradients on <mark> inside ::first-line. */
+  --luc-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='100%25' x2='0%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%23E9A95B' stop-opacity='0.22'/%3E%3Cstop offset='40%25' stop-color='%23E9A95B' stop-opacity='0.22'/%3E%3Cstop offset='78%25' stop-color='%23E9A95B' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
   --head-bg: #10132E;
   --head-ink: #D3CAB7;
 
@@ -110,6 +112,7 @@ html[data-theme=lucubration][data-light=day] {
   --on-agent: #1F1D1A;
 
   --hl: rgba(162, 85, 28, .16);
+  --luc-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='100%25' x2='0%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%23A2551C' stop-opacity='0.16'/%3E%3Cstop offset='40%25' stop-color='%23A2551C' stop-opacity='0.16'/%3E%3Cstop offset='78%25' stop-color='%23A2551C' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
   --head-bg: #E8E3D8;
   --head-ink: #1F1D1A;
 
@@ -324,6 +327,7 @@ html[data-theme=lucubration][data-light=day] .luc-well {
     0 0 22px 10px var(--leaf),
     0 12px 40px rgba(31, 29, 26, .08);
 }
+html[data-theme=lucubration] .luc-well.runs-on { top: 0; bottom: -1px; clip-path: inset(0 -170px); }
 /* Outer-margin vertical flame-wick rail tracking reading progress & mark ages */
 html[data-theme=lucubration] .luc-wick {
   position: fixed;
@@ -402,7 +406,9 @@ html[data-theme=lucubration] .blk.footnote { color: color-mix(in srgb, var(--ink
 /* Your highlights: underlit from below the baseline, never neon bars */
 html[data-theme=lucubration] mark.hl {
   background-color: transparent;
-  background-image: linear-gradient(to top, var(--hl) 0, var(--hl) .48em, transparent .92em);
+  background-image: var(--luc-hl-wash);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
   color: inherit;
   padding: 0 1px;
   -webkit-box-decoration-break: clone;
@@ -613,7 +619,7 @@ html[data-theme=lucubration] .mk-agent[data-agent=codex] {
     -6px 6px 10px rgba(5, 5, 11, .92),
     0 0 0 1px color-mix(in srgb, var(--p-codex) 20%, transparent);
 }
-html[data-theme=lucubration] .mk-agent[data-agent=codex]:not(.am-badge)::before {
+html[data-theme=lucubration] .mk-agent[data-agent=codex]::before {
   content: "";
   position: absolute;
   left: -4px;
@@ -626,7 +632,7 @@ html[data-theme=lucubration] .mk-agent[data-agent=codex]:not(.am-badge)::before 
 html[data-theme=lucubration][data-light=day] .mk-agent[data-agent=codex] {
   box-shadow: -4px 4px 0 rgba(70, 60, 99, .14), 0 0 0 1px rgba(70, 60, 99, .22);
 }
-html[data-theme=lucubration][data-light=day] .mk-agent[data-agent=codex]:not(.am-badge)::before {
+html[data-theme=lucubration][data-light=day] .mk-agent[data-agent=codex]::before {
   background: linear-gradient(180deg, rgba(196, 86, 78, .48), rgba(70, 60, 99, .78), rgba(66, 112, 206, .48));
 }
 
@@ -662,9 +668,7 @@ html[data-theme=lucubration] .mk-agent .who {
   gap: 5px;
   margin-bottom: 6px;
 }
-html[data-theme=lucubration] .mk-agent[data-agent=claude] .who::before,
-html[data-theme=lucubration] .am-badge[data-agent=claude]::before,
-html[data-theme=lucubration] .agent-switch .as[data-agent=claude]::before {
+html[data-theme=lucubration] .mk-agent[data-agent=claude] .who::before {
   content: "";
   display: inline-block;
   width: 14px;
@@ -674,9 +678,7 @@ html[data-theme=lucubration] .agent-switch .as[data-agent=claude]::before {
   vertical-align: -2px;
   background: var(--luc-seal-claude) center / contain no-repeat;
 }
-html[data-theme=lucubration] .mk-agent[data-agent=codex] .who::before,
-html[data-theme=lucubration] .am-badge[data-agent=codex]::before,
-html[data-theme=lucubration] .agent-switch .as[data-agent=codex]::before {
+html[data-theme=lucubration] .mk-agent[data-agent=codex] .who::before {
   content: "";
   display: inline-block;
   width: 14px;
@@ -686,9 +688,7 @@ html[data-theme=lucubration] .agent-switch .as[data-agent=codex]::before {
   vertical-align: -2px;
   background: var(--luc-seal-codex) center / contain no-repeat;
 }
-html[data-theme=lucubration] .mk-agent[data-agent=antigravity] .who::before,
-html[data-theme=lucubration] .am-badge[data-agent=antigravity]::before,
-html[data-theme=lucubration] .agent-switch .as[data-agent=antigravity]::before {
+html[data-theme=lucubration] .mk-agent[data-agent=antigravity] .who::before {
   content: "";
   display: inline-block;
   width: 14px;
@@ -793,51 +793,28 @@ html[data-theme=lucubration] .conf .cn {
 }
 
 /* ---------- Your memory (Long Exposure) ---------- */
-html[data-theme=lucubration] .modes,
-html[data-theme=lucubration] .agent-switch {
+html[data-theme=lucubration] .modes {
   font-family: var(--f-label);
   font-variant-caps: all-small-caps;
   letter-spacing: .09em;
   font-size: 14px;
   color: var(--ground-soft);
 }
-html[data-theme=lucubration] .modes a,
-html[data-theme=lucubration] .agent-switch a {
+html[data-theme=lucubration] .modes a {
   opacity: 1;
   color: var(--ground-soft);
 }
-html[data-theme=lucubration] .modes a:hover,
-html[data-theme=lucubration] .agent-switch a:hover {
+html[data-theme=lucubration] .modes a:hover {
   color: var(--ground-ink);
 }
-html[data-theme=lucubration] .modes a.on,
-html[data-theme=lucubration] .agent-switch a.on {
+html[data-theme=lucubration] .modes a.on {
   color: var(--ground-ink);
   border-bottom-color: var(--accent);
 }
-html[data-theme=lucubration] .agent-switch .as {
-  display: inline-flex;
-  align-items: center;
-  font-size: 14.5px;
-  opacity: 1;
-}
-html[data-theme=lucubration] .agent-switch .as[data-agent=claude] { color: var(--p-claude); }
-html[data-theme=lucubration] .agent-switch .as[data-agent=codex] { color: var(--p-codex); }
-html[data-theme=lucubration] .agent-switch .as[data-agent=antigravity] { color: var(--p-antigravity); }
-html[data-theme=lucubration] .mem-split,
-html[data-theme=lucubration] .mem-index,
 html[data-theme=lucubration] .disc-list {
   border-color: var(--rule);
 }
 /* Opaque list grounds so sticky group headings never let scrolled rows bleed through */
-html[data-theme=lucubration] .mem-index {
-  background: var(--luc-you-list);
-  border-right-color: color-mix(in srgb, var(--accent) 26%, var(--rule));
-}
-html[data-theme=lucubration] .mem-index.am-index {
-  background: var(--luc-am-list);
-  border-right-color: var(--rule);
-}
 html[data-theme=lucubration] .disc-list {
   background: var(--ground-2);
 }
@@ -954,45 +931,6 @@ html[data-theme=lucubration] .go {
 }
 
 /* ---------- Agents' memory (Borrowed Light: cool optical plate, mono apparatus index, agent-framed plate) ---------- */
-html[data-theme=lucubration] .page.agents .am-index .yr.am-g {
-  margin-top: 0;
-  padding-top: 16px;
-  padding-bottom: 6px;
-  background-color: var(--luc-am-list);
-  font-family: var(--f-mono);
-  font-size: 11.5px;
-  font-weight: 500;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-  border-bottom: 1px solid var(--rule);
-}
-html[data-theme=lucubration] .page.agents .am-index .mi {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-html[data-theme=lucubration] .page.agents .am-index .mi .md:empty {
-  display: none;
-}
-html[data-theme=lucubration] .page.agents .am-index .mi .mk {
-  font-family: var(--f-mono);
-  font-size: 10.5px;
-  letter-spacing: .05em;
-  color: var(--ground-soft);
-}
-html[data-theme=lucubration] .page.agents .am-mi.st-refuted,
-html[data-theme=lucubration] .page.agents .am-mi.st-abandoned,
-html[data-theme=lucubration] .page.agents .am-mi.st-withdrawn {
-  opacity: 1;
-}
-html[data-theme=lucubration] .page.agents .am-mi.st-refuted .mt,
-html[data-theme=lucubration] .page.agents .am-mi.st-abandoned .mt,
-html[data-theme=lucubration] .page.agents .am-mi.st-withdrawn .mt {
-  color: var(--ground-soft);
-  text-decoration: line-through;
-}
 html[data-theme=lucubration] .page.agents[data-agent=claude] .yr { color: var(--p-claude); }
 html[data-theme=lucubration] .page.agents[data-agent=codex] .yr { color: var(--p-codex); }
 html[data-theme=lucubration] .page.agents[data-agent=antigravity] .yr { color: var(--p-antigravity); }
@@ -1008,107 +946,8 @@ html[data-theme=lucubration] .page.agents[data-agent=antigravity] .mi.on {
   background: var(--g-antigravity);
   border-left-color: var(--p-antigravity);
 }
-html[data-theme=lucubration] .page.agents[data-agent=claude] .agent-switch a.on { border-bottom-color: var(--p-claude); color: var(--p-claude); }
-html[data-theme=lucubration] .page.agents[data-agent=codex] .agent-switch a.on { border-bottom-color: var(--p-codex); color: var(--p-codex); }
-html[data-theme=lucubration] .page.agents[data-agent=antigravity] .agent-switch a.on { border-bottom-color: var(--p-antigravity); color: var(--p-antigravity); }
 /* Agent memory plate: distinct per-agent optical apparatus, never Your warm lamp-black leaf */
-html[data-theme=lucubration] .entry.am-entry {
-  position: relative;
-  border: 1px solid color-mix(in srgb, var(--p-claude) 30%, transparent);
-  border-left: 3px solid var(--p-claude);
-  background: var(--g-claude);
-  box-shadow:
-    0 0 36px 6px rgba(183, 195, 211, .10),
-    -14px 18px 46px rgba(5, 7, 16, .84);
-}
-html[data-theme=lucubration] .entry.am-entry[data-agent=codex] {
-  border-color: color-mix(in srgb, var(--p-codex) 34%, transparent);
-  border-left: 3px solid var(--p-codex);
-  background: var(--g-codex);
-  box-shadow:
-    -10px 10px 0 rgba(5, 5, 11, .78),
-    0 0 0 1px color-mix(in srgb, var(--p-codex) 24%, transparent);
-}
-html[data-theme=lucubration] .entry.am-entry[data-agent=codex]::before {
-  content: "";
-  position: absolute;
-  left: -3px;
-  right: -1px;
-  top: -3px;
-  height: 3px;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(236, 130, 122, .65), rgba(242, 240, 252, .92), rgba(132, 166, 246, .62));
-}
-html[data-theme=lucubration] .entry.am-entry[data-agent=antigravity] {
-  border: 1.5px dotted color-mix(in srgb, var(--p-antigravity) 60%, transparent);
-  border-left: 3px dotted var(--p-antigravity);
-  background: var(--g-antigravity);
-  box-shadow: 0 0 32px 4px rgba(102, 206, 158, .12);
-}
-html[data-theme=lucubration][data-light=day] .entry.am-entry {
-  box-shadow: 0 6px 26px rgba(44, 67, 96, .10);
-}
-html[data-theme=lucubration][data-light=day] .entry.am-entry[data-agent=codex] {
-  box-shadow: -6px 6px 0 rgba(70, 60, 99, .14), 0 0 0 1px rgba(70, 60, 99, .24);
-}
-html[data-theme=lucubration][data-light=day] .entry.am-entry[data-agent=codex]::before {
-  background: linear-gradient(180deg, rgba(196, 86, 78, .48), rgba(70, 60, 99, .78), rgba(66, 112, 206, .48));
-}
-html[data-theme=lucubration][data-light=day] .entry.am-entry[data-agent=antigravity] {
-  box-shadow: 0 4px 18px rgba(27, 68, 54, .10);
-}
-html[data-theme=lucubration] .am-title[data-agent=claude] { font-family: var(--f-claude); font-style: italic; color: var(--p-claude); }
-html[data-theme=lucubration] .am-title[data-agent=codex] { font-family: var(--f-codex); font-size: 32px; letter-spacing: -.02em; color: var(--p-codex); }
-html[data-theme=lucubration] .am-title[data-agent=antigravity] { font-family: var(--f-antigravity); font-variation-settings: "wdth" 108; font-size: 34px; color: var(--p-antigravity); }
 /* Compact upright agent seal badge (overrides general .mk-agent[data-agent] card shadow/padding) */
-html[data-theme=lucubration] .am-badge.mk-agent[data-agent] {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  font-style: normal;
-  font-size: 13px;
-  line-height: 1.35;
-  box-shadow: none;
-  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
-  border-left-width: 2px;
-}
-html[data-theme=lucubration] .am-badge.mk-agent[data-agent]::before { position: static; height: 14px; }
-html[data-theme=lucubration] .am-voice {
-  color: var(--p-claude);
-  font-style: italic;
-}
-html[data-theme=lucubration] .am-voice[data-agent=codex] {
-  color: var(--p-codex);
-  font-style: normal;
-}
-html[data-theme=lucubration] .am-voice[data-agent=antigravity] {
-  color: var(--p-antigravity);
-  font-style: normal;
-  font-variation-settings: "wdth" 108;
-}
-html[data-theme=lucubration] .am-voice.mk-inferred {
-  border-left-style: dashed;
-  padding-bottom: 10px;
-  border-bottom: 1px dotted color-mix(in srgb, currentColor 42%, transparent);
-}
-html[data-theme=lucubration] .am-you {
-  background: var(--leaf);
-  padding: 14px 16px;
-  border-left: 2px solid var(--accent);
-  box-shadow: -12px 12px 30px rgba(7, 8, 16, .78);
-}
-html[data-theme=lucubration][data-light=day] .am-you {
-  box-shadow: 0 4px 18px rgba(31, 29, 26, .08);
-}
-html[data-theme=lucubration] .am-you .label::before {
-  content: "";
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  margin-right: 6px;
-  vertical-align: -1px;
-  background: var(--luc-seal-flame) center / contain no-repeat;
-}
 
 /* ---------- Discoveries (Rays / Burning Points) ---------- */
 html[data-theme=lucubration] .disc {
@@ -1237,7 +1076,6 @@ html[data-theme=lucubration] #toast {
     font-size: 10.5px;
     letter-spacing: .04em;
   }
-  html[data-theme=lucubration] .mem-split { grid-template-columns: 320px 1fr; }
   html[data-theme=lucubration] .yr { padding-left: 36px; }
   html[data-theme=lucubration] .mi,
   html[data-theme=lucubration] .dl,
@@ -1271,49 +1109,30 @@ html[data-theme=lucubration] #toast {
     padding: calc(26px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) 0;
     gap: calc(28px * var(--ax-scale, 1));
   }
-  html[data-theme=lucubration] .page.memory .modes,
-  html[data-theme=lucubration] .page.memory .agent-switch {
+  html[data-theme=lucubration] .page.memory .modes {
     font-size: calc(14px * var(--ax-scale, 1));
     gap: calc(22px * var(--ax-scale, 1));
-  }
-  html[data-theme=lucubration] .page.memory .agent-switch .as { font-size: calc(14.5px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .mem-split {
-    grid-template-columns: calc(380px * var(--ax-scale, 1)) 1fr;
-    margin-top: calc(20px * var(--ax-scale, 1));
   }
   html[data-theme=lucubration] .yr {
     font-size: calc(24px * var(--ax-scale, 1));
     padding: calc(16px * var(--ax-scale, 1)) calc(24px * var(--ax-scale, 1)) calc(4px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1));
-  }
-  html[data-theme=lucubration] .page.agents .am-index .yr.am-g {
-    font-size: calc(11.5px * var(--ax-scale, 1));
-    padding: calc(16px * var(--ax-scale, 1)) calc(24px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1));
   }
   html[data-theme=lucubration] .mi {
     grid-template-columns: calc(58px * var(--ax-scale, 1)) 1fr;
     font-size: calc(14.5px * var(--ax-scale, 1));
     padding: calc(6px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1));
   }
-  html[data-theme=lucubration] .mi .mk,
-  html[data-theme=lucubration] .page.agents .am-index .mi .mk { font-size: calc(10.5px * var(--ax-scale, 1)); }
+  html[data-theme=lucubration] .mi .mk { font-size: calc(10.5px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .dl-h { padding: calc(16px * var(--ax-scale, 1)) calc(24px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .dl { padding: calc(7px * var(--ax-scale, 1)) calc(22px * var(--ax-scale, 1)) calc(7px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .dl .dt { font-size: calc(15px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .mem-pane { padding: calc(34px * var(--ax-scale, 1)) calc(40px * var(--ax-scale, 1)) calc(80px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .entry {
     max-width: calc(760px * var(--ax-scale, 1));
     padding: calc(40px * var(--ax-scale, 1)) calc(48px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1));
   }
   html[data-theme=lucubration] .entry-title { font-size: calc(42px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .am-title[data-agent=codex] { font-size: calc(32px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .am-title[data-agent=antigravity] { font-size: calc(34px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .am-badge.mk-agent[data-agent] { font-size: calc(13px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .am-hist,
-  html[data-theme=lucubration] .am-ev,
-  html[data-theme=lucubration] .am-src,
   html[data-theme=lucubration] .hn blockquote,
   html[data-theme=lucubration] .hn p { font-size: calc(16px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .am-you { width: calc(250px * var(--ax-scale, 1)); font-size: calc(15.5px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .disc-pane { padding: calc(32px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) calc(90px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .disc {
     max-width: calc(980px * var(--ax-scale, 1));
