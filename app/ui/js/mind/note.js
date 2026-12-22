@@ -11,7 +11,6 @@ import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
 import { openMenu } from '../menu.js';
 import { renderEmbed } from './embed.js';
-import { pages } from './pdf.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, useAsTemplate } from './templates.js';
 import { failed } from './undo.js';
@@ -461,7 +460,7 @@ function file(P, n) {
   if (/\.pdf$/i.test(name)) {
     const leaf = turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.pdf$/i, '')), b('Save a copy', save)));
     P.leaf.append(leaf);
-    pages(P, raw(P.path), leaf).then(
+    import('./pdf.js').then(m => m.pages(P, raw(P.path), leaf)).then(
       el => el && leaf.append(el),
       () => P.page.isConnected && leaf.replaceWith(only()),
     );
