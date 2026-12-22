@@ -701,16 +701,37 @@ async function applyInBrowser(page, baseUrl, agent, tc, directives) {
       ]);
     }, tc.graph);
     await page.waitForSelector(`#graph-host[data-graph="${tc.graph}"][data-state="ready"]`, { timeout: 15000 });
-    const res = await page.evaluate(({ handAgent: a, gid, list }) => {
+    const res = await page.evaluate(({ handAgent: a, gid, list }) => new Promise((resolve) => {
+      let settled = false;
+      const done = (payload) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMsg);
+        clearTimeout(timer);
+        const stampVisible = !document.getElementById('stamp').hidden;
+        window.alexandria.revert();
+        resolve({ ...payload, stampVisible });
+      };
+      const onMsg = (ev) => {
+        if (ev?.data?.type === 'graph.directed') done({ out, directed: ev.data });
+      };
+      const timer = setTimeout(() => done({ out, directed: null, timedOut: true }), 5000);
+      window.addEventListener('message', onMsg);
       const out = window.alexandria.direct([
         { agent: a, verb: 'graph.direct', target: { graph: gid }, params: { list }, reason: 'Bench apply.' },
       ]);
-      const stampVisible = !document.getElementById('stamp').hidden;
-      window.alexandria.revert();
-      return { out, stampVisible };
-    }, { handAgent, gid: tc.graph, list: directives });
-    const ok = res.out.every((r) => r.status === 'sent' || r.status === 'applied');
-    return { ok, mode: 'browser', detail: ok ? '' : JSON.stringify(res.out) };
+      if (!out.every((r) => r.status === 'sent' || r.status === 'applied')) {
+        done({ out, directed: null });
+      }
+    }), { handAgent, gid: tc.graph, list: directives });
+    const ok = Boolean(
+      res.out.every((r) => r.status === 'sent' || r.status === 'applied') &&
+      res.directed &&
+      res.directed.ok &&
+      Number(res.directed.applied) > 0 &&
+      (!Array.isArray(res.directed.refused) || res.directed.refused.length === 0)
+    );
+    return { ok, mode: 'browser', detail: ok ? '' : JSON.stringify(res) };
   }
 
   const hash = tc.place === 'reader' ? '#reader/t-harbor-ledger-1' : tc.place === 'library' ? '#library' : `#${tc.place}`;
@@ -740,6 +761,7 @@ async function main() {
   const { agents, only, useBrowser } = parseArgs(process.argv.slice(2));
   const selectedCases = only ? CASES.filter((c) => only.has(c.id)) : CASES;
   const tempArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-bench-arrange-'));
+  let exitCode = 1;
   let started = null;
   let browser = null;
   let page = null;
@@ -820,20 +842,25 @@ async function main() {
     }
 
     console.log('\n=== SUMMARY ===');
+    let anyRan = false;
+    let anyFailed = false;
     for (const [agent, s] of Object.entries(summary)) {
       if (s.skipped) console.log(`  ${agent}: skipped (not installed)`);
       else {
+        anyRan = true;
+        if (s.passed < s.total) anyFailed = true;
         const uiPart = s.browserTotal > 0 ? ` (browser-applied ${s.browserPassed}/${s.browserTotal})` : '';
         console.log(`  ${agent}: ${s.passed}/${s.total}${uiPart}`);
       }
     }
+    exitCode = (!anyRan || anyFailed) ? 1 : 0;
   } finally {
     if (browser) await browser.close().catch(() => {});
     if (started && typeof started.close === 'function') await started.close().catch(() => {});
     await flushAndCloseNoteIndex(tempArchive).catch(() => {});
     await fs.rm(tempArchive, { recursive: true, force: true }).catch(() => {});
   }
-  process.exit(0);
+  process.exit(exitCode);
 }
 
 main().catch((err) => {
