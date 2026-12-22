@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fair, fitted, marksIn, unlike } from '../ui/desk/quoting.js';
+import { fair, fitted, marksIn, unlike, wordsBefore } from '../ui/desk/quoting.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive', 'books', 'w-phaedrus'), BLOCK = 't-phaedrus-2:358', FIRST = 't-phaedrus-1:58';
@@ -36,6 +36,19 @@ const checks = [
   () => check('words that are not the book’s are shown, with the book’s own; put right only when you say so, and undone', async () => {
     const text = `It was said “this invention of yours will create forgetfulness”${marker()}.`, { p, file } = await open(text); await p.waitForSelector('.ed-unlike'); equal(await p.locator('.quote-offer:visible').count(), 0, 'quiet until you go there'); await put(p, 'this invention'); await p.waitForSelector('.quote-offer:not([hidden])'); equal(await p.textContent('.quote-book mark'), 'discovery', 'the word'); equal(file(), text, 'nothing changed by itself');
     await p.click('.quote-offer >> text=Put right'); await within(() => file().includes(WORDS), 'the book’s'); await p.waitForSelector('.ed-unlike', { state: 'detached' }); await p.keyboard.press('Control+z'); await within(() => file() === text, 'yours again');
+  }),
+  () => check('one slow press puts it right; all of it can be done by keyboard', async () => {
+    const drifted = `It was said “this invention of yours will create forgetfulness”${marker()}. End.`, { p, file } = await open(drifted); await p.waitForSelector('.ed-unlike'); await put(p, 'this invention'); await p.waitForSelector('.quote-offer:not([hidden])');
+    const b = await p.locator('.quote-offer >> text=Put right').boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); await within(() => file().includes(WORDS), 'put right by one press'); await p.keyboard.press('Control+z'); await within(() => file() === drifted, 'yours again'); await p.waitForSelector('.ed-unlike');
+    await put(p, 'this invention'); await p.waitForSelector('.quote-offer:not([hidden])'); const focused = () => p.evaluate(() => document.activeElement.textContent); await p.keyboard.press('Tab'); await p.waitForTimeout(100); equal(await focused(), 'Read', 'the first'); await p.keyboard.press('Tab'); await p.waitForTimeout(100); equal(await focused(), 'Put right', 'the second'); await p.keyboard.press('Tab'); ok(await p.evaluate(() => AX.state.page.view.hasFocus), 'and back'); await p.keyboard.press('Tab'); await p.keyboard.press('Tab'); await p.keyboard.press('Enter'); await within(() => file().includes(WORDS), 'put right by keyboard');
+    await put(p, 'this discovery'); await p.keyboard.press('Alt+Enter'); await shown(p, BLOCK);
+  }),
+  () => check('Backspace after a quotation with its citation opens the citation', async () => {
+    const text = `He said “${WORDS}” [@plato]${marker()}`, { p, file } = await open(text); await p.waitForSelector('.ed-from'); await p.keyboard.press('Control+End'); await p.keyboard.press('Backspace'); await p.keyboard.type(', 275'); await within(() => file().trim() === text.replace('@plato', '@plato, 275'), 'the page goes in: ' + file());
+  }),
+  () => check('a quotation in a quotation belongs to it, and of two alike the one you are in is put right', async () => {
+    const at = (s) => { const x = wordsBefore({ doc: { lineAt: () => ({ from: 0 }) }, sliceDoc: (a, b) => s.slice(a, b) }, { from: s.length }); return x && s.slice(x.from, x.to); }; equal(at('So “““Whale,” he wrote,” I read” '), '““Whale,” he wrote,” I read', 'all of it'); equal(at('He said “one” and “two” '), 'two', 'the last');
+    const one = `“this invention of yours will create forgetfulness”${marker()}`, { p, file } = await open(one + '.\n\nAgain ' + one + '.'); await within(async () => await p.locator('.ed-unlike').count() === 2, 'both'); await p.keyboard.press('Control+End'); for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowLeft'); await p.waitForSelector('.quote-offer:not([hidden])'); await p.click('.quote-offer >> text=Put right'); await within(() => file().includes('Again “' + WORDS), 'the second'); ok(file().startsWith('“this invention'), 'the first is left');
   }),
   () => check('Backspace after a quotation takes what you see, not the mark behind it', async () => {
     const { p, file } = await open(`He said “${WORDS}”${marker()}`); await p.waitForSelector('.ed-from'); await p.keyboard.press('Control+End'); await p.keyboard.press('Backspace'); await within(() => file().includes(`${WORDS}<!-- ax-quote`), 'the closing mark went: ' + file());

@@ -26,6 +26,8 @@ export function unlike(yours, book) {
 export function fitted(yours, book) {
   const a = yours.trim(), first = a[0] && a[0] !== book[0] && a[0].toLowerCase() === book[0].toLowerCase() ? a[0] : book[0], end = /[.,]$/.exec(a)?.[0] || ''; return first + book.slice(1).replace(/[.,]$/, (x) => end || x) + (end && !/[.,!?;:]$/.test(book) ? end : '');
 }
+// The quotation mark that belongs to a closing one: what is quoted may have quotations of its own.
+function opening(text, close) { for (let i = close, deep = 0; i >= 0; i--) { if (text[i] === '”') deep++; else if (text[i] === '“' && !--deep) return i; } return text.lastIndexOf('“', close); }
 // Where the quoted words before a mark stand: the lines of a block quotation, or what is between the last quotation marks.
 export function wordsBefore(state, m) {
   const line = state.doc.lineAt(m.from), before = state.sliceDoc(line.from, m.from);
@@ -34,8 +36,11 @@ export function wordsBefore(state, m) {
     const text = (n) => state.doc.line(n).text.replace(MARK, '').replace(/^\s*>\s?/, ''); if (last > first && /^\s*\[[^\]]*@[^\]]*\]\s*$/.test(text(last))) last--;
     const end = state.doc.line(last), cite = /\s*(\[[^\]]*@[^\]]*\])?\s*(<!--.*)?$/.exec(end.text); return { from: state.doc.line(first).from, to: end.from + cite.index, block: true };
   }
-  const own = before.lastIndexOf('-->') + 1, close = Math.max(before.lastIndexOf('”'), before.lastIndexOf('"')); if (close < own) return null; const open = before[close] === '”' ? before.lastIndexOf('“', close) : before.lastIndexOf('"', close - 1); return open < own ? null : { from: line.from + open + 1, to: line.from + close, block: false };
+  const own = before.lastIndexOf('-->') + 1, close = Math.max(before.lastIndexOf('”'), before.lastIndexOf('"')); if (close < own) return null; const open = before[close] === '”' ? opening(before, close) : before.lastIndexOf('"', close - 1); return open < own ? null : { from: line.from + open + 1, to: line.from + close, block: false };
 }
+
+// Tab goes along the words below a line, and then back into the writing.
+export function along(e, acts, view) { e.preventDefault(); e.stopPropagation(); const next = acts.children[[...acts.children].indexOf(document.activeElement) + (e.shiftKey ? -1 : 1)]; (next || view).focus(); }
 
 // room: { id, A, api, root, view(), say(text), readAt(work, { text, block, start, end }) }
 export function makeQuoting(room) {
@@ -52,7 +57,7 @@ export function makeQuoting(room) {
   const title = (m) => room.A.get(m.work)?.title || '';
   class Hung extends WidgetType {
     constructor(m) { super(); this.m = m; } eq(o) { return o.m.raw === this.m.raw && o.m.state === this.m.state && o.m.from === this.m.from; } ignoreEvent() { return false; }
-    toDOM() { const name = title(this.m); return h('span', { class: 'ed-from' + (this.m.state === 'changed' ? ' changed' : '') + (this.m.state === 'gone' ? ' gone' : ''), 'data-at': this.m.from, role: 'button', 'aria-label': name ? 'Read it in ' + name : 'The book is not here', title: name }, '“'); }
+    toDOM() { const name = title(this.m); return h('span', { class: 'ed-from' + (this.m.state === 'changed' ? ' changed' : '') + (this.m.state === 'gone' ? ' gone' : ''), 'data-at': this.m.from, role: 'button', 'aria-label': name ? 'Read it in ' + name : 'The book is not here', title: name && name + ' (Alt Enter)' }, '“'); }
   }
   const off = Decoration.mark({ class: 'ed-unlike' });
   const drawn = (state) => { const list = state.field(marks), deco = [], whole = []; for (const m of list) { const d = Decoration.replace({ widget: m.state === 'alone' ? undefined : new Hung(m) }).range(m.from, m.to); deco.push(d); whole.push(d); if (m.state === 'changed') { const w = wordsBefore(state, m); if (w && w.to > w.from) deco.push(off.range(w.from, w.to)); } } return { deco: Decoration.set(deco, true), whole: Decoration.set(whole, true) }; };
@@ -70,16 +75,18 @@ export function makeQuoting(room) {
   }
 
   // ---- the book's own words, below yours ----
-  const words = h('div', { class: 'quote-book' }), acts = h('div', { class: 'cite-acts' }), box = h('div', { class: 'cite-offer quote-offer even', hidden: true, role: 'group', 'aria-label': 'In the book', onpointerdown: (e) => { if (!e.target.closest('button')) e.preventDefault(); } }, words, acts); room.root.append(box); let on = null, shut = null;
+  const words = h('div', { class: 'quote-book' }), acts = h('div', { class: 'cite-acts' }), box = h('div', { class: 'cite-offer quote-offer even', hidden: true, role: 'group', 'aria-label': 'In the book', onpointerdown: (e) => { if (!e.target.closest('button')) e.preventDefault(); } }, words, acts); room.root.append(box); let on = null, shut = null, drew = '';
   const act = (word, fn) => h('button', { type: 'button', class: 'word', onclick: fn }, word);
   function look() {
     const view = room.view(); if (dead || !view) return; const r = view.state.selection.main, here = view.hasFocus || box.contains(document.activeElement); let m = null, w = null;
     if (here && r.empty) for (const x of view.state.field(marks)) { if (x.state !== 'changed') continue; const y = wordsBefore(view.state, x); if (y && r.head >= y.from && r.head <= y.to) { m = x; w = y; break; } }
     if (!m) { shut = null; on = null; box.hidden = true; return; } if (shut === m.raw) return; on = m; const mine = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, '');
-    words.replaceChildren(...unlike(mine, m.book).flatMap(([t, new_], i) => [i ? ' ' : '', new_ ? h('mark', null, t) : t])); acts.replaceChildren(act('Read', () => read(m)), act('Put right', () => right(m))); box.hidden = false; place(view);
+    const now = [m.raw, m.book, mine].join('\n');
+    // Drawn anew only when it says something else: the button you are pressing must still be there when you let go.
+    if (now !== drew) { drew = now; words.replaceChildren(...unlike(mine, m.book).flatMap(([t, new_], i) => [i ? ' ' : '', new_ ? h('mark', null, t) : t])); acts.replaceChildren(act('Read', () => read(on)), act('Put right', () => right(on))); } box.hidden = false; place(view);
   }
   function place(view) { view.requestMeasure({ key: box, read: () => { const w = on && wordsBefore(view.state, on); return { c: w && view.coordsAtPos(w.to), t: w && view.coordsAtPos(w.from), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), H: box.offsetHeight }; }, write: ({ c, t, r, s, H }) => { if (box.hidden || !c || !t) return; const over = c.bottom + 6 + H > r.bottom - 60; box.style.visibility = c.bottom < r.top || t.top > r.bottom ? 'hidden' : ''; box.style.left = s.left - r.left + 'px'; box.style.top = (over ? t.top - H - 6 : c.bottom + 6) - r.top + 'px'; } }); }
-  function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const book = fitted(view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), m.book), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
+  function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.from === m.from && x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const book = fitted(view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), m.book), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
   function read(m) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, m); }
 
   // ---- taking one in ----
@@ -97,12 +104,16 @@ export function makeQuoting(room) {
     view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.taken?.(); ask(0);
   }
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-from'); if (!el || e.button) return false; const m = view.state.field(marks).find((x) => x.from === Number(el.dataset.at)); if (!m) return false; e.preventDefault(); read(m); return true; } });
-  // The mark goes with the words: Backspace after it is meant for what is before it.
+  // Whose words the caret stands in, or just after.
+  const around = (state) => { const r = state.selection.main; return state.field(marks).find((m) => { const w = wordsBefore(state, m); return r.head >= (w ? w.from : m.from) && r.head <= m.to; }); };
+  // The mark goes with the words: Backspace after it is meant for what is before it. A citation there is opened.
   const keys = Prec.highest(keymap.of([
-    { key: 'Backspace', run: (v) => { const r = v.state.selection.main, m = r.empty && v.state.field(marks).find((x) => x.to === r.head); if (m) v.dispatch({ selection: { anchor: m.from } }); return false; } },
+    { key: 'Backspace', run: (v) => { const r = v.state.selection.main, m = r.empty && v.state.field(marks).find((x) => x.to === r.head); if (!m) return false; const cited = /\[[^[\]]*@[^[\]]*\]$/.test(v.state.sliceDoc(v.state.doc.lineAt(m.from).from, m.from)); v.dispatch({ selection: { anchor: m.from - (cited ? 1 : 0) } }); return cited; } },
+    { key: 'Alt-Enter', run: (v) => { const m = around(v.state); if (!m) return false; read(m); return true; } },
+    { key: 'Tab', run: () => { if (box.hidden) return false; acts.firstChild.focus(); return true; } },
     { key: 'Escape', run: () => { if (box.hidden) return false; shut = on.raw; box.hidden = true; return true; } },
   ]));
-  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut = on?.raw; box.hidden = true; room.view().focus(); } });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Tab') along(e, acts, room.view()); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut = on?.raw; box.hidden = true; room.view().focus(); } });
   const watch = ViewPlugin.fromClass(class { update(u) { if (u.docChanged) ask(); if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(look); else if (u.geometryChanged && !box.hidden) place(u.view); } });
   return {
     extensions: [marks, shown, keys, press, watch], start: () => ask(0), take, get open() { return !box.hidden; },

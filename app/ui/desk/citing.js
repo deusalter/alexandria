@@ -8,6 +8,7 @@ import { pick } from '../js/pieces.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
 import { footnotes } from '../studio/sides.js';
 import { citation, headingFor, match, rowsFrom, typed } from './find-source.js';
+import { along } from './quoting.js';
 
 const nn = (n) => String(n).padStart(2, '0'), url = (id) => '/api/manuscripts/' + encodeURIComponent(id) + '/citations';
 const HAS = /@[\p{L}\p{N}_{]/u, MOST = 60;
@@ -94,7 +95,7 @@ export function makeCiting(room) {
   const watch = EditorView.updateListener.of((u) => { if (u.docChanged) ask(); });
 
   // ---- what is offered while you type ----
-  let list = [], on = 0, at = null, above = false, shut = null, sample = 0; const TRY = new Map();
+  let list = [], on = 0, at = null, above = false, shut = null, sample = 0, drew = ''; const TRY = new Map();
   const box = h('div', { class: 'cite-offer even', hidden: true, onpointerdown: (e) => { if (!e.target.closest('button')) e.preventDefault(); } }), options = h('div', { class: 'cite-rows', role: 'listbox', id: 'cite-rows', 'aria-label': 'Sources' }), foot = h('div', { class: 'cite-foot' }), print1 = h('div', { class: 'cite-print' }), acts = h('div', { class: 'cite-acts' }); foot.append(print1, acts); box.append(options, foot); room.root.append(box);
   // The words being typed, or the citation the caret stands in.
   function look(state) {
@@ -121,16 +122,18 @@ export function makeCiting(room) {
   }
   // How the one chosen will be printed, with its place.
   function preview() {
-    const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark; acts.replaceChildren(...(r?.workId && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => room.openBook(r.workId, at.end) }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : []));
+    const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark, can = [r?.key, r?.workId, at.inside].join();
+    // Only when it is another one: a button you are pressing, or have gone to, must stay.
+    if (can !== drew) { drew = can; acts.replaceChildren(...(r?.workId && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => room.openBook(r.workId, at?.end) }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : [])); }
     if (!mark) { print1.replaceChildren(); foot.hidden = true; return; } foot.hidden = false; if (TRY.has(key)) { print1.innerHTML = TRY.get(key); return; }
     clearTimeout(sample); sample = setTimeout(async () => { try { const x = await room.api('POST', '/api/scholar/citations/render', { markdown: mark, style: room.style() }); TRY.set(key, x.citations[0].noteHtml || x.citations[0].html); if (!box.hidden && list[on] === r) { print1.innerHTML = TRY.get(key); place(room.view()); } } catch { /* the row says enough */ } }, 60);
   }
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.
   function side(view) { const c = view.coordsAtPos(at.from), r = room.root.getBoundingClientRect(), row = 44 * (room.scale?.() || 1); if (!c) return; const below = r.bottom - c.bottom - 60, over = c.top - r.top; above = below < 240 && over > below; options.style.maxHeight = `calc(var(--row-h) * ${Math.max(2, Math.min(6, Math.floor(((above ? over : below) - 76) / row)))})`; }
   function place(view) {
-    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), w: box.offsetWidth }), write: ({ c, r, s, w }) => {
+    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(view.state.selection.main.head), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), w: box.offsetWidth }), write: ({ c, e, r, s, w }) => {
       if (box.hidden) return; box.style.visibility = c && c.top > r.top - 4 && c.bottom < r.bottom - 40 ? '' : 'hidden'; if (!c) return; box.style.left = Math.max(12, Math.min(Math.max(s.right, s.left + w) - w, c.left - 13) - r.left) + 'px';
-      box.style.top = above ? 'auto' : c.bottom - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto';
+      box.style.top = above ? 'auto' : Math.max(c.bottom, e?.bottom || 0) - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto';
     } });
   }
   function hide(keep) { if (!keep) at = null; if (box.hidden) return; box.hidden = true; const d = room.view()?.contentDOM; d?.removeAttribute('aria-activedescendant'); d?.removeAttribute('aria-controls'); }
@@ -151,7 +154,7 @@ export function makeCiting(room) {
     // Backspace after a citation opens it, so that its page can be changed.
     { key: 'Backspace', run: (v) => { const r = v.state.selection.main, c = r.empty && v.state.field(all).find((x) => x.to === r.head); if (!c || !c.raw.endsWith(']')) return false; v.dispatch({ selection: { anchor: c.to - 1 } }); return true; } },
   ]));
-  box.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Tab') along(e, acts, room.view()); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } });
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-cite'); if (!el || e.button) return false; const c = view.state.field(all).find((x) => x.from === Number(el.dataset.at)); if (!c) return false; e.preventDefault(); enter(c); return true; } });
   function enter(c) { const view = room.view(); view.dispatch({ selection: { anchor: c.raw.endsWith(']') ? c.to - 1 : c.to }, scrollIntoView: true }); view.focus(); }
   const offers = ViewPlugin.fromClass(class { update(u) { if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(() => { const v = room.view(); if (v) offer(v); }); else if (u.geometryChanged && !box.hidden) place(u.view); } });

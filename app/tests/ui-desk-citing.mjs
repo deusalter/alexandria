@@ -29,6 +29,14 @@ const checks = [
     const { p, file } = await open('Write to me.', [PLATO, MELVILLE]); await put(p, 'to me'); await p.keyboard.type('@home and @pla', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Escape'); await p.waitForSelector('.cite-offer', { state: 'hidden' });
     await p.keyboard.press('Enter'); await within(() => /^Write to me@home and @pla\n+\.$/.test(file()), 'exactly what was typed');
   }),
+  () => check('what stands below a citation is reached by Tab, and a slow press on it works', async () => {
+    const { p } = await open('As he says [@melville-moby-dick, 42].', [{ ...MELVILLE, 'x-alexandria': { workId: 'w-one' } }]); await p.click('.ed-cite'); await p.waitForSelector('.cite-offer:not([hidden]) .cite-acts button'); const names = await p.locator('.cite-acts button').allTextContents(), focused = () => p.evaluate(() => document.activeElement.textContent); equal(names, ['Read', 'Change'], 'both');
+    for (const name of names) { await p.keyboard.press('Tab'); await p.waitForTimeout(100); equal(await focused(), name, 'reached'); } await p.keyboard.press('Tab'); ok(await p.evaluate(() => AX.state.page.view.hasFocus), 'and back');
+    const b = await p.locator('.cite-acts >> text=Change').boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); await p.waitForSelector('.src.open');
+  }),
+  () => check('a source that was missing leaves the list once it is there, while you go on writing in it', async () => {
+    const { p } = await open('It was said [@nobody-1900].', [PLATO]); await p.keyboard.press('Alt+s'); await p.click('.src.lost'); await p.waitForFunction(() => document.activeElement.dataset.field); await p.focus('[data-field=title]'); await p.keyboard.type('Found'); await p.keyboard.press('Tab'); await p.waitForSelector('.src.lost', { state: 'detached' }); ok(await p.evaluate(() => !!document.activeElement.closest('.src-panel')), 'still there');
+  }),
   () => check('two numbers in a row have a comma between them, whichever kind they are', async () => {
     const { p } = await open('One [@plato-phaedrus] [@melville-moby-dick]. Two[^1][^2]. Three [@plato-phaedrus][^3]. Four[^4] [@melville-moby-dick]. Five [@plato-phaedrus].\n\n[^1]: a\n[^2]: b\n[^3]: c\n[^4]: d', [PLATO, MELVILLE]); const marks = () => p.evaluate(() => [...document.querySelectorAll('.writing-page .cm-content :is(.cite-no, .ed-ref)')].map((x) => ['::before', '::after'].map((s) => getComputedStyle(x, s).content.replace(/"|none|normal/g, '')).join(x.textContent)).join(' '));
     await within(async () => await marks() === '1 ,2 3 ,4 5, 6 7 ,8 9', 'commas').catch(async (e) => { throw new Error(e.message + ': ' + await marks()); });
