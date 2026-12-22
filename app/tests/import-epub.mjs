@@ -649,6 +649,38 @@ async function run() {
     });
 
     // 5. Bad input handling returns clear 400 errors
+    await check('Substantive body chapter titled "Copyright" stays in reading order while real copyright notice moves to backmatter', async () => {
+      const zip = new AdmZip();
+      zip.addFile('mimetype', Buffer.from('application/epub+zip', 'utf8'));
+      zip.addFile('META-INF/container.xml', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        'utf8'
+      ));
+      zip.addFile('content.opf', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">urn:uuid:history-print</dc:identifier><dc:title>History of Print</dc:title><dc:creator>L. Rowe</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="cp" href="copyright-notice.xhtml" media-type="application/xhtml+xml"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/><item id="c3" href="ch3.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="cp"/><itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/></spine></package>',
+        'utf8'
+      ));
+      zip.addFile('copyright-notice.xhtml', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Copyright</h1><p>Copyright © 1998 Harbor Press. All rights reserved. ISBN 0-00-000000-0.</p></body></html>',
+        'utf8'
+      ));
+      const longProse = Array.from({ length: 42 }, (_, i) => `Stationers debated book privileges and printing monopolies in guild hall meeting ${i + 1} across northern Europe.`).join(' ');
+      zip.addFile('ch1.xhtml', Buffer.from('<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Paper Mills</h1><p>Rags and water wheels built the early trade.</p></body></html>', 'utf8'));
+      zip.addFile('ch2.xhtml', Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Copyright</h1><p>${longProse}</p></body></html>`, 'utf8'));
+      zip.addFile('ch3.xhtml', Buffer.from('<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Libraries</h1><p>Public reading rooms expanded quickly after 1850.</p></body></html>', 'utf8'));
+
+      const res = await importEpubBuffer(tmpArchive, zip.toBuffer(), 'history-of-print.epub');
+      const dir = path.join(tmpArchive, 'books', res.work.id, 'text');
+      const files = (await fs.readdir(dir)).filter((f) => f.endsWith('.json')).sort();
+      const chs = await Promise.all(files.map(async (f) => JSON.parse(await fs.readFile(path.join(dir, f), 'utf8'))));
+      assert.deepEqual(chs.map((c) => [c.title, c.matter]), [
+        ['Paper Mills', 'body'],
+        ['Copyright', 'body'],
+        ['Libraries', 'body'],
+        ['Copyright', 'back'],
+      ]);
+    });
+
     await check('Malformed EPUB inputs fail cleanly with plain sentences', async () => {
       await assert.rejects(() => importEpubBuffer(tmpArchive, Buffer.alloc(0), 'empty.epub'), (e) => e.statusCode === 400);
       await assert.rejects(() => importEpubBuffer(tmpArchive, Buffer.from('not a zip'), 'bad.epub'), (e) => e.statusCode === 400);

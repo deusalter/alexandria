@@ -316,6 +316,149 @@ function looksLikeBinaryPayload(buf) {
   return evenNuls + oddNuls > 0 || badCtrl > sampleLen * 0.1;
 }
 
+const MINOR_TITLE_WORDS = new Set([
+  'a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'into',
+  'nor', 'of', 'on', 'or', 'per', 'the', 'to', 'via', 'with',
+]);
+
+function humanizeFileStem(stem) {
+  const s = collapseProseWhitespace(stem || '');
+  if (!s) return '';
+  // Only humanize slug-like stems that contain letters and use hyphens/underscores without spaces
+  if (/\s/.test(s) || !/[-_]/.test(s) || !/\p{L}/u.test(s)) return s;
+  if (/^\d{4}[-_]\d{2}(?:[-_]\d{2})?$/.test(s)) return s;
+  const words = s.split(/[-_]+/).filter(Boolean);
+  if (words.length < 2) return s;
+  return words.map((w, idx) => {
+    if (/^[A-Z0-9]{2,}$/.test(w)) return w; // preserve acronyms / Roman numerals
+    const low = w.toLowerCase();
+    if (idx > 0 && idx < words.length - 1 && MINOR_TITLE_WORDS.has(low)) return low;
+    return low.charAt(0).toUpperCase() + low.slice(1);
+  }).join(' ');
+}
+
+const NAME_PARTICLES = new Set([
+  'de', 'del', 'della', 'di', 'da', 'du', 'la', 'le', 'van', 'von', 'der', 'den',
+  'ter', 'ten', 'bin', 'ibn', 'al', 'el', 'ben', 'af', 'av', 'zu', 'dos', 'das', 'do',
+]);
+
+const NON_NAME_WORDS = new Set([
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+  'september', 'october', 'november', 'december',
+  'morning', 'afternoon', 'evening', 'night', 'noon', 'midnight', 'today', 'tomorrow', 'yesterday',
+  'the', 'a', 'an', 'which', 'your', 'my', 'her', 'his', 'our', 'their', 'this', 'that', 'these', 'those',
+  'then', 'now', 'all', 'whom', 'what', 'how', 'one', 'two', 'some', 'each', 'every',
+  'no', 'not', 'any', 'both', 'many', 'most', 'such', 'other', 'another', 'me', 'us', 'you', 'them', 'new',
+]);
+
+function parseBylineAuthor(line) {
+  const trimmed = collapseProseWhitespace(line);
+  const m = /^by\s+(.{2,80})$/i.exec(trimmed);
+  if (!m) return null;
+  const cand = m[1].trim();
+  if (!cand || /[!?;:()]/.test(cand)) return null;
+  // Reject prose clauses ending in a period unless it looks like an initial or suffix (e.g. "J. K. Rowling" or "Jr.")
+  if (/\.$/.test(cand) && !/(?:\b[A-Z]\.|\b(?:Jr|Sr|Ph\.D|M\.D)\.)$/i.test(cand)) return null;
+  const words = cand.split(/\s+/);
+  // Require at least two name tokens so single words ("By Friday", "by Train", "by Me") are never mistaken for authors
+  if (words.length < 2 || words.length > 6) return null;
+  let capCount = 0;
+  for (let idx = 0; idx < words.length; idx++) {
+    const w = words[idx];
+    const bare = w.replace(/[.,]+$/, '').toLowerCase();
+    if (!bare || NON_NAME_WORDS.has(bare)) return null;
+    if (/^(?:[A-Z]\.)+$/.test(w)) {
+      capCount += 1;
+      continue;
+    }
+    if (/^\p{Lu}[\p{L}'’.-]*$/u.test(w)) {
+      capCount += 1;
+      continue;
+    }
+    if (idx > 0 && idx < words.length - 1 && NAME_PARTICLES.has(bare)) {
+      continue;
+    }
+    return null;
+  }
+  if (capCount < 2) return null;
+  return cand;
+}
+
+function isLikelyPlainTitleLine(line) {
+  const trimmed = collapseProseWhitespace(line);
+  if (!trimmed || trimmed.length > 100) return false;
+  if (isExplicitChapterHeadingLine(trimmed)) return false;
+  if (SCENE_BREAK_TEXT_RE.test(trimmed)) return false;
+  if (/[.!?]$/.test(trimmed)) return false;
+  if (/^(?:title|author|by):/i.test(trimmed)) return false;
+  if (trimmed.split(/\s+/).length > 14) return false;
+  return /[\p{L}\p{N}]/u.test(trimmed);
+}
+
+/**
+ * Extract leading Title / "by Author" metadata (or explicit Title:/Author: header lines)
+ * from a non-Project-Gutenberg plain text document. Never drops prose lines from the body
+ * for plain Title + "by Author" openings so the person's words are always preserved.
+ */
+function extractLeadingTextHeader(bodyText) {
+  const lines = bodyText.split('\n');
+  const blocks = [];
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim()) {
+      if (start < 0) start = i;
+    } else if (start >= 0) {
+      blocks.push({ start, end: i, lines: lines.slice(start, i) });
+      start = -1;
+    }
+  }
+  if (start >= 0) blocks.push({ start, end: lines.length, lines: lines.slice(start) });
+  if (blocks.length < 2) return { meta: {}, body: bodyText };
+
+  // Pattern 1: Leading key: value metadata block ("Title: ...", "Author: ...") — keep body text intact
+  const firstLines = blocks[0].lines.map((l) => collapseProseWhitespace(l));
+  if (firstLines.every((l) => /^(?:title|author|translator|language):\s*.+$/i.test(l))) {
+    const meta = {};
+    for (const l of firstLines) {
+      const m = /^(title|author|translator|language):\s*(.+)$/i.exec(l);
+      if (m && !meta[m[1].toLowerCase()]) meta[m[1].toLowerCase()] = m[2].trim();
+    }
+    if (meta.title || meta.author) {
+      return { meta, body: bodyText };
+    }
+  }
+
+  // Pattern 2: Two-line block ("The Brass Astrolabe\nby Thomas Halstead") followed by body (keep body text intact)
+  if (blocks[0].lines.length === 2 && isLikelyPlainTitleLine(blocks[0].lines[0])) {
+    const author = parseBylineAuthor(blocks[0].lines[1]);
+    if (author) {
+      return {
+        meta: { title: collapseProseWhitespace(blocks[0].lines[0]), author },
+        body: bodyText,
+      };
+    }
+  }
+
+  // Pattern 3: One-line title block, blank line, one-line "by Author" block, followed by body (keep body text intact)
+  if (
+    blocks.length >= 3 &&
+    blocks[0].lines.length === 1 &&
+    blocks[1].lines.length === 1 &&
+    isLikelyPlainTitleLine(blocks[0].lines[0])
+  ) {
+    const author = parseBylineAuthor(blocks[1].lines[0]);
+    if (author) {
+      return {
+        meta: { title: collapseProseWhitespace(blocks[0].lines[0]), author },
+        body: bodyText,
+      };
+    }
+  }
+
+  return { meta: {}, body: bodyText };
+}
+
 export async function importTextBuffer(archiveDir, buffer, filename = 'document.txt', options = {}) {
   if (!archiveDir || typeof archiveDir !== 'string') {
     throw httpError(400, 'Archive directory is required.');
@@ -334,16 +477,19 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
   }
 
   const pg = extractProjectGutenbergParts(rawText);
-  const items = parsePlainTextItems(pg.body);
+  const leading = pg.isPg ? { meta: {}, body: pg.body } : extractLeadingTextHeader(pg.body);
+  const headerMeta = { ...leading.meta, ...pg.headerMeta };
+  const items = parsePlainTextItems(leading.body);
 
   if (items.length === 0) {
     throw httpError(400, 'No readable text could be extracted from this text file.');
   }
 
-  const fileStem = collapseProseWhitespace(path.basename(filename || 'document.txt', path.extname(filename || '.txt')));
+  const rawFileStem = collapseProseWhitespace(path.basename(filename || 'document.txt', path.extname(filename || '.txt')));
+  const fileStem = humanizeFileStem(rawFileStem);
   const { detectedDocTitle, sections } = splitBlocksIntoChapters(items, {
-    fallbackTitle: pg.headerMeta.title || fileStem || 'Untitled',
-    explicitTitle: pg.headerMeta.title || '',
+    fallbackTitle: headerMeta.title || fileStem || 'Untitled',
+    explicitTitle: headerMeta.title || '',
   });
 
   if (sections.length === 0) {
@@ -363,7 +509,7 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
   }
 
   const finalTitle =
-    pg.headerMeta.title ||
+    headerMeta.title ||
     (detectedDocTitle && !parseExplicitChapterInfo(detectedDocTitle) ? cleanHeadingTitle(detectedDocTitle) : '') ||
     fileStem ||
     'Untitled';
@@ -371,9 +517,9 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
 
   return finalizeDocumentWork(archiveDir, {
     title: finalTitle,
-    author: pg.headerMeta.author || 'Unknown',
-    translator: pg.headerMeta.translator || null,
-    rawLang: pg.headerMeta.language || '',
+    author: headerMeta.author || 'Unknown',
+    translator: headerMeta.translator || null,
+    rawLang: headerMeta.language || '',
     edition: 'Plain Text',
     sourceFormat: 'txt',
     sourceExt: '.txt',
