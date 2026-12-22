@@ -1,0 +1,38 @@
+// What a voice is given to say, and where each character of it stands in the text it was taken from.
+
+// Never said: soft hyphens, and the marks of notes that were printed among the words. skip: [{ start, end }]
+export function plain(text, from = 0, to = text.length, skip = []) {
+  let say = ''; const at = [];
+  for (let i = from; i < to; i++) {
+    if (text[i] === '\u00ad' || skip.some((s) => i >= s.start && i < s.end)) continue;
+    say += /\s/.test(text[i]) ? ' ' : text[i]; at.push(i);
+  }
+  at.push(to); return { say, at };
+}
+
+// A sentence does not end at a title or at an initial.
+const GOES_ON = /(?:^|[\s(“"‘'])(?:Mr|Mrs|Ms|Dr|St|Prof|Rev|Hon|Capt|Col|Gen|Lt|Sgt|Messrs|Mme|Mlle|vol|no|p|pp|ch|cf|ed|eds|trans|viz|vs|e\.g|i\.e|[A-Z])\.\s*$/i;
+
+/** The sentences of a paragraph: [{ start, end }], without the space around them. What has no letter and no number is left out. */
+export function sentences(text, lang = 'en') {
+  let seg; try { seg = new Intl.Segmenter(lang, { granularity: 'sentence' }); } catch { seg = new Intl.Segmenter('en', { granularity: 'sentence' }); }
+  const out = []; let open = null;
+  for (const s of seg.segment(text.replace(/\s/g, ' '))) {
+    open = open ? { start: open.start, end: s.index + s.segment.length } : { start: s.index, end: s.index + s.segment.length };
+    if (GOES_ON.test(text.slice(open.start, open.end)) && open.end < text.length) continue;
+    out.push(open); open = null;
+  }
+  if (open) out.push(open);
+  return out.map(({ start, end }) => { while (start < end && /\s/.test(text[start])) start++; while (end > start && /\s/.test(text[end - 1])) end--; return { start, end }; }).filter((s) => /[\p{L}\p{N}]/u.test(text.slice(s.start, s.end)));
+}
+
+/** The one an offset stands in, or the next one after it. -1 when there is none. */
+export const sentenceFrom = (list, at) => list.findIndex((s) => s.end > at);
+
+/** “Microsoft Zira - English (United States)” is called Zira. */
+export const calledBy = (name) => name.replace(/^(?:Microsoft|Google|Apple)\s+/i, '').replace(/\s+-\s+.*$/, '').replace(/\s+(?:Desktop|Online)\b.*$/i, '').replace(/\s*\((?!Enhanced|Premium).*\)$/, '').trim() || name;
+
+/** Only voices that are on this computer; those that speak the language of the text, when there are any. */
+export function voicesFor(all, lang) {
+  const own = all.filter((v) => v.localService === true), base = (x) => String(x || '').toLowerCase().split(/[-_]/)[0], same = own.filter((v) => base(v.lang) === base(lang)); return same.length ? same : own;
+}

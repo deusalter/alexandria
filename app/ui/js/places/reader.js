@@ -1,5 +1,6 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
+import { voice } from '../aloud.js';
 import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter, openChapter, putNote } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
 import { h, lead } from '../dom.js';
@@ -59,7 +60,7 @@ const lay = {
 };
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, api, chapter: openChapter, stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
+  A, store, api, voice, chapter: openChapter, stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',

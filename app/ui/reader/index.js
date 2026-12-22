@@ -8,6 +8,8 @@ import { makeNotes } from './notes.js';
 import { makePanel } from './panel.js';
 import { makeTypeLine, fit } from './type.js';
 import { makeOriginal } from './original.js';
+import { bookText } from '../aloud/book.js';
+import { makeReading } from '../aloud/reading.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', role: 'status' }, h('span', { class: 'wait-name' }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
@@ -82,7 +84,7 @@ export function mount(host, route, ctx) {
   // False when the chapter could not be brought: you stay where you are, and can try again.
   async function go(p, again = () => go(p)) { try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3 }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
-  async function jump(p) { leave(p.textId); if (await go(p, () => jump(p))) tellPlace(); else trail.pop(); }
+  async function jump(p) { aloud?.away(); leave(p.textId); if (await go(p, () => jump(p))) tellPlace(); else trail.pop(); }
   async function back() { const p = trail.pop(); if (!p) return; const rest = trail; if (!await go(p, back)) { trail = [...rest, p]; return; } trail = rest; tellPlace(); scroller.querySelector('.column')?.focus({ preventScroll: true }); }
 
   // ---- the line of the book ----
@@ -130,9 +132,10 @@ export function mount(host, route, ctx) {
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note }))),
     highlight: (q) => { looking = q; highlight(q); }, onClose: (from) => { press(buttons.contents, false); press(buttons.search, false); refocus(from); } });
   const refocus = (from) => (from?.isConnected && root.contains(from) ? from : flow.active?.col)?.focus({ preventScroll: true });
-  function togglePanel(what, by) { if (panel.open) return panel.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
+  function togglePanel(what, by) { aloud?.line.close(); if (panel.open) return panel.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
   const line = makeTypeLine({ host: root, get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); panel.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
-  function toggleType(by) { if (line.open) return line.close(); panel.close(); notes.hide(); line.show(by); press(buttons.type, true); }
+  const [near, , far] = foot.children, aloud = ctx.voice && !scan ? makeReading({ voice: ctx.voice, text: bookText(book, store), store, root, scroller, near, far, flow: () => flow, chosen: () => notes.current()?.parts[0], refocus: (from) => refocus(from), onLine: () => { panel.close(); line.close(); notes.hide(); } }) : null;
+  function toggleType(by) { aloud?.line.close(); if (line.open) return line.close(); panel.close(); notes.hide(); line.show(by); press(buttons.type, true); }
 
   // ---- the number of a printed page brings that page ----
   root.addEventListener('click', (e) => { const b = e.target.closest?.('[data-leaf]'); if (!b || !original) return; if (scan) original.go(+b.dataset.leaf); else original.show(+b.dataset.leaf, flow.active?.col); });
@@ -146,12 +149,12 @@ export function mount(host, route, ctx) {
 
   // ---- what stays while you read ----
   let resting = 0; const away = (yes) => root.classList.toggle('away', yes);
-  function wake() { away(false); clearTimeout(resting); resting = setTimeout(() => { if (!dead && !panel.open && !line.open && !foot.matches(':hover') && !foot.contains(document.activeElement)) away(true); }, REST); }
+  function wake() { away(false); clearTimeout(resting); resting = setTimeout(() => { if (!dead && !panel.open && !line.open && !aloud?.line.open && !foot.matches(':hover') && !foot.contains(document.activeElement)) away(true); }, REST); }
   let px = 0, py = 0; const onMove = (e) => { if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 3) { px = e.clientX; py = e.clientY; wake(); } };
   document.addEventListener('pointermove', onMove, { passive: true });
 
   // ---- keys ----
-  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), m: () => { if (notes.held) return; const s = notes.current(); if (s) notes.mark(s); }, n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
+  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), ...(aloud && { l: () => aloud.press() }), m: () => { if (notes.held) return; const s = notes.current(); if (s) notes.mark(s); }, n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }); };
   function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
   // True when the key was the Reader's.
@@ -169,7 +172,7 @@ export function mount(host, route, ctx) {
     if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
     if (e.altKey && k === 'ArrowLeft' && trail.length) { done(); back(); return; }
     if (typing && !(e.altKey && letters[low])) return;
-    if (k === 'Escape') { if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
+    if (k === 'Escape') { if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (aloud?.line.open) { done(); aloud.line.close(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     if (original?.key(e)) { done(); return; }
@@ -201,7 +204,7 @@ export function mount(host, route, ctx) {
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (now) { at = now; tellPlace(); } if (!there) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (b?.kind === 'pdf-page') original.go(b.page); }
     if (p.flash) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
-    wake(); return true;
+    aloud?.start(); wake(); return true;
   }
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
 
@@ -212,6 +215,6 @@ export function mount(host, route, ctx) {
     again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); tellPlace(); paint(); if (flow.active) ctx.opened?.(flow.active); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); notes.destroy(); panel.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); notes.destroy(); aloud?.destroy(); panel.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

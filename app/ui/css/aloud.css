@@ -1,0 +1,6 @@
+/* Read aloud: a line drawn under the sentence as the voice goes along it, thick under the word being spoken. */
+::highlight(aloud) { text-decoration: underline 1px var(--accent); text-underline-offset: .22em; }
+::highlight(aloud-word) { text-decoration: underline 3px var(--accent); text-underline-offset: .22em; }
+.voice-line .picks { flex-wrap: wrap; justify-content: center; }
+#heard { display: flex; margin-inline-end: var(--s-4); } #heard[hidden] { display: none; }
+#heard .heard-name { display: block; max-width: 17ch; overflow: hidden; text-overflow: ellipsis; font-family: var(--f-text); font-style: italic; color: inherit; }
