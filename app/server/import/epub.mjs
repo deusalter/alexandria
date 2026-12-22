@@ -1682,6 +1682,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       if (item.em && item.em.length) block.em = item.em;
       if (item.strong && item.strong.length) block.strong = item.strong;
       if (item.sc && item.sc.length) block.sc = item.sc;
+      if (item.ruby && item.ruby.length) block.ruby = item.ruby;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
@@ -1743,6 +1744,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
             shiftRangesOnDelete(block.em, delStart, delLen);
             shiftRangesOnDelete(block.strong, delStart, delLen);
             shiftRangesOnDelete(block.sc, delStart, delLen);
+            shiftRangesOnDelete(block.ruby, delStart, delLen);
             for (const other of resolvedRefs) {
               if (other === rem) {
                 other.markerEnd = delStart;
@@ -1768,6 +1770,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
           if (block.em && !block.em.length) delete block.em;
           if (block.strong && !block.strong.length) delete block.strong;
           if (block.sc && !block.sc.length) delete block.sc;
+          if (block.ruby) block.ruby = block.ruby.filter(([s, e]) => e > s);
+          if (block.ruby && !block.ruby.length) delete block.ruby;
 
           block.refs = resolvedRefs.map((r) => ({
             at: Math.max(0, Math.min(block.text.length, r.markerStart)),
@@ -1839,6 +1843,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(entry.em ? { em: entry.em } : {}),
       ...(entry.strong ? { strong: entry.strong } : {}),
       ...(entry.sc ? { sc: entry.sc } : {}),
+      ...(entry.ruby ? { ruby: entry.ruby } : {}),
     }));
 
     const verseBlocks = blocks.filter((b) => b.kind === 'verse').length;

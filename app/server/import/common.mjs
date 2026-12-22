@@ -1228,6 +1228,20 @@ export function normalizeRanges(ranges, maxLen) {
   return merged;
 }
 
+/**
+ * Readings printed over words (`<ruby>`: furigana, pinyin, zhuyin): `[start, end, reading]`, in order and never overlapping.
+ */
+export function normalizeReadings(list, maxLen) {
+  const out = [];
+  for (const r of Array.isArray(list) ? [...list].sort((a, b) => a[0] - b[0] || a[1] - b[1]) : []) {
+    const s = Math.max(0, Math.min(maxLen, Number(r[0]) || 0));
+    const e = Math.max(0, Math.min(maxLen, Number(r[1]) || 0));
+    const reading = String(r[2] || '').replace(/\s+/g, ' ').trim();
+    if (e > s && reading && s >= (out.at(-1)?.[1] ?? 0)) out.push([s, e, reading]);
+  }
+  return out;
+}
+
 function makeWriteAbortError() {
   const err = new Error('Import was cancelled.');
   err.name = 'AbortError';
@@ -1977,6 +1991,7 @@ export async function finalizeDocumentWork(archiveDir, {
         ...(fnData.em && fnData.em.some((r) => r.length > 0) ? { em: fnData.em } : {}),
         ...(fnData.strong && fnData.strong.some((r) => r.length > 0) ? { strong: fnData.strong } : {}),
         ...(fnData.sc && fnData.sc.some((r) => r.length > 0) ? { sc: fnData.sc } : {}),
+        ...(fnData.ruby && fnData.ruby.some((r) => r.length > 0) ? { ruby: fnData.ruby } : {}),
       });
       return fnId;
     };
@@ -2047,6 +2062,8 @@ export async function finalizeDocumentWork(archiveDir, {
       if (block.em && !block.em.length) delete block.em;
       if (block.strong && !block.strong.length) delete block.strong;
       if (block.sc && !block.sc.length) delete block.sc;
+      const readings = normalizeReadings(item.ruby, block.text.length);
+      if (readings.length) block.ruby = readings;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
