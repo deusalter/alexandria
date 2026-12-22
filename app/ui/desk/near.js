@@ -32,8 +32,8 @@ export function paragraph(state) {
 export function freeAt(top, last, height, taken) {
   let y = top; for (const [a, b] of [...taken].sort((p, q) => p[0] - q[0])) if (y + height + GAP > a && y < b + GAP) y = b + GAP; return y <= last ? y : null;
 }
-// How often you were asked for your yes since the app was opened, and whether you put it off.
-const sitting = { asked: 0, later: false };
+// You are asked for your yes once in a sitting. After three sittings without an answer it stands in Settings alone.
+const sitting = { asked: false }, SITTINGS = 3;
 /** The words around a quotation, as whole sentences where they are near: [before, after]. */
 export function around(text, start, end) {
   const before = text.slice(0, start), after = text.slice(end), a = Math.max(0, before.length - 180), s = a ? before.slice(a).replace(/^.*?[.!?]["”’)]*\s+|^\S*\s+/s, '') : before, t = after.length > 180 ? after.slice(0, 180).replace(/(?<=[.!?]["”’)]*)\s+[^.!?]*$|\s+\S*$/s, '') : after; return [s, t];
@@ -78,12 +78,12 @@ export function makeNear(room) {
     const view = room.view(); if (dead || !p || it || flight || !view?.hasFocus || room.narrow() || asked.includes(p.text) || wordsOf(p.text).size < 8) return; const mine = flight = new AbortController(), sent = p.text.slice(0, 6000), current = () => !dead && flight === mine && about; about = fresh(p); wentOn = !!done; asked = [...asked, p.text].slice(-40);
     let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: `${room.id}/${String(p.n).padStart(2, '0')}`, dismissedRefs: not(p.text) }, { signal: mine.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.signal.aborted) asked = asked.filter((x) => x !== p.text); if (current()) flight = about = null; return; }
     if (answer.agentSkippedReason === 'busy') asked = asked.filter((x) => x !== p.text);   // the next pause asks again
-    const found = answer.items?.[0], question = !found && answer.asks && sitting.asked < 3 && !sitting.later; if (!current()) return; if (!found && !question) { flight = about = null; return; }
+    const found = answer.items?.[0], question = !found && answer.asks && !sitting.asked && room.store.get('near.asked', 0) < SITTINGS; if (!current()) return; if (!found && !question) { flight = about = null; return; }
     let rest = ['', '']; if (found?.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
     while (current() && performance.now() - typed < REST / 2) await new Promise((d) => setTimeout(d, 100));   // never while you type
     if (!current()) return; flight = null; const now = room.view().state.sliceDoc(about.from, about.to); if (room.busy() || quiet || !samePlace(now, p.text)) { about = null; return; }
     const s = found?.sentence, words = s && sent.slice(s.start, s.end), at = words ? now.indexOf(words) : -1;
-    if (question) { sitting.asked++; it = { asks: true }; } else it = { ...found, rest, said: at < 0 ? null : { from: about.from + at, to: about.from + at + words.length, words } }; draw(); settle(true);
+    if (question) it = { asks: true }; else it = { ...found, rest, said: at < 0 ? null : { from: about.from + at, to: about.from + at + words.length, words } }; draw(); settle(true);
   }
 
   // ---- how it stands ----
@@ -114,7 +114,7 @@ export function makeNear(room) {
       const top = a.top - body.top, end = b.bottom - body.top, page = view.scrollDOM.getBoundingClientRect(), H = el.offsetHeight, taken = P.items.right.filter((x) => x.el.isConnected && !x.el.hidden).map((x) => { const r = x.el.getBoundingClientRect(); return [r.top - body.top, r.bottom - body.top]; }), bottom = page.bottom - body.top - 64;
       if (first) { const from = Math.max(top, page.top - body.top + GAP); let y = freeAt(from, Math.max(top, end - 24, end > from ? from : 0), H, taken); if (y != null && y + H > bottom) { y = bottom - H; if (y + H < from || taken.some(([p, q]) => y < q + GAP && y + H + GAP > p)) y = null; } if (y == null) return { gone: true }; dy = y - top; }   /* near the foot of the page it stands a little higher */ else if (!whole && taken.some(([p, q]) => top + dy < q && top + dy + H > p)) return { gone: true };
       const y = top + dy; return { x: m.left - body.left, w: m.width, top, end, y: whole ? Math.min(y, Math.max(page.top - body.top + GAP, bottom - H)) : y };
-    }, write: (g) => { if (!g || !el || it !== mine) return; if (g.gone) { const held = el.contains(document.activeElement); drop(); if (held) room.view().focus(); return; } el.style.left = g.x + 'px'; el.style.width = Math.min(g.w, 300) + 'px'; el.style.top = Math.round(g.y) + 'px'; Object.assign(thread.style, { left: g.x + 'px', top: Math.round(Math.min(g.top, g.y)) + 'px', height: Math.round(g.end - Math.min(g.top, g.y)) + 'px' }); el.classList.add('there'); thread.classList.add('there'); const o = whole && el.getBoundingClientRect(); under(o ? (r) => r.top < o.bottom && r.bottom > o.top : null); } });
+    }, write: (g) => { if (!g || !el || it !== mine) return; if (g.gone) { const held = el.contains(document.activeElement); drop(); if (held) room.view().focus(); return; } el.style.left = g.x + 'px'; el.style.width = Math.min(g.w, 300) + 'px'; el.style.top = Math.round(g.y) + 'px'; Object.assign(thread.style, { left: g.x + 'px', top: Math.round(Math.min(g.top, g.y)) + 'px', height: Math.round(g.end - Math.min(g.top, g.y)) + 'px' }); if (it.asks && !sitting.asked) { sitting.asked = true; room.store.set('near.asked', room.store.get('near.asked', 0) + 1); } el.classList.add('there'); thread.classList.add('there'); const o = whole && el.getBoundingClientRect(); under(o ? (r) => r.top < o.bottom && r.bottom > o.top : null); } });
   }
 
   // ---- what you do with it ----
@@ -126,7 +126,7 @@ export function makeNear(room) {
     else if (e.key === 'Tab') { const to = i + (e.shiftKey ? -1 : 1); if (!all[to]) { e.preventDefault(); room.view().focus(); } }
   }
   const back = () => { room.view().focus(); drop(); };
-  function later() { sitting.later = true; quiet = true; drop(); }
+  function later() { quiet = true; drop(); }
   function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { text: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
   function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; quiet = true; back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
   function never() { room.store.set(key, put(kept(), it)); quiet = true; back(); }
