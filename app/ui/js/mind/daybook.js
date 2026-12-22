@@ -7,6 +7,7 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
+import { direct } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { twoOfDay, versionHref } from '../versions.js';
@@ -289,8 +290,9 @@ function yours(P, m) {
       el.classList.add('md-block');
       return el;
     }),
-    h('div', { class: 'sheet-end' }),
   );
+  direct(still.children);
+  still.append(h('div', { class: 'sheet-end' }));
   const open = async (at, box = -1) => {
     let k;
     try {

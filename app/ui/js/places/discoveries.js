@@ -520,7 +520,7 @@ function index(page, kind) {
     h(
       'span',
       { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}` },
-      h('bdi', null, isNote(n.ref) ? noteLine(n.quote) : n.quote),
+      h('bdi', { dir: 'auto' }, isNote(n.ref) ? noteLine(n.quote) : n.quote),
     );
   const row = (d, i) =>
     h(
