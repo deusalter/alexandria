@@ -121,8 +121,8 @@ const mayRead = p => chosen(S.may, p, false);
 function table(page) {
   const kids = new Map();
   for (const f of S.folders) if (f.path) kids.set(up(f.path), [...(kids.get(up(f.path)) || []), f]);
-  // The counts of a folder hold those of the folders in it. This is what is in it and nowhere deeper.
-  const own = (f, k) => (kids.get(f.path) || []).reduce((n, x) => n - (x[k] || 0), f[k] || 0);
+  // The counts of a folder hold those of the folders in it, only the vault's own do not. This is what is in it and nowhere deeper.
+  const own = (f, k) => (!f.path ? f[k] || 0 : (kids.get(f.path) || []).reduce((n, x) => n - (x[k] || 0), f[k] || 0));
   const shown = f => {
     for (let p = up(f.path); p != null; p = up(p)) if (!S.open.has(p)) return false;
     return true;
@@ -186,13 +186,14 @@ function table(page) {
         'aria-label': `${name} goes to ${TO[to]}`,
       },
     );
-    const status = f.conflict
-      ? count(f.conflict, 'kept twice', 'kept twice')
-      : f.new
-        ? f.same && count(f.new, 'new', 'new')
-        : f.changed
-          ? count(f.changed, 'changed', 'changed')
-          : f.notes
+    const n = f.path ? f : S.totals; // a choice for the vault itself goes for all of it
+    const status = n.conflict
+      ? count(n.conflict, 'kept twice', 'kept twice')
+      : n.new
+        ? n.same ? count(n.new, 'new', 'new') : ''
+        : n.changed
+          ? count(n.changed, 'changed', 'changed')
+          : n.notes
             ? 'here already'
             : '';
     return h(
@@ -218,7 +219,7 @@ function table(page) {
         inside && f.path ? h('i', { 'aria-hidden': 'true' }, open ? '−' : '+') : null,
       ),
       h('s', { 'aria-hidden': 'true' }),
-      h('span', { class: 'mv-n', role: 'cell' }, count(f.notes, 'note', 'notes')),
+      h('span', { class: 'mv-n', role: 'cell' }, count(n.notes, 'note', 'notes') || count(n.attachments, 'other file', 'other files')),
       h('span', { class: 'mv-n', role: 'cell' }, status),
       h('span', { role: 'cell' }, where),
       h('span', { role: 'cell' }, to === 'exclude' ? null : may(f, mayRead(f.path), `Agents may read ${name}`)),

@@ -282,6 +282,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mv-row.out > :is(.mv-name, .mv-n) { color: var(--ground-soft); text-decoration: line-through; }
 .mv-foot { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) 0; border-top: 1px solid var(--rule); font: var(--t-3)/1 var(--f-label); font-variant-numeric: tabular-nums; }
 .mv-foot > span { flex: 1; }
+.mv-row > :last-child { align-self: center; }
 .mv-row .mv-may, .mv-list > .mv-may { justify-content: center; padding: 0; }
 .mv-list > .mv-may { display: flex; margin-left: auto; height: var(--row-h); gap: var(--s-3); padding: 0 calc((var(--row-h) - 1.15em) / 2) 0 var(--s-3); color: var(--ground-soft); }
 .mind .mv-may .md-box { width: 1.15em; height: 1.15em; border-color: var(--ground-soft); margin: 0; flex: none; }

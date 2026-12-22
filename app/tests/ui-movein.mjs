@@ -72,7 +72,7 @@ try {
     must((await row('Tides/Charts').count()) === 0, 'it is open already');
     await row('Tides').locator('button.mv-name').click();
     must((await row('Tides/Charts').count()) === 1, 'it does not open');
-    must(/^6 notes/.test(await page.textContent('.mv-foot span')), 'every note is counted once');
+    must(/^6 notes/.test(await page.textContent('.mv-foot span')), 'every note is counted once: ' + (await page.textContent('.mv-foot span')));
     must(/Your days/.test(await row('Days').textContent()), 'dated notes are your days');
   });
 
