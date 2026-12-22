@@ -149,9 +149,9 @@ export function keepSettled(el, settle) {
     set smaller, lines and all, down to a part of their size, so that every one is there to read. */
 export function settleLeaf(el, height = HEIGHT, least = 1) {
   const { view, text, words } = el;
+  const box = words.parentElement;
+  box.style.fontSize = '';
   if (least < 1) {
-    const box = words.parentElement;
-    box.style.fontSize = '';
     const whole = parseFloat(getComputedStyle(box).fontSize);
     for (let size = whole; words.offsetHeight > view.clientHeight && size > whole * least;) box.style.fontSize = `${(size *= 0.94)}px`;
   }

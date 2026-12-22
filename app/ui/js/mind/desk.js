@@ -49,17 +49,35 @@ function make({ beside, by }) {
   );
   let leaves = [],
     open = 0;
-  const fit = l => settleLeaf(l, 0.4, l.classList.contains('on') ? 0.76 : 1);
-  const settle = () => {
-    const all = pile.clientHeight / leaves.length >= LEAST * units() || getComputedStyle(pile).flexDirection === 'row';
+  const short = l => l.words.offsetHeight > l.view.clientHeight;
+  // An open leaf shows every word an agent chose: set a little smaller where it is small, and then as tall as they need.
+  const fit = l => {
+    const on = l.classList.contains('on');
+    l.style.minHeight = '';
+    settleLeaf(l, 0.4, on ? 0.76 : 1);
+    if (!on || !short(l)) return;
+    l.style.minHeight = `${l.offsetHeight - l.view.clientHeight + l.words.offsetHeight + 2}px`;
+    settleLeaf(l, 0.4, 0.76);
+  };
+  const show = all => {
     leaves.forEach((l, i) => l.classList.toggle('on', all || i === open));
     leaves.forEach(fit);
+    if (all) leaves.forEach(fit); // one that grew took its room from the others
+  };
+  // All of them are open where each has room for its words, and otherwise one.
+  const settle = () => {
+    const row = getComputedStyle(pile).flexDirection === 'row',
+      room = pile.clientHeight / leaves.length >= LEAST * units();
+    pile.classList.add('still');
+    show(row || room);
+    if (!row && room && leaves.length > 1 && pile.scrollHeight > pile.clientHeight + 1) show(false);
+    pile.classList.remove('still');
   };
   const sizes = new ResizeObserver(changed => changed.forEach(c => c.target.isConnected && fit(c.target))); // while one opens and another closes
   const raise = i => {
     if (i === open || !leaves[i]) return;
     open = i;
-    settle();
+    if (!leaves.every(l => l.classList.contains('on'))) show(false);
   };
   const draw = () => {
     const held = leaves.findIndex(l => l.contains(document.activeElement));

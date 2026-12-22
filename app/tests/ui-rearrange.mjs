@@ -279,6 +279,13 @@ try {
     }));
     must(desk.open === 1 && road.text.startsWith(desk.words[0]) && desk.words[1] === MINE, JSON.stringify(desk));
     must(Math.abs(desk.edge - desk.left) < 1 && desk.edge < wide && desk.foot <= 801, 'the page and the desk are not side by side');
+    // The leaves lie on the pile whole, and the open one shows every word.
+    const shown = await page.evaluate(() => {
+      const pile = document.querySelector('.dk-pile'),
+        on = pile.querySelector('.leaf.on');
+      return { words: on.words.offsetHeight, room: on.view.clientHeight, pile: pile.scrollHeight - pile.clientHeight };
+    });
+    must(shown.words <= shown.room && shown.pile <= 1, JSON.stringify(shown));
     await signed();
     // By keyboard along the leaves: the one you are at opens.
     await page.focus('.dk-pile .leaf a');

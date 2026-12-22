@@ -655,8 +655,9 @@ body.on-desk #main:has(.desk-beside:not([hidden])) > .dk { display: none; }
 html .dk.mk-agent[data-agent] { position: absolute; inset: 0 0 var(--path-h, 0px) auto; width: var(--desk-w); margin: 0; box-sizing: border-box; display: flex; flex-direction: column; padding: var(--s-4) var(--s-5) var(--s-5) !important; font-size: var(--t-3); text-decoration: none; }
 html[data-theme] .dk > .dk-by.mk-name { margin: 0 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); }
 .dk-pile { position: relative; z-index: 0; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: calc(16 * var(--u)); padding-right: calc(10 * var(--u)); overflow: hidden auto; scrollbar-width: none; padding-block: calc(5 * var(--u)); }
-.dk-pile > .leaf { flex: 0 0 calc(94 * var(--u)); min-height: 0; margin: 0; text-align: start; grid-template-rows: auto minmax(0, 1fr) auto; font-style: normal; font-weight: 400; letter-spacing: normal; text-shadow: none; text-transform: none; transition: flex-grow var(--m-2) var(--ease, ease); }
-.dk-pile > .leaf.on { flex: 1 1 0; min-height: calc(190 * var(--u)); }
+.dk-pile > .leaf { flex: 0 1 calc(94 * var(--u)); min-height: calc(80 * var(--u)); margin: 0; text-align: start; grid-template-rows: auto minmax(0, 1fr) auto; font-style: normal; font-weight: 400; letter-spacing: normal; text-shadow: none; text-transform: none; transition: flex-grow var(--m-2) var(--ease, ease); }
+.dk-pile > .leaf.on { flex: 1 0 0; min-height: calc(190 * var(--u)); }
+.dk-pile.still > .leaf { transition: none; }
 .dk-pile .leaf .lf-head { flex-direction: row; padding: var(--s-3) var(--s-4) var(--s-2); }
 .dk-pile .leaf .lf-chapter { text-align: right; }
 .dk-pile .lf-view { margin: 0 var(--s-4) var(--s-2); }
@@ -779,7 +780,7 @@ html .dk-pile .leaf p { text-decoration: none; }
   body.on-desk #main { --desk-w: 0px; --desk-h: 38%; }
   html .dk.mk-agent[data-agent] { inset: auto 0 var(--path-h, 0px); width: auto; height: var(--desk-h); padding: var(--s-3) var(--s-4) var(--s-4) !important; }
   html[data-theme] .dk > .dk-by.mk-name { margin-bottom: var(--s-2); }
-  .dk-pile { flex-direction: row; overflow: auto hidden; scroll-snap-type: x proximity; padding-right: 0; }
+  .dk-pile { flex-direction: row; overflow: auto; scroll-snap-type: x proximity; padding-right: 0; }
   .dk-pile > .leaf, .dk-pile > .leaf.on { flex: 1 0 min(78%, 340 * var(--u)); min-height: 0; scroll-snap-align: start; }
   /* A claim stands over what speaks for it and against it, and the threads go round by the margins. */
   .claim, .claim.unopposed { grid-template: max-content max-content / minmax(0, 1fr) minmax(0, 1fr); align-content: safe center; align-items: start; gap: var(--s-3) var(--s-5); overflow: hidden auto; scrollbar-width: none; padding-block: var(--s-3); }
