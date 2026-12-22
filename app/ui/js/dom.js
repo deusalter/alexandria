@@ -13,6 +13,12 @@ export function h(tag, attrs, ...kids) {
   for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return el;
 }
+/** A picture out of the archive. Its address wants the secret of this run, which an <img> cannot send, so it is fetched. */
+export function picture(src, attrs) {
+  const img = h('img', { alt: '', ...attrs }), load = window.__alexandriaLoadImage;
+  if (load) load(img, src); else img.src = src;
+  return img;
+}
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // Light markdown used by the corpus: *italic* only.
 export const md = s => esc(s).replace(/\*([^*]+)\*/g, '<em>$1</em>');

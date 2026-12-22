@@ -214,7 +214,7 @@ function buildManuscriptForm(opts) {
       titleIn,
       h('div', { class: 'live-kind-toggle', role: 'group', 'aria-label': 'Manuscript kind' }, novelBtn, essayBtn)
     ),
-    h('div', { class: 'live-ms-actions' }, createBtn, cancelBtn, status)
+    h('div', { class: 'live-ms-actions' }, createBtn, h('button', { type: 'button', class: 'live-btn-quiet', onclick: () => { if (!submitting) go('#bring-in'); } }, 'Bring in a draft'), cancelBtn, status)
   );
 
   return { form, titleIn };
@@ -224,6 +224,7 @@ function buildManuscriptForm(opts) {
 function renderEmptyStudio(main) {
   const page = h('div', { class: 'page reading studio live-studio-empty' });
   const formHost = h('div', { class: 'live-ms-host', hidden: true });
+  const bringIn = h('a', { class: 'live-btn-quiet', href: '#bring-in' }, 'Bring in a draft');
   let startBtn = null;
 
   function closeForm() {
@@ -231,6 +232,7 @@ function renderEmptyStudio(main) {
     formHost.innerHTML = '';
     if (startBtn) {
       startBtn.hidden = false;
+      bringIn.hidden = false;
       startBtn.focus();
     }
   }
@@ -241,6 +243,7 @@ function renderEmptyStudio(main) {
     formHost.append(built.form);
     formHost.hidden = false;
     if (startBtn) startBtn.hidden = true;
+    bringIn.hidden = true;
     built.titleIn.focus();
   }
 
@@ -253,6 +256,7 @@ function renderEmptyStudio(main) {
   const empty = h('div', { class: 'live-empty live-studio-empty-box' },
     h('p', { class: 'live-empty-line' }, 'No manuscripts yet.'),
     startBtn,
+    bringIn,
     formHost
   );
 
@@ -401,7 +405,7 @@ export function mount(main, r, ctx) {
   // ---------- footer: live word count + quiet save mark ----------
   const wordsEl = h('span', { class: 'wc' });
   const saveMark = h('span', { class: 'live-save-mark', role: 'status', 'aria-live': 'polite' });
-  P.col.append(h('div', { class: 'end label studio-foot' }, wordsEl, saveMark));
+  P.col.append(h('div', { class: 'end label studio-foot' }, wordsEl, saveMark, h('a', { href: '#export/' + ms.id }, 'Export')));
 
   function updateWordCount() {
     wordsEl.textContent = countWords(ed.value).toLocaleString() + ' words';
