@@ -32,6 +32,7 @@ import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
   mergeStateJson,
+  splitMark,
 } from './merge.mjs';
 
 const PEER_HEARTBEAT_MS = 20_000;
@@ -1191,9 +1192,17 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
         // Keep current's records + all non-conflicting records from both sides, AND append each
         // conflicting `other` record with a deterministic unique id inside the SAME .jsonl file!
         const extraLines = [];
+        if (detail.domain === 'annotations') {
+          const split = new Set(merged.recordConflicts.map((rc) => rc.id));
+          finalText = finalText.split('\n').map((line) => {
+            let rec = null;
+            try { rec = JSON.parse(line); } catch { return line; }
+            return split.has(rec?.id) ? JSON.stringify(splitMark(rec)) : line;
+          }).join('\n');
+        }
         for (const rc of merged.recordConflicts) {
           const suffix = crypto.createHash('sha256').update(JSON.stringify(rc.other)).digest('hex').slice(0, 6);
-          const cloned = { ...rc.other, id: `${rc.id}-${suffix}` };
+          const cloned = { ...(detail.domain === 'annotations' ? splitMark(rc.other) : rc.other), id: `${rc.id}-${suffix}` };
           extraLines.push(JSON.stringify(cloned));
         }
         finalText = finalText + (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '');
