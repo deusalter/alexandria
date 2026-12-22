@@ -442,6 +442,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         kind: ftsKinds.join(','),
         ...(workFilter ? { workId: workFilter } : {}),
         limit: Math.min(100, limit * 4),
+        snippetChars: 260,
       });
 
       const baseRank = (ftsRes.hits || []).length;

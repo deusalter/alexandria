@@ -388,7 +388,8 @@ function buildSnippet(rawText, ranges, anchorRange = null, targetLen = SNIPPET_T
     return { snippet: out, snippetHtml: out.map(([s]) => escapeHtml(s)).join('') };
   }
 
-  const leadChars = 26;
+  // An agent asks for longer excerpts than a line on the screen holds; more of them stands before the match.
+  const leadChars = targetLen === SNIPPET_TARGET_CHARS ? 26 : Math.floor(targetLen / 3);
   let winStart = Math.max(0, first.start - leadChars);
   if (winStart > 0) {
     const spaceAfter = str.indexOf(' ', winStart);
@@ -722,7 +723,7 @@ async function readChaptersParallel(idx, textIds) {
   return map;
 }
 
-function hydrateHit(row, parsed, chapterMap) {
+function hydrateHit(row, parsed, chapterMap, snippetChars) {
   const publicKind = DB_TO_PUBLIC_KIND[row.kind] || 'passage';
   const hit = {
     kind: publicKind,
@@ -824,7 +825,7 @@ function hydrateHit(row, parsed, chapterMap) {
     hit.end = 0;
   }
 
-  const { snippet, snippetHtml } = buildSnippet(matchText, ranges);
+  const { snippet, snippetHtml } = buildSnippet(matchText, ranges, null, snippetChars);
   hit.snippet = snippet;
   hit.snippetHtml = snippetHtml;
   hit.open = buildOpenRoute(hit);
@@ -1271,7 +1272,7 @@ export async function searchArchive(archiveDir, opts = {}) {
       .map((r) => r.text_id);
     const chapterMap = await readChaptersParallel(idx, bookTextIds);
 
-    const hits = pageRows.map((row) => hydrateHit(row, parsed, chapterMap));
+    const hits = pageRows.map((row) => hydrateHit(row, parsed, chapterMap, opts.snippetChars));
 
     return {
       query: parsed.raw,
