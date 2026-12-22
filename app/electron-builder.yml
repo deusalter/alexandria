@@ -74,6 +74,7 @@ extraResources:
     to: models
     filter:
       - "*.alxvec"
+      - "LICENSE"
 
 win:
   icon: desktop/icons/app.ico
