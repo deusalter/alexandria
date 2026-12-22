@@ -4,7 +4,7 @@ import { answerVerdict, askOpen, closeAsk } from './ask.js';
 import { commandFor, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
-import { closeGraphMenus, closeGraphSelection, graphHost } from './places/graph.js';
+import { closeGraphSelection, graphHost } from './places/graph.js';
 import { back } from './router.js';
 import { state } from './state.js';
 
@@ -30,7 +30,7 @@ const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pendin
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
   if (searching()) searchFor(false);
-  else if (closeGraphMenus() || closeGraphSelection()) return true;
+  else if (closeGraphSelection()) return true;
   else if (askOpen()) closeAsk();
   else if (!document.getElementById('hand').hidden) hand.toggle(false);
   else if (state.route.surface === 'settings') back();

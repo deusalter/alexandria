@@ -39,7 +39,6 @@ html[data-theme=proof][data-light=night] {
 html[data-theme=proof] { font-synthesis: none; }
 /* keep every key glyph >= 10px and full contrast */
 html[data-theme=proof] .k { font-size: 1em; }
-html[data-theme=proof] #graph-menu small { opacity: 1; color: var(--ink-soft); }
 
 /* the slug line — calm registration mark for the active place (no abrasive solid block) */
 /* drop the PROOF badge cleanly before tools condense to icons */
@@ -49,7 +48,6 @@ html[data-theme=proof] .place-title { color: var(--accent); }
 html[data-theme=proof] .place-title canvas { display: block; image-rendering: pixelated; max-width: 100%; height: auto; }
 html[data-theme=proof] .place-title .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 html[data-theme=proof] .where { align-items: flex-end; gap: 22px; }
-html[data-theme=proof] .graph-bar .where { padding-top: 12px; padding-bottom: 10px; }
 html[data-theme=proof] .text-title { font-weight: 400; font-size: 54px; letter-spacing: -.01em; }
 html[data-theme=proof] .column { font-optical-sizing: auto; }
 html[data-theme=proof] .pn { font-family: "Departure Mono"; font-size: 11px; opacity: 1; color: var(--ink-soft); background: var(--leaf); padding: 0 2px; }

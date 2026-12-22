@@ -1287,33 +1287,6 @@ html[data-theme=habitus] .verdicts .vb:hover {
 /* ==========================================================================
    GRAPH PLACE — THE HAUL BAR & CHOOSER
    ========================================================================== */
-html[data-theme=habitus] .graph-bar {
-  background: var(--ground);
-  border-bottom: 1px solid var(--ink);
-  align-items: center;
-}
-html[data-theme=habitus] .graph-bar .where {
-  padding-top: 12px;
-  padding-bottom: 12px;
-}
-html[data-theme=habitus] .graph-btn {
-  font-family: var(--f-label);
-  font-style: italic;
-  font-size: 15px;
-  color: var(--ground-ink);
-  background: var(--leaf);
-  border: 1px solid var(--rule);
-  border-bottom: 1.5px solid var(--ink);
-  padding: 5px 12px;
-  transition: border-color var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-html[data-theme=habitus] .graph-btn:hover {
-  border-color: var(--accent);
-  color: var(--ink);
-}
-html[data-theme=habitus] .graph-stage {
-  border-top: 0;
-}
 
 /* ==========================================================================
    LARGE MONITORS (1920 and 2560): scale memory & discovery split panes
@@ -1348,11 +1321,6 @@ html[data-theme=habitus] #hand {
   background: var(--leaf);
   color: var(--ink);
   border: 1px solid var(--ink);
-}
-html[data-theme=habitus] #graph-menu .tn small,
-html[data-theme=habitus] #graph-menu small.of {
-  opacity: 1;
-  color: var(--ink-soft);
 }
 html[data-theme=habitus] .he.st-stepped-back,
 html[data-theme=habitus] .he.st-superseded,

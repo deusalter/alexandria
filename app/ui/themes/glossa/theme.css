@@ -165,11 +165,6 @@ html[data-theme=glossa] #hand {
   border: 1px solid var(--ink-soft);
   box-shadow: none;
 }
-html[data-theme=glossa] #graph-menu .tn small,
-html[data-theme=glossa] #graph-menu small.of {
-  opacity: 1;
-  color: var(--gl-pale);
-}
 
 /* ---------- library tools & bottom colophon strip ---------- */
 html[data-theme=glossa] .page.library .shelf {
@@ -630,8 +625,7 @@ html[data-theme=glossa] [data-conf-band="5"], html[data-theme=glossa] .am-title[
 
 /* ---------- SHARED MEMORY & DISCOVERY BASE ---------- */
 html[data-theme=glossa] .page.memory > .where,
-html[data-theme=glossa] .page.discovery > .where,
-html[data-theme=glossa] .page.graph .graph-bar {
+html[data-theme=glossa] .page.discovery > .where {
   zoom: var(--ax-scale, 1);
 }
 html[data-theme=glossa] .modes,
@@ -1493,15 +1487,6 @@ html[data-theme=glossa] .verdicts .vb {
 }
 
 /* ---------- GRAPH ---------- */
-html[data-theme=glossa] .graph-btn {
-  font-family: var(--f-text);
-  font-variant-caps: all-small-caps;
-  letter-spacing: .12em;
-  border-bottom: 1px solid var(--ink-soft);
-}
-html[data-theme=glossa] .graph-stage {
-  border-top: 1px solid var(--ink-soft);
-}
 
 /* ---------- STAMP, ARRANGED-BY, HAND, TOAST ---------- */
 html[data-theme=glossa] .reading-body[data-arranged-by]::before {
