@@ -11,6 +11,7 @@ import { clearPlaceKeys, onKey } from './keys.js';
 import { drawFurniture } from './page.js';
 import { announce } from './pieces.js';
 import { places } from './places/index.js';
+import { opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
@@ -104,7 +105,7 @@ function render({ restore = null, keepScroll = false } = {}) {
 
 function rememberPlace() {
   const r = state.route;
-  if (r.surface === 'settings') return;
+  if (r.surface === 'settings' || r.surface === 'morning') return; // neither is where you stopped
   if (store.get('lastPlace', null) !== r.hash) store.set('lastPlace', r.hash);
   if (store.get('lastPlaceState', null) !== r.state) store.set('lastPlaceState', r.state);
 }
@@ -169,7 +170,7 @@ export function start() {
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
-  startRouter({ fresh });
+  startRouter({ fresh, first: opensHere() ? '#morning' : null });
   startUnsent();
   goOnAdding();
   look();

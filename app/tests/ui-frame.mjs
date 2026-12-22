@@ -45,7 +45,7 @@ try {
     for (const some of steps) {
       await direct(some);
       await page.setViewportSize({ width: 620, height: 800 });
-      const cut = await page.evaluate(() => [...document.querySelectorAll('.tool, #stamp > *')].filter((e) => e.offsetWidth).filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map((e) => e.textContent));
+      const cut = await page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r)); return [...document.querySelectorAll('.tool, #stamp > *')].filter((e) => e.offsetWidth).filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map((e) => e.textContent); }); // the bar fits itself with the frame after the window's new size
       ok(!cut.length, `in a narrow window these are out of reach: ${cut.join(', ')}`);
       for (const width of [900, 1024, 1280, 1920]) {
         await page.setViewportSize({ width, height: 800 });
