@@ -167,6 +167,9 @@ try {
   assert.ok(docExts.includes('epub'), `Info.plist missing .epub document type: ${JSON.stringify(docExts)}`);
   assert.ok(docExts.includes('pdf'), `Info.plist missing .pdf document type: ${JSON.stringify(docExts)}`);
   assert.ok(fs.existsSync(path.join(installedApp, 'Contents', 'Resources', 'book.icns')), 'book.icns missing in bundle Resources');
+  for (const name of ['THIRD-PARTY-LICENSES.txt', 'LICENSES.chromium.html', 'LICENSE.electron.txt']) {
+    assert.ok(fs.existsSync(path.join(installedApp, 'Contents', 'Resources', name)), `${name} missing in bundle Resources`);
+  }
 
   // 2. Prepare a temporary archive with a book and a manuscript so Library, Reader, Studio, and Settings have real content.
   await ensureArchiveLayout(archiveDir);
