@@ -69,12 +69,12 @@ export function mount(main, route, ctx) {
     clearTimeout(slow); busy = false; page.removeAttribute('aria-busy');
   }
 
-  function row(f, v) {
+  function row(f, v, before) {
     const [title, place] = named(f), is = f.status === 'removed-since' ? 'Gone' : 'Changed';
-    return h(read(f) ? 'a' : 'div', { class: 'ad-row', href: read(f) ? daysHref(f.path, 'snap:' + v.id) : null }, h('b', null, title), h('span', null, place), h('i', null, is));
+    return h(read(f) ? 'a' : 'div', { class: 'ad-row', href: read(f) ? daysHref(f.path, 'snap:' + v.id) : null }, h('b', null, title), h('span', null, place), h('i', { class: before?.status === f.status ? 'again' : null }, is)); // said once for all that follow
   }
   function group(name, files, v) {
-    const rows = files.map(f => () => row(f, v)), first = rows.slice(0, FEW).map(f => f());
+    const rows = files.map((f, i) => () => row(f, v, files[i - 1])), first = rows.slice(0, FEW).map(f => f());
     const more = rows.length > FEW ? h('button', { type: 'button', class: 'mbt ad-more', onclick: () => { const rest = rows.slice(FEW).map(f => f()); more.replaceWith(...rest); rest.find(x => x.href)?.focus(); } }, `${(rows.length - FEW).toLocaleString()} more`) : null;
     return h('section', null, h('h2', null, name), first, more);
   }
