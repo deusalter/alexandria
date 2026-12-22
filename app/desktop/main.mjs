@@ -31,6 +31,7 @@ import { getSecureWebPreferences, hardenSession, hardenWebContents } from './sec
 import { applySpellcheckSettings } from './spelling.mjs';
 import { checkForUpdates, downloadAndVerifyUpdate } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
+import { ensureStableMcpLauncher } from '../server/mcp/external.mjs';
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1989,6 +1990,9 @@ function registerInProcessPdfPrinter() {
         applyAndRefreshSpellcheck();
         rebuildMenu();
       }
+
+      // Refresh the stable external MCP launcher so registered CLIs survive app updates.
+      void ensureStableMcpLauncher().catch(() => {});
 
       // Prune stale recent files lazily in the background after window creation.
       void pruneMissingRecentFiles(desktopConfig)
