@@ -58,7 +58,7 @@ let ready = false, glazier = null, readyResolve = null;
 const whenReady = new Promise((r) => { readyResolve = r; });
 function boot() {
   const tb = performance.now();
-  cartoon.start();
+  if (!HOSTED) cartoon.start();   // the app shows the window once it is glazed
   let worker = null;
   const fallback = (why) => {
     if (why) console.warn('[cloisonne] building on the main thread:', why);
@@ -71,7 +71,7 @@ function boot() {
     if (m.type === 'done') {
       glazier = worker;                                       // kept: an agent's re-leading is cut here too
       const Wd = m.W;
-      Wd.g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed });   // deterministic: the same graph the worker built from
+      Wd.g = g;
       Wd.leadClass = makeLeadClass(Wd);
       finish(Wd, tb).catch((e) => console.error(e));
     } else if (m.type === 'releaded') onReleaded(m);
@@ -79,9 +79,11 @@ function boot() {
     else cartoon.msg(m);
   };
   worker.onerror = (e) => { e.preventDefault(); if (ready) { console.warn('[cloisonne] glazier failed', e.message); return; } worker.terminate(); fallback(e.message || 'worker failed'); };
-  const corpusScript = document.querySelector('script[src*="corpus"]');
-  const corpusUrl = corpusScript ? corpusScript.src : new URL('/api/corpus.js', location.href).href;
-  worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, corpusUrl });
+  // What the layout reads of the graph, so that the archive is not read a second time.
+  const g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), dates = {};
+  for (const { ref } of g.nodes) if (ref) dates[ref] = A.dateOf(ref);
+  const graph = { nodes: g.nodes.map(({ ref }) => ({ ref })), edges: { length: g.edges.length }, clusters: g.clusters.map(({ x, y, motif }) => ({ x, y, motif })) };
+  worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, graph, typed: A.graphToTyped(g), dates });
 }
 async function finish(world, tb) {
   W = world;

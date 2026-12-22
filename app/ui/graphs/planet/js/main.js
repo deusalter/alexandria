@@ -100,9 +100,9 @@ window.addEventListener('message', async (ev) => {
 
 // ------------------------------------------------------------------ boot
 async function boot() {
-  try { await Promise.all(['600 20px "Cormorant Garamond"', '700 20px "Cormorant Garamond"', '400 14px "EB Garamond"', 'italic 400 14px "EB Garamond"', '400 11px "IBM Plex Mono"', '500 12px "EB Garamond"'].map((f) => document.fonts.load(f))); } catch (e) { /* local fonts; proceed */ }
+  const letters = Promise.all(['600 20px "Cormorant Garamond"', '700 20px "Cormorant Garamond"', '400 14px "EB Garamond"', 'italic 400 14px "EB Garamond"', '400 11px "IBM Plex Mono"', '500 12px "EB Garamond"'].map((f) => document.fonts.load(f))).catch(() => {});   // local fonts; without them it goes on
   $('#load-n').textContent = 'your archive’s';
-  await new Promise((r) => setTimeout(r, 30));
+  if (!HOSTED) await new Promise((r) => setTimeout(r, 30));   // the words above are seen first
   const tb = performance.now();
   W = buildWorld(A, { n: PARAM.n, seed: PARAM.seed });
   placeOnSphere(W);
@@ -122,6 +122,7 @@ async function boot() {
   { const { ndir, NN } = W.cgrid; let land = 0; for (let q = 0; q < NN; q++) if (eFast(W, [ndir[3 * q], ndir[3 * q + 1], ndir[3 * q + 2]]) >= W.seaLevel) land++; W.landShare = land / NN; }
   C = createCamera(S, W);
   resize();
+  await letters;
   L = createLabels($('#labels'), S); L.reserve('caption', $('#caption')); L.reserve('cartouche', $('#cartouche')); L.reserve('vscale', $('#vscale'));
   AG = createAgents(agentCtx());
   AG.on(onArrangement);
