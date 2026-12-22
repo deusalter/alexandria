@@ -159,99 +159,6 @@ function specimenSVG(w, g) {
   return s;
 }
 
-// Botanical seed-capsule specimen diagram for Book V (Agents' memory), matching 06-codex:
-// Claude = ovoid berry with paired seeds; Codex = square ruled pod; Antigravity = ribbed bladder with floats.
-function agentCapsuleSVG(agent, conf, forN, againstN) {
-  const col = agent === 'codex' ? 'var(--p-codex)' : agent === 'antigravity' ? 'var(--p-antigravity)' : 'var(--p-claude)';
-  const pid = 'lg-cap-h-' + agent;
-  const cid = 'lg-cap-c-' + agent;
-  const fillFrac = Math.max(0.18, Math.min(1, conf == null ? 0.68 : conf));
-  const s = svgEl('svg', { viewBox: '0 0 76 112', 'aria-hidden': 'true' });
-  const defs = svgEl('defs');
-  const pat = svgEl('pattern', { id: pid, width: '5', height: '5', patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(-48)' });
-  pat.append(
-    svgEl('line', { x1: '0', y1: '0', x2: '0', y2: '5', stroke: col, 'stroke-width': '1.5', 'stroke-opacity': '0.68' }),
-    svgEl('line', { x1: '2.6', y1: '0', x2: '2.6', y2: '5', stroke: col, 'stroke-width': '0.8', 'stroke-opacity': '0.26' })
-  );
-  defs.append(pat);
-
-  // Clip head bottom-up strictly to confidence / fill fraction (y = 14..52)
-  const clipH = Math.round(38 * fillFrac);
-  const cp = svgEl('clipPath', { id: cid });
-  cp.append(svgEl('rect', { x: '0', y: String(52 - clipH), width: '76', height: String(clipH + 4) }));
-  defs.append(cp);
-  s.append(defs);
-
-  const fillGrp = svgEl('g', { 'clip-path': `url(#${cid})` });
-  const lineGrp = svgEl('g', { fill: 'none', stroke: 'var(--am-plate-soft)', 'stroke-width': '1.15', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
-  const accGrp = svgEl('g', { fill: 'none', stroke: col, 'stroke-width': '1.05', 'stroke-linecap': 'round' });
-
-  // Stem + graduated vertical 0..1 scale at left
-  lineGrp.append(svgEl('path', { d: 'M42,52 C41,70 43,88 41,106' }));
-  lineGrp.append(svgEl('line', { x1: '12', y1: '14', x2: '12', y2: '52', 'stroke-width': '0.8' }));
-  for (let t = 0; t <= 4; t++) {
-    const y = 14 + t * 9.5;
-    lineGrp.append(svgEl('line', { x1: '12', y1: y.toFixed(1), x2: t % 2 === 0 ? '16.5' : '15', y2: y.toFixed(1), 'stroke-width': '0.8' }));
-  }
-  const ptrY = (52 - 38 * fillFrac).toFixed(1);
-  accGrp.append(svgEl('path', { d: `M7,${ptrY} L11.5,${ptrY}` }));
-
-  // Leaves (evidence for) on right of stem; thorns (evidence against) on left
-  const leaves = Math.max(1, Math.min(4, forN || 2));
-  for (let i = 0; i < leaves; i++) {
-    const ly = 64 + i * 11;
-    lineGrp.append(svgEl('path', { d: `M42,${ly} C50,${ly - 4} 58,${ly - 2} 62,${ly + 3} C55,${ly + 6} 47,${ly + 4} 42,${ly}` }));
-    accGrp.append(svgEl('line', { x1: '43', y1: String(ly), x2: '59', y2: String(ly + 2), 'stroke-width': '0.75' }));
-  }
-  const thorns = Math.min(3, againstN || 0);
-  for (let i = 0; i < thorns; i++) {
-    const ty = 69 + i * 12;
-    lineGrp.append(svgEl('path', { d: `M42,${ty} L32,${ty - 3} L42,${ty + 2}` }));
-  }
-
-  const addHead = (tag, attrs) => {
-    fillGrp.append(svgEl(tag, Object.assign({}, attrs, { fill: col, 'fill-opacity': '0.15', stroke: 'none' })));
-    fillGrp.append(svgEl(tag, Object.assign({}, attrs, { fill: `url(#${pid})`, stroke: 'none' })));
-    lineGrp.append(svgEl(tag, Object.assign({}, attrs, { fill: 'none' })));
-  };
-
-  if (agent === 'codex') {
-    // Square ruled pod
-    addHead('rect', { x: '27', y: '15', width: '30', height: '36' });
-    lineGrp.append(
-      svgEl('line', { x1: '27', y1: '27', x2: '57', y2: '27', 'stroke-width': '0.8' }),
-      svgEl('line', { x1: '27', y1: '39', x2: '57', y2: '39', 'stroke-width': '0.8' }),
-      svgEl('line', { x1: '42', y1: '15', x2: '42', y2: '51', 'stroke-width': '0.8' })
-    );
-  } else if (agent === 'antigravity') {
-    // Ribbed bladder with two tethered floats
-    addHead('ellipse', { cx: '42', cy: '35', rx: '14', ry: '17' });
-    lineGrp.append(
-      svgEl('path', { d: 'M42,18 V52 M34,21 C32,35 32,39 34,49 M50,21 C52,35 52,39 50,49', 'stroke-width': '0.75' }),
-      svgEl('line', { x1: '34', y1: '20', x2: '28', y2: '10', 'stroke-width': '0.85' }),
-      svgEl('line', { x1: '50', y1: '20', x2: '57', y2: '11', 'stroke-width': '0.85' })
-    );
-    accGrp.append(
-      svgEl('circle', { cx: '27', cy: '8', r: '3.2' }),
-      svgEl('circle', { cx: '58', cy: '9', r: '2.8' })
-    );
-  } else {
-    // Claude: ovoid berry cut lengthways with seeds in two files
-    addHead('ellipse', { cx: '42', cy: '33', rx: '13.5', ry: '19' });
-    lineGrp.append(svgEl('line', { x1: '42', y1: '14', x2: '42', y2: '52', 'stroke-width': '0.8' }));
-    for (let i = 0; i < 4; i++) {
-      const sy = 21 + i * 7.5;
-      lineGrp.append(
-        svgEl('ellipse', { cx: '36.5', cy: sy.toFixed(1), rx: '2.4', ry: '1.6', 'stroke-width': '0.85' }),
-        svgEl('ellipse', { cx: '47.5', cy: sy.toFixed(1), rx: '2.4', ry: '1.6', 'stroke-width': '0.85' })
-      );
-    }
-  }
-
-  s.append(fillGrp, lineGrp, accGrp);
-  return s;
-}
-
 // A short note is in the hand throughout, a long one in italic throughout: one note, one hand.
 // Zeyada has the letters of western Europe and no others, so a note in any other script is in italic too.
 const HAND = 160;
@@ -412,24 +319,6 @@ kit.registerTheme({
   },
 
   decorate(main) {
-    main.querySelectorAll('.note .nt, .ld-note p.mk-you, .am-you p, .your-verdict p, .hn p.mk-you').forEach(inHand);
-    const amEntry = main.querySelector('.page.agents .am-entry');
-    if (amEntry && !amEntry.querySelector('.lg-am-specimen')) {
-      const aid = amEntry.dataset.agent || 'claude';
-      const barI = amEntry.querySelector(':scope > .conf .bar i');
-      const cVal = barI ? parseFloat(barI.style.getPropertyValue('--c')) : NaN;
-      let forN = 0, againstN = 0;
-      amEntry.querySelectorAll('.am-sec').forEach(sec => {
-        const sh = (sec.querySelector('.am-sh')?.textContent || '').trim().toLowerCase();
-        const n = sec.querySelectorAll('li').length;
-        if (sh === 'for' || sh === 'what it found') forN = n;
-        else if (sh === 'against') againstN = n;
-      });
-      const box = document.createElement('div');
-      box.className = 'lg-am-specimen';
-      box.setAttribute('aria-hidden', 'true');
-      box.append(agentCapsuleSVG(aid, Number.isFinite(cVal) ? cVal : null, forN, againstN));
-      amEntry.prepend(box);
-    }
+    main.querySelectorAll('.note .nt, .ld-note p.mk-you, .your-verdict p, .hn p.mk-you').forEach(inHand);
   },
 });

@@ -112,9 +112,9 @@ await t.together([
   }),
   () => check('an address that names a passage stays while its chapter is on its way and until you read on', async () => {
     const p = await t.page(M + '5'), asked = '#reader/t-moby-dick-70?at=t-moby-dick-70:3', hash = () => p.evaluate(() => location.hash); let answer; const held = new Promise((r) => { answer = r; });
-    await p.route('**/api/texts/t-moby-dick-70', async (r) => { await held; await r.continue(); }); await p.evaluate((to) => { location.hash = to; }, asked);
-    // The wheel turn must reach the page before the chapter does: one that comes later is you reading on, and the address goes.
-    await p.evaluate(() => addEventListener('wheel', () => { window.wheeled = true; }, { capture: true, passive: true })); await p.mouse.move(600, 400); await p.mouse.wheel(0, 300); await p.waitForFunction(() => window.wheeled); await p.setViewportSize({ width: 1200, height: 780 }); await p.waitForTimeout(500); equal(await hash(), asked, 'on its way');
+    await p.route('**/api/texts/t-moby-dick-70', async (r) => { await held; await r.continue(); }); const going = p.waitForRequest('**/api/texts/t-moby-dick-70'); await p.evaluate((to) => { location.hash = to; }, asked); await going;
+    const top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop), y = await top();   // a slow computer may turn the wheel late, and then it would be you, reading on in the new chapter
+    await p.mouse.move(600, 400); await p.mouse.wheel(0, 300); await p.waitForFunction((y) => document.querySelector('.page-run').scrollTop !== y, y); await p.setViewportSize({ width: 1200, height: 780 }); await p.waitForTimeout(500); equal(await hash(), asked, 'on its way');
     answer(); await active(p, 't-moby-dick-70'); await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash'); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
     await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
   }),
@@ -124,6 +124,15 @@ await t.together([
     await p.unroute(url); await p.click('.read-status button >> text=Try again'); await active(p, 't-moby-dick-90');
     // The same by an address: it leaves no way back to where you still are.
     const far = '**/api/texts/t-moby-dick-120'; await p.route(far, (r) => r.abort()); const ways = () => p.evaluate(() => document.querySelector(".way-back")?.textContent || ""), before = await ways(); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); await press(p, 'PageDown'); await settle(p); equal(await ways(), before, 'no way back to here');
+  }),
+  () => check('an address followed from the middle of a chapter: you stay at your words until it is there, and the way back leads to them', async () => {
+    for (const turned of [false, true]) {
+      const p = await t.page(M + '42?at=t-moby-dick-42:9'); if (turned) { await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await settle(p); }
+      await press(p, 'PageDown'); await settle(p); const was = await at(p), spot = async () => { const x = await at(p); return [x.textId, x.block, x.at]; }, here = [was.textId, was.block, was.at]; ok(was.block && (was.at > 0 || was.block !== 't-moby-dick-42:9'), 'read on: ' + here);
+      const go = (id) => p.evaluate((id) => { location.hash = '#reader/t-moby-dick-' + id; }, id), far = '**/api/texts/t-moby-dick-120'; await p.route(far, (r) => r.abort());
+      await go(120); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); await settle(p); equal(await spot(), here, 'where you stay, ' + (turned ? 'turned' : 'scrolled'));
+      await go(70); await active(p, 't-moby-dick-70'); await p.click('.way-back'); await active(p, 't-moby-dick-42'); await settle(p); equal(await spot(), here, 'where you come back to, ' + (turned ? 'turned' : 'scrolled')); await p.close();
+    }
   }),
   () => check('a book whose first chapter cannot be brought says so, and no key breaks it', async () => {
     const url = '**/api/texts/t-moby-dick-51', p = await t.page(M + '42'); await p.route(url, (r) => r.abort()); await p.goto('about:blank'); await p.goto(t.base + '/ui/index.html' + M + '51', { timeout: 30000 }); await p.waitForSelector('.live-empty >> text=Could not reach the local server.');

@@ -222,6 +222,8 @@ export function makeFlow(scroller, o) {
   }
   function bookPlace() { const i = order.indexOf(active.id); return (before[i] + (info.get(active.id).chars || 1) * progress(active)) / total; }
   const know = () => { pin(); known = place(); still = scroller.scrollTop; into = still - active.page.offsetTop; };
+  // Taken off the page and put on it again, everything the browser had scrolled is back at its beginning: the reader is not.
+  function rejoin() { if (!active) return; if (type.turned) active.col.scrollLeft = to(active, sheet); else if (strayed()) scroller.scrollTop = still; }
   let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (!dead && active) { know(); o.onPlace?.(known); } }); };
 
   function reveal(P, range, { top = .28 } = {}) {
@@ -294,6 +296,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(); } });
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
-  return { go, turn, edge, place, settle, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, edge, place, rejoin, settle, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }

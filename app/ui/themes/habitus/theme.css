@@ -789,30 +789,20 @@ html[data-theme=habitus] .selbar button:hover {
 /* ==========================================================================
    YOUR MEMORY — THE CORE (Bright-field core-sample sheet + carmine index)
    ========================================================================== */
-html[data-theme=habitus] .modes a,
-html[data-theme=habitus] .agent-switch a {
+html[data-theme=habitus] .modes a {
   font-family: var(--f-label);
   font-style: italic;
   font-size: 15px;
   color: var(--ground-soft);
   opacity: 1;
 }
-html[data-theme=habitus] .modes a.on,
-html[data-theme=habitus] .agent-switch a.on {
+html[data-theme=habitus] .modes a.on {
   font-style: normal;
   font-weight: 600;
   color: var(--ground-ink);
   border-bottom-color: var(--accent);
 }
-html[data-theme=habitus] .mem-split {
-  border-top: 1px solid var(--ink);
-}
-html[data-theme=habitus] .mem-index {
-  border-right: 1px solid var(--ink);
-  background: var(--ground);
-}
-html[data-theme=habitus] .yr,
-html[data-theme=habitus] .am-index .am-g {
+html[data-theme=habitus] .yr {
   font-family: var(--f-display);
   font-weight: 400;
   font-size: 21px;
@@ -822,8 +812,7 @@ html[data-theme=habitus] .am-index .am-g {
   padding-top: 14px;
   padding-bottom: 5px;
 }
-html[data-theme=habitus] .yr:first-child,
-html[data-theme=habitus] .am-index .am-g:first-child {
+html[data-theme=habitus] .yr:first-child {
   border-top: 0;
   padding-top: 8px;
 }
@@ -886,10 +875,6 @@ html[data-theme=habitus][data-light=night] .page.memory.you .where {
 html[data-theme=habitus][data-light=night] .page.memory.you .place-title {
   color: #F7EFE2;
 }
-html[data-theme=habitus][data-light=night] .page.memory.you .mem-index {
-  background: #241A15;
-  border-right-color: #6B5344;
-}
 html[data-theme=habitus][data-light=night] .page.memory.you .yr {
   color: #E5C38F;
   border-top-color: #4A382D;
@@ -905,14 +890,6 @@ html[data-theme=habitus][data-light=night] .page.memory.you .mi.on {
 html[data-theme=habitus][data-light=night] .page.memory.you .mi.on .md {
   color: #FF8DA0;
 }
-html[data-theme=habitus][data-light=night] .page.memory.you .mem-split {
-  border-top-color: #6B5344;
-}
-html[data-theme=habitus][data-light=night] .page.memory.you .mem-pane {
-  background:
-    repeating-linear-gradient(to bottom, transparent 0 47px, rgba(229, 195, 143, 0.05) 47px 48px),
-    radial-gradient(ellipse 72% 60% at 50% 18%, #473428 0%, #2D211B 68%, #241A15 100%);
-}
 html[data-theme=habitus][data-light=night] .page.memory.you .entry {
   background: #3A2B22;
   color: #F5EDE0;
@@ -923,10 +900,6 @@ html[data-theme=habitus][data-light=night] .page.memory.you .entry {
     0 14px 36px rgba(10, 5, 2, 0.45),
     inset 0 0 0 6px #3A2B22,
     inset 0 0 0 7px rgba(229, 195, 143, 0.2);
-}
-html[data-theme=habitus][data-light=night] .page.memory.you .hb-entry-fig {
-  --hb-occlude: #3A2B22;
-  color: #E5C38F;
 }
 html[data-theme=habitus][data-light=night] .page.memory.you .xref {
   color: #D6C4AE;
@@ -983,20 +956,6 @@ html[data-theme=habitus] .hn p.mk-you {
 }
 
 /* Decorated specimen figure inside Core / Dark field headers */
-.hb-entry-fig {
-  float: right;
-  width: 92px;
-  height: 92px;
-  margin: 0 0 12px 20px;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-  --hb-occlude: var(--leaf);
-}
-.hb-entry-fig svg {
-  max-width: 92px;
-  max-height: 92px;
-}
 
 /* ==========================================================================
    AGENTS' MEMORY — THE DARK FIELD (Fixed #07090B plate, #D2CEC0 silica lines)
@@ -1034,38 +993,12 @@ html[data-theme=habitus] .page.memory.agents .place-title .ep {
   color: #9D998C;
   border-left-color: #3A3B38;
 }
-html[data-theme=habitus] .page.memory.agents .agent-switch a {
-  color: #9D998C;
-}
-html[data-theme=habitus] .page.memory.agents .agent-switch a.on,
-html[data-theme=habitus] .page.memory.agents .agent-switch a:hover {
-  color: #D2CEC0;
-  border-bottom-color: #7EA2FF;
-}
-html[data-theme=habitus] .page.memory.agents .mem-split {
-  border-top-color: #3A3B38;
-}
-html[data-theme=habitus] .page.memory.agents .mem-index {
-  background: #07090B;
-  border-right-color: #3A3B38;
-}
 html[data-theme=habitus] .page.memory.agents .yr {
   color: #7EA2FF;
   border-top-color: #242628;
 }
 html[data-theme=habitus] .page.memory.agents .mi {
   color: #D2CEC0;
-}
-html[data-theme=habitus] .page.memory.agents .am-mi.st-refuted,
-html[data-theme=habitus] .page.memory.agents .am-mi.st-abandoned,
-html[data-theme=habitus] .page.memory.agents .am-mi.st-withdrawn {
-  opacity: 1;
-  color: #9D998C;
-}
-html[data-theme=habitus] .page.memory.agents .am-mi.st-refuted .mt,
-html[data-theme=habitus] .page.memory.agents .am-mi.st-abandoned .mt,
-html[data-theme=habitus] .page.memory.agents .am-mi.st-withdrawn .mt {
-  font-style: italic;
 }
 html[data-theme=habitus] .page.memory.agents .mi .md {
   font-family: var(--f-mono);
@@ -1079,120 +1012,11 @@ html[data-theme=habitus] .page.memory.agents .mi.on {
   color: #D2CEC0;
   border-left-color: #7EA2FF;
 }
-html[data-theme=habitus] .page.memory.agents .mem-pane {
-  background:
-    radial-gradient(circle 280px at 50% 42%, transparent 278px, rgba(126, 162, 255, 0.12) 279px, transparent 280px),
-    radial-gradient(circle 420px at 50% 42%, transparent 418px, rgba(126, 162, 255, 0.08) 419px, transparent 420px),
-    radial-gradient(ellipse 56% 52% at 46% 36%, #0E1624 0%, #06090F 72%, #04060A 100%);
-}
-html[data-theme=habitus] .page.memory.agents .am-entry {
-  background: #0A0E15;
-  color: #D2CEC0;
-  border: 1px solid #2A3A54;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-  padding: 34px 44px 46px;
-}
 /* Distinct physical stock per agent in Dark Field (not colour alone):
    Claude Code: diagonal hatched left band; Codex: punched vertical perforation;
    Antigravity: clipped Prussian-cyanotype plate. */
-html[data-theme=habitus] .page.memory.agents[data-agent=claude] .am-entry {
-  padding-left: 52px;
-  background:
-    repeating-linear-gradient(135deg, #7EA2FF 0 1px, transparent 1px 5px) 0 0 / 12px 100% no-repeat,
-    #0C0F12;
-}
-html[data-theme=habitus] .page.memory.agents[data-agent=codex] .am-entry {
-  padding-left: 52px;
-  background:
-    radial-gradient(circle, #7EA2FF 1.1px, transparent 1.5px) 18px 0 / 6px 7px repeat-y,
-    #0C0F12;
-}
-html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-entry {
-  background:
-    linear-gradient(225deg, #07090B 0 19px, #7EA2FF 19px 20.5px, transparent 20.5px),
-    #0A1940;
-  border-color: #2B4A99;
-  color: #E6ECFA;
-  --ink: #E6ECFA;
-  --ink-soft: #B4C6EE;
-  --soft: #B4C6EE;
-  --hb-occlude: #0A1940;
-}
-html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-title {
-  color: #E6ECFA;
-}
-html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .hb-entry-fig {
-  --hb-occlude: #0A1940;
-}
-html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-hist li,
-html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-ev li,
-html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-src li {
-  border-top-color: #1F3978;
-}
-html[data-theme=habitus] .page.memory.agents .am-title {
-  color: #D2CEC0;
-  font-family: var(--f-display);
-  font-size: 32px;
-  line-height: 1.16;
-}
-html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent {
-  padding: 4px 12px 4px 18px;
-  border: 1px solid #3A3B38;
-  font-size: 12.5px;
-  position: relative;
-}
-html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent::before {
-  display: none;
-}
-html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  clip-path: none;
-}
-html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent[data-agent=antigravity] {
-  padding: 4px 16px 4px 12px;
-  border-color: #7EA2FF;
-}
-html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent[data-agent=antigravity]::after {
-  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%);
-}
-html[data-theme=habitus] .page.memory.agents .am-voice {
-  border-left: 2px solid #7EA2FF;
-  margin-left: 0;
-  padding-left: 18px;
-}
-html[data-theme=habitus] .page.memory.agents .am-voice[data-agent=codex] {
-  border-left-style: dotted;
-  border-left-width: 2.5px;
-}
-html[data-theme=habitus] .page.memory.agents .am-voice[data-agent=antigravity] {
-  border-left: 3px double #9BB8FF;
-}
-html[data-theme=habitus] .page.memory.agents .am-voice.mk-inferred {
-  border-left: 2px dotted #7EA2FF;
-}
 html[data-theme=habitus] .page.memory.agents .conf {
   color: #7EA2FF;
-}
-html[data-theme=habitus] .page.memory.agents .am-status {
-  color: #FF4F6E;
-}
-html[data-theme=habitus] .page.memory.agents .am-hist li,
-html[data-theme=habitus] .page.memory.agents .am-ev li,
-html[data-theme=habitus] .page.memory.agents .am-src li {
-  border-top-color: #242628;
-}
-html[data-theme=habitus] .page.memory.agents .am-you {
-  background: #0C0F12;
-  color: #D2CEC0;
-  border: 1px solid #3A3B38;
-  border-left: 3px solid #FF4F6E;
-  padding: 12px 14px;
-  font-family: var(--f-you);
-  font-size: 13.5px;
 }
 html[data-theme=habitus] .page.memory.agents .xref {
   color: #9D998C;
@@ -1309,19 +1133,13 @@ html[data-theme=habitus] .verdicts .vb:hover {
    LARGE MONITORS (1920 and 2560): scale memory & discovery split panes
    ========================================================================== */
 @media (min-width: 1601px) {
-  html[data-theme=habitus] .mem-split {
-    grid-template-columns: calc(360px * var(--ax-scale, 1)) 1fr;
-  }
-  html[data-theme=habitus] .mem-index .yr,
   html[data-theme=habitus] .disc-list .dl-h {
     font-size: calc(18px * min(var(--ax-scale, 1), 1.3));
   }
-  html[data-theme=habitus] .mem-index .mi,
   html[data-theme=habitus] .disc-list .dl {
     font-size: calc(14.5px * min(var(--ax-scale, 1), 1.25));
   }
   html[data-theme=habitus] .page.memory.you .entry,
-  html[data-theme=habitus] .page.memory.agents .am-entry,
   html[data-theme=habitus] .page.discovery .disc {
     zoom: min(var(--ax-scale, 1), 1.32);
   }
