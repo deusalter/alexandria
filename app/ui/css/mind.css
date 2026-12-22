@@ -334,6 +334,8 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .tp-names > :is(:hover, :focus-visible) { color: var(--ink); }
 .ns-body:has(.tp-names:not([hidden])) .sheet-end { min-height: 1lh; }
 .db-new { font: var(--t-3)/1.55 var(--f-you); }
+.ns-body:has(.tp-names:not([hidden])) .md-edit + .sheet-end { min-height: 0; margin: 0; }
+.db-new .db-write { display: block; }
 .db-new:has(.tp-names:not([hidden])) .db-write { min-height: 0; }
 .db-then[aria-expanded=true] { opacity: 1; }
 .mind .tp-kind { margin: var(--s-5) 0 var(--s-2) calc(116 * var(--u)); font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }

@@ -12,7 +12,7 @@ import { KINDS, TEMPLATES, toTemplate } from './templates.js';
 import { failed, sayUndo } from './undo.js';
 
 const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
-const beginning = t => opening(t.page.replace(/^---[\s\S]*?\n(---|\.\.\.)\s*/, '').replace(/\{\{[^}]*\}\}/g, '').replace(/\s+/g, ' ').trim().slice(0, 140));
+const beginning = t => opening(t.page.replace(/^---[\s\S]*?\n(---|\.\.\.)\s*/, '').replace(/\{\{[^}]*\}\}|^\s*[-*+] \[[ xX]\]/gm, '').replace(/\s+/g, ' ').trim().slice(0, 140));
 
 export async function templates(P, path, naming) {
   if (path) return one(P, path, naming);
