@@ -166,7 +166,7 @@ function table(page) {
       },
     );
     const status = f.conflict
-      ? count(f.conflict, 'in both', 'in both')
+      ? count(f.conflict, 'kept twice', 'kept twice')
       : f.new
         ? f.same && count(f.new, 'new', 'new')
         : f.changed
