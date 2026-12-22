@@ -201,7 +201,7 @@ export async function note(P, at) {
       learn(s.note);
       aside.say(s.note);
     } catch (e) {
-      if (e.status !== 409 && e.status !== 404) {
+      if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
         timer = setTimeout(save, 4000);
         return;
@@ -337,11 +337,15 @@ export async function note(P, at) {
       forget();
       linksFollowed(done);
       const { note: now } = await ask('/api/notes/file', { path: to });
-      mtime = now.mtimeMs;
-      rev = now.rev || null;
-      // A link to itself is renamed too: take that over, unless you have written more since.
-      if (now.content !== saved && body.text() === saved) body.set(now.content);
-      saved = now.content;
+      const same = now.content === saved;
+      // What the file says now is taken over (a link to itself is renamed too), unless you have written more since.
+      // Then the next save must not take that text for one you have seen: it finds it, and puts yours beside it.
+      if (same || body.text() === saved) {
+        mtime = now.mtimeMs;
+        rev = now.rev || null;
+        if (!same) body.set(now.content);
+        saved = now.content;
+      }
     } catch (e) {
       title.value = stem(P.path);
       fit();
