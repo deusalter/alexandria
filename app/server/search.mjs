@@ -944,6 +944,9 @@ export async function searchArchive(archiveDir, opts = {}) {
   const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.trunc(rawOffset) : 0;
 
   return withArchiveIndex(archiveDir, async (idx) => {
+    if (idx.isColdIndexing() && idx.getIndexingState().totalWorks <= 12) {
+      await idx.waitForColdIndex();
+    }
     await idx.sync();
 
     if (order === 'reading' && (workId || manuscriptId)) {
