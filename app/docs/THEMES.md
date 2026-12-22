@@ -21,6 +21,7 @@ import * as kit from '../../js/theme-kit.js';
 | `kit.registerTheme(manifest)` | below |
 | `kit.A`, `kit.AGENTS`, `kit.agentName(id)`, `kit.date(iso)` | the archive in memory, the three agents, a date in words |
 | `kit.h(tag, attrs, ...children)`, `kit.esc`, `kit.md`, `kit.lead(text, words)` | an element; escaped text; text with `*italics*`; the first sentences of a longer text. `style` objects take custom properties |
+| `kit.picture(address, attrs)`, `kit.hasPicture(work)` | a picture out of the archive, as an `img`; its address wants the secret of this run, so never write it into a `src` yourself. Whether a book wears one |
 | `kit.state` | `theme`, `light`, `route`: read only |
 | `kit.scale` | 1 up to 1600 px wide, then larger, to 1.5 at 2560×1440; the same number as `--ax-scale` |
 | `kit.store`, `kit.go(hash)`, `kit.openLabel(work)`, `kit.lastText(place)`, `kit.currentTheme()` | what the interface remembers; going somewhere; what Open says; the text last open |
@@ -146,6 +147,8 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 | `library.order`, `library.pull` | `{ by: acquired \| author \| title \| year \| marked }`; `{ query }`, `{ ids, label? }`, or `{ clear: true }` | The pulled books are lit on the shelf the way Find lights them. |
 | `list.arrange` | `target: { surface }`: `human-memory` (or `notes`), `agent-memory` or `discovery`; which list or group is open, and in what order | |
 | `graph.direct` | `params: { list }` forwarded to the embedded graph (`{type:'graph.direct', list}`) | The graph applies its own rules and answers `{type:'graph.directed', ok, refused}`; its refusals go into the shell's log in its own words. Step back, Revert and hold-U reach the graph through `{type:'graph.control', op:'revert'\|'untouched'}`. |
+| `passages.gather` | `params: { title, passages: [{ ref, quote? }] }`: two to six passages side by side, each on its own leaf (`#gathered`) | Every `ref` opens something in a book, in a chapter the person wrote or on a page of their daybook (not yet a note in a folder). The leaves are the books'; the title and the signature are the agent's. |
+| `library.group` | `params: { title, groups: [{ name, ids }] }`: two to eight named shelves; what is on none of them stands under *The rest* | Real books only, each on one shelf. Choosing another order ends it. |
 | `view.keep` | `params: { name }` | Keeps the arrangement in force as a named view. |
 | `view.revert` | `params: { to: 'last' \| 'all' }` | |
 

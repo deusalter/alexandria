@@ -16,14 +16,14 @@ html[data-theme] .book .text-title.long { font-size: calc(48 * var(--u, 1px)); l
 html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: var(--l-6); }
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */
-.book .blk { margin: 0; text-indent: 1.35em; text-align: justify; text-align-last: start; text-wrap: pretty; overflow-wrap: break-word; widows: 2; orphans: 2; }
-.book.ragged .blk { text-align: start; }
+.book .blk { margin: 0; text-indent: 1.35em; text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
+.book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
 .book .quoted { text-indent: calc(1.35em - .34em); }
 .book .first.quoted, .book .break + .quoted { text-indent: -.34em; }
 .book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; }
 .book p.first::first-line { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
-.book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: 3; margin-inline-end: .07em; color: var(--accent); letter-spacing: 0; }
+.book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: 3; margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
 
 .book .blk-h { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: calc(var(--line) * 1.1); text-align: start; text-indent: 0; margin: calc(var(--line) * 1.6) 0 calc(var(--line) * .4); break-after: avoid; }
 .book h3.blk-h { font-size: var(--t-4); }

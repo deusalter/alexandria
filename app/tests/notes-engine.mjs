@@ -1293,6 +1293,53 @@ async function run() {
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
       }
     });
+
+    await check('quoted YAML mapping keys inside list items escape apostrophes/quotes on rename, and large front matter rewrites in linear time', async () => {
+      const md = [
+        '---',
+        'items:',
+        "  - '[[Old]]': value",
+        "  - - '[[Old]]': nested",
+        '  - "[[Old]]": dq',
+        "  - !str '[[Old]]': tagged",
+        "  - name: '[[Old]]'",
+        '---',
+        'Body [[Old]].',
+        '',
+      ].join('\n');
+
+      const outApos = rewriteLinksInMarkdown(md, (link) =>
+        link.target === 'Old' ? { target: "Bob's" } : null
+      );
+      assert.equal(outApos.changes, 6);
+      assert.ok(outApos.content.includes("- '[[Bob''s]]': value"), 'Single-quoted key in list item must double apostrophe');
+      assert.ok(outApos.content.includes("- - '[[Bob''s]]': nested"), 'Nested list single-quoted key must double apostrophe');
+      assert.ok(outApos.content.includes('- "[[Bob\'s]]": dq'), 'Double-quoted key keeps literal apostrophe');
+      assert.ok(outApos.content.includes("- !str '[[Bob''s]]': tagged"), 'Tagged single-quoted key in list item doubles apostrophe');
+      assert.ok(outApos.content.includes("- name: '[[Bob''s]]'"), 'List-item mapping value still doubles apostrophe');
+      assert.ok(outApos.content.includes("Body [[Bob's]]."), 'Body link keeps literal apostrophe');
+
+      const outQuote = rewriteLinksInMarkdown(md, (link) =>
+        link.target === 'Old' ? { target: 'Say "Hi"' } : null
+      );
+      assert.ok(outQuote.content.includes('- "[[Say \\"Hi\\"]]": dq'), 'Double-quoted key in list item escapes quotes');
+
+      // Linear-time front matter rewrite with 2,500 links
+      const manyLines = ['---', 'refs:'];
+      for (let i = 0; i < 2500; i++) {
+        manyLines.push(`  - '[[Old]]'`);
+      }
+      manyLines.push('---', 'Done.');
+      const bigMd = manyLines.join('\n');
+      const t0 = performance.now();
+      const bigOut = rewriteLinksInMarkdown(bigMd, (link) =>
+        link.target === 'Old' ? { target: "Bob's" } : null
+      );
+      const elapsedMs = performance.now() - t0;
+      assert.equal(bigOut.changes, 2500);
+      assert.ok(bigOut.content.includes("  - '[[Bob''s]]'"));
+      assert.ok(elapsedMs < 2000, `Expected linear-time rewrite for 2,500 front-matter links, took ${Math.round(elapsedMs)}ms`);
+    });
   } finally {
     closeNoteIndex(tmpArchive);
     await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});

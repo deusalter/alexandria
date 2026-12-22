@@ -25,7 +25,7 @@ One drawing carries everything that connects two things: **two open leaves, and 
 - The agent's thought stands in the gutter between the leaves. A dotted thread in the agent's ink runs from the words, to the thought, to the other words.
 - Both phrases stand level, at 42 percent of the leaf.
 - The head of a leaf names book and chapter. Pressing it opens that page in the Reader, at those words. Coming back finds the join as it was.
-- Not every leaf is a book's. A note or a chapter you wrote is in your face, without cloth, and opens in Notes or the Studio. An agent's answer is in that agent's face. A link between whole chapters opens each at its beginning with nothing lifted out. Words that are no longer in the archive stand alone on an empty leaf.
+- Not every leaf is a book's. A note or a chapter you wrote is in your face and opens in Notes or the Studio; a note has your own colour at its edge where a book has its cloth. An agent's answer is in that agent's face. A link between whole chapters opens each at its beginning with nothing lifted out. Words that are no longer in the archive stand alone on an empty leaf.
 - The thread says how things stand: dotted while it is only a thought, whole once you keep it, broken when you contest it, gone when you dismiss it.
 
 It is used for a discovery, for the reason behind a link in the Graph, and, opened out, for two agents who disagree (their answers are the leaves, and what divides them stands between). The code is one module, `ui/js/mind/join.js`. Nobody draws a second one.
@@ -109,6 +109,7 @@ An agent that cannot do what was asked says so in one sentence and changes nothi
 
 - It fills everything under the bar. Nothing is laid over it at rest but one line at the foot: *Find* and the drawing in use. *Ask* is in the bar, as everywhere. `F` hides the bar as well, except an agent's signature.
 - Five drawings, one behaviour: Uranographia, Cloisonné, Murmuration, Pixelfield, Planet. Finding, choosing, opening, following a link and going back are the same keys and the same card in all five.
+- Your own notes are never drawn as one more book. The books are laid out as if the notes were not there, and the notes have a place of their own, in your hand, with the names of your folders: the ring round the Planet, the Milky Way in Uranographia, lanterns on the water under Murmuration's flocks, the written page in the middle of Pixelfield, and in Cloisonné panes of opal glass. They are found, chosen, followed and opened like everything else.
 - Pressing a thing shows its name, whose it is, and what it is tied to. *Enter* opens it.
 - Pressing a link brings both ends into view and opens the join over the graph: the two passages, and why. `Esc` gives you back exactly the view you had.
 - It moves when you move it, or when an agent does. Twenty seconds after the last touch it is still, and then it draws nothing and uses nothing.
