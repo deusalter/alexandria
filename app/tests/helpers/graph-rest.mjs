@@ -1,8 +1,8 @@
-#!/usr/bin/env node
-// UI test: all five WebGL graphs rest cleanly with zero scheduled rAFs when idle or hidden,
+// Used by ui-graph-rest-a and -b, which share the five graphs out so that each half has a machine of its own.
+// A graph that loads out of sight has drawn its picture by the time it is shown and rests. All five rest cleanly with zero scheduled rAFs when idle or hidden,
 // wake on pointer move and graph.direct at rest, and redraw immediately when shown after resize.
 // What an agent asks for while nobody can see the graph is carried out and answered then, and can be stepped back.
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner } from '../ui-harness.mjs';
 
 const GRAPHS = [
   {
@@ -34,7 +34,7 @@ const GRAPHS = [
 
 // Small, and patient: a machine without a graphics card draws a full window about once a second.
 const SMALL = { width: 360, height: 240 }, SHOWN = { width: 420, height: 260 };
-const PATIENCE = 40000;
+const PATIENCE = process.env.CI ? 90000 : 40000;
 
 const runner = createRunner();
 let srv = null;
@@ -62,6 +62,19 @@ async function waitQuiet(page, minQuietMs = 180, timeout = PATIENCE) {
     minQuietMs,
     { timeout, polling: 40 }
   );
+}
+
+// How much of the screen is not of its commonest colour: 0 when nothing is drawn.
+async function drawnShare(page) {
+  const png = (await page.screenshot()).toString('base64');
+  return page.evaluate(async (data) => {
+    const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+    const c = new OffscreenCanvas(img.width, img.height).getContext('2d');
+    c.drawImage(img, 0, 0);
+    const count = new Map(), px = new Uint32Array(c.getImageData(0, 0, img.width, img.height).data.buffer);
+    for (const v of px) count.set(v, (count.get(v) || 0) + 1);
+    return 1 - Math.max(...count.values()) / px.length;
+  }, png);
 }
 
 async function testGraph(browser, baseUrl, spec) {
@@ -96,7 +109,7 @@ async function testGraph(browser, baseUrl, spec) {
       status: 200,
       contentType: 'text/html; charset=utf-8',
       body: `<!doctype html><html><body style="margin:0;overflow:hidden">
-        <iframe id="g" src="${baseUrl}/ui/graphs/${spec.name}/index.html?embed=1&hosted=1&calm=0.5"
+        <iframe id="g" src="${baseUrl}/ui/graphs/${spec.name}/index.html?embed=1&hosted=1&calm=0.3" hidden
           style="position:fixed;inset:0;width:100vw;height:100vh;border:0"></iframe>
       </body></html>`,
     });
@@ -110,8 +123,12 @@ async function testGraph(browser, baseUrl, spec) {
       return !!(w && w.graph && typeof w.graph.direct === 'function');
     }, null, { timeout: PATIENCE, polling: 40 });
 
-    // 1. Settles to zero scheduled requestAnimationFrame callbacks
+    // 1. Loaded out of sight and then shown: it draws, and settles to zero scheduled requestAnimationFrame callbacks
+    await page.evaluate(() => { document.getElementById('g').hidden = false; });
+    await page.waitForFunction(() => document.getElementById('g').contentWindow.__rafTrack.count > 0, null, { timeout: PATIENCE });
     await waitQuiet(page, 220);
+    const drawn = await drawnShare(page);
+    if (drawn < 0.02) throw new Error(`at rest with nothing drawn: ${(drawn * 100).toFixed(1)} % of the window`);
     const atRest = await page.evaluate(() => {
       const t = document.getElementById('g').contentWindow.__rafTrack;
       return { count: t.count, pending: t.pending };
@@ -249,53 +266,55 @@ async function testGraph(browser, baseUrl, spec) {
   }
 }
 
-try {
-  srv = await startRealServer();
-  const epub1 = createSampleEpub();
-  const epub2 = createSampleEpub({
-    title: 'Letters from the Salt Marsh',
-    author: 'Thomas Aldridge',
-    year: '1908',
-    chapters: [
-      {
-        title: 'Letter I. Winter Tides',
-        body: [
-          'Every coast begins with a benchmark cut into stone above the highest tide, where salt cannot blur the line.',
-          'The surveyors measured twice across the grey channel before trusting a single sounding on white paper.',
-        ],
-      },
-      {
-        title: 'Letter II. Bearings',
-        body: [
-          'Nothing on a nautical chart speaks louder than an empty bay where fog settles over the outer skerries.',
-          'A conscientious hydrographer leaves doubt visible on white paper rather than inventing a shoal.',
-        ],
-      },
-    ],
-  });
-
-  for (const [name, buf] of [['northern-soundings.epub', epub1], ['salt-marsh-letters.epub', epub2]]) {
-    const res = await fetch(`${srv.baseUrl}/api/import`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/epub+zip', 'x-filename': name },
-      body: buf,
+export async function restSuite(names) {
+  try {
+    srv = await startRealServer();
+    const epub1 = createSampleEpub();
+    const epub2 = createSampleEpub({
+      title: 'Letters from the Salt Marsh',
+      author: 'Thomas Aldridge',
+      year: '1908',
+      chapters: [
+        {
+          title: 'Letter I. Winter Tides',
+          body: [
+            'Every coast begins with a benchmark cut into stone above the highest tide, where salt cannot blur the line.',
+            'The surveyors measured twice across the grey channel before trusting a single sounding on white paper.',
+          ],
+        },
+        {
+          title: 'Letter II. Bearings',
+          body: [
+            'Nothing on a nautical chart speaks louder than an empty bay where fog settles over the outer skerries.',
+            'A conscientious hydrographer leaves doubt visible on white paper rather than inventing a shoal.',
+          ],
+        },
+      ],
     });
-    if (!res.ok) throw new Error(`import ${name} failed: ${await res.text()}`);
+
+    for (const [name, buf] of [['northern-soundings.epub', epub1], ['salt-marsh-letters.epub', epub2]]) {
+      const res = await fetch(`${srv.baseUrl}/api/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/epub+zip', 'x-filename': name },
+        body: buf,
+      });
+      if (!res.ok) throw new Error(`import ${name} failed: ${await res.text()}`);
+    }
+
+    browser = await launchBrowser();
+
+    // Two at a time: without a graphics card, five drawings starting at once keep each other waiting.
+    const queue = names.map((name) => GRAPHS.find((g) => g.name === name));
+    const lane = async () => {
+      for (let spec; (spec = queue.shift()); ) {
+        await runner.check(`${spec.name}: draws when shown, rests, wakes on move & graph.direct, stops on hide/sleep`, () => testGraph(browser, srv.baseUrl, spec));
+      }
+    };
+    await Promise.all([lane(), lane()]);
+  } finally {
+    if (browser) await browser.close();
+    if (srv) await srv.stop();
   }
 
-  browser = await launchBrowser();
-
-  // Two at a time: without a graphics card, five drawings starting at once keep each other waiting.
-  const queue = GRAPHS.slice();
-  const lane = async () => {
-    for (let spec; (spec = queue.shift()); ) {
-      await runner.check(`${spec.name}: rests, wakes on move & graph.direct, stops on hide/sleep`, () => testGraph(browser, srv.baseUrl, spec));
-    }
-  };
-  await Promise.all([lane(), lane()]);
-} finally {
-  if (browser) await browser.close();
-  if (srv) await srv.stop();
+  process.exit(runner.finish() ? 1 : 0);
 }
-
-process.exit(runner.finish() ? 1 : 0);
