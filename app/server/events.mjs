@@ -1,0 +1,262 @@
+import path from 'node:path';
+import {
+  retainArchiveIndex,
+  releaseArchiveIndex,
+  getActiveArchiveIndex,
+} from './archive.mjs';
+
+const MAX_HISTORY = 200;
+const KEEPALIVE_MS = 25000;
+
+const hubs = new Map();
+
+function normalizeChangeItem(item) {
+  if (!item || typeof item !== 'object') return null;
+  const out = {
+    kind: String(item.kind || 'archive'),
+    action: String(item.action || 'updated'),
+    id: String(item.id || ''),
+  };
+  if (item.workId) out.workId = String(item.workId);
+  if (item.textId) out.textId = String(item.textId);
+  if (item.relPath) out.relPath = String(item.relPath);
+  if (item.agent) out.agent = String(item.agent);
+  return out;
+}
+
+class ArchiveEventHub {
+  constructor(archiveDir) {
+    this.archiveDir = path.resolve(archiveDir);
+    this.clients = new Set();
+    this.seq = 0;
+    this.history = [];
+    this.idx = null;
+    this.retainedByHub = false;
+    this.pinnedByServer = false;
+    this.keepaliveTimer = null;
+    this._onChange = (result) => this._handleArchiveChange(result);
+  }
+
+  attach({ pin = false } = {}) {
+    if (pin) this.pinnedByServer = true;
+    if (this.idx && !this.idx.closed) return this.idx;
+
+    const existing = getActiveArchiveIndex(this.archiveDir);
+    if (existing && !existing.closed) {
+      this.idx = existing;
+      this.retainedByHub = false;
+    } else {
+      this.idx = retainArchiveIndex(this.archiveDir, { watch: true });
+      this.retainedByHub = true;
+    }
+    this.idx.on('change', this._onChange);
+    return this.idx;
+  }
+
+  _startKeepalive() {
+    if (this.keepaliveTimer) return;
+    this.keepaliveTimer = setInterval(() => {
+      for (const client of [...this.clients]) {
+        this._writeToClient(client, ': keepalive\n\n');
+      }
+    }, KEEPALIVE_MS);
+    if (typeof this.keepaliveTimer.unref === 'function') {
+      this.keepaliveTimer.unref();
+    }
+  }
+
+  _stopKeepalive() {
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+  }
+
+  _writeToClient(client, frame) {
+    if (client.closed || client.res.writableEnded || client.res.destroyed) {
+      this.removeClient(client);
+      return false;
+    }
+    try {
+      client.res.write(frame);
+      return true;
+    } catch {
+      this.removeClient(client);
+      return false;
+    }
+  }
+
+  _handleArchiveChange(result) {
+    if (!result) return;
+    const rawChanges = Array.isArray(result.changes) ? result.changes : [];
+    const changes = rawChanges.map(normalizeChangeItem).filter(Boolean);
+    if (changes.length === 0) return;
+
+    this.seq += 1;
+    const payload = {
+      seq: this.seq,
+      revision: typeof result.revision === 'number' ? result.revision : (this.idx && !this.idx.closed ? this.idx.getRevision() : 0),
+      timestamp: new Date().toISOString(),
+      changes,
+    };
+    if (result.clientId && typeof result.clientId === 'string') {
+      payload.clientId = result.clientId;
+    }
+
+    const frame = `event: change\nid: ${this.seq}\ndata: ${JSON.stringify(payload)}\n\n`;
+    this.history.push({ seq: this.seq, frame });
+    if (this.history.length > MAX_HISTORY) {
+      this.history.splice(0, this.history.length - MAX_HISTORY);
+    }
+
+    for (const client of [...this.clients]) {
+      this._writeToClient(client, frame);
+    }
+  }
+
+  addClient(req, res, { lastEventId = null } = {}) {
+    const idx = this.attach();
+    const revision = idx && !idx.closed ? idx.getRevision() : 0;
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    const client = { req, res, closed: false };
+    this.clients.add(client);
+    this._startKeepalive();
+
+    const cleanup = () => this.removeClient(client);
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
+
+    const readyPayload = {
+      seq: this.seq,
+      revision,
+      watching: Boolean(idx && idx.watching),
+    };
+    this._writeToClient(client, `event: ready\nid: ${this.seq}\ndata: ${JSON.stringify(readyPayload)}\n\n`);
+
+    if (lastEventId !== null && Number.isSafeInteger(lastEventId) && lastEventId >= 0) {
+      if (lastEventId > this.seq) {
+        const resetPayload = {
+          seq: this.seq,
+          revision,
+          reason: 'sequence-reset',
+        };
+        this._writeToClient(client, `event: reset\nid: ${this.seq}\ndata: ${JSON.stringify(resetPayload)}\n\n`);
+      } else if (lastEventId < this.seq) {
+        const oldestSeq = this.history.length > 0 ? this.history[0].seq : this.seq + 1;
+        if (lastEventId >= oldestSeq - 1) {
+          for (const item of this.history) {
+            if (item.seq > lastEventId) {
+              if (!this._writeToClient(client, item.frame)) break;
+            }
+          }
+        } else {
+          const resetPayload = {
+            seq: this.seq,
+            revision,
+            reason: 'history-overflow',
+          };
+          this._writeToClient(client, `event: reset\nid: ${this.seq}\ndata: ${JSON.stringify(resetPayload)}\n\n`);
+        }
+      }
+    }
+
+    return client;
+  }
+
+  removeClient(client) {
+    if (!client || client.closed) return;
+    client.closed = true;
+    this.clients.delete(client);
+    if (this.clients.size === 0) {
+      this._stopKeepalive();
+      if (!this.pinnedByServer) {
+        this._detachIndex();
+      }
+    }
+  }
+
+  _detachIndex() {
+    if (this.idx) {
+      this.idx.off('change', this._onChange);
+      if (this.retainedByHub) {
+        releaseArchiveIndex(this.archiveDir);
+        this.retainedByHub = false;
+      }
+      this.idx = null;
+    }
+  }
+
+  close() {
+    this.pinnedByServer = false;
+    this._stopKeepalive();
+    for (const client of [...this.clients]) {
+      client.closed = true;
+      try {
+        if (!client.res.writableEnded && !client.res.destroyed) {
+          client.res.end();
+        }
+      } catch {
+        // ignore close errors
+      }
+    }
+    this.clients.clear();
+    this._detachIndex();
+  }
+}
+
+function getOrCreateHub(archiveDir) {
+  const key = path.resolve(archiveDir);
+  let hub = hubs.get(key);
+  if (!hub) {
+    hub = new ArchiveEventHub(key);
+    hubs.set(key, hub);
+  }
+  return hub;
+}
+
+/**
+ * Attach an event hub to an archive's retained ArchiveIndex so changes are buffered for
+ * Last-Event-ID replay even between client reconnects.
+ */
+export function attachArchiveEvents(archiveDir) {
+  const hub = getOrCreateHub(archiveDir);
+  hub.attach({ pin: true });
+  return hub;
+}
+
+/**
+ * Stream archive changes as Server-Sent Events to an HTTP client.
+ */
+export function subscribeArchiveEvents(archiveDir, req, res, opts = {}) {
+  const hub = getOrCreateHub(archiveDir);
+  return hub.addClient(req, res, opts);
+}
+
+/**
+ * Close all open SSE streams and detach listeners for an archive (called on server shutdown).
+ */
+export function closeEventStreams(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const hub = hubs.get(key);
+  if (!hub) return;
+  hub.close();
+  hubs.delete(key);
+}
+
+export function closeAllEventStreams() {
+  for (const [key, hub] of hubs) {
+    hub.close();
+    hubs.delete(key);
+  }
+}
