@@ -151,8 +151,8 @@ try {
     await lay('See ');
     await page.click('.sheet-end');
     await page.keyboard.type('[[har');
-    await page.waitForSelector('.sheet-links');
-    const looks = await page.$eval('.sheet-links', l => { const c = getComputedStyle(l); return [c.position, c.zIndex, c.backgroundColor === 'rgba(0, 0, 0, 0)' ? 'clear' : 'filled'].join(' '); });
+    await page.waitForFunction(() => /Harvest/.test(document.querySelector('.sheet-links')?.textContent)); // the list is drawn again when the names come
+    const looks = await page.evaluate(() => { const c = getComputedStyle(document.querySelector('.sheet-links')); return [c.position, c.zIndex, c.backgroundColor === 'rgba(0, 0, 0, 0)' ? 'clear' : 'filled'].join(' '); });
     must(looks === 'fixed 60 filled', 'the names do not lie on top of the page: ' + looks);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
