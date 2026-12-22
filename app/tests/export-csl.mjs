@@ -12,6 +12,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { saveCustomStyle } from '../server/scholar/styles.mjs';
+import { parseCitations } from '../server/scholar/citations.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { exportManuscriptEpub } from '../server/export/epub.mjs';
 import { buildBook, exportManuscriptPdf } from '../server/export/pdf.mjs';
@@ -377,6 +378,109 @@ try {
       `PDF HTML must drop line-break space before blockquote note mark`
     );
     assert.ok(!qPdf.html.includes('ax-quote'), 'PDF HTML must strip ax-quote comments');
+
+    // Markdown export (single and chapters) strips ax-quote tracking comments by default,
+    // and keeps them only when preserveQuoteMarkers: true is requested for re-import.
+    const qMdSingle = await exportManuscriptMarkdown(archiveDir, qMs.id, { layout: 'single' });
+    assert.ok(!qMdSingle.content.includes('ax-quote'), `Single Markdown export leaked ax-quote comment: ${qMdSingle.content}`);
+    assert.ok(qMdSingle.content.includes('Marked "bravo" [@plato-phaedrus, 2]. And on.'), 'Single Markdown export kept prose intact');
+    const qMdChapters = await exportManuscriptMarkdown(archiveDir, qMs.id, { layout: 'chapters' });
+    const chFile = Object.entries(qMdChapters.files).find(([k]) => k.endsWith('.md') && k !== 'README.md' && k !== 'bibliography.md')?.[1] || '';
+    assert.ok(!chFile.includes('ax-quote'), `Chapters Markdown export leaked ax-quote comment: ${chFile}`);
+    const qMdKeep = await exportManuscriptMarkdown(archiveDir, qMs.id, { layout: 'single', preserveQuoteMarkers: true });
+    assert.ok(qMdKeep.content.includes('<!-- ax-quote id="q-1"'), 'preserveQuoteMarkers keeps ax-quote comments for re-import');
+    const qMdPreviewDefault = await previewExport(archiveDir, qMs.id, 'markdown', {});
+    assert.ok(!qMdPreviewDefault.html.includes('ax-quote'), 'Default Markdown preview must strip ax-quote comments');
+    const qMdPreviewKeep = await previewExport(archiveDir, qMs.id, 'markdown', { preserveQuoteMarkers: true });
+    assert.ok(qMdPreviewKeep.html.includes('ax-quote'), 'Markdown preview with preserveQuoteMarkers: true must show ax-quote comments');
+  });
+
+  await check('All three formats and every style keep every citation across body, short footnotes, and long multi-paragraph footnotes with exact reference count', async () => {
+    const { manuscript: dfMs } = await createManuscript(archiveDir, {
+      title: 'Discursive Notes',
+      kind: 'essay',
+      byline: 'A. Writer',
+    });
+    const longFootFiller = 'The archival ledger records the same sequence of revisions across three surviving witnesses, each preserving the marginalia of an earlier hand without erasing the original wording. '.repeat(8).trim();
+    const ch1Text = [
+      'Opening body claim [@plato-phaedrus, 101]. Also see the work as a whole [@melville-moby-dick].',
+      '',
+      'A short discursive note follows.[^fn1] A second, long multi-paragraph footnote examines the manuscript tradition in detail.[^fnlong]',
+      '',
+      '[^fn1]: For the dialogue on writing, see [@plato-phaedrus, 102], who contrasts memory and reminders; see [@plato-phaedrus, 103] for more, and @melville-moby-dick [104] says so.',
+      '',
+      `[^fnlong]: First paragraph of the long note cites [@plato-phaedrus, 105], then elaborates. ${longFootFiller}`,
+      '',
+      '    > A quoted passage inside the long footnote itself carries a citation [@melville-moby-dick, 106].',
+      '',
+      `    Third paragraph concludes the long note (see [@plato-phaedrus, 107]). ${longFootFiller}`,
+    ].join('\n');
+    const ch2Text = [
+      'Second chapter body claim [@melville-moby-dick, 201].',
+      '',
+      'Chapter two discursive note follows.[^fn2]',
+      '',
+      '[^fn2]: As noted earlier (see [@melville-moby-dick, 202]), the sea persisted; compare [@plato-phaedrus, 203].',
+    ].join('\n');
+
+    await saveManuscriptChapter(archiveDir, dfMs.id, 1, { title: 'First Chapter', text: ch1Text });
+    await saveManuscriptChapter(archiveDir, dfMs.id, 2, { title: 'Second Chapter', text: ch2Text });
+
+    // Dynamically parse every citation cluster from the draft so nothing added to the draft can be missed
+    const knownKeys = new Set(['plato-phaedrus', 'melville-moby-dick']);
+    const draftClusters = [
+      ...parseCitations(ch1Text, { knownKeys }),
+      ...parseCitations(ch2Text, { knownKeys }),
+    ];
+    const draftItems = draftClusters.flatMap((cl) => cl.items);
+    const draftLocators = draftItems.map((it) => it.locator).filter(Boolean);
+    assert.equal(draftItems.length, 11, `Expected 11 total draft citations (10 with locators + 1 locator-less), got ${draftItems.length}`);
+    assert.equal(draftLocators.length, 10, `Expected 10 located citations, got ${draftLocators.length}`);
+
+    const countFound = (haystack) => draftLocators.filter((loc) => new RegExp(`\\b${loc}\\b`).test(haystack));
+    const stylesToCheck = ['chicago-note-bibliography', 'chicago-author-date', 'mla', 'apa', 'house-brackets', 'house-notes'];
+
+    for (const style of stylesToCheck) {
+      // 1. Word (.docx): body + footnotes combined must contain every draft citation (located and locator-less)
+      const docx = await exportManuscriptDocx(archiveDir, dfMs.id, { preset: 'essay', citationStyle: style });
+      const docxZip = new AdmZip(docx.buffer);
+      const docPlain = docxZip.getEntry('word/document.xml').getData().toString('utf8').replace(/<[^>]+>/g, '');
+      const fnPlain = docxZip.getEntry('word/footnotes.xml').getData().toString('utf8').replace(/<[^>]+>/g, '');
+      const docxAll = `${docPlain}\n${fnPlain}`;
+      assert.equal(countFound(docxAll).length, draftLocators.length, `DOCX (${style}) lost located citations: found ${JSON.stringify(countFound(docxAll))} of ${JSON.stringify(draftLocators)}; footnotes=${fnPlain}`);
+      assert.ok(!docxAll.includes('[@'), `DOCX (${style}) left raw citation key`);
+
+      // 2. EPUB 3: all chapter XHTML files combined must contain every draft citation
+      const epub = await exportManuscriptEpub(archiveDir, dfMs.id, { citationStyle: style });
+      const epubZip = new AdmZip(epub.buffer);
+      const epubAll = epubZip.getEntries()
+        .filter((e) => /^OEBPS\/ch\d+\.xhtml$/i.test(e.entryName))
+        .map((e) => e.getData().toString('utf8').replace(/<[^>]+>/g, ''))
+        .join('\n');
+      assert.equal(countFound(epubAll).length, draftLocators.length, `EPUB (${style}) lost located citations: found ${JSON.stringify(countFound(epubAll))} of ${JSON.stringify(draftLocators)}`);
+      assert.ok(!epubAll.includes('[@'), `EPUB (${style}) left raw citation key`);
+
+      // 3. Print PDF HTML: full book HTML must contain every draft citation
+      const pdfBook = await buildBook(archiveDir, dfMs.id, { citationStyle: style, hyphenate: false, includeHalfTitle: false, smallCapsLeadIn: false });
+      const pdfPlain = pdfBook.html.replace(/<[^>]+>/g, '');
+      assert.equal(countFound(pdfPlain).length, draftLocators.length, `PDF HTML (${style}) lost located citations: found ${JSON.stringify(countFound(pdfPlain))} of ${JSON.stringify(draftLocators)}`);
+      assert.ok(!pdfPlain.includes('[@'), `PDF HTML (${style}) left raw citation key`);
+
+      if (style === 'chicago-note-bibliography' || style === 'house-notes') {
+        assert.equal(docx.footnoteCount, 6, `DOCX (${style}) expected 6 total footnotes (including locator-less body cite), got ${docx.footnoteCount}`);
+        for (const [fmt, text] of [['DOCX', fnPlain], ['EPUB', epubAll], ['PDF', pdfPlain]]) {
+          assert.ok(!text.includes('102.,'), `${fmt} (${style}) stray period before comma: ${text}`);
+          assert.ok(!text.includes('103. for'), `${fmt} (${style}) stray period before mid-sentence word: ${text}`);
+          assert.ok(!text.includes('104. says'), `${fmt} (${style}) stray period before verb: ${text}`);
+          assert.ok(!text.includes('105.,'), `${fmt} (${style}) stray period before comma in long note: ${text}`);
+          assert.ok(!text.includes('107.)'), `${fmt} (${style}) stray period before closing paren in long note: ${text}`);
+          assert.ok(!text.includes('202.)'), `${fmt} (${style}) stray period before closing paren: ${text}`);
+          assert.ok(!text.includes('203..'), `${fmt} (${style}) double period: ${text}`);
+        }
+      } else {
+        assert.ok(/Melville|Moby-Dick/.test(docPlain.split('Second Chapter')[0]), `DOCX (${style}) dropped locator-less body citation`);
+      }
+    }
   });
 } finally {
   if (srv) await srv.close().catch(() => {});
