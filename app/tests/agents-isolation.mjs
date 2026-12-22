@@ -413,7 +413,7 @@ if (agent === 'claude') {
         await fs.writeFile(path.join(notesRoot, 'Letters', 'B', 'Okapi.md'), '# Okapi B\n\nSecret B.\n', 'utf8');
         await fs.writeFile(
           path.join(notesRoot, 'Garden', 'HeadingLink.md'),
-          '# About [[Letters/Zebracorn Diary]]\n\nDistinctive headingbody with [[Okapi]].\n',
+          '# About [[Letters/Zebracorn Diary]]\n\nDistinctive headingbody with [[Okapi]] and [wrapped\nZebracorn link](../Letters/Zebracorn%20Diary.md).\n',
           'utf8'
         );
         await fs.writeFile(
@@ -423,7 +423,7 @@ if (agent === 'claude') {
         );
         await fs.writeFile(
           path.join(notesRoot, 'Garden', 'FoldedTitle.md'),
-          '---\ntitle: >\n  About [[Letters/\n  Zebracorn Diary]]\n---\n\nFoldedtitlebody text.\n',
+          '---\ntitle: >\n  About [[Letters/\n  Zebracorn Diary]] and [folded\n  link](../Letters/Zebracorn%20Diary.md)\n---\n\nFoldedtitlebody text.\n',
           'utf8'
         );
         await fs.writeFile(
@@ -433,6 +433,7 @@ if (agent === 'claude') {
               { id: 'n1', type: 'file', file: 'Letters/Zebracorn Diary.md', x: 0, y: 0, width: 100, height: 100 },
               { id: 'n2', type: 'file', file: 'Garden/Apples.md', x: 200, y: 0, width: 100, height: 100 },
               { id: 'n3', type: 'text', text: 'canvasbody referencing [[Letters/Zebracorn Diary]]', x: 0, y: 200, width: 100, height: 100 },
+              { id: 'g1', type: 'group', label: 'Group for [[Letters/Zebracorn Diary]]', x: 0, y: 0, width: 400, height: 400 },
             ],
             edges: [
               { id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'secret edge' },
