@@ -291,7 +291,7 @@ async function run() {
 
         const g = A.makeGraph({ seed: 1 });
         assert.equal(g.stats.synthetic, 0, 'Graph must contain zero synthetic nodes');
-        const crossWorkEdges = g.edges.filter((e) => e.why && e.why.startsWith('Shared distinctive vocabulary'));
+        const crossWorkEdges = g.edges.filter((e) => e.why && e.why.startsWith('Both use '));
         assert.ok(crossWorkEdges.length > 0, 'Expected genuine cross-work TF-IDF edges across topical clusters');
         for (const nd of g.nodes) {
           assert.ok(!/\bundefined\b|\bnull\b/i.test(nd.label), `Bad graph node label: ${nd.label}`);

@@ -107,11 +107,15 @@ export async function buildLearningProfile(archiveDir, { archive = null, include
     if (!row?.discoveryId) continue;
     latestFeedback.set(row.discoveryId, row);
   }
-  // Track pairKeys whose latest verdict is 'contested' even if the discovery file was moved to trash
+  // Track pairKeys whose latest verdict is 'contested' or 'dismissed' even if the discovery file was moved to trash
   const contestedPairKeys = new Set();
+  const dismissedPairKeys = new Set();
   for (const row of latestFeedback.values()) {
     if (row.verdict === 'contested' && row.pairKey) {
       contestedPairKeys.add(row.pairKey);
+      excludedKeys.add(row.pairKey);
+    } else if (row.verdict === 'dismissed' && row.pairKey) {
+      dismissedPairKeys.add(row.pairKey);
       excludedKeys.add(row.pairKey);
     }
   }
@@ -239,11 +243,14 @@ export async function buildLearningProfile(archiveDir, { archive = null, include
   if (includeTasteDigest && archive && (keptExamples.length > 0 || rejectedExamples.length > 0)) {
     const isItemPrivacySafe = async (item) => {
       if (!item.allResolved || !item.refs || item.refs.length < 2) return false;
-      const checkItems = [
-        ...discoveryPrivacyCheckItems(item.d),
-        ...(item.workIds || []).map((ref) => ({ ref })),
-        ...(item.sourceRefs || []).map((ref) => ({ ref })),
-      ];
+      const checkItems = discoveryPrivacyCheckItems(
+        {
+          nodes: item.d?.nodes || item.refs.map((ref) => ({ ref })),
+          sourceWorks: [...new Set([...(item.d?.sourceWorks || []), ...(item.workIds || [])])],
+          sourceRefs: [...new Set([...(item.d?.sourceRefs || []), ...(item.sourceRefs || [])])],
+        },
+        { archive }
+      );
       const priv = await checkRefsPrivacy(archiveDir, checkItems, { archive });
       return priv.allowed;
     };
@@ -290,6 +297,7 @@ export async function buildLearningProfile(archiveDir, { archive = null, include
     excludedKeys,
     excludedRefPairs,
     contestedPairKeys,
+    dismissedPairKeys,
     preferences: {
       signalWeights,
       provenanceWeights,

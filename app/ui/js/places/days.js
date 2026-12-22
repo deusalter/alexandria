@@ -145,8 +145,8 @@ export function mount(main, route, ctx) {
       const no = press('Keep them', () => { box.replaceWith(ask); ask.focus(); });
       const box = h('div', { class: 'dy-ask', role: 'group', 'aria-label': 'Forget these days' }, h('p', null, 'Every earlier day of this page goes, for good.' + (all.currentExists ? ' The page itself stays.' : '') + ' This cannot be undone.'),
         press('Forget them', () => act(async () => {
-          await api('POST', '/api/history/forget', { path });
-          toast('Forgotten.'); kept.clear(); taken.clear(); open = null; await read();
+          const { unreadableDays } = await api('POST', '/api/history/forget', { path });
+          toast(unreadableDays ? 'Forgotten, except in a day that cannot be read.' : 'Forgotten.', 5000); kept.clear(); taken.clear(); open = null; await read();
         })), no);
       ask.replaceWith(box); no.focus();
       box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); no.click(); } });
