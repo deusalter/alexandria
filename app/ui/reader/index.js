@@ -45,7 +45,7 @@ export function mount(host, route, ctx) {
     thread.style.setProperty('--at', at.book.toFixed(4));
     const where = flow.type.turned ? `${at.sheet} of ${at.sheets}` : Math.round(at.book * 100) + '%';
     const name = top ? '' : c.title || c.label;
-    if (trail.length) place.replaceChildren(h('button', { type: 'button', class: 'way-back', title: 'Alt with the left arrow', onclick: back }, 'Back to ' + (trail.at(-1).textId === at.textId ? 'where you were' : book.chapter(trail.at(-1).textId).label || book.chapter(trail.at(-1).textId).title)));
+    if (trail.length) place.replaceChildren(h('button', { type: 'button', class: 'way-back', title: 'Alt with the left arrow', onclick: back }, 'Back to ' + (trail.at(-1).textId === trail.at(-1).to ? 'where you were' : book.chapter(trail.at(-1).textId).label || book.chapter(trail.at(-1).textId).title)));
     else place.replaceChildren(...(name ? [h('span', { class: 'read-name' }, name)] : []), h('span', { class: 'read-n' }, where));
     const m = here(); buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(!!m)); ribbon.hidden = !m;
     clearTimeout(sheetKept); sheetKept = setTimeout(() => { if (dead) return; store.set(KEY.place, { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 }); ctx.replace?.('#reader/' + at.textId, { state: { block: at.block, at: at.at } }); }, 250);
@@ -165,11 +165,10 @@ export function mount(host, route, ctx) {
     if (p.flash) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`); x?.classList.add('flash'); }
     wake();
   }
-  // Words a closed window left behind go into the archive first, but the book does not wait long for them.
-  const ready = Promise.race([notes.recover(), new Promise((r) => setTimeout(r, 1500))]).then(() => dead || show(route)); paint();
+  const ready = show(route); paint(); notes.recover();   // words that a closed window left behind
 
   return {
-    ready, flow, notes, key,
+    ready, flow, notes, key, work: book.work.id,
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { leave(r.arg); show(r); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); tellPlace(); paint(); if (flow.active) ctx.opened?.(flow.active); },

@@ -10,6 +10,7 @@ const EDIT = '[contenteditable], input, textarea, select';
 // o: { host, flow(), ctx, say(text, act) }
 export function makeNotes(o) {
   const { host, ctx } = o, flow = () => o.flow(), P = () => flow().active;
+  const fresh = () => 'draft-' + Date.now().toString(36) + (++drafts).toString(36);   // never one that a kept note has already
   let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map();   // unsent: notes with letters that are not on their way yet
   const on = (el, type, fn, opt) => { el.addEventListener(type, fn, opt); off.push(() => el.removeEventListener(type, fn, opt)); };
 
@@ -68,12 +69,12 @@ export function makeNotes(o) {
   async function remove(page, m) {
     const kept = { ...text(m), textId: page.id }, note = m.note; m.gone = true; discard(page, m); page.col.focus({ preventScroll: true });
     try { await (m.chain || null); if (m.draft) return; await ctx.api('DELETE', url(m)); ctx.remember?.('remove', { id: m.id }); } catch (e) { m.gone = false; page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (note) flow().add(page, 'right', item(page, m)); flow().settle(page); o.say('It could not be removed.'); return; }
-    o.say('Removed.', { word: 'Undo', fn: async () => { const back = { id: 'draft-' + ++drafts, draft: true, note: '', block: kept.block, start: kept.start, end: kept.end, quote: kept.quote }; add(page, back); await create(page, back, note); if (note) flow().add(page, 'right', item(page, back)); flow().settle(page); } });
+    o.say('Removed.', { word: 'Undo', fn: async function again() { const back = { id: fresh(), draft: true, note: '', block: kept.block, start: kept.start, end: kept.end, quote: kept.quote }; add(page, back); try { await create(page, back, note); } catch { discard(page, back); o.say('It could not be brought back.', { word: 'Try again', fn: again }); return; } if (note) flow().add(page, 'right', item(page, back)); flow().settle(page); } });
   }
 
   // ---- making them ----
   function add(page, m) { (page.chapter.marks ||= []).push(m); flow().replaceBlock(page, m.block); return m; }
-  const make = (page, part) => add(page, { id: 'draft-' + ++drafts, draft: true, note: '', block: part.block, start: part.start, end: part.end, quote: part.quote });
+  const make = (page, part) => add(page, { id: fresh(), draft: true, note: '', block: part.block, start: part.start, end: part.end, quote: part.quote });
   const pageOf = (el) => { const id = el.closest('.book')?.dataset.text; const p = P(); return p && p.id === id ? p : flow().pageOf?.(id) || p; };
   const same = (page, part) => (page.chapter.marks || []).find((m) => m.block === part.block && m.start <= part.start && m.end >= part.end);
 
@@ -164,6 +165,14 @@ export function makeNotes(o) {
 
   return { items, mark, note, ask, quote, copy, hide, current, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; },
-    recover: safe.recover,
+    // What was left behind by a closed window goes into the archive, and stands on its page.
+    async recover() {
+      for (const a of await safe.recover()) {
+        const page = !dead && flow().pageOf?.(a.textId); if (!page) continue; const m = (page.chapter.marks || []).find((x) => x.id === a.id);
+        if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date }); flow().add(page, 'right', item(page, n)); }
+        else if (m._words !== document.activeElement) { m.note = a.note; if (m._words) m._words.textContent = a.note; else flow().add(page, 'right', item(page, m)); }
+        flow().settle(page);
+      }
+    },
     destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; off.forEach((f) => f()); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 }

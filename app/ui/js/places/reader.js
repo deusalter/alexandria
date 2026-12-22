@@ -52,7 +52,7 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
   opened(P) { if (now) now.page = P; P.lay = () => P.flow.settle(P); },
-  replace: (address, more) => { if (state.route.surface === 'reader') shell.replace(address, more); },
+  replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('reading-quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
   empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', { label: 'Import', onclick: chooseBook }))),
@@ -60,7 +60,7 @@ const context = shell => ({
 
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
-  if (now && now.reader.flow && (!route.query.get('at') && (now.arg === route.arg || !route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
+  if (now && now.reader.flow && (!route.query.get('at') && (now.arg === route.arg || !route.arg || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now || !now.reader.flow || !now.reader.show(route)) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, leaving: 0 };

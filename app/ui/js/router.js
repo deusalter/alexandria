@@ -158,7 +158,7 @@ export function openTarget(id) {
   const w = id && A.get(id);
   if (!w) return null;
   if (id.startsWith('ms-')) { const ch = firstChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
-  return '#reader/' + (w.anchorTexts && w.anchorTexts.length ? w.anchorTexts[0] : id);
+  return '#reader/' + id;   // the Reader opens a book where you left it
 }
 export function openLabel(w) {
   if (!w) return 'Open';
