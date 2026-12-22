@@ -11,7 +11,7 @@ import { h } from '../dom.js';
 import { goTo, goToOpen } from '../goto.js';
 import { graphLooks } from '../graph-looks.js';
 import { hand } from '../hand.js';
-import { toggleKeys } from '../keys.js';
+import { run } from '../commands.js';
 import { toast, where } from '../pieces.js';
 import { PLACES, back, go, hrefFor, openTarget, redraw } from '../router.js';
 import { state } from '../state.js';
@@ -130,8 +130,8 @@ function openTargetFor(id) {
   if (!t || !it) return null;
   if (t === 'work') return { hash: openTarget(id), label: 'Open in Reader' };
   if (t === 'text' || t === 'block' || t === 'footnote' || t === 'passage') return { hash: hrefFor(id), label: 'Open in Reader' };
-  if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Your memory', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
-  if (t === 'memory') return { hash: '#human-memory/' + id, label: 'Open in Your memory' };
+  if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Notes', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
+  if (t === 'memory') return { hash: '#human-memory/' + id, label: 'Open in Notes' };
   if (t === 'manuscript' || t === 'chapter') return { hash: hrefFor(id), label: 'Open in Studio' };
   if (t === 'character') {
     const ms = A.manuscripts.find(m => (m.characters || []).some(c => c.id === id));
@@ -225,13 +225,13 @@ function forwardKeys(win) {
     if (e.ctrlKey || e.metaKey) return;
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
-    if (e.key === '?') { stop(e); toggleKeys(); return; }
+    if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'Escape') {
       if (closeGraphMenus()) { stop(e); return; }
       if (closeGraphSelection()) { stop(e); return; }
       if (askOpen()) { stop(e); closeAsk(); return; }
       if (goToOpen()) { stop(e); goTo(false); return; }
-      if (!document.getElementById('keys').hidden || !document.getElementById('hand').hidden) { stop(e); if (!document.getElementById('keys').hidden) toggleKeys(false); else hand.toggle(false); return; }
+      if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
     }
     if ((e.key === 'u' || e.key === 'U') && hand.anyActive()) { stop(e); if (!e.repeat) hand.untouched(true); return; }
     if ((e.key === 'h' || e.key === 'H') && !e.altKey) { stop(e); hand.toggle(); return; }
@@ -256,11 +256,6 @@ G.hide = function () {
   if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame.blur(); window.focus(); document.body.focus(); }
 };
 G.post = function (msg, gid) { const w = G.win(gid); if (!w) return false; w.postMessage(msg, '*'); return true; };
-// In Help, on the Graph place: the graph's own legend, if it has one to show.
-export function graphLegend() {
-  const g = G.spec(); if (!g || !g.embed || !G.shown) return null;
-  return h('p', { class: 'kp' }, h('button', { class: 'legend-btn', onclick: () => { toggleKeys(false); G.post({ type: 'graph.control', op: 'legend' }); } }, g.name + ': its legend'));
-}
 G.compose = function (agent) {
   const g = G.spec(), api = G.api();
   if (!g || !g.embed || !api || !G.ready) return null;
@@ -554,17 +549,14 @@ export function mount(main) {
       title: 'Commission an agent to arrange this graph', onclick: e => { e.stopPropagation(); commissionMenu(); } },
     turns.active ? h('span', { class: 'cm-dot', 'aria-hidden': 'true' }) : null, 'Commission ▾'),
     h('div', { id: 'commission-menu', class: 'menu', role: 'dialog', 'aria-label': 'Commission an agent', hidden: true, onkeydown: commissionMenuKeys }));
-  // The hand's stamp stands in this row while the Graph is open, not over the graph.
-  const stamp = document.getElementById('stamp');
   selEl = h('aside', { class: 'graph-sel', hidden: true, 'aria-live': 'polite' });
   main.append(h('div', { class: 'page graph' },
-    h('div', { class: 'graph-bar' }, where('graph'), sw, cm, stamp),
+    h('div', { class: 'graph-bar' }, where('graph'), sw, cm),
     h('div', { class: 'graph-stage' }, selEl)));
   G.show(gid);
   return {
     destroy() {
       renderSelection(null); selEl = null;
-      document.body.append(stamp);
       if (state.route.surface !== 'graph') G.hide(); // drawn again in place, the graph and the agents' turns go on
     },
   };

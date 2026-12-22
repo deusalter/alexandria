@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Behaviour walk: Shell navigation, shortcuts, theme menu, persistence, history, and last-place restore.
+// Behaviour walk: Shell navigation, shortcuts, themes, persistence, history, and last-place restore.
 import {
   createSampleEpub,
   startRealServer,
@@ -96,64 +96,30 @@ try {
     await page.waitForSelector('#goto[hidden]', { state: 'attached', timeout: 4000 });
   });
 
-  // 3. ? help opens and Esc closes
-  await runner.check('Shell: ? opens Help sheet and Esc closes it', async () => {
+  // 3. ? shows the keys and Esc goes back
+  await runner.check('Shell: ? shows the keys and Esc goes back', async () => {
+    const from = await page.evaluate(() => location.hash);
     await pressShortcut(page, '?', { waitGuard: true });
-    await page.waitForSelector('#keys:not([hidden])', { timeout: 4000 });
-    const helpText = await page.locator('#keys').innerText();
-    if (!/Help/i.test(helpText) || !/Keys/i.test(helpText)) {
-      throw new Error('Help sheet missing expected headings');
-    }
+    await page.waitForSelector('.set-keys', { timeout: 4000 });
+    if (!/Day or night/.test(await page.locator('.set-keys').innerText())) throw new Error('The keys are not listed');
     await page.keyboard.press('Escape');
-    await page.waitForSelector('#keys[hidden]', { state: 'attached', timeout: 4000 });
+    await page.waitForFunction((hash) => location.hash === hash, from, { timeout: 4000 });
   });
 
-  // 4. T next theme & theme menu with arrows + Esc restoring + Enter keeping
-  await runner.check('Shell: T advances theme; theme menu arrows preview, Esc restores, Enter keeps', async () => {
+  // 4. T next theme; Settings wears a theme as soon as it is chosen
+  await runner.check('Shell: T advances the theme; Settings wears the chosen one at once', async () => {
     const startTheme = await page.evaluate(() => document.documentElement.dataset.theme);
     await pressShortcut(page, 't', { waitGuard: true });
-    await page.waitForFunction(
-      (prev) => document.documentElement.dataset.theme !== prev,
-      startTheme,
-      { timeout: 4000 }
-    );
-    const afterT = await page.evaluate(() => document.documentElement.dataset.theme);
-
-    // Open theme menu, arrow right to preview another theme, Esc restores afterT
-    await page.locator('#theme-btn').click();
-    await page.waitForSelector('#theme-menu:not([hidden]) .theme-opt', { timeout: 4000 });
-    await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(
-      (prev) => document.documentElement.dataset.theme !== prev,
-      afterT,
-      { timeout: 4000 }
-    );
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(
-      (expected) => document.getElementById('theme-menu').hidden && document.documentElement.dataset.theme === expected,
-      afterT,
-      { timeout: 4000 }
-    );
-
-    // Open theme menu, choose a dual-condition theme (mordant) with Enter
-    await page.locator('#theme-btn').click();
-    await page.waitForSelector('#theme-menu:not([hidden]) .theme-opt', { timeout: 4000 });
-    await page.keyboard.press('ArrowLeft');
-    const previewTheme = await page.evaluate(() => document.documentElement.dataset.theme);
-    await page.keyboard.press('Enter');
-    await page.waitForFunction(
-      (expected) => document.getElementById('theme-menu').hidden && document.documentElement.dataset.theme === expected,
-      previewTheme,
-      { timeout: 4000 }
-    );
+    await page.waitForFunction((prev) => document.documentElement.dataset.theme !== prev, startTheme, { timeout: 4000 });
+    await page.locator('#to-settings').click();
+    await page.locator('.look[data-id="proof"]').click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof', undefined, { timeout: 4000 });
   });
 
   // 5. D day/night, plus theme, light, and last place persisted on server across reload and fresh context
   await runner.check('Shell: D toggles day/night; theme, light, and last place persist across reload and fresh browser context', async () => {
-    // Switch to a dual-condition theme (tacet) via theme menu so day/night is guaranteed
-    await page.locator('#theme-btn').click();
-    await page.waitForSelector('#theme-menu:not([hidden]) .theme-opt[data-id="tacet"]', { timeout: 4000 });
-    await page.locator('#theme-menu .theme-opt[data-id="tacet"]').click();
+    // Switch to a dual-condition theme (tacet) in Settings so day/night is guaranteed
+    await page.locator('.look[data-id="tacet"]').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet', undefined, { timeout: 4000 });
 
     const beforeLight = await page.evaluate(() => document.documentElement.dataset.light);

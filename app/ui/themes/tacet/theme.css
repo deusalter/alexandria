@@ -133,159 +133,10 @@ html[data-theme=tacet] ::selection {
 }
 
 /* ---------- Navigation head: top horizontal engraved stave with boxed rehearsal marks 1–7 ---------- */
-html[data-theme=tacet] #head {
-  background: var(--head-bg);
-  border-bottom: 1.5px solid var(--ink);
-  box-shadow: inset 0 -4px 0 0 var(--head-bg), inset 0 -5px 0 0 color-mix(in srgb, var(--ink) 45%, transparent);
-}
-
-html[data-theme=tacet] .head-row {
-  gap: 18px;
-  padding: 0 18px 0 24px;
-}
-
-html[data-theme=tacet] .wordmark {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-weight: 500;
-  font-size: 22px;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-  padding-right: 12px;
-  border-right: 2px solid var(--ink);
-}
-
-html[data-theme=tacet] .places {
-  position: relative;
-  gap: 2px;
-  align-items: center;
-}
 
 /* Horizontal engraved stave line threading behind the boxed rehearsal marks */
-html[data-theme=tacet] .places::before {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 12px;
-  top: 50%;
-  height: 1px;
-  background: var(--rule);
-  z-index: 0;
-  pointer-events: none;
-}
-
-html[data-theme=tacet] .place {
-  position: relative;
-  z-index: 1;
-  height: 100%;
-  gap: 6px;
-  padding: 0 9px;
-  font-family: var(--f-label);
-  font-size: 13px;
-  color: var(--ink-soft);
-  opacity: 1;
-  background: transparent;
-}
-
-html[data-theme=tacet] .place .nm {
-  background: var(--head-bg);
-  padding: 2px 3px;
-}
 
 /* The open text's name breaks the stave line as the place name does; the line must not strike it through. */
-html[data-theme=tacet] #head .place .sub {
-  background: var(--head-bg);
-  padding: 2px 3px;
-}
-
-html[data-theme=tacet] .place .n {
-  display: inline-grid;
-  place-items: center;
-  width: 21px;
-  height: 21px;
-  border: 1.5px solid var(--ink);
-  background: var(--head-bg);
-  font-family: var(--f-display);
-  font-weight: 700;
-  font-size: 12.5px;
-  line-height: 1;
-  color: var(--ink);
-  opacity: 1;
-  flex: none;
-  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-
-html[data-theme=tacet] .place:hover {
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .place:hover .n {
-  border-color: var(--p-you);
-}
-
-html[data-theme=tacet] .place.here {
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .place.here .n {
-  background: var(--ink);
-  color: var(--ground);
-  border-color: var(--ink);
-}
-
-html[data-theme=tacet] .place.here .nm {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-weight: 600;
-  font-size: 15px;
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .place.here::after {
-  height: 2px;
-  bottom: 7px;
-  left: 9px;
-  right: 9px;
-  background: var(--p-you);
-}
-
-html[data-theme=tacet] .head-tools {
-  gap: 2px;
-}
-
-html[data-theme=tacet] .tool {
-  font-family: var(--f-label);
-  font-size: 12.5px;
-  padding: 6px 8px;
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .tool .lbl {
-  font-family: var(--f-display);
-  font-style: italic;
-  opacity: 0.72;
-}
-
-html[data-theme=tacet] #theme-name {
-  font-family: var(--f-display);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-@media (max-width: 1420px) {
-  html[data-theme=tacet] .head-row { gap: 8px; padding: 0 10px 0 12px; }
-  html[data-theme=tacet] .wordmark { font-size: 18px; padding-right: 8px; }
-  html[data-theme=tacet] .places { gap: 0; }
-  html[data-theme=tacet] .place { padding: 0 3px; gap: 3px; font-size: 12px; }
-  html[data-theme=tacet] .place .n { width: 18px; height: 18px; font-size: 11px; }
-  html[data-theme=tacet] .place .nm { padding: 1px 2px; }
-  html[data-theme=tacet] #head .place .sub { padding: 1px 2px; margin-left: 2px; }
-  html[data-theme=tacet] .place.here::after { left: 3px; right: 3px; }
-  html[data-theme=tacet] .place.here .nm { font-size: 13px; }
-  html[data-theme=tacet] .tool { padding: 6px 4px; font-size: 11.5px; }
-  html[data-theme=tacet] .tool .k { font-size: 10.5px; }
-  html[data-theme=tacet] #theme-name { letter-spacing: 0.01em; }
-}
 
 /* ---------- Place headings ---------- */
 html[data-theme=tacet] .where {
@@ -1587,18 +1438,6 @@ html[data-theme=tacet] .graph-btn {
 }
 
 /* ---------- Stamp, Hand, Keys, Menus, Toast ---------- */
-html[data-theme=tacet] #stamp {
-  background: var(--t-studio-leaf);
-  color: var(--ink);
-  border: 2px dashed var(--p-claude);
-  font-family: var(--f-label);
-  font-size: 12.5px;
-  padding: 8px 12px;
-}
-
-html[data-theme=tacet] #stamp[data-agent=codex] { border-color: var(--p-codex); }
-html[data-theme=tacet] #stamp[data-agent=antigravity] { border-color: var(--p-antigravity); }
-html[data-theme=tacet] #stamp b { font-family: var(--f-display); font-style: italic; font-size: 14px; }
 
 html[data-theme=tacet] .reading-body[data-arranged-by]::before {
   font-family: var(--f-display);
@@ -1613,7 +1452,6 @@ html[data-theme=tacet] .reading-body[data-arranged-by]::before {
 }
 
 html[data-theme=tacet] .menu,
-html[data-theme=tacet] #keys,
 html[data-theme=tacet] #hand,
 html[data-theme=tacet] .find-results {
   background: var(--t-studio-leaf);
@@ -1625,9 +1463,7 @@ html[data-theme=tacet] #hand {
   border-left: 2px solid var(--ink);
 }
 
-html[data-theme=tacet] #graph-menu small.of,
-html[data-theme=tacet] #theme-menu .tn small,
-html[data-theme=tacet] #theme-menu .light-opt small {
+html[data-theme=tacet] #graph-menu small.of {
   opacity: 1;
   color: var(--ink-soft);
 }

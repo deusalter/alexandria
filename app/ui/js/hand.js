@@ -255,8 +255,6 @@ hand.applyLayout = function () {
   const col = document.querySelector('.reading-body');
   const pageAgent = by.page || by.notes || by.glosses || by.chapters;
   if (col && pageAgent && !hand.holding) col.dataset.arrangedBy = agentName(pageAgent); else if (col) delete col.dataset.arrangedBy;
-  const tn = document.getElementById('theme-name');
-  if (tn) tn.dataset.chosenBy = by.theme && !hand.holding ? agentName(by.theme) : '';
   drawStamp();
 };
 
@@ -295,7 +293,7 @@ function sentence(d) {
         const ord = { chronological: 'chronological', reverse: 'newest first', kind: 'by kind', count: 'most notes first', title: 'by title' }[p.order] || p.order;
         if (p.list === 'notes') return `${a} opened Your notes in books` + (ord ? `, ordered ${ord}` : '');
         if (p.list === 'entries') return `${a} opened Journals, letters, conversations` + (ord ? `, ordered ${ord}` : '');
-        return `${a} arranged Your memory` + (ord ? `: ${ord}` : '');
+        return `${a} arranged Notes` + (ord ? `: ${ord}` : '');
       }
       if (surf === 'agent-memory') {
         const grp = { all: 'All', understanding: 'Believes', hypotheses: 'Testing', interpretations: 'Readings', research: 'Research' }[p.group] || p.group;
@@ -710,17 +708,12 @@ function drawStamp() {
   const agents = [...new Set(act.map(x => AGENT_ALIAS[x.d.agent]))];
   document.body.dataset.arranged = agents[agents.length - 1];
   s.hidden = false; s.dataset.agent = agents[agents.length - 1]; s.innerHTML = '';
-  // Held: one short phrase, nothing else. At rest: who arranged it, count/summary, and controls.
-  if (hand.holding) { s.append(h('b', null, 'As it was, before any agent'), h('span', { class: 'st-sep' }, ' · let go to return')); return; }
-  const surf = state.route.surface;
-  const pull = surf === 'library' && hand.layout.libraryPull;
-  const detail = pull && pull.label
-    ? ` · ${pull.label}`
-    : ` · ${act.length} change${act.length > 1 ? 's' : ''}`;
-  s.append(h('b', null, 'Arranged by ' + agents.map(agentName).join(' and ')), h('span', { class: 'st-sep' }, detail),
-    h('button', { type: 'button', class: 'st-btn step-btn', onclick: () => hand.stepBack(), title: 'Undo the last agent change' }, 'Step back'),
-    h('button', { type: 'button', class: 'st-btn', onclick: () => hand.toggle(true), title: 'The agents’ hand (H)' }, 'See them'),
-    holdBtn('Hold: as it was', 'st-btn hold-btn'));
+  // In the bar, on every place: whose it is (press it for the list), what was done, and the way back.
+  if (hand.holding) { s.append(h('span', { class: 'st-what' }, 'As it was')); return; }
+  const pull = state.route.surface === 'library' && hand.layout.libraryPull;
+  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agents.map(agentName).join(', ')),
+    h('span', { class: 'st-what' }, pull && pull.label ? pull.label : act.length + ' change' + (act.length > 1 ? 's' : '')),
+    h('button', { type: 'button', class: 'st-back', onclick: () => hand.stepBack() }, 'Step back'));
 }
 const STATUS = {
   superseded: 'Superseded by your choice.',

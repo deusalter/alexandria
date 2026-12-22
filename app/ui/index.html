@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="css/shell.css">
 <link rel="stylesheet" href="css/scale.css">
+<link rel="stylesheet" href="css/bar.css">
+<link rel="stylesheet" href="css/pieces.css">
 <link rel="stylesheet" href="themes/mordant/theme.css">
 <link rel="stylesheet" href="themes/zwischenraum/theme.css">
 <link rel="stylesheet" href="themes/proof/theme.css">
@@ -26,6 +28,7 @@
 <link rel="stylesheet" href="css/ask.css">
 <link rel="stylesheet" href="css/arrange.css">
 <link rel="stylesheet" href="css/graph.css">
+<link rel="stylesheet" href="css/settings.css">
 <script src="/api/corpus.js"></script>
 <script type="module" src="js/main.js"></script>
 </head>
@@ -44,30 +47,22 @@
 
 <div id="ornament" aria-hidden="true"></div>
 
-<header id="head" role="navigation" aria-label="Places">
+<header id="head" class="even">
   <button id="skip" type="button">Skip to the page</button>
-  <div class="head-row">
-    <a class="wordmark" href="#library" title="Alexandria: the Library">Alexandria</a>
-    <nav class="places" id="places"></nav>
-    <div class="head-tools">
-      <button class="tool" id="back" title="Back to where you were (Alt+←)"><span class="k">←</span> <span id="back-label">Back</span></button>
-      <button class="tool" id="goto-btn" title="Go to (G)" aria-label="Go to"><svg class="ico" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><span class="tw"> Go to</span></button>
-      <button class="tool" id="ask" title="Ask an agent about the selection or the line you are on (@)" aria-label="Ask an agent"><span class="k">@</span><span class="tw"> <span class="tl">Ask an agent</span><span class="ts">Ask</span></span></button>
-      <div class="switch" id="theme-switch">
-        <button class="tool" id="theme-btn" title="Theme, day and night (T, D)" aria-haspopup="true"><span class="lbl">Theme</span> <span id="theme-chip" aria-hidden="true"></span><span id="theme-name">Mordant</span> <span class="caret">▾</span></button>
-        <div class="menu" id="theme-menu" hidden></div>
-      </div>
-      <button class="tool" id="hand-btn" title="The agents’ hand: what the agents changed in the interface (H)" aria-label="Agents’ hand"><svg class="ico" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8V3.5a1 1 0 0 1 2 0V7M7 7V2.5a1 1 0 0 1 2 0V7M9 7V3.5a1 1 0 0 1 2 0V8M11 8V5.5a1 1 0 0 1 2 0V10a4.5 4.5 0 0 1-4.5 4.5h-.6A4 4 0 0 1 5 12.6L3.2 9.8a1 1 0 0 1 1.6-1.2L5 9"/></svg><span id="hand-count" class="tw"><span class="tl">Agents’ hand</span><span class="ts">Hand</span></span></button>
-      <button class="tool" id="keys-btn" title="Help and keys (?)" aria-label="Help"><span class="tw">Help </span><span class="k">?</span></button>
-    </div>
+  <button id="back" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3 4.5 8l5 5"/></svg></button>
+  <a class="wordmark" href="#library">Alexandria</a>
+  <nav id="places" aria-label="Places"></nav>
+  <div id="stamp" role="status" hidden></div>
+  <div id="tools">
+    <button id="to-search" class="tool" type="button">Search</button>
+    <button id="ask" class="tool" type="button">Ask</button>
+    <a id="to-settings" class="tool" href="#settings">Settings</a>
   </div>
 </header>
 
 <main id="main" tabindex="-1"></main>
 
 <aside id="hand" hidden aria-label="The agents' hand"></aside>
-<div id="stamp" hidden></div>
-<div id="keys" hidden></div>
 <div id="goto" hidden role="dialog" aria-label="Go to"></div>
 <div id="toast" hidden></div>
 </body>
