@@ -107,7 +107,7 @@ export function makeCiting(room) {
   }
   function offer(view) {
     if (dead) return; const now = view.hasFocus || box.contains(document.activeElement) ? look(view.state) : null; if (!now) { shut = null; return hide(); } if (shut === now.from) return hide();
-    if (!rows.length) { sources().then(() => offer(room.view()), () => {}); if (!known) return; }
+    if (!rows.length) { sources().then(() => { if (rows.length) offer(room.view()); }, () => {}); return hide(true); }
     const used = new Map(); for (const w of printed.works) used.set(w.id, 20); const same = at && at.from === now.from && at.query === now.query; at = now; list = match(rows, now.query, used).slice(0, MOST);
     if (!list.length) return hide(true); if (!same) on = 0; if (box.hidden) side(view); draw(view);
   }
