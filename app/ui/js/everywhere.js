@@ -2,7 +2,6 @@
    foot, for Settings; the place itself answers to them (ctx.onKey). */
 import { openAsk } from './ask.js';
 import { command } from './commands.js';
-import { withOverlay } from './loader.js';
 import { searchFor } from './search.js';
 import { hand } from './hand.js';
 import { graphHost } from './places/graph.js';
@@ -17,12 +16,12 @@ const piece = () => (state.route?.arg || lastText('studio') || '').split('/')[0]
 export function addEverywhere() {
   for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => go('#' + p.id) });
   const all = [
-    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => withOverlay('search', () => searchFor(true), 'finder') },
+    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
     { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
     { id: 'sources', name: 'Sources', group: 'Everywhere', run: () => go('#sources') },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
-    { id: 'questions', name: 'Questions', group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#questions/' + piece()) },
+    { id: 'questions', name: 'Questions', group: 'Everywhere', run: () => { const id = ((state.route?.surface === 'studio' ? state.route?.arg : lastText('studio')) || '').split('/')[0]; go(/^ms-[^/]+$/.test(id) ? '#questions/' + id : '#questions'); } },
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 

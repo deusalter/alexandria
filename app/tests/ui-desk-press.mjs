@@ -62,6 +62,17 @@ const checks = [
   () => check('why the pages could not be drawn is told in the server’s own words', async () => {
     const { a, p } = await open(); await ready(p, 'pdf'); fs.rmSync(path.join(a.dir, 'manuscripts', MS), { recursive: true }); await p.click('.press-kinds [data-id=epub]'); await p.waitForFunction(() => /could not be drawn/.test(document.querySelector('.press-say').textContent)); ok(/not found/i.test(await p.textContent('.press-say')), await p.textContent('.press-say'));
   }),
+  () => check('Markdown leaves quote links out by default and keeps them when Quote links is set to Kept', async () => {
+    const MARKED = { title: 'Quoted Draft', chapters: [{ n: 1, title: 'One', text: 'He said “memory” [@plato, 275a]<!-- ax-quote id="q-1" work="w-plato" text="t-plato-1" block="t-plato-1:1" -->.\n' }] };
+    const { p } = await open(MARKED); await ready(p, 'pdf'); await p.click('.press-kinds [data-id=markdown]'); await ready(p, 'markdown');
+    const [d1] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), p.click('.press-do .primary')]);
+    const cleanMd = fs.readFileSync(await d1.path(), 'utf8');
+    ok(!cleanMd.includes('ax-quote'), 'default Markdown export strips ax-quote');
+    await p.click('.press-ask:has-text("Quote links") button'); await p.click('.press-ask [role=menuitemradio]:has-text("Kept")'); await ready(p, 'markdown');
+    const [d2] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), p.click('.press-do .primary')]);
+    const keptMd = fs.readFileSync(await d2.path(), 'utf8');
+    ok(keptMd.includes('<!-- ax-quote id="q-1"'), 'Quote links: Kept preserves ax-quote');
+  }),
   () => check('a name that could not be kept is said, once, and nothing is saved without it', async () => {
     const { p } = await open(); await ready(p, 'pdf'); let asked = 0, made = 0; await p.route('**/api/manuscripts/**', (r) => r.request().method() === 'PATCH' ? (asked++, r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })) : r.continue()); p.on('request', (r) => { if (r.url().includes('/api/export/manuscript/')) made++; });
     await p.fill('.press-by', 'Ada Marsh'); await p.click('.press-do .primary'); await p.waitForFunction(() => /name could not be kept\. The disk is full/.test(document.querySelector('.press-say').textContent)); await p.waitForTimeout(200); equal([asked, made], [1, 0], 'asked once, nothing saved');

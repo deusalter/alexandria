@@ -1,7 +1,7 @@
 /* The daybook: your days, newest first, with what you wrote beside a book standing on the day you wrote it.
    Today is always open. An older day opens for writing where you press it, on the words exactly as its file has them. */
 import { A, AGENTS, agentName, api, refresh } from '../archive.js';
-import { emit } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
@@ -9,6 +9,7 @@ import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
+import { twoOfDay, versionHref } from '../versions.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -187,6 +188,15 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
         h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library'),
       ),
     );
+  // A day two computers wrote on leads to both.
+  const marks = () => at.forEach(({ row }) => {
+    const c = twoOfDay(row.dataset.id === 'today' ? own && own.id : row.dataset.id), link = row.querySelector('.db-two');
+    if (c && link) link.href = versionHref(c);
+    else if (c) row.querySelector('.db-date, div').append(h('a', { class: 'db-two', href: versionHref(c) }, 'Two versions'));
+    else link?.remove();
+  });
+  marks();
+  P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
   if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
   if (entry) {
@@ -199,7 +209,40 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // Left open overnight, the page turns when you come back to it.
   const turn = () => iso() !== today && !P.leaf.contains(document.activeElement) && redraw();
   addEventListener('focus', turn);
-  P.stop.push(() => removeEventListener('focus', turn));
+
+  // Redraw when an entry is added outside this page (for instance from the quick-note slip),
+  // without interrupting anything currently being typed here.
+  let stale = false;
+  const editingHere = () =>
+    Boolean(
+      P.leaf.contains(document.activeElement) &&
+      document.activeElement?.closest?.('textarea, input, [contenteditable="true"], .sheet-edit')
+    );
+  const offArchive = on('archive:changed', e => {
+    const changes = e?.changes || [];
+    if (changes.length && !changes.some(c => c.kind === 'memory')) return;
+    if (changes.length && changes.every(c => c.kind === 'memory' && (kept.has(c.id) || (fresh && fresh.id === c.id)))) return;
+    if (editingHere()) {
+      stale = true;
+      return;
+    }
+    redraw();
+  });
+  const onFocusOut = () => {
+    if (!stale) return;
+    queueMicrotask(() => {
+      if (stale && P.leaf.isConnected && !editingHere()) {
+        stale = false;
+        redraw();
+      }
+    });
+  };
+  P.leaf.addEventListener('focusout', onFocusOut);
+  P.stop.push(() => {
+    removeEventListener('focus', turn);
+    offArchive();
+    P.leaf.removeEventListener('focusout', onFocusOut);
+  });
 }
 /** Puts days in the order an agent asked for, and says what each is headed by. */
 function grouped(days, order) {
@@ -226,7 +269,7 @@ async function follow(target) {
   if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/'));
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
-const plain = {
+export const plain = {
   link: (t, s) => h('a', { class: 'wl', href: '#human-memory', onclick: e => (e.preventDefault(), follow(t)) }, s),
   tag: t => '#' + t,
   address: (u, kids) =>

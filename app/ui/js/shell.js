@@ -8,7 +8,6 @@ import { h, twin } from './dom.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
-import { ensurePlace, ensureTheme, isKnownPlace, isPlaceLoaded, isThemeLoaded, scheduleIdlePreload } from './loader.js';
 import { drawFurniture } from './page.js';
 import { places } from './places/index.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
@@ -16,13 +15,17 @@ import { fitScale } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { drawUnsent, startUnsent } from './unsent.js';
+import { look } from './versions.js';
 
 // ---------- the bar ----------
 // Whatever a theme's faces do, the bar fits: it is measured as drawn and takes the first step that holds (bar.css).
 function fitHead() {
   const html = document.documentElement, head = document.getElementById('head');
   const last = document.getElementById('to-settings'), room = el => parseFloat(getComputedStyle(el).paddingRight);
+  delete html.dataset.hangs;
   for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1) return; }
+  if (!document.getElementById('stamp').hidden) html.dataset.hangs = '';
 }
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio' }; // screens of a place, marked in the bar as that place
@@ -36,6 +39,7 @@ function drawHead() {
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
   b.title = label + ' (' + keyLabel('Alt ←') + ')'; b.setAttribute('aria-label', label);
+  drawUnsent();
   fitHead();
 }
 
@@ -53,33 +57,9 @@ function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
   slot('ornament', ornament, { surface: state.route.surface, light: state.light });
 }
-let renderSeq = 0;
 function render({ restore = null, keepScroll = false } = {}) {
   const r = state.route, main = document.getElementById('main');
-  const surface = isKnownPlace(r.surface) ? r.surface : 'library';
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
-  if (!isThemeLoaded(state.theme) || !isPlaceLoaded(surface)) {
-    // Tear down the departing place and clear #main right away so stale async work or selectors cannot observe the old place.
-    const saved = restore != null ? restore : keep;
-    if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
-    clearPlaceKeys();
-    main.innerHTML = '';
-    document.documentElement.dataset.surface = r.surface;
-    drawHead();
-    const seq = ++renderSeq;
-    const arriving = Promise.all([ensureTheme(state.theme), ensurePlace(surface)]).then(() => {
-      if (seq !== renderSeq) return;
-      render({ restore: saved, keepScroll: false });
-    }).catch(e => {
-      if (seq !== renderSeq) return;
-      console.error(e);
-      state.place = {};
-      main.replaceChildren(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
-    });
-    state.place = { arriving };
-    return;
-  }
-  ++renderSeq;
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw();
   if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
@@ -87,7 +67,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   state.about = null;
   clearPlaceKeys();
   main.innerHTML = '';
-  try { state.place = (places[surface] || places.library).mount(main, r, ctx) || {}; }
+  try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
   catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
   drawHead();
   drawOrnament();
@@ -99,7 +79,6 @@ function render({ restore = null, keepScroll = false } = {}) {
   // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
   if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
   document.body.classList.remove('quiet');
-  scheduleIdlePreload();
 }
 
 function rememberPlace() {
@@ -138,6 +117,7 @@ function wireHead() {
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.
   document.fonts.addEventListener('loadingdone', fitHead);
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
+  new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
   let lastTypingPing = 0;
   const noteTyping = () => {
@@ -160,7 +140,7 @@ export function start() {
   if (fresh) store.forget();
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
-  wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme), { silent: true });
+  wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
   on('route', render);
@@ -169,5 +149,7 @@ export function start() {
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh });
+  startUnsent();
   goOnAdding();
+  look();
 }

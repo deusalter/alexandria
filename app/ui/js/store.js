@@ -2,18 +2,137 @@
    beside the archive, and hands it over in /api/start.js before the page is drawn. */
 import { api } from './archive.js';
 
+const META = window.ALEXANDRIA_STATE_META || {};
+const ARCHIVE = typeof META.archive === 'string' && META.archive ? META.archive : 'default';
+const PENDING_KEY = 'alexandria:state-pending:' + ARCHIVE;
+const SEQ_KEY = 'alexandria:state-seq:' + ARCHIVE;
+const FRESH = new URLSearchParams(location.search).has('fresh');
+const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
+const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+
 let memory = { ...window.ALEXANDRIA_STATE };
 const timers = Object.create(null);
-const unsent = new Set();        // keys whose value the server has not been told yet
-const inFlight = new Set();      // keys currently being sent, so a closing tab does not drop them
-let sending = Promise.resolve(); // one after the other, so that an older value never arrives last
+const unsent = new Set();           // keys whose value the server has not been told yet
+const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
+const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
+let seqFloor = typeof META.seq === 'number' && Number.isSafeInteger(META.seq) && META.seq > 0 ? META.seq : 0;
+let sending = Promise.resolve();    // one after the other, so that an older value never arrives last
+
+function readPending() {
+  try {
+    const raw = localStorage.getItem(PENDING_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+
+function writePending(map) {
+  try {
+    if (Object.keys(map).length === 0) localStorage.removeItem(PENDING_KEY);
+    else localStorage.setItem(PENDING_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function nextSeq() {
+  let cur = seqFloor;
+  try {
+    const stored = Number(localStorage.getItem(SEQ_KEY));
+    if (Number.isSafeInteger(stored) && stored > cur) cur = stored;
+  } catch {}
+  const next = Math.max(Date.now() * 1000, cur + 1);
+  seqFloor = next;
+  try { localStorage.setItem(SEQ_KEY, String(next)); } catch {}
+  return next;
+}
+
+function savePending(key, value, seq) {
+  const map = readPending();
+  const prev = map[key];
+  if (prev && typeof prev.s === 'number' && prev.s > seq) return;
+  map[key] = value === undefined ? { s: seq } : { v: value, s: seq };
+  writePending(map);
+}
+
+function clearPending(key, seq) {
+  const map = readPending();
+  const cur = map[key];
+  if (!cur || typeof cur.s !== 'number' || cur.s <= seq) {
+    if (key in map) {
+      delete map[key];
+      writePending(map);
+    }
+  }
+}
+
+const canKeepalive = payload => {
+  try {
+    const s = JSON.stringify(payload);
+    return encoder ? encoder.encode(s).length <= 48000 : s.length <= 20000;
+  } catch { return false; }
+};
+
+async function send(key, opts) {
+  if (!unsent.delete(key)) return;
+  const value = memory[key];
+  const seq = keySeq[key];
+  const payload = seq ? { key, value, seq } : { key, value };
+  const reqOpts = opts || (canKeepalive(payload) ? { keepalive: true } : undefined);
+  inFlight.add(key);
+  try {
+    await api('PUT', '/api/state', payload, reqOpts);
+    if (seq) clearPending(key, seq);
+  } catch (err) {
+    if (err && (err.status === 400 || err.status === 413)) {
+      if (seq) clearPending(key, seq);
+    } else if (keySeq[key] === seq) {
+      unsent.add(key);
+    }
+    throw err;
+  } finally {
+    inFlight.delete(key);
+  }
+}
+
+// Recover unconfirmed writes kept in localStorage across a quick reload or reopen, and drop confirmed ones.
+if (!FRESH) {
+  const serverKeys = META.keys && typeof META.keys === 'object' ? META.keys : {};
+  const pending = readPending();
+  let changed = false;
+  const replay = [];
+  for (const [k, entry] of Object.entries(pending)) {
+    if (FORBIDDEN.has(k) || !entry || typeof entry.s !== 'number' || !Number.isSafeInteger(entry.s) || entry.s <= 0) {
+      delete pending[k];
+      changed = true;
+      continue;
+    }
+    if (entry.s > seqFloor) seqFloor = entry.s;
+    const confirmed = typeof serverKeys[k] === 'number' ? serverKeys[k] : 0;
+    if (entry.s <= confirmed) {
+      delete pending[k];
+      changed = true;
+    } else {
+      if ('v' in entry) memory[k] = entry.v;
+      else delete memory[k];
+      keySeq[k] = entry.s;
+      unsent.add(k);
+      replay.push(k);
+    }
+  }
+  if (changed) writePending(pending);
+  for (const k of replay) sending = sending.then(() => send(k)).catch(() => {});
+}
 
 export const store = {
   get(key, fallback) { return key in memory ? memory[key] : fallback; },
   /** Whether a saved reading place exists for this chapter. */
   hasPlace(textId) { return Object.entries(memory).some(([k, v]) => k.startsWith('place.') && v && v.textId === textId); },
   set(key, value, { immediate = false } = {}) {
-    memory[key] = value;
+    if (FORBIDDEN.has(key)) return;
+    const seq = nextSeq();
+    if (value === undefined) delete memory[key];
+    else memory[key] = value;
+    keySeq[key] = seq;
+    savePending(key, value, seq);
     unsent.add(key);
     clearTimeout(timers[key]);
     if (immediate) {
@@ -23,27 +142,21 @@ export const store = {
     timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
-  forget() { memory = {}; },
+  forget() {
+    memory = {};
+    for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
+    unsent.clear();
+    for (const k of Object.keys(keySeq)) delete keySeq[k];
+  },
 };
-
-const canKeepalive = (key, value) => {
-  try { return JSON.stringify({ key, value }).length <= 32768; } catch { return false; }
-};
-
-async function send(key, opts) {
-  if (!unsent.delete(key)) return;
-  const value = memory[key];
-  const reqOpts = opts || (canKeepalive(key, value) ? { keepalive: true } : undefined);
-  inFlight.add(key);
-  try { await api('PUT', '/api/state', { key, value }, reqOpts); }
-  finally { inFlight.delete(key); }
-}
 
 // The window closes: whatever is still waiting or in flight goes now, and outlives the page.
 addEventListener('pagehide', () => {
   for (const key of new Set([...unsent, ...inFlight])) {
     clearTimeout(timers[key]);
     unsent.add(key);
-    send(key, canKeepalive(key, memory[key]) ? { keepalive: true } : undefined).catch(() => {});
+    const seq = keySeq[key];
+    const payload = seq ? { key, value: memory[key], seq } : { key, value: memory[key] };
+    send(key, canKeepalive(payload) ? { keepalive: true } : undefined).catch(() => {});
   }
 });

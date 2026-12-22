@@ -532,9 +532,17 @@ await check('Research projects and notes persist in plain files, preserve hand-w
     assert.ok(delProj.trashedTo.startsWith('trash/scholar/projects/'));
     assert.equal(await getProject(archiveDir, proj.id), null);
 
-    // Issue #37: re-creating a project with the exact same title after trashing never reuses the old project id
+    // Issue #37: re-creating a project with the exact same title after trashing never reuses the old project id,
+    // while an explicit caller-supplied id matching a trashed project is allowed (and active duplicates still 409).
     const recreatedProj = await createProject(archiveDir, { title: 'Memory and Writing' });
-    assert.notEqual(recreatedProj.id, proj.id, 'Trashed project ID must never be reused');
+    assert.notEqual(recreatedProj.id, proj.id, 'Trashed project ID must never be reused automatically');
+
+    const explicitProj = await createProject(archiveDir, { id: proj.id, title: 'Memory and Writing (Restored ID)' });
+    assert.equal(explicitProj.id, proj.id, 'Explicit ID matching only a trashed project should succeed');
+    await assert.rejects(
+      () => createProject(archiveDir, { id: proj.id, title: 'Active Duplicate' }),
+      (e) => e && e.statusCode === 409
+    );
   });
 });
 
