@@ -23,6 +23,10 @@ const __dir = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APP_DIR = path.resolve(__dir, '..');
 const ALL_GRAPHS = ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'];
 const ALL_METRICS = ['open', 'chapter', 'place', 'search', 'memory', 'graph', 'idle'];
+const VALID_THEMES = [
+  'mordant', 'zwischenraum', 'proof', 'habitus', 'engine',
+  'legenda', 'glossa', 'fairsheet', 'selvedge', 'tacet', 'lucubration',
+];
 
 const USAGE = `Usage:
   node scripts/bench.mjs [--archive <dir>] [--books <N>] [--theme <name>]
@@ -132,7 +136,11 @@ export function parseBenchArgs(argv, defaultAppDir = DEFAULT_APP_DIR) {
       }
       opts.books = n;
     } else if (flag === '--theme') {
-      opts.theme = String(rawVal).trim() || 'mordant';
+      const t = String(rawVal).trim().toLowerCase();
+      if (!VALID_THEMES.includes(t)) {
+        throw new Error(`Unknown theme "${rawVal}". Valid themes: ${VALID_THEMES.join(', ')}.`);
+      }
+      opts.theme = t;
     } else if (flag === '--runs') {
       const n = Number(rawVal);
       if (!Number.isInteger(n) || n < 1 || n > 50) {
@@ -294,9 +302,24 @@ async function sampleProcessTreeWindows(rootPids, sampleCount = 1, intervalMs = 
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
+function readLinuxProcCpuMs(pid) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const rparen = stat.lastIndexOf(')');
+    if (rparen === -1) return null;
+    const fields = stat.slice(rparen + 2).split(' ');
+    // fields[11] = utime, fields[12] = stime (in clock ticks, typically 100 Hz on Linux)
+    const ticks = (Number(fields[11]) || 0) + (Number(fields[12]) || 0);
+    return (ticks / 100) * 1000;
+  } catch {
+    return null;
+  }
+}
+
 async function sampleProcessTreePosix(rootPids, sampleCount = 1, intervalMs = 1000) {
   const roots = new Set(rootPids.filter((p) => Number.isInteger(p) && p > 0));
   if (!roots.size) return [];
+  const useProc = process.platform === 'linux' && fs.existsSync('/proc/self/stat');
   const samples = [];
   for (let s = 0; s < sampleCount; s++) {
     if (s > 0) await new Promise((r) => setTimeout(r, intervalMs));
@@ -309,7 +332,8 @@ async function sampleProcessTreePosix(rootPids, sampleCount = 1, intervalMs = 10
       const pid = Number(m[1]);
       const ppid = Number(m[2]);
       const rssBytes = Number(m[3]) * 1024;
-      const cpuMs = parsePosixCpuTime(m[4]);
+      const procCpu = useProc ? readLinuxProcCpuMs(pid) : null;
+      const cpuMs = procCpu != null ? procCpu : parsePosixCpuTime(m[4]);
       byId.set(pid, { pid, ppid, rssBytes, cpuMs });
       if (!byParent.has(ppid)) byParent.set(ppid, []);
       byParent.get(ppid).push(pid);
@@ -458,7 +482,24 @@ async function launchBenchBrowser() {
   });
 }
 
+async function blockArchiveWrites(ctx) {
+  // Never mutate a real archive (state.json, last reading place, etc.) while benchmarking.
+  await ctx.route('**/api/**', (route) => {
+    const req = route.request();
+    const method = req.method().toUpperCase();
+    if (method === 'GET' || method === 'HEAD') return route.continue();
+    const urlPath = new URL(req.url()).pathname;
+    if (method === 'POST' && urlPath === '/api/session/ticket') return route.continue();
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json; charset=utf-8',
+      body: JSON.stringify({ ok: true, state: {} }),
+    });
+  });
+}
+
 async function authContext(ctx, srv) {
+  await blockArchiveWrites(ctx);
   await ctx.addInitScript(({ token, origin }) => {
     if (window.location.origin === origin) {
       window.localStorage.setItem('alexandria.token', token);
@@ -569,6 +610,7 @@ async function measureOpen(appDir, archiveDir, browser, theme, runs) {
   for (let i = 0; i < openRuns; i++) {
     const srv = await startBenchServer(appDir, archiveDir);
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await blockArchiveWrites(ctx);
     try {
       const page = await ctx.newPage();
       let reqCount = 0;
@@ -578,7 +620,8 @@ async function measureOpen(appDir, archiveDir, browser, theme, runs) {
         const cl = Number(res.headers()['content-length'] || 0);
         if (cl > 0) bytes += cl;
       });
-      const targetUrl = `${srv.baseUrl}/?token=${encodeURIComponent(srv.token)}&theme=${encodeURIComponent(theme)}&light=day#library`;
+      // Pass fresh=1 so Open always measures landing on the Library regardless of saved lastPlace in state.json.
+      const targetUrl = `${srv.baseUrl}/?token=${encodeURIComponent(srv.token)}&theme=${encodeURIComponent(theme)}&light=day&fresh=1`;
       const p0 = performance.now();
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => {
@@ -612,7 +655,7 @@ async function measureOpen(appDir, archiveDir, browser, theme, runs) {
   };
 }
 
-async function measureNextChapter(srv, page, corpus, runs) {
+async function measureNextChapter(srv, page, corpus, runs, theme) {
   // Pick a book with at least runs + 1 chapters (or the most chapters available).
   let chosenWork = null;
   let chapters = [];
@@ -639,7 +682,7 @@ async function measureNextChapter(srv, page, corpus, runs) {
 
   const samples = [];
   const c0 = cpuSnapshot();
-  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day#reader/${encodeURIComponent(chapters[0])}`, {
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=${encodeURIComponent(theme)}&light=day&fresh=1#reader/${encodeURIComponent(chapters[0])}`, {
     waitUntil: 'load',
   });
   await page.waitForSelector('.page.reader .blk', { timeout: 15000 });
@@ -679,13 +722,13 @@ async function measureNextChapter(srv, page, corpus, runs) {
   return { stats: summarize(samples), load, details: { workId: chosenWork.id, steps } };
 }
 
-async function measurePlaces(srv, page, runs) {
+async function measurePlaces(srv, page, runs, theme) {
   const sequence = ['library', 'reader', 'studio', 'human-memory', 'agent-memory', 'discovery'];
   const samples = [];
   const byPlace = {};
   const c0 = cpuSnapshot();
 
-  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day#library`, { waitUntil: 'load' });
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=${encodeURIComponent(theme)}&light=day&fresh=1#library`, { waitUntil: 'load' });
   await page.waitForSelector('.page.library', { timeout: 15000 });
 
   const totalSteps = Math.max(sequence.length, runs * 2);
@@ -718,12 +761,12 @@ async function measurePlaces(srv, page, runs) {
   return { stats: summarize(samples), load, details: { perPlace } };
 }
 
-async function measureSearch(srv, page, corpus, runs) {
+async function measureSearch(srv, page, corpus, runs, theme) {
   const words = await pickSearchWords(srv, corpus, Math.max(runs, 5));
   const samples = [];
   const c0 = cpuSnapshot();
 
-  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day#library`, { waitUntil: 'load' });
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=${encodeURIComponent(theme)}&light=day&fresh=1#library`, { waitUntil: 'load' });
   await page.waitForSelector('#to-search', { timeout: 15000 });
   await page.click('#to-search');
   await page.waitForSelector('#finder input[role="combobox"]', { timeout: 5000 });
@@ -913,7 +956,11 @@ async function sampleMemoryBreakdown(srvPid, browserMap) {
   return { server, renderer: browserTotal, gpu: 0, browserOther: 0, total: server + browserTotal };
 }
 
-async function measureMemory(srv, browser, page, soakSec) {
+async function measureMemory(srv, browser, page, soakSec, theme) {
+  if (!page.url() || page.url() === 'about:blank') {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=${encodeURIComponent(theme)}&light=day&fresh=1#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library', { timeout: 15000 });
+  }
   const c0 = cpuSnapshot();
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Performance.enable');
@@ -964,9 +1011,9 @@ async function measureMemory(srv, browser, page, soakSec) {
   };
 }
 
-async function measureIdleCpu(srv, browser, page) {
+async function measureIdleCpu(srv, browser, page, theme) {
   // Settle on Library with nothing moving.
-  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day#library`, { waitUntil: 'load' });
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=${encodeURIComponent(theme)}&light=day&fresh=1#library`, { waitUntil: 'load' });
   await page.waitForSelector('.page.library', { timeout: 15000 });
   await page.waitForTimeout(800);
 
@@ -1024,10 +1071,18 @@ async function runBenchmarkOnce(appDir, archiveDir, opts) {
   const results = {};
   let counts = null;
 
+  const safeRun = async (key, fn) => {
+    try {
+      results[key] = await fn();
+    } catch (err) {
+      results[key] = { stats: summarize([]), load: null, details: {}, error: err && err.message ? err.message : String(err) };
+    }
+  };
+
   try {
     // 1. Open to Library (restarts server cleanly per trial)
     if (want.has('open')) {
-      results.open = await measureOpen(appDir, archiveDir, browser, opts.theme, opts.runs);
+      await safeRun('open', () => measureOpen(appDir, archiveDir, browser, opts.theme, opts.runs));
     }
 
     // Start one server for the remaining interactive measures.
@@ -1041,22 +1096,22 @@ async function runBenchmarkOnce(appDir, archiveDir, opts) {
     const page = await ctx.newPage();
 
     if (want.has('chapter')) {
-      results.chapter = await measureNextChapter(srv, page, corpus, opts.runs);
+      await safeRun('chapter', () => measureNextChapter(srv, page, corpus, opts.runs, opts.theme));
     }
     if (want.has('place')) {
-      results.place = await measurePlaces(srv, page, opts.runs);
+      await safeRun('place', () => measurePlaces(srv, page, opts.runs, opts.theme));
     }
     if (want.has('search')) {
-      results.search = await measureSearch(srv, page, corpus, opts.runs);
+      await safeRun('search', () => measureSearch(srv, page, corpus, opts.runs, opts.theme));
     }
     if (want.has('graph')) {
-      results.graph = await measureGraphs(srv, browser, opts.graphs);
+      await safeRun('graph', () => measureGraphs(srv, browser, opts.graphs));
     }
     if (want.has('memory')) {
-      results.memory = await measureMemory(srv, browser, page, opts.soak);
+      await safeRun('memory', () => measureMemory(srv, browser, page, opts.soak, opts.theme));
     }
     if (want.has('idle')) {
-      results.idle = await measureIdleCpu(srv, browser, page);
+      await safeRun('idle', () => measureIdleCpu(srv, browser, page, opts.theme));
     }
 
     return {
@@ -1115,8 +1170,9 @@ export function formatReport(report) {
   lines.push('');
 
   const rows = [['Measure', 'Budget', 'Middle', 'Spread', 'Load', 'Check']];
-  const pushRow = (name, budgetStr, valStr, spreadStr, load, ok) => {
-    rows.push([name, budgetStr, valStr, spreadStr, formatLoad(load), ok == null ? '-' : ok ? 'ok' : 'OVER']);
+  const pushRow = (name, budgetStr, valStr, spreadStr, load, ok, errMsg) => {
+    const status = errMsg ? `ERR (${errMsg.slice(0, 36)})` : ok == null ? '-' : ok ? 'ok' : 'OVER';
+    rows.push([name, budgetStr, valStr, spreadStr, formatLoad(load), status]);
   };
 
   if (r.open) {
@@ -1127,7 +1183,8 @@ export function formatReport(report) {
       fmtMs(m),
       fmtSpread(r.open.stats, 'ms'),
       r.open.load,
-      Number.isFinite(m) ? m <= budget.openMs : null
+      Number.isFinite(m) ? m <= budget.openMs : null,
+      r.open.error
     );
   }
   if (r.chapter) {
@@ -1138,7 +1195,8 @@ export function formatReport(report) {
       fmtMs(m),
       fmtSpread(r.chapter.stats, 'ms'),
       r.chapter.load,
-      Number.isFinite(m) ? m <= budget.chapterMs : null
+      Number.isFinite(m) ? m <= budget.chapterMs : null,
+      r.chapter.error
     );
   }
   if (r.place) {
@@ -1149,7 +1207,8 @@ export function formatReport(report) {
       fmtMs(m),
       fmtSpread(r.place.stats, 'ms'),
       r.place.load,
-      Number.isFinite(m) ? m <= budget.placeMs : null
+      Number.isFinite(m) ? m <= budget.placeMs : null,
+      r.place.error
     );
   }
   if (r.search) {
@@ -1160,19 +1219,21 @@ export function formatReport(report) {
       fmtMs(m),
       fmtSpread(r.search.stats, 'ms'),
       r.search.load,
-      Number.isFinite(m) ? m <= budget.searchMs : null
+      Number.isFinite(m) ? m <= budget.searchMs : null,
+      r.search.error
     );
   }
   if (r.memory) {
     const m = r.memory.stats.median;
-    const suffix = r.memory.details.soakSec >= 600 ? ' (10 min)' : r.memory.details.soakSec > 0 ? ` (${r.memory.details.soakSec}s)` : ' (after run)';
+    const suffix = r.memory.details?.soakSec >= 600 ? ' (10 min)' : r.memory.details?.soakSec > 0 ? ` (${r.memory.details.soakSec}s)` : ' (after run)';
     pushRow(
       'Memory, server and page together' + suffix,
       `${budget.memoryMb} MB`,
       Number.isFinite(m) ? `${Math.round(m)} MB` : '-',
       fmtSpread(r.memory.stats, 'mb'),
       r.memory.load,
-      Number.isFinite(m) ? m <= budget.memoryMb : null
+      Number.isFinite(m) ? m <= budget.memoryMb : null,
+      r.memory.error
     );
   }
   if (r.graph && !r.graph.details?.skipped) {
@@ -1184,7 +1245,8 @@ export function formatReport(report) {
       Number.isFinite(m) ? `${m.toFixed(1)} fps` : '-',
       fmtSpread(r.graph.stats, 'fps'),
       r.graph.load,
-      Number.isFinite(m) ? m >= budget.graphFps - 2 : null
+      Number.isFinite(m) ? m >= budget.graphFps - 2 : null,
+      r.graph.error
     );
   }
   if (r.idle) {
@@ -1195,7 +1257,8 @@ export function formatReport(report) {
       Number.isFinite(m) ? `${m.toFixed(2)}%` : '-',
       fmtSpread(r.idle.stats, 'pct'),
       r.idle.load,
-      Number.isFinite(m) ? m < budget.idleCpuPct : null
+      Number.isFinite(m) ? m < budget.idleCpuPct : null,
+      r.idle.error
     );
   }
 
@@ -1203,7 +1266,7 @@ export function formatReport(report) {
   lines.push('');
 
   // Breakdown details
-  if (r.open?.details) {
+  if (r.open?.details?.serverBootMs) {
     const d = r.open.details;
     lines.push(
       `Open breakdown: server boot ${fmtMs(d.serverBootMs.median)}, page load ${fmtMs(d.pageLoadMs.median)}, ${d.requests} requests, ${d.transferKb} KB transferred.`
@@ -1213,7 +1276,7 @@ export function formatReport(report) {
     const parts = Object.entries(r.place.details.perPlace).map(([k, v]) => `${k} ${Math.round(v)} ms`);
     lines.push(`Places: ${parts.join(', ')}.`);
   }
-  if (r.memory?.details) {
+  if (r.memory?.details && r.memory.details.serverMb != null) {
     const d = r.memory.details;
     const parts = [`server ${d.serverMb} MB`, `browser ${d.browserMb} MB`];
     if (d.rendererMb || d.gpuMb) {
@@ -1226,7 +1289,7 @@ export function formatReport(report) {
     const parts = Object.entries(r.graph.details.perGraph).map(([g, v]) => `${g} ${v.median} fps (${v.min}-${v.max})`);
     lines.push(`Graphs (1920x1080): ${parts.join(', ')}.`);
   }
-  if (r.idle?.details) {
+  if (r.idle?.details?.oneCorePct) {
     const d = r.idle.details;
     lines.push(`Idle detail: ${d.oneCorePct.median.toFixed(2)}% of one core, ${d.rafsIn3s} rAFs in 3 s.`);
   }
@@ -1263,8 +1326,10 @@ function formatComparison(nameA, nameB, roundsA, roundsB) {
     const diff = sB.median - sA.median;
     const pct = sA.median > 0 ? (diff / sA.median) * 100 : 0;
     const sign = diff > 0 ? '+' : '';
+    const minAbs = { ms: 5, mb: 5, fps: 2, pct: 0.2 }[unit] || 0;
+    const significant = Math.abs(pct) >= 5 && Math.abs(diff) >= minAbs;
     const better = lowerIsBetter ? diff < 0 : diff > 0;
-    const deltaStr = `${sign}${fmtVal(diff, unit)} (${sign}${pct.toFixed(1)}%${Math.abs(pct) >= 2 ? (better ? ' better' : ' worse') : ''})`;
+    const deltaStr = `${sign}${fmtVal(diff, unit)} (${sign}${pct.toFixed(1)}%${significant ? (better ? ' better' : ' worse') : ''})`;
     rows.push([
       label,
       `${fmtVal(sA.median, unit)} (${fmtVal(sA.min, unit)}–${fmtVal(sA.max, unit)})`,

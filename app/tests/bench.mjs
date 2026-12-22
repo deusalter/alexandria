@@ -46,6 +46,7 @@ await check('parseBenchArgs rejects invalid options', () => {
   assert.throws(() => parseBenchArgs(['--books', '0']), /between 1 and 10000/);
   assert.throws(() => parseBenchArgs(['--graphs', 'unknown']), /Unknown graph/);
   assert.throws(() => parseBenchArgs(['--only', 'nope']), /Unknown measure/);
+  assert.throws(() => parseBenchArgs(['--theme', 'nosuchtheme']), /Unknown theme/);
   assert.throws(() => parseBenchArgs(['--runs']), /Missing value/);
 });
 
@@ -97,6 +98,20 @@ await check('formatReport prints all seven budget rows with spread and load', ()
   assert.match(text, /Processor while nothing moves/);
   assert.match(text, /24% cpu/);
   assert.equal(BUDGETS.large.openMs, 2000);
+});
+
+await check('formatReport preserves passing rows when one measure fails', () => {
+  const load = { cpuPct: 12.0, load1m: null, cores: 8 };
+  const text = formatReport({
+    counts: { works: 0, texts: 0, annotations: 0 },
+    theme: 'mordant',
+    results: {
+      open: { stats: summarize([400]), load, details: { serverBootMs: summarize([200]), pageLoadMs: summarize([200]), requests: 20, transferKb: 100 } },
+      search: { stats: summarize([]), load: null, details: {}, error: 'No search hit for "chapter"' },
+    },
+  });
+  assert.match(text, /Open to a Library you can use/);
+  assert.match(text, /ERR \(No search hit/);
 });
 
 console.log(`failed: ${failed}`);
