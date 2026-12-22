@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -103,6 +104,14 @@ function stripHtmlToPlain(html) {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\n\n')
     .replace(/<[^>]+>/g, '')
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number(dec);
+      return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
@@ -180,7 +189,7 @@ export async function validateCalibreLibraryPath(archiveDir, rawFolder) {
   return { folder: realFolder, dbPath };
 }
 
-async function readCalibreMetadataFromCopy(dbPath) {
+async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-calibre-'));
   const copyPath = path.join(tmpDir, 'metadata.db');
   let db = null;
@@ -211,6 +220,20 @@ async function readCalibreMetadataFromCopy(dbPath) {
 
     if (!tables.has('books')) {
       throw httpError(400, 'This metadata.db file is not a valid Calibre library database.');
+    }
+
+    let libraryUuid = '';
+    if (tables.has('library_id')) {
+      try {
+        const row = db.prepare('SELECT uuid FROM library_id LIMIT 1').get();
+        if (row && typeof row.uuid === 'string' && row.uuid.trim()) {
+          libraryUuid = row.uuid.trim();
+        }
+      } catch {}
+    }
+    if (!libraryUuid) {
+      const basis = folderHint || path.dirname(dbPath);
+      libraryUuid = 'dir-' + crypto.createHash('sha256').update(basis.toLowerCase()).digest('hex').slice(0, 16);
     }
 
     const colsOf = (tableName) => {
@@ -257,8 +280,9 @@ async function readCalibreMetadataFromCopy(dbPath) {
       for (const r of aRows) {
         const bid = Number(r.book);
         if (!authorsByBook.has(bid)) authorsByBook.set(bid, []);
-        const name = String(r.name || '').trim();
-        if (name) authorsByBook.get(bid).push({ name, sort: String(r.sort || '').trim() });
+        // Calibre stores literal commas inside an author name as '|'
+        const name = String(r.name || '').replace(/\|/g, ',').trim();
+        if (name) authorsByBook.get(bid).push({ name, sort: String(r.sort || '').replace(/\|/g, ',').trim() });
       }
     }
 
@@ -393,6 +417,7 @@ async function readCalibreMetadataFromCopy(dbPath) {
 
       return {
         calibreId: id,
+        calibreKey: `${libraryUuid}:${id}`,
         title: String(row.title || '').trim() || `Book ${id}`,
         author,
         authors,
@@ -484,14 +509,14 @@ async function locateCoverFile(calibreRealRoot, bookRelPath) {
 }
 
 async function indexExistingWorks(archiveDir) {
-  const byCalibreId = new Map();
+  const byCalibreKey = new Map();
   const byFingerprint = new Map();
   const booksDir = safeResolve(archiveDir, 'books');
   let entries = [];
   try {
     entries = await fs.readdir(booksDir, { withFileTypes: true });
   } catch (err) {
-    if (err && err.code === 'ENOENT') return { byCalibreId, byFingerprint };
+    if (err && err.code === 'ENOENT') return { byCalibreKey, byFingerprint };
     throw err;
   }
 
@@ -500,20 +525,20 @@ async function indexExistingWorks(archiveDir) {
     const meta = await readJsonIfExists(safeResolve(booksDir, e.name, 'meta.json'), null).catch(() => null);
     if (!meta || typeof meta !== 'object') continue;
     const wid = meta.id || e.name;
-    if (Number.isInteger(meta.calibreId)) {
-      byCalibreId.set(meta.calibreId, wid);
+    if (typeof meta.calibreKey === 'string' && meta.calibreKey.trim()) {
+      byCalibreKey.set(meta.calibreKey.trim(), wid);
     }
     const fp = meta.fingerprint || computeWorkFingerprint(meta.title, meta.author);
     if (fp && fp !== '::' && !byFingerprint.has(fp)) {
       byFingerprint.set(fp, wid);
     }
   }
-  return { byCalibreId, byFingerprint };
+  return { byCalibreKey, byFingerprint };
 }
 
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
   const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
-  const rawBooks = await readCalibreMetadataFromCopy(dbPath);
+  const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
   const existing = await indexExistingWorks(archiveDir);
 
   const seriesCounts = new Map();
@@ -542,7 +567,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 
     const fp = computeWorkFingerprint(b.title, b.author);
     const existingWorkId =
-      existing.byCalibreId.get(b.calibreId) ||
+      existing.byCalibreKey.get(b.calibreKey) ||
       (fp && fp !== '::' ? existing.byFingerprint.get(fp) : null) ||
       null;
 
@@ -583,6 +608,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
     books.push({
       id: b.calibreId,
       calibreId: b.calibreId,
+      calibreKey: b.calibreKey,
       title: b.title,
       author: b.author,
       authors: b.authors,
@@ -695,6 +721,7 @@ export async function runCalibreImport(
       collections: [...collections],
       calibreMeta: {
         calibreId: b.calibreId,
+        calibreKey: b.calibreKey,
         title: b.title,
         author: b.author || null,
         authorSort: b.authorSort || null,
@@ -734,7 +761,7 @@ export async function readCalibreBookCover(archiveDir, { folder: rawFolder, id: 
   const stamp = await getDbStamp(dbPath);
   let cached = coverIndexCache.get(folder);
   if (!cached || cached.stamp !== stamp || cached.expiresAt <= Date.now()) {
-    const rawBooks = await readCalibreMetadataFromCopy(dbPath);
+    const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
     const map = new Map();
     for (const b of rawBooks) {
       const cp = await locateCoverFile(folder, b.relPath);
@@ -767,9 +794,10 @@ export async function readCalibreBookCover(archiveDir, { folder: rawFolder, id: 
 
 /**
  * Apply Calibre library details (series, tags, publisher, isbn, cover) onto an imported work's meta.json
- * without ever altering user notes or chapter texts.
+ * without ever altering user notes or chapter texts. When `preserveExisting` is true (e.g. Replace),
+ * any details already set on the work (such as edited title, author, or series) are preserved.
  */
-export async function applyCalibreMetadata(archiveDir, workId, calibreMeta) {
+export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { preserveExisting = false } = {}) {
   if (!calibreMeta || typeof calibreMeta !== 'object') return null;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const metaPath = safeResolve(bookDir, 'meta.json');
@@ -777,23 +805,26 @@ export async function applyCalibreMetadata(archiveDir, workId, calibreMeta) {
   if (!meta || typeof meta !== 'object') return null;
 
   const next = { ...meta };
-  if (calibreMeta.title) {
+  const isUnknownAuthor = !next.author || /^(?:unknown|anonymous|anon)$/i.test(String(next.author).trim());
+  const isBlankTitle = !next.title || /^(?:untitled|unknown)$/i.test(String(next.title).trim());
+
+  if (calibreMeta.title && (!preserveExisting || isBlankTitle)) {
     next.title = calibreMeta.title;
     next.short = computeShortTitle(calibreMeta.title);
   }
-  if (calibreMeta.author) {
+  if (calibreMeta.author && (!preserveExisting || isUnknownAuthor)) {
     next.author = calibreMeta.author;
     next.authorSort = calibreMeta.authorSort || computeAuthorSort(calibreMeta.author);
   }
-  if (Number.isInteger(calibreMeta.year)) {
+  if (Number.isInteger(calibreMeta.year) && (!preserveExisting || !Number.isInteger(next.year))) {
     next.year = calibreMeta.year;
     next.yearLabel = String(calibreMeta.year);
   }
-  if (calibreMeta.language) next.language = calibreMeta.language;
-  if (calibreMeta.publisher) next.publisher = calibreMeta.publisher;
-  if (calibreMeta.isbn) next.isbn = calibreMeta.isbn;
-  if (calibreMeta.doi) next.doi = calibreMeta.doi;
-  if (calibreMeta.series) {
+  if (calibreMeta.language && (!preserveExisting || !next.language)) next.language = calibreMeta.language;
+  if (calibreMeta.publisher && (!preserveExisting || !next.publisher)) next.publisher = calibreMeta.publisher;
+  if (calibreMeta.isbn && (!preserveExisting || !next.isbn)) next.isbn = calibreMeta.isbn;
+  if (calibreMeta.doi && (!preserveExisting || !next.doi)) next.doi = calibreMeta.doi;
+  if (calibreMeta.series && (!preserveExisting || !next.series)) {
     next.series = calibreMeta.series;
     if (typeof calibreMeta.seriesIndex === 'number' && Number.isFinite(calibreMeta.seriesIndex)) {
       next.seriesIndex = calibreMeta.seriesIndex;
@@ -809,12 +840,15 @@ export async function applyCalibreMetadata(archiveDir, workId, calibreMeta) {
   if (Number.isInteger(calibreMeta.calibreId)) {
     next.calibreId = calibreMeta.calibreId;
   }
+  if (typeof calibreMeta.calibreKey === 'string' && calibreMeta.calibreKey.trim()) {
+    next.calibreKey = calibreMeta.calibreKey.trim();
+  }
   next.fingerprint = computeFingerprint(next.title, next.author);
 
   await atomicWriteJson(metaPath, next);
 
-  // Copy Calibre's cover.jpg if present and the book has no custom cover yet
-  if (calibreMeta.coverPath && !next.coverCustom) {
+  // Copy Calibre's cover.jpg if present and the book has no custom cover yet (and not replacing an existing cover)
+  if (calibreMeta.coverPath && !next.coverCustom && (!preserveExisting || !next.cover)) {
     try {
       const coverBuf = await fs.readFile(calibreMeta.coverPath);
       if (coverBuf.length > 0) {

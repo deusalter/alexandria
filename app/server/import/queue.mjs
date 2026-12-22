@@ -223,6 +223,7 @@ export class ImportQueue extends EventEmitter {
         sourcePath: this._fromStoredPath(r.sourcePath),
         sourceDir: this._fromStoredPath(r.sourceDir),
         collections: Array.isArray(r.collections) ? r.collections : [],
+        calibreMeta: r.calibreMeta && typeof r.calibreMeta === 'object' ? r.calibreMeta : null,
         mode: r.mode || 'normal',
         replaceWorkId: typeof r.replaceWorkId === 'string' ? r.replaceWorkId : null,
       };
@@ -715,13 +716,11 @@ export class ImportQueue extends EventEmitter {
       // Apply Calibre library metadata & cover when enqueued from a Calibre library
       let finalWork = res.work;
       if (rec.calibreMeta && finalWork && finalWork.id) {
-        try {
-          const { applyCalibreMetadata } = await import('./calibre.mjs');
-          const updated = await applyCalibreMetadata(this.archiveDir, finalWork.id, rec.calibreMeta);
-          if (updated) finalWork = updated;
-        } catch {
-          // Keep the imported book even if optional Calibre overlay fails
-        }
+        const { applyCalibreMetadata } = await import('./calibre.mjs');
+        const updated = await applyCalibreMetadata(this.archiveDir, finalWork.id, rec.calibreMeta, {
+          preserveExisting: rec.mode === 'replace',
+        });
+        if (updated) finalWork = updated;
       }
 
       // Once committed, always finish as 'done' and notify the index — never report 'cancelled' for a written book.

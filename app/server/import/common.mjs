@@ -496,6 +496,7 @@ const PRESERVED_USER_SCALAR_FIELDS = [
   'publisher',
   'isbn',
   'calibreId',
+  'calibreKey',
 ];
 
 const PRESERVED_USER_LIST_FIELDS = ['subjects', 'tags', 'collections', 'motifs'];

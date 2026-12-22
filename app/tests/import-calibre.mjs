@@ -167,7 +167,7 @@ async function buildSyntheticCalibreLibrary(calibreDir) {
   insBook.run(6, 'Escaped Path', 'Escaped Path', '2002-01-01 00:00:00+00:00', 1.0, 'Bad, Path', '', '../outside-folder', 0);
 
   db.prepare('INSERT INTO authors VALUES (?, ?, ?)').run(1, 'Clara Fenwick', 'Fenwick, Clara');
-  db.prepare('INSERT INTO authors VALUES (?, ?, ?)').run(2, 'Owen Marsh', 'Marsh, Owen');
+  db.prepare('INSERT INTO authors VALUES (?, ?, ?)').run(2, 'Owen Marsh| Jr.', 'Marsh, Owen Jr.');
   db.prepare('INSERT INTO authors VALUES (?, ?, ?)').run(3, 'Martin Gale', 'Gale, Martin');
   db.prepare('INSERT INTO authors VALUES (?, ?, ?)').run(4, 'Nora Hale', 'Hale, Nora');
   db.prepare('INSERT INTO books_authors_link VALUES (1, 1, 1)').run();
@@ -194,7 +194,7 @@ async function buildSyntheticCalibreLibrary(calibreDir) {
   db.prepare('INSERT INTO publishers VALUES (1, ?)').run('North Press');
   db.prepare('INSERT INTO books_publishers_link VALUES (1, 1, 1)').run();
 
-  db.prepare('INSERT INTO comments VALUES (1, 1, ?)').run('<p>A study of <em>coastal light</em> &amp; bells.</p>');
+  db.prepare('INSERT INTO comments VALUES (1, 1, ?)').run('<p>A study of <em>coastal light</em> &amp; bells &#8212; &#x2018;at dawn&#x2019;.</p>');
   db.prepare('INSERT INTO identifiers VALUES (1, 1, ?, ?)').run('isbn', '9780140449136');
 
   const insData = db.prepare('INSERT INTO data VALUES (?, ?, ?, ?, ?)');
@@ -255,7 +255,7 @@ async function main() {
       assert.equal(b1.isbn, '9780140449136');
       assert.equal(b1.cover, true);
       assert.deepEqual(b1.tags, ['Essays', 'Maritime']);
-      assert.equal(b1.description, 'A study of coastal light & bells.');
+      assert.equal(b1.description, 'A study of coastal light & bells — ‘at dawn’.');
 
       const b2 = dry.books.find((b) => b.id === 2);
       assert.equal(b2.format, 'KEPUB');
@@ -266,6 +266,7 @@ async function main() {
       const b3 = dry.books.find((b) => b.id === 3);
       assert.equal(b3.year, null, 'Calibre 0101 sentinel date becomes null');
       assert.equal(b3.format, 'TXT');
+      assert.equal(b3.author, 'Owen Marsh, Jr.', 'Calibre pipe in author name becomes comma');
 
       const b4 = dry.books.find((b) => b.id === 4);
       assert.equal(b4.state, 'unsupported');
@@ -356,9 +357,38 @@ async function main() {
       assert.ok(w3Meta.cover && w3Meta.cover.width === 4 && w3Meta.cover.height === 4, 'TXT book received Calibre cover');
 
       // Verify PATCH /api/works/:id supports series & seriesIndex
-      const patched = await updateWorkMeta(archiveDir, b1Done.work.id, { series: 'Sea Quartet', seriesIndex: 2 });
+      const patched = await updateWorkMeta(archiveDir, b1Done.work.id, {
+        title: 'Harbour Light (My Title)',
+        author: 'C. Fenwick (Edited)',
+        series: 'Sea Quartet',
+        seriesIndex: 2,
+      });
       assert.equal(patched.work.series, 'Sea Quartet');
       assert.equal(patched.work.seriesIndex, 2);
+
+      // Re-running with skipAlreadyHere:false triggers duplicate ('same'); choosing Replace must preserve user edits!
+      const dupRun = await runCalibreImport(archiveDir, {
+        folder: calibreDir,
+        bookIds: [1],
+        skipAlreadyHere: false,
+      });
+      assert.equal(dupRun.enqueued, 1);
+      const afterDup = await waitForQueueSettled(baseUrl, { 'X-Alexandria-Token': srv.token });
+      const sameItem = afterDup.find((i) => i.id === dupRun.items[0].id);
+      assert.equal(sameItem.state, 'same');
+      const repResp = await fetch(`${baseUrl}/api/import/${encodeURIComponent(sameItem.id)}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'replace' }),
+      });
+      assert.equal(repResp.status, 200);
+      await waitForQueueSettled(baseUrl, { 'X-Alexandria-Token': srv.token });
+      const w1AfterReplace = JSON.parse(
+        await fs.readFile(path.join(archiveDir, 'books', b1Done.work.id, 'meta.json'), 'utf8')
+      );
+      assert.equal(w1AfterReplace.title, 'Harbour Light (My Title)', 'Replace preserves edited title');
+      assert.equal(w1AfterReplace.author, 'C. Fenwick (Edited)', 'Replace preserves edited author');
+      assert.equal(w1AfterReplace.series, 'Sea Quartet', 'Replace preserves edited series');
 
       // Second dry-run sees all 3 as 'here' with workId set, and second run enqueues 0
       const dr2 = await dryRunCalibreLibrary(archiveDir, { folder: calibreDir });
@@ -370,6 +400,80 @@ async function main() {
 
       const run2 = await runCalibreImport(archiveDir, { folder: calibreDir });
       assert.equal(run2.enqueued, 0);
+
+      // A SECOND Calibre library with overlapping book IDs (1) must NOT collide with Library A!
+      const calibreDir2 = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cal-lib2-'));
+      cleanupDirs.push(calibreDir2);
+      const b2aDir = path.join(calibreDir2, 'Elena Ward', 'Marsh Almanac (1)');
+      await fs.mkdir(b2aDir, { recursive: true });
+      await fs.writeFile(
+        path.join(b2aDir, 'Marsh Almanac.txt'),
+        'Marsh Almanac\n\nChapter 1\n\nReeds bend in the autumn squall.\n',
+        'utf8'
+      );
+      const db2 = new DatabaseSync(path.join(calibreDir2, 'metadata.db'));
+      db2.exec(`
+        CREATE TABLE library_id (id INTEGER PRIMARY KEY, uuid TEXT);
+        INSERT INTO library_id VALUES (1, 'lib-uuid-second-9999');
+        CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, pubdate TEXT, series_index REAL, author_sort TEXT, isbn TEXT, path TEXT, has_cover BOOL);
+        CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT);
+        CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
+        CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT, sort TEXT);
+        CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INTEGER, series INTEGER);
+        CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, uncompressed_size INTEGER, name TEXT);
+        INSERT INTO books VALUES (1, 'Marsh Almanac', 'Marsh Almanac', '2018-01-01', 3.0, 'Ward, Elena', '', 'Elena Ward/Marsh Almanac (1)', 0);
+        INSERT INTO authors VALUES (1, 'Elena Ward', 'Ward, Elena');
+        INSERT INTO books_authors_link VALUES (1, 1, 1);
+        INSERT INTO series VALUES (1, 'Fenland Books', 'Fenland Books');
+        INSERT INTO books_series_link VALUES (1, 1, 1);
+        INSERT INTO data VALUES (1, 1, 'TXT', 60, 'Marsh Almanac');
+      `);
+      db2.close();
+
+      const drLib2 = await dryRunCalibreLibrary(archiveDir, { folder: calibreDir2 });
+      assert.equal(drLib2.readyCount, 1, 'second Calibre library book with id=1 must be ready, not already here');
+      assert.equal(drLib2.alreadyInArchiveCount, 0);
+
+      // Verify Calibre metadata survives a server/queue restart before processing!
+      const queueFile = path.join(archiveDir, '.alexandria', 'import-queue.json');
+      await srv.close();
+      srv = null;
+      closeImportQueue(archiveDir);
+      const qRaw = JSON.parse(await fs.readFile(queueFile, 'utf8'));
+      qRaw.items.push({
+        id: 'imp-restart-calibre-1',
+        filename: 'Marsh Almanac.txt',
+        state: 'waiting',
+        stagedPath: null,
+        sourcePath: path.join(b2aDir, 'Marsh Almanac.txt'),
+        sourceDir: b2aDir,
+        collections: ['Second Library'],
+        calibreMeta: {
+          calibreId: 1,
+          calibreKey: 'lib-uuid-second-9999:1',
+          title: 'Marsh Almanac',
+          author: 'Elena Ward',
+          authorSort: 'Ward, Elena',
+          year: 2018,
+          language: 'English',
+          series: 'Fenland Books',
+          seriesIndex: 3,
+          tags: ['Nature'],
+          coverPath: null,
+        },
+        mode: 'normal',
+        replaceWorkId: null,
+      });
+      await fs.writeFile(queueFile, JSON.stringify(qRaw, null, 2), 'utf8');
+
+      srv = await startServer({ port: 0, archiveDir });
+      const baseUrl2 = `http://127.0.0.1:${srv.port}`;
+      const afterRestart = await waitForQueueSettled(baseUrl2, { 'X-Alexandria-Token': srv.token });
+      const restarted = afterRestart.find((i) => i.id === 'imp-restart-calibre-1');
+      assert.ok(restarted && restarted.state === 'done', 'restarted Calibre queue item finished');
+      assert.equal(restarted.work.author, 'Elena Ward', 'author preserved across queue restart');
+      assert.equal(restarted.work.series, 'Fenland Books', 'series preserved across queue restart');
+      assert.equal(restarted.work.seriesIndex, 3, 'seriesIndex preserved across queue restart');
 
       // Verify Calibre library is STILL byte-for-byte untouched!
       const afterRunSnap = await snapshotDir(calibreDir);
