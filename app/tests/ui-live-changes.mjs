@@ -181,6 +181,38 @@ try {
     await send('DELETE', '/api/annotations/' + await mine.getAttribute('data-a')); await mine.waitFor({ state: 'detached' });
   });
 
+  await check('an address that names a passage stays, and so does the passage, whatever comes from elsewhere meanwhile', async () => {
+    const { texts: [two] } = await importEpubApi(srv.baseUrl, book('Harbour Lights'), 'harbour.epub');
+    for (const [width, block, turned] of [[1280, 9], [820, 10], [1280, 9, true], [820, 10, true]]) { // in a narrow window notes stand among the paragraphs
+      await page.setViewportSize({ width, height: 800 });
+      await start('#reader/' + two);
+      await page.waitForSelector('.page.reader [data-block]');
+      await page.evaluate(async turned => { const { store } = await import('./js/store.js'); store.set('type', { ...store.get('type', {}), turned }); }, !!turned);
+      const asked = `#reader/${one}?at=${one}:${block}`, hash = () => page.evaluate(() => location.hash), made = [];
+      const top = () => page.evaluate(id => { const r = document.querySelector(`[data-block="${id}"]`).getClientRects()[0]; return [Math.round(r.left), Math.round(r.top)]; }, one + ':' + block);
+      const note = async (n, text) => { const { annotation } = await send('POST', '/api/annotations', { textId: one, block: n, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: text }); made.push(annotation.id); };
+      let answer; const held = new Promise(done => { answer = done; });
+      await page.route('**/api/texts/' + one + '*', async r => { await held; await r.continue().catch(() => {}); });
+      await page.evaluate(to => { location.hash = to; }, asked);
+      await note(2, 'While it is coming'); await page.waitForTimeout(600);
+      equal(await hash(), asked, 'The address on its way, ' + width);
+      answer();
+      await page.waitForFunction(id => window.AX.state.page?.id === id && document.querySelector(`[data-block="${id}:9"]`), one);
+      await page.locator('.note', { hasText: 'While it is coming' }).waitFor({ state: 'attached' }); // hidden, when its line is on another sheet
+      await page.waitForTimeout(500); const was = await top();
+      await note(1, 'Once it is there '.repeat(turned ? 90 : 12)); await page.locator('.note', { hasText: 'Once it is there' }).waitFor({ state: 'attached' }); await page.waitForTimeout(500);
+      equal(await hash(), asked, 'The address when it is there, ' + width);
+      const now = await top(); // on a turned page a note may push the words on, and the sheet follows them
+      if (turned ? now[0] !== was[0] : Math.abs(now[1] - was[1]) > 3) throw new Error(`The passage moved from ${was} to ${now}, ${width}${turned ? ', turned' : ''}`);
+      await page.unroute('**/api/texts/' + one + '*');
+      for (const id of made) await send('DELETE', '/api/annotations/' + id);
+      await page.locator('.note').first().waitFor({ state: 'detached' });
+    }
+    await page.evaluate(async () => { const { store } = await import('./js/store.js'); store.set('type', { ...store.get('type', {}), turned: false }); });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await start('#reader/' + one); await page.waitForSelector('.page.reader [data-block]');
+  });
+
   await check('words you have selected stay selected until you let them go', async () => {
     await selectSubstringInBlock(page, `.page.reader [data-block^="${one}:"]`, 'clean shingle');
     await elsewhere(() => mark(4));
@@ -205,6 +237,13 @@ try {
     await other(1);
     await shows('The tide was out. Nobody came.');
     await onDisk('Nobody came');
+    // An answer that comes from elsewhere stands beside its words, and the caret where it was.
+    const caret = () => page.evaluate(() => { const v = window.AX.state.page.view, at = v.state.selection.main.head; return [v.hasFocus, v.state.sliceDoc(at - 12, at)]; });
+    await page.keyboard.press('ArrowLeft'); equal(await caret(), [true, ' Nobody came'], 'The caret');
+    fs.mkdirSync(path.join(srv.archiveDir, 'summons'), { recursive: true });
+    fs.writeFileSync(path.join(srv.archiveDir, 'summons', 's-9001.json'), JSON.stringify({ id: 's-9001', agent: 'claude', date: '2026-01-02T03:04:05.000Z', prompt: 'Is it slow?', response: ['It is slow, and it should be.'], anchor: { textId: first, quote: 'The tide was out.' } }));
+    await page.locator('.writing-page .margin.left .gloss', { hasText: 'It is slow' }).waitFor();
+    equal(await caret(), [true, ' Nobody came'], 'The caret, when an answer came');
     await library();
     await elsewhere(() => put('02', 'The second day, told by another hand.'));
     await back();
