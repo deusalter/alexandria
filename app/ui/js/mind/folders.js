@@ -6,7 +6,7 @@ import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { iso, longDate } from './daybook.js';
 import { toast } from '../pieces.js';
-import { openMenu } from './menu.js';
+import { openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 
 export const HOME = '#human-memory';
@@ -307,7 +307,7 @@ async function folderMenu(P, at, button) {
     ...(shut ? [{ label: 'Agents may read all of it', act: () => mayRead(P, true, true) }] : []),
     null,
     { label: 'Move to the trash', act: () => throwAway(P.folder, toFolder(parent(P.folder))) },
-  ]);
+  ], { label: 'This folder' });
 }
 /** One line in the column to write a name on. */
 function nameIt(P, was, done) {
