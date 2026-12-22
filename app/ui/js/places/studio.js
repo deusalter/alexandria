@@ -66,7 +66,8 @@ export function mount(main, route, shell) {
 }
 function close() {
   clearTimeout(now.leaving); const saved = now.studio.destroy(), last = parting = Promise.resolve(saved).finally(() => { if (parting === last) parting = null; }); now.host.remove(); now = null;
-  if (wrote) { wrote = false; Promise.resolve(saved).then(refresh, refresh).catch(e => console.error(e)); }
+  const after = () => { if (wrote) { wrote = false; return refresh(); } }; // a new title may still be on its way
+  Promise.resolve(saved).then(after, after).catch(e => console.error(e));
 }
 
 /* The desktop app asks for the last words before its window closes, with 'ax:save'. The answer stands on the page:

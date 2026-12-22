@@ -67,6 +67,7 @@ html[data-theme=zwischenraum] .reading-body { padding-top: 70px; }
 html[data-theme=zwischenraum]:not([style*="--measure"]) .page.studio { --measure: 59ch; }
 html[data-theme=zwischenraum] .reading-body[data-arranged-by]::before { color: var(--red-dark); border-color: var(--red-dark); }
 html[data-theme=zwischenraum] .column { background: transparent; }
+html[data-theme=zwischenraum] .desk-beside .book { background: var(--leaf); } /* a book beside a manuscript is on a lit leaf too */
 html[data-theme=zwischenraum] mark.hl { background: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: #54514b; }
 html[data-theme=zwischenraum][data-light=night] mark.hl { text-decoration-color: #9e998d; }
 html[data-theme=zwischenraum] mark.hl.k-objection { text-decoration-color: var(--accent); text-decoration-style: wavy; }

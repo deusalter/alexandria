@@ -27,7 +27,7 @@ html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; he
 html .writing-page .desk-sides { position: absolute; inset: 0 0 auto 0; z-index: 0; padding: 0; min-height: 0; pointer-events: none; zoom: 1; }
 .desk-sides .note-layer { position: absolute; left: 0; top: 0; }
 html .writing-page .desk-sides .column { background: none; border: 0; box-shadow: none; } .writing-page .desk-sides .margin > * { pointer-events: auto; font-size-adjust: .47; }
-.writing-page .margin.right > * { left: 0; right: 0; } .writing-page.narrow .margin, .writing-page.narrow .tethers { display: none; } html .writing-page.narrow .desk-sides { grid-template-columns: var(--measure); }
+.writing-page .margin.right > * { left: 0; right: 0; } html .writing-page.narrow .desk-sides { grid-template-columns: 0 var(--measure) 0; column-gap: 30px; }
 .writing-page .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
 .writing-page .gloss.folded { max-height: none; -webkit-mask-image: none; mask-image: none; } .writing-page .gloss.folded > :not(.who, .gx) { display: none; } .writing-page .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .desk-host .note { font-size: var(--t-3); line-height: var(--l-3); cursor: text; } .desk-host .note .nt { font-size: inherit; line-height: inherit; font-style: italic; min-height: 1.4em; min-width: 1ch; outline: none; text-wrap: pretty; } .desk-host .note .nt em { font-style: normal; }
@@ -38,7 +38,7 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 .writing-page ::selection { background: color-mix(in srgb, var(--p-you) 26%, transparent); }
 /* An open panel stands where agents' remarks do: they wait behind it. */
 .desk-host:has(> .desk-panel:not([hidden])) :is(.margin.left, .tethers .agent) { visibility: hidden; }
-.desk-dock { position: absolute; z-index: 23; left: 0; right: 0; bottom: calc(48 * var(--u, 1px)); padding: var(--s-3) var(--edge, 52px); background: var(--leaf); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .desk-dock[hidden] { display: none; } .desk-dock > * { position: static !important; max-width: 60ch; margin-inline: auto; }
+.desk-dock { position: absolute; z-index: 23; left: 0; right: 0; bottom: calc(48 * var(--u, 1px)); padding: var(--s-3) var(--edge, 52px); background: var(--leaf); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); max-height: 62%; overflow: hidden auto; box-sizing: border-box; } .desk-dock[hidden] { display: none; } .desk-dock > * { position: static !important; max-width: 60ch; margin-inline: auto; }
 .desk-host.tight .read-name { display: none; }
 .desk-gone { max-width: 34em; margin: 20vh auto; padding: 0 var(--s-4); font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-3); }
 
