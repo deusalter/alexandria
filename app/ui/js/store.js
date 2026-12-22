@@ -17,7 +17,7 @@ const inFlight = new Set();         // keys currently being sent, so a closing t
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
 let seqFloor = typeof META.seq === 'number' && Number.isSafeInteger(META.seq) && META.seq > 0 ? META.seq : 0;
 let sending = Promise.resolve();    // one after the other, so that an older value never arrives last
-const edits = Object.create(null);  // changes made here that have not been laid on what the archive has
+const edits = Object.create(null);  // changes made here that the server has not confirmed it saved
 
 function readPending() {
   try {
@@ -154,10 +154,12 @@ export const store = {
     (edits[key] ||= []).push(change);
     hold(key, change(memory[key])); // at once: for the screen, and for a window that closes now
     return (sending = sending.then(async () => {
-      if (!edits[key].length) return;
-      const there = await api('GET', '/api/state').then(r => r.state, () => null), mine = edits[key].splice(0);
+      const mine = edits[key];
+      if (!mine?.length) return;
+      const there = await api('GET', '/api/state').then(r => r.state, () => null), count = mine.length;
       hold(key, there ? mine.reduce((value, f) => f(value), there[key]) : memory[key]);
       await send(key);
+      mine.splice(0, count); // only now: a save that failed is laid on again with your next change
     }).catch(() => {}));
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
@@ -165,6 +167,7 @@ export const store = {
     memory = {};
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
+    for (const k of Object.keys(edits)) delete edits[k];
     for (const k of Object.keys(keySeq)) delete keySeq[k];
   },
 };

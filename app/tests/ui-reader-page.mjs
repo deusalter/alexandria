@@ -195,6 +195,16 @@ await check('two windows on one book: each changes only its own bookmarks', asyn
   await press(a, 'b'); await then('41', 'taken away here'); await a.click('.read-status >> text=Undo'); await then('41,50', 'undone here');
   await a.close(); await b.close();
 });
+await check('a bookmark that could not be saved is saved with the next one', async () => {
+  const p = await t.page(M + '70'), marks = async () => (await p.evaluate(async () => (await fetch('/api/state')).json())).state['bookmarks.w-moby-dick'].map((m) => +m.textId.split('-').at(-1)).sort((x, y) => x - y);
+  const before = await marks(); let refused = 0;
+  await p.route('**/api/state', (r) => r.request().method() === 'PUT' && r.request().postData()?.includes('"bookmarks.') ? (refused++, r.abort()) : r.fallback());
+  await press(p, 'b'); for (let i = 0; i < 100 && !refused; i++) await p.waitForTimeout(80); ok(refused, 'the save was tried'); await p.waitForTimeout(300);
+  await p.unroute('**/api/state'); await press(p, ']'); await active(p, 't-moby-dick-71'); await settle(p); await press(p, 'b');
+  const want = [...before, 70, 71].sort((x, y) => x - y).join(); let got;
+  for (let i = 0; i < 100 && (got = (await marks()).join()) !== want; i++) await p.waitForTimeout(80);
+  equal(got, want, 'both, and the ones there before'); await p.close();
+});
 await check('opened from the Library, a book is where you left it, also after another', async () => {
   const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };
   await open(); await active(p, 't-moby-dick-55'); await settle(p); equal(await p.evaluate(() => AX.state.page.id), 't-moby-dick-55', 'Read'); await p.close();
