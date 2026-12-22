@@ -285,6 +285,37 @@ function parsePlainTextItems(bodyText) {
 
 // ---------- Main Plain Text Importer ----------
 
+function looksLikeBinaryPayload(buf) {
+  if (!buf || buf.length < 4) return false;
+  // Common binary headers (ZIP/EPUB/DOCX, PDF, PNG, JPEG, GIF)
+  if (buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05)) return true;
+  if (buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') return true;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  // Allow UTF-16 BOM or alternating-NUL UTF-16 without BOM
+  const hasUtf16Bom =
+    (buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff);
+  if (hasUtf16Bom) return false;
+  const sampleLen = Math.min(buf.length, 512);
+  let evenNuls = 0;
+  let oddNuls = 0;
+  let badCtrl = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = buf[i];
+    if (b === 0) {
+      if (i % 2 === 0) evenNuls++;
+      else oddNuls++;
+    } else if (b < 0x09 || (b > 0x0d && b < 0x20 && b !== 0x1b)) {
+      badCtrl++;
+    }
+  }
+  const looksUtf16 =
+    (oddNuls >= 4 && oddNuls > sampleLen * 0.2 && evenNuls < oddNuls * 0.1) ||
+    (evenNuls >= 4 && evenNuls > sampleLen * 0.2 && oddNuls < evenNuls * 0.1);
+  if (looksUtf16) return false;
+  return evenNuls + oddNuls > 0 || badCtrl > sampleLen * 0.1;
+}
+
 export async function importTextBuffer(archiveDir, buffer, filename = 'document.txt', options = {}) {
   if (!archiveDir || typeof archiveDir !== 'string') {
     throw httpError(400, 'Archive directory is required.');
@@ -292,6 +323,9 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (buf.length === 0) {
     throw httpError(400, 'The file is empty.');
+  }
+  if (looksLikeBinaryPayload(buf)) {
+    throw httpError(400, 'This file is binary and not plain text.');
   }
 
   const rawText = stripSoftHyphens(decodeTextBuffer(buf)).replace(/\r\n?/g, '\n');

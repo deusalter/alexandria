@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
-import { createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -27,9 +27,11 @@ try {
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
-  must((await fetch(`${srv.baseUrl}/api/notes/tree`)).ok, 'the folders cannot be read');
+  must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
   browser = await launchBrowser();
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`).then(() => page.reload());
@@ -58,7 +60,7 @@ try {
 
   await runner.check('what was written last is on the first page', async () => {
     put('Garden/Long.md', 'Late.\n');
-    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`);
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await at('');
     await page.waitForSelector('.nc-recent a');
     must((await page.locator('.nc-recent a').first().textContent()).startsWith('Long'), await page.textContent('.nc-recent'));
