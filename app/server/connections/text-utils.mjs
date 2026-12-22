@@ -254,19 +254,23 @@ export function isBoilerplateChapter(textObj, workAuthor = '') {
   if (title && BOILERPLATE_CHAPTER_TITLE_RE.test(title)) {
     if (/^introduction\.?$/i.test(title)) {
       const sample = blocks.slice(0, 5).map(blockText).join(' ');
-      const explicitEditor = /\b(?:translated by|edited by|introduction by|prefatory note by|biographical (?:note|sketch)|editor['’]s note|translator['’]s (?:note|preface))\b/i.test(sample);
+      const firstLine = blockText(blocks[0]).trim();
+      const explicitEditor =
+        /^(?:translated|edited|introduction|prefatory\s+note|biographical\s+(?:note|sketch))\s+by\b/i.test(firstLine) ||
+        /^(?:editor['’]s\s+note|translator['’]s\s+(?:note|preface))\b/i.test(firstLine) ||
+        /\b(?:this\s+(?:book|work|volume|edition|translation)\s+(?:is|was)\s+(?:translated|edited)\s+by|introduction\s+by\s+[A-Z]|in\s+this\s+edition|the\s+present\s+edition|our\s+notes\s+(?:explain|trace|give|provide)|biography\s+of\s+the|who\s+was\s+born\s+in\s+\d{3,4})\b/i.test(sample);
       if (explicitEditor) return true;
 
       const authorThirdPerson = authorReSingle ? authorReSingle.test(sample) : false;
-      const firstPersonI = (sample.match(/\bI\b/g) || []).length;
-      // Preserve an author's own first-person Introduction (e.g., Darwin's Origin of Species
-      // or a writer's own opening essay) even if it mentions "works of", "criticism", or "published".
-      if (firstPersonI >= 2 && !authorThirdPerson) {
+      const firstPersonVoice = (sample.match(/\b(?:I|we|We|our|Our)\b/g) || []).length;
+      // Preserve an author's own first-person (singular or plural) Introduction even if it mentions
+      // "works of", "criticism", "published", or another work "translated by" someone else.
+      if (firstPersonVoice >= 2 && !authorThirdPerson) {
         return false;
       }
 
       const hasEditorialCue = /\b(?:treatise|published|edition|author|born in|was written|biography|readers of|dialogues?|symposium|translator|writings? of|works? of|seventeenth century|eighteenth century|nineteenth century|literary history|criticism|commentary)\b/i.test(sample);
-      if ((hasEditorialCue && firstPersonI === 0) || (authorThirdPerson && firstPersonI <= 1)) {
+      if ((hasEditorialCue && firstPersonVoice === 0) || (authorThirdPerson && firstPersonVoice <= 1)) {
         return true;
       }
       // Fall through to general third-person commentary check
@@ -632,4 +636,18 @@ export function canonicalPairKey(refA, refB) {
   const a = String(refA || '').trim();
   const b = String(refB || '').trim();
   return a <= b ? `${a}\0${b}` : `${b}\0${a}`;
+}
+
+/**
+ * Create a lightweight cooperative yielding helper for long-running archive passes
+ * so the Node.js event loop stays responsive to HTTP requests, timers, and aborts.
+ */
+export function createYieldBudget(sliceMs = 12) {
+  let last = performance.now();
+  return async () => {
+    if (performance.now() - last >= sliceMs) {
+      await new Promise((resolve) => setImmediate(resolve));
+      last = performance.now();
+    }
+  };
 }
