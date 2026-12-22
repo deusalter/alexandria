@@ -18,15 +18,15 @@ const textOf = b => b.text || (b.lines || []).map(l => (typeof l === 'string' ? 
 const isVerse = s => s.includes('\n');
 const rect = el => el.getBoundingClientRect();
 
-/** Reads the chapters a join needs, where they are not in memory yet. */
+/** Reads the chapters a join needs that are not in memory yet. True when one of them came. */
 export async function readFor(nodes) {
-  if (typeof A.loadText !== 'function') return;
-  await Promise.all(
-    nodes.map(n => {
-      const id = String(n.ref || '').split(':')[0];
-      return id.startsWith('t-') ? A.loadText(id).catch(() => null) : null;
-    }),
+  if (typeof A.loadText !== 'function') return false;
+  const read = id => (A.get(id)?.blocks || []).length > 0;
+  const missing = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(
+    id => id.startsWith('t-') && A.get(id) && !read(id),
   );
+  await Promise.all(missing.map(id => A.loadText(id).catch(() => null)));
+  return missing.some(read);
 }
 
 /* One side of a join: { ref, start, end, quote } from the archive, with the page it stands on.
@@ -231,6 +231,7 @@ export function join(d, { below = [], arriving = false } = {}) {
       yz = z.top + z.height / 2;
     thread(canvas, a.right + 9, ya, b.left, within(ya), 'l');
     thread(canvas, z.left - 9, yz, b.right, within(yz), 'r');
+    if (arriving && matchMedia('(prefers-reduced-motion: reduce)').matches) arriving = false;
     if (arriving) {
       arriving = false;
       el.classList.add('arriving');

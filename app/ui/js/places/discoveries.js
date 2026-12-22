@@ -9,7 +9,7 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { join, leaf, readFor, settleLeaf } from '../mind/join.js';
-import { openMenu } from '../mind/menu.js';
+import { closeMenu, openMenu } from '../mind/menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { state } from '../state.js';
@@ -55,7 +55,7 @@ function load() {
 }
 const here = () => state.route && state.route.surface === 'discovery';
 on('archive:changed', () => {
-  if (known.items) load().then(() => here() && !looking && redraw());
+  if (known.items) load().then(() => here() && !(looking && onLook()) && redraw());
 });
 
 async function answer(d, verdict, reason) {
@@ -97,7 +97,23 @@ const ORDERS = {
 const arranged = () => hand.layout.lists.discovery || {};
 const ofKind = kind => known.items.filter(d => d.status === kind).sort(ORDERS[arranged().order] || (() => 0));
 
+/* An agent can bring another kind to the front. What lay open comes back when that is undone. */
+let brought = null; // { group, from, to }
+function openAt(arg) {
+  const group = KINDS[arranged().group] ? arranged().group : null,
+    was = brought;
+  if (was && was.group === group) return arg;
+  const first = group && ofKind(group)[0];
+  brought = { group, from: arg, to: first ? first.id : null };
+  if (!was || (arg && !known.items.some(d => d.id === arg))) return arg; // an address opened by hand, or an index
+  return first ? first.id : was.to === arg ? was.from : arg;
+}
+
 export function mount(main, r) {
+  show(main, r);
+  return { destroy: () => closeMenu(false) };
+}
+function show(main, r) {
   const page = h('div', { class: 'page mind finds even' });
   main.append(page);
   if (!known.items) {
@@ -112,11 +128,13 @@ export function mount(main, r) {
     page.append(h('div', { class: 'mind-empty' }, h('h1', null, 'No discoveries yet')));
     return;
   }
-  if (looking) return look(page);
+  if (looking && (r.arg === 'look' || !known.items.length)) return look(page);
+  if (looking && looking.ended) looking = null; // read, and left behind
   if (r.arg === 'look') return choose(page);
   if (KINDS[r.arg]) return index(page, r.arg);
-  const group = arranged().group;
-  const d = known.items.find(x => x.id === r.arg) || (KINDS[group] && ofKind(group)[0]) || ofKind('new')[0];
+  const arg = openAt(r.arg),
+    group = arranged().group;
+  const d = known.items.find(x => x.id === arg) || (KINDS[group] && ofKind(group)[0]) || ofKind('new')[0];
   if (d) {
     if (r.arg !== d.id) replace('#discovery/' + d.id);
     return one(page, d);
@@ -180,7 +198,7 @@ function foot(kind, middle) {
       'div',
       { class: 'fd-look' },
       mode || null,
-      state.route.arg === 'look' || !known.items.length ? null : b('Look now', () => go('#discovery/look')),
+      state.route.arg === 'look' || !known.items.length ? null : b(looking ? 'Looking' : 'Look now', () => go('#discovery/look')),
     ),
   );
 }
@@ -234,9 +252,9 @@ function one(page, d) {
       (on ? why : row.children[1]).focus({ preventScroll: true });
     };
     acts = [row, slip];
-    onKey(['k'], () => answer(d, 'kept'));
-    onKey(['c'], () => swap(true));
-    onKey(['x'], () => answer(d, 'dismissed'));
+    onKey(['k', 'K'], () => answer(d, 'kept'));
+    onKey(['c', 'C'], () => swap(true));
+    onKey(['x', 'X'], () => answer(d, 'dismissed'));
   } else {
     acts = h(
       'div',
@@ -281,12 +299,10 @@ function keepSettled(el, nodes) {
   document.fonts.addEventListener('loadingdone', faces);
   const watch = new ResizeObserver(() => (el.isConnected ? el.settle() : watch.disconnect()));
   watch.observe(el);
-  const missing = nodes.some(n => {
-    const t = A.get(String(n.ref).split(':')[0]);
-    return t && !(Array.isArray(t.blocks) && t.blocks.length);
-  });
-  if (missing) readFor(nodes).then(() => el.isConnected && redraw());
+  fetchPages(el, nodes);
 }
+/** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
+const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw());
 
 /** Nothing new: said once, with what can be done about it. */
 function none(page) {
@@ -343,7 +359,6 @@ function index(page, kind) {
       h('span', { class: 'ix-book' }, about.get(d)[1]),
     );
   function draw() {
-    height = parseFloat(getComputedStyle(view).getPropertyValue('--row')) || probe();
     body.style.height = rows.length * height + 'px';
     const from = Math.max(0, Math.floor(view.scrollTop / height) - 6),
       to = Math.min(rows.length, from + Math.ceil(view.clientHeight / height) + 12);
@@ -354,12 +369,12 @@ function index(page, kind) {
       if (again) again.focus({ preventScroll: true });
     }
   }
-  const probe = () => {
+  const measure = () => {
     const p = h('div', { style: { height: 'var(--row-h)' } });
     view.append(p);
-    const v = p.offsetHeight || 44;
+    height = p.offsetHeight || 44;
     p.remove();
-    return v;
+    draw();
   };
   view.addEventListener('scroll', draw, { passive: true });
   view.addEventListener('keydown', e => {
@@ -390,10 +405,10 @@ function index(page, kind) {
     }
   });
   page.append(h('div', { class: 'ix' }, find, view), foot(kind));
-  draw();
+  measure();
   onKey(['/'], () => find.focus());
   onKey(['Escape'], () => go('#discovery'));
-  const watch = new ResizeObserver(() => (view.isConnected ? draw() : watch.disconnect()));
+  const watch = new ResizeObserver(() => (view.isConnected ? measure() : watch.disconnect()));
   watch.observe(view);
 }
 
@@ -498,6 +513,8 @@ function choose(page) {
   );
   if (known.items.length) onKey(['Escape'], () => go('#discovery'));
 }
+/** The looking itself is on screen, not another discovery. */
+const onLook = () => here() && (state.route.arg === 'look' || !known.items.length);
 function startLook(agent) {
   const between = [wanted.l, wanted.r].filter(Boolean);
   if (between.length === 2 && between[0] === between[1]) {
@@ -510,7 +527,12 @@ function startLook(agent) {
       if (looking !== S) return;
       S.say = say;
       S.ended = true;
-      if (here()) redraw();
+      if (onLook()) redraw();
+      else {
+        looking = null;
+        toast(say);
+        if (here()) redraw();
+      }
     };
   askServer('/api/discoveries/look', between.length ? { between, agent } : { agent }, {
     ctrl: S.ctrl,
@@ -522,14 +544,17 @@ function startLook(agent) {
       if (kind === 'looking') {
         S.left = data.left;
         S.right = data.right;
-        if (here()) redraw();
+        if (onLook()) redraw();
         return false;
       }
       if (kind === 'found') {
         looking = null;
-        known.items.unshift(data.discovery);
-        if (here()) go('#discovery/' + data.discovery.id);
-        else toast(agentName(agent) + ' found something.');
+        known.items = [data.discovery, ...known.items.filter(d => d.id !== data.discovery.id)];
+        if (onLook()) go('#discovery/' + data.discovery.id);
+        else {
+          toast(agentName(agent) + ' found something.');
+          if (here()) redraw();
+        }
         return true;
       }
       if (kind === 'none') {
@@ -539,6 +564,7 @@ function startLook(agent) {
       return false;
     },
   });
+  replace('#discovery/look');
   redraw();
 }
 const stopLook = () => {
@@ -574,7 +600,6 @@ function look(page) {
                 'Look elsewhere',
                 () => {
                   looking = null;
-                  go('#discovery/look');
                   redraw();
                 },
                 'main',
@@ -587,5 +612,6 @@ function look(page) {
     foot(null),
   );
   for (const x of [l, r]) if (x.view) settleLeaf(x);
-  onKey(['Escape'], stopLook);
+  if (S.left && S.right) fetchPages(l, [S.left, S.right]);
+  onKey(['Escape'], () => (S.ended && known.items.length ? go('#discovery') : stopLook()));
 }

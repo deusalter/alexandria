@@ -83,6 +83,7 @@ try {
   });
   let items = [make(1), make(2), make(3, { agent: 'codex' })];
   const told = [];
+  let looksEnd = null; // what a look says instead of finding something
   await page.route(/\/api\/discoveries/, async route => {
     const req = route.request(),
       url = new URL(req.url()),
@@ -97,9 +98,10 @@ try {
     }
     if (url.pathname.endsWith('/settings')) return json({ mode: 'ask', perDay: 3, agent: 'claude' });
     if (url.pathname.endsWith('/look')) {
+      const say = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('none', { reason: looksEnd }) });
       const found = make(4);
       items.push(found);
-      const say = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
       return route.fulfill({
         contentType: 'text/event-stream',
         body: say('looking', { left: words[0], right: words[1] }) + say('found', { discovery: found }),
@@ -126,16 +128,18 @@ try {
   });
 
   await runner.check('keep, undo, contest with a reason, dismiss', async () => {
-    await page.keyboard.press('k');
+    await page.keyboard.press('Shift+K');
     await page.waitForSelector('.th-verdict');
     await page.click('text=Undo');
     await page.waitForSelector('.th-verdict', { state: 'detached' });
     await pause();
     await page.keyboard.press('c');
-    await page.keyboard.type('Neither of them says that.');
+    await page.keyboard.type('Neither of them');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('says that.');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.th-reply');
-    must((await page.textContent('.th-reply')) === 'Neither of them says that.', 'your words were changed');
+    must((await page.innerText('.th-reply')) === 'Neither of them\nsays that.', 'your words were changed');
     await page.click('.th-acts >> text=Next');
     must((await title()) === 'Thought 2', 'the next one did not come');
     await page.click('.th-acts >> text=Dismiss');
@@ -143,7 +147,7 @@ try {
     const want = [
       ['d-1', 'kept', ''],
       ['d-1', 'new', ''],
-      ['d-1', 'contested', 'Neither of them says that.'],
+      ['d-1', 'contested', 'Neither of them\nsays that.'],
       ['d-2', 'dismissed', ''],
     ];
     must(JSON.stringify(told) === JSON.stringify(want), `sent: ${JSON.stringify(told)}`);
@@ -190,6 +194,65 @@ try {
     await page.click('text=Look between them');
     await page.waitForSelector('.join .th-title');
     await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 4');
+  });
+
+  await runner.check('a look that finds nothing says so, and lets you leave', async () => {
+    looksEnd = 'Nothing worth your time.';
+    await page.goto(page.url().replace(/#.*/, '#discovery/look'));
+    await page.click('text=Look between them');
+    await page.waitForSelector('.th-working.ended');
+    must((await page.textContent('.th-working')) === looksEnd, 'it does not say why');
+    await page.click('.fd-kinds >> text=Kept');
+    await page.waitForSelector('.ix-row');
+    await pause();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.join .th-title');
+    await page.click('text=Look now');
+    await page.waitForSelector('.pick');
+  });
+
+  await runner.check('the kind an agent brings forward comes, and goes again with one step back', async () => {
+    items = [make(1), make(2, { status: 'kept' })];
+    await at('discovery');
+    await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 1');
+    await page.evaluate(() =>
+      window.alexandria.direct([
+        { agent: 'codex', verb: 'list.arrange', target: { surface: 'discovery' }, params: { group: 'kept' }, reason: 'What you kept.' },
+      ]),
+    );
+    await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 2');
+    await page.evaluate(() => window.alexandria.stepBack());
+    await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 1');
+  });
+
+  await runner.check('a page that cannot be read is asked for once, and the words still stand', async () => {
+    let asked = 0;
+    await page.route(/\/api\/texts\//, route => {
+      asked++;
+      return route.fulfill({ status: 500, json: { error: 'no' } });
+    });
+    await page.evaluate(() => (location.hash = '#library'));
+    await page.waitForSelector('.join', { state: 'detached' });
+    const drawn = await page.evaluate(async id => {
+      ALEXANDRIA.get(id).blocks = [];
+      let n = 0;
+      new MutationObserver(() => n++).observe(document.getElementById('main'), { childList: true });
+      location.hash = '#discovery/d-1';
+      await new Promise(done => setTimeout(done, 700));
+      return n;
+    }, words[0].ref.split(':')[0]);
+    must((await page.textContent('.leaf.l .lf-words')).trim() === words[0].quote, 'the words are gone');
+    must(drawn < 8 && asked <= 2, `drawn ${drawn} times, asked ${asked} times`);
+    await page.unroute(/\/api\/texts\//);
+  });
+
+  await runner.check('an open menu goes when you leave by keyboard', async () => {
+    await page.click('.fd-look >> text=When you ask');
+    await page.waitForSelector('.mind-menu');
+    await pause();
+    await page.keyboard.press('1');
+    await page.waitForSelector('.finds', { state: 'detached' });
+    must((await page.locator('.mind-menu').count()) === 0, 'it is still there');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
