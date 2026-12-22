@@ -103,7 +103,7 @@ function find(typed) {
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 });
   }
   for (const id in hits) hits[id].sort((a, b) => a.rank - b.rank);
-  const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; const days = hits.notes.length; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = (days + notes.length).toLocaleString() + '+'; hits.words = words;
+  const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
 /** Before anything is typed: where you have been, and what you can do. */
