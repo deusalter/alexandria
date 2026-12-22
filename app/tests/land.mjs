@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const LAND = fileURLToPath(new URL('../scripts/land.mjs', import.meta.url));
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-land-'));
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alex-land-')));
 // The stand-in keeps its GitHub in a file and does what `gh api` would do to it.
 // It works both as a real CLI subprocess (testing execFileSync + flags + JSON/stderr parsing)
 // and as an in-process module (ALEX_GH_INPROC=1) to avoid spawning hundreds of Node processes on Windows.
@@ -49,18 +49,24 @@ export function api(route, ...args) {
   if (parts[0] === 'pulls') return say({ state: pr.state || 'open', merged: !!pr.merged, draft: !!pr.draft, body: pr.body || '', head: { sha: pr.head }, base: { ref: pr.base || 'master' } });
   refuse('unknown ' + route);
 }
-if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === process.argv[1].toLowerCase()) {
-  const [, , cmd, route, ...rest] = process.argv;
-  if (cmd !== 'api' || !route || !route.startsWith('repos/{owner}/{repo}/')) {
-    console.error('unexpected gh args: ' + process.argv.slice(2).join(' '));
-    process.exit(1);
-  }
-  try {
-    console.log(JSON.stringify(api(route, ...rest)));
-    process.exit(0);
-  } catch (e) {
-    console.error(e.stderr || e.message);
-    process.exit(1);
+if (process.argv[1]) {
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
+  const self = real(fileURLToPath(import.meta.url));
+  const entry = real(process.argv[1]);
+  const isMain = process.platform === 'win32' ? self.toLowerCase() === entry.toLowerCase() : self === entry;
+  if (isMain) {
+    const [, , cmd, route, ...rest] = process.argv;
+    if (cmd !== 'api' || !route || !route.startsWith('repos/{owner}/{repo}/')) {
+      console.error('unexpected gh args: ' + process.argv.slice(2).join(' '));
+      process.exit(1);
+    }
+    try {
+      console.log(JSON.stringify(api(route, ...rest)));
+      process.exit(0);
+    } catch (e) {
+      console.error(e.stderr || e.message);
+      process.exit(1);
+    }
   }
 }
 `);
