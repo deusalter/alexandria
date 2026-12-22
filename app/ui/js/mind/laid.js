@@ -1,16 +1,23 @@
 /* What an agent may lay out for you beyond type and order, each a verb of the hand (hand.js): passages side by side,
    a path through your books, a chapter folded to its argument, and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
-import { A, chapterOf } from '../archive.js';
+import { A, chapterOf, isChapter } from '../archive.js';
 import { bookName, workOf } from './things.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
 
 const real = ref => typeof ref === 'string' && !!hrefFor(ref) && !!workOf(ref).id; // an address that opens, in a book you have
+const PAGE = ['text', 'chapter', 'memory', 'annotation']; // what has words of its own to show, and what is in one
+const aPage = ref => real(ref) && (!!chapterOf(ref) || PAGE.includes(A.typeOf(ref)) || isChapter(ref));
+const refs = list => (Array.isArray(list) ? list.map(x => x?.ref) : list);
+/** Whether a list of refs is as long as it may be, and each of them opens a page. */
 const oneOf = (list, least, most, what) => {
   if (!Array.isArray(list) || list.length < least || list.length > most) return `That needs ${least} to ${most} ${what}.`;
-  const gone = list.find(x => !real(typeof x === 'string' ? x : x && x.ref));
-  return gone ? `“${(gone && gone.ref) || gone}” is not in your archive.` : null;
+  const at = list.findIndex(ref => !aPage(ref)),
+    gone = list[at];
+  if (at < 0) return null;
+  if (typeof gone !== 'string') return 'One of them names nothing.';
+  return real(gone) ? `“${gone}” is not a page.` : `“${gone}” is not in your archive.`;
 };
 const titled = p => (typeof p.title === 'string' && p.title.trim() ? null : 'It needs a title.');
 const here = text => state.route.surface === 'reader' && state.route.arg === text;
@@ -21,7 +28,7 @@ const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
 export const LAID = {
   'passages.gather': {
     as: 'gathered',
-    check: p => titled(p) || oneOf(p.passages, 2, 6, 'passages'),
+    check: p => titled(p) || oneOf(refs(p.passages), 2, 6, 'passages'),
     said: p => `laid ${n(p.passages.length, 'passage')} side by side: “${p.title}”`,
     short: p => `${n(p.passages.length, 'passage')} side by side`,
     goes: () => '#gathered',
@@ -29,7 +36,7 @@ export const LAID = {
   },
   'thread.follow': {
     as: 'path',
-    check: p => titled(p) || oneOf(p.stops, 3, 24, 'stops'),
+    check: p => titled(p) || oneOf(refs(p.stops), 3, 24, 'stops'),
     said: p => `laid a path of ${n(p.stops.length, 'page')}: “${p.title}”`,
     short: p => `a path of ${n(p.stops.length, 'page')}`,
     goes: p => hrefFor(p.stops[0].ref),
@@ -54,6 +61,7 @@ export const LAID = {
       if (!Array.isArray(p.groups) || p.groups.length < 2 || p.groups.length > 8) return 'That needs 2 to 8 shelves.';
       const ids = p.groups.flatMap(g => (g && Array.isArray(g.ids) ? g.ids : [null]));
       if (p.groups.some(g => !g || !String(g.name || '').trim())) return 'Every shelf needs a name.';
+      if (p.groups.some(g => !g.ids || !g.ids.length)) return 'Every shelf needs a book.';
       const gone = ids.find(id => !['work', 'manuscript'].includes(A.typeOf(id)));
       if (gone !== undefined) return `“${gone}” is not a book of yours.`;
       return new Set(ids).size < ids.length ? 'A book can stand on one shelf only.' : null;
