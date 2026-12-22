@@ -2,6 +2,7 @@
    foot, for Settings; the place itself answers to them (ctx.onKey). */
 import { openAsk } from './ask.js';
 import { command } from './commands.js';
+import { withOverlay } from './loader.js';
 import { searchFor } from './search.js';
 import { hand } from './hand.js';
 import { graphHost } from './places/graph.js';
@@ -15,7 +16,7 @@ const piece = () => (state.route?.arg || lastText('studio') || '').split('/')[0]
 export function addEverywhere() {
   for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => go('#' + p.id) });
   const all = [
-    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
+    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => withOverlay('search', () => searchFor(true), 'finder') },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
     { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },

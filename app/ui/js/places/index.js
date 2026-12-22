@@ -1,24 +1,10 @@
-/* Every place, by the first word of its address. To replace one, change its line here. */
-import * as library from './library.js';
-import * as reader from './reader.js';
-import * as studio from './studio.js';
-import * as yourMemory from './your-memory.js';
-import * as agentsMemory from './agents-memory.js';
-import * as discoveries from './discoveries.js';
+/* Every place, by the first word of its address. Graph stays in the core shell; the rest load on demand (loader.js). */
 import * as graph from './graph.js';
-import * as settings from './settings.js';
-import * as exporting from './export.js';
-import * as bringIn from './bring-in.js';
 
 export const places = {
-  library,
-  reader,
-  studio,
-  'human-memory': yourMemory,
-  'agent-memory': agentsMemory,
-  discovery: discoveries,
   graph,
-  settings,
-  export: exporting,
-  'bring-in': bringIn,
 };
+
+export function registerPlace(surface, mod) {
+  places[surface] = mod;
+}

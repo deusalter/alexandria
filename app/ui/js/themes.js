@@ -1,13 +1,38 @@
 /* Themes: the registry, the choice of theme and light, and the slots a theme may fill.
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
+import { ensureTheme, isThemeLoaded } from './loader.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
 export const themes = {};
 export const themeOrder = [];
-export function registerTheme(manifest) { themes[manifest.id] = manifest; themeOrder.push(manifest.id); }
+
+// Lightweight metadata stubs in canonical menu order so theme switching, light lookup, and
+// Settings work immediately while full theme CSS/JS loads only for the worn theme (and on demand/idle).
+const STUBS = [
+  ['mordant', 'Mordant', ['day', 'night'], { day: 'the impression', night: 'the plate' }, 'cloisonne'],
+  ['zwischenraum', 'Zwischenraum', ['day', 'night'], { day: 'lamp', night: 'night' }, 'murmuration'],
+  ['proof', 'Progressive Proof', ['day', 'night'], { day: 'positive', night: 'negative' }, 'pixelfield'],
+  ['habitus', 'Habitus', ['day', 'night'], { day: 'bright field', night: 'dark field' }, 'planet'],
+  ['engine', 'Paper Engine', ['day', 'night'], { day: 'rag paper', night: 'lantern' }, 'celestial'],
+  ['legenda', 'Legenda', ['day', 'night'], { day: 'salt pan', night: 'night lamp' }, 'cloisonne'],
+  ['glossa', 'Glossa', ['day', 'night'], { day: 'paper', night: 'night leaf' }, 'pixelfield'],
+  ['fairsheet', 'Fair Sheet', ['day', 'night'], { day: 'day chart', night: 'night chart' }, 'planet'],
+  ['selvedge', 'Selvedge', ['day', 'night'], { day: 'daylight', night: 'loom dusk' }, 'cloisonne'],
+  ['tacet', 'TACET', ['day', 'night'], { day: 'house lights up', night: 'house lights down' }, 'murmuration'],
+  ['lucubration', 'Lucubration', ['night', 'day'], { night: 'lamp', day: 'north light' }, 'celestial'],
+];
+for (const [id, name, conditions, conditionNames, graph] of STUBS) {
+  themes[id] = { id, name, conditions, conditionNames, graph, _stub: true };
+  themeOrder.push(id);
+}
+
+export function registerTheme(manifest) {
+  themes[manifest.id] = manifest;
+  if (!themeOrder.includes(manifest.id)) themeOrder.push(manifest.id);
+}
 export const currentTheme = () => themes[state.theme];
 
 // Light is remembered per theme. A theme that has never been chosen opens in its first condition,
@@ -27,11 +52,28 @@ export function chooseLight(light) {
   setLight(lightFor(state.theme), { transient: true });
 }
 
+let themeSeq = 0;
+function applyDomTheme(id, light) {
+  const html = document.documentElement;
+  html.dataset.theme = id;
+  html.dataset.light = light;
+}
+
 /** Puts a theme and a light on the page. Remembers nothing and draws nothing. */
-export function wear(id, light) {
-  const t = themes[id], html = document.documentElement;
-  state.theme = id; html.dataset.theme = id;
-  state.light = light; html.dataset.light = light;
+export function wear(id, light, { silent = false } = {}) {
+  state.theme = id;
+  state.light = light;
+  const seq = ++themeSeq;
+  if (isThemeLoaded(id) || silent) {
+    applyDomTheme(id, light);
+    return;
+  }
+  // Keep the current stylesheet visible until the new theme's CSS and JS arrive (no flash).
+  ensureTheme(id).then(() => {
+    if (seq !== themeSeq || state.theme !== id) return;
+    applyDomTheme(id, state.light);
+    emit('theme', { id, light: state.light, chosen: false });
+  }).catch((e) => console.error(e));
 }
 
 // A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.
@@ -44,14 +86,27 @@ function leaveAddress(...names) {
 export function setTheme(id, { transient = false, chosen = false } = {}) {
   if (!themes[id]) return false;
   if (!transient) { store.set('theme', id); leaveAddress('theme', 'light'); }
-  wear(id, lightFor(id));
-  emit('theme', { id, light: state.light, chosen });
+  const light = lightFor(id);
+  state.theme = id;
+  state.light = light;
+  const seq = ++themeSeq;
+  if (isThemeLoaded(id)) {
+    applyDomTheme(id, light);
+    emit('theme', { id, light: state.light, chosen });
+    return true;
+  }
+  ensureTheme(id).then(() => {
+    if (seq !== themeSeq || state.theme !== id) return;
+    applyDomTheme(id, state.light);
+    emit('theme', { id, light: state.light, chosen });
+  }).catch((e) => console.error(e));
   return true;
 }
 export function setLight(light, { transient = false } = {}) {
   if (!currentTheme().conditions.includes(light)) return false;
   if (!transient) { store.set('light.' + state.theme, light); leaveAddress('light'); }
-  wear(state.theme, light);
+  state.light = light;
+  if (isThemeLoaded(state.theme)) applyDomTheme(state.theme, light);
   emit('theme', { id: state.theme, light, chosen: false });
   return true;
 }
@@ -81,4 +136,3 @@ export function decorate(main, ctx) {
   const t = currentTheme();
   if (t.decorate) try { t.decorate(main, ctx); } catch (e) { console.error('decorate', e); }
 }
-

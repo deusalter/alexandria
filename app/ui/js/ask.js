@@ -3,6 +3,7 @@ import { A, AGENTS, agentName, api, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, closeArrange, shouldArrange, startArrange } from './arrange.js';
 import { addressee, blockIn, buildCard, cardButton, closeButton, marginPage, settleCard, standCard, takeCardAway, waiting, withoutHandle } from './card.js';
 import { h, lead, md } from './dom.js';
+import { ensureOverlay, isOverlayLoaded } from './loader.js';
 import { agentGloss } from './page.js';
 import { toast } from './pieces.js';
 import { go, lastText, placeName } from './router.js';
@@ -137,6 +138,7 @@ function swapCard(o, el, agent) {
 
 // ---------- the question ----------
 export function openAsk() {
+  const askCssReady = isOverlayLoaded('ask') ? null : ensureOverlay('ask');
   const about = passage();
   closeAsk();
   const mark = markWords(about.range);
@@ -230,6 +232,10 @@ export function openAsk() {
     if (e.key === 'Tab' && !e.shiftKey && have.length > 1) { e.preventDefault(); choose(have[(have.indexOf(agent) + 1) % have.length]); }
   });
 
+  if (askCssReady) {
+    el.style.opacity = '0';
+    askCssReady.finally(() => { el.style.opacity = ''; if (open === o) settleCard(o.at); });
+  }
   if (agent) choose(agent); else { load(); input.focus(); }
 }
 
@@ -337,6 +343,7 @@ function contest(o) {
 export async function showLastAnswer() {
   const last = store.get('lastAnswer', null);
   if (!last || !last.agent) return;
+  await ensureOverlay('ask');
   const hash = last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : '');
   if (state.route.hash !== hash) go(hash);
   closeAsk();

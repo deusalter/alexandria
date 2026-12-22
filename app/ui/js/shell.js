@@ -7,6 +7,7 @@ import { h } from './dom.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
+import { ensurePlace, ensureTheme, isKnownPlace, isPlaceLoaded, isThemeLoaded, scheduleIdlePreload } from './loader.js';
 import { drawFurniture } from './page.js';
 import { places } from './places/index.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
@@ -50,8 +51,28 @@ function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
   slot('ornament', ornament, { surface: state.route.surface, light: state.light });
 }
+let renderSeq = 0;
 function render({ restore = null, keepScroll = false } = {}) {
   const r = state.route, main = document.getElementById('main');
+  const surface = isKnownPlace(r.surface) ? r.surface : 'library';
+  if (!isThemeLoaded(state.theme) || !isPlaceLoaded(surface)) {
+    // Tear down the departing place right away so its async work cannot navigate back while the next place loads.
+    if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
+    state.place = null;
+    clearPlaceKeys();
+    const seq = ++renderSeq;
+    Promise.all([ensureTheme(state.theme), ensurePlace(surface)]).then(() => {
+      if (seq !== renderSeq) return;
+      render({ restore, keepScroll });
+    }).catch(e => {
+      if (seq !== renderSeq) return;
+      console.error(e);
+      state.place = {};
+      main.replaceChildren(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
+    });
+    return;
+  }
+  ++renderSeq;
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw();
@@ -59,7 +80,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   state.place = null;
   clearPlaceKeys();
   main.innerHTML = '';
-  try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
+  try { state.place = (places[surface] || places.library).mount(main, r, ctx) || {}; }
   catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
   drawHead();
   drawOrnament();
@@ -71,6 +92,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
   if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
   document.body.classList.remove('quiet');
+  scheduleIdlePreload();
 }
 
 function rememberPlace() {
@@ -131,7 +153,7 @@ export function start() {
   if (fresh) store.forget();
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
-  wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
+  wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme), { silent: true });
   hand.start();
   wireHead();
   on('route', render);
