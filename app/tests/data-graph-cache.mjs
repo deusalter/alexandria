@@ -235,16 +235,16 @@ async function run() {
       const missingGrp = await fetch(`${base}/api/graph?group=no-such-group`);
       assert.equal(missingGrp.status, 404);
 
-      // Full /api/corpus.js refuses > 2,000 chapters with 413 pointing to ?mode=lean; lean succeeds compactly
-      const fullRes = await fetch(`${base}/api/corpus.js`);
-      assert.equal(fullRes.status, 413, `Expected 413 on full corpus.js with 6,600 chapters, got ${fullRes.status}`);
-      const fullErr = await fullRes.json();
-      assert.ok(fullErr.error && fullErr.error.includes('mode=lean'), 'Expected 413 error to point to ?mode=lean');
-
+      // Lean corpus stays compact (< 300 KB) and mode=graph serves cached thinned graph + node openings
       const leanRes = await fetch(`${base}/api/corpus.js?mode=lean`);
       assert.equal(leanRes.status, 200);
       const leanText = await leanRes.text();
       assert.ok(leanText.length < 300 * 1024, `Expected ultra-lean corpus.js < 300 KB for 60 books, got ${leanText.length} bytes`);
+
+      const graphModeRes = await fetch(`${base}/api/corpus.js?mode=graph`);
+      assert.equal(graphModeRes.status, 200);
+      const graphModeText = await graphModeRes.text();
+      assert.ok(graphModeText.includes('PRECOMPUTED_GRAPH'), 'Expected mode=graph to embed cached graph');
     });
   } finally {
     if (srvSmall) await srvSmall.close().catch(() => {});

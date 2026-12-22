@@ -11,11 +11,16 @@ import {
 
 const TERMS_BATCH_SIZE = 48;
 const LARGE_ARCHIVE_THRESHOLD = 2000;
+const LARGE_SAMPLE_PER_WORK = 12;
 const LARGE_MAX_TERMS_PER_CHAPTER = 60;
-const GRAPH_CACHE_VERSION = 4;
+const GRAPH_CACHE_VERSION = 6;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
+
+function yieldEventLoop() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
 
 function extractTermsFromPlainText(content, maxTerms = LARGE_MAX_TERMS_PER_CHAPTER) {
   const tf = new Map();
@@ -103,8 +108,41 @@ async function syncGraphTerms(idx) {
   }
 
   const isLarge = uniqueTexts.length > LARGE_ARCHIVE_THRESHOLD;
+
+  // On very large archives (> 2,000 chapters), sample up to LARGE_SAMPLE_PER_WORK evenly spaced
+  // chapters per book for vocabulary relation extraction so cold graph builds finish in a few
+  // seconds and never stall other requests. Small archives extract every chapter verbatim.
+  let targetTexts = uniqueTexts;
+  if (isLarge) {
+    const byWork = new Map();
+    for (const t of uniqueTexts) {
+      let arr = byWork.get(t.work_id);
+      if (!arr) { arr = []; byWork.set(t.work_id, arr); }
+      arr.push(t);
+    }
+    const sampled = [];
+    for (const list of byWork.values()) {
+      if (list.length <= LARGE_SAMPLE_PER_WORK) {
+        sampled.push(...list);
+      } else {
+        const step = (list.length - 1) / (LARGE_SAMPLE_PER_WORK - 1);
+        const picked = new Set();
+        for (let k = 0; k < LARGE_SAMPLE_PER_WORK; k++) {
+          const idxPick = Math.min(list.length - 1, Math.round(k * step));
+          if (!picked.has(idxPick)) {
+            picked.add(idxPick);
+            sampled.push(list[idxPick]);
+          }
+        }
+      }
+    }
+    targetTexts = sampled;
+  }
+
+  const targetIdSet = new Set(targetTexts.map((t) => t.text_id));
   const existingMeta = new Map();
-  if (canPersist) {
+  let persistActive = canPersist;
+  if (persistActive) {
     for (const r of idx.db.prepare('SELECT text_id, dir_name, file_name, mtime_ms, size FROM graph_terms').all()) {
       existingMeta.set(r.text_id, r);
     }
@@ -112,11 +150,11 @@ async function syncGraphTerms(idx) {
 
   const toDelete = [];
   for (const textId of existingMeta.keys()) {
-    if (!seenTextIds.has(textId)) toDelete.push(textId);
+    if (!targetIdSet.has(textId)) toDelete.push(textId);
   }
 
   const toExtract = [];
-  for (const t of uniqueTexts) {
+  for (const t of targetTexts) {
     const prev = existingMeta.get(t.text_id);
     if (
       prev &&
@@ -130,22 +168,27 @@ async function syncGraphTerms(idx) {
     toExtract.push(t);
   }
 
-  const inMemTerms = canPersist ? null : new Map();
+  let inMemTerms = persistActive ? null : new Map();
 
-  if (canPersist && toDelete.length > 0) {
-    const delStmt = idx.db.prepare('DELETE FROM graph_terms WHERE text_id = ?');
-    idx.db.exec('BEGIN IMMEDIATE');
+  if (persistActive && toDelete.length > 0) {
     try {
-      for (const id of toDelete) delStmt.run(id);
-      idx.db.exec('COMMIT');
-    } catch (err) {
-      try { idx.db.exec('ROLLBACK'); } catch {}
-      throw err;
+      const delStmt = idx.db.prepare('DELETE FROM graph_terms WHERE text_id = ?');
+      idx.db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const id of toDelete) delStmt.run(id);
+        idx.db.exec('COMMIT');
+      } catch (err) {
+        try { idx.db.exec('ROLLBACK'); } catch {}
+        throw err;
+      }
+    } catch {
+      persistActive = false;
+      inMemTerms = new Map();
     }
   }
 
   if (toExtract.length > 0) {
-    const upStmt = canPersist
+    const upStmt = persistActive
       ? idx.db.prepare(
           `INSERT OR REPLACE INTO graph_terms (text_id, work_id, dir_name, file_name, mtime_ms, size, terms_json)
            VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -153,32 +196,44 @@ async function syncGraphTerms(idx) {
       : null;
 
     if (isLarge) {
-      // Fast SQLite batch extraction from search_docs.content (avoids 36,000+ Windows file opens)
-      const CHUNK = 400;
+      // Fast SQLite batch extraction from search_docs.content with event-loop yields between chunks
+      const CHUNK = 150;
       for (let i = 0; i < toExtract.length; i += CHUNK) {
         const slice = toExtract.slice(i, i + CHUNK);
         const ph = slice.map(() => '?').join(',');
+        const refKeys = slice.map((t) => `text-file:${t.dir_name}/${t.file_name}`);
         const docRows = idx.db
-          .prepare(`SELECT text_id, content FROM search_docs WHERE kind = 'book' AND text_id IN (${ph})`)
-          .all(...slice.map((t) => t.text_id));
+          .prepare(`SELECT text_id, content FROM search_docs WHERE ref_key IN (${ph})`)
+          .all(...refKeys);
         const contentById = new Map(docRows.map((d) => [d.text_id, d.content]));
 
-        if (canPersist) idx.db.exec('BEGIN IMMEDIATE');
-        try {
-          for (const t of slice) {
-            const content = contentById.get(t.text_id) || '';
-            const terms = extractTermsFromPlainText(content, LARGE_MAX_TERMS_PER_CHAPTER);
-            if (canPersist) {
-              upStmt.run(t.text_id, t.work_id, t.dir_name, t.file_name, t.mtime_ms, t.size, JSON.stringify(terms));
-            } else {
-              inMemTerms.set(t.text_id, terms);
-            }
-          }
-          if (canPersist) idx.db.exec('COMMIT');
-        } catch (err) {
-          if (canPersist) { try { idx.db.exec('ROLLBACK'); } catch {} }
-          throw err;
+        const computed = [];
+        for (const t of slice) {
+          const content = contentById.get(t.text_id) || '';
+          computed.push([t, extractTermsFromPlainText(content, LARGE_MAX_TERMS_PER_CHAPTER)]);
         }
+
+        if (persistActive) {
+          try {
+            idx.db.exec('BEGIN IMMEDIATE');
+            try {
+              for (const [t, terms] of computed) {
+                upStmt.run(t.text_id, t.work_id, t.dir_name, t.file_name, t.mtime_ms, t.size, JSON.stringify(terms));
+              }
+              idx.db.exec('COMMIT');
+            } catch (err) {
+              try { idx.db.exec('ROLLBACK'); } catch {}
+              throw err;
+            }
+          } catch {
+            persistActive = false;
+            if (!inMemTerms) inMemTerms = new Map();
+            for (const [t, terms] of computed) inMemTerms.set(t.text_id, terms);
+          }
+        } else {
+          for (const [t, terms] of computed) inMemTerms.set(t.text_id, terms);
+        }
+        await yieldEventLoop();
       }
     } else {
       // Small archive: exact JSON block extraction so densest block ids and small-archive parity are exact
@@ -203,19 +258,25 @@ async function syncGraphTerms(idx) {
             return { ...t, terms };
           })
         );
-        if (canPersist) idx.db.exec('BEGIN IMMEDIATE');
-        try {
-          for (const r of batch) {
-            if (canPersist) {
-              upStmt.run(r.text_id, r.work_id, r.dir_name, r.file_name, r.mtime_ms, r.size, JSON.stringify(r.terms));
-            } else {
-              inMemTerms.set(r.text_id, r.terms);
+        if (persistActive) {
+          try {
+            idx.db.exec('BEGIN IMMEDIATE');
+            try {
+              for (const r of batch) {
+                upStmt.run(r.text_id, r.work_id, r.dir_name, r.file_name, r.mtime_ms, r.size, JSON.stringify(r.terms));
+              }
+              idx.db.exec('COMMIT');
+            } catch (err) {
+              try { idx.db.exec('ROLLBACK'); } catch {}
+              throw err;
             }
+          } catch {
+            persistActive = false;
+            if (!inMemTerms) inMemTerms = new Map();
+            for (const r of batch) inMemTerms.set(r.text_id, r.terms);
           }
-          if (canPersist) idx.db.exec('COMMIT');
-        } catch (err) {
-          if (canPersist) { try { idx.db.exec('ROLLBACK'); } catch {} }
-          throw err;
+        } else {
+          for (const r of batch) inMemTerms.set(r.text_id, r.terms);
         }
       }
     }
@@ -224,9 +285,9 @@ async function syncGraphTerms(idx) {
   return {
     updated: toExtract.length,
     removed: toDelete.length,
-    total: uniqueTexts.length,
+    total: targetTexts.length,
     isLarge,
-    canPersist,
+    canPersist: persistActive,
     inMemTerms,
   };
 }
@@ -510,6 +571,8 @@ function buildMinimalCorpusForGraph(archiveData) {
   };
 }
 
+const _inflightGraphBuilds = new Map();
+
 /**
  * Return the cached, grouped & thinned graph for an archive (or full contents for one group).
  * Rebuilds incrementally when the archive revision changes, keeping existing node positions put.
@@ -517,8 +580,14 @@ function buildMinimalCorpusForGraph(archiveData) {
 export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}) {
   const normSeed = (seed != null ? Number(seed) : 1) | 0;
   const groupKey = typeof group === 'string' && group.trim() ? group.trim() : null;
+  const inflightKey = `${path.resolve(archiveDir)}::${groupKey || 'default'}`;
 
-  return withArchiveIndex(archiveDir, async (idx) => {
+  if (_inflightGraphBuilds.has(inflightKey)) {
+    const built = await _inflightGraphBuilds.get(inflightKey);
+    return built ? applySeedRotation(built, normSeed) : null;
+  }
+
+  const runPromise = withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
     ensureGraphTables(idx);
     const rev = idx.getRevision();
@@ -527,7 +596,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
     // 1. Warm cache hit
     const cached = readCachedJson(idx, cacheKey, rev);
     if (cached) {
-      return applySeedRotation(cached, normSeed);
+      return cached;
     }
 
     // 2. Ensure default graph is built
@@ -565,7 +634,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
     }
 
     if (!groupKey) {
-      return applySeedRotation(defaultGraph, normSeed);
+      return defaultGraph;
     }
 
     // 3. Group drill-down: resolve cluster by id, numeric index, or member workId
@@ -639,8 +708,18 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
     groupGraph.group = { id: targetCluster.id, name: targetCluster.name, workIds: targetCluster.workIds || [] };
 
     writeCachedJson(idx, cacheKey, rev, groupGraph);
-    return applySeedRotation(groupGraph, normSeed);
+    return groupGraph;
   });
+
+  _inflightGraphBuilds.set(inflightKey, runPromise);
+  try {
+    const built = await runPromise;
+    return built ? applySeedRotation(built, normSeed) : null;
+  } finally {
+    if (_inflightGraphBuilds.get(inflightKey) === runPromise) {
+      _inflightGraphBuilds.delete(inflightKey);
+    }
+  }
 }
 
 /**
@@ -694,18 +773,26 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
            FROM texts WHERE id IN (${ph}) ORDER BY dir_name ASC`
         )
         .all(...slice);
+      const refKeys = [];
       for (const r of tRows) {
-        if (!metaById.has(r.id)) metaById.set(r.id, r);
+        if (!metaById.has(r.id)) {
+          metaById.set(r.id, r);
+          refKeys.push(`text-file:${r.dir_name}/${r.file_name}`);
+        }
       }
-      const oRows = idx.db
-        .prepare(
-          `SELECT text_id, substr(content, 1, ${GRAPH_OPENING_CHARS + 60}) AS opening
-           FROM search_docs WHERE kind = 'book' AND text_id IN (${ph})`
-        )
-        .all(...slice);
-      for (const r of oRows) {
-        if (!openingById.has(r.text_id)) openingById.set(r.text_id, r.opening || '');
+      if (refKeys.length > 0) {
+        const rph = refKeys.map(() => '?').join(',');
+        const oRows = idx.db
+          .prepare(
+            `SELECT text_id, substr(content, 1, ${GRAPH_OPENING_CHARS + 60}) AS opening
+             FROM search_docs WHERE ref_key IN (${rph})`
+          )
+          .all(...refKeys);
+        for (const r of oRows) {
+          if (!openingById.has(r.text_id)) openingById.set(r.text_id, r.opening || '');
+        }
       }
+      await yieldEventLoop();
     }
 
     // Read full JSON only for chapters that have marked block/footnote nodes in the graph
@@ -806,11 +893,15 @@ function pickDensestBlockInChapter(ch, terms) {
 function locateTermSpan(text, terms) {
   const raw = String(text || '');
   if (!raw) return { start: 0, end: 0, quote: '' };
-  const lower = raw.toLowerCase();
   for (const w of terms || []) {
-    const pos = lower.indexOf(String(w).toLowerCase());
-    if (pos !== -1) {
-      const end = pos + String(w).length;
+    const word = String(w || '').trim();
+    if (!word) continue;
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])(${escaped})(?![\\p{L}\\p{N}])`, 'iu');
+    const m = re.exec(raw);
+    if (m) {
+      const pos = m.index;
+      const end = pos + m[0].length;
       const qStart = Math.max(0, pos - 40);
       const qEnd = Math.min(raw.length, end + 60);
       return {

@@ -10,7 +10,6 @@ import {
 import { buildCorpusData, buildCorpusScript } from '../corpus.mjs';
 
 const MAX_BATCH_TEXT_IDS = 20;
-const FULL_CORPUS_MAX_CHAPTERS = 2000;
 const GZIP_MIN_BYTES = 16384;
 
 export const routes = [
@@ -25,21 +24,11 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/corpus.js',
-    async handler(req, res, { archiveDir, query, sendJson }) {
+    async handler(req, res, { archiveDir, query }) {
       const mode = (query.get('mode') || '').toLowerCase();
       const isGraphMode = mode === 'graph';
       const isLeanMode = mode === 'lean';
       const includeBlocks = !isLeanMode && !isGraphMode;
-      if (includeBlocks && query.get('force') !== '1') {
-        const health = await getArchiveHealth(archiveDir);
-        const chapterCount = (health && health.counts && health.counts.texts) || 0;
-        if (chapterCount > FULL_CORPUS_MAX_CHAPTERS) {
-          sendJson(res, 413, {
-            error: `This archive has ${chapterCount} chapters, which is too large for a full /api/corpus.js load. Use /api/corpus.js?mode=lean (or ?mode=graph for graph views) with /api/works/:id/texts, /api/texts/:id, and /api/graph instead.`,
-          });
-          return;
-        }
-      }
       const script = await buildCorpusScript(archiveDir, {
         mode: isGraphMode ? 'graph' : (isLeanMode ? 'lean' : 'full'),
         includeBlocks,
