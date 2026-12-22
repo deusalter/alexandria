@@ -109,8 +109,9 @@ function paintSoon(canvas, paint) {
 
 /** One hank of dyed silk, twisted as it is sold: longer for a longer book, fuller for more notes, with an ink tie at its
     neck for each time you read it and a marigold one where you are. */
+// Without a graphics card, threads this fine take the browser seconds: willReadFrequently has the processor paint them.
 function paintHank(canvas, w, seed, cssW, cssH, rodPx, refTime, night) {
-  const dpr = Math.min(2.5, Math.max(2, window.devicePixelRatio || 1)), c = canvas.getContext('2d'), CW = 150, CH = CW * cssH / cssW, cx = CW / 2;
+  const dpr = Math.min(2.5, Math.max(2, window.devicePixelRatio || 1)), c = canvas.getContext('2d', { willReadFrequently: true }), CW = 150, CH = CW * cssH / cssW, cx = CW / 2;
   canvas.width = Math.max(1, Math.round(cssW * dpr)); canvas.height = Math.max(1, Math.round(cssH * dpr));
   c.setTransform(canvas.width / CW, 0, 0, canvas.height / CH, 0, 0); c.lineCap = c.lineJoin = 'round';
   const f = hankFacts(w, refTime), r = mkRnd(seed * 97 + 613), clamp = v => Math.max(0, Math.min(.99, v)), soft = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };

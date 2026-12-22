@@ -50,8 +50,9 @@ export async function hearServer(url, ctrl, onEvent) {
 
 /** Sends payload to url and hands over each event: onEvent(kind, data). Events of no kind are called
     `otherwise`. Ends when onEvent returns true (it has what it needs), or with onFail(sentence) when the
-    agent failed, could not be reached, or stopped before it was done. Stopping ctrl stops it silently. */
-export async function askServer(url, payload, { ctrl, otherwise, onEvent, onFail, unfinished }) {
+    agent failed, could not be reached, or stopped before it was done. Stopping ctrl stops it silently.
+    letGoBy: until then an answer you have just stopped may still be ending on the server (409), and is waited for. */
+export async function askServer(url, payload, { ctrl, otherwise, onEvent, onFail, unfinished, letGoBy = 0 }) {
   const stopped = () => ctrl.signal.aborted;
   const take = raw => {
     const f = raw.trim() ? readFrame(raw, otherwise) : null;
@@ -61,11 +62,13 @@ export async function askServer(url, payload, { ctrl, otherwise, onEvent, onFail
     return true;
   };
   try {
-    const res = await fetch(url, {
+    const send = () => fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
       body: JSON.stringify(payload), signal: ctrl.signal, cache: 'no-store',
     });
+    let res = await send();
+    while (res.status === 409 && performance.now() < letGoBy) { await new Promise(done => setTimeout(done, 200)); res = await send(); }
     const isJson = (res.headers.get('content-type') || '').includes('application/json');
     if (!res.ok) {
       const said = isJson ? await res.json().catch(() => null) : (await res.text()).trim();

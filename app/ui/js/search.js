@@ -122,7 +122,7 @@ function find(typed) {
 /** Before anything is typed: where you have been, and what you can do. */
 function lately() {
   const last = store.get('lastAnswer', null), here = state.route && placeName(state.route), seen = new Set([here]), out = [];
-  if (last) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, run: showLastAnswer });
+  if (last && last.id && A.get(last.id)) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, run: showLastAnswer });
   for (let i = trail.at - 1; i >= 0 && out.length < 7; i--) {
     const e = trail.entries[i], name = e && placeName(parse(e.hash)); if (!e || seen.has(name)) continue;
     seen.add(name); out.push({ group: 'Lately', name, back: trail.at - i });
