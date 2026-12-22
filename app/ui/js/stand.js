@@ -39,7 +39,7 @@ export function ruler({ font, caps = false, track = 0 }, el) {
   };
 }
 const titleOf = w => w.short || w.title || 'Untitled';
-export const hasPicture = w => !!w.cover && w.binding !== 'cloth' && !w.offered;
+export const hasPicture = w => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered;
 
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
 export const sizesFor = (width, low = 13) => { const top = Math.round(Math.max(15, Math.min(24, width / 8.5))); return Array.from({ length: Math.max(1, top - low + 1) }, (_, i) => top - i); };
@@ -101,12 +101,12 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px');
   }
   const workOf = id => now.all.find(w => w.id === id);
-  const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.annotationCount].join('|');
+  const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
   function book(w, b) {
     const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
     if (inside) it.append(...[inside(w, b, look)].flat());
-    else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false' }));
+    else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
     else if (b.face) it.append(h('span', { class: 'st-title', style: { fontSize: fitTitle(titleOf(w), b.w - 48 * u, b.h - 110 * u, u, onCover) + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'st-author' }, w.author || ''));
     else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, titleOf(w))));
     dress(it, w, b, look);
@@ -164,10 +164,15 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); }
     const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
   }
+  // A cover whose file has gone: the book is drawn again without one.
+  function lost(w) {
+    w.coverLost = true; const r = p.mode === 'case' && rows.find(x => x.plan.books.some(b => b.id === w.id));
+    if (r) { fill(r); mark(); } else if (el.isConnected) draw();
+  }
   el._update = c => {
     const same = c.all === now.all && c.groups === now.groups; now = c;
     if (!p) return;
-    if (p.mode === 'case' && same) { mark(); bringIn(c.selected, true, c.first); } else draw();
+    if (p.mode === 'case' && same && !c.alone) { mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);

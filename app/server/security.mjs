@@ -237,7 +237,7 @@ export const SESSION_CLIENT_SCRIPT = `(function () {
     }
     pending.then(function (blobUrl) {
       imgEl.src = blobUrl;
-    }).catch(function () {});
+    }).catch(function () { imgEl.dispatchEvent(new Event('error')); });
   };
 })();
 `;

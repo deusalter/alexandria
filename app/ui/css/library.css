@@ -19,7 +19,7 @@
 .lib-hand p { margin: 0; } .lib-by, .lib-of { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); }
 .lib-title { margin: calc(2 * var(--u)) 0 var(--s-1); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
 .lib-title.long { font-size: var(--t-5); line-height: var(--l-5); } .lib-title.longer { font-size: var(--t-4); line-height: var(--l-4); }
-.lib-book { max-height: 100%; overflow-y: auto; }
+.lib-book { max-height: calc(100% + 2px); overflow-y: auto; }
 .lib-said { max-height: 100%; overflow-y: auto; font-family: var(--f-you); color: var(--ink-on-ground, var(--ground-ink)); line-height: 1.5; }
 .lib-go { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
 .page.library[data-shelf=case] .lib-hand { height: calc(92 * var(--u)); grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-top: 0; padding-bottom: 0; }

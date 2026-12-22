@@ -160,6 +160,8 @@ html[data-theme=selvedge] .he.st-left {
   color: var(--ink-soft);
 }
 
+html[data-theme=selvedge] .fi-field input { font-family: var(--f-text); }
+
 /* ── Place titles (Jacquard 24 mixed case, crisp and unclipped, scaled on large monitors) ── */
 html[data-theme=selvedge] .where {
   padding: calc(24px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1)) 0;

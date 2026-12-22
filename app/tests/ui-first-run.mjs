@@ -54,7 +54,7 @@ try {
       const yet = () => other.locator('.shelf .offered, .ten button:not(.here)').count(), title = () => other.locator('.lib-title').innerText(); ok(await yet() === 6, 'not all in outline');
       await other.locator('.shelf').focus(); await other.keyboard.press('End'); ok(await title() === last, 'End'); await other.keyboard.press('Home'); ok(/^Phaedrus/.test(await title()), 'Home');
       if (theme === 'habitus') { await other.keyboard.press('ArrowDown'); ok(await title() !== 'Phaedrus', 'down does nothing'); await other.keyboard.press('ArrowUp'); ok(await title() === 'Phaedrus', 'up does not come back'); }
-      await act(other).click(); await waitForCondition(async () => await act(other).innerText() === 'Read' && await yet() === 5, 'it is still an outline', 30000);
+      await act(other).click(); await waitForCondition(async () => await act(other).innerText() === 'Read' && await yet() === 5, 'it is still an outline', 30000); ok(await other.evaluate(() => document.activeElement.classList.contains('lib-act')), 'the keyboard is left nowhere');
       await other.getByRole('button', { name: 'Add the rest' }).click(); await other.keyboard.press('d'); // the page is drawn anew while they come
       await waitForCondition(async () => await other.locator('.shelf [role=option]').count() === 6 && await yet() === 0, 'some are still outlines', 60000); await other.keyboard.press('End');
       await waitForCondition(async () => await act(other).innerText() === 'Read' && !await other.getByRole('button', { name: 'Add the rest' }).isVisible(), 'they are there, and it still offers to add them', 30000);

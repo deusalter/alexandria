@@ -102,7 +102,7 @@ async function further() {
     if (inflightMore === ctrl) inflightMore = null;
     got.on = false;
   }
-  if (!ctrl.signal.aborted && searching() && typed === words) { const upTo = shown; look(false); more(upTo + 60, false); }
+  if (!ctrl.signal.aborted && searching() && typed === words) { look(false); more(shown + 60, false); }
 }
 
 /** Every hit, group by group: { books: […], do: […], … }. */
@@ -144,8 +144,9 @@ function look(afresh = true) {
   chips.replaceChildren(...(some.length > 1 ? [choice('Where', [['all', 'Everything'], ...some.map(([id, name]) => [id, `${name} ${found.count(id)}`])], only, id => { only = id; chosen = 0; look(); chips.querySelector('[aria-checked=true]').focus(); })] : []));
   rows = !terms.length ? lately() : only !== 'all' ? found.hits[only] : some.flatMap(([id, name, few]) => { const all = found.hits[id]; return all.length <= few ? all : [...all.slice(0, few), { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }]; });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.name === was.name); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
+  const drawn = afresh ? 60 : Math.max(60, shown); // as many as you had come past, so that the list stays where it is
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
-  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(60, false); list.scrollTop = at;
+  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(drawn, false); list.scrollTop = at;
   if (!rows.length && asked.get(typed) !== null) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
   mark(afresh);
 }
@@ -200,9 +201,11 @@ function show(x) {
 }
 function open(x) {
   if (!x) return;
-  if (x.more) { only = x.more; chosen = 0; look(); return; }
+  if (x.more) { only = x.more; chosen = 0; look(); field.focus(); return; }
+  const was = from, at = location.hash;
   searchFor(false, true);
-  if (x.run) x.run(); else if (x.back) history.go(-x.back); else go(x.hash);
+  if (x.run) { x.run(); if (location.hash === at && document.activeElement === document.body && was && was.isConnected) was.focus({ preventScroll: true }); } // done where you are: so you are still there
+  else if (x.back) history.go(-x.back); else go(x.hash);
 }
 
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. */
@@ -214,7 +217,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   from = document.activeElement;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', 'aria-label': 'Search', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
-  clear = h('button', { type: 'button', class: 'fi-clear', 'aria-label': 'Clear', title: 'Clear', html: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9"/></svg>', onclick: () => { field.value = ''; field.focus(); field.dispatchEvent(new Event('input')); } });
+  clear = h('button', { type: 'button', class: 'word', onclick: () => { field.value = ''; field.focus(); field.dispatchEvent(new Event('input')); } }, 'Clear');
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
   host.append(h('div', { class: 'fi-field' }, field, clear, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   look(); field.focus(); field.select();

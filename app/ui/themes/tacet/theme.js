@@ -45,14 +45,15 @@ function drawRibbonArt(parent, agent, x, y0, y1) {
 function note(w, W, H) {
   const gap = H * .13, mid = H / 2, x = W / 2, year = Number.isFinite(w.year) ? w.year : null, step = year == null ? 4 : [1000, 1600, 1750, 1830, 1870, 1920, 1970, 2000].filter(y => year >= y).length;
   const y = mid + (4 - step) * gap / 2, pages = w.pages || 260, far = Math.max(0, Math.min(1, w.progress || 0)), down = step >= 4, reading = /reading/i.test(w.status || ''), g = svg('svg', { class: 't-note', width: W, height: H, 'aria-hidden': 'true' });
-  const rx = gap * .72, ry = gap * .5, stem = gap * 3.3, sx = down ? x - rx * .93 : x + rx * .93, end = down ? y + stem : y - stem;
+  const rx = gap * .72, ry = gap * .5, stem = gap * (step === 3 ? 2.9 : 3.3), sx = down ? x - rx * .93 : x + rx * .93, end = down ? y + stem : y - stem;
   if (pages <= 900) svg('line', { class: 'stem', x1: sx, x2: sx, y1: y + (down ? 1 : -1) * gap * .1, y2: end }, g);
   if (pages < 160 && far >= .97) svg('path', { class: 'flag', d: `M${sx} ${end}c${gap * .1} ${(down ? -1 : 1) * gap * .9} ${gap * 1.1} ${(down ? -1 : 1) * gap} ${gap * .7} ${(down ? -1 : 1) * gap * 2.1}c${gap * .1} ${(down ? 1 : -1) * gap * .8} ${-gap * .4} ${(down ? 1 : -1) * gap * 1.1} ${-gap * .7} ${(down ? 1 : -1) * gap * 1.2}z` }, g);
   const turn = `rotate(-22 ${x} ${y})`; svg('ellipse', { class: 'head', cx: x, cy: y, rx, ry, transform: turn }, g);
   if (far >= .97) svg('ellipse', { class: 'full', cx: x, cy: y, rx, ry, transform: turn }, g); else svg('ellipse', { class: 'hollow', cx: x, cy: y, rx: rx * .74, ry: ry * .5, transform: `rotate(-38 ${x} ${y})` }, g);
   if (reading && far < .97) svg('circle', { class: 'now', cx: x, cy: y, r: gap * .17 }, g);
   const n = w.annotationCount || 0; if (n) { const s = Math.min(1, Math.sqrt(n / 140)), half = W * (.1 + .24 * s), t = H - gap * .55, k = gap * (.14 + .34 * s); svg('path', { class: 'swell', d: `M${x - half} ${t}Q${x} ${t - 2 * k} ${x + half} ${t}Q${x} ${t + 2 * k} ${x - half} ${t}Z` }, g); }
-  const top = Math.min(y - ry, down ? y : end) - gap * .9; svg('path', { class: 'hold', d: `M${x - gap * 1.1} ${top}a${gap * 1.1} ${gap} 0 0 1 ${gap * 2.2} 0a${gap * 1.1} ${gap * .8} 0 0 0 ${-gap * 2.2} 0z` }, g); svg('circle', { class: 'hold', cx: x, cy: top - gap * .12, r: gap * .17 }, g);
+  const top = Math.max(gap * 1.04, Math.min(y - ry, down ? y : end) - gap * .9); // inside its cell, also in the first row
+  svg('path', { class: 'hold', d: `M${x - gap * 1.1} ${top}a${gap * 1.1} ${gap} 0 0 1 ${gap * 2.2} 0a${gap * 1.1} ${gap * .8} 0 0 0 ${-gap * 2.2} 0z` }, g); svg('circle', { class: 'hold', cx: x, cy: top - gap * .12, r: gap * .17 }, g);
   return g;
 }
 

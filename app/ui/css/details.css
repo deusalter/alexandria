@@ -2,7 +2,7 @@
 .det-body { flex: 1; min-height: 0; position: relative; }
 .page.library .det-body > .shelf { position: absolute; inset: 0; margin: 0; overflow: hidden; }
 .det-body .m-book { cursor: default; } .det-body .m-book:hover::after { background: none; } .det-body .m-under { display: none; }
-.det-fields { position: absolute; left: calc(var(--edge) + var(--book-w, 240px) + var(--s-7)); right: var(--edge); bottom: calc(40 * var(--u)); max-height: calc(100% - 40 * var(--u)); overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--s-6); }
+.det-fields { position: absolute; left: calc(var(--edge) + var(--book-w, 240px) + var(--s-7)); right: var(--edge); --under: clamp(8 * var(--u), 100% - 380 * var(--u), 76 * var(--u)); bottom: var(--under); max-height: calc(100% - var(--under)); overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--s-6); }
 .det-fields > div:first-child { display: grid; } .det-fields > div > :last-child { border-bottom: 0; }
 .det-row { position: relative; display: grid; grid-template-columns: calc(108 * var(--u)) minmax(0, 1fr); align-items: center; min-height: calc(46 * var(--u)); border-bottom: 1px solid var(--rule); }
 .det-row > label, .det-row > span:first-child { color: var(--ground-soft); font-size: var(--t-2); font-style: var(--bar-style, normal); }
