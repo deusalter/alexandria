@@ -102,7 +102,7 @@ Five things people will ask for more than once:
 | "Follow this idea through my books" | `thread.follow` | A path of real pages in order, along one line at the foot, whole as far as you have come. The next stop is always one key away, and `Esc` returns you to where you left |
 | "Just show me the argument" | `page.fold` | The chapter with all but the paragraphs that carry it folded to thin lines. Pressing a line opens it |
 | "Shelve these by what they are about" | `library.group` | The Library in named groups |
-| "Lay out what I need for chapter three" | `desk.set` | The draft, and beside it the notes and passages it needs |
+| "Lay out what I need for chapter three" | `desk.set` | The draft, and beside it a pile of leaves: the notes and passages it needs. One is open; of the others you see the book and the first line. A leaf's head opens its book beside the draft, at the words, in place of the pile; *Quote* sets the words into the draft with their source |
 | "Lead this morning with the lake" | `morning.compose` | Today's morning page, led by what was asked for |
 
 An agent that cannot do what was asked says so in one sentence and changes nothing.

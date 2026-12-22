@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -123,6 +124,44 @@ export function formatStartupError(err) {
   return (err && err.message) || String(err || 'Unknown startup error.');
 }
 
+// The starter books still to come, written while they are copied in. A copy cut short (the app
+// quit, the computer lost power) leaves it behind, so the rest can be offered again.
+const STARTERS_LEFT = path.join('.alexandria', 'starters-left.json');
+
+async function startersLeft(base) {
+  try {
+    const { left } = JSON.parse(await fs.readFile(path.join(base, STARTERS_LEFT), 'utf8'));
+    return Array.isArray(left) ? left.filter((n) => typeof n === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// The files the archive's books were made from, on the shelf or in the trash.
+async function heldSources(base) {
+  const held = new Set();
+  for (const shelf of ['books', path.join('trash', 'books')]) {
+    for (const dir of await fs.readdir(path.join(base, shelf)).catch(() => [])) {
+      for (const name of ['meta.json', 'trash-meta.json']) {
+        const meta = await fs.readFile(path.join(base, shelf, dir, name), 'utf8').then(JSON.parse).catch(() => null);
+        if (meta?.sourceHash) held.add(meta.sourceHash);
+        if (meta?.starter) held.add(meta.starter);
+      }
+    }
+  }
+  return held;
+}
+
+// Only the copies of bundled books that an interrupted run left behind; anything else stays.
+async function clearStarterStages(base, bundled) {
+  const inbox = path.join(base, 'inbox');
+  for (const name of await fs.readdir(inbox).catch(() => [])) {
+    if (!name.startsWith('.starter-')) continue;
+    for (const epub of bundled) await fs.unlink(path.join(inbox, name, epub)).catch(() => {});
+    await fs.rmdir(path.join(inbox, name)).catch(() => {});
+  }
+}
+
 /**
  * Inspect a candidate archive folder without creating or modifying anything on disk.
  */
@@ -151,6 +190,7 @@ export async function inspectArchiveFolder(dirPath) {
         valid: false,
         error: 'Cannot read that folder.',
         exists: false,
+        unreadable: true,
         isArchive: false,
         bookCount: 0,
         manuscriptCount: 0,
@@ -223,20 +263,22 @@ export async function inspectArchiveFolder(dirPath) {
     bookCount,
     manuscriptCount,
     empty: entries.length === 0,
-    canOfferStarterBooks: bookCount === 0,
+    canOfferStarterBooks: bookCount === 0 || (await startersLeft(resolved)).length > 0,
   };
 }
 
 /**
- * Seed the ten public-domain starter books into an archive that has no books yet.
+ * Seed the ten public-domain starter books into an archive that has no books yet,
+ * or add the ones an interrupted run did not get to.
  * Never touches or overwrites books that already exist.
  */
 export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = {}) {
   const base = path.resolve(archiveDir);
   await ensureArchiveLayout(base);
 
+  const unfinished = await startersLeft(base);
   const existingBooks = await countSubdirs(path.join(base, 'books'));
-  if (existingBooks > 0) {
+  if (existingBooks > 0 && unfinished.length === 0) {
     return { seeded: 0, skipped: true };
   }
 
@@ -245,7 +287,20 @@ export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = 
   }
 
   const corrections = JSON.parse(await fs.readFile(path.join(starterDir, 'library.json'), 'utf8'));
-  const epubs = (await fs.readdir(starterDir)).filter((n) => n.toLowerCase().endsWith('.epub')).sort();
+  const bundled = (await fs.readdir(starterDir)).filter((n) => n.toLowerCase().endsWith('.epub')).sort();
+  let epubs = bundled;
+  if (unfinished.length) {
+    // Since the cut you may have added some yourself, then changed or removed them.
+    const held = await heldSources(base);
+    epubs = [];
+    for (const name of bundled.filter((n) => unfinished.includes(n))) {
+      const hash = createHash('sha256').update(await fs.readFile(path.join(starterDir, name))).digest('hex');
+      if (!held.has(hash) && !held.has(name)) epubs.push(name);
+    }
+  }
+  await clearStarterStages(base, bundled);
+  const leftFile = path.join(base, STARTERS_LEFT);
+  await atomicWriteJson(leftFile, { left: epubs });
   const stageRelDir = path.join('inbox', `.starter-${process.pid}-${Date.now()}`);
   const stageDir = path.join(base, stageRelDir);
   await fs.mkdir(stageDir, { recursive: true });
@@ -263,15 +318,17 @@ export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = 
       const tempStageFile = path.join(stageDir, filename);
       await fs.copyFile(path.join(starterDir, filename), tempStageFile);
       try {
-        const { work } = await importEpubFile(base, path.join(stageRelDir, filename));
-        const metaPath = path.join(base, 'books', work.id, 'meta.json');
-        const existingMeta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
-        await atomicWriteJson(metaPath, { ...existingMeta, ...corr });
+        // Corrected before it is written, so a book is never on the shelf without its corrections.
+        await importEpubFile(base, path.join(stageRelDir, filename), {
+          onBeforeWrite: (meta) => Object.assign(meta, corr),
+        });
         seeded++;
+        await atomicWriteJson(leftFile, { left: epubs.slice(i + 1) });
       } finally {
         await fs.unlink(tempStageFile).catch(() => {});
       }
     }
+    await fs.unlink(leftFile).catch(() => {});
   } finally {
     await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
     const inboxDir = path.join(base, 'inbox');
@@ -282,6 +339,17 @@ export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = 
   }
 
   return { seeded, skipped: false };
+}
+
+/**
+ * What to say when a folder chosen from Recent Archives cannot be opened; null when it can.
+ */
+export function recentArchiveProblem(info, archivePath) {
+  if (info.valid && info.exists) return null;
+  const message = `Could not open ${path.basename(archivePath)}`;
+  // A folder that is gone, or on a drive that is not there, "cannot be written" only for that reason.
+  if (info.error && (info.exists || info.unreadable)) return { title: 'Could not open archive', message, detail: `${archivePath}\n\n${info.error}` };
+  return { title: 'Archive folder not found', message, detail: `${archivePath} is no longer at that location.` };
 }
 
 export function recordActiveArchive(config, archiveDir, max = MAX_RECENT_ARCHIVES) {
