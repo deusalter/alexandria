@@ -308,8 +308,28 @@ function normalizeExclusionList(list) {
     });
 }
 
+const VALID_AGENT_IDS = ['claude', 'codex', 'antigravity'];
+
+function normalizeAllowedAgents(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const low = item.trim().toLowerCase();
+    const id = low === 'claude-code' ? 'claude' : low;
+    if (VALID_AGENT_IDS.includes(id) && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  out.sort();
+  return out;
+}
+
 /**
- * Load all items marked as never to be sent to agents, plus any explicit allow overrides.
+ * Load all items marked as never to be sent to agents, plus any explicit allow overrides
+ * and any unisolated agents explicitly allowed by the person on this archive.
  */
 export async function getExclusions(archiveDir) {
   const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
@@ -319,6 +339,7 @@ export async function getExclusions(archiveDir) {
     updated: typeof raw?.updated === 'string' ? raw.updated : null,
     items: normalizeExclusionList(raw?.items),
     allow: normalizeExclusionList(raw?.allow),
+    allowedUnisolatedAgents: normalizeAllowedAgents(raw?.allowedUnisolatedAgents),
   };
 }
 
@@ -353,6 +374,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
       updated: new Date().toISOString(),
       items,
       allow,
+      allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
@@ -391,11 +413,103 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
       updated: new Date().toISOString(),
       items,
       allow,
+      allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
     return next;
   });
+}
+
+/**
+ * Allow or revoke an unisolated agent (one that can read other files on this computer)
+ * on an archive that has excluded items or Obsidian imports. Off by default until opted in.
+ */
+export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed = true) {
+  const low = typeof rawAgent === 'string' ? rawAgent.trim().toLowerCase() : '';
+  const agent = low === 'claude-code' ? 'claude' : low;
+  if (!VALID_AGENT_IDS.includes(agent)) {
+    throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
+  }
+  return withArchiveLock(archiveDir, 'privacy', async () => {
+    const current = await getExclusions(archiveDir);
+    const set = new Set(current.allowedUnisolatedAgents || []);
+    if (allowed) set.add(agent);
+    else set.delete(agent);
+    const next = {
+      version: 1,
+      updated: new Date().toISOString(),
+      items: current.items,
+      allow: current.allow,
+      allowedUnisolatedAgents: [...set].sort(),
+    };
+    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
+    await atomicWriteJson(filePath, next);
+    return next;
+  });
+}
+
+/**
+ * Check whether an archive has anything excluded or anything imported from Obsidian.
+ * Fails closed (sensitive: true) if privacy/exclusions.json or imports/obsidian.json is damaged.
+ */
+export async function getArchiveSensitivity(archiveDir) {
+  if (!archiveDir || typeof archiveDir !== 'string' || !archiveDir.trim()) {
+    return {
+      sensitive: false,
+      hasExclusions: false,
+      hasObsidianImport: false,
+      allowedUnisolatedAgents: [],
+    };
+  }
+
+  let hasExclusions = false;
+  let allowedUnisolatedAgents = [];
+  try {
+    const ex = await getExclusions(archiveDir);
+    hasExclusions = ex.items.length > 0;
+    allowedUnisolatedAgents = ex.allowedUnisolatedAgents || [];
+  } catch {
+    // Fail closed if privacy/exclusions.json exists but cannot be parsed.
+    hasExclusions = true;
+    allowedUnisolatedAgents = [];
+  }
+
+  let hasObsidianImport = false;
+  try {
+    const obsidianPath = safeResolve(archiveDir, 'imports', 'obsidian.json');
+    const raw = await readJsonIfExists(obsidianPath, null);
+    if (raw && typeof raw === 'object') {
+      const vaultCount = raw.vaults && typeof raw.vaults === 'object' ? Object.keys(raw.vaults).length : 0;
+      const reportCount = Array.isArray(raw.reports) ? raw.reports.length : 0;
+      const importCount = Array.isArray(raw.imports) ? raw.imports.length : 0;
+      if (vaultCount > 0 || reportCount > 0 || importCount > 0) {
+        hasObsidianImport = true;
+      }
+    }
+  } catch {
+    // Fail closed if imports/obsidian.json is damaged.
+    hasObsidianImport = true;
+  }
+
+  if (!hasObsidianImport) {
+    try {
+      const journalPath = safeResolve(archiveDir, 'imports', 'obsidian-journal.jsonl');
+      const rawJournal = await fs.readFile(journalPath, 'utf8');
+      if (rawJournal.trim().length > 0) {
+        hasObsidianImport = true;
+      }
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') hasObsidianImport = true;
+    }
+  }
+
+  return {
+    sensitive: hasExclusions || hasObsidianImport,
+    hasExclusions,
+    hasObsidianImport,
+    allowedUnisolatedAgents,
+  };
 }
 
 /**

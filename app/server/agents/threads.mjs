@@ -25,6 +25,7 @@ import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive
 import {
   AGENT_IDS,
   normalizeAgentId,
+  assertAgentAllowedOnArchive,
   streamAgentReply,
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
@@ -429,7 +430,9 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
   const second = byAgent[byAgent.length - 1];
   const judgeAgent = normalizeAgentId(agent) || second.by;
 
-  // Enforce privacy exclusions on the thread's anchor before sending answers to any agent.
+  // Enforce unisolated agent gating and privacy exclusions before sending anything.
+  await assertAgentAllowedOnArchive(resolvedArchiveDir, judgeAgent);
+
   const preview = await previewOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     prompt: question,
@@ -631,6 +634,7 @@ export async function runConversationTurn(
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
+  await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
   const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim() : null;
 
   // Reserve the active-run slot synchronously BEFORE any await so two simultaneous

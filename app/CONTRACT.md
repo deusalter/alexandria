@@ -105,7 +105,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
 | `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text, baseRevision?, expectedRevision? }` (Markdown) | `{ chapter, words, revision }` (or `409` `{ error, conflict: true, currentRevision, currentText }` on stale revision or destination collision) |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
-| `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
+| `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version, isolated, canReadLocalFiles, isolationNote, allowedOnPrivateArchive, blockedOnArchive, blockedReason }]` |
 | `GET /api/mcp/commands` | | `{ archiveDir, entrypoint, claude, codex, antigravity }`: one copyable CLI command (`command`) and `stdio` descriptor per coding agent to register Alexandria's read-only MCP server. |
 | `POST /api/summon` | `{ agent, prompt, anchor?, place, threadId?, graph?, state?, allowRearrange?, useMcp?, blind?, replyToTurnId?, retry? }` | `text/event-stream`: `started { threadId, turnId, agent, outboundId }`, `delta { text }` repeated, optional `arrangement { id, agent, scope, graph, say, do, refused }`, then `done { summon, thread, turn, do, refused, arrangement, memoryUpdates, outbound, ms }` or `error { message, code }`. Saved under `summons/`. Returns HTTP 403 JSON if the anchor is excluded. |
 | `GET /api/conversations`, `POST /api/conversations` | `?anchorRef=&limit=` / same body as `/api/summon` | `{ conversations }` / SSE conversation stream. |
@@ -117,6 +117,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/agent-memory/restore`, `POST /api/agent-memory/:id/restore` | `{ id, clearReply?, note? }` | `{ item }`: restores a trashed (Undo), withdrawn, or contested entry. |
 | `POST /api/agent-memory/read` | `{ agent }` | `text/event-stream`: `reading { title }`, `claim { item }` for each grounded claim kept, then `done { added }` or `none { reason }`. Enforces privacy exclusions and logs outbound. |
 | `GET/POST/DELETE /api/privacy/exclusions` | `{ ref, kind?, label?, allow? }` / `?ref=` | Read or update `privacy/exclusions.json` (exclusions and explicit allow overrides). |
+| `POST /api/privacy/agents` | `{ agent, allow: true\|false }` | `{ exclusions, agents }`: explicitly allow or disallow an unisolated agent (one that can read other files on this computer) on archives with exclusions or Obsidian imports. Off by default. |
 | `POST /api/privacy/preview` | `{ agent, prompt?, anchor?, threadId?, place? }` | `{ allowed, blockedReason?, willSend, excluded, summary }` before any agent call. |
 | `GET /api/privacy/outbound` | `?agent=&limit=` | `{ records }` from `privacy/outbound.jsonl` (exact passages sent + sha256). |
 | `GET /api/proposals`, `PATCH/DELETE /api/proposals/:id` | `{ status }` | List, update status, or trash-delete agent-proposed notes in `proposals/notes.jsonl`. |

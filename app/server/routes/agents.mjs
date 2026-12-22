@@ -29,6 +29,7 @@ import {
   getExclusions,
   setExclusion,
   setAllowance,
+  setUnisolatedAgentAllowance,
   listOutbound,
   listProposedNotes,
   updateProposedNoteStatus,
@@ -62,8 +63,8 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/agents',
-    async handler(_req, res, { sendJson }) {
-      const agents = await listAgents();
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const agents = await listAgents(archiveDir);
       sendJson(res, 200, agents);
     },
   },
@@ -400,6 +401,19 @@ export const routes = [
         ? await setAllowance(archiveDir, ref, false)
         : await setExclusion(archiveDir, ref, false);
       sendJson(res, 200, { exclusions });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/privacy/agents',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw httpError(400, 'Request body must be a JSON object.');
+      }
+      const exclusions = await setUnisolatedAgentAllowance(archiveDir, body.agent, body.allow === true);
+      const agents = await listAgents(archiveDir);
+      sendJson(res, 200, { exclusions, agents });
     },
   },
   {

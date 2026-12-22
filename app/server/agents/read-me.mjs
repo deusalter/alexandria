@@ -12,6 +12,7 @@ import {
 import {
   AGENT_DISPLAY_NAME,
   normalizeAgentId,
+  assertAgentAllowedOnArchive,
   streamAgentReply,
 } from './cli.mjs';
 
@@ -182,6 +183,12 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
+  try {
+    await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
+  } catch (err) {
+    sendJson(res, err?.statusCode || 403, { error: err?.message || 'This agent is not allowed on this archive.' });
+    return;
+  }
   const [archive, exclusions] = await Promise.all([
     loadArchive(resolvedArchiveDir),
     getExclusions(resolvedArchiveDir),
