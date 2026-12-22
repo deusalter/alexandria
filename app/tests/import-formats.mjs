@@ -871,6 +871,51 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       assert.equal(rThesis.work.title, 'My Thesis');
       const thesisTocStr = JSON.stringify(rThesis.work.toc);
       assert.ok(thesisTocStr.includes('Introduction'), `Lost lone H1 Introduction when frontmatter title differs: ${thesisTocStr}`);
+
+      // 7f. Plain text extracts leading Title + "by Author" lines and humanizes hyphenated filename slugs (#190)
+      const txtWithByline = 'The Brass Astrolabe\nby Thomas Halstead\n\nChapter 1: First Sighting\n\nWe measured the horizon at dawn.\n';
+      const rAstro = await importTextBuffer(tmpArchive, Buffer.from(txtWithByline, 'utf8'), 'the-brass-astrolabe.txt');
+      assert.equal(rAstro.work.title, 'The Brass Astrolabe');
+      assert.equal(rAstro.work.author, 'Thomas Halstead');
+      const astroCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rAstro.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(astroCh.blocks[0].text.includes('We measured the horizon at dawn.'));
+
+      const txtSlugOnly = 'We sailed north before sunrise and charted the outer shoal.\n';
+      const rSlug = await importTextBuffer(tmpArchive, Buffer.from(txtSlugOnly, 'utf8'), 'notes-on-tidal-clocks.txt');
+      assert.equal(rSlug.work.title, 'Notes on Tidal Clocks');
+
+      // 7g. Word nested-table footnote is preserved on the outer table block with exact offset (#40)
+      const nestedZip = new AdmZip();
+      nestedZip.addFile('[Content_Types].xml', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>',
+        'utf8'
+      ));
+      nestedZip.addFile('word/footnotes.xml', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="2"><w:p><w:r><w:t>Nested table note.</w:t></w:r></w:p></w:footnote></w:footnotes>',
+        'utf8'
+      ));
+      nestedZip.addFile('word/document.xml', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+        '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Outer</w:t></w:r></w:p>' +
+        '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Row A</w:t></w:r></w:p></w:tc></w:tr>' +
+        '<w:tr><w:tc><w:p><w:r><w:t>Inner</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:tc></w:tr></w:tbl>' +
+        '</w:tc></w:tr></w:tbl></w:body></w:document>',
+        'utf8'
+      ));
+      const rNested = await importDocxBuffer(tmpArchive, nestedZip.toBuffer(), 'nested-table-fn.docx');
+      const nCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rNested.work.id, 'text', '001.json'), 'utf8'));
+      const nTbl = nCh.blocks.find((b) => b.kind === 'table');
+      assert.ok(nTbl && nTbl.refs && nTbl.refs.length === 1, `Expected nested table footnote ref on outer table: ${JSON.stringify(nTbl)}`);
+      assert.equal(nTbl.text.slice(0, nTbl.refs[0].at), 'Outer Row A; Inner', 'Nested table footnote offset must align right after Inner');
+      assert.ok((nCh.footnotes || []).some((f) => f.paragraphs.join(' ').includes('Nested table note.')));
+
+      // 7h. Markdown unmatched `[` and `](` stay O(N) while preserving nested valid links (#40)
+      const tBracket = Date.now();
+      const bigBrackets = '# Brackets\n\n' + '['.repeat(30000) + ' and [outer [inner](https://example.test)] and ' + '[a]('.repeat(15000) + '\n';
+      const rBrackets = await importMarkdownBuffer(tmpArchive, Buffer.from(bigBrackets, 'utf8'), 'stress-brackets.md');
+      assert.ok(Date.now() - tBracket < 5_000, `Unmatched brackets took too long: ${Date.now() - tBracket}ms`);
+      const bCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rBrackets.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(bCh.blocks[0].text.includes('and [outer inner] and'), 'Nested valid link inside unmatched bracket must still parse');
     });
   } finally {
     await fs.rm(tmpArchive, { recursive: true, force: true });

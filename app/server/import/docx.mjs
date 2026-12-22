@@ -856,12 +856,18 @@ function extractDocxTable(tblNode, { styles, rels, resolveRelImage, allNotes }) 
             if (content) walkCellContainer(content);
           } else if (tag === 'tbl') {
             const nested = extractDocxTable(ch, { styles, rels, resolveRelImage, allNotes });
-            if (nested && nested.table && nested.table.text) {
+            if (nested && nested.table && (nested.table.text || (nested.table.resolvedRefSpecs && nested.table.resolvedRefSpecs.length > 0))) {
               if (cellParts.length > 0) cellLen += 1;
-              const flat = nested.table.text.replace(/\n+/g, '; ');
+              const rawNested = nested.table.text || '';
+              const flat = rawNested.replace(/\n+/g, '; ');
+              const baseOff = cellLen;
               cellParts.push(flat);
               cellLen += flat.length;
               cellBold = false;
+              for (const rp of nested.table.resolvedRefSpecs || []) {
+                const mappedAt = rawNested.slice(0, rp.at).replace(/\n+/g, '; ').length;
+                localRefs.push({ at: baseOff + mappedAt, key: rp.key });
+              }
             }
             if (nested && nested.images) cellImages.push(...nested.images);
           } else if (tag === 'ins' || tag === 'moveto' || tag === 'customxml') {

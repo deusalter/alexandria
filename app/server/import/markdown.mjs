@@ -180,21 +180,49 @@ function findMatchingDelim(str, startIdx, delim, requireWordBoundary) {
   return -1;
 }
 
-function findLinkEnd(str, openBracketIdx) {
-  let depth = 0;
-  let i = openBracketIdx;
-  while (i < str.length) {
-    if (str[i] === '\\' && i + 1 < str.length) { i += 2; continue; }
-    if (str[i] === '[') depth++;
-    else if (str[i] === ']') {
-      depth--;
-      if (depth === 0) break;
-    }
-    i++;
+function computePairMatches(str, openCh, closeCh) {
+  const map = new Map();
+  const stack = [];
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] === '\\' && i + 1 < str.length) { i++; continue; }
+    if (str[i] === openCh) stack.push(i);
+    else if (str[i] === closeCh && stack.length > 0) map.set(stack.pop(), i);
   }
-  if (depth !== 0 || i >= str.length) return null;
-  const closeBracket = i;
+  return map;
+}
+
+function findLinkEnd(str, openBracketIdx, bracketMatches = null, parenMatches = null) {
+  let closeBracket = -1;
+  if (bracketMatches) {
+    const matched = bracketMatches.get(openBracketIdx);
+    if (matched === undefined) return null;
+    closeBracket = matched;
+  } else {
+    let depth = 0;
+    let i = openBracketIdx;
+    while (i < str.length) {
+      if (str[i] === '\\' && i + 1 < str.length) { i += 2; continue; }
+      if (str[i] === '[') depth++;
+      else if (str[i] === ']') {
+        depth--;
+        if (depth === 0) break;
+      }
+      i++;
+    }
+    if (depth !== 0 || i >= str.length) return null;
+    closeBracket = i;
+  }
   if (str[closeBracket + 1] !== '(') return null;
+
+  if (parenMatches) {
+    const closeParen = parenMatches.get(closeBracket + 1);
+    if (closeParen === undefined) return null;
+    return {
+      label: str.slice(openBracketIdx + 1, closeBracket),
+      dest: str.slice(closeBracket + 2, closeParen).trim(),
+      endIdx: closeParen + 1,
+    };
+  }
 
   let pDepth = 0;
   let j = closeBracket + 1;
@@ -221,8 +249,10 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
   const segments = [];
 
   function scan(str, flags) {
-    // Memoize unmatched delimiters per scan call so unmatched `*`/`_` stays O(N), never O(N^2)
+    // Memoize unmatched delimiters and precompute bracket/paren pairs so unmatched `*`/`_`/`[`/`(` stays O(N)
     const noMatchDelims = new Set();
+    const bracketMatches = str.includes('[') ? computePairMatches(str, '[', ']') : null;
+    const parenMatches = bracketMatches && str.includes('](') ? computePairMatches(str, '(', ')') : null;
     let i = 0;
     while (i < str.length) {
       const ch = str[i];
@@ -265,7 +295,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
 
       // Inline image ![alt](url) -> keep alt text cleanly
       if (ch === '!' && str[i + 1] === '[') {
-        const parsed = findLinkEnd(str, i + 1);
+        const parsed = findLinkEnd(str, i + 1, bracketMatches, parenMatches);
         if (parsed) {
           if (parsed.label) scan(parsed.label, flags);
           i = parsed.endIdx;
@@ -275,7 +305,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
 
       // Link [label](url) -> keep label text cleanly
       if (ch === '[') {
-        const parsed = findLinkEnd(str, i);
+        const parsed = findLinkEnd(str, i, bracketMatches, parenMatches);
         if (parsed) {
           scan(parsed.label, flags);
           i = parsed.endIdx;
