@@ -272,6 +272,8 @@ try {
       await p2.click('.read-status button:has-text("Questions")');
       await p2.waitForSelector('.ask-supports .ask-one blockquote');
       ok((await p2.textContent('.ask-side .on')).includes('Standalone question?'), 'standalone question opened');
+      ok(!(await p2.textContent('.ask-side')).includes('null'), 'no stray null in sidebar');
+      ok(!(await p2.textContent('.ask-main')).includes('null'), 'no stray null in main');
       ok((await p2.textContent('.ask-supports .ask-one blockquote')).includes(SECOND_WORDS), 'standalone evidence shown');
 
       // Book link opens back in Reader at the exact block
