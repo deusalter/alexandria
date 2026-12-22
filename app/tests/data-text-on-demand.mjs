@@ -292,13 +292,15 @@ async function run() {
       const firstWorkId = after.works[0].id;
       const patchRes = await fetch(`http://127.0.0.1:${srv.port}/api/works/${encodeURIComponent(firstWorkId)}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
         body: JSON.stringify({ short: 'Sample Short' }),
       });
       assert.equal(patchRes.status, 200);
       await srv.close();
       srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
-      const afterPatch = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`)).json();
+      const afterPatch = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      })).json();
       assert.equal(afterPatch.works.find((w) => w.id === firstWorkId)?.short, 'Sample Short');
     });
 
