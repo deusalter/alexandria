@@ -10,8 +10,13 @@ import {
   recordOutbound,
 } from '../memory/index.mjs';
 import {
+  listAllowedLinkedNotes,
+  readAllowedLinkedNote,
+} from '../memory/linked-notes.mjs';
+import {
   AGENT_DISPLAY_NAME,
   normalizeAgentId,
+  assertAgentAllowedOnArchive,
   streamAgentReply,
 } from './cli.mjs';
 
@@ -146,7 +151,12 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
       ...item,
       evidence: item.evidence.map((ev) => {
         if (!ev) return ev;
-        const found = ev.ref ? (ev.title || titleByRef.get(ev.ref) || titleByRef.get(ev.ref.split(/[:#]/)[0])) : null;
+        const fallbackNoteTitle = ev.ref && ev.ref.startsWith('note:')
+          ? ev.ref.slice('note:'.length).replace(/\.(?:md|markdown)$/i, '').replace(/\//g, ' · ')
+          : null;
+        const found = ev.ref
+          ? (ev.title || titleByRef.get(ev.ref) || titleByRef.get(ev.ref.split(/[:#]/)[0]) || fallbackNoteTitle)
+          : null;
         const yours = typeof ev.yours === 'boolean'
           ? ev.yours
           : computeEvidenceYours(ev, { annotationById, memoryById });
@@ -182,6 +192,12 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
+  try {
+    await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
+  } catch (err) {
+    sendJson(res, err?.statusCode || 403, { error: err?.message || 'This agent is not allowed on this archive.' });
+    return;
+  }
   const [archive, exclusions] = await Promise.all([
     loadArchive(resolvedArchiveDir),
     getExclusions(resolvedArchiveDir),
@@ -270,6 +286,32 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
           rawText: clipped,
         });
       }
+    }
+
+    // 4. Person's own linked notes (memory/notes/**)
+    const linkedList = await listAllowedLinkedNotes(resolvedArchiveDir, exclusions, archiveMap, { limit: 12 });
+    for (const ex of linkedList.excluded) {
+      excludedRecords.push(ex);
+    }
+    for (const meta of linkedList.notes.slice(0, 8)) {
+      const loaded = await readAllowedLinkedNote(resolvedArchiveDir, meta.ref, exclusions, archiveMap);
+      if (loaded.excluded) {
+        excludedRecords.push({
+          ref: meta.ref,
+          matchedExclusion: loaded.excluded.ref || meta.ref,
+          reason: loaded.excluded.reason || 'Marked never to be sent.',
+        });
+        continue;
+      }
+      if (!loaded.note || !loaded.note.content.trim()) continue;
+      const clipped = loaded.note.content.trim().slice(0, 1200);
+      sources.push({
+        ref: loaded.note.ref,
+        kind: 'linked-note',
+        title: loaded.note.displayTitle,
+        text: clipped,
+        rawText: clipped,
+      });
     }
 
     if (sources.length === 0) {

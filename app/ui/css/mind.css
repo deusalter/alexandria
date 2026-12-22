@@ -12,11 +12,6 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .mind-empty { grid-area: 1 / 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); }
 .mind-empty h1 { font: var(--title-weight, 400) var(--t-7)/1 var(--f-display); font-style: var(--title-style); }
 .mind-empty p { font: var(--t-4)/1.4 var(--f-body, var(--f-text)); }
-.mind-menu { position: fixed; z-index: 60; min-width: calc(200 * var(--u)); padding: var(--s-1) 0; background: var(--leaf); color: var(--ink); border: 1px solid var(--ink); }
-.mind-menu button { display: block; width: 100%; text-align: left; height: var(--control-h); padding: 0 var(--s-4); font: var(--t-2)/1 var(--f-label); color: inherit; }
-.mind-menu button:hover { background: var(--wash-1); }
-.mind-menu button.on { box-shadow: inset 3px 0 0 var(--accent); background: var(--wash-2); }
-.mind-menu hr { border: 0; border-top: 1px solid var(--rule); margin: var(--s-1) 0; }
 
 /* ---------- the join ---------- */
 .join { position: relative; z-index: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) calc(340 * var(--u)) minmax(0, 1fr); min-height: 0; width: 100%; max-width: calc(1560 * var(--u)); margin: 0 auto; padding: 0 var(--edge); }

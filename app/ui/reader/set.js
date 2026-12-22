@@ -56,12 +56,13 @@ function spansFor(b, marks) {
   return out;
 }
 
-// b: a block. o: { marks, soften, asset(src), n }
+// b: a block. o: { marks, soften, asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it }
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
-  const soften = kind === 'verse' || kind === 'h' || kind === 'pdf-page' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
+  const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
   const spans = spansFor(b, marks);
   const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
+  for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften); return el; };
   let el;
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
@@ -87,12 +88,14 @@ export function setBlock(b, o = {}) {
     // Its date, its greeting and its signature are among its lines, or beside them.
     const said = text.split('\n'), known = ['dateline', 'salutation', 'signature'].map((k) => [k, String(b[k] || '').trim()]).filter(([, v]) => v), among = (v) => said.some((l) => l.trim() === v), beside = (k) => { const v = known.find((x) => x[0] === k)?.[1]; if (v && !among(v)) side(k, v); };
     beside('dateline'); beside('salutation');
-    let from = 0;
-    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0]; el.append(put(h('span', { class: 'line ' + (k || 'para') }), from, from + p.length)); from += p.length + 1; }
+    let from = 0, begun = false;
+    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; el.append(put(h('span', { class: 'line ' + cls }), from, from + p.length)); from += p.length + 1; }
     beside('signature');
-  } else if (kind === 'image' || kind === 'pdf-page') {
-    const pic = h('img', { src: o.asset ? o.asset(b.src) : b.src, alt: b.alt || '', width: b.width, height: b.height, loading: 'lazy', decoding: 'async' });
-    el = h('figure', { class: 'blk plate' + (kind === 'pdf-page' ? ' pdf-page' : '') }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
+  } else if (kind === 'pdf-page') el = h('div', { class: 'blk scanned' }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': 'Page ' + (b.pageLabel || b.page) }, b.pageLabel || b.page));
+  else if (kind === 'image') {
+    const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
+    const pic = h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }); bring?.(pic, src);
+    el = h('figure', { class: 'blk plate' }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
   } else if (kind === 'table') {
     const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, null, c)));
     el = h('figure', { class: 'blk table', tabindex: '0' }, h('table', null,

@@ -2,7 +2,7 @@
    editor. The server tells of it (GET /api/events); it is read here, and the open place is drawn again as
    soon as that cannot take anything from under your hands. What this window writes, it already knows. */
 import { askOpen } from './ask.js';
-import { A, WINDOW, api, refresh } from './archive.js';
+import { WINDOW, api, refresh } from './archive.js';
 import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
@@ -27,17 +27,11 @@ function busy() {
     || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, [role=menu]:not([hidden]), #main .menu-list')
     || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility());
 }
-/** Whether what changed is on the open page. Discoveries and Agents' memory see to themselves when the archive is read. */
-function shown(changes, everything) {
-  const { surface, arg } = state.route;
-  if (['library', 'human-memory'].includes(surface)) return true;
-  if (surface !== 'reader') return false;
-  const open = A.get(arg), book = open && (open.workId || open.id);
-  const beside = c => c.kind === 'summons' && JSON.stringify((A.summons.find(s => s.id === c.id) || {}).anchor || '').includes(arg); // an answer in its margin
-  return everything || !open || changes.some(c => c.id === arg || c.textId === arg || c.workId === book || beside(c));
-}
-/** Draws the open place again, with the keyboard where it was. */
-function draw() {
+/** Shows what came. Discoveries and Agents' memory have seen to themselves when the archive was read, and the Reader
+    changes only the marks that differ; the others are drawn again, with the keyboard where it was. */
+function show() {
+  if (state.place?.follow) { state.place.follow(); return; }
+  if (!['library', 'human-memory'].includes(state.route.surface)) return;
   const main = document.getElementById('main'), at = main.contains(document.activeElement) ? document.activeElement : null;
   const href = at && at.getAttribute('href');
   redraw();
@@ -52,7 +46,7 @@ async function read() {
     all = false;
     try {
       if (await refresh(everything ? [] : changes, { unless: busy })) {
-        if (shown(changes, everything)) draw();
+        show();
         return;
       }
     } catch (e) {

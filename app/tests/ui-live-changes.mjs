@@ -74,10 +74,34 @@ try {
   await check('a mark made elsewhere appears in the open chapter, where you are in it', async () => {
     await start('#reader/' + one);
     await page.waitForSelector('.page.reader [data-block]');
-    await page.evaluate(() => { document.querySelector('#main .scroller').scrollTop = 300; });
+    await page.evaluate(() => { document.querySelector('.page-run').scrollTop = 300; });
     await mark(2);
     await marks(1);
-    await waitForCondition(() => page.evaluate(() => Math.abs(document.querySelector('#main .scroller').scrollTop - 300) <= 30), 'The page moved');
+    await waitForCondition(() => page.evaluate(() => Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30), 'The page moved');
+  });
+
+  await check('a note made, changed and removed elsewhere is followed beside its words, and the page is not set again', async () => {
+    await page.evaluate(() => { window.__line = document.querySelector('.page.reader [data-block$=":1"]'); });
+    const { annotation } = await send('POST', '/api/annotations', { textId: one, block: 3, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'From the other window' });
+    const note = page.locator(`.note[data-a="${annotation.id}"] .nt`);
+    await note.waitFor(); equal(await note.innerText(), 'From the other window', 'The note');
+    await send('PATCH', '/api/annotations/' + annotation.id, { note: 'Said better', kind: 'note' });
+    await page.waitForFunction(id => document.querySelector(`.note[data-a="${id}"] .nt`)?.innerText === 'Said better', annotation.id);
+    await note.click(); await page.keyboard.press('End'); await page.keyboard.type(', by you');
+    await page.route('**/api/annotations/' + annotation.id, r => r.abort()); // what you typed cannot be saved
+    await page.keyboard.press('Escape'); await page.waitForSelector('.nt[data-unsaved]');
+    await elsewhere(() => send('DELETE', '/api/annotations/' + annotation.id));
+    const yours = page.locator('.nt', { hasText: 'Said better, by you' });
+    equal(await yours.count(), 1, 'Your words');
+    await page.unroute('**/api/annotations/' + annotation.id);
+    await yours.click(); await page.keyboard.press('End'); await page.keyboard.type(' alone'); await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.ALEXANDRIA.annotations.some(a => a.note === 'Said better, by you alone'));
+    equal(await page.locator('.nt[data-unsaved]').count(), 0, 'Notes not saved');
+    const gone = (await send('POST', '/api/annotations', { textId: one, block: 5, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Soon away' })).annotation;
+    await page.waitForSelector(`.note[data-a="${gone.id}"]`);
+    await send('DELETE', '/api/annotations/' + gone.id);
+    await page.waitForSelector(`.note[data-a="${gone.id}"]`, { state: 'detached' });
+    equal(await page.evaluate(() => window.__line.isConnected), true, 'The first line is the same one');
   });
 
   await check('words you have selected stay selected until you let them go', async () => {

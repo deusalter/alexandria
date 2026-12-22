@@ -6,15 +6,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const number = Number(process.argv[2]);
 if (!Number.isInteger(number) || number < 1) { console.log('Which pull request? node scripts/land.mjs <number>'); process.exit(2); }
 
 // The tests use a stand-in for gh and shorter waits.
 const GH = process.env.ALEX_GH ? [process.execPath, process.env.ALEX_GH] : ['gh'];
+let fakeApi = null;
+if (process.env.ALEX_GH && process.env.ALEX_GH_INPROC === '1') {
+  const mod = await import(pathToFileURL(path.resolve(process.env.ALEX_GH)).href);
+  if (typeof mod.api === 'function') fakeApi = mod.api;
+}
 const wait = (s) => new Promise((r) => setTimeout(r, s * 1000 * (Number(process.env.ALEX_LAND_PACE) || 1)));
 const stop = (why) => { console.log(`#${number} not merged: ${why}`); process.exit(1); };
 function api(route, ...args) {
+  if (fakeApi) return fakeApi(route, ...args);
   const out = execFileSync(GH[0], [...GH.slice(1), 'api', `repos/{owner}/{repo}/${route}`, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 26 });
   return out.trim() ? JSON.parse(out) : null;
 }

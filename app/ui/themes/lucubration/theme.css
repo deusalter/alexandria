@@ -1513,3 +1513,6 @@ html[data-theme=lucubration] #toast {
 }
 
 /* the menus' small words (a graph's theme, "default", the condition names) stay at 4.5:1 or better */
+
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=lucubration] { --rail-r: 16; }
