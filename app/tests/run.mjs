@@ -12,8 +12,14 @@ const APP = path.resolve(DIR, '..');
 // Helpers, a capture tool, and the one suite that spends real agent calls.
 const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ui-capture.mjs', 'ui-summon-live.mjs']);
 const want = process.argv.slice(2);
-const suites = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.has(f))
-  .filter((f) => !want.length || want.some((w) => f.includes(w)));
+const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.has(f))
+  .filter((f) => !want.length || want.some((w) => f.includes(w))).sort();
+// ALEX_TEST_PART=2/4 runs the second of four parts, for GitHub, where each part has a machine of its own. The suites
+// that open a browser take longest, so they are dealt out first and evenly.
+const [part, parts] = (process.env.ALEX_TEST_PART || '1/1').split('/').map(Number);
+if (!(part >= 1 && part <= parts)) { console.log('ALEX_TEST_PART looks like 2/4'); process.exit(2); }
+const slow = (f) => /^ui-|^graph-/.test(f);
+const suites = [...all.filter(slow), ...all.filter((f) => !slow(f)).reverse()].filter((_, i) => i % parts === part - 1);
 
 // A turn is a file naming the process that holds it. One left behind by a process that has gone, or older than
 // 15 minutes, is free. After three minutes a waiting run goes ahead without a turn, so nothing can block it for good.
