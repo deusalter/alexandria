@@ -394,6 +394,10 @@ async function run() {
       assert.ok(activeIdx, 'Expected active ArchiveIndex');
       const detExtName = '2025-05-00-mid-sync.md';
       const detExtId = 'h-ext-mid-sync';
+      // Pause the live OS watcher during the synthetic mid-sync injection so a late OS event
+      // for the injected file cannot mask a dropped `_watchDirtyPaths` entry on unfixed code.
+      activeIdx.stopWatching();
+      activeIdx.watching = true;
       const origDoSync = activeIdx._doSync.bind(activeIdx);
       let injected = false;
       let resolveInjected;
@@ -413,25 +417,30 @@ async function run() {
         return res;
       };
       try {
-        const saveRes = await fetch(`${base}/api/memory/${encodeURIComponent(liveId)}`, {
-          method: 'PUT',
-          headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Alexandria-Client': 'tab-watch-race' },
-          body: JSON.stringify({ body: 'Saved while external file arrived mid-sync.' }),
-        });
-        assert.equal(saveRes.status, 200);
-        await Promise.race([injectedPromise, new Promise((r) => setTimeout(r, 3000))]);
+        try {
+          const saveRes = await fetch(`${base}/api/memory/${encodeURIComponent(liveId)}`, {
+            method: 'PUT',
+            headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Alexandria-Client': 'tab-watch-race' },
+            body: JSON.stringify({ body: 'Saved while external file arrived mid-sync.' }),
+          });
+          assert.equal(saveRes.status, 200);
+          await Promise.race([injectedPromise, new Promise((r) => setTimeout(r, 3000))]);
+        } finally {
+          activeIdx._doSync = origDoSync;
+        }
+        assert.equal(injected, true, 'Expected deterministic mid-sync hook to trigger');
+        const detDeadline = Date.now() + 5000;
+        let foundDet = false;
+        while (Date.now() < detDeadline && !foundDet) {
+          const corp = await (await fetch(`${base}/api/corpus.json`, { headers: authHeaders })).json();
+          foundDet = (corp.memories || []).some((m) => m.id === detExtId);
+          if (!foundDet) await new Promise((r) => setTimeout(r, 100));
+        }
+        assert.equal(foundDet, true, 'External file whose watch notice arrived during finishMutation sync must not be dropped');
       } finally {
-        activeIdx._doSync = origDoSync;
+        activeIdx.watching = false;
+        activeIdx.startWatching();
       }
-      assert.equal(injected, true, 'Expected deterministic mid-sync hook to trigger');
-      const detDeadline = Date.now() + 5000;
-      let foundDet = false;
-      while (Date.now() < detDeadline && !foundDet) {
-        const corp = await (await fetch(`${base}/api/corpus.json`, { headers: authHeaders })).json();
-        foundDet = (corp.memories || []).some((m) => m.id === detExtId);
-        if (!foundDet) await new Promise((r) => setTimeout(r, 100));
-      }
-      assert.equal(foundDet, true, 'External file whose watch notice arrived during finishMutation sync must not be dropped');
 
       // Live concurrent writes: check AFTER each individual save (no subsequent save masking a miss!)
       for (let i = 1; i <= 10; i++) {
