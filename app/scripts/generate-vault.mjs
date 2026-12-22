@@ -6,7 +6,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-const DEFAULTS = Object.freeze({
+export const DEFAULTS = Object.freeze({
   notes: 1750,
   longNotes: 135,
   longNoteMinWords: 10000,
@@ -576,6 +576,26 @@ function buildNotePlans(opts) {
     });
   }
 
+  // Exercise duplicate-basename-across-folders and non-ASCII filenames whenever vault size permits
+  if (plans.length >= chapterCount + 4) {
+    const dupA = plans[chapterCount + 1];
+    const dupB = plans[chapterCount + 2];
+    if (dupA.folder !== dupB.folder) {
+      for (const dp of [dupA, dupB]) {
+        dp.stem = 'Shared-Bearing-Log';
+        dp.fileName = 'Shared-Bearing-Log.md';
+        dp.relPath = `${dp.folder}/Shared-Bearing-Log.md`;
+        dp.title = `Shared Bearing Log (${path.posix.basename(dp.folder)})`;
+        dp.duplicateStem = true;
+      }
+    }
+    const unicodeNote = plans[chapterCount + 3];
+    unicodeNote.stem = 'Éphémérides-Boréales';
+    unicodeNote.fileName = 'Éphémérides-Boréales.md';
+    unicodeNote.relPath = `${unicodeNote.folder}/Éphémérides-Boréales.md`;
+    unicodeNote.title = 'Éphémérides Boréales';
+  }
+
   // Choose deterministic set of long notes distributed across folders (including some chapters & deep notes).
   const actualLongCount = Math.min(longNotes, notes);
   const chosenLong = new Set();
@@ -806,7 +826,7 @@ function buildSkippedNoiseFiles() {
 
 // --- Render one Markdown note deterministically ---
 
-function renderNote(plan, plans, pools, opts, unresolvedSet) {
+function renderNote(plan, plans, pools, opts, unresolvedTargetsByIdx) {
   const rng = makeRng(mixSeed(opts.seed, 0x707e5, plan.index));
   const totalNotes = plans.length;
   const peerA = plans[(plan.index + 1) % totalNotes];
@@ -849,23 +869,24 @@ function renderNote(plan, plans, pools, opts, unresolvedSet) {
   pushBlock(fmLines.join('\n'));
 
   // 2. Title & Opening with Wiki-links, local Markdown link, nested tag, highlight, footnote ref, block ID
+  const peerATarget = peerA.duplicateStem ? `${peerA.folder}/${peerA.stem}` : peerA.stem;
   const peerBQualified = `${peerB.folder}/${peerB.stem}`;
-  const relMdLink = relativePosixPath(plan.folder, peerC.relPath).replaceAll(' ', '%20');
+  const relMdLink = relativePosixPath(plan.folder, peerC.relPath)
+    .split('/')
+    .map((seg) => (seg === '.' || seg === '..' ? seg : encodeURIComponent(seg)))
+    .join('/');
   const relCsvLink = relativePosixPath(plan.folder, 'Research/Charts/soundings-1857.csv');
-  const includeBroken = unresolvedSet.has(plan.index);
-  const brokenTarget = plan.index === 0
-    ? UNRESOLVED_TARGETS[0]
-    : UNRESOLVED_TARGETS[plan.index % UNRESOLVED_TARGETS.length];
+  const brokenTarget = unresolvedTargetsByIdx.get(plan.index) || null;
 
   const introLines = [
     `# ${plan.title}`,
     '',
     `## Field Observations`,
     '',
-    `Cross-reference [[${peerA.stem}]], [[${peerBQualified}|${peerB.title}]], [[${peerA.stem}#Field Observations]], and [[${peerA.stem}#^${peerA.blockId}]]. ` +
+    `Cross-reference [[${peerATarget}]], [[${peerBQualified}|${peerB.title}]], [[${peerATarget}#Field Observations]], and [[${peerATarget}#^${peerA.blockId}]]. ` +
     `A local link points to [${peerC.title}](${relMdLink}) and the [1857 Soundings Table](${relCsvLink}). ` +
     `This entry tracks ==calibrated meridian bearings== under #${inlineTag} with source citation[^1].` +
-    (includeBroken ? ` Pending archival trace for [[${brokenTarget}]].` : '') +
+    (brokenTarget ? ` Pending archival trace for [[${brokenTarget}]].` : '') +
     ` ^${plan.blockId}`,
   ];
   pushBlock(introLines.join('\n'));
@@ -1041,12 +1062,13 @@ export async function generateSyntheticVault(outDir, options = {}) {
   const attachments = buildSampleAttachments(plans);
   const noiseFiles = buildSkippedNoiseFiles();
 
-  // Controlled set of intentionally broken [[Unresolved Target]] links
-  const brokenCount = Math.min(plans.length, Math.min(18, Math.max(3, Math.round(plans.length * 0.008))));
-  const unresolvedSet = new Set();
+  // Controlled set of intentionally broken [[Unresolved Target]] links rotating across all 5 targets
+  const brokenCount = Math.min(plans.length, Math.min(18, Math.max(5, Math.round(plans.length * 0.008))));
+  const unresolvedTargetsByIdx = new Map();
   for (let b = 0; b < brokenCount; b++) {
-    const idx = b === 0 ? 0 : Math.min(plans.length - 1, Math.floor((b * plans.length) / brokenCount));
-    unresolvedSet.add(idx);
+    let idx = b === 0 ? 0 : Math.min(plans.length - 1, Math.floor((b * plans.length) / brokenCount));
+    while (unresolvedTargetsByIdx.has(idx) && idx + 1 < plans.length) idx++;
+    unresolvedTargetsByIdx.set(idx, UNRESOLVED_TARGETS[b % UNRESOLVED_TARGETS.length]);
   }
 
   // Create all needed directories once upfront
@@ -1087,7 +1109,7 @@ export async function generateSyntheticVault(outDir, options = {}) {
 
   // Stream-generate and write all Markdown notes with bounded concurrency
   await runWithConcurrency(plans, 48, async (plan) => {
-    const { content, words } = renderNote(plan, plans, pools, opts, unresolvedSet);
+    const { content, words } = renderNote(plan, plans, pools, opts, unresolvedTargetsByIdx);
     totalWords += words;
     if (words > 10000) longNotesOver10k++;
     const d = folderDepth(plan.relPath);
@@ -1123,7 +1145,7 @@ export async function generateSyntheticVault(outDir, options = {}) {
 
 // --- CLI interface ---
 
-function parseCliArgs(argv) {
+export function parseCliArgs(argv) {
   const parsed = { out: null, options: {}, help: false };
   const flagMap = {
     '--out': 'out',

@@ -40,29 +40,47 @@ const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () =>
 
 /* Chapters, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and are kept while the archive stays as it is. */
-const PART = 200, asked = new Map(); let wanted = false, asking = 0; // wanted: Enter was pressed before they came
+const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, inflight = null, inflightMore = null; // wanted: Enter was pressed before they came
 const hitOf = x => { const w = A.get(x.workId) || {}; return { group: 'words', line: x.snippet.map(s => s[0]).join('').replace(/…$/, ''), under: joined([w.short || w.title, x.subtitle !== w.title && x.subtitle]), hash: x.open, work: w, chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block }; };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^[\p{L}\p{N}]*$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
-const passages = (words, from) => api('GET', `/api/search?kind=passage&limit=${PART}&offset=${from}&q=${encodeURIComponent(asQuery(words))}`);
-async function chapters(words) {
-  const terms = termsOf(words).map(t => ({ ...t, whole: false })), { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')));
+const passages = (words, from, limit = PART, signal) => api('GET', `/api/search?kind=passage&limit=${limit}&offset=${from}&q=${encodeURIComponent(asQuery(words))}`, null, signal ? { signal } : {});
+async function chapters(words, signal) {
+  const terms = termsOf(words).map(t => ({ ...t, whole: false })), { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')), null, signal ? { signal } : {});
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
     .filter(({ w, name }) => w.chapterCount > 1 && terms.some(x => seek(fold(name), x) >= 0)) // not every chapter of a book that is called so
     .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: 0 }));
   all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
+function cancelAsking() {
+  clearTimeout(asking); asking = 0;
+  wanted = false;
+  if (inflight) { inflight.abort(); inflight = null; }
+  if (inflightMore) { inflightMore.abort(); inflightMore = null; }
+  for (const [k, v] of asked) if (!v) asked.delete(k);
+}
 function askFor(words) {
   if (asked.has(words)) return asked.get(words) || { chapters: [], words: [], total: 0 };
-  asked.set(words, null); clearTimeout(asking);
-  for (const [k, v] of asked) if (!v && k !== words) asked.delete(k); // typed over before it was asked
+  cancelAsking();
+  asked.set(words, null);
+  const delay = words.trim().length < 2 ? 40 : 12;
   asking = setTimeout(async () => {
+    const ctrl = new AbortController();
+    inflight = ctrl;
     let got;
-    try { const [names, found] = await Promise.all([chapters(words), passages(words, 0)]); got = { chapters: names, words: found.hits.map(hitOf), total: found.total }; } catch (e) { got = { chapters: [], words: [], total: 0, why: e.message }; }
-    if (!asked.has(words)) return;
+    try {
+      const [names, found] = await Promise.all([chapters(words, ctrl.signal), passages(words, 0, FIRST_PART, ctrl.signal)]);
+      got = { chapters: names, words: found.hits.map(hitOf), total: found.total };
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      got = { chapters: [], words: [], total: 0, why: e.message };
+    } finally {
+      if (inflight === ctrl) inflight = null;
+    }
+    if (ctrl.signal.aborted || !asked.has(words)) return;
     asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted) open(rows[chosen]); } wanted = false;
     if (got.why) asked.delete(words); // the next time it is asked again
-  }, 60);
+  }, delay);
   return askFor(words);
 }
 /** The next passages, when you are near the end of those that came. */
@@ -70,14 +88,27 @@ async function further() {
   const got = asked.get(typed), words = typed;
   if (!got || got.words.length >= got.total || got.on) return;
   got.on = true;
-  try { const { hits } = await passages(words, got.words.length); got.words.push(...hits.map(hitOf)); if (!hits.length) got.total = got.words.length; } catch { got.total = got.words.length; }
-  got.on = false; if (searching() && typed === words) { const upTo = shown; look(false); more(upTo); }
+  const ctrl = new AbortController();
+  inflightMore = ctrl;
+  try {
+    const { hits } = await passages(words, got.words.length, PART, ctrl.signal);
+    if (!ctrl.signal.aborted) {
+      got.words.push(...hits.map(hitOf));
+      if (!hits.length) got.total = got.words.length;
+    }
+  } catch {
+    if (!ctrl.signal.aborted) got.total = got.words.length;
+  } finally {
+    if (inflightMore === ctrl) inflightMore = null;
+    got.on = false;
+  }
+  if (!ctrl.signal.aborted && searching() && typed === words) { const upTo = shown; look(false); more(upTo + 60, false); }
 }
 
 /** Every hit, group by group: { books: […], do: […], … }. */
 function find(typed) {
   const terms = termsOf(typed), loose = terms.map(t => ({ ...t, whole: false })), hits = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
-  if (!terms.length) return { terms, hits, count: () => 0 };
+  if (!terms.length) { cancelAsking(); return { terms, hits, count: () => 0 }; }
   if (!things) things = gather();
   for (const x of [...things, ...doable()]) {
     if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: at === 0 ? 0 : 1 }); continue; }
@@ -114,12 +145,12 @@ function look(afresh = true) {
   rows = !terms.length ? lately() : only !== 'all' ? found.hits[only] : some.flatMap(([id, name, few]) => { const all = found.hits[id]; return all.length <= few ? all : [...all.slice(0, few), { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }]; });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.name === was.name); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
-  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(); list.scrollTop = at;
+  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(60, false); list.scrollTop = at;
   if (!rows.length && asked.get(typed) !== null) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
   mark(afresh);
 }
 /** Draws the next rows, as far as they are wanted. */
-function more(upTo = shown + 60) {
+function more(upTo = shown + 60, loadMore = true) {
   for (; shown < Math.min(rows.length, upTo); shown++) {
     const x = rows[shown], i = shown, before = rows[i - 1];
     if (!terms.length ? !before || before.group !== x.group : only === 'all' && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1]));
@@ -129,10 +160,11 @@ function more(upTo = shown + 60) {
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line && x.name ? joined([x.name, x.under]) : text(x.under)) : null),
       x.key ? h('kbd', null, keyLabel(x.key)) : null));
   }
-  if (rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
+  if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
 }
 function mark(into = true) {
-  if (chosen >= shown) more(chosen + 30);
+  if (chosen >= shown) more(chosen + 30, true);
+  else if (chosen >= Math.max(0, rows.length - 40) && rows.length && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
   const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
   if (was) was.setAttribute('aria-selected', 'false');
   if (now) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
@@ -178,7 +210,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   if (show === !host.hidden) { if (show) field.select(); return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   host.hidden = !show;
-  if (!show) { host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   from = document.activeElement;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', 'aria-label': 'Search', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
@@ -187,8 +219,12 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   host.append(h('div', { class: 'fi-field' }, field, clear, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   look(); field.focus(); field.select();
 
-  field.addEventListener('input', () => { typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = setTimeout(upToDate, typed.length < 3 ? 90 : 30); });
-  list.addEventListener('scroll', () => { if (shown < rows.length && list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
+  field.addEventListener('input', () => {
+    typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
+    if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
+    else look();
+  });
+  list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
   let rest = 0;
   list.addEventListener('pointermove', e => { clearTimeout(rest); const hit = e.target.closest('.fi-hit'); if (hit && Number(hit.dataset.i) !== chosen) rest = setTimeout(() => { if (hit.isConnected) { chosen = Number(hit.dataset.i); mark(false); } }, 80); });
@@ -210,4 +246,4 @@ host.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
 });
 // What is in the archive changed: it is gathered again when it is next asked.
-on('archive:changed', () => { things = null; asked.clear(); if (searching()) look(); });
+on('archive:changed', () => { cancelAsking(); things = null; asked.clear(); if (searching()) look(); });

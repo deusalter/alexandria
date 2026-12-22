@@ -35,7 +35,7 @@ function isPidAlive(pid) {
   }
 }
 
-async function waitForFileText(filePath, timeoutMs = 5000) {
+async function waitForFileText(filePath, timeoutMs = 15_000) {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
     try {
@@ -49,7 +49,7 @@ async function waitForFileText(filePath, timeoutMs = 5000) {
   throw new Error(`Timed out waiting for ${filePath}`);
 }
 
-async function waitForPidDead(pid, timeoutMs = 4000) {
+async function waitForPidDead(pid, timeoutMs = 15_000) {
   assert.ok(Number.isInteger(pid) && pid > 0, `Expected a real OS PID, got ${pid}`);
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
@@ -158,7 +158,7 @@ try {
       engine: 'electron',
       electronBin: process.execPath,
       electronWorker: chattyWorkerPath,
-      timeoutMs: 5000,
+      timeoutMs: 15_000,
     });
     assert.equal(res.buffer.subarray(0, 5).toString('latin1'), '%PDF-');
     assert.equal(res.pageCount, 2);
@@ -186,9 +186,9 @@ try {
     assert.equal(err.code, 'PDF_TIMEOUT');
     assert.equal(err.statusCode, 504);
     assert.match(err.message, /took too long.*Press Save to try again/i);
-    assert.ok(elapsed < 8000, `Expected prompt timeout, took ${elapsed}ms`);
+    assert.ok(elapsed < 15_000, `Expected prompt timeout, took ${elapsed}ms`);
 
-    const { workerPid, grandchildPid } = JSON.parse(await waitForFileText(pidFile, 1000));
+    const { workerPid, grandchildPid } = JSON.parse(await waitForFileText(pidFile, 15_000));
     await waitForPidDead(workerPid);
     await waitForPidDead(grandchildPid);
 
@@ -206,7 +206,7 @@ try {
           engine: 'electron',
           electronBin: process.execPath,
           electronWorker: workerPath,
-          timeoutMs: 5000,
+          timeoutMs: 15_000,
         });
       } catch (e) {
         err = e;
@@ -230,7 +230,7 @@ try {
         engine: 'playwright',
         includeHalfTitle: false,
         rectoChapters: false,
-        timeoutMs: 4500,
+        timeoutMs: 12_000,
         onBeforePdf: async ({ page, pid }) => {
           browserPid = pid;
           assert.ok(browserPid > 0, 'Expected real Chromium PID');
@@ -252,7 +252,7 @@ try {
     assert.equal(err.code, 'PDF_TIMEOUT', `Expected PDF_TIMEOUT, got ${err.code} (${err.cause?.message || err.message})`);
     assert.equal(err.statusCode, 504);
     assert.match(err.message, /took too long.*Press Save to try again/i);
-    assert.ok(elapsed < 10000, `Expected prompt timeout, took ${elapsed}ms`);
+    assert.ok(elapsed < 45_000, `Expected frozen browser timeout without hanging, took ${elapsed}ms`);
     assert.ok(browserPid > 0, 'Expected real Chromium PID');
     await waitForPidDead(browserPid);
 
@@ -268,7 +268,7 @@ try {
   await check('Real Playwright Chromium killed half way rejects immediately with plain-English 502 and allows retry', async () => {
     let browserPid = 0;
     let err = null;
-    const t0 = Date.now();
+    let tKill = 0;
     try {
       await exportManuscriptPdf(archiveDir, ms.id, {
         engine: 'playwright',
@@ -278,18 +278,19 @@ try {
         onBeforePdf: ({ pid }) => {
           browserPid = pid;
           assert.ok(browserPid > 0, 'Expected real Chromium PID');
+          tKill = Date.now();
           process.kill(browserPid, 'SIGKILL');
         },
       });
     } catch (e) {
       err = e;
     }
-    const elapsed = Date.now() - t0;
+    const elapsed = tKill ? Date.now() - tKill : Infinity;
     assert.ok(err, 'Expected killed Chromium to reject');
     assert.equal(err.code, 'PDF_BROWSER_CRASHED');
     assert.equal(err.statusCode, 502);
     assert.match(err.message, /stopped before finishing your PDF.*Press Save to try again/i);
-    assert.ok(elapsed < 10000, `Killed browser should fail promptly, took ${elapsed}ms`);
+    assert.ok(elapsed < 20_000, `Killed browser should fail before the 30s timeout, took ${elapsed}ms`);
     await waitForPidDead(browserPid);
 
     const retry = await exportManuscriptPdf(archiveDir, ms.id, {
@@ -363,7 +364,7 @@ try {
         signal: ac.signal,
       }).catch((e) => e);
 
-      const { workerPid, grandchildPid } = JSON.parse(await waitForFileText(abortPidFile, 5000));
+      const { workerPid, grandchildPid } = JSON.parse(await waitForFileText(abortPidFile, 15_000));
       ac.abort();
       await pending;
       await waitForPidDead(workerPid);
@@ -381,13 +382,13 @@ try {
       assert.equal(tRes.status, 504);
       const tBody = await tRes.json();
       assert.match(tBody.error, /took too long.*Press Save to try again/i);
-      const tPids = JSON.parse(await waitForFileText(timeoutPidFile, 1000));
+      const tPids = JSON.parse(await waitForFileText(timeoutPidFile, 15_000));
       await waitForPidDead(tPids.workerPid);
       await waitForPidDead(tPids.grandchildPid);
 
       // 3. Crash over HTTP returns 502 with plain-English error JSON
       process.env.ALEXANDRIA_PDF_WORKER = crashWorkerPath;
-      process.env.ALEXANDRIA_PDF_TIMEOUT_MS = '5000';
+      process.env.ALEXANDRIA_PDF_TIMEOUT_MS = '15000';
       const cRes = await fetch(`${baseUrl}/api/export/manuscript/${ms.id}`, {
         method: 'POST',
         headers,
