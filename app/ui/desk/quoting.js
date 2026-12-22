@@ -83,7 +83,7 @@ export function makeQuoting(room) {
     if (!m) { shut = null; on = null; box.hidden = true; return; } if (shut === m.raw) return; on = m; const mine = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, '');
     const now = [m.raw, m.book, mine].join('\n');
     // Drawn anew only when it says something else: the button you are pressing must still be there when you let go.
-    if (now !== drew) { drew = now; words.replaceChildren(...unlike(mine, m.book).flatMap(([t, new_], i) => [i ? ' ' : '', new_ ? h('mark', null, t) : t])); acts.replaceChildren(act('Read', () => read(on)), act('Put right', () => right(on))); } box.hidden = false; place(view);
+    if (now !== drew) { drew = now; words.replaceChildren(...unlike(mine, m.book).flatMap(([t, new_], i) => [i ? ' ' : '', new_ ? h('mark', null, t) : t])); acts.replaceChildren(act('Read', () => read(on)), act('Put right', () => right(on))); } if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; place(view);   // seen once it is in its place
   }
   function place(view) { view.requestMeasure({ key: box, read: () => { const w = on && wordsBefore(view.state, on); return { c: w && view.coordsAtPos(w.to), t: w && view.coordsAtPos(w.from), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), H: box.offsetHeight }; }, write: ({ c, t, r, s, H }) => { if (box.hidden || !c || !t) return; const over = c.bottom + 6 + H > r.bottom - 60; box.style.visibility = c.bottom < r.top || t.top > r.bottom ? 'hidden' : ''; box.style.left = s.left - r.left + 'px'; box.style.top = (over ? t.top - H - 6 : c.bottom + 6) - r.top + 'px'; } }); }
   function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.from === m.from && x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const book = fitted(view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), m.book), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
@@ -114,6 +114,7 @@ export function makeQuoting(room) {
     { key: 'Escape', run: () => { if (box.hidden) return false; shut = on.raw; box.hidden = true; return true; } },
   ]));
   box.addEventListener('keydown', (e) => { if (e.key === 'Tab') along(e, acts, room.view()); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut = on?.raw; box.hidden = true; room.view().focus(); } });
+  box.addEventListener('focusout', () => setTimeout(look));   // gone on to somewhere else
   const watch = ViewPlugin.fromClass(class { update(u) { if (u.docChanged) ask(); if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(look); else if (u.geometryChanged && !box.hidden) place(u.view); } });
   return {
     extensions: [marks, shown, keys, press, watch], start: () => ask(0), take, get open() { return !box.hidden; },

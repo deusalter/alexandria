@@ -113,7 +113,7 @@ export function makeCiting(room) {
   function draw(view) {
     options.replaceChildren(...list.map((r, i) => h('div', { class: 'cite-row' + (r.key ? '' : ' shelf'), role: 'option', id: 'cite-' + i, 'aria-selected': String(i === on), onclick: () => { on = i; take(room.view()); } }, h('span', { class: 'cite-who' }, surname(r.author)), h('span', { class: 'cite-what' }, r.title), h('span', { class: 'cite-when' }, r.year))));
     // Inside a citation there is nothing to choose: only how it prints.
-    options.hidden = at.inside && list.length === 1 && list[0].key === at.query; box.hidden = false; choose(on); place(view);
+    options.hidden = at.inside && list.length === 1 && list[0].key === at.query; if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; choose(on); place(view);   // seen once it is in its place
   }
   const surname = (a) => { const l = a.split(', ').filter(Boolean).map((x) => x.trim().split(/\s+/).at(-1)); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
   function choose(i) {
@@ -124,14 +124,14 @@ export function makeCiting(room) {
   function preview() {
     const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark, can = [r?.key, r?.workId, at.inside].join();
     // Only when it is another one: a button you are pressing, or have gone to, must stay.
-    if (can !== drew) { drew = can; acts.replaceChildren(...(r?.workId && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => room.openBook(r.workId, at?.end) }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : [])); }
+    if (can !== drew) { drew = can; acts.replaceChildren(...(r?.workId && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const end = at?.end; hide(); room.openBook(r.workId, end); } }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : [])); }
     if (!mark) { print1.replaceChildren(); foot.hidden = true; return; } foot.hidden = false; if (TRY.has(key)) { print1.innerHTML = TRY.get(key); return; }
     clearTimeout(sample); sample = setTimeout(async () => { try { const x = await room.api('POST', '/api/scholar/citations/render', { markdown: mark, style: room.style() }); TRY.set(key, x.citations[0].noteHtml || x.citations[0].html); if (!box.hidden && list[on] === r) { print1.innerHTML = TRY.get(key); place(room.view()); } } catch { /* the row says enough */ } }, 60);
   }
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.
   function side(view) { const c = view.coordsAtPos(at.from), r = room.root.getBoundingClientRect(), row = 44 * (room.scale?.() || 1); if (!c) return; const below = r.bottom - c.bottom - 60, over = c.top - r.top; above = below < 240 && over > below; options.style.maxHeight = `calc(var(--row-h) * ${Math.max(2, Math.min(6, Math.floor(((above ? over : below) - 76) / row)))})`; }
   function place(view) {
-    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(view.state.selection.main.head), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), w: box.offsetWidth }), write: ({ c, e, r, s, w }) => {
+    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(at?.end ?? at?.to ?? 0), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), w: box.offsetWidth }), write: ({ c, e, r, s, w }) => {
       if (box.hidden) return; box.style.visibility = c && c.top > r.top - 4 && c.bottom < r.bottom - 40 ? '' : 'hidden'; if (!c) return; box.style.left = Math.max(12, Math.min(Math.max(s.right, s.left + w) - w, c.left - 13) - r.left) + 'px';
       box.style.top = above ? 'auto' : Math.max(c.bottom, e?.bottom || 0) - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto';
     } });
@@ -155,6 +155,7 @@ export function makeCiting(room) {
     { key: 'Backspace', run: (v) => { const r = v.state.selection.main, c = r.empty && v.state.field(all).find((x) => x.to === r.head); if (!c || !c.raw.endsWith(']')) return false; v.dispatch({ selection: { anchor: c.to - 1 } }); return true; } },
   ]));
   box.addEventListener('keydown', (e) => { if (e.key === 'Tab') along(e, acts, room.view()); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } });
+  box.addEventListener('focusout', () => setTimeout(() => { const v = room.view(); if (v && !dead) offer(v); }));   // gone on to somewhere else
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-cite'); if (!el || e.button) return false; const c = view.state.field(all).find((x) => x.from === Number(el.dataset.at)); if (!c) return false; e.preventDefault(); enter(c); return true; } });
   function enter(c) { const view = room.view(); view.dispatch({ selection: { anchor: c.raw.endsWith(']') ? c.to - 1 : c.to }, scrollIntoView: true }); view.focus(); }
   const offers = ViewPlugin.fromClass(class { update(u) { if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(() => { const v = room.view(); if (v) offer(v); }); else if (u.geometryChanged && !box.hidden) place(u.view); } });
