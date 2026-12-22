@@ -18,6 +18,7 @@ import {
   wordCount,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
@@ -314,13 +315,6 @@ async function nextAnnotationId(archiveDir) {
     }
   }
 
-  // A removed note may still have a history of coming back. Its id is not given to another note.
-  const returnsRaw = await fs.readFile(safeResolve(archiveDir, 'scholar', 'returns.jsonl'), 'utf8').catch(() => '');
-  for (const { obj } of readJsonlLines(returnsRaw)) {
-    const m = /^a-(\d+)$/i.exec(obj?.annotationId || '');
-    if (m) maxNum = Math.max(maxNum, Number(m[1]));
-  }
-
   let next = maxNum + 1;
   let candidate = `a-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate)) {
@@ -430,6 +424,8 @@ export async function createAnnotation(archiveDir, body) {
       note: body.note != null ? String(body.note) : '',
       motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
       links: Array.isArray(body.links) ? body.links.map(String) : [],
+      // The id is given again after a note is removed, and may change in a sync. This never does.
+      uids: [crypto.randomUUID()],
     };
 
     const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
@@ -671,7 +667,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     let restoredRaw = entry.raw;
     if (existing) {
       const freshId = await nextAnnotationId(archiveDir);
-      restoredObj = { ...parsed, id: freshId };
+      restoredObj = { ...parsed, id: freshId, uids: markUids(parsed) };
       restoredRaw = JSON.stringify(restoredObj);
     }
     lines.push(restoredRaw);

@@ -23,7 +23,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
   books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, tags, collections, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
-  notes/<work-id>.jsonl              your marks and notes, one JSON object per line
+  notes/<work-id>.jsonl              your marks and notes, one JSON object per line; `uids` says which note it is across removals and syncs
   manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
   manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
@@ -247,7 +247,7 @@ Sources stand against your project's questions in one table projected directly f
 
 Returns a small handful (default 3, max 5) of your marks and notes from `notes/*.jsonl` at good moments—for today (morning page) or for the chapter open in the Reader margin—without scores, streaks, or an overdue queue. State lives in one append-only event log (`scholar/returns.jsonl`, unique non-sequential `id` per line for clean two-computer union merge) and never edits or deletes `notes/*.jsonl`. The same book does not lead twice in a row while another one qualifies. A mark you let go is never returned or used as a reason for anything again; only `restore` brings it back, not a later `keep` or `answer` from a computer that had not heard of it.
 
-Each event also names its passage (`workId` and `passage: { target, start, end, quoteHash }`, no words), and belongs only to a mark on that same passage, under the same id or the `<id>-<hash>` a sync merge gave it. An id in this log is not given to a new note. After a sync two books can hold the same id: send the item's `work.id` as `workId` with `shown` and `action` (without it such an id answers 409).
+Each event names the note it is about by the note's `uids`, and applies to every note that has all of them. A note made in the app gets one `uid` that never changes, while its id can be given again after a removal and can change in a sync. A sync that joins two notes joins their `uids`; "Keep both" gives each version one more, so they share the history from before and nothing after. A note without `uids` is known by its id and passage. After a sync two books can hold the same id: send the item's `work.id` as `workId` with `shown` and `action` (without it such an id answers 409).
 
 - **`GET /api/scholar/returns?for=today&limit=3`** (morning page; also supports `?for=chapter&textId=<id>` for the Reader margin, optional `manuscriptId`, `chapter`, `recordShown=1`) — Example answer:
   ```json
@@ -296,9 +296,9 @@ Each event also names its passage (`workId` and `passage: { target, start, end, 
   }
   ```
 - **`POST /api/scholar/returns/shown`** (`{ surface: 'today'|'chapter', contextRef?, items: [{ annotationId, workId?, lead?, reasonKind? }] }`) — Example answer:
-  `{ "ok": true, "recorded": 1, "events": [{ "id": "ret-1766437800000-a1b2c3d4", "at": "2026-12-22T21:10:00.000Z", "type": "shown", "annotationId": "a-001", "workId": "w-phaedrus", "passage": { "target": "t-phaedrus-2:358", "start": 102, "end": 152, "quoteHash": "9f2c4a7be01d3358" }, "surface": "today", "lead": true, "reasonKind": "writing", "contextRef": "ms-essay/01", "restUntil": "2026-12-29T21:10:00.000Z" }] }`
+  `{ "ok": true, "recorded": 1, "events": [{ "id": "ret-1766437800000-a1b2c3d4", "at": "2026-12-22T21:10:00.000Z", "type": "shown", "annotationId": "a-001", "workId": "w-phaedrus", "uids": ["5b0c7a1e-3f64-4d0e-9a51-7c2f8e6d1b90"], "surface": "today", "lead": true, "reasonKind": "writing", "contextRef": "ms-essay/01", "restUntil": "2026-12-29T21:10:00.000Z" }] }`
 - **`POST /api/scholar/returns/:annotationId/action`** (`{ action: 'keep'|'let-go'|'answer'|'restore', workId?, text?, title?, projectId?, questionId?, relation? }`) — Example answer (`action: 'answer'` to Your memory):
-  `{ "ok": true, "action": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "answer": { "kind": "memory", "entry": { "id": "h-2026-12-22", "title": "On Phaedrus", "kind": "reflection" } }, "event": { "id": "ret-1766437805000-d4e5f6a7", "at": "2026-12-22T21:10:05.000Z", "type": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "passage": { "target": "t-phaedrus-2:358", "start": 102, "end": 152, "quoteHash": "9f2c4a7be01d3358" }, "answerKind": "memory", "answerRef": "h-2026-12-22", "restUntil": "2027-02-05T21:10:05.000Z" }, "state": { "annotationId": "a-001", "workId": "w-phaedrus", "letGo": false, "lastAction": "answer" } }`
+  `{ "ok": true, "action": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "answer": { "kind": "memory", "entry": { "id": "h-2026-12-22", "title": "On Phaedrus", "kind": "reflection" } }, "event": { "id": "ret-1766437805000-d4e5f6a7", "at": "2026-12-22T21:10:05.000Z", "type": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "uids": ["5b0c7a1e-3f64-4d0e-9a51-7c2f8e6d1b90"], "answerKind": "memory", "answerRef": "h-2026-12-22", "restUntil": "2027-02-05T21:10:05.000Z" }, "state": { "annotationId": "a-001", "workId": "w-phaedrus", "letGo": false, "lastAction": "answer" } }`
 - **`GET /api/scholar/returns/let-go`** — Example answer:
   `{ "items": [{ "annotationId": "a-002", "kind": "mark", "date": "2026-09-01", "quote": "...", "note": "", "work": { "id": "w-walden", "title": "Walden", "author": "Henry David Thoreau" }, "place": { "workId": "w-walden", "textId": "t-walden-1", "blockId": "t-walden-1:10", "route": "#reader/t-walden-1?at=t-walden-1:10" }, "letGoAt": "2026-12-22T21:12:00.000Z" }] }`
 

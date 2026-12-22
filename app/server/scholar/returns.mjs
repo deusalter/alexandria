@@ -8,6 +8,7 @@ import {
   safeResolve,
 } from '../fs-atomic.mjs';
 import { extractContentTokens } from '../connections/text-utils.mjs';
+import { markUids } from '../sync/merge.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
 import { createMemoryEntry, getState } from '../writes.mjs';
 import {
@@ -222,6 +223,7 @@ function normalizeMarkRecord(raw, fallbackWorkId) {
   return {
     id: raw.id.trim(),
     key: `${workId}/${raw.id.trim()}`,
+    uids: markUids(raw),
     kind: typeof raw.kind === 'string' && raw.kind.trim() ? raw.kind.trim() : 'mark',
     date: dateStr,
     workId,
@@ -240,41 +242,20 @@ function normalizeMarkRecord(raw, fallbackWorkId) {
 }
 
 /**
- * What an event remembers of the passage it was about. An id alone is not enough: the sync merge
- * renames one of two notes that were given the same id on two computers. These are the fields the merge
- * itself compares, and none of them changes when a note is edited. The quote is kept as a hash, so the
- * log holds no words.
- */
-function passageOf(mark) {
-  return {
-    target: mark.target,
-    start: mark.start,
-    end: mark.end,
-    quoteHash: crypto.createHash('sha256').update(mark.quote).digest('hex').slice(0, 16),
-  };
-}
-
-function passageKey(workId, passage) {
-  return JSON.stringify([workId, passage?.target, passage?.start, passage?.end, passage?.quoteHash]);
-}
-
-/**
- * Finds the mark an event was about: the same passage in the same book, under the same id or under
- * the `<id>-<hash>` the sync merge gave it. History never moves to a different passage.
+ * Finds the marks an event was about: every mark that descends from the one acted on. Two versions of
+ * one note kept side by side share the past from before they parted, and nothing after.
  */
 function makeEventMatcher(marks) {
-  const byPassage = new Map();
+  const byUid = new Map();
   for (const mark of marks) {
-    const key = passageKey(mark.workId, passageOf(mark));
-    if (!byPassage.has(key)) byPassage.set(key, []);
-    byPassage.get(key).push(mark);
+    for (const uid of mark.uids) {
+      if (!byUid.has(uid)) byUid.set(uid, []);
+      byUid.get(uid).push(mark);
+    }
   }
   return (ev) => {
-    if (!ev.passage || typeof ev.passage !== 'object') return null;
-    const same = byPassage.get(passageKey(ev.workId, ev.passage)) || [];
-    return same.find((m) => m.id === ev.annotationId)
-      || same.find((m) => m.id.startsWith(`${ev.annotationId}-`))
-      || null;
+    if (!Array.isArray(ev.uids) || ev.uids.length === 0) return [];
+    return (byUid.get(ev.uids[0]) || []).filter((m) => ev.uids.every((uid) => m.uids.includes(uid)));
   };
 }
 
@@ -397,7 +378,7 @@ function parseIsoMs(val) {
 /**
  * Read and fold <archive>/scholar/returns.jsonl deterministically by (at, id).
  * Always reads the single canonical path so sync conflict copies are ignored.
- * `byMark` is keyed by mark.key; events whose passage is no longer marked belong to no mark.
+ * `byMark` is keyed by mark.key; events about a removed mark belong to none.
  */
 export async function readReturnsLogState(archiveDir, marks = null) {
   const matchEvent = makeEventMatcher(marks || await loadAllMarks(archiveDir));
@@ -449,66 +430,67 @@ export async function readReturnsLogState(archiveDir, marks = null) {
 
   for (const ev of events) {
     const at = typeof ev.at === 'string' ? ev.at : null;
-    const mark = matchEvent(ev);
+    const matched = matchEvent(ev);
 
     // A book that led still counts as having led when its mark is gone.
     if (ev.type === 'shown' && ev.lead === true) {
       const surf = ALLOWED_SURFACES.has(ev.surface) ? ev.surface : 'today';
-      const leadRec = { markKey: mark?.key || null, workId: ev.workId || null, at, surface: surf };
+      const leadRec = { markKey: matched[0]?.key || null, workId: ev.workId || null, at, surface: surf };
       lastLead[surf] = leadRec;
       lastLead.any = leadRec;
     }
-    if (!mark) continue;
-    const st = ensureMarkState(mark);
-
-    if (ev.type === 'shown') {
-      st.lastShownAt = at || st.lastShownAt;
-      st.shownCount += 1;
-      if (typeof ev.restUntil === 'string' && ev.restUntil) {
-        const nextMs = parseIsoMs(ev.restUntil);
-        const curMs = parseIsoMs(st.restUntil);
-        if (Number.isFinite(nextMs) && (!Number.isFinite(curMs) || nextMs > curMs)) {
-          st.restUntil = ev.restUntil;
-        }
-      }
-    } else if (ev.type === 'keep') {
-      // Only an explicit restore brings back what was let go: this may come from a computer that did not know.
-      st.keepCount += 1;
-      st.lastActedAt = at || st.lastActedAt;
-      st.lastAction = 'keep';
-      if (typeof ev.restUntil === 'string' && ev.restUntil) {
-        st.restUntil = ev.restUntil;
-      }
-    } else if (ev.type === 'let-go') {
-      st.letGo = true;
-      st.letGoAt = at || st.letGoAt;
-      st.lastActedAt = at || st.lastActedAt;
-      st.lastAction = 'let-go';
-      st.restUntil = null;
-    } else if (ev.type === 'restore') {
-      st.letGo = false;
-      st.letGoAt = null;
-      st.lastActedAt = at || st.lastActedAt;
-      st.lastAction = 'restore';
-      st.restUntil = null;
-    } else if (ev.type === 'answer') {
-      st.lastActedAt = at || st.lastActedAt;
-      st.lastAction = 'answer';
-      if (typeof ev.restUntil === 'string' && ev.restUntil) {
-        st.restUntil = ev.restUntil;
-      }
-      st.answers.push({
-        id: ev.id,
-        at,
-        kind: ev.answerKind || 'memory',
-        ref: ev.answerRef || null,
-        ...(ev.projectId ? { projectId: ev.projectId } : {}),
-        ...(ev.questionId ? { questionId: ev.questionId } : {}),
-      });
-    }
+    for (const mark of matched) applyEvent(ensureMarkState(mark), ev, at);
   }
 
   return { events, byMark, lastLead };
+}
+
+function applyEvent(st, ev, at) {
+  if (ev.type === 'shown') {
+    st.lastShownAt = at || st.lastShownAt;
+    st.shownCount += 1;
+    if (typeof ev.restUntil === 'string' && ev.restUntil) {
+      const nextMs = parseIsoMs(ev.restUntil);
+      const curMs = parseIsoMs(st.restUntil);
+      if (Number.isFinite(nextMs) && (!Number.isFinite(curMs) || nextMs > curMs)) {
+        st.restUntil = ev.restUntil;
+      }
+    }
+  } else if (ev.type === 'keep') {
+    // Only an explicit restore brings back what was let go: this may come from a computer that did not know.
+    st.keepCount += 1;
+    st.lastActedAt = at || st.lastActedAt;
+    st.lastAction = 'keep';
+    if (typeof ev.restUntil === 'string' && ev.restUntil) {
+      st.restUntil = ev.restUntil;
+    }
+  } else if (ev.type === 'let-go') {
+    st.letGo = true;
+    st.letGoAt = at || st.letGoAt;
+    st.lastActedAt = at || st.lastActedAt;
+    st.lastAction = 'let-go';
+    st.restUntil = null;
+  } else if (ev.type === 'restore') {
+    st.letGo = false;
+    st.letGoAt = null;
+    st.lastActedAt = at || st.lastActedAt;
+    st.lastAction = 'restore';
+    st.restUntil = null;
+  } else if (ev.type === 'answer') {
+    st.lastActedAt = at || st.lastActedAt;
+    st.lastAction = 'answer';
+    if (typeof ev.restUntil === 'string' && ev.restUntil) {
+      st.restUntil = ev.restUntil;
+    }
+    st.answers.push({
+      id: ev.id,
+      at,
+      kind: ev.answerKind || 'memory',
+      ref: ev.answerRef || null,
+      ...(ev.projectId ? { projectId: ev.projectId } : {}),
+      ...(ev.questionId ? { questionId: ev.questionId } : {}),
+    });
+  }
 }
 
 /**
@@ -1315,7 +1297,7 @@ export async function recordShownReturns(archiveDir, body = {}, { now } = {}) {
       type: 'shown',
       annotationId,
       workId: mark.workId,
-      passage: passageOf(mark),
+      uids: mark.uids,
       surface,
       lead: hasExplicitLead ? raw.lead === true : events.length === 0,
       reasonKind: typeof raw.reasonKind === 'string' && raw.reasonKind.trim() ? raw.reasonKind.trim() : null,
@@ -1362,7 +1344,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       type: 'keep',
       annotationId: cleanId,
       workId: mark.workId,
-      passage: passageOf(mark),
+      uids: mark.uids,
       restDays,
       restUntil,
     };
@@ -1373,7 +1355,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       type: 'let-go',
       annotationId: cleanId,
       workId: mark.workId,
-      passage: passageOf(mark),
+      uids: mark.uids,
       letGo: true,
     };
   } else if (action === 'restore') {
@@ -1383,7 +1365,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       type: 'restore',
       annotationId: cleanId,
       workId: mark.workId,
-      passage: passageOf(mark),
+      uids: mark.uids,
       letGo: false,
     };
   } else if (action === 'answer') {
@@ -1454,7 +1436,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
         type: 'answer',
         annotationId: cleanId,
         workId: mark.workId,
-        passage: passageOf(mark),
+        uids: mark.uids,
         answerKind: 'question',
         answerRef: note.id,
         projectId,
@@ -1477,7 +1459,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
         type: 'answer',
         annotationId: cleanId,
         workId: mark.workId,
-        passage: passageOf(mark),
+        uids: mark.uids,
         answerKind: 'memory',
         answerRef: entry.id,
         restUntil,

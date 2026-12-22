@@ -18,7 +18,7 @@ import {
 } from '../server/scholar/returns.mjs';
 import { classifyArchiveFile } from '../server/sync/names.mjs';
 import { mergeJsonlContent } from '../server/sync/merge.mjs';
-import { reconcileSyncArchive } from '../server/sync/engine.mjs';
+import { reconcileSyncArchive, resolveSyncConflict } from '../server/sync/engine.mjs';
 import { createAnnotation, deleteAnnotation, restoreAnnotation, updateAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
@@ -576,33 +576,100 @@ const mark = (dir, quote, more = {}) =>
     .then((r) => r.annotation);
 const quotes = (r) => r.items.map((x) => x.quote).sort();
 
-await check('a new mark never inherits what was let go, kept or shown under a removed one, and undo brings its own history back', async () => {
+await check('a new mark never inherits the history of a removed one, and undo brings its own history back', async () => {
   await withTempArchive(async (dir) => {
     const first = await mark(dir, 'first');
     await actOnReturningMark(dir, first.id, { action: 'let-go' });
     const removed = await deleteAnnotation(dir, first.id);
 
-    // Even the same passage, or a note on no passage, is a new mark
-    const second = await mark(dir, 'a new thought');
+    // The id is given again, here even to the same passage
     const again = await mark(dir, 'first');
-    assert.notEqual(second.id, first.id);
+    assert.equal(again.id, first.id);
     assert.deepEqual((await listLetGoMarks(dir)).items, []);
-    assert.deepEqual(quotes(await getReturningMarks(dir, { for: 'today', now: LATER })), ['a new thought', 'first']);
+    assert.deepEqual(quotes(await getReturningMarks(dir, { for: 'today', now: LATER })), ['first']);
 
-    await restoreAnnotation(dir, first.id, { trash: removed.trash, workId: removed.workId });
-    assert.deepEqual((await listLetGoMarks(dir)).items.map((x) => x.annotationId), [first.id]);
-    assert.equal((await getReturningMarks(dir, { for: 'today', limit: 5, now: LATER })).items.some((x) => x.annotationId === again.id), true);
+    // Editing and undoing a removal keep the history
+    const { annotation } = await restoreAnnotation(dir, first.id, { trash: removed.trash, workId: removed.workId });
+    await updateAnnotation(dir, annotation.id, { note: 'my words, later' });
+    const letGo = (await listLetGoMarks(dir)).items;
+    assert.deepEqual(letGo.map((x) => [x.annotationId, x.note]), [[annotation.id, 'my words, later']]);
+  });
+});
 
-    // An archive where the id was already given to another passage
-    await actOnReturningMark(dir, second.id, { action: 'let-go' });
-    const file = path.join(dir, 'notes', 'w-charts.jsonl');
-    const raw = await fs.readFile(file, 'utf8');
-    await fs.writeFile(file, raw.replace('"a new thought"', '"another passage"'));
-    assert.deepEqual((await listLetGoMarks(dir)).items.map((x) => x.quote), ['first']);
+/** Two copies of an archive; `sync` brings B's notes and history to A as conflicted copies and merges them. */
+async function withTwoComputers(shared, fn) {
+  await withTempArchive(async (dirA) => {
+    const dirB = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-returns-b-'));
+    try {
+      const before = await shared(dirA);
+      await fs.cp(dirA, dirB, { recursive: true });
+      const sync = async () => {
+        for (const rel of ['notes/w-charts', 'scholar/returns']) {
+          const from = path.join(dirB, `${rel}.jsonl`);
+          if (!await fs.stat(from).catch(() => null)) continue;
+          await fs.mkdir(path.dirname(path.join(dirA, rel)), { recursive: true });
+          await fs.copyFile(from, path.join(dirA, `${rel} (Other's conflicted copy 2026-12-22).jsonl`));
+        }
+        return (await reconcileSyncArchive(dirA, { autoMerge: true, force: true })).conflicts;
+      };
+      await fn(dirA, dirB, sync, before);
+    } finally {
+      await fs.rm(dirB, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+}
+const notesOf = (r) => r.items.map((x) => x.note).sort();
+const back = (dir) => getReturningMarks(dir, { for: 'today', limit: 5, now: LATER });
 
-    // Editing the note keeps the history
-    await updateAnnotation(dir, first.id, { note: 'my words, later' });
-    assert.deepEqual((await listLetGoMarks(dir)).items.map((x) => x.note), ['my words, later']);
+for (const passage of ['the same sentence', '']) {
+  await check(`two notes on ${passage ? 'one sentence' : 'one chapter'}, made on two computers and both kept: only the one let go stays away`, async () => {
+    await withTwoComputers(async () => {}, async (dirA, dirB, sync) => {
+      await mark(dirA, passage, { note: 'A note', kind: 'note' });
+      const b = await mark(dirB, passage, { note: 'B note', kind: 'note' });
+      await actOnReturningMark(dirB, b.id, { action: 'let-go' });
+      const [conflict] = await sync();
+      assert.deepEqual((await listLetGoMarks(dirA)).items, []);
+      await resolveSyncConflict(dirA, conflict.id, { choice: 'keep-both' });
+      assert.deepEqual(notesOf(await back(dirA)), ['A note']);
+      assert.deepEqual(notesOf(await listLetGoMarks(dirA)), ['B note']);
+    });
+  });
+}
+
+for (const old of [false, true]) {
+  await check(`a mark let go on one computer and edited on the other stays away when both are kept${old ? ' (a mark from before uids)' : ''}`, async () => {
+    const shared = async (dir) => {
+      const m = await mark(dir, 'on both');
+      if (old) {
+        const { uids, rev, ...plain } = m;
+        await writeNotesFile(dir, 'w-charts', [plain]);
+      }
+      return m;
+    };
+    await withTwoComputers(shared, async (dirA, dirB, sync, m) => {
+      await actOnReturningMark(dirA, m.id, { action: 'let-go' });
+      await updateAnnotation(dirB, m.id, { note: 'added later' });
+      const [conflict] = await sync();
+      await resolveSyncConflict(dirA, conflict.id, { choice: 'keep-both' });
+      assert.deepEqual(notesOf(await back(dirA)), []);
+      assert.deepEqual(notesOf(await listLetGoMarks(dirA)), ['', 'added later']);
+
+      // From here on they are two marks: bringing one back leaves the other
+      await actOnReturningMark(dirA, m.id, { action: 'restore' }, { now: new Date(Date.now() + 1000) });
+      assert.deepEqual(notesOf(await back(dirA)), ['']);
+      assert.deepEqual(notesOf(await listLetGoMarks(dirA)), ['added later']);
+    });
+  });
+}
+
+await check('the same words marked on two computers become one mark with the history of both', async () => {
+  await withTwoComputers(async () => {}, async (dirA, dirB, sync) => {
+    await mark(dirA, 'the same sentence');
+    const b = await mark(dirB, 'the same sentence');
+    await actOnReturningMark(dirB, b.id, { action: 'let-go' });
+    assert.deepEqual(await sync(), []);
+    assert.deepEqual(quotes(await listLetGoMarks(dirA)), ['the same sentence']);
+    assert.deepEqual((await back(dirA)).items, []);
   });
 });
 
