@@ -1322,6 +1322,76 @@ async function run() {
       );
       assert.ok(!(await fsp.readdir(ckMsDir)).includes('.reorg-plan.json'), 'Phase A plan cleaned up');
 
+      // 1c. Kill between Phase B renames and the first per-file journal line (`"type":"file"`):
+      // Re-importing (even after editing one of the vault chapters in between!) must leave zero phantom
+      // chapters, every listed chapter file existing on disk, and zero false conflicts.
+      const preJournalArchive = path.join(tmpRoot, 'reorg-prejournal-archive');
+      const preJournalVault = path.join(tmpRoot, 'reorg-prejournal-vault');
+      await fsp.mkdir(preJournalArchive, { recursive: true });
+      await fsp.mkdir(preJournalVault, { recursive: true });
+      await writeFixture(preJournalVault, 'Novel/02 b.md', '# Door\n\nAAA\n');
+      await writeFixture(preJournalVault, 'Novel/03 c.md', '# Hall\n\nBBB\n');
+      const pjR1 = await importObsidianVault(preJournalArchive, {
+        vaultPath: preJournalVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const pjMsId = pjR1.manuscripts[0].id;
+      const pjMsDir = path.join(preJournalArchive, 'manuscripts', pjMsId);
+
+      await writeFixture(preJournalVault, 'Novel/01 a.md', '# Roof\n\nCCC\n');
+      const killPreJournalScript = `
+        import fsp from 'node:fs/promises';
+        const origAppend = fsp.appendFile;
+        fsp.appendFile = async (p, data, ...rest) => {
+          if (String(data).includes('"type":"file"')) {
+            process.exit(137);
+          }
+          return origAppend(p, data, ...rest);
+        };
+        const { importObsidianVault } = await import(${JSON.stringify(new URL('../server/notes/obsidian.mjs', import.meta.url).href)});
+        await importObsidianVault(${JSON.stringify(preJournalArchive)}, {
+          vaultPath: ${JSON.stringify(preJournalVault)},
+          folders: [{ path: 'Novel', action: 'manuscript' }],
+        });
+      `;
+      await new Promise((resolve) => {
+        const child = spawn(process.execPath, ['--input-type=module', '-e', killPreJournalScript], { stdio: 'ignore' });
+        child.on('close', () => resolve());
+      });
+
+      // Edit 03 c.md in the vault BEFORE recovering so we verify no false edited-in-both conflict
+      await writeFixture(preJournalVault, 'Novel/03 c.md', '# Hall\n\nBBB edited in vault\n');
+      const pjR2 = await importObsidianVault(preJournalArchive, {
+        vaultPath: preJournalVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      assert.equal(pjR2.errors.length, 0, 'Pre-journal recovery has 0 errors');
+      assert.equal(pjR2.conflicts.length, 0, 'Pre-journal recovery with vault edit has 0 false conflicts');
+      const pjR3 = await importObsidianVault(preJournalArchive, {
+        vaultPath: preJournalVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      assert.equal(pjR3.errors.length, 0);
+      assert.equal(pjR3.conflicts.length, 0);
+      const pjMeta = JSON.parse(await fsp.readFile(path.join(pjMsDir, 'manuscript.json'), 'utf8'));
+      assert.equal(pjMeta.chapters.length, 3, `Expected exactly 3 chapters (no phantom 4th), got ${pjMeta.chapters.length}`);
+      assert.deepEqual(
+        pjMeta.chapters.map((c) => ({ n: c.n, file: c.file, title: c.title })),
+        [
+          { n: 1, file: '01-roof.md', title: 'Roof' },
+          { n: 2, file: '02-door.md', title: 'Door' },
+          { n: 3, file: '03-hall.md', title: 'Hall' },
+        ]
+      );
+      for (const ch of pjMeta.chapters) {
+        const body = await fsp.readFile(path.join(pjMsDir, ch.file), 'utf8');
+        assert.ok(body.trim().length > 0, `Chapter file ${ch.file} must exist and be non-empty`);
+      }
+      assert.ok(
+        (await fsp.readFile(path.join(pjMsDir, '03-hall.md'), 'utf8')).includes('BBB edited in vault'),
+        'Vault edit made between kill and recovery must be applied cleanly'
+      );
+
       // 2. Chapter file temporarily missing for one import, then returning -> zero empty duplicates
       const misArchive = path.join(tmpRoot, 'missing-ch-archive');
       const misVault = path.join(tmpRoot, 'missing-ch-vault');
@@ -1380,6 +1450,14 @@ async function run() {
       epMeta1.language = 'de';
       epMeta1.originalLanguage = 'fr';
       epMeta1.customCatalogNo = 'CAT-42';
+      // Simulate a user-chosen custom cover uploaded for this work
+      const customCoverBytes = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      ]);
+      await fsp.writeFile(path.join(epArchive, 'books', epWorkId, 'cover.png'), customCoverBytes);
+      epMeta1.cover = { file: 'cover.png', width: 1, height: 1 };
+      epMeta1.coverCustom = true;
       await fsp.writeFile(epMetaPath, JSON.stringify(epMeta1, null, 2), 'utf8');
 
       // Update the EPUB in the vault with a DIFFERENT title and re-import
@@ -1404,6 +1482,10 @@ async function run() {
       assert.equal(epMeta2.language, 'de', 'language preserved');
       assert.equal(epMeta2.originalLanguage, 'fr', 'originalLanguage preserved');
       assert.equal(epMeta2.customCatalogNo, 'CAT-42', 'custom meta.json key preserved');
+      assert.equal(epMeta2.coverCustom, true, 'coverCustom flag preserved');
+      assert.equal(epMeta2.cover?.file, 'cover.png', 'custom cover metadata preserved');
+      const liveCoverBytes = await fsp.readFile(path.join(epArchive, 'books', epWorkId, 'cover.png'));
+      assert.ok(liveCoverBytes.equals(customCoverBytes), 'custom cover image file copied into updated book folder');
       assert.deepEqual(epMeta2.textIds, origTextIds, 'textIds must stay identical across EPUB title changes so highlights stay attached');
       const firstTextFile = JSON.parse(
         await fsp.readFile(path.join(epArchive, 'books', epWorkId, 'text', '001.json'), 'utf8')
@@ -1420,7 +1502,7 @@ async function run() {
       const trashedEpubBuf = await fsp.readFile(path.join(trashedDir, 'source.epub'));
       assert.ok(trashedEpubBuf.equals(origEpubBuf), 'Trashed source.epub matches previous version byte-for-byte');
 
-      for (const d of [recArchive, cyrKillArchive, misArchive, epArchive]) {
+      for (const d of [recArchive, cyrKillArchive, preJournalArchive, misArchive, epArchive]) {
         closeNoteIndex(d);
         closeArchiveIndex(d);
       }
