@@ -39,7 +39,7 @@ export function around(text, start, end) {
   const before = text.slice(0, start), after = text.slice(end), a = Math.max(0, before.length - 180), s = a ? before.slice(a).replace(/^.*?[.!?]["”’)]*\s+|^\S*\s+/s, '') : before, t = after.length > 180 ? after.slice(0, 180).replace(/(?<=[.!?]["”’)]*)\s+[^.!?]*$|\s+\S*$/s, '') : after; return [s, t];
 }
 
-// room: { yes: { ASKS, setWhileWriting }, id, A, api, go, store, agentName, view(), sides(), narrow(), readAt(workId, { text, block, start, end }), quote(q), say(text), busy() }
+// room: { yes: { asks(agent), whileWriting(), setWhileWriting(change) }, id, A, api, go, store, agentName, view(), sides(), narrow(), readAt(workId, { text, block, start, end }), quote(q), say(text), busy() }
 export function makeNear(room) {
   const key = 'near.' + room.id; let timer = 0, dead = false, typed = 0, here = null, about = null, flight = null, asked = [], quiet = false, wentOn = false, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [];
   // here: the paragraph you are in. about: the one that is asked about, or that has a slip beside it: this one, or the one you have just finished.
@@ -80,10 +80,11 @@ export function makeNear(room) {
     if (answer.agentSkippedReason === 'busy') asked = asked.filter((x) => x !== p.text);   // the next pause asks again
     const found = answer.items?.[0], question = !found && answer.asks && !sitting.asked && room.store.get('near.asked', 0) < SITTINGS; if (!current()) return; if (!found && !question) { flight = about = null; return; }
     let rest = ['', '']; if (found?.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
+    let asks; if (question) try { asks = room.yes.asks((await room.yes.whileWriting()).agent); } catch { if (current()) flight = about = null; return; }
     while (current() && performance.now() - typed < REST / 2) await new Promise((d) => setTimeout(d, 100));   // never while you type
     if (!current()) return; flight = null; const now = room.view().state.sliceDoc(about.from, about.to); if (room.busy() || quiet || !samePlace(now, p.text)) { about = null; return; }
     const s = found?.sentence, words = s && sent.slice(s.start, s.end), at = words ? now.indexOf(words) : -1;
-    if (question) it = { asks: true }; else it = { ...found, rest, said: at < 0 ? null : { from: about.from + at, to: about.from + at + words.length, words } }; draw(); settle(true);
+    if (question) it = { asks }; else it = { ...found, rest, said: at < 0 ? null : { from: about.from + at, to: about.from + at + words.length, words } }; draw(); settle(true);
   }
 
   // ---- how it stands ----
@@ -100,7 +101,7 @@ export function makeNear(room) {
   }
   // Before your agent is asked for the first time: what goes out, and your yes or no.
   function drawAsks() {
-    const P = room.sides()?.P; if (!P) return drop(); el = h('div', { class: 'near even asks', role: 'group', 'aria-label': 'While you write' }, h('p', { class: 'near-words' }, room.yes.ASKS), h('div', { class: 'near-acts' }, word('Yes', () => answer(true)), word('No', () => answer(false)))); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => e.preventDefault()); el.addEventListener('keydown', keys);
+    const P = room.sides()?.P; if (!P) return drop(); el = h('div', { class: 'near even asks', role: 'group', 'aria-label': 'While you write' }, h('p', { class: 'near-words' }, it.asks), h('div', { class: 'near-acts' }, word('Yes', () => answer(true)), word('No', () => answer(false)))); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => e.preventDefault()); el.addEventListener('keydown', keys);
   }
   async function answer(yes) {
     try { await room.yes.setWhileWriting({ allowed: yes }); } catch (e) { return room.say(e.message); } if (dead) return; const ours = it?.asks, p = about && { ...about, text: room.view().state.sliceDoc(about.from, about.to) };   // as it stands now

@@ -5,7 +5,7 @@ import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast } from '../pieces.js';
 import { hrefFor } from '../router.js';
 import { keyLabel } from '../commands.js';
-import { ASKS, setWhileWriting, whileWriting } from '../while-writing.js';
+import { asks, setWhileWriting, whileWriting } from '../while-writing.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
@@ -149,7 +149,7 @@ export function writing(host) {
       h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (now.allowed !== may) set({ allowed: may }); } }, label)));
     roam(answer, () => {});
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
-    host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, ASKS), answer),
+    host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, asks(now.agent)), answer),
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));
     if (held) host.querySelector(held)?.focus({ preventScroll: true });
   };
