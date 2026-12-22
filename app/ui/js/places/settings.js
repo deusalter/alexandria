@@ -119,7 +119,7 @@ function about(host) {
 }
 
 let inNav = false; // the focus was in the list of parts, and stays there
-const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['backup', 'Backup', host => backup(host, { api })], ['keys', 'Keys', keys], ['about', 'About', about]];
+const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['backup', 'Backup', host => backup(host, { api, again: () => location.reload() })], ['keys', 'Keys', keys], ['about', 'About', about]];
 
 export function mount(main, route, ctx) {
   const to = p => { inNav = nav.contains(document.activeElement); ctx.go('#settings/' + p, { replace: true }); };
