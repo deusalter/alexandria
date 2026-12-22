@@ -40,6 +40,7 @@ const TRACKED_ROOTS = [
   'discoveries',
   'scholar',
   'summons',
+  'templates',
 ];
 
 const TEXT_EXTS = new Set([
@@ -1100,19 +1101,22 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     const { objects } = await measureHistoryObjects(base);
     let removedObjects = 0;
     let freedBytes = 0;
-    if (!(manifests._unreadableCount > 0)) {
-      for (const [objRel, info] of objects) {
-        if (stillReferenced.has(objRel)) continue;
-        // Only remove objects that were referenced by a forgotten entry, or stale orphans;
-        // never delete unrelated fresh objects still syncing from another computer.
-        if (!removedObjRefs.has(objRel) && Date.now() - (info.mtimeMs || 0) < 60 * 60 * 1000) continue;
-        try {
-          await fs.unlink(info.abs);
-          removedObjects += 1;
-          freedBytes += info.size;
-        } catch {
-          // Do not count locked files as removed.
-        }
+    // A damaged day may hold objects nothing else names, so orphans stay while one exists. What
+    // a forgotten entry held goes all the same: that is what you asked to have destroyed.
+    const unreadableDays = manifests._unreadableCount || 0;
+    for (const [objRel, info] of objects) {
+      if (stillReferenced.has(objRel)) continue;
+      // Only remove objects that were referenced by a forgotten entry, or stale orphans;
+      // never delete unrelated fresh objects still syncing from another computer.
+      if (!removedObjRefs.has(objRel)) {
+        if (unreadableDays > 0 || Date.now() - (info.mtimeMs || 0) < 60 * 60 * 1000) continue;
+      }
+      try {
+        await fs.unlink(info.abs);
+        removedObjects += 1;
+        freedBytes += info.size;
+      } catch {
+        // Do not count locked files as removed.
       }
     }
 
@@ -1123,6 +1127,8 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
       removedEntries,
       removedObjects,
       freedBytes,
+      // Days that could not be read, so may still name what was forgotten.
+      unreadableDays,
     };
   });
 }
