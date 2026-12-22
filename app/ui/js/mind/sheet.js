@@ -62,21 +62,29 @@ export function sheet({ text, ctx, onChange, complete }) {
     // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn.
     const had = new Map();
     for (const d of el.children) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
-    const want = blocks.map((b, i) => {
+    const want = [];
+    blocks.forEach((b, i) => {
+      if (open && b.end > open.start && b.start < open.end) return; // under your hands
+      if (open && b.start >= open.end && !want.includes(open.box)) want.push(open.box);
       const reads = b.kind + src.slice(b.start, b.end);
-      let d = open && b.start === open.start ? open.box : had.has(reads) && had.get(reads).shift();
+      let d = had.has(reads) && had.get(reads).shift();
       if (!d) {
         d = draw({ ...b, start: 0, end: b.end - b.start }, src.slice(b.start, b.end), { ...ctx, tick: (at, on) => tick(d, at, on) });
         d.classList.add('md-block');
         d.reads = reads;
       }
-      if (d !== open?.box) d.dataset.i = i;
-      return d;
+      d.dataset.i = i;
+      want.push(d);
     });
+    if (open && !want.includes(open.box)) want.push(open.box);
     want.push(end);
     const stays = new Set(want);
     for (const d of [...el.children]) if (!stays.has(d)) d.remove();
-    want.forEach((d, i) => el.children[i] !== d && el.insertBefore(d, el.children[i] || null));
+    want.forEach((d, i) => {
+      // The block under your hands is never moved itself, since that would take the caret out of it.
+      if (d === open?.box) while (el.children[i] !== d) el.append(el.children[i]);
+      else if (el.children[i] !== d) el.insertBefore(d, el.children[i] || null);
+    });
   }
   const end = h('button', {
     type: 'button',
@@ -84,12 +92,15 @@ export function sheet({ text, ctx, onChange, complete }) {
     'aria-label': 'Write at the end',
     onclick: atEnd,
   });
+  /** What stands between the words there are and new ones at the end. */
+  const gap = s => (!s || s.endsWith('\n\n') ? '' : s.endsWith('\n') ? '\n' : '\n\n');
   function atEnd() {
     close();
     const was = src;
-    if (src && !src.endsWith('\n\n')) src += src.endsWith('\n') ? '\n' : '\n\n';
+    src += gap(src);
     edit({ start: src.length, end: src.length, kind: 'text' }, 0, el.lastChild);
     open.was = was; // nothing written there: nothing changed
+    open.gap = src.slice(was.length);
   }
   /** Writes for you, so that Ctrl+Z takes it back like anything you typed. */
   function put(box, text, from, to) {
@@ -106,6 +117,28 @@ export function sheet({ text, ctx, onChange, complete }) {
     open = null;
     hide();
   };
+
+  /** Where the block under your hands stands in the page as it is now elsewhere; null when that cannot be told. */
+  function placeIn(now) {
+    const size = open.end - open.start,
+      most = Math.min(src.length, now.length);
+    let same = 0,
+      rest = 0;
+    while (same < most && src[same] === now[same]) same++;
+    while (rest < most - same && src.at(-1 - rest) === now.at(-1 - rest)) rest++;
+    let start = -1;
+    if (same >= open.end) start = open.start;
+    else if (src.length - rest <= open.start) start = open.start + now.length - src.length;
+    else {
+      // Changed above and below it, or moved: found by its words, where they stand once.
+      const once = s => (s.indexOf(open.box.value) === s.lastIndexOf(open.box.value) ? s.indexOf(open.box.value) : -1);
+      if (open.box.value.trim() && once(src) >= 0) start = once(now);
+    }
+    if (start < 0) return null;
+    // It has to be whole blocks there too, or something would stand in the file that the page does not show.
+    const cut = at => blocksOf(now).some(b => b.start < at && b.end > at);
+    return cut(start) || cut(start + size) ? null : { start, end: start + size };
+  }
 
   /* Opens a stretch of the source for editing in place of `at`. */
   function edit(b, caret, at) {
@@ -397,20 +430,34 @@ export function sheet({ text, ctx, onChange, complete }) {
     /** Takes in what was written elsewhere. The block under your hands keeps its place and your caret; false when the
         change is in it, or a press is under way, and nothing was done. */
     follow(t) {
-      if (pressing || bare()) return false;
+      if (pressing) return false;
       const now = plain(t);
-      if (open) {
-        // Yours is found again by its words, and by what stands before or after it where the same words stand twice.
-        const same = blocksOf(now).filter(b => now.slice(b.start, b.end) === open.box.value),
-          mine = same.length === 1 ? same[0] : same.find(b => now.slice(0, b.start) === src.slice(0, open.start) || now.slice(b.end) === src.slice(open.end));
+      let next = now;
+      if (bare()) {
+        open.was = now;
+        open.gap = gap(now);
+        next += open.gap;
+        open.start = open.end = next.length;
+      } else if (open) {
+        const mine = placeIn(now);
         if (!mine) return false;
-        open.start = editedAt = mine.start;
+        if (open.was != null) {
+          // begun at the end: this is the page again when you take your words out
+          const above = now.slice(0, mine.start),
+            below = now.slice(mine.end);
+          open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+        }
+        open.start = mine.start;
         open.end = mine.end;
       }
-      src = told = now;
+      src = next;
+      told = now;
       crlf = ends(t);
       before.length = after.length = 0; // going back would take away what the other wrote
-      if (open) before.push(src);
+      if (open) {
+        editedAt = open.start;
+        before.push(bare() ? src : src.slice(0, open.start) + open.first + src.slice(open.end));
+      }
       paint();
       return true;
     },

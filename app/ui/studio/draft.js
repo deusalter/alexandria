@@ -54,7 +54,9 @@ async function load(id, o, free) {
     const out = []; for (const s of sections(state)) { if (s.kind !== 'chapter') continue; const key = nn(s.n), was = had.get(key); if (was && !touched.has(s.n)) continue; const body = bodyOf(state, s); if (!was || was.body !== body) out.push([key, body, was?.end || '\n', was?.tail || '']); }
     return out;
   }
-  const sent = (state) => structure(state, more), revs = () => Object.fromEntries([...had].map(([k, v]) => [k, v.rev]));
+  // A chapter made here is told in full, as the archive tells it: then it is the same structure when it comes back.
+  const known = (state) => { for (const s of sections(state)) if (s.kind === 'chapter' && !more.has(s.n)) more.set(s.n, { summary: '', target: null }); return more; };
+  const sent = (state) => structure(state, known(state)), revs = () => Object.fromEntries([...had].map(([k, v]) => [k, v.rev]));
   const settled = (state) => !dirty(state).length && JSON.stringify(sent(state)) === order;
   function journal(withUndo) {
     clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
