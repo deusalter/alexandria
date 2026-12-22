@@ -481,13 +481,15 @@ export async function createProject(archiveDir, input) {
         .filter((d) => d.isDirectory())
         .map((d) => d.name.toLowerCase())
     );
-    // Also reserve trashed project IDs so re-creating a project with the same title never reuses an old ID
+    // Reserve trashed project IDs for auto-generated slugs so re-creating a project by title alone never
+    // silently reuses an old ID; an explicit caller-supplied `id` only collides with active projects.
+    const reservedDirs = new Set(existingDirs);
     const trashProjDir = safeResolve(archiveDir, 'trash', 'scholar', 'projects');
     for (const d of await safeReadDir(trashProjDir)) {
       const lower = d.name.toLowerCase();
-      existingDirs.add(lower);
+      reservedDirs.add(lower);
       const stripped = lower.replace(/^\d{4}-\d{2}-\d{2}t[\d-]+z-[a-f0-9]+-/, '');
-      if (stripped) existingDirs.add(stripped);
+      if (stripped) reservedDirs.add(stripped);
     }
 
     let id;
@@ -500,7 +502,7 @@ export async function createProject(archiveDir, input) {
       const base = `proj-${slugify(title, 'research')}`;
       id = base;
       let n = 2;
-      while (existingDirs.has(id.toLowerCase())) {
+      while (reservedDirs.has(id.toLowerCase())) {
         id = `${base}-${n}`;
         n += 1;
       }

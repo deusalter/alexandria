@@ -48,6 +48,7 @@ const ARCHIVE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,54}[a-z0-9])?$/;
 const DEFAULT_BACKUP_SETTINGS = Object.freeze({
   enabled: false,
   folder: null,
+  includeHistory: true,
   keepDaily: 7,
   keepWeekly: 4,
   keepMonthly: 12,
@@ -586,7 +587,7 @@ function buildZipTrailers(entryCount, centralSize, cdOffset) {
  * Captures each file's bytes once and writes `backup-manifest.json` last from the exact
  * sizes and SHA-256 digests written, so concurrent live writes (e.g. `state.json`) never fail the backup.
  */
-async function buildZipBufferFromFiles(files, now, { maxBytes }) {
+async function buildZipBufferFromFiles(files, now, { maxBytes, includeHistory = true }) {
   const localParts = [];
   const centralParts = [];
   const { dosTime, dosDate } = toDosTimeDate(now);
@@ -655,6 +656,7 @@ async function buildZipBufferFromFiles(files, now, { maxBytes }) {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     createdAt: now.toISOString(),
+    includeHistory: Boolean(includeHistory),
     counts,
     files: writtenFiles.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
   };
@@ -676,7 +678,7 @@ async function buildZipBufferFromFiles(files, now, { maxBytes }) {
  * Writes `backup-manifest.json` last from the exact bytes written so concurrent updates
  * to live files (like `state.json`) never cause false failures.
  */
-async function streamZipToDisk(destPath, files, now, { maxBytes }) {
+async function streamZipToDisk(destPath, files, now, { maxBytes, includeHistory = true }) {
   const dir = path.dirname(destPath);
   await ensureDir(dir);
   const tmpName = `.${path.basename(destPath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
@@ -900,6 +902,7 @@ async function streamZipToDisk(destPath, files, now, { maxBytes }) {
       format: BACKUP_FORMAT,
       version: BACKUP_VERSION,
       createdAt: now.toISOString(),
+      includeHistory: Boolean(includeHistory),
       counts,
       files: writtenFiles.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
     };
@@ -1379,6 +1382,7 @@ async function collectArchiveFileEntries(
   archiveDir,
   {
     includeTrash = false,
+    includeHistory = true,
     maxEntries = MAX_BACKUP_ENTRIES,
     maxBytes = MAX_BACKUP_UNCOMPRESSED_BYTES,
     forbiddenDestReal = null,
@@ -1432,8 +1436,9 @@ async function collectArchiveFileEntries(
       // Keep backup-settings.json local and skip rebuildable .alexandria/ caches.
       if (!relPrefix && (entry.name === BACKUP_SETTINGS_FILE || entry.name === CACHE_DIR_NAME)) continue;
 
-      // Skip .trash/ safety snapshots by default, and always skip internal restore artifacts.
+      // Skip .trash/ safety snapshots by default, history/ when opted out, and always skip internal restore artifacts.
       if (!relPrefix && entry.name === '.trash' && !includeTrash) continue;
+      if (!relPrefix && entry.name === 'history' && !includeHistory) continue;
       if (
         relPosix.startsWith('.trash/.staging-restore-') ||
         relPosix === `.trash/${RESTORE_MARKER_FILE}`
@@ -1635,6 +1640,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
   const base = path.resolve(archiveDir);
   const now = normalizeNow(options.now);
   const includeTrash = Boolean(options.includeTrash);
+  const includeHistory = options.includeHistory !== false;
   const { maxEntries, maxBytes } = normalizeLimits(options);
 
   return withArchiveLock(base, async () => {
@@ -1678,6 +1684,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
       try {
         const files = await collectArchiveFileEntries(base, {
           includeTrash,
+          includeHistory,
           maxEntries,
           maxBytes,
           forbiddenDestReal,
@@ -1707,7 +1714,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             });
           }
 
-          const streamed = await streamZipToDisk(writtenPath, files, now, { maxBytes });
+          const streamed = await streamZipToDisk(writtenPath, files, now, { maxBytes, includeHistory });
           zipSize = streamed.size;
           manifest = streamed.manifest;
           fileCount = streamed.fileCount;
@@ -1716,7 +1723,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             buffer = await fs.readFile(writtenPath);
           }
         } else {
-          const built = await buildZipBufferFromFiles(files, now, { maxBytes });
+          const built = await buildZipBufferFromFiles(files, now, { maxBytes, includeHistory });
           buffer = built.buffer;
           zipSize = built.size;
           manifest = built.manifest;
@@ -2550,6 +2557,7 @@ function normalizeStoredBackupSettings(raw) {
   return {
     enabled: Boolean(obj.enabled),
     folder: typeof obj.folder === 'string' && obj.folder.trim() ? obj.folder : null,
+    includeHistory: obj.includeHistory !== false,
     keepDaily,
     keepWeekly,
     keepMonthly,
@@ -2605,6 +2613,13 @@ export async function updateBackupSettings(archiveDir, settings) {
         throw httpError(400, 'enabled must be a boolean.');
       }
       next.enabled = settings.enabled;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(settings, 'includeHistory')) {
+      if (typeof settings.includeHistory !== 'boolean') {
+        throw httpError(400, 'includeHistory must be a boolean.');
+      }
+      next.includeHistory = settings.includeHistory;
     }
 
     if (Object.prototype.hasOwnProperty.call(settings, 'folder')) {
@@ -2928,6 +2943,7 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
     created = await createArchiveBackup(base, {
       destDir: settings.folder,
       archiveId,
+      includeHistory: settings.includeHistory !== false,
       now: nowDate,
     });
   } catch (err) {

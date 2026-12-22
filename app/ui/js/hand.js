@@ -314,7 +314,7 @@ function derive(upto) {
     if (d.verb === 'tokens.tune') { Object.assign(st.tune, p); st.by.page = a; }
     if (d.verb === 'layout.arrange') { const reg = t.region; const v = p.place || p.state || p.graph; st[reg] = v; st.by[reg] = a; }
     if (LAID[d.verb]) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
-    if (d.verb === 'library.order') { st.libraryOrder = p.by; st.by.libraryOrder = a; }
+    if (d.verb === 'library.order') { delete st.laid.shelves; delete st.by.shelves; st.libraryOrder = p.by; st.by.libraryOrder = a; }
     if (d.verb === 'library.pull') {
       if (p.clear) { st.libraryPull = null; delete st.by.libraryPull; }
       else {
@@ -455,7 +455,7 @@ hand.direct = function (list) {
   if (!Array.isArray(list)) list = [list];
   if (!hand.base) hand.base = { theme: state.theme, light: state.light };
   const batchId = nextBatch++;
-  const results = [];
+  const results = [], was = hand.log.filter(x => x.status === 'applied');
   for (const d0 of list) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
     const c = check(d);
@@ -497,9 +497,11 @@ hand.direct = function (list) {
   const laid = hand.log.filter(x => x.batch === batchId && x.status === 'applied' && LAID[x.d.verb]).pop();
   const to = laid && LAID[laid.d.verb].goes(laid.d.params);
   if (to) laid.from = state.route.hash;
-  apply(derive(), { noRender: !!to });
+  const from = !to && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
+  apply(derive(), { noRender: !!(to || from) });
   saveState();
   if (to) go(to);
+  else if (from) backTo(from);
   const applied = hand.log.filter(x => x.batch === batchId && (x.status === 'applied' || x.status === 'sent'));
   if (applied.length) {
     const last = applied[applied.length - 1];
@@ -511,17 +513,19 @@ hand.direct = function (list) {
   return results;
 };
 
+/** Where you were before the first of these took you to the page you are on, or nothing. */
+const whence = entries => entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
 function stepBackEntries(entries) {
   entries.slice().reverse().forEach(e => {
     e.status = 'stepped-back';
     if (e.d.verb === 'graph.direct') stepGraphBack(e);
   });
-  const from = entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).pop();
+  const from = whence(entries);
   apply(derive(), { noRender: !!from });
   saveState();
-  if (from) backTo(from);
   const last = entries[entries.length - 1];
   toast('Stepped back: ' + sentence(last.d));
+  return from ? backTo(from) : true;
 }
 
 hand.stepBack = function () {
@@ -531,26 +535,26 @@ hand.stepBack = function () {
   const batchEntries = last.batch != null
     ? hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.batch === last.batch && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert')
     : [last];
-  stepBackEntries(batchEntries.length ? batchEntries : [last]);
-  return true;
+  return stepBackEntries(batchEntries.length ? batchEntries : [last]);
 };
 
 hand.stepBackBatch = function (batchId) {
   if (batchId == null) return hand.stepBack();
   const batchEntries = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.batch === batchId && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert');
   if (!batchEntries.length) { toast('No agent change to step back.'); return false; }
-  stepBackEntries(batchEntries);
-  return true;
+  return stepBackEntries(batchEntries);
 };
 
 hand.revertAll = function () {
   const gids = [...new Set(hand.log.filter(x => x.d.verb === 'graph.direct' && x.graph && graphHost.frames[x.graph]).map(x => x.graph))]; /* every graph ever directed whose frame is alive, also after a Step back */
-  hand.log.filter(x => x.status === 'applied' || x.status === 'sent').forEach(x => { x.status = 'stepped-back'; });
+  const active = hand.log.filter(x => x.status === 'applied' || x.status === 'sent'), from = whence(active);
+  active.forEach(x => { x.status = 'stepped-back'; });
   gids.forEach(gid => graphHost.post({ type: 'graph.control', op: 'revert' }, gid));
-  apply(derive());
+  apply(derive(), { noRender: !!from });
   saveState();
   const hp = document.getElementById('hand'); if (hp) hp.scrollTop = 0; /* the panel opens on its heading again */
   toast('Reverted: as it was before any agent touched it.');
+  return from ? backTo(from) : true;
 };
 
 /** Keeps what the agents have done, under its own name: Search offers it from then on. */

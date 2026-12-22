@@ -27,11 +27,13 @@ html[data-theme=zwischenraum] body {
 /* the head is a film rebate: edge-lettering on black */
 html[data-theme=zwischenraum] .place-title { font-family: "Instrument Serif"; color: #e8e2d4; }
 html[data-theme=zwischenraum] .place-title .ep { color: var(--ground-soft); }
-html[data-theme=zwischenraum] .modes,
-html[data-theme=zwischenraum] .agent-switch { font: 11px "IBM Plex Sans"; letter-spacing: .14em; text-transform: uppercase; color: var(--ground-soft); }
-html[data-theme=zwischenraum] .modes a, html[data-theme=zwischenraum] .agent-switch a { color: #d8d5cb; opacity: .78; }
-html[data-theme=zwischenraum] .modes a.on, html[data-theme=zwischenraum] .agent-switch a.on,
-html[data-theme=zwischenraum] .modes a:hover, html[data-theme=zwischenraum] .agent-switch a:hover { opacity: 1; }
+html[data-theme=zwischenraum] .modes { font: 11px "IBM Plex Sans"; letter-spacing: .14em; text-transform: uppercase; color: var(--ground-soft); }
+html[data-theme=zwischenraum] .modes a { color: #d8d5cb; opacity: .78; }
+html[data-theme=zwischenraum] .modes a.on,
+html[data-theme=zwischenraum] .modes a:hover { opacity: 1; }
+
+/* Search lies on the dark ground by day too: your words are light on it. */
+html[data-theme=zwischenraum] #finder { --ink-you: #d6cdbb; }
 
 /* Search lies on the dark ground by day too: your words are light on it. */
 html[data-theme=zwischenraum] #finder { --ink-you: #d6cdbb; }
@@ -132,10 +134,6 @@ html[data-theme=zwischenraum] .mk-agent .label { color: color-mix(in srgb, var(-
 html[data-theme=zwischenraum] .mk-agent .mk-name { color: var(--on-agent); }
 html[data-theme=zwischenraum] .mk-agent.mk-inferred { border-style: dashed; border-color: #7c786e; }
 html[data-theme=zwischenraum] .mk-name[data-agent] { color: #d8d5cb; }
-html[data-theme=zwischenraum] .agent-switch .as { font-family: "IBM Plex Sans"; font-size: 12px; }
-html[data-theme=zwischenraum] .agent-switch .as[data-agent=claude].on { border-bottom-color: var(--p-claude); }
-html[data-theme=zwischenraum] .agent-switch .as[data-agent=codex].on { border-bottom-color: var(--p-codex); }
-html[data-theme=zwischenraum] .agent-switch .as[data-agent=antigravity].on { border-bottom-color: var(--p-antigravity); }
 html[data-theme=zwischenraum] .summon.composer {
   background: #e4d8b8; color: #1e1c19; border: 1px solid #1e1c19;
   --ink: #1e1c19; --ink-soft: #4a4740; --soft: #4a4740; --rule: #8c826c;
@@ -165,25 +163,19 @@ html[data-theme=zwischenraum] .conf .bar { background: #3a3833; }
 html[data-theme=zwischenraum] .mk-agent .conf .cn { color: var(--on-agent); }
 
 /* your memory: each entry a lit paper print under the lamp; the index is a contact strip on the cloth */
-html[data-theme=zwischenraum] .mem-split, html[data-theme=zwischenraum] .mem-index, html[data-theme=zwischenraum] .disc-list { border-color: #24231f; }
+html[data-theme=zwischenraum] .disc-list { border-color: #24231f; }
 html[data-theme=zwischenraum] .yr { font: 26px "Instrument Serif"; color: #e2ddd0; letter-spacing: 0; background-color: var(--list-ground, var(--ground)); }
 html[data-theme=zwischenraum] .dl-h { background-color: var(--list-ground, var(--ground)); }
 html[data-theme=zwischenraum] .mi, html[data-theme=zwischenraum] .dl { color: #d2cdc0; }
 html[data-theme=zwischenraum] .mi .label, html[data-theme=zwischenraum] .dl .label { color: #9c988e; }
 html[data-theme=zwischenraum] .mi .mt { font-family: "Special Elite"; font-size: 13px; }
 html[data-theme=zwischenraum] .mi.on, html[data-theme=zwischenraum] .dl.on { background: none; outline: 2px solid #c9432a; outline-offset: -4px; }
-html[data-theme=zwischenraum] .am-mi.st-refuted,
-html[data-theme=zwischenraum] .am-mi.st-abandoned,
-html[data-theme=zwischenraum] .am-mi.st-withdrawn { opacity: 1; color: #9c988e; }
 html[data-theme=zwischenraum] .dl.st-dismissed .dt { opacity: 1; color: #9c988e; }
 html[data-theme=zwischenraum] .entry {
   position: relative;
   background: var(--leaf); padding: 44px 56px 56px;
   box-shadow: 0 0 0 10px #d5ccb8, 0 30px 80px rgba(0,0,0,.6);
   margin-top: 16px; margin-bottom: 40px;
-}
-html[data-theme=zwischenraum] .page.memory.you .mem-pane {
-  background: radial-gradient(ellipse 68% 58% at 50% 16%, rgba(255, 232, 185, .07), transparent 72%);
 }
 /* silver map pins holding your paper print to the hessian board */
 html[data-theme=zwischenraum] .page.memory.you .entry::before,
@@ -203,10 +195,6 @@ html[data-theme=zwischenraum][data-light=night] .page.memory.you .where {
   background: linear-gradient(180deg, rgba(224, 174, 102, .06), transparent);
 }
 html[data-theme=zwischenraum][data-light=night] .page.memory.you .place-title { color: #efe4ce; }
-html[data-theme=zwischenraum][data-light=night] .page.memory.you .mem-split { border-top-color: #3a3225; }
-html[data-theme=zwischenraum][data-light=night] .page.memory.you .mem-index {
-  background-color: #14110c; border-right-color: #3a3225;
-}
 html[data-theme=zwischenraum][data-light=night] .page.memory.you .yr {
   color: #ebd9b8; background-color: #14110c;
 }
@@ -214,11 +202,6 @@ html[data-theme=zwischenraum][data-light=night] .page.memory.you .mi { color: #d
 html[data-theme=zwischenraum][data-light=night] .page.memory.you .mi .label { color: #ab9e87; }
 html[data-theme=zwischenraum][data-light=night] .page.memory.you .mi.on {
   background: rgba(229, 104, 77, .1); outline-color: var(--red-dark);
-}
-html[data-theme=zwischenraum][data-light=night] .page.memory.you .mem-pane {
-  background:
-    radial-gradient(ellipse 72% 60% at 50% 18%, rgba(235, 184, 108, .17), rgba(22, 18, 13, 0) 72%),
-    linear-gradient(180deg, #18140e, #120f0b);
 }
 html[data-theme=zwischenraum][data-light=night] .page.memory.you .entry {
   background: #30291f;
@@ -254,141 +237,13 @@ html[data-theme=zwischenraum] .page.agents .where {
   background: linear-gradient(180deg, color-mix(in srgb, var(--am-accent) 7%, transparent), transparent);
 }
 html[data-theme=zwischenraum] .page.agents .place-title { color: color-mix(in srgb, var(--am-accent) 28%, #eef0f5); }
-html[data-theme=zwischenraum] .page.agents .mem-split { border-top-color: var(--am-rule); }
-html[data-theme=zwischenraum] .page.agents .am-index {
-  background-color: var(--am-bg);
-  border-right-color: var(--am-rule);
-  background-image:
-    repeating-linear-gradient(180deg, color-mix(in srgb, var(--am-accent) 24%, transparent) 0 7px, transparent 7px 17px),
-    linear-gradient(90deg, rgba(255,255,255,.04) 0 18px, var(--am-rule) 18px 19px, transparent 19px);
-  background-size: 7px 100%, 100% 100%;
-  background-position: 5px 0, 0 0;
-  background-repeat: no-repeat;
-}
-html[data-theme=zwischenraum] .page.agents .am-index .am-g {
-  font: 500 11px var(--f-mono); letter-spacing: .2em; text-transform: uppercase;
-  color: var(--am-accent);
-  background-color: var(--am-bg);
-  background-image:
-    repeating-linear-gradient(180deg, color-mix(in srgb, var(--am-accent) 24%, transparent) 0 7px, transparent 7px 17px),
-    linear-gradient(90deg, rgba(255,255,255,.04) 0 18px, var(--am-rule) 18px 19px, transparent 19px);
-  background-size: 7px 100%, 100% 100%;
-  background-position: 5px 0, 0 0;
-  background-repeat: no-repeat;
-  border-bottom: 1px solid var(--am-rule);
-  padding: 16px 24px 6px 56px;
-}
-html[data-theme=zwischenraum] .page.agents .am-mi { margin-left: 20px; padding-left: 36px; }
-html[data-theme=zwischenraum] .page.agents .am-mi .mt { font-family: var(--f-label); font-size: 13.5px; }
-html[data-theme=zwischenraum] .page.agents .am-mi.on {
-  background: color-mix(in srgb, var(--am-accent) 13%, transparent);
-  outline: 1.5px solid var(--am-accent); outline-offset: -3px;
-}
-html[data-theme=zwischenraum] .page.agents .mem-pane {
-  background-color: var(--am-pane);
-  background-image:
-    radial-gradient(ellipse 64% 54% at 50% 34%, var(--am-glow), transparent 72%),
-    linear-gradient(0deg, var(--am-grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--am-grid) 1px, transparent 1px);
-  background-size: 100% 100%, 28px 28px, 28px 28px;
-}
-html[data-theme=zwischenraum] .page.agents .am-entry {
-  position: relative;
-  background: #0a0b12; color: #e4e0ec;
-  --ink: #e4e0ec; --ink-soft: #b6b1c6; --soft: #b6b1c6; --rule: #2f2d3b;
-  border: 1px solid #56506b;
-  box-shadow:
-    inset 0 15px 0 0 #161522,
-    inset 0 -13px 0 0 #161522,
-    0 0 0 1px rgba(194, 184, 212, .18),
-    0 0 56px rgba(150, 140, 200, .14),
-    0 24px 64px rgba(0, 0, 0, .82);
-  padding: 48px 52px 54px;
-}
-html[data-theme=zwischenraum] .page.agents .am-entry[data-agent=codex] {
-  background: #060e12; color: #d8e7ee;
-  --ink: #d8e7ee; --ink-soft: #9fbcc9; --soft: #9fbcc9; --rule: #213740;
-  border-color: #3d606f;
-  box-shadow:
-    inset 0 15px 0 0 #0d1c22,
-    inset 0 -13px 0 0 #0d1c22,
-    0 0 0 1px rgba(159, 198, 214, .18),
-    0 0 56px rgba(110, 180, 208, .14),
-    0 24px 64px rgba(0, 0, 0, .82);
-}
-html[data-theme=zwischenraum] .page.agents .am-entry[data-agent=antigravity] {
-  background: #0f0d08; color: #efe4c8;
-  --ink: #efe4c8; --ink-soft: #c9ba94; --soft: #c9ba94; --rule: #383121;
-  border-color: #665839;
-  box-shadow:
-    inset 0 15px 0 0 #1b170e,
-    inset 0 -13px 0 0 #1b170e,
-    0 0 0 1px rgba(224, 203, 146, .18),
-    0 0 56px rgba(212, 182, 108, .12),
-    0 24px 64px rgba(0, 0, 0, .82);
-}
-html[data-theme=zwischenraum] .page.agents .am-entry::before {
-  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 15px;
-  background-repeat: no-repeat, no-repeat;
-  background-size: 44px 12px, calc(100% - 72px) 6px;
-  background-position: 14px 0, 62px 4px;
-  pointer-events: none;
-}
-html[data-theme=zwischenraum] .page.agents .am-entry[data-agent=claude]::before {
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='12' viewBox='0 0 44 12'%3E%3Cpath d='M4 0 L13 10 L22 0' fill='%23c4bdd4' stroke='%23ece8f4' stroke-width='1'/%3E%3C/svg%3E"),
-    repeating-linear-gradient(90deg, rgba(228,224,236,.34) 0 8px, transparent 8px 20px);
-}
-html[data-theme=zwischenraum] .page.agents .am-entry[data-agent=codex]::before {
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='12' viewBox='0 0 44 12'%3E%3Crect x='4' y='0' width='8' height='9' fill='%23a4cadb' stroke='%23e2eff5' stroke-width='1'/%3E%3Crect x='17' y='0' width='8' height='9' fill='%23a4cadb' stroke='%23e2eff5' stroke-width='1'/%3E%3C/svg%3E"),
-    repeating-linear-gradient(90deg, rgba(216,231,238,.34) 0 8px, transparent 8px 20px);
-}
-html[data-theme=zwischenraum] .page.agents .am-entry[data-agent=antigravity]::before {
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='12' viewBox='0 0 44 12'%3E%3Cpath d='M3 0 A5 6 0 0 0 13 0 M16 0 A5 6 0 0 0 26 0 M29 0 A5 6 0 0 0 39 0' fill='%23ddc78e' stroke='%23f5ebd0' stroke-width='1'/%3E%3C/svg%3E"),
-    repeating-linear-gradient(90deg, rgba(239,228,200,.34) 0 8px, transparent 8px 20px);
-}
-html[data-theme=zwischenraum] .page.agents .am-entry::after {
-  content: ""; position: absolute; left: 10px; right: 10px; bottom: 4px; height: 5px;
-  background: repeating-linear-gradient(90deg, rgba(255,255,255,.28) 0 8px, transparent 8px 20px);
-  pointer-events: none;
-}
-html[data-theme=zwischenraum] .page.agents .am-title[data-agent=claude] { font-family: var(--f-claude); font-size: 30px; line-height: 1.2; }
-html[data-theme=zwischenraum] .page.agents .am-title[data-agent=codex] { font-family: var(--f-codex); font-size: 23px; line-height: 1.32; }
-html[data-theme=zwischenraum] .page.agents .am-title[data-agent=antigravity] { font-family: var(--f-antigravity); font-size: 27px; line-height: 1.24; }
-html[data-theme=zwischenraum] .page.agents .am-entry .xref { color: var(--ink); border-bottom-color: var(--rule); }
-html[data-theme=zwischenraum] .page.agents .am-entry .xref:hover { border-bottom-color: var(--accent); }
-html[data-theme=zwischenraum] .page.agents .am-entry .conf .bar { background: rgba(255,255,255,.16); }
-html[data-theme=zwischenraum] .page.agents .am-badge.mk-agent { padding: 14px 12px 12px !important; }
-html[data-theme=zwischenraum] .page.agents .am-badge.mk-agent::before { height: 9px; background-size: 28px 9px, calc(100% - 36px) 3px; background-position: 6px 0, 34px 3px; }
-html[data-theme=zwischenraum] .page.agents .am-badge.mk-agent::after { bottom: 3px; height: 3px; }
 /* your reply beside an agent's film plate: a small slip of your paper pinned on the cloth, never clipped */
-html[data-theme=zwischenraum] .am-you {
-  background: #ebe5d6; color: #2a2622; --ink: #1e1c19; --ink-soft: #54514b; --soft: #54514b;
-  padding: 14px 16px 16px; border-left: 3px solid #a62d18;
-  box-shadow: 0 18px 40px rgba(0,0,0,.6);
-}
-html[data-theme=zwischenraum][data-light=night] .am-you {
-  background: #23211d; color: #d6cdbb; --ink: #cbc4b4; --ink-soft: #a39e92; --soft: #a39e92;
-  border-left-color: var(--red-dark);
-}
-html[data-theme=zwischenraum] .am-you .label { color: var(--ink-soft); }
 /* keep .am-you wholly inside the pane from 1501px up, without clipping at 1600px */
-@media (min-width: 1501px) {
-  html[data-theme=zwischenraum] .page.agents .am-entry:has(.am-you) {
-    max-width: min(64ch, calc(100% - 340px));
-    margin-left: max(28px, calc(50% - 32ch - 140px));
-    margin-right: auto;
-  }
-  html[data-theme=zwischenraum] .page.agents .am-you { left: calc(100% + 28px); width: 248px; }
-}
 
 /* discoveries */
 html[data-theme=zwischenraum] .disc { background: var(--leaf); padding: 34px 40px; box-shadow: 0 0 0 10px #d5ccb8; }
 html[data-theme=zwischenraum][data-light=night] .disc { box-shadow: 0 0 0 10px #2a2927; }
 html[data-theme=zwischenraum] .agents .scroller { color: #d8d5cb; }
-html[data-theme=zwischenraum] .am-h { color: #e8e2d4; font-family: "Instrument Serif"; }
 html[data-theme=zwischenraum] .verdicts .vb { color: var(--ink); border-color: var(--ink-soft); }
 html[data-theme=zwischenraum] .verdicts .vb .k { color: var(--red-light); }
 html[data-theme=zwischenraum][data-light=night] .verdicts .vb .k { color: var(--red-dark); }
@@ -397,15 +252,9 @@ html[data-theme=zwischenraum][data-light=night] .verdicts .vb .k { color: var(--
 
 /* large monitors (--ax-scale > 1 at 1920 and 2560): scale Library, Memory and Discoveries cleanly */
 html[data-theme=zwischenraum] .page.library { --title-size: calc(62px * var(--ax-scale, 1)); --label-size: calc(10.5px * var(--ax-scale, 1)); }
-html[data-theme=zwischenraum] .page.memory .mem-split,
-html[data-theme=zwischenraum] .page.discovery .mem-split { grid-template-columns: calc(380px * var(--ax-scale, 1)) 1fr; }
-html[data-theme=zwischenraum] .page.memory .mem-pane,
 html[data-theme=zwischenraum] .page.discovery .disc-pane { zoom: var(--ax-scale, 1); }
-html[data-theme=zwischenraum] .page.memory .mem-index,
 html[data-theme=zwischenraum] .page.discovery .disc-list { font-size: calc(14.5px * var(--ax-scale, 1)); }
 html[data-theme=zwischenraum] .page.memory .mi .mt { font-size: calc(13px * var(--ax-scale, 1)); }
-html[data-theme=zwischenraum] .page.memory.agents .am-mi .mt { font-size: calc(13.5px * var(--ax-scale, 1)); }
-html[data-theme=zwischenraum] .page.memory.agents .am-index .am-g { font-size: calc(11px * var(--ax-scale, 1)); }
 html[data-theme=zwischenraum] .page.discovery .dl .dt { font-size: calc(15px * var(--ax-scale, 1)); }
 html[data-theme=zwischenraum] .page.memory .yr { font-size: calc(26px * var(--ax-scale, 1)); }
 
