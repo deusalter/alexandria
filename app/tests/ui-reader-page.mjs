@@ -11,6 +11,10 @@ await t.together([
     const p = await t.page(M + '42'), r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-42"]'), c = b.querySelector('.column'); return [c.firstElementChild.className, c.querySelector('h1').textContent, c.children[1].className.includes('first'), c.querySelector('h1').getBoundingClientRect().top > 60]; });
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
   }),
+  () => check('in every theme lines are filled one after another, and the first line has no hyphen inside it', async () => {
+    const p = await t.page(M + '42'); for (const theme of ['mordant', 'tacet', 'legenda', 'lucubration', 'selvedge']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); equal(await p.evaluate(() => [...document.querySelectorAll('.book p.blk')].filter((e) => getComputedStyle(e).textWrapStyle !== 'auto').length), 0, theme); }
+    const first = () => p.evaluate(() => { const s = document.querySelector('.book[data-text="t-moby-dick-42"] .blk.first').textContent; return [s.slice(0, 80).includes('\u00ad'), s.includes('\u00ad')]; }); equal(await first(), [false, true], 'as it opens');
+  }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {
     const p = await t.page(M + '37'); await press(p, 'End', ' ', ' '); await active(p, 't-moby-dick-38'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-38');
     for (let i = 0; i < 6 && await p.evaluate(() => AX.state.page.id) !== 't-moby-dick-39'; i++) await press(p, ' '); await active(p, 't-moby-dick-39'); await p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-40"]')); equal(await p.locator('.book[data-text="t-moby-dick-36"]').count(), 0, 'a chapter far behind is let go'); await press(p, '[', '['); await active(p, 't-moby-dick-37'); await press(p, ']', ']'); await active(p, 't-moby-dick-39');

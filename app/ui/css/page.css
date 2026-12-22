@@ -16,7 +16,7 @@ html[data-theme] .book .text-title.long { font-size: calc(48 * var(--u, 1px)); l
 html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: var(--l-6); }
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */
-.book .blk { margin: 0; text-indent: 1.35em; text-align: justify; text-align-last: start; overflow-wrap: break-word; widows: 2; orphans: 2; }
+.book .blk { margin: 0; text-indent: 1.35em; text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
 .book .quoted { text-indent: calc(1.35em - .34em); }
