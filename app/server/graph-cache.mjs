@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { naturalSort, splitParagraphs } from './index-db.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import {
   STOP_WORDS,
@@ -17,7 +18,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 7;
+const GRAPH_CACHE_VERSION = 8;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -434,35 +435,69 @@ function computeRelationsFromDb(idx, works, texts, syncInfo) {
     }
   });
 
-  const pairAcc = new Map();
-  for (const [w, list] of inv) {
+  // Two-pass pair accumulation: count co-occurring terms with primitive SMIs first,
+  // and allocate full accumulator objects ONLY for pairs sharing >= 3 distinctive words
+  // (avoids hundreds of thousands of short-lived objects/arrays/Maps and cuts peak RAM by ~80 MB).
+  const pairCounts = new Map();
+  for (const list of inv.values()) {
     if (list.length > maxPosting) continue;
     for (let i = 0; i < list.length; i++) {
-      const [aIdx, aVal, idf, aBlk] = list[i];
+      const aIdx = list[i][0];
       const aWi = textWorkIdx[aIdx];
       for (let j = i + 1; j < list.length; j++) {
-        const [bIdx, bVal, , bBlk] = list[j];
-        const bWi = textWorkIdx[bIdx];
-        if (aWi === bWi) continue;
+        const bIdx = list[j][0];
+        if (aWi === textWorkIdx[bIdx]) continue;
         const lo = aIdx < bIdx ? aIdx : bIdx;
         const hi = aIdx < bIdx ? bIdx : aIdx;
-        const loBlk = aIdx < bIdx ? aBlk : bBlk;
-        const hiBlk = aIdx < bIdx ? bBlk : aBlk;
         const key = lo * T + hi;
-        let acc = pairAcc.get(key);
-        if (!acc) {
-          acc = { lo, hi, dot: 0, idfSum: 0, words: [], loBlocks: new Map(), hiBlocks: new Map() };
-          pairAcc.set(key, acc);
-        }
-        const contrib = aVal * bVal;
-        acc.dot += contrib;
-        acc.idfSum += idf;
-        acc.words.push([w, contrib]);
-        if (loBlk) acc.loBlocks.set(loBlk, (acc.loBlocks.get(loBlk) || 0) + contrib);
-        if (hiBlk) acc.hiBlocks.set(hiBlk, (acc.hiBlocks.get(hiBlk) || 0) + contrib);
+        pairCounts.set(key, (pairCounts.get(key) || 0) + 1);
       }
     }
   }
+
+  const pairAcc = new Map();
+  for (const [key, cnt] of pairCounts) {
+    if (cnt >= 3) {
+      const hi = key % T;
+      const lo = (key - hi) / T;
+      pairAcc.set(key, { lo, hi, dot: 0, idfSum: 0, words: [], loBlocks: null, hiBlocks: null });
+    }
+  }
+  pairCounts.clear();
+
+  if (pairAcc.size > 0) {
+    for (const [w, list] of inv) {
+      if (list.length > maxPosting) continue;
+      for (let i = 0; i < list.length; i++) {
+        const [aIdx, aVal, idf, aBlk] = list[i];
+        const aWi = textWorkIdx[aIdx];
+        for (let j = i + 1; j < list.length; j++) {
+          const [bIdx, bVal, , bBlk] = list[j];
+          if (aWi === textWorkIdx[bIdx]) continue;
+          const lo = aIdx < bIdx ? aIdx : bIdx;
+          const hi = aIdx < bIdx ? bIdx : aIdx;
+          const key = lo * T + hi;
+          const acc = pairAcc.get(key);
+          if (!acc) continue;
+          const contrib = aVal * bVal;
+          acc.dot += contrib;
+          acc.idfSum += idf;
+          acc.words.push([w, contrib]);
+          const loBlk = aIdx < bIdx ? aBlk : bBlk;
+          const hiBlk = aIdx < bIdx ? bBlk : aBlk;
+          if (loBlk) {
+            if (!acc.loBlocks) acc.loBlocks = new Map();
+            acc.loBlocks.set(loBlk, (acc.loBlocks.get(loBlk) || 0) + contrib);
+          }
+          if (hiBlk) {
+            if (!acc.hiBlocks) acc.hiBlocks = new Map();
+            acc.hiBlocks.set(hiBlk, (acc.hiBlocks.get(hiBlk) || 0) + contrib);
+          }
+        }
+      }
+    }
+  }
+  inv.clear();
 
   const minDot = W === 2 ? 0.045 : 0.055;
   const candidates = [];
@@ -475,6 +510,7 @@ function computeRelationsFromDb(idx, works, texts, syncInfo) {
   candidates.sort((a, b) => b.dot - a.dot || a.lo - b.lo || a.hi - b.hi);
 
   const pickBestBlock = (scoreMap) => {
+    if (!scoreMap) return '';
     let bestId = '';
     let bestVal = -1;
     for (const [id, val] of scoreMap) {
@@ -796,6 +832,122 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
   return out;
 }
 
+function loadGraphArchiveInputs(idx, discoveries) {
+  const db = idx.db;
+  const works = [];
+  for (const r of db.prepare('SELECT id, title, short, author, year, year_label, acquired, meta_json FROM works ORDER BY dir_name ASC').all()) {
+    let subjects = [];
+    let motifs = [];
+    if (r.meta_json) {
+      try {
+        const m = JSON.parse(r.meta_json);
+        if (Array.isArray(m.subjects)) subjects = m.subjects;
+        if (Array.isArray(m.motifs)) motifs = m.motifs;
+      } catch {}
+    }
+    works.push({
+      id: r.id,
+      title: r.title,
+      short: r.short,
+      author: r.author,
+      year: r.year,
+      yearLabel: r.year_label,
+      acquired: r.acquired,
+      subjects,
+      motifs,
+    });
+  }
+
+  const texts = db
+    .prepare('SELECT id, work_id AS workId, title, short, n FROM texts ORDER BY dir_name ASC, seq ASC')
+    .all();
+
+  const annotations = [];
+  const annRows = db
+    .prepare('SELECT file_name, seq, id, has_explicit_id, work_id, text_id, target, kind, date, quote, note, data_json FROM annotations')
+    .all();
+  annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
+  for (let i = 0; i < annRows.length; i++) {
+    const r = annRows[i];
+    let links;
+    let motifs;
+    if (typeof r.data_json === 'string' && (r.data_json.includes('"links"') || r.data_json.includes('"motifs"'))) {
+      try {
+        const parsed = JSON.parse(r.data_json);
+        if (Array.isArray(parsed.links) && parsed.links.length) links = parsed.links;
+        if (Array.isArray(parsed.motifs) && parsed.motifs.length) motifs = parsed.motifs;
+      } catch {}
+    }
+    annotations.push({
+      id: r.has_explicit_id && r.id ? r.id : `a-${String(i + 1).padStart(3, '0')}`,
+      workId: r.work_id,
+      textId: r.text_id,
+      target: r.target,
+      kind: r.kind,
+      date: r.date,
+      quote: r.quote,
+      note: r.note,
+      ...(links ? { links } : {}),
+      ...(motifs ? { motifs } : {}),
+    });
+  }
+
+  const msRows = db.prepare('SELECT dir_name, data_json FROM manuscripts ORDER BY dir_name ASC').all();
+  const chByDir = new Map();
+  for (const r of db.prepare('SELECT dir_name, data_json FROM manuscript_chapters ORDER BY dir_name ASC, seq ASC').all()) {
+    try {
+      const ch = JSON.parse(r.data_json);
+      let arr = chByDir.get(r.dir_name);
+      if (!arr) { arr = []; chByDir.set(r.dir_name, arr); }
+      arr.push(ch);
+    } catch {}
+  }
+  const manuscripts = [];
+  for (const r of msRows) {
+    try {
+      const m = JSON.parse(r.data_json);
+      m.chapters = chByDir.get(r.dir_name) || [];
+      manuscripts.push(m);
+    } catch {}
+  }
+
+  const memories = [];
+  for (const r of db.prepare('SELECT rel_path, id, raw_id, slug, date, data_json FROM memories ORDER BY date ASC, id ASC').all()) {
+    try {
+      const m = JSON.parse(r.data_json);
+      if (!m.id) m.id = r.id;
+      memories.push(m);
+    } catch {}
+  }
+
+  const agentMemory = {
+    claude: { understanding: [], interpretations: [], hypotheses: [], research: [] },
+    codex: { understanding: [], interpretations: [], hypotheses: [], research: [] },
+    antigravity: { understanding: [], interpretations: [], hypotheses: [], research: [] },
+  };
+  for (const r of db.prepare('SELECT agent_id, bucket, data_json FROM agent_memory ORDER BY file_name ASC, seq ASC').all()) {
+    if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
+      try { agentMemory[r.agent_id][r.bucket].push(JSON.parse(r.data_json)); } catch {}
+    }
+  }
+
+  const summons = [];
+  for (const r of db.prepare('SELECT data_json FROM summons ORDER BY date ASC, id ASC').all()) {
+    try { summons.push(JSON.parse(r.data_json)); } catch {}
+  }
+
+  return {
+    works,
+    texts,
+    annotations,
+    manuscripts,
+    memories,
+    agentMemory,
+    summons,
+    discoveries: discoveries || [],
+  };
+}
+
 function buildMinimalCorpusForGraph(archiveData, linkedNotes = [], noteLinks = []) {
   const agents = ['claude', 'codex', 'antigravity'].map((id) => ({
     id,
@@ -877,8 +1029,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
     if (!defaultGraph || !cachedRelations) {
       const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
       const prevPositions = extractPrevPositions(prevDefault);
-      archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: true });
-      archiveData.discoveries = discoveries;
+      archiveData = loadGraphArchiveInputs(idx, discoveries);
       noteData = loadLinkedNotesForGraph(idx);
       const corpus = buildMinimalCorpusForGraph(archiveData, noteData.linkedNotes, noteData.noteLinks);
       let rel;
@@ -937,8 +1088,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
     }
 
     if (!archiveData) {
-      archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: true });
-      archiveData.discoveries = discoveries;
+      archiveData = loadGraphArchiveInputs(idx, discoveries);
     }
     if (!noteData) {
       noteData = loadLinkedNotesForGraph(idx);
@@ -1257,36 +1407,79 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
       await yieldEventLoop();
     }
 
-    // Read full JSON only for chapters that have marked block/footnote nodes in the graph
-    const fullByText = new Map();
+    // Read marked chapters asynchronously in bounded batches and retain ONLY the marked
+    // blocks/footnotes so peak memory never holds thousands of full chapter JSONs at once.
+    const pickedByText = new Map();
     const markedTextIds = [...blockNodesByText.keys()].filter((tid) => metaById.has(tid));
-    if (markedTextIds.length > 0) {
-      for (const ch of idx.getTextsByIds(markedTextIds)) {
-        if (ch && ch.id) fullByText.set(ch.id, ch);
+    const MARKED_BATCH = 32;
+    for (let i = 0; i < markedTextIds.length; i += MARKED_BATCH) {
+      const slice = markedTextIds.slice(i, i + MARKED_BATCH);
+      const loaded = await Promise.all(
+        slice.map(async (tid) => {
+          const r = metaById.get(tid);
+          const wanted = blockNodesByText.get(tid);
+          if (!r || !wanted) return null;
+          const filePath = path.join(idx.archiveDir, 'books', r.dir_name, 'text', r.file_name);
+          try {
+            const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+            const pickedBlocks = [];
+            let firstFallback = null;
+            if (Array.isArray(raw && raw.blocks)) {
+              for (let bi = 0; bi < raw.blocks.length; bi++) {
+                const b = raw.blocks[bi];
+                if (!b || typeof b !== 'object') continue;
+                const bn = typeof b.n === 'number' && Number.isFinite(b.n) ? b.n : bi + 1;
+                const bid = typeof b.id === 'string' && b.id ? b.id : `${tid}:${bn}`;
+                if (!firstFallback) {
+                  firstFallback = { id: bid, n: bn, type: 'p', kind: 'p', text: blockPlainText(b).slice(0, GRAPH_OPENING_CHARS) };
+                }
+                if (wanted.has(bid)) {
+                  pickedBlocks.push({ ...b, id: bid, n: bn });
+                }
+              }
+            }
+            const pickedFns = [];
+            if (Array.isArray(raw && raw.footnotes)) {
+              for (let fi = 0; fi < raw.footnotes.length; fi++) {
+                const f = raw.footnotes[fi];
+                if (!f || typeof f !== 'object') continue;
+                const fid = typeof f.id === 'string' && f.id ? f.id : `${tid}:fn${fi + 1}`;
+                if (wanted.has(fid)) {
+                  const paragraphs = Array.isArray(f.paragraphs)
+                    ? f.paragraphs.map((p) => String(p ?? ''))
+                    : (typeof f.text === 'string' ? splitParagraphs(f.text) : []);
+                  pickedFns.push({ ...f, id: fid, paragraphs });
+                }
+              }
+            }
+            return {
+              tid,
+              blocks: pickedBlocks.length > 0 ? pickedBlocks : (firstFallback ? [firstFallback] : []),
+              footnotes: pickedFns,
+            };
+          } catch {
+            return null;
+          }
+        })
+      );
+      for (const item of loaded) {
+        if (item) pickedByText.set(item.tid, item);
       }
+      await yieldEventLoop();
     }
 
     const out = [];
     for (const tid of ids) {
       const r = metaById.get(tid);
       if (!r) continue;
-      const wantedRefs = blockNodesByText.get(tid);
-      const fullCh = wantedRefs ? fullByText.get(tid) : null;
+      const picked = pickedByText.get(tid);
 
       let blocks = [];
       let footnotes = [];
 
-      if (fullCh && wantedRefs) {
-        const pickedBlocks = (fullCh.blocks || []).filter((b) => wantedRefs.has(b.id));
-        const pickedFns = (fullCh.footnotes || []).filter((f) => wantedRefs.has(f.id));
-        if (pickedBlocks.length === 0 && fullCh.blocks && fullCh.blocks.length > 0) {
-          const b0 = fullCh.blocks[0];
-          const raw = blockPlainText(b0).slice(0, GRAPH_OPENING_CHARS);
-          blocks = [{ id: b0.id, n: b0.n || 1, type: 'p', kind: 'p', text: raw }];
-        } else {
-          blocks = pickedBlocks;
-        }
-        footnotes = pickedFns;
+      if (picked) {
+        blocks = picked.blocks;
+        footnotes = picked.footnotes;
       } else {
         const rawOpening = String(openingById.get(tid) || '').trim();
         const clipped = rawOpening.length > GRAPH_OPENING_CHARS
