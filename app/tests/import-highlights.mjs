@@ -522,6 +522,19 @@ async function main() {
       assert.equal(waiting.books[0].title, 'Unrelated Kindle Edition Title');
       const groupKey = waiting.books[0].key;
 
+      // Trying a wrong book by hand that matches 0 passages must NOT remember that wrong book on waiting rows!
+      const wrongBook = makeBookMarkdown({
+        title: 'Completely Different Novel',
+        author: 'Other Person',
+        chapters: [{ title: 'Chapter 1', body: 'Nothing in common with those glass panes at all.' }],
+      });
+      const { work: wrongWork } = await importBuffer(archiveDir, wrongBook, 'wrong.md');
+      const wrongRec = await reconcileWaitingHighlights(archiveDir, { key: groupKey, workId: wrongWork.id });
+      assert.equal(wrongRec.placed, 0);
+      const waitAfterWrong = await listWaitingHighlights(archiveDir);
+      assert.equal(waitAfterWrong.books[0].matchedWorkId, null, 'wrong manual reconcile must not save matchedWorkId');
+      assert.equal(waitAfterWrong.books[0].items[0].reason, 'book-not-in-library');
+
       // Person says: "these belong to this book of mine"
       const rec = await reconcileWaitingHighlights(archiveDir, { key: groupKey, workId: work.id });
       assert.equal(rec.placed, 1);
@@ -531,6 +544,51 @@ async function main() {
       assert.equal(notes.length, 1);
       assert.equal(notes[0].quote, 'Old panes ripple like');
       assert.equal(notes[0].note, 'Lovely metaphor for memory.');
+    });
+
+    // 4b. Speed & non-blocking check: 200 absent-book highlights against multi-book library must finish quickly without stalling the event loop
+    await test('imports 200 absent-book highlights against multi-chapter books quickly without freezing the event loop', async () => {
+      const archiveDir = await makeTempDir('alex-hl-perf-');
+      cleanupDirs.push(archiveDir);
+
+      // Import 3 real starter EPUBs (including Walden and Moby-Dick or Frankenstein) so the library has real multi-chapter text
+      const starterDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'starter-library');
+      for (const name of ['walden.epub', 'moby-dick.epub', 'frankenstein.epub']) {
+        const buf = await fs.readFile(path.join(starterDir, name));
+        await importBuffer(archiveDir, buf, name);
+      }
+
+      const chunks = [];
+      for (let i = 1; i <= 200; i++) {
+        chunks.push(
+          'Middlemarch (George Eliot)',
+          `- Your Highlight on page ${i} | Location ${i * 10}-${i * 10 + 5} | Added on Friday, March 15, 2024 9:14:22 AM`,
+          '',
+          `Dorothea Brooke contemplated provincial architecture and unbuilt cottages number ${i} in quiet contemplation.`,
+          '=========='
+        );
+      }
+      const clipBuf = Buffer.from(chunks.join('\n'), 'utf8');
+
+      let maxGapMs = 0;
+      let lastTick = performance.now();
+      const timer = setInterval(() => {
+        const now = performance.now();
+        const gap = now - lastTick;
+        if (gap > maxGapMs) maxGapMs = gap;
+        lastTick = now;
+      }, 20);
+
+      const t0 = performance.now();
+      const res = await importHighlightsBuffer(archiveDir, clipBuf, 'My Clippings.txt');
+      const elapsedMs = performance.now() - t0;
+      clearInterval(timer);
+
+      assert.equal(res.placed, 0);
+      assert.equal(res.waiting, 200);
+      assert.ok(elapsedMs < 8000, `200 absent-book highlights took ${Math.round(elapsedMs)}ms (expected < 8000ms)`);
+      assert.ok(maxGapMs < 400, `event loop stalled for ${Math.round(maxGapMs)}ms (expected < 400ms)`);
+      console.log(`  perf: 200 absent-book highlights across 3 books in ${Math.round(elapsedMs)}ms (max event-loop gap ${Math.round(maxGapMs)}ms)`);
     });
 
     // 5. Kobo KoboReader.sqlite (reads a copy, never touches the device file, handles WAL + hidden rows + bad sqlite)
