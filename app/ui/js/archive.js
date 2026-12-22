@@ -4,6 +4,9 @@
 import { emit } from './bus.js';
 
 export const A = window.ALEXANDRIA;
+/** A file that names no author has none: nobody is called Unknown. */
+export const nameless = w => { if (w.author === 'Unknown') w.author = w.authorSort = ''; return w; };
+if (A) A.works.forEach(nameless);
 
 export const AGENTS = ['claude', 'codex', 'antigravity'];
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
@@ -14,6 +17,8 @@ export const date = iso => (iso ? A.formatDate(iso) : '');
 
 /** This window's name, sent with what it writes, so that it can tell its own changes from others'. */
 export const WINDOW = 'w-' + crypto.randomUUID();
+/** Where the picture on a book's cover is. Another picture has another address, so that it is seen at once. */
+export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[w.coverSeen || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
 
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
@@ -128,6 +133,7 @@ async function readAgain(changes, unless) {
     for (let id; (id = [...inUse].find(x => !brought.has(x)));) { brought.add(id); await openChapter(id, fresh).catch(() => {}); }
     inUse.forEach(id => fresh.pinText(id));
   } while (at !== writes);
+  fresh.works.forEach(nameless);
   if (unless && unless()) return false;
   const descs = Object.getOwnPropertyDescriptors(fresh);
   for (const key of Object.keys(descs)) {
