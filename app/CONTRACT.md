@@ -33,8 +33,10 @@ Plain files a person or a coding agent can read without the app. Every write is 
   proposals/notes.jsonl                notes proposed by agents (never written into notes/)
   scholar/sources/<id>.json            bibliographic sources stored as readable CSL-JSON
   scholar/files/<id>/<file>            attached files imported from Zotero exports
+  scholar/quotations/<id>.json         saved quotations copied from the Reader with source provenance
+  scholar/projects/<id>/               research projects (project.json + notes/<id>.md with YAML front matter)
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
-  trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar files (`trash/scholar/<category>/`)
+  trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
   state.json                         interface state (theme, last place, reading positions)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)

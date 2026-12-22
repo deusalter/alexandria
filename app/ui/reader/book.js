@@ -1,0 +1,73 @@
+// A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
+const FOLD = { "'": "['’‘ʼ]", '’': "['’‘ʼ]", '"': '["“”„]', '“': '["“”„]', '”': '["“”„]', '-': '[-‐‑–—]', '…': '(?:…|\\.\\.\\.)' };
+const VOWELS = { a: 'aàáâãäåāăą', c: 'cçćč', e: 'eèéêëēęě', i: 'iìíîïīį', n: 'nñńň', o: 'oòóôõöøōő', s: 'sśšş', u: 'uùúûüūůű', y: 'yýÿ', z: 'zźżž' };
+
+// Words typed plainly find the same words with curly quotes, accents, long dashes or a line break between them.
+export function pattern(q) {
+  const s = q.trim().replace(/\s+/g, ' '); if (!s) return null;
+  let out = '';
+  for (const c of s) {
+    const low = c.toLowerCase();
+    out += c === ' ' ? '\\s+' : FOLD[c] || (VOWELS[low] ? `[${VOWELS[low]}]` : c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
+  }
+  return new RegExp(out, 'giu');
+}
+
+const linesOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
+const label = (t) => { const l = (t.label || '').trim(); return l && l.toLowerCase() !== (t.title || '').trim().toLowerCase() ? l : ''; };
+
+// ctx: { A, api }. id: a chapter or a book. Null when there is no such thing.
+export function openBook(ctx, id) {
+  const { A } = ctx; const hit = id ? A.get(String(id)) : null; if (!hit) return null;
+  const work = hit.workId ? A.get(hit.workId) : hit; if (!work) return null;
+  const texts = (work.anchorTexts?.length ? work.anchorTexts.map((t) => A.get(t)) : A.texts.filter((t) => t.workId === work.id)).filter(Boolean);
+  if (!texts.length) return null;
+  const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
+    chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
+
+  async function load(textId) {
+    let t = A.get(textId);
+    if (!Array.isArray(t?.blocks)) { const got = await ctx.api('GET', '/api/texts/' + encodeURIComponent(textId)); t = got.text && got.text.blocks ? got.text : got; }
+    const blocks = t.blocks || [], notes = t.footnotes || [];
+    // Older imports leave the printed mark in the words. It is then the link itself, and still counts as text.
+    const own = new Map();
+    for (const f of notes) {
+      if (blocks.some((b) => b.refs?.some((r) => r.id === f.id))) continue;
+      const b = blocks.find((x) => x.id === f.block), at = b && f.mark ? linesOf(b).indexOf(f.mark, own.get(b.id)?.at(-1)?.end || 0) : -1;
+      if (at >= 0) (own.get(b.id) || own.set(b.id, []).get(b.id)).push({ start: at, end: at + f.mark.length, id: f.id });
+    }
+    return { id: textId, title: t.title, label: label(t), lang: t.lang || work.lang || lang(work.language), dir: t.dir || work.dir, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
+  }
+
+  // Your marks on a chapter, at their words. A mark whose words have moved is found again by them.
+  function marks(textId, blocks) {
+    const byId = new Map(blocks.map((b) => [b.id, linesOf(b)])), out = [];
+    for (const a of A.annotationsOn(textId)) {
+      const block = a.target && byId.has(a.target) ? a.target : byId.has(a.block) ? a.block : null; if (!block || !a.quote) continue;
+      const text = byId.get(block); let { start, end } = a;
+      if (text.slice(start, end) !== a.quote) { start = text.indexOf(a.quote); end = start + a.quote.length; if (start < 0) continue; }
+      out.push({ id: a.id, block, start, end, kind: a.kind, note: a.note || '', date: a.date });
+    }
+    return out;
+  }
+
+  // Every place the words stand, in reading order. A hit carries the line around it.
+  function find(q, most = 400) {
+    const re = pattern(q); if (!re) return [];
+    const out = [];
+    for (const t of texts) for (const b of t.blocks || []) {
+      const text = linesOf(b); re.lastIndex = 0;
+      for (let m; (m = re.exec(text));) {
+        const s = m.index, e = s + m[0].length; let from = Math.max(0, s - 46), to = Math.min(text.length, e + 60);
+        if (from) from = text.indexOf(' ', from) + 1 || from; if (from > s) from = s; if (to < text.length) to = Math.max(e, text.lastIndexOf(' ', to));
+        out.push({ textId: t.id, block: b.id, start: s, end: e, before: (from ? '… ' : '') + text.slice(from, s), hit: m[0], after: text.slice(e, to) + (to < text.length ? ' …' : '') });
+        if (out.length >= most) return out;
+        if (m[0].length === 0) re.lastIndex++;
+      }
+    }
+    return out;
+  }
+  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, chapter: (tid) => chapters.find((c) => c.id === tid) };
+}
+const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el' })[String(name || '').toLowerCase()] || name || 'en';
+export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';

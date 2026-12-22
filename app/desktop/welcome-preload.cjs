@@ -1,0 +1,32 @@
+'use strict';
+
+if (typeof window !== 'undefined' && window !== window.top) {
+  return;
+}
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+const setupApi = Object.freeze({
+  getInitialState: () => ipcRenderer.invoke('setup:get-initial-state'),
+  inspectFolder: (folderPath) => ipcRenderer.invoke('setup:inspect-folder', folderPath),
+  browseFolder: (currentPath) => ipcRenderer.invoke('setup:browse-folder', currentPath),
+  openArchive: (options) => ipcRenderer.invoke('setup:open-archive', options),
+  cancel: () => ipcRenderer.invoke('setup:cancel'),
+  setLight: (light) => ipcRenderer.send('setup:theme-changed', { light }),
+  onSeedProgress: (listener) => {
+    if (typeof listener !== 'function') return () => {};
+    const wrapped = (_event, payload) => {
+      try {
+        listener(Object.freeze({ ...payload }));
+      } catch {
+        // Isolate page listener errors.
+      }
+    };
+    ipcRenderer.on('setup:seed-progress', wrapped);
+    return () => {
+      ipcRenderer.removeListener('setup:seed-progress', wrapped);
+    };
+  },
+});
+
+contextBridge.exposeInMainWorld('alexandriaSetup', setupApi);
