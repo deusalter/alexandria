@@ -8,6 +8,7 @@ import { toast } from '../pieces.js';
 import { go } from '../router.js';
 import { extractBlockSlice, extractHeadingSlice } from './embed.js';
 import { ask, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { keeps } from './keeping.js';
 import { blocksOf, draw, opensPage } from './markdown.js';
 import { margin } from './margin.js';
 import { failed } from './undo.js';
@@ -16,8 +17,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const COLOR_PRESET_RE = /^[1-6]$/;
 const COLOR_HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
-const MIN_ZOOM = 0.25;
+const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 2.5;
+const pendingSaves = new Map(); // relPath -> Promise of latest in-flight canvas save
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const svgEl = (tag, attrs) => {
@@ -244,7 +246,7 @@ function edgeGeometry(from, to, edge) {
   return { d, midX, midY };
 }
 
-function makeReadOnlyCtx(P) {
+function makeReadOnlyCtx(P, currentPath) {
   const web = s => /^(https?|mailto):/i.test(s);
   const plain = s => {
     try {
@@ -255,13 +257,29 @@ function makeReadOnlyCtx(P) {
   };
   return {
     link: (target, shown) => {
-      const clean = target.split('#')[0].replace(/^\/+/, '');
-      const hash = target.includes('#') ? '?at=' + encodeURIComponent(target.split('#')[1]) : '';
+      const [rawTarget, ...subParts] = String(target || '').split('#');
+      const clean = rawTarget.replace(/^\/+/, '');
+      const hash = subParts.length ? '?at=' + encodeURIComponent(subParts.join('#')) : '';
+      const fallbackPath = clean ? (/\.[a-z0-9]+$/i.test(clean) ? clean : clean + '.md') : '';
       return h(
         'a',
         {
           class: 'wl',
-          href: clean ? toNote(clean.endsWith('.md') ? clean : clean + '.md') + hash : '#',
+          href: fallbackPath ? toNote(fallbackPath) + hash : '#',
+          onclick: e => {
+            if (!rawTarget) return;
+            e.preventDefault();
+            e.stopPropagation();
+            ask('/api/notes/resolve', { target: rawTarget, from: currentPath || '' })
+              .then(res => {
+                const resolved = res && res.resolvedPath;
+                if (resolved) go(toNote(resolved) + hash);
+                else if (fallbackPath) go(toNote(fallbackPath) + hash);
+              })
+              .catch(() => {
+                if (fallbackPath) go(toNote(fallbackPath) + hash);
+              });
+          },
         },
         shown,
       );
@@ -302,7 +320,15 @@ function renderMarkdownInto(container, src, ctx) {
 }
 
 /** Opens a JSON Canvas `.canvas` file inside the Notes leaf. */
-export function canvasView(P, n, { saveCopy, raw, picture }) {
+export async function canvasView(P, n, { saveCopy, raw, picture }) {
+  // If a move on this canvas was still saving across a theme switch or quick reopen, wait and read fresh state.
+  if (P.path && pendingSaves.has(P.path)) {
+    await pendingSaves.get(P.path).catch(() => {});
+    if (!P.page.isConnected) return;
+    const fresh = await ask('/api/notes/file', { path: P.path }).catch(() => null);
+    if (!P.page.isConnected) return;
+    if (fresh && fresh.note) n = fresh.note;
+  }
   const name = P.path.split('/').pop();
   const titleText = stem(name).replace(/\.canvas$/i, '');
   const rawContent = typeof n.content === 'string' ? n.content : '';
@@ -344,6 +370,10 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
   let rev = n.rev || null;
   let saveTimer = null;
   let busy = Promise.resolve();
+  let under = 0;
+  let left = false;
+  let saveFailed = false;
+  const safe = () => currentText === savedText;
 
   const rawNodes = Array.isArray(parsed.nodes) ? parsed.nodes : [];
   const rawEdges = Array.isArray(parsed.edges) ? parsed.edges : [];
@@ -388,7 +418,10 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
   const writeSave = async () => {
     clearTimeout(saveTimer);
     saveTimer = null;
-    if (currentText === savedText) return;
+    if (currentText === savedText) {
+      saveFailed = false;
+      return true;
+    }
     const textToWrite = currentText;
     try {
       const res = await api('PUT', '/api/notes/file', {
@@ -400,17 +433,32 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
       mtime = res.note.mtimeMs;
       rev = res.note.rev || null;
       savedText = textToWrite;
+      saveFailed = false;
       emit('notes:changed');
+      return true;
     } catch (err) {
+      saveFailed = true;
       if (err && (err.status === 409 || err.status === 404)) {
         toast('This canvas changed somewhere else. Reload to see the latest version.', 6000);
       } else {
         toast('Not saved yet. Trying again.');
         saveTimer = setTimeout(() => enqueueSave(), 4000);
       }
+      return false;
     }
   };
-  const enqueueSave = () => (busy = busy.then(writeSave, writeSave));
+  const enqueueSave = () => {
+    under++;
+    const p = (busy = busy
+      .then(writeSave, writeSave)
+      .finally(() => {
+        under--;
+        if (pendingSaves.get(P.path) === p) pendingSaves.delete(P.path);
+        if (left && safe()) finish();
+      }));
+    if (P.path) pendingSaves.set(P.path, p);
+    return p;
+  };
   const scheduleSave = movedIds => {
     const movedMap = new Map();
     for (const id of movedIds) {
@@ -567,7 +615,7 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
     }
   }
 
-  const mdCtx = makeReadOnlyCtx(P);
+  const mdCtx = makeReadOnlyCtx(P, P.path);
   const placeNode = nd => {
     nd.el.style.left = `${Math.round(nd.x)}px`;
     nd.el.style.top = `${Math.round(nd.y)}px`;
@@ -901,9 +949,48 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
   requestAnimationFrame(fitView);
   margin(P, n, leaf, null);
 
+  const done = keeps(() => enqueueSave().then(() => safe()));
+  const leaving = e => {
+    if (safe()) return;
+    const text = currentText;
+    const older = under;
+    const failedBefore = saveFailed;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (older || failedBefore || text.length > 15000 || !P.path) {
+      enqueueSave();
+      e.preventDefault();
+      return;
+    }
+    const last = JSON.stringify({
+      path: P.path,
+      content: text,
+      expectedMtimeMs: mtime,
+      ...(rev ? { expectedRev: rev } : {}),
+    });
+    fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true })
+      .then(r => (r.ok ? r.json() : null))
+      .then(res => {
+        if (res && res.note) {
+          mtime = res.note.mtimeMs;
+          rev = res.note.rev || null;
+          savedText = text;
+          saveFailed = false;
+        }
+      })
+      .catch(() => {});
+  };
+  addEventListener('beforeunload', leaving);
+  function finish() {
+    done();
+    removeEventListener('beforeunload', leaving);
+  }
+
   P.save = () => enqueueSave();
   P.stop.push(async () => {
     clearTimeout(saveTimer);
     await enqueueSave();
+    left = true;
+    if (safe()) finish();
   });
 }

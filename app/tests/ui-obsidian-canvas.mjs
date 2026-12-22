@@ -40,7 +40,7 @@ const boardRaw =
     '        {',
     '            "id": "n-text",',
     '            "type": "text",',
-    '            "text": "## Bearings\\n\\nCheck **compass** and [[Companion]].",',
+    '            "text": "## Bearings\\n\\nCheck **compass** and [[NestedNote]].",',
     '            "x": 0,',
     '            "y": 0,',
     '            "width": 260,',
@@ -112,6 +112,8 @@ try {
   const boardFile = path.join(root, 'Board.canvas');
   const brokenFile = path.join(root, 'Broken.canvas');
 
+  fs.mkdirSync(path.join(root, 'Sub'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Sub', 'NestedNote.md'), '# Nested Note\n\nInside a subfolder.\n', 'utf8');
   fs.writeFileSync(plainFile, '# Plain\n\nNo canvas here.\n', 'utf8');
   fs.writeFileSync(compFile, '# Companion\n\nIntro line linking [[Board.canvas]].\n\n## Details\n\nSounding depth is seven fathoms.\n', 'utf8');
   fs.writeFileSync(path.join(root, 'sketch.png'), TINY_PNG);
@@ -258,6 +260,55 @@ try {
     const txt = await page.locator('.is-canvas-error').textContent();
     must(txt.includes('This canvas could not be read.') && txt.includes('broken json'), 'broken canvas fallback missing text');
     must(fs.readFileSync(brokenFile, 'utf8') === before, 'corrupt canvas file was modified');
+  });
+
+  await runner.check('regression: quick reload within 500ms saves via keepalive, failed save signals data-keeping=failed and warns on beforeunload, and [[Name]] resolves into subfolders', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Board.canvas`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.cv-node[data-node-id="n-link"]');
+
+    // 1. Move n-link and reload IMMEDIATELY (well before 500ms debounce) — keepalive must save it
+    const linkNode = page.locator('.cv-node[data-node-id="n-link"]');
+    await linkNode.focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.cv-node[data-node-id="n-link"]');
+    await waitForCondition(() => {
+      const o = JSON.parse(fs.readFileSync(boardFile, 'utf8').replace(/^\uFEFF/, ''));
+      return o.nodes.find(x => x.id === 'n-link').x === 40;
+    }, 'quick reload within 500ms dropped canvas move', 6000);
+
+    // 2. Failed save must report data-keeping="failed" on alexandria:keep and call preventDefault on beforeunload
+    let failWrites = true;
+    await page.route('**/api/notes/file', route => {
+      if (failWrites && route.request().method() === 'PUT') {
+        return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'File locked.' }) });
+      }
+      return route.continue();
+    });
+    await page.locator('.cv-node[data-node-id="n-link"]').focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.evaluate(() => dispatchEvent(new Event('alexandria:keep')));
+    await page.waitForFunction(() => document.documentElement.dataset.keeping === 'failed');
+    const prevented = await page.evaluate(() => {
+      const ev = new Event('beforeunload', { cancelable: true });
+      dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    must(prevented, 'beforeunload did not prevent closing after a failed canvas save');
+
+    // Once the server recovers, alexandria:keep saves cleanly and clears data-keeping
+    failWrites = false;
+    await page.unroute('**/api/notes/file');
+    await page.evaluate(() => dispatchEvent(new Event('alexandria:keep')));
+    await page.waitForFunction(() => !document.documentElement.dataset.keeping);
+    const recovered = JSON.parse(fs.readFileSync(boardFile, 'utf8').replace(/^\uFEFF/, ''));
+    must(recovered.nodes.find(x => x.id === 'n-link').x === 80, 'recovered save did not persist x=80');
+
+    // 3. Wiki-link [[NestedNote]] inside a text card resolves into Sub/NestedNote.md
+    await page.locator('.cv-node[data-node-id="n-text"] a.wl', { hasText: 'NestedNote' }).click();
+    await page.waitForSelector('.sheet p');
+    const bodyText = await page.locator('.sheet').textContent();
+    must(bodyText.includes('Inside a subfolder.'), 'wiki-link inside canvas text card did not open Sub/NestedNote.md: ' + bodyText);
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
