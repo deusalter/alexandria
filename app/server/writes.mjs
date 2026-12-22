@@ -18,6 +18,7 @@ import {
   wordCount,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -244,8 +245,12 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
       }
     }
     const textFiles = await listDirEntries(textDir);
+    const textSiblings = textFiles.filter((e) => e.isFile()).map((e) => e.name);
     for (const tf of textFiles) {
       if (!tf.isFile() || !tf.name.endsWith('.json')) continue;
+      if (isSyncTempFile(tf.name) || parseConflictFilename(tf.name, textSiblings, { allowAmbiguous: true }) !== null) {
+        continue;
+      }
       const tJson = await readJsonIfExists(safeResolve(textDir, tf.name), null);
       if (tJson && tJson.id === textId) {
         return meta && isSafeIdSegment(meta.id) ? meta.id : workDirName;
@@ -321,8 +326,15 @@ async function nextAnnotationId(archiveDir) {
 async function findAnnotationFile(archiveDir, id) {
   const notesDir = safeResolve(archiveDir, 'notes');
   const entries = await listDirEntries(notesDir);
+  const allFileNames = entries.filter((e) => e.isFile()).map((e) => e.name);
   const files = entries
-    .filter((e) => e.isFile() && e.name.endsWith('.jsonl'))
+    .filter(
+      (e) =>
+        e.isFile() &&
+        e.name.endsWith('.jsonl') &&
+        !isSyncTempFile(e.name) &&
+        parseConflictFilename(e.name, allFileNames, { allowAmbiguous: true }) === null
+    )
     .map((e) => e.name)
     .sort();
 
@@ -739,8 +751,15 @@ async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile) {
   }
 
   const entries = await listDirEntries(msDir);
+  const msFileNames = entries.filter((e) => e.isFile()).map((e) => e.name);
   const mdFiles = entries
-    .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.md'))
+    .filter(
+      (e) =>
+        e.isFile() &&
+        e.name.toLowerCase().endsWith('.md') &&
+        !isSyncTempFile(e.name) &&
+        parseConflictFilename(e.name, msFileNames, { allowAmbiguous: true }) === null
+    )
     .map((e) => e.name)
     .sort();
   for (const name of mdFiles) {

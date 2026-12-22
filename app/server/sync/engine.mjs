@@ -281,8 +281,9 @@ export async function ensureCacheSyncProtection(archiveDir) {
 }
 
 /**
- * Remove disposable sync conflict copies inside `.alexandria/` (index, undo, caches).
- * Never touches user files outside `.alexandria/`.
+ * Remove unambiguous sync conflict copies inside `.alexandria/` (index, undo, caches).
+ * Uses strict `parseConflictFilename(..., { allowAmbiguous: false })` only, so real undo
+ * files (including titles like `ms-sync-conflict-diary.json`) are never removed.
  */
 export async function cleanCacheConflictCopies(archiveDir) {
   const cacheDir = path.join(path.resolve(archiveDir), '.alexandria');
@@ -298,10 +299,7 @@ export async function cleanCacheConflictCopies(archiveDir) {
         continue;
       }
       if (!entry.isFile()) continue;
-      if (
-        parseConflictFilename(entry.name, names, { allowAmbiguous: false }) !== null ||
-        /conflicted copy|sync-conflict-/i.test(entry.name)
-      ) {
+      if (parseConflictFilename(entry.name, names, { allowAmbiguous: false }) !== null) {
         try {
           await fs.unlink(full);
           cleaned += 1;
@@ -572,7 +570,8 @@ export async function reconcileSyncArchive(
         const infoB = await inspectFileIntegrity(absB, secondary.name);
 
         if (infoA.status === 'incomplete' || infoB.status === 'incomplete') {
-          incomplete.push({ relPath: infoA.status === 'incomplete' ? relA : relB, reason: 'Incomplete file in name collision.' });
+          const badRel = infoA.status === 'incomplete' ? relA : relB;
+          incomplete.push({ relPath: badRel, openRoute: classifyArchiveFile(badRel).openRoute, reason: 'Incomplete file in name collision.' });
           continue;
         }
         if (infoA.buf && infoB.buf && sha256Hex(infoA.buf) === sha256Hex(infoB.buf) && autoMerge) {
@@ -652,7 +651,7 @@ export async function reconcileSyncArchive(
 
         const conflictInfo = await inspectFileIntegrity(fullPath, name, st);
         if (conflictInfo.status === 'incomplete') {
-          incomplete.push({ relPath, reason: conflictInfo.reason });
+          incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: conflictInfo.reason });
           continue;
         }
 
@@ -660,7 +659,7 @@ export async function reconcileSyncArchive(
         const primaryExists = Boolean(primaryStat && primaryStat.isFile());
         const primaryInfo = primaryExists ? await inspectFileIntegrity(primaryAbs, primaryName, primaryStat) : null;
         if (primaryInfo && primaryInfo.status === 'incomplete') {
-          incomplete.push({ relPath: primaryRel, reason: primaryInfo.reason });
+          incomplete.push({ relPath: primaryRel, openRoute: classifyArchiveFile(primaryRel).openRoute, reason: primaryInfo.reason });
           continue;
         }
 
@@ -778,7 +777,7 @@ export async function reconcileSyncArchive(
           fileCheckCache.set(relPath, { mtimeMs: st.mtimeMs, size: st.size, status: info.status });
         }
         if (info.status === 'incomplete') {
-          incomplete.push({ relPath, reason: info.reason });
+          incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: info.reason });
           continue;
         }
         if (info.status === 'git-markers') {

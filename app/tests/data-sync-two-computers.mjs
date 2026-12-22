@@ -823,7 +823,13 @@ async function run() {
               if (!dataLine) continue;
               const payload = JSON.parse(dataLine.slice(6));
               if (Array.isArray(payload.changes)) {
-                const hit = payload.changes.find((c) => c.kind === 'sync' && c.action === 'conflict' && c.id && c.relPath);
+                const hit = payload.changes.find(
+                  (c) =>
+                    c.kind === 'sync' &&
+                    c.action === 'conflict' &&
+                    c.id &&
+                    c.relPath === 'memory/notes/Research/Compass.md'
+                );
                 if (hit) {
                   sawSyncConflict = hit;
                   ac.abort();
@@ -845,6 +851,96 @@ async function run() {
       ac.abort();
       assert.ok(sawSyncConflict, 'Watcher must emit live SSE { kind: sync, action: conflict, id, relPath }');
       assert.equal(sawSyncConflict.relPath, 'memory/notes/Research/Compass.md');
+    });
+
+    await check('edits, deletes, and agent-memory replies skip conflict copies and never touch .alexandria/undo/', async () => {
+      const edDir = path.join(rootTmp, 'edit-during-conflict');
+      await ensureArchiveLayout(edDir);
+      await fs.mkdir(path.join(edDir, 'notes'), { recursive: true });
+      await fs.mkdir(path.join(edDir, 'memory', 'agents', 'claude'), { recursive: true });
+      await fs.mkdir(path.join(edDir, '.alexandria', 'undo'), { recursive: true });
+
+      const mainNotes = path.join(edDir, 'notes', 'w-ed.jsonl');
+      const copyNotes = path.join(edDir, 'notes', 'w-ed 2.jsonl');
+      await fs.writeFile(
+        mainNotes,
+        `${JSON.stringify({ id: 'a-001', workId: 'w-ed', textId: 't-ed-1', quote: 'sea', note: 'HERE' })}\n`,
+        'utf8'
+      );
+      await fs.writeFile(
+        copyNotes,
+        `${JSON.stringify({ id: 'a-001', workId: 'w-ed', textId: 't-ed-1', quote: 'sea', note: 'OTHER COMPUTER' })}\n`,
+        'utf8'
+      );
+
+      const mainAgent = path.join(edDir, 'memory', 'agents', 'claude', 'understandings.jsonl');
+      const copyAgent = path.join(edDir, 'memory', 'agents', 'claude', 'understandings 2.jsonl');
+      await fs.writeFile(
+        mainAgent,
+        `${JSON.stringify({ id: 'u-001', kind: 'understanding', about: 'you', claim: 'HERE CLAIM', sure: 0.7 })}\n`,
+        'utf8'
+      );
+      await fs.writeFile(
+        copyAgent,
+        `${JSON.stringify({ id: 'u-001', kind: 'understanding', about: 'you', claim: 'OTHER CLAIM', sure: 0.9 })}\n`,
+        'utf8'
+      );
+
+      const undoFile = path.join(edDir, '.alexandria', 'undo', 'ms-sync-conflict-diary.json');
+      await fs.writeFile(undoFile, '{"title":"Sync conflict diary"}\n', 'utf8');
+
+      const edSrv = await startServer({ archiveDir: edDir, port: 0, host: '127.0.0.1' });
+      const edApi = makeAuthFetch(edSrv);
+      try {
+        // Scan must keep undo file intact
+        const scanRes = await edApi.fetch('/api/sync/scan', { method: 'POST' });
+        assert.equal(scanRes.status, 200);
+        assert.ok(await fs.stat(undoFile).then(() => true).catch(() => false), 'undo file must survive sync scan');
+
+        // PATCH annotation must edit w-ed.jsonl, NOT w-ed 2.jsonl
+        const patch = await edApi.fetch('/api/annotations/a-001', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ note: 'MY NEW EDIT' }),
+        });
+        assert.equal(patch.status, 200);
+        const mainAfterPatch = await fs.readFile(mainNotes, 'utf8');
+        const copyAfterPatch = await fs.readFile(copyNotes, 'utf8');
+        assert.ok(mainAfterPatch.includes('MY NEW EDIT'), 'PATCH must write to real w-ed.jsonl');
+        assert.ok(copyAfterPatch.includes('OTHER COMPUTER') && !copyAfterPatch.includes('MY NEW EDIT'), 'conflict copy must stay untouched on PATCH');
+
+        // DELETE annotation must remove from w-ed.jsonl (removing empty file), NOT w-ed 2.jsonl
+        const del = await edApi.fetch('/api/annotations/a-001', { method: 'DELETE' });
+        assert.equal(del.status, 200);
+        const mainAfterDel = await fs
+          .readFile(mainNotes, 'utf8')
+          .catch((e) => (e && e.code === 'ENOENT' ? '' : Promise.reject(e)));
+        const copyAfterDel = await fs.readFile(copyNotes, 'utf8');
+        assert.equal(mainAfterDel.trim(), '', 'DELETE must remove record from real w-ed.jsonl');
+        assert.ok(copyAfterDel.includes('OTHER COMPUTER'), 'conflict copy must stay untouched on DELETE');
+
+        // GET /api/agent-memory must list u-001 once (from understandings.jsonl, not copy)
+        const listAmRes = await edApi.fetch('/api/agent-memory');
+        assert.equal(listAmRes.status, 200);
+        const listAmJson = await listAmRes.json();
+        const uEntries = (listAmJson.items || []).filter((e) => e.id === 'u-001');
+        assert.equal(uEntries.length, 1, 'agent memory must not duplicate conflict copy');
+        assert.equal(uEntries[0].claim, 'HERE CLAIM');
+
+        // Reply must write into understandings.jsonl, NOT understandings 2.jsonl
+        const reply = await edApi.fetch('/api/agent-memory/u-001/reply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'My reply here', stance: 'right' }),
+        });
+        assert.equal(reply.status, 200);
+        const mainAgentAfter = await fs.readFile(mainAgent, 'utf8');
+        const copyAgentAfter = await fs.readFile(copyAgent, 'utf8');
+        assert.ok(mainAgentAfter.includes('My reply here'), 'reply must write to real understandings.jsonl');
+        assert.ok(!copyAgentAfter.includes('My reply here'), 'agent memory conflict copy must stay untouched on reply');
+      } finally {
+        await edSrv.close();
+      }
     });
 
     await check('name collisions on case-sensitive filesystems surface cleanly when two files differ only in case or accents', async () => {

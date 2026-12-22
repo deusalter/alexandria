@@ -1,4 +1,5 @@
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
+import { syncNoteIndex } from '../notes/index-db.mjs';
 import {
   getSyncConflictDetail,
   reconcileSyncArchive,
@@ -12,6 +13,7 @@ async function syncIndexIfMerged(archiveDir, result) {
     if (idx && !idx.closed) {
       await idx.sync({ force: true }).catch(() => {});
     }
+    await syncNoteIndex(archiveDir).catch(() => {});
     notifyArchiveChanged(archiveDir, {
       changes: [{ kind: 'sync', action: 'merged', count: result.status.autoMerged }],
     });
@@ -88,6 +90,7 @@ export const routes = [
       if (idx && !idx.closed) {
         await idx.sync({ force: true }).catch(() => {});
       }
+      await syncNoteIndex(archiveDir).catch(() => {});
       notifyArchiveChanged(archiveDir, {
         changes: [
           {
