@@ -30,3 +30,14 @@ const setupApi = Object.freeze({
 });
 
 contextBridge.exposeInMainWorld('alexandriaSetup', setupApi);
+
+if (process.platform === 'darwin') {
+  const markMac = () => {
+    if (document.documentElement) document.documentElement.classList.add('desktop-mac');
+  };
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', markMac, { once: true });
+  } else {
+    markMac();
+  }
+}
