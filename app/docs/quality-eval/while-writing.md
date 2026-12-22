@@ -43,3 +43,27 @@ What these numbers don't say:
 - The ten books are famous and the agent remembers them, which helps it name what to search for. The invented notes are the fairer test for private writing, but they were a development set.
 - 5 of the 16 targets are also targets in the first set, with other paragraphs. Of the 11 that aren't, 10 were found.
 - None of the 24 quiet paragraphs argues a real opinion close to the books' own subjects. dev-96 and dev-notes-40 have 34 opinionated ones, with no false alarm.
+
+## The same set again, for comparison only
+
+Nothing was changed because of these runs. The first run above is the result.
+
+| Run | Found | The very passage | Wrong | False alarms | Median |
+|---|---|---|---|---|---|
+| Opus 5.6, first | 14 of 16 | 13 | 0 | 0 of 24 | 10.1 s |
+| Opus 5.6, second (by mistake: it was meant to be Sonnet) | 16 of 16 | 14 | 0 | 0 of 24 | 11.0 s |
+| Sonnet 5.6, first | 12 of 16 | 9 | 1 | 0 of 24 | 9.3 s |
+| Sonnet 5.6, second | 12 of 16 | 8 | 2 | 0 of 24 | 8.5 s |
+
+On dev-notes-40 Sonnet found 18 of 20 with no false alarm, as Opus did. Sonnet is not as good on the books and little quicker, so the agent's own chosen model is used. `--model` in the script names another.
+
+## After the consent and the limits were added
+
+The prompts, the search and `MIN_FIT` are as they were at the freeze. One thing changed in what is asked about: a paragraph of ten words or more made only of common words ("We only really love the people we are afraid of losing, and nobody else at all.") was silenced before the agent saw it, and no longer is. Both development sets once more, with Opus 5.6:
+
+| Set | Found | The very passage | Wrong | False alarms |
+|---|---|---|---|---|
+| dev-96 | 25 of 32 | 23 | 0 | 0 of 64 |
+| dev-notes-40 | 19 of 20 | 19 | 0 | 0 of 20 |
+
+dev-96 was 29 before. The 7 it missed were asked about twice more, and 3 and 4 of them were found: one run differs from the next by a few, and the misses are choices the agent was less than 85 sure of.
