@@ -501,20 +501,32 @@ export const shade = (light, most) => {
     k = Math.min(1, most / Math.max(l, 1e-3));
   return written([l * k, a * k, b * k]).join(', ');
 };
-/** How names are written over a picture whose light there is one of these: ink, halo, and whether the ground is dark. */
+/** A light as #rrggbb. */
+export const hexOf = light =>
+  '#' +
+  written(fromLight(light))
+    .map(v => v.toString(16).padStart(2, '0'))
+    .join('');
+/** n places spread over a picture so many of its half heights wide, in no pattern a formula could fall in with: [x, y]. */
+export const spots = (n, wide = 1.5) =>
+  Array.from({ length: n }, (_, i) => [wide * (2 * ((i * 0.754877666 + 0.5) % 1) - 1), 2 * ((i * 0.569840291 + 0.5) % 1) - 1]);
+/** How names are written over a picture whose light there is one of these: ink, halo, and whether the ground is dark.
+    least: how well the ink stands out where it does worst, 1 not at all to 21; firm: that is too little to read by
+    without a halo that covers what is behind it. */
 export function lettering(grounds) {
   const bright = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b,
-    hex = c =>
-      '#' +
-      written(c)
-        .map(v => v.toString(16).padStart(2, '0'))
-        .join('');
+    against = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+    hex = c => hexOf(toLight(c));
   const all = grounds.map(bright).sort((a, b) => a - b),
     dark = all[all.length >> 1] < 0.2,
-    [l, a, b] = fromLight([0, 1, 2].map(i => grounds.reduce((n, g) => n + g[i], 0) / grounds.length));
+    [l, a, b] = fromLight([0, 1, 2].map(i => grounds.reduce((n, g) => n + g[i], 0) / grounds.length)),
+    ink = [dark ? 0.965 : 0.2, a * 0.12 + (dark ? 0.004 : 0), b * 0.12 + (dark ? 0.018 : 0)],
+    least = against(bright(toLight(ink)), dark ? all.at(-1) : all[0]);
   return {
     dark,
-    ink: hex([dark ? 0.965 : 0.2, a * 0.12 + (dark ? 0.004 : 0), b * 0.12 + (dark ? 0.018 : 0)]),
+    least,
+    firm: least < 4.5,
+    ink: hex(ink),
     soft: hex([dark ? 0.86 : 0.33, a * 0.15, b * 0.15 + (dark ? 0.02 : 0)]),
     halo: hex([dark ? Math.min(l, 0.32) : Math.max(l, 0.86), a * 0.7, b * 0.7]),
   };

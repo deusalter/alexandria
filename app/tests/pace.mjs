@@ -51,12 +51,15 @@ test('a weak one draws fewer while the camera travels, and holds sixty a second'
   assert.equal(c.pace.grain('travels'), 0.64);
   assert.equal(c.pace.grain('still'), 1);
 });
-test('what only drifts keeps more of them', () => {
-  const c = computer({ full: 45 });
+test('what only drifts keeps all of them, unless it would stand almost still', () => {
+  const c = computer({ full: 60 });
   c.draw('travels', 2);
-  assert.ok(c.draw('drifts', 3) >= 29);
-  assert.ok(c.pace.grain('drifts') > c.pace.grain('travels'));
-  assert.ok(c.pace.grain('drifts') >= 0.8);
+  c.draw('drifts', 5);
+  assert.ok(c.pace.grain('travels') < 1);
+  assert.equal(c.pace.grain('drifts'), 1);
+  const d = computer({ full: 100 });
+  assert.ok(d.draw('drifts', 5) >= 14);
+  assert.ok(d.pace.grain('drifts') >= 0.8);
 });
 test('where fewer pixels do not help, all of them are drawn', () => {
   const c = computer({ full: 1, fixed: 40 });
