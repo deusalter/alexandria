@@ -8,14 +8,48 @@ const fs = require('node:fs');
 const htmlPath = process.argv[2];
 const pdfPath = process.argv[3];
 const statsPath = process.argv[4];
+const profileDir = process.argv[5];
 
 if (!htmlPath || !pdfPath) {
-  console.error('Usage: electron pdf-worker.cjs <htmlPath> <pdfPath> [statsPath]');
+  console.error('Usage: electron pdf-worker.cjs <htmlPath> <pdfPath> [statsPath] [profileDir]');
   process.exit(2);
+}
+
+// Isolate every export worker's profile directory so parallel saves never fight over Chromium's profile lock.
+if (profileDir) {
+  try {
+    fs.mkdirSync(profileDir, { recursive: true });
+    app.setPath('userData', profileDir);
+  } catch (err) {
+    console.error(err && err.stack ? err.stack : String(err));
+    process.exit(1);
+  }
 }
 
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('disable-software-rasterizer');
+app.commandLine.appendSwitch('disable-dev-shm-usage');
+
+let settled = false;
+let activeWin = null;
+
+function finish(code, err) {
+  if (settled) return;
+  settled = true;
+  if (err) {
+    console.error(err && err.stack ? err.stack : String(err));
+  }
+  try {
+    if (activeWin && !activeWin.isDestroyed()) activeWin.destroy();
+  } catch {
+    // Ignore teardown errors
+  }
+  app.exit(code);
+}
+
+process.on('uncaughtException', (err) => finish(1, err));
+process.on('unhandledRejection', (err) => finish(1, err));
+app.on('window-all-closed', () => {});
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -27,6 +61,14 @@ app.whenReady().then(async () => {
       contextIsolation: true,
       sandbox: true,
     },
+  });
+  activeWin = win;
+
+  win.webContents.on('render-process-gone', (_ev, details) => {
+    finish(1, new Error(`PDF renderer process exited unexpectedly (${details?.reason || 'unknown'}).`));
+  });
+  win.on('unresponsive', () => {
+    finish(1, new Error('PDF renderer became unresponsive.'));
   });
 
   try {
@@ -44,14 +86,10 @@ app.whenReady().then(async () => {
     if (statsPath && stats) {
       fs.writeFileSync(statsPath, JSON.stringify(stats), 'utf8');
     }
-    win.destroy();
-    app.exit(0);
+    finish(0);
   } catch (err) {
-    console.error(err && err.stack ? err.stack : String(err));
-    if (!win.isDestroyed()) win.destroy();
-    app.exit(1);
+    finish(1, err);
   }
 }).catch((err) => {
-  console.error(err && err.stack ? err.stack : String(err));
-  app.exit(1);
+  finish(1, err);
 });
