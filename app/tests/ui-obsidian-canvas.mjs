@@ -1,0 +1,251 @@
+#!/usr/bin/env node
+// UI test: Obsidian JSON Canvas (.canvas) — read (text, file with subpath, image, safe/unsafe link,
+// group, SVG edges with arrows and labels, pan/zoom), move (pointer drag, group drag, keyboard arrows,
+// Ctrl+Z undo) with lossless surgical JSON save (preserving BOM, CRLF, indentation, unknown fields),
+// corrupt JSON fallback, and lazy loading.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+let srv = null,
+  browser = null;
+
+// Tiny valid 1x1 PNG
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+);
+
+const boardRaw =
+  '\uFEFF' +
+  [
+    '{',
+    '    "customTop": "keep-top",',
+    '    "nodes": [',
+    '        {',
+    '            "id": "grp1",',
+    '            "type": "group",',
+    '            "label": "Field Notes",',
+    '            "x": -40,',
+    '            "y": -40,',
+    '            "width": 340,',
+    '            "height": 240,',
+    '            "color": "2"',
+    '        },',
+    '        {',
+    '            "id": "n-text",',
+    '            "type": "text",',
+    '            "text": "## Bearings\\n\\nCheck **compass** and [[Companion]].",',
+    '            "x": 0,',
+    '            "y": 0,',
+    '            "width": 260,',
+    '            "height": 150,',
+    '            "color": "1",',
+    '            "customMeta": "keep-me"',
+    '        },',
+    '        {',
+    '            "id": "n-file",',
+    '            "type": "file",',
+    '            "file": "Companion.md",',
+    '            "subpath": "#Details",',
+    '            "x": 380,',
+    '            "y": 0,',
+    '            "width": 260,',
+    '            "height": 160',
+    '        },',
+    '        {',
+    '            "id": "n-img",',
+    '            "type": "file",',
+    '            "file": "sketch.png",',
+    '            "x": 380,',
+    '            "y": 210,',
+    '            "width": 200,',
+    '            "height": 140',
+    '        },',
+    '        {',
+    '            "id": "n-link",',
+    '            "type": "link",',
+    '            "url": "https://example.org/survey",',
+    '            "x": 0,',
+    '            "y": 240,',
+    '            "width": 260,',
+    '            "height": 90,',
+    '            "color": "5"',
+    '        },',
+    '        {',
+    '            "id": "n-badlink",',
+    '            "type": "link",',
+    '            "url": "javascript:window.__xss=1",',
+    '            "x": 0,',
+    '            "y": 350,',
+    '            "width": 260,',
+    '            "height": 80',
+    '        }',
+    '    ],',
+    '    "edges": [',
+    '        {',
+    '            "id": "e1",',
+    '            "fromNode": "n-text",',
+    '            "fromSide": "right",',
+    '            "toNode": "n-file",',
+    '            "toSide": "left",',
+    '            "color": "4",',
+    '            "label": "cites"',
+    '        }',
+    '    ]',
+    '}',
+    '',
+  ].join('\r\n');
+
+try {
+  srv = await startRealServer();
+  const root = path.join(srv.archiveDir, 'memory', 'notes');
+  fs.mkdirSync(root, { recursive: true });
+  const plainFile = path.join(root, 'Plain.md');
+  const compFile = path.join(root, 'Companion.md');
+  const boardFile = path.join(root, 'Board.canvas');
+  const brokenFile = path.join(root, 'Broken.canvas');
+
+  fs.writeFileSync(plainFile, '# Plain\n\nNo canvas here.\n', 'utf8');
+  fs.writeFileSync(compFile, '# Companion\n\nIntro line.\n\n## Details\n\nSounding depth is seven fathoms.\n', 'utf8');
+  fs.writeFileSync(path.join(root, 'sketch.png'), TINY_PNG);
+  fs.writeFileSync(boardFile, boardRaw, 'utf8');
+  fs.writeFileSync(brokenFile, '{ "nodes": [ broken json', 'utf8');
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(20000);
+  page.on('pageerror', e => errors.push(e.message));
+
+  const canvasModuleHits = [];
+  page.on('request', req => {
+    if (req.url().includes('/mind/canvas.js')) canvasModuleHits.push(req.url());
+  });
+
+  await runner.check('ordinary note does not load canvas.js', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Plain.md`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 30000,
+    });
+    await page.waitForSelector('.sheet p');
+    must(canvasModuleHits.length === 0, 'canvas.js should not load on a plain note');
+  });
+
+  await runner.check('renders all node kinds, data-color attributes without inline colors, SVG edges, and keeps file untouched when reading/panning/zooming', async () => {
+    const before = fs.readFileSync(boardFile, 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Board.canvas`);
+    await page.waitForSelector('.cv .cv-node[data-node-id="n-text"]');
+    await page.waitForFunction(() =>
+      (document.querySelector('.cv-node[data-node-id="n-file"] .cv-body')?.textContent || '').includes('seven fathoms'),
+    );
+
+    const state = await page.evaluate(() => {
+      const grp = document.querySelector('.cv-group[data-kind="group"][data-node-id="grp1"]');
+      const txt = document.querySelector('.cv-node[data-kind="text"][data-node-id="n-text"]');
+      const file = document.querySelector('.cv-node[data-kind="file"][data-node-id="n-file"]');
+      const img = document.querySelector('.cv-node[data-kind="file"][data-node-id="n-img"] img.cv-img');
+      const link = document.querySelector('.cv-node[data-kind="link"][data-node-id="n-link"] a');
+      const badLink = document.querySelector('.cv-node[data-kind="link"][data-node-id="n-badlink"]');
+      const edge = document.querySelector('.cv-edge[data-edge-id="e1"]');
+      return {
+        grpColor: grp?.dataset.color,
+        grpLabel: grp?.querySelector('.cv-group-label')?.textContent,
+        txtColor: txt?.dataset.color,
+        txtInlineBg: txt?.style.backgroundColor || '',
+        txtInlineBorder: txt?.style.borderColor || '',
+        txtHasBold: !!txt?.querySelector('strong'),
+        fileBody: file?.querySelector('.cv-body')?.textContent || '',
+        fileTitle: file?.querySelector('.cv-file-title')?.textContent || '',
+        hasImg: !!img,
+        safeHref: link?.getAttribute('href') || '',
+        badLinkAnchors: badLink?.querySelectorAll('a').length ?? -1,
+        edgeColor: edge?.dataset.color,
+        edgePath: edge?.querySelector('path')?.getAttribute('d') || '',
+        edgeLabel: edge?.querySelector('.cv-edge-label')?.textContent || '',
+      };
+    });
+    must(state.grpColor === '2' && state.grpLabel === 'Field Notes', 'group node mismatch: ' + JSON.stringify(state));
+    must(state.txtColor === '1' && !state.txtInlineBg && !state.txtInlineBorder && state.txtHasBold, 'text node mismatch: ' + JSON.stringify(state));
+    must(state.fileBody.includes('seven fathoms') && !state.fileBody.includes('Intro line'), 'file subpath slice failed: ' + state.fileBody);
+    must(state.hasImg, 'image file node did not render');
+    must(state.safeHref === 'https://example.org/survey', 'safe link href mismatch: ' + state.safeHref);
+    must(state.badLinkAnchors === 0, 'javascript: link must never render as <a>');
+    must(state.edgeColor === '4' && state.edgePath.startsWith('M ') && state.edgeLabel === 'cites', 'edge mismatch: ' + JSON.stringify(state));
+
+    // Pan & zoom controls work without modifying disk
+    await page.locator('.cv-tools button[aria-label="Zoom in"]').click();
+    await page.locator('.cv-tools button', { hasText: 'Fit' }).click();
+    must(fs.readFileSync(boardFile, 'utf8') === before, 'reading/zooming canvas modified file on disk');
+  });
+
+  await runner.check('keyboard move and Ctrl+Z undo update edges live and save losslessly (preserving BOM, CRLF, 4-space indent, unknown fields)', async () => {
+    const fileNode = page.locator('.cv-node[data-node-id="n-file"]');
+    const beforePath = await page.locator('.cv-edge[data-edge-id="e1"] path').getAttribute('d');
+    await fileNode.focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('ArrowDown');
+
+    const afterPath = await page.locator('.cv-edge[data-edge-id="e1"] path').getAttribute('d');
+    must(afterPath !== beforePath, 'edge path did not update live when moving node by keyboard');
+
+    await waitForCondition(() => fs.readFileSync(boardFile, 'utf8').includes('"x": 420'), 'keyboard move did not save', 6000);
+    const saved = fs.readFileSync(boardFile, 'utf8');
+    must(saved.startsWith('\uFEFF'), 'UTF-8 BOM was lost');
+    must(saved.includes('\r\n') && !/(^|[^\r])\n/.test(saved), 'CRLF line endings were lost');
+    must(saved.includes('    "customTop": "keep-top"'), '4-space indentation or custom top key was lost');
+    must(saved.includes('"customMeta": "keep-me"'), 'unknown node field was lost');
+    const obj = JSON.parse(saved.slice(1));
+    const moved = obj.nodes.find(x => x.id === 'n-file');
+    must(moved.x === 420 && moved.y === 10, `expected (420, 10), got (${moved.x}, ${moved.y})`);
+
+    // Two Ctrl+Z presses undo both keyboard steps cleanly back to (380, 0)
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await waitForCondition(() => {
+      const o = JSON.parse(fs.readFileSync(boardFile, 'utf8').replace(/^\uFEFF/, ''));
+      const m = o.nodes.find(x => x.id === 'n-file');
+      return m.x === 380 && m.y === 0;
+    }, 'Ctrl+Z undo did not restore position', 6000);
+  });
+
+  await runner.check('dragging a group moves both the group and its enclosed card and saves losslessly', async () => {
+    const grp = page.locator('.cv-group[data-node-id="grp1"]');
+    const box = await grp.boundingBox();
+    // Drag near the top-left corner of the group frame (outside n-text)
+    const startX = box.x + 10;
+    const startY = box.y + 10;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + 60, startY + 40, { steps: 6 });
+    await page.mouse.up();
+
+    await waitForCondition(() => {
+      const o = JSON.parse(fs.readFileSync(boardFile, 'utf8').replace(/^\uFEFF/, ''));
+      const g = o.nodes.find(x => x.id === 'grp1');
+      const t = o.nodes.find(x => x.id === 'n-text');
+      return g.x > -40 && t.x > 0 && g.y > -40 && t.y > 0;
+    }, 'dragging group did not move group and enclosed node', 6000);
+  });
+
+  await runner.check('corrupt .canvas JSON falls back gracefully without crashing or altering the file', async () => {
+    const before = fs.readFileSync(brokenFile, 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Broken.canvas`);
+    await page.waitForSelector('.is-canvas-error');
+    const txt = await page.locator('.is-canvas-error').textContent();
+    must(txt.includes('This canvas could not be read.') && txt.includes('broken json'), 'broken canvas fallback missing text');
+    must(fs.readFileSync(brokenFile, 'utf8') === before, 'corrupt canvas file was modified');
+  });
+
+  await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);
