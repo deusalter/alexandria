@@ -438,24 +438,60 @@ export async function walkVaultReadOnly(vaultPath) {
 
 // ---------- Manifest (`<archive>/imports/obsidian.json`) ----------
 
-const journalQueues = new Map();
+const journalStates = new Map();
+
+function getJournalState(archiveDir) {
+  const key = path.resolve(archiveDir);
+  let state = journalStates.get(key);
+  if (!state) {
+    state = { pendingLines: [], waiters: [], flushing: null, dirEnsured: false };
+    journalStates.set(key, state);
+  }
+  return { key, state };
+}
+
+async function flushJournalState(archiveDir, state) {
+  const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
+  try {
+    while (state.pendingLines.length > 0) {
+      const lines = state.pendingLines.splice(0, state.pendingLines.length);
+      const waiters = state.waiters.splice(0, state.waiters.length);
+      try {
+        if (!state.dirEnsured) {
+          await ensureDir(path.dirname(journalPath));
+          state.dirEnsured = true;
+        }
+        await fsp.appendFile(journalPath, lines.join(''), 'utf8');
+        for (const w of waiters) w.resolve();
+      } catch (err) {
+        state.dirEnsured = false;
+        for (const w of waiters) w.reject(err);
+      }
+    }
+  } finally {
+    state.flushing = null;
+  }
+}
 
 export function appendManifestJournal(archiveDir, record) {
-  const key = path.resolve(archiveDir);
-  const prev = journalQueues.get(key) || Promise.resolve();
-  const next = prev.then(async () => {
-    const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
-    await ensureDir(path.dirname(journalPath));
-    await fsp.appendFile(journalPath, JSON.stringify(record) + '\n', 'utf8');
+  const { state } = getJournalState(archiveDir);
+  const line = JSON.stringify(record) + '\n';
+  return new Promise((resolve, reject) => {
+    state.pendingLines.push(line);
+    state.waiters.push({ resolve, reject });
+    if (!state.flushing) {
+      state.flushing = flushJournalState(archiveDir, state);
+    }
   });
-  journalQueues.set(key, next.catch(() => {}));
-  return next;
 }
 
 export async function clearManifestJournal(archiveDir) {
-  const key = path.resolve(archiveDir);
-  const prev = journalQueues.get(key) || Promise.resolve();
-  await prev.catch(() => {});
+  const { key, state } = getJournalState(archiveDir);
+  while (state.flushing) {
+    await state.flushing.catch(() => {});
+  }
+  state.dirEnsured = false;
+  journalStates.delete(key);
   const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
   await fsp.rm(journalPath, { force: true }).catch(() => {});
 }
