@@ -1,0 +1,358 @@
+/* The pictures of your graph, one after another: #graph/pictures. Each is a large sheet with its title, whose hand it is and
+   what the agent was after. The first is blank, but for your own graph in pencil: write what you have in mind, or nothing,
+   and press an agent's name. While it works its colours come into the drawing, and the picture comes out of the blur. */
+import { agentName } from '../archive.js';
+import { agentsHere } from '../ask.js';
+import { h, lead, picture } from '../dom.js';
+import { onKey } from '../keys.js';
+import { choice, toast } from '../pieces.js';
+import { go } from '../router.js';
+import { state } from '../state.js';
+import { store } from '../store.js';
+import { PAINTED, all, forgive, make, making, onChange, pictureOf, takeIn, throwAway, toHandOn, wear, worn } from './compositions.js';
+import { pictures } from './easel.js';
+
+const BLANK = 'blank';
+let last = null, // the sheet you had before you
+  wish = ''; // written, and not yet given to an agent
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const here = () => state.route.surface === 'graph' && state.route.arg === 'pictures';
+
+// ---------- your graph in pencil ----------
+const pencils = {}; // graph → address of its picture as it is, drawn when it is wanted
+const pencil = graph =>
+  (pencils[graph] ??= pictures(graph, null, [{ width: 1280, names: false }]).then(
+    async ([blob]) => {
+      const img = await createImageBitmap(blob, { resizeWidth: 8, resizeHeight: 5 }),
+        at = new OffscreenCanvas(8, 5).getContext('2d');
+      at.drawImage(img, 0, 0);
+      const d = at.getImageData(0, 0, 8, 5).data;
+      let light = 0;
+      for (let i = 0; i < d.length; i += 4) light += (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) / 255 / 40;
+      return { src: URL.createObjectURL(blob), dark: light < 0.45 };
+    },
+    e => {
+      delete pencils[graph];
+      throw e;
+    },
+  ));
+
+// Colour runs over wet paper, and dries darker at its edge: two noises push it about, a wide one and a fine one.
+const WATER = `<svg class="unseen" aria-hidden="true"><filter id="sh-water" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+<feTurbulence type="fractalNoise" baseFrequency=".006 .008" numOctaves="4" seed="7" result="wide"/><feDisplacementMap in="SourceGraphic" in2="wide" scale="220" xChannelSelector="R" yChannelSelector="G" result="run"/>
+<feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="3" seed="3" result="fine"/><feDisplacementMap in="run" in2="fine" scale="16" xChannelSelector="G" yChannelSelector="R"/><feGaussianBlur stdDeviation=".8"/>
+</filter></svg>`;
+
+/** The place. flown(c, img) is called with the picture you wear, before the graph opens. */
+export function picturesPlace(main, flown) {
+  const strip = h('ol', { class: 'sheets', tabindex: '-1', 'aria-label': 'Pictures of your graph' }),
+    said = h('p', { class: 'unseen', 'aria-live': 'polite' }),
+    root = h('div', { class: 'page mind pictures' }, h('h1', { class: 'unseen' }, 'Pictures of your graph'), strip, said);
+  root.insertAdjacentHTML('beforeend', WATER);
+  main.append(root);
+  const sheets = new Map(); // id → { el, foot, c }
+  let gone = false,
+    at = null; // the sheet in the middle
+
+  // ---------- moving ----------
+  const order = () => [...strip.children].map(el => el.dataset.id);
+  const middle = el => el.offsetLeft + el.offsetWidth / 2 - strip.clientWidth / 2;
+  function bring(id, { slow = true } = {}) {
+    const el = sheets.get(id)?.el;
+    if (!el) return;
+    strip.scrollTo({ left: middle(el), behavior: slow && !still() ? 'smooth' : 'instant' });
+    settle(id);
+  }
+  function settle(id) {
+    if (at === id) return;
+    at = last = id;
+    for (const [k, s] of sheets) {
+      s.el.toggleAttribute('data-here', k === id);
+      s.foot.inert = k !== id;
+    }
+  }
+  const step = by => {
+    const ids = order(),
+      to = ids[Math.max(0, Math.min(ids.length - 1, ids.indexOf(at) + by))];
+    if (to === at) return;
+    if (root.contains(document.activeElement) && document.activeElement !== strip) strip.focus({ preventScroll: true });
+    bring(to);
+    said.textContent = sheets.get(to).c ? `${sheets.get(to).c.title}, ${agentName(sheets.get(to).c.agent)}` : 'A blank sheet';
+  };
+  let resting = 0;
+  strip.addEventListener('scroll', () => {
+    clearTimeout(resting);
+    resting = setTimeout(() => {
+      const x = strip.scrollLeft;
+      const near = [...strip.children].reduce((a, b) => (Math.abs(middle(b) - x) < Math.abs(middle(a) - x) ? b : a), strip.firstChild);
+      if (near) settle(near.dataset.id);
+    }, 90);
+  });
+  // A wheel that turns up and down leafs too: one sheet for one turn.
+  let turned = 0;
+  strip.addEventListener(
+    'wheel',
+    e => {
+      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      const now = performance.now(),
+        fresh = now - turned > 260;
+      turned = now;
+      if (fresh) step(Math.sign(e.deltaY));
+    },
+    { passive: false },
+  );
+  addEventListener('resize', stay);
+  function stay() {
+    if (at) bring(at, { slow: false });
+  }
+
+  // ---------- a sheet ----------
+  function sheet(c) {
+    const img = picture(pictureOf(c), { class: 'sh-pic', draggable: 'false' }),
+      el = h('li', { class: 'sh', 'data-id': c.id, 'aria-label': `${c.title}, ${agentName(c.agent)}` }, img),
+      foot = h('div', { class: 'sh-foot' });
+    img.addEventListener('click', () => (at === c.id ? put(c) : bring(c.id)));
+    el.append(foot);
+    const s = { el, foot, c, img };
+    fill(s);
+    return s;
+  }
+  function fill(s) {
+    const { c } = s,
+      on = worn()?.id === c.id;
+    s.foot.replaceChildren(
+      h('h2', { class: 'sh-title' }, c.title),
+      h(
+        'div',
+        { class: 'sh-say mk-agent', 'data-agent': c.agent },
+        h('span', { class: 'mk-name', 'data-agent': c.agent }, agentName(c.agent)),
+        c.reason ? h('p', null, lead(c.reason, 26).lead) : null,
+      ),
+      h(
+        'div',
+        { class: 'sh-acts even' },
+        h('button', { type: 'button', class: 'mbt', onclick: () => discard(s) }, 'Throw away'),
+        h('button', { type: 'button', class: 'mbt', onclick: () => handOn(c) }, 'Hand on'),
+        on
+          ? h('button', { type: 'button', class: 'mbt', onclick: () => wear(null) }, 'Take off')
+          : h('button', { type: 'button', class: 'mbt main', onclick: () => put(c) }, 'Wear'),
+      ),
+    );
+  }
+  function put(c) {
+    wear(c);
+    flown(c, sheets.get(c.id)?.img);
+    go('#graph');
+  }
+  async function handOn(c) {
+    try {
+      const file = await toHandOn(c),
+        url = URL.createObjectURL(file);
+      h('a', { href: url, download: file.name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  async function discard(s) {
+    const ids = order(),
+      i = ids.indexOf(s.c.id),
+      next = ids[i + 1] || ids[i - 1];
+    try {
+      const undo = await throwAway(s.c);
+      toast(`“${s.c.title}” is in the trash.`, 8000, {
+        label: 'Undo',
+        run: () =>
+          undo().then(
+            c => (last = c.id) && here() && draw().then(() => bring(c.id)),
+            e => toast(e.message),
+          ),
+      });
+      bring(next);
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
+  // ---------- the blank one ----------
+  const blank = blankSheet();
+  function blankSheet() {
+    const under = h('img', { class: 'sh-under', alt: '' }),
+      washes = h('div', { class: 'sh-wash' }),
+      draft = h('img', { class: 'sh-draft', alt: '', hidden: true }),
+      pic = h('div', { class: 'sh-pic' }, under, washes, draft),
+      line = h('input', {
+        class: 'sh-title',
+        type: 'text',
+        maxlength: 300,
+        placeholder: 'As you see fit',
+        'aria-label': 'What it should be like',
+        autocomplete: 'off',
+        oninput: () => (wish = line.value),
+        onkeydown: e => {
+          if (e.key === 'Enter') who.querySelector('button')?.click();
+          else if (e.key === 'ArrowRight' && !line.value) step(1);
+        },
+      }),
+      title = h('h2', { class: 'sh-title', hidden: true }),
+      who = h('div', { class: 'sh-who' }),
+      acts = h('div', { class: 'sh-acts even' }),
+      file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: () => bringIn(file) }),
+      foot = h('div', { class: 'sh-foot' }, line, title, who, acts, file),
+      el = h('li', { class: 'sh sh-blank', 'data-id': BLANK, 'aria-label': 'A blank sheet' }, pic, foot);
+    line.value = wish;
+    pic.addEventListener('click', () => (at === BLANK ? line.focus({ preventScroll: true }) : bring(BLANK)));
+    let graph = store.get('graph.painted', null),
+      agents = null;
+    if (!PAINTED[graph]) graph = 'planet';
+    const lay = async g => {
+      try {
+        const p = await pencil(g);
+        if (gone || (making?.graph || graph) !== g) return;
+        under.src = p.src;
+        under.toggleAttribute('data-dark', p.dark);
+      } catch (e) {
+        say(e.message);
+      }
+    };
+    const say = words => who.replaceChildren(h('p', { class: 'sh-failed', role: 'alert' }, words), ...(agents ? names() : []));
+    const names = () => [
+      h('span', { 'aria-hidden': 'true' }, 'Ask'),
+      ...agents.map(a =>
+        h(
+          'button',
+          { type: 'button', class: 'mbt mk-name', 'data-agent': a, 'aria-label': `Ask ${agentName(a)}`, onclick: () => start(a) },
+          agentName(a),
+        ),
+      ),
+    ];
+    async function start(agent) {
+      store.set('lastAgent', agent);
+      forgive();
+      const kept = await make({ agent, graph, wish: wish.trim() });
+      if (!kept) return;
+      wish = line.value = '';
+      last = kept.id;
+      if (here())
+        gone ||
+          draw().then(() => {
+            bring(kept.id, { slow: false }); // it is the sheet you were looking at
+            said.textContent = `${kept.title} is done.`;
+          });
+      else
+        toast(`${agentName(agent)} has made “${kept.title}” of your graph.`, 9000, { label: 'See it', run: () => go('#graph/pictures') });
+    }
+    function draw_() {
+      const m = making && !making.failed ? making : null;
+      el.toggleAttribute('data-making', !!m);
+      line.hidden = !!m;
+      title.hidden = !m;
+      lay(m?.graph || graph);
+      if (m) {
+        title.textContent = m.title || m.wish || 'As you see fit';
+        // From the middle outwards, as the seeds of a sunflower lie.
+        for (const [i, [, hex]] of [...m.colours.entries()].slice(m.draft ? 99 : washes.children.length)) {
+          const r = Math.sqrt((i + 0.5) / 16),
+            a = i * 2.39996;
+          washes.append(h('i', { style: { '--c': hex, '--x': `${50 + 42 * r * Math.cos(a)}%`, '--y': `${50 + 44 * r * Math.sin(a)}%` } }));
+        }
+        draft.hidden = !m.draft;
+        if (m.draft && draft.src !== m.draft) draft.src = m.draft;
+        draft.dataset.look = m.look;
+        const doing = m.look ? 'looks at it' : 'is painting';
+        if (who.dataset.doing !== doing + m.agent)
+          who.replaceChildren(
+            h('p', { role: 'status' }, h('span', { class: 'mk-name', 'data-agent': m.agent }, agentName(m.agent)), ` ${doing}`),
+          );
+        who.dataset.doing = doing + m.agent;
+        if (!acts.querySelector('.sh-stop'))
+          acts.replaceChildren(h('button', { type: 'button', class: 'mbt sh-stop', onclick: () => m.stop() }, 'Stop'));
+        return;
+      }
+      delete who.dataset.doing;
+      washes.replaceChildren();
+      draft.hidden = true;
+      acts.replaceChildren(
+        choice('Which graph', Object.entries(PAINTED), graph, g => {
+          graph = g;
+          store.set('graph.painted', g);
+          draw_();
+        }),
+        h('button', { type: 'button', class: 'mbt sh-file', onclick: () => file.click() }, 'From a file'),
+      );
+      if (making?.failed) say(making.failed);
+      else if (agents) who.replaceChildren(...(agents.length ? names() : [h('p', null, 'No agent is installed on this computer.')]));
+    }
+    agentsHere().then(
+      list => {
+        const first = store.get('lastAgent', null);
+        agents = [...list].sort((a, b) => (b === first) - (a === first));
+        if (!gone) draw_();
+      },
+      () => gone || say('The server cannot be reached.'),
+    );
+    async function bringIn(input) {
+      const [f] = input.files;
+      input.value = '';
+      if (!f) return;
+      try {
+        const c = await takeIn(f);
+        last = c.id;
+        if (!gone) await draw().then(() => bring(c.id));
+      } catch (e) {
+        toast(e.message, 6000);
+      }
+    }
+    return { el, foot, draw: draw_ };
+  }
+
+  // ---------- all of them ----------
+  async function draw() {
+    const list = await all();
+    if (gone) return;
+    const ids = new Set([BLANK, ...list.map(c => c.id)]);
+    for (const [id, s] of sheets) if (!ids.has(id)) (s.el.remove(), sheets.delete(id));
+    sheets.set(BLANK, blank);
+    for (const c of list) if (!sheets.has(c.id)) sheets.set(c.id, sheet(c));
+    const els = [blank.el, ...list.map(c => sheets.get(c.id).el)];
+    els.forEach((el, i) => strip.children[i] !== el && strip.insertBefore(el, strip.children[i] || null));
+    for (const [id, s] of sheets) s.foot.inert = id !== at;
+    blank.draw();
+  }
+  const off = onChange(what => {
+    if (what === 'making') blank.draw();
+    else if (what === 'worn') for (const s of sheets.values()) s.c && fill(s);
+    else if (what === 'gone') draw();
+  });
+  draw().then(
+    () => {
+      if (gone) return;
+      const first = making && !making.failed ? BLANK : [last, worn()?.id, order()[1], BLANK].find(id => sheets.has(id));
+      at = null;
+      bring(first, { slow: false });
+      root.dataset.ready = '';
+      (first === BLANK && !making ? blank.el.querySelector('input') : strip).focus({ preventScroll: true });
+    },
+    e => toast(e.message),
+  );
+
+  onKey(['ArrowRight', 'PageDown'], () => step(1));
+  onKey(['ArrowLeft', 'PageUp'], () => step(-1));
+  onKey(['Home'], () => step(-1e4));
+  onKey(['End'], () => step(1e4));
+  onKey(['Enter'], () => {
+    const s = sheets.get(at);
+    if (s?.c) put(s.c);
+    else blank.el.querySelector('input').focus();
+  });
+  onKey(['Delete'], () => sheets.get(at)?.c && discard(sheets.get(at)));
+  onKey(['Escape'], () => go('#graph'));
+  return {
+    destroy() {
+      gone = true;
+      off();
+      removeEventListener('resize', stay);
+    },
+  };
+}

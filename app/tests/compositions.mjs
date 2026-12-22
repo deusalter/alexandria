@@ -141,7 +141,11 @@ try {
     answer = JSON.stringify(MADE);
     const [[, mended]] = (await events(await look({ ...first, round: 1, rounds: 2 }))).slice(-1);
     assert.equal(mended.composition.title, MADE.title);
-    assert.match(given.prompt, /WHAT YOU HAVE MADE\n.*glow\(fog\)[\s\S]*could not draw it: land\.colour/, 'it is told what it wrote and why it was refused');
+    assert.match(
+      given.prompt,
+      /WHAT YOU HAVE MADE\n.*glow\(fog\)[\s\S]*could not draw it: land\.colour/,
+      'it is told what it wrote and why it was refused',
+    );
     answer = 'I would rather not.';
     assert.match((await events(await look())).at(-1)[1].refused, /JSON/);
     answer = '{"done": true}';

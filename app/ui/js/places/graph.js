@@ -6,16 +6,19 @@
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, closeAsk, openAsk } from '../ask.js';
-import { A } from '../archive.js';
+import { A, agentName } from '../archive.js';
 import { on } from '../bus.js';
-import { h } from '../dom.js';
+import { h, picture } from '../dom.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
+import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
+import { picturesPlace } from '../mind/pictures.js';
+import { toast } from '../pieces.js';
 import { PLACES, back, go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -33,8 +36,9 @@ export const GRAPHS = {
 // Pixelfield draws its dark plate only when it is opened with it.
 GRAPHS.pixelfield.url = () => 'graphs/pixelfield/index.html?embed=1&hosted=1' + (isNight() ? '&theme=night' : '');
 
-/** The graph you chose with this theme, or the theme's own. */
+/** The graph of the picture you wear (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
+  if (worn()) return worn().graph;
   const t = currentTheme(), chosen = store.get('graph.' + t.id, null);
   return GRAPHS[chosen] ? chosen : GRAPHS[t.graph] ? t.graph : 'celestial';
 }
@@ -75,7 +79,8 @@ function load(gid) {
   G.gid = gid;
   const g = GRAPHS[gid];
   host.dataset.graph = gid;
-  veil.querySelector('.gv-name').textContent = g.name;
+  veil.querySelector('.gv-name').textContent = due(gid) ? '' : g.name;
+  shows(due(gid));
   let rec = G.frames[gid];
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
@@ -139,8 +144,51 @@ window.addEventListener('message', ev => {
     if (hash) go(hash);
   }
 });
-function markReady(gid) {
-  G.frames[gid].ready = true;
+// ---------- the picture it wears ----------
+/** Puts what you wear on a graph, or takes it off, before you see it. */
+const due = gid => (worn()?.graph === gid ? worn().id : null);
+async function dress(gid) {
+  const rec = G.frames[gid], id = due(gid);
+  if ((rec.wears || null) === id) return;
+  rec.wears = id;
+  try {
+    const made = id && (await all()).find(c => c.id === id);
+    await rec.frame.contentWindow.graph.wear(made || null);
+    if (id && !made) wear(null); // its file has gone
+  } catch (e) {
+    toast(e.message, 6000);
+    wear(null);
+  }
+}
+/** Until the graph stands there, its picture does. */
+let shown = null; // the one the veil has
+function shows(id, src) {
+  const old = veil.querySelector('.gv-pic');
+  if (id && id === shown) return old;
+  shown = id;
+  const pic = src ? h('img', { class: 'gv-pic', alt: '', src }) : id ? picture(pictureOf({ id }), { class: 'gv-pic' }) : null;
+  old?.remove();
+  if (pic) veil.append(pic);
+  return pic;
+}
+/** The picture flies from its sheet to where the graph will stand, and is there until the graph has been drawn. */
+function fly(c, img) {
+  if (!img?.naturalWidth) return;
+  ensureHost();
+  const pic = shows(c.id, img.src);
+  const from = img.getBoundingClientRect();
+  requestAnimationFrame(() => {
+    const to = host.getBoundingClientRect(), at = r => ({ left: r.left - to.left + 'px', top: r.top - to.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    pic.animate([at(from), at(to)], { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 520, easing: 'cubic-bezier(.2, .7, .1, 1)' });
+  });
+}
+onChange(what => what === 'worn' && G.shown && redraw({ keepScroll: false }));
+
+async function markReady(gid) {
+  const rec = G.frames[gid];
+  await dress(gid);
+  if (G.frames[gid] !== rec) return;
+  rec.ready = true;
   room(gid);
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
@@ -196,6 +244,11 @@ function forwardKeys(win) {
 
 G.show = function (gid) {
   load(gid);
+  const rec = G.frames[gid];
+  if (rec.ready && (rec.wears || null) !== due(gid)) {
+    host.dataset.state = 'loading';
+    dress(gid).then(() => { if (G.frame === rec.frame) host.dataset.state = 'ready'; });
+  }
   G.shown = true; host.classList.add('on'); host.removeAttribute('aria-hidden');
   requestAnimationFrame(place); place();
 };
@@ -220,6 +273,7 @@ const drawings = () => {
     on: g.id === cur,
     act: () => {
       store.set('graph.' + state.theme, g.id);
+      if (worn()) wear(null);
       hand.userSuperseded('layout.arrange', 'graph', { noRender: true }); // your choice comes before an agent's
       redraw({ keepScroll: false });
     },
@@ -253,15 +307,20 @@ export function mount(main) {
     );
     return {};
   }
+  if (state.route.arg === 'pictures') {
+    G.hide();
+    return picturesPlace(main, fly);
+  }
   const arranged = hand.layout.graph;
-  const gid = GRAPHS[arranged] ? arranged : currentGraph();
+  const gid = GRAPHS[arranged] ? arranged : currentGraph(), made = worn()?.graph === gid ? worn() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
-    h('span', { class: 'gn' }, GRAPHS[gid].name),
+    h('span', { class: 'gn' }, made ? made.title : GRAPHS[gid].name),
+    made && h('span', { class: 'gn-by mk-name', 'data-agent': made.agent }, agentName(made.agent)),
     h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
   );
-  const foot = h('div', { class: 'gfoot even' }, which),
+  const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: '#graph/pictures' }, 'Pictures')),
     stage = h('div', { class: 'graph-stage' }, foot);
   main.append(h('div', { class: 'page mind graph' }, stage));
   card = graphCard(stage, tell);

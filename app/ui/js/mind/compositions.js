@@ -1,0 +1,181 @@
+/* How agents made your graph look: the ones that are kept, the one that is worn, and the one being made. Making one goes on
+   while you do something else: the agent writes it, the app draws it out of sight, the agent looks at the picture and mends
+   it, and only what is left at the end is shown and kept. */
+import { api, agentName } from '../archive.js';
+import { on } from '../bus.js';
+import { store } from '../store.js';
+import { askServer } from '../stream.js';
+import { pictures } from './easel.js';
+
+/** The graphs an agent can make look another way so far. */
+export const PAINTED = { planet: 'Planet', cloisonne: 'Cloisonné', murmuration: 'Murmuration' };
+const LOOKS = 2; // how often it sees what it made
+const heard = new Set();
+/** Calls fn when one is kept, thrown away or worn, and at every step of the one being made. Returns how to stop. */
+export const onChange = fn => (heard.add(fn), () => heard.delete(fn));
+const changed = what => heard.forEach(fn => fn(what));
+
+// ---------- the ones that are kept ----------
+let kept = null;
+export async function all() {
+  return (kept ??= (await api('GET', '/api/compositions')).compositions);
+}
+on('archive:changed', () => (kept = null));
+export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/picture`;
+
+async function keep(composition, agent, wish, picture) {
+  const { composition: c } = await api('POST', '/api/compositions', { composition, agent, wish, picture: await inBase64(picture) });
+  kept = [c, ...(kept || []).filter(x => x.id !== c.id)];
+  changed('kept');
+  return c;
+}
+/** Into the trash. Gives back how to have it again. */
+export async function throwAway(c) {
+  const picture = await (await fetch(pictureOf(c))).blob();
+  await api('DELETE', `/api/compositions/${encodeURIComponent(c.id)}`);
+  const was = worn()?.id === c.id;
+  if (was) wear(null);
+  kept = (kept || []).filter(x => x.id !== c.id);
+  changed('gone');
+  return async () => {
+    const back = await keep(c, c.agent, c.wish, picture);
+    if (was) wear(back);
+  };
+}
+/** The file to hand to somebody else, and one that somebody handed to you: it is drawn on your graph, and kept. */
+export const toHandOn = async c =>
+  new File([JSON.stringify(await api('GET', `/api/compositions/${encodeURIComponent(c.id)}/file`), null, 2)], `${c.id}.json`, {
+    type: 'application/json',
+  });
+export async function takeIn(file) {
+  let made = null;
+  try {
+    made = JSON.parse(await file.text());
+  } catch {}
+  if (!made || !PAINTED[made.graph]) throw new Error('That file is not a picture of a graph.');
+  const [picture] = await pictures(made.graph, made, [{ width: 1600 }]);
+  return keep(made, made.agent, '', picture);
+}
+
+// ---------- the one that is worn ----------
+/** { id, graph, title, agent } of the one your graph wears, or null. */
+export const worn = () => {
+  const w = store.get('graph.worn', null);
+  return w && PAINTED[w.graph] ? w : null;
+};
+export function wear(c) {
+  store.set('graph.worn', c ? { id: c.id, graph: c.graph, title: c.title, agent: c.agent } : null);
+  changed('worn');
+}
+
+// ---------- the one being made ----------
+/** { agent, graph, wish, title, colours: [[name, hex]], look, draft, failed, stop() } or null. draft: an address of the
+    picture it is looking at. */
+export let making = null;
+
+const inBase64 = blob =>
+  new Promise((done, no) => {
+    const read = new FileReader();
+    read.onload = () => done(read.result.split(',')[1]);
+    read.onerror = no;
+    read.readAsDataURL(blob);
+  });
+const PATIENT = { width: 1280 }; // what an agent is shown
+
+/** One look: { composition }, { refused, attempt } or { done }. */
+const look = (m, payload) =>
+  new Promise((done, no) => {
+    askServer('/api/compositions/ask', payload, {
+      ctrl: m.ctrl,
+      otherwise: 'done',
+      onFail: said => no(new Error(said)),
+      unfinished: () => no(new Error(`${agentName(m.agent)} stopped before it was done.`)),
+      onEvent(kind, data) {
+        if (kind === 'colour') m.colours = [...m.colours.filter(([k]) => k !== data.name), [data.name, data.hex]];
+        else if (kind === 'title') m.title = data.title;
+        else if (kind === 'done') return (done(data), true);
+        changed('making');
+        return false;
+      },
+    });
+    m.ctrl.signal.addEventListener('abort', () => no(Object.assign(new Error('Stopped.'), { stopped: true })), { once: true });
+  });
+
+/** Has an agent make one. Resolves to what is kept, or null when you stopped it or it came to nothing: making.failed says why. */
+export async function make({ agent, graph, wish = '' }) {
+  if (making && !making.failed) return null;
+  const m = (making = {
+    agent,
+    graph,
+    wish,
+    title: '',
+    colours: [],
+    look: 0,
+    draft: null,
+    failed: null,
+    ctrl: new AbortController(),
+    stop() {
+      m.ctrl.abort();
+      leave();
+    },
+  });
+  const leave = () => {
+    if (m.draft) URL.revokeObjectURL(m.draft);
+    if (making === m) making = null;
+    changed('making');
+  };
+  changed('making');
+  try {
+    let { names } = await api('GET', '/api/compositions/picture-for-agents');
+    const shown = { ...PATIENT, names };
+    const [plain] = await pictures(graph, null, [shown]);
+    let good = null, // the last one that could be drawn
+      best = null,
+      picture = plain,
+      said = {};
+    for (let round = 0; round <= LOOKS; round++) {
+      m.look = round;
+      if (round) m.colours = [];
+      changed('making');
+      const answer = await look(m, {
+        agent,
+        graph,
+        wish,
+        nameless: !names,
+        picture: await inBase64(picture),
+        ...said,
+        ...(round ? { round, rounds: LOOKS } : {}),
+      });
+      if (answer.done) break;
+      if (answer.refused) {
+        said = { refused: answer.refused, attempt: answer.attempt };
+        picture = plain;
+        continue;
+      }
+      try {
+        const [large, seen] = await pictures(graph, answer.composition, [{ width: 1600 }, shown]);
+        [good, best, picture] = [answer.composition, large, seen];
+        said = { composition: good };
+        if (m.draft) URL.revokeObjectURL(m.draft);
+        m.draft = URL.createObjectURL(large);
+        m.title = good.title;
+      } catch (e) {
+        said = { refused: e.message, attempt: answer.composition };
+        picture = plain;
+      }
+      if (m.ctrl.signal.aborted) return null;
+    }
+    if (!good) throw new Error(`${agentName(agent)} wrote nothing that could be drawn: ${said.refused || 'try again.'}`);
+    const c = await keep(good, agent, wish, best);
+    leave();
+    return c;
+  } catch (e) {
+    if (m.ctrl.signal.aborted) return null;
+    m.failed = e.message;
+    changed('making');
+    return null;
+  }
+}
+export const forgive = () => {
+  if (making?.failed) making = null;
+};

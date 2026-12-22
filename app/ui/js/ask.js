@@ -36,6 +36,8 @@ function findAgents() {
   return asking;
 }
 const installed = map => AGENTS.filter(id => map && map[id] && map[id].installed === true);
+/** The agents that are on this computer. */
+export const agentsHere = async () => installed(knownAgents() || (await findAgents()));
 function usualAgent(map) {
   const have = installed(map), last = store.get('lastAgent', null);
   return have.includes(last) ? last : have[0] || null;

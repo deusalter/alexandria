@@ -239,6 +239,10 @@ html[data-surface=graph] body.hand-open .graph-stage { margin-right: 380px; }
 html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 272px; }
 .graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .2s ease; }
 #graph-host[data-state=ready] .graph-veil { opacity: 0; }
+/* The picture it wears stands there until the graph itself does, and goes once that has come over it. */
+.gv-pic { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+#graph-host[data-state=ready] .graph-veil:has(.gv-pic) { transition-delay: .4s; }
+.easel { position: fixed; left: 0; top: 0; width: 1600px; height: 1000px; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
 .gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; animation: gv-breathe 3.2s ease-in-out infinite; }
 @keyframes gv-breathe { 50% { opacity: .14; } }
 @media (prefers-reduced-motion: reduce) { .gv-name { animation: none; } #graph-host .graph-frame, .graph-veil { transition: none; } }
