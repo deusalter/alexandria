@@ -60,6 +60,12 @@ try {
     const faint = [];
     for (const [hash, sel] of [['#human-memory', '.nc-find'], ['#human-memory', '.db-write'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns-title']]) {
       await go(hash, sel);
+      // What the styles say is also what is drawn: the foot of the field looks another way once you are in it.
+      const foot = async () => { const r = await page.locator(sel).boundingBox(); return page.screenshot({ clip: { x: r.x + r.width / 2, y: r.y + r.height - 6, width: 40, height: sel === '.nc-find' ? 24 : 10 } }); };
+      await page.locator('#main').focus();
+      const without = await foot();
+      await page.locator(sel).focus();
+      if (without.equals(await foot())) faint.push(`${sel}: nothing is drawn`);
       for (const theme of ALL_THEMES) for (const light of ['day', 'night']) {
         await page.evaluate(([t, l]) => { window.AX.userSetTheme(t); window.AX.setLight(l); }, [theme, light]);
         await page.locator(sel).focus();
