@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { buildInvocationMcpConfig } from '../mcp/setup.mjs';
+import { buildInvocationMcpConfig, prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -352,31 +352,92 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
   };
 }
 
-export function buildAgentInvocation(agentId, bin, archiveDir, fullPrompt, { useMcp = true } = {}) {
-  const mcp = useMcp ? buildInvocationMcpConfig(agentId, archiveDir) : { args: [] };
+const STRIPPED_ENV_KEYS = new Set([
+  'ALEX_ARCHIVE',
+  'ALEXANDRIA_ARCHIVE',
+  'ALEX_ARCHIVE_DIR',
+  'ALEXANDRIA_ARCHIVE_DIR',
+]);
+
+/**
+ * Build a sanitized environment for spawned agent CLIs so the archive's path never appears
+ * in any environment variable passed to the child process.
+ */
+export function sanitizeChildEnv(baseEnv = process.env, archiveDir = null) {
+  const out = {};
+  const needles = [];
+  if (typeof archiveDir === 'string' && archiveDir.trim()) {
+    const resolved = path.resolve(archiveDir);
+    const fwd = resolved.replace(/\\/g, '/');
+    const isWin = process.platform === 'win32';
+    needles.push(isWin ? resolved.toLowerCase() : resolved);
+    if (fwd !== resolved) needles.push(isWin ? fwd.toLowerCase() : fwd);
+  }
+  const isWin = process.platform === 'win32';
+  for (const [k, v] of Object.entries(baseEnv || {})) {
+    if (v === undefined || v === null) continue;
+    if (STRIPPED_ENV_KEYS.has(k.toUpperCase())) continue;
+    const strVal = String(v);
+    if (needles.length > 0) {
+      const cmp = isWin ? strVal.toLowerCase() : strVal;
+      if (needles.some((n) => n && cmp.includes(n))) continue;
+    }
+    out[k] = strVal;
+  }
+  return out;
+}
+
+export const CODEX_DISABLED_FEATURES = [
+  'shell_tool',
+  'unified_exec',
+  'view_image',
+  'apps',
+  'plugins',
+  'hooks',
+  'computer_use',
+  'browser_use',
+];
+
+export function buildAgentInvocation(
+  agentId,
+  bin,
+  workDir,
+  fullPrompt,
+  { useMcp = true, mcpArgs = null, archiveDir = null } = {}
+) {
+  let effectiveMcpArgs = [];
+  if (Array.isArray(mcpArgs)) {
+    effectiveMcpArgs = mcpArgs;
+  } else if (useMcp) {
+    const mcp = buildInvocationMcpConfig(agentId, archiveDir || workDir);
+    effectiveMcpArgs = mcp.args;
+  }
 
   if (agentId === 'claude') {
+    const hasMcp = useMcp && effectiveMcpArgs.length > 0;
     const args = [
       ...bin.prefixArgs,
       '-p',
       '--output-format', 'stream-json',
       '--verbose',
       '--include-partial-messages',
-      // When MCP is attached, disable built-in filesystem tools so Claude reads the archive
-      // strictly through Alexandria's privacy-enforcing MCP server (never writing disk files).
-      // Avoid --permission-mode plan when MCP is attached so Claude doesn't refuse UI directives.
-      '--tools', useMcp ? '' : 'Read,Grep,Glob',
-      ...(useMcp ? [] : ['--permission-mode', 'plan']),
+      // Always disable all built-in filesystem and shell tools for Claude Code everywhere.
+      // Whatever the agent needs comes through the prompt or Alexandria's read-only MCP server.
+      '--tools', '',
       '--permission-prompts', 'none',
       '--no-session-persistence',
       '--disable-slash-commands',
       '--restricted',
-      ...(useMcp ? mcp.args : ['--strict-mcp-config']),
+      ...(hasMcp ? effectiveMcpArgs : ['--strict-mcp-config']),
     ];
     return { executable: bin.executable, args, stdinText: fullPrompt };
   }
 
   if (agentId === 'codex') {
+    const disableArgs = [];
+    for (const feat of CODEX_DISABLED_FEATURES) {
+      disableArgs.push('--disable', feat);
+    }
     const args = [
       ...bin.prefixArgs,
       'exec',
@@ -384,9 +445,13 @@ export function buildAgentInvocation(agentId, bin, archiveDir, fullPrompt, { use
       '--skip-git-repo-check',
       '--ephemeral',
       '--json',
+      '--ignore-user-config',
+      '--ignore-rules',
+      '--no-subagents',
+      ...disableArgs,
       '-c', 'approval_policy="never"',
-      ...mcp.args,
-      '-C', archiveDir,
+      ...effectiveMcpArgs,
+      '-C', workDir,
       '-',
     ];
     return { executable: bin.executable, args, stdinText: fullPrompt };
@@ -398,7 +463,7 @@ export function buildAgentInvocation(agentId, bin, archiveDir, fullPrompt, { use
       '--mode', 'plan',
       '--sandbox',
       '--output-format', 'stream-json',
-      ...mcp.args,
+      ...effectiveMcpArgs,
       `-p=${fullPrompt}`,
     ];
     return { executable: bin.executable, args, stdinText: null };
@@ -515,17 +580,23 @@ export function createStreamParser(agentId, onDelta, onCliError) {
 }
 
 /**
- * Stream a prompt through either the injected test runner or the real CLI binary.
+ * Stream a prompt through either an injected test runner or the real CLI binary.
+ *
+ * Every real CLI invocation across Alexandria goes through this single function:
+ * - Always runs inside a fresh empty temporary directory outside the archive, removed afterwards.
+ * - Never passes the archive's path in cwd, CLI arguments, environment variables, or MCP flags.
+ * - Disables all built-in filesystem/shell tools on Claude Code and Codex.
  */
 export async function streamAgentReply({
   agent,
   prompt,
-  archiveDir,
+  archiveDir = null,
   signal,
   onDelta,
   useMcp = true,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   runner = null,
+  bin = null,
 }) {
   const activeRunner = typeof runner === 'function' ? runner : customRunner;
 
@@ -586,159 +657,221 @@ export async function streamAgentReply({
     }
   }
 
-  let agentInfo = await probeSingleAgent(agent, false);
-  if (!agentInfo || !agentInfo.installed || !agentInfo.bin) {
-    agentInfo = await probeSingleAgent(agent, true);
+  let resolvedBin = bin;
+  if (!resolvedBin) {
+    let agentInfo = await probeSingleAgent(agent, false);
+    if (!agentInfo || !agentInfo.installed || !agentInfo.bin) {
+      agentInfo = await probeSingleAgent(agent, true);
+    }
+    if (!agentInfo || !agentInfo.installed || !agentInfo.bin) {
+      const info = classifyCliError(agent, { installed: false });
+      const err = new Error(info.message);
+      err.errorCode = info.code;
+      err.statusCode = 503;
+      throw err;
+    }
+    resolvedBin = agentInfo.bin;
   }
-  if (!agentInfo || !agentInfo.installed || !agentInfo.bin) {
-    const info = classifyCliError(agent, { installed: false });
-    const err = new Error(info.message);
-    err.errorCode = info.code;
-    err.statusCode = 503;
+
+  if (signal?.aborted) {
+    const err = new Error('Stopped before the reply finished.');
+    err.errorCode = 'stopped';
+    err.aborted = true;
+    err.partialText = '';
     throw err;
   }
 
-  const invocation = buildAgentInvocation(agent, agentInfo.bin, archiveDir, prompt, { useMcp });
+  const resolvedArchiveDir = typeof archiveDir === 'string' && archiveDir.trim()
+    ? path.resolve(archiveDir)
+    : null;
+  const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-'));
+  let mcpSession = null;
 
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      const err = new Error('Stopped before the reply finished.');
-      err.errorCode = 'stopped';
-      err.aborted = true;
-      err.partialText = '';
-      reject(err);
-      return;
+  try {
+    if (useMcp && resolvedArchiveDir) {
+      mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir);
     }
 
-    let child;
-    try {
-      child = spawn(invocation.executable, invocation.args, {
-        cwd: archiveDir,
-        shell: false,
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-    } catch (err) {
-      const info = classifyCliError(agent, { cliError: err?.message || String(err) });
-      const wrapped = new Error(info.message);
-      wrapped.errorCode = info.code;
-      reject(wrapped);
-      return;
+    const invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {
+      useMcp: Boolean(mcpSession?.inlineSupported),
+      mcpArgs: mcpSession?.args || [],
+    });
+
+    // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.
+    if (resolvedArchiveDir) {
+      const isWin = process.platform === 'win32';
+      const normArch = isWin ? resolvedArchiveDir.toLowerCase() : resolvedArchiveDir;
+      const normArchFwd = normArch.replace(/\\/g, '/');
+      const normWork = isWin ? path.resolve(emptyWorkDir).toLowerCase() : path.resolve(emptyWorkDir);
+      if (normWork === normArch || normWork.startsWith(normArch + path.sep)) {
+        throw new Error('Refusing to start agent inside the archive directory.');
+      }
+      for (const arg of invocation.args) {
+        // Antigravity passes the user prompt via -p=<prompt>; check only non-prompt CLI arguments.
+        if (agent === 'antigravity' && String(arg).startsWith('-p=')) continue;
+        const cmp = isWin ? String(arg).toLowerCase() : String(arg);
+        if (cmp.includes(normArch) || cmp.includes(normArchFwd)) {
+          throw new Error('Refusing to pass the archive path in agent CLI arguments.');
+        }
+      }
     }
 
-    let settled = false;
-    let timedOut = false;
-    let cliError = '';
-    let stderrBuf = '';
-    let lineBuf = '';
-    const stdoutDecoder = new StringDecoder('utf8');
-    const stderrDecoder = new StringDecoder('utf8');
+    const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
 
-    const parser = createStreamParser(
-      agent,
-      (deltaText) => {
-        if (typeof onDelta === 'function') onDelta(deltaText);
-      },
-      (errMsg) => {
-        if (!cliError) cliError = errMsg;
-      }
-    );
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      if (signal) signal.removeEventListener('abort', onAbort);
-    };
-
-    const finishResolve = (val) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(val);
-    };
-
-    const finishReject = (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    };
-
-    const onAbort = () => {
-      killProcessTree(child);
-      const err = new Error('Stopped before the reply finished.');
-      err.errorCode = 'stopped';
-      err.aborted = true;
-      err.partialText = parser.getText();
-      finishReject(err);
-    };
-    if (signal) signal.addEventListener('abort', onAbort, { once: true });
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      timedOut = true;
-      killProcessTree(child);
-    }, timeoutMs);
-
-    child.stdout.on('data', (chunk) => {
-      if (settled) return;
-      lineBuf += stdoutDecoder.write(chunk);
-      let nlIdx;
-      while ((nlIdx = lineBuf.indexOf('\n')) !== -1) {
-        const line = lineBuf.slice(0, nlIdx);
-        lineBuf = lineBuf.slice(nlIdx + 1);
-        parser.handleLine(line);
-      }
-    });
-
-    child.stderr.on('data', (chunk) => {
-      if (stderrBuf.length < 16_384) stderrBuf += stderrDecoder.write(chunk);
-    });
-
-    child.stdin.on('error', () => {});
-    if (invocation.stdinText !== null && invocation.stdinText !== undefined) {
-      child.stdin.end(invocation.stdinText, 'utf8');
-    } else {
-      child.stdin.end();
-    }
-
-    child.on('error', (err) => {
-      const info = classifyCliError(agent, { cliError: err?.message || String(err), stderr: stderrBuf });
-      const wrapped = new Error(info.message);
-      wrapped.errorCode = info.code;
-      wrapped.partialText = parser.getText();
-      finishReject(wrapped);
-    });
-
-    child.on('close', (code) => {
-      if (settled) return;
-      lineBuf += stdoutDecoder.end();
-      const stderrTail = stderrDecoder.end();
-      if (stderrTail && stderrBuf.length < 16_384) stderrBuf += stderrTail;
-      if (lineBuf.trim()) {
-        parser.handleLine(lineBuf);
-        lineBuf = '';
+    return await new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        const err = new Error('Stopped before the reply finished.');
+        err.errorCode = 'stopped';
+        err.aborted = true;
+        err.partialText = '';
+        reject(err);
+        return;
       }
 
-      if (timedOut) {
-        const info = classifyCliError(agent, { timedOut: true });
-        const err = new Error(info.message);
-        err.errorCode = info.code;
+      let child;
+      try {
+        child = spawn(invocation.executable, invocation.args, {
+          cwd: emptyWorkDir,
+          env: childEnv,
+          shell: false,
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+      } catch (err) {
+        const info = classifyCliError(agent, { cliError: err?.message || String(err) });
+        const wrapped = new Error(info.message);
+        wrapped.errorCode = info.code;
+        reject(wrapped);
+        return;
+      }
+
+      let settled = false;
+      let timedOut = false;
+      let cliError = '';
+      let stderrBuf = '';
+      let lineBuf = '';
+      const stdoutDecoder = new StringDecoder('utf8');
+      const stderrDecoder = new StringDecoder('utf8');
+
+      const parser = createStreamParser(
+        agent,
+        (deltaText) => {
+          if (typeof onDelta === 'function') onDelta(deltaText);
+        },
+        (errMsg) => {
+          if (!cliError) cliError = errMsg;
+        }
+      );
+
+      const detachChild = () => {
+        try { child.stdin?.destroy(); } catch {}
+        try { child.stdout?.destroy(); } catch {}
+        try { child.stderr?.destroy(); } catch {}
+        try { child.unref(); } catch {}
+      };
+
+      const cleanup = () => {
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+
+      const finishResolve = (val) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(val);
+      };
+
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+
+      const onAbort = () => {
+        killProcessTree(child);
+        detachChild();
+        const err = new Error('Stopped before the reply finished.');
+        err.errorCode = 'stopped';
+        err.aborted = true;
         err.partialText = parser.getText();
         finishReject(err);
-        return;
+      };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        timedOut = true;
+        killProcessTree(child);
+        detachChild();
+      }, timeoutMs);
+      timer.unref();
+
+      child.stdout.on('data', (chunk) => {
+        if (settled) return;
+        lineBuf += stdoutDecoder.write(chunk);
+        let nlIdx;
+        while ((nlIdx = lineBuf.indexOf('\n')) !== -1) {
+          const line = lineBuf.slice(0, nlIdx);
+          lineBuf = lineBuf.slice(nlIdx + 1);
+          parser.handleLine(line);
+        }
+      });
+
+      child.stderr.on('data', (chunk) => {
+        if (stderrBuf.length < 16_384) stderrBuf += stderrDecoder.write(chunk);
+      });
+
+      child.stdin.on('error', () => {});
+      if (invocation.stdinText !== null && invocation.stdinText !== undefined) {
+        child.stdin.end(invocation.stdinText, 'utf8');
+      } else {
+        child.stdin.end();
       }
 
-      const fullText = parser.getText();
-      if (!fullText.trim() || (code && code !== 0 && cliError)) {
-        const info = classifyCliError(agent, { code, cliError, stderr: stderrBuf });
-        const err = new Error(info.message);
-        err.errorCode = info.code;
-        err.partialText = fullText;
-        finishReject(err);
-        return;
-      }
+      child.on('error', (err) => {
+        const info = classifyCliError(agent, { cliError: err?.message || String(err), stderr: stderrBuf });
+        const wrapped = new Error(info.message);
+        wrapped.errorCode = info.code;
+        wrapped.partialText = parser.getText();
+        finishReject(wrapped);
+      });
 
-      finishResolve(fullText);
+      child.on('close', (code) => {
+        if (settled) return;
+        lineBuf += stdoutDecoder.end();
+        const stderrTail = stderrDecoder.end();
+        if (stderrTail && stderrBuf.length < 16_384) stderrBuf += stderrTail;
+        if (lineBuf.trim()) {
+          parser.handleLine(lineBuf);
+          lineBuf = '';
+        }
+
+        if (timedOut) {
+          const info = classifyCliError(agent, { timedOut: true });
+          const err = new Error(info.message);
+          err.errorCode = info.code;
+          err.partialText = parser.getText();
+          finishReject(err);
+          return;
+        }
+
+        const fullText = parser.getText();
+        if (!fullText.trim() || (code && code !== 0 && cliError)) {
+          const info = classifyCliError(agent, { code, cliError, stderr: stderrBuf });
+          const err = new Error(info.message);
+          err.errorCode = info.code;
+          err.partialText = fullText;
+          finishReject(err);
+          return;
+        }
+
+        finishResolve(fullText);
+      });
     });
-  });
+  } finally {
+    if (mcpSession) await mcpSession.cleanup().catch(() => {});
+    await fs.rm(emptyWorkDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }).catch(() => {});
+  }
 }

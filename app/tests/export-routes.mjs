@@ -303,18 +303,20 @@ try {
     });
     assert.equal(rebindStatus, 403);
 
-    // 5. Windows UNC / remote share rejected on backup and settings
-    const uncBackup = await fetch(`${baseUrl}/api/backup`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ destDir: '\\\\evil.example\\share\\backups' }),
-    });
-    assert.equal(uncBackup.status, 400);
+    // 5. Windows UNC / remote share (including mixed slashes) rejected on backup and settings
+    for (const badShare of ['\\\\evil.example\\share\\backups', '//evil.example/share/backups', '\\/evil.example\\share', '/\\evil.example/share']) {
+      const uncBackup = await fetch(`${baseUrl}/api/backup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ destDir: badShare }),
+      });
+      assert.equal(uncBackup.status, 400, `Expected 400 for UNC path ${badShare}`);
+    }
 
     const uncSettings = await fetch(`${baseUrl}/api/backup/settings`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder: '//evil.example/share/backups' }),
+      body: JSON.stringify({ folder: '\\/evil.example\\share\\backups' }),
     });
     assert.equal(uncSettings.status, 400);
   });
@@ -417,6 +419,128 @@ try {
     assert.equal(recRes.status, 200);
     const recData = await recRes.json();
     assert.equal(recData.recovered, false);
+  });
+
+  await check('Live restore succeeds repeatedly under simultaneous /api/search, /api/corpus.js, /api/notes/*, and PUT /api/state (including application/x-zip-compressed)', async () => {
+    // Seed a linked note so /api/notes/tree and /api/notes/list open .alexandria/notes.db too
+    await fs.mkdir(safeResolve(archiveDir, 'memory', 'notes'), { recursive: true });
+    await fs.writeFile(safeResolve(archiveDir, 'memory', 'notes', 'harbour.md'), '# Harbour\n\nNotes on [[tide]].\n', 'utf8');
+
+    const bkRes = await fetch(`${baseUrl}/api/backup`, { method: 'POST' });
+    assert.equal(bkRes.status, 200);
+    const bkBuf = Buffer.from(await bkRes.arrayBuffer());
+
+    let stopTraffic = false;
+    const trafficErrors = [];
+    let completedReads = 0;
+    let completedSaves = 0;
+
+    const readWorker = async (url) => {
+      while (!stopTraffic) {
+        try {
+          const r = await fetch(url);
+          if (r.status !== 200) {
+            const txt = await r.text();
+            trafficErrors.push(`${url} -> ${r.status}: ${txt.slice(0, 120)}`);
+          } else {
+            await r.arrayBuffer();
+            completedReads++;
+          }
+        } catch (err) {
+          trafficErrors.push(`${url} threw: ${err.message}`);
+        }
+      }
+    };
+
+    const saveWorker = async () => {
+      let n = 0;
+      while (!stopTraffic) {
+        n++;
+        try {
+          const r = await fetch(`${baseUrl}/api/state`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: 'liveTick', value: n }),
+          });
+          if (r.status !== 200) {
+            const txt = await r.text();
+            trafficErrors.push(`PUT /api/state -> ${r.status}: ${txt.slice(0, 120)}`);
+          } else {
+            await r.arrayBuffer();
+            completedSaves++;
+          }
+        } catch (err) {
+          trafficErrors.push(`PUT /api/state threw: ${err.message}`);
+        }
+      }
+    };
+
+    const workers = [
+      readWorker(`${baseUrl}/api/search?q=coast`),
+      readWorker(`${baseUrl}/api/corpus.js`),
+      readWorker(`${baseUrl}/api/notes/tree`),
+      readWorker(`${baseUrl}/api/notes/list`),
+      saveWorker(),
+    ];
+
+    try {
+      // Let background traffic warm up SQLite connections before restoring
+      await new Promise((r) => setTimeout(r, 120));
+      for (let i = 0; i < 6; i++) {
+        const ct = i % 2 === 0 ? 'application/x-zip-compressed' : 'application/zip';
+        const r = await fetch(`${baseUrl}/api/backup/restore`, {
+          method: 'POST',
+          headers: { 'Content-Type': ct },
+          body: bkBuf,
+        });
+        assert.equal(r.status, 200, `Restore #${i + 1} (${ct}) failed with ${r.status}: ${r.status !== 200 ? await r.text() : ''}`);
+        const payload = await r.json();
+        assert.equal(payload.ok, true);
+      }
+    } finally {
+      stopTraffic = true;
+      await Promise.all(workers);
+    }
+
+    assert.ok(completedReads > 0, 'Expected concurrent reads to complete during restore test');
+    assert.ok(completedSaves > 0, 'Expected concurrent state saves to complete during restore test');
+    assert.deepEqual(trafficErrors, [], `Concurrent traffic hit errors during restore: ${trafficErrors.slice(0, 5).join('; ')}`);
+  });
+
+  await check('GET /api/backup/list resolves the current backup tag after an archive folder is moved', async () => {
+    const movedDir = path.join(tmpRoot, 'moved-archive');
+    const movedBackups = path.join(tmpRoot, 'moved-backups');
+    await ensureArchiveLayout(movedDir);
+    // Simulate a backup-settings.json carried over from a different earlier path
+    await atomicWriteJson(safeResolve(movedDir, 'backup-settings.json'), {
+      enabled: false,
+      folder: movedBackups,
+      keepDaily: 7,
+      keepWeekly: 4,
+      keepMonthly: 12,
+      archiveId: 'old-location-111111',
+    });
+
+    const movedSrv = await startServer({ archiveDir: movedDir, port: 0 });
+    try {
+      const mUrl = `http://${movedSrv.host}:${movedSrv.port}`;
+      const mHeaders = { 'X-Alexandria-Token': movedSrv.token };
+      const saveRes = await rawFetch(`${mUrl}/api/backup`, {
+        method: 'POST',
+        headers: { ...mHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ save: true }),
+      });
+      assert.equal(saveRes.status, 200);
+      const saved = await saveRes.json();
+
+      const listRes = await rawFetch(`${mUrl}/api/backup/list`, { headers: mHeaders });
+      assert.equal(listRes.status, 200);
+      const listed = await listRes.json();
+      assert.equal(listed.backups.length, 1, 'Moved archive should see its newly created backup in /api/backup/list');
+      assert.equal(listed.backups[0].filename, saved.filename);
+    } finally {
+      await movedSrv.close();
+    }
   });
 
   await check('createArchiveBackup succeeds under concurrent state.json writes', async () => {
