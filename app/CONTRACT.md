@@ -123,7 +123,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
 | `GET /api/notes/tree` | `?folder=&includeAttachments=true&sync=0` | One-level folder listing: `{ root, folder, allowAgents, trail, folders: [{ path, name, notes, folders, attachments, words, updated, allowAgents }], files, counts }` |
 | `GET /api/notes/list` | `?folder=&recursive=true&tag=&kind=&q=&sort=&limit=&offset=` | `{ total, limit, offset, notes: [{ id, path, folder, title, opening, words, updated, mtimeMs, allowAgents, match? }] }`; `q=` searches titles first then body words |
-| `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text or binary metadata, outgoing links, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
+| `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text or binary metadata, outgoing links with the `title` and `opening` of the note each leads to, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
 | `POST /api/notes/file` | `{ path?, folder?, title?, content? }` | `201 { note }`; calling with only `{ folder }` creates `Untitled.md` (or `Untitled 2.md` …) with `title: ""` |
 | `PUT /api/notes/file` | `{ path, content, expectedMtimeMs? }` | `{ note }` saved verbatim (`409` on mtime conflict, `422` on non-UTF-8 file) |
 | `DELETE /api/notes/file`, `POST /api/notes/trash` | `?path=` / `{ path }` | `{ trashed: { id, originalPath, trashRelPath, isDir, trashedAt } }` |
