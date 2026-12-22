@@ -7,7 +7,7 @@ import { h } from '../js/dom.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
 
 const MARK = /<!--\s*ax-quote\s[^\r\n]*?-->/g, attr = (s, name) => new RegExp('\\s' + name + '="([^"]*)"').exec(s)?.[1] || '';
-export const marksIn = (text, at = 0) => [...text.matchAll(MARK)].map((m) => ({ from: at + m.index, to: at + m.index + m[0].length, raw: m[0], work: attr(m[0], 'work'), text: attr(m[0], 'text'), block: attr(m[0], 'block') }));
+export const marksIn = (text, at = 0) => [...text.matchAll(MARK)].map((m) => ({ from: at + m.index, to: at + m.index + m[0].length, raw: m[0], work: attr(m[0], 'work'), text: attr(m[0], 'text'), block: attr(m[0], 'block'), start: Number(attr(m[0], 'start')) || 0, end: Number(attr(m[0], 'end')) || 0 }));
 const plain = (s) => s.normalize('NFC').replace(/[‘’‛]/g, "'").replace(/[“”„]/g, '"').replace(/[–—]/g, '-').replace(/[*_]/g, '').replace(/\s+/g, ' ').trim();
 // Leaving words out with an ellipsis, and putting your own in square brackets, are fair in a quotation.
 export function fair(yours, book) {
@@ -15,10 +15,16 @@ export function fair(yours, book) {
   for (const part of plain(yours).toLowerCase().split(/\s*(?:\[[^\]]*\]|…|\. ?\. ?\.)\s*/)) { const p = part.replace(/^[\s,;:.]+|[\s,;:.]+$/g, ''); if (!p) continue; const i = all.indexOf(p, at); if (i < 0) return false; any = true; at = i + p.length; }
   return any;
 }
-// The words that differ, between what is the same at either end.
-export function between(yours, book) {
-  const a = yours.split(/\s+/), b = book.split(/\s+/), same = (x, y) => plain(x) === plain(y); let i = 0, j = 0; while (i < a.length && i < b.length && same(a[i], b[i])) i++; while (j < a.length - i && j < b.length - i && same(a.at(-1 - j), b.at(-1 - j))) j++;
-  return [b.slice(0, i).join(' '), b.slice(i, b.length - j).join(' '), b.slice(b.length - j).join(' ')];
+// The book's words, in runs: [words, whether yours lack them].
+export function unlike(yours, book) {
+  const key = (w) => plain(w).toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''), a = yours.split(/\s+/).map(key), words = book.split(/\s+/).filter(Boolean), b = words.map(key); if (a.length * b.length > 4e5) return [[book, false]];
+  const L = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1)); for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = []; let i = 0; b.forEach((w, j) => { while (i < a.length && a[i] !== w && L[i + 1][j] >= L[i][j + 1] && L[i + 1][j] === L[i][j] && L[i][j] > L[i][j + 1]) i++; const same = i < a.length && a[i] === w && L[i][j] === L[i + 1][j + 1] + 1; if (same) i++; const last = out.at(-1); if (last && last[1] === !same) last[0] += ' ' + words[j]; else out.push([words[j], !same]); });
+  return out;
+}
+// The book's words as they stand in your sentence: with your capital at the beginning, and your comma or full stop at the end.
+export function fitted(yours, book) {
+  const a = yours.trim(), first = a[0] && a[0] !== book[0] && a[0].toLowerCase() === book[0].toLowerCase() ? a[0] : book[0], end = /[.,]$/.exec(a)?.[0] || ''; return first + book.slice(1).replace(/[.,]$/, (x) => end || x) + (end && !/[.,!?;:]$/.test(book) ? end : '');
 }
 // Where the quoted words before a mark stand: the lines of a block quotation, or what is between the last quotation marks.
 export function wordsBefore(state, m) {
@@ -31,7 +37,7 @@ export function wordsBefore(state, m) {
   const own = before.lastIndexOf('-->') + 1, close = Math.max(before.lastIndexOf('”'), before.lastIndexOf('"')); if (close < own) return null; const open = before[close] === '”' ? before.lastIndexOf('“', close) : before.lastIndexOf('"', close - 1); return open < own ? null : { from: line.from + open + 1, to: line.from + close, block: false };
 }
 
-// room: { id, A, api, root, view(), say(text), readAt(work, textId, block) }
+// room: { id, A, api, root, view(), say(text), readAt(work, { text, block, start, end }) }
 export function makeQuoting(room) {
   let dead = false, timer = 0, turn = 0; const known = new Map();
   const told = StateEffect.define(), scan = (state) => sections(state).flatMap((s) => { if (s.kind !== 'chapter') return []; const t = bodyOf(state, s); return t.includes('ax-quote') ? marksIn(t, s.body) : []; });
@@ -58,8 +64,8 @@ export function makeQuoting(room) {
     const view = room.view(); if (dead || !view) return; const state = view.state, list = state.field(marks), now = ++turn; if (!list.length) return;
     const by = new Map(); for (const m of list) { const s = section(state, indexAt(state, m.from)); by.set(s.n, s); }
     for (const [n, s] of by) { const text = bodyOf(state, s); if (known.get(n)?.text === text) continue; try { known.set(n, { text, results: (await room.api('POST', '/api/scholar/quotations/verify', { markdown: text, includeRecords: false })).results }); } catch { return; } if (dead || now !== turn) return; }
-    if (view.state.doc !== state.doc) return ask(200); let i = 0; const next = [];
-    for (const [n, s] of by) for (const r of known.get(n).results) { const m = list.find((x) => x.from === s.body + r.location.start); if (m) next[i++] = { ...m, book: r.expected, state: r.status === 'source_missing' ? 'gone' : !r.actual ? 'alone' : r.status === 'changed' && !fair(r.actual, r.expected || '') ? 'changed' : 'same' }; }
+    if (view.state.doc !== state.doc) return ask(200); const next = [];   // told in the order they stand in the chapter
+    for (const [n, s] of by) { const mine = list.filter((m) => m.from >= s.body && m.to <= s.end), said = known.get(n).results; if (mine.length === said.length) mine.forEach((m, i) => { const r = said[i]; next.push({ ...m, book: r.expected, state: r.status === 'source_missing' ? 'gone' : !r.actual ? 'alone' : r.status === 'changed' && !fair(r.actual, r.expected || '') ? 'changed' : 'same' }); }); }
     next.sort((a, b) => a.from - b.from); if (next.length === list.length && next.some((m, k) => m.state !== list[k].state || m.book !== list[k].book)) { view.dispatch({ effects: told.of(next) }); look(); }
   }
 
@@ -69,12 +75,12 @@ export function makeQuoting(room) {
   function look() {
     const view = room.view(); if (dead || !view) return; const r = view.state.selection.main, here = view.hasFocus || box.contains(document.activeElement); let m = null, w = null;
     if (here && r.empty) for (const x of view.state.field(marks)) { if (x.state !== 'changed') continue; const y = wordsBefore(view.state, x); if (y && r.head >= y.from && r.head <= y.to) { m = x; w = y; break; } }
-    if (!m) { shut = null; on = null; box.hidden = true; return; } if (shut === m.raw) return; on = m; const mine = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), [a, b, c] = between(mine, m.book);
-    words.replaceChildren(a, a && b ? ' ' : '', b ? h('mark', null, b) : '', c && (a || b) ? ' ' : '', c); acts.replaceChildren(act('Read', () => read(m)), act('Put right', () => right(m))); box.hidden = false; place(view);
+    if (!m) { shut = null; on = null; box.hidden = true; return; } if (shut === m.raw) return; on = m; const mine = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, '');
+    words.replaceChildren(...unlike(mine, m.book).flatMap(([t, new_], i) => [i ? ' ' : '', new_ ? h('mark', null, t) : t])); acts.replaceChildren(act('Read', () => read(m)), act('Put right', () => right(m))); box.hidden = false; place(view);
   }
   function place(view) { view.requestMeasure({ key: box, read: () => { const w = on && wordsBefore(view.state, on); return { c: w && view.coordsAtPos(w.to), t: w && view.coordsAtPos(w.from), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), H: box.offsetHeight }; }, write: ({ c, t, r, s, H }) => { if (box.hidden || !c || !t) return; const over = c.bottom + 6 + H > r.bottom - 60; box.style.visibility = c.bottom < r.top || t.top > r.bottom ? 'hidden' : ''; box.style.left = s.left - r.left + 'px'; box.style.top = (over ? t.top - H - 6 : c.bottom + 6) - r.top + 'px'; } }); }
-  function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const insert = w.block ? m.book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : m.book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
-  function read(m) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, m.text, m.block); }
+  function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const book = fitted(view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), m.book), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
+  function read(m) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, m); }
 
   // ---- taking one in ----
   // Within the line when it is short, on its own when it is long or verse. The book becomes a source by being quoted.
