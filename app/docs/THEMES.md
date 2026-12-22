@@ -21,6 +21,7 @@ import * as kit from '../../js/theme-kit.js';
 | `kit.registerTheme(manifest)` | below |
 | `kit.A`, `kit.AGENTS`, `kit.agentName(id)`, `kit.date(iso)` | the archive in memory, the three agents, a date in words |
 | `kit.h(tag, attrs, ...children)`, `kit.esc`, `kit.md`, `kit.lead(text, words)` | an element; escaped text; text with `*italics*`; the first sentences of a longer text. `style` objects take custom properties |
+| `kit.picture(address, attrs)`, `kit.hasPicture(work)` | a picture out of the archive, as an `img`; its address wants the secret of this run, so never write it into a `src` yourself. Whether a book wears one |
 | `kit.state` | `theme`, `light`, `route`: read only |
 | `kit.scale` | 1 up to 1600 px wide, then larger, to 1.5 at 2560×1440; the same number as `--ax-scale` |
 | `kit.store`, `kit.go(hash)`, `kit.openLabel(work)`, `kit.lastText(place)`, `kit.currentTheme()` | what the interface remembers; going somewhere; what Open says; the text last open |

@@ -10,12 +10,12 @@
        bend           a shelf that is an arc: its radius in widths of the page; look.arc(below) is that arc as a path
        row(at, look)  adds to a row what stands behind its books or under them; look also has floor, top, wide and runs [{ x, end }], one for a group
        lit(books, look)  after books were drawn or another was chosen: [{ el, w, b }] of those on the page
-       title(w, h)    the room a title has in a cell, in units: { wide, high, sizes, leading, lines }; look.size(book) is then its size, the same for nearly all of a page
+       title(w, h)    the room a title has in a cell, in units: { wide, high, sizes, leading, lines }; look.size(book) is then its size, the same for nearly all of a page, and look.name(book) its words
        draw(w, b, look)  what is in a cell b.w by b.h
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
-import { beside, layGrid, plan } from './shelf-plan.js';
+import { beside, layGrid, linesOf, plan } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
@@ -51,6 +51,14 @@ export function fitTitle(title, room, height, u, measure, sizes = [40, 34, 28, 2
   }
   return sizes.at(-1) * u;
 }
+/** A title too long for its room even when small: up to its colon if that is enough, or as many words as fit and three dots. */
+export function shorten(title, room, height, px, measure, leading = 1.12) {
+  const most = Math.max(1, Math.floor(height / (px * leading) + .05)), fits = text => linesOf(text, px, room * .92, measure) <= most;
+  if (fits(title)) return title;
+  const head = title.split(/\s*[:;(]\s*/)[0]; if (head.length > 3 && fits(head)) return head;
+  const words = title.split(/\s+/); while (words.length > 1 && !fits(words.join(' ') + '…')) words.pop();
+  return words.join(' ').replace(/[\s,;:.–—-]+$/, '') + '…';
+}
 
 export function grid(el, ctx, { least, most, tall, grow, good, across, down, head, middle, title, ...how }) {
   // One size for a page of titles: the largest that all but the longest can have. Those are set smaller.
@@ -58,6 +66,7 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
     const b = p.rows[0].books[0], { u } = look, at = title(b.w / u, b.h / u), own = w => fitTitle(titleOf(w), at.wide * u, at.high * u, u, look.measure, at.sizes || sizesFor(b.w / u), at.leading, at.lines);
     const sizes = all.map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
     look.size = w => Math.min(usual, own(w));
+    const least = (at.sizes || sizesFor(b.w / u)).at(-1) * u; look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
   };
   const low = o => (ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
   stand(el, ctx, { ...how, ready: title && sizing, lay: o => layGrid({ ...o, least, most, tall, grow, good, across, down, head, middle, ...low(o) }) });
@@ -161,7 +170,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
-  const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2'));
+  const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2')); faces.push('17px ' + getComputedStyle(el).getPropertyValue('--f-label')); // the letters or years beside it are set in that
   Promise.all(faces.map(f => document.fonts.load(f))).catch(() => {}).then(() => {
     if (!el.isConnected) return;
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));

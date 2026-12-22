@@ -26,7 +26,7 @@ const came = w => String(w.acquired || w.started || '');
 const century = y => (y < 0 ? 'Before our era' : y < 500 ? 'Antiquity' : y < 1500 ? 'Middle ages' : y < 1700 ? Math.floor(y / 100) + '00s' : Math.floor(y / 20) * 20 + '');
 /** name, how two compare, and the name of the group one belongs to. */
 const ORDERS = {
-  acquired: ['as they came', (a, b) => came(a).localeCompare(came(b)) || byTitle(a, b), w => came(w).slice(0, 4)],
+  acquired: ['by date added', (a, b) => came(a).localeCompare(came(b)) || byTitle(a, b), w => came(w).slice(0, 4)],
   author: ['by author', (a, b) => last(a, author(a)) - last(b, author(b)) || author(a).localeCompare(author(b)) || byTitle(a, b), w => (author(w) ? letter(author(w)) : isManuscript(w) ? 'Yours' : 'No author')],
   title: ['by title', byTitle, w => letter(filed(w))],
   year: ['by year', (a, b) => last(a, Number.isFinite(a.year)) - last(b, Number.isFinite(b.year)) || (Number.isFinite(a.year) && !isManuscript(a) ? a.year - b.year : 0) || byTitle(a, b), w => (isManuscript(w) ? 'Yours' : Number.isFinite(w.year) ? century(w.year) : 'No year')],
@@ -157,13 +157,11 @@ export function mount(main, r, app) {
   slot('shelf', shelf, ctx, plainShelf);
   hold();
 
-  // One Tab stop for the shelf, however many books a theme draws, and one for each button that turns it:
-  // arrows choose, Enter opens.
-  const PAGERS = '.luc-more, .gl-pg-btn, .hb-pg, .p-pg, .sv-edge-turn, .sv-bay-btn';
+  // One Tab stop for the shelf, however many books a theme draws: arrows choose, Enter opens.
   shelf.tabIndex = 0;
   shelf.setAttribute('role', 'listbox');
   shelf.setAttribute('aria-label', 'Your books');
-  const tame = () => shelf.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])').forEach(el => { if (!el.matches(PAGERS)) el.tabIndex = -1; });
+  const tame = () => shelf.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])').forEach(el => { el.tabIndex = -1; });
   tame();
   const watch = new MutationObserver(tame);
   watch.observe(shelf, { childList: true, subtree: true });

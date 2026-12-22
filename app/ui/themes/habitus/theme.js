@@ -413,7 +413,7 @@ function daysAgo(iso, todayIso) {
 }
 
 function workSVG(w, todayIso, size) {
-  const key = 'w:' + w.id + ':' + size;
+  const key = ['w', w.id, size, w.annotationCount, w.lastOpened, w.progress, w.timesRead, w.status].join(':');
   if (svgCache.has(key)) return svgCache.get(key);
   const d = daysAgo(w.lastOpened, todayIso);
   const tissue = clamp(1 - d / 500, 0, 1), alive = d <= 21;
@@ -541,12 +541,12 @@ kit.registerTheme({
       const today = new Date().toISOString().slice(0, 10), { h } = kit;
       kit.grid(el, ctx, {
         spine: { font: 'italic 400 "Old Standard TT"' },
-        least: 124, most: 620, across: 14, down: 8, tall: w => w * .78 + 72,
-        title: w => ({ wide: w - 16, high: 42, leading: 1.18, lines: 2 }),
-        draw(w, b, { u, size: sizeOf }) {
-          const mine = kit.A.manuscripts.find(m => m.id === w.id), size = Math.round(b.w * .7), title = w.short || w.title || 'Untitled';
+        least: 124, most: 620, across: 14, down: 8, tall: w => w * .78 + 78,
+        title: w => ({ wide: w - 16, high: 47, leading: 1.18, lines: 2 }),
+        draw(w, b, { u, size: sizeOf, name }) {
+          const mine = kit.A.manuscripts.find(m => m.id === w.id), size = Math.round(b.w * .7);
           const body = h('span', { class: 'hb-body', style: { height: b.w * .78 + 'px' } }); if (!w.offered) body.innerHTML = mine ? colonySVG(mine, size) : workSVG(w, today, size);
-          return [body, h('span', { class: 'hb-title', style: { fontSize: sizeOf(w) + 'px' } }, title), h('span', { class: 'hb-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
+          return [body, h('span', { class: 'hb-title', style: { fontSize: sizeOf(w) + 'px' } }, name(w)), h('span', { class: 'hb-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
         },
       });
     },

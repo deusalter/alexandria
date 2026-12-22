@@ -6,16 +6,50 @@ const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44,
 const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
 const tok = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
 const ink = () => tok('--p-you', '#2337F0');
-const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 // Register Pixelfield with a dynamic URL so night mode opens its dark plate (?theme=night).
 // js/graph.js skips any id already registered by a theme, preserving this dynamic registration.
 
-function bar(c, w, tone, solidTo) {
-  const W = 37, H = 6; c.width = W; c.height = H;
-  const g = c.getContext('2d'); g.clearRect(0, 0, W, H); g.fillStyle = ink();
-  const len = Math.max(3, Math.round(W * w));
-  for (let x = 0; x < len; x++) for (let y = 0; y < H; y++) if (x < solidTo * len ? true : bayer(x, y) < tone) g.fillRect(x, y, 1, 1);
+// A book as a press would print it: two screens, blue for the dark and vermilion for the warm. At night the inks are the light.
+function print(c, tone, night) {
+  const { width: W, height: H } = c, g = c.getContext('2d'), out = g.createImageData(W, H), hex = v => [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
+  const paper = hex(tok('--leaf', '#E9E9E3')), blue = hex(ink()), red = hex(tok('--s-claude', '#E03516')), both = night ? blue.map((v, i) => Math.max(v, red[i])) : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const [dark, warm] = tone(x, y), a = (night ? 1 - dark : dark) > bayer(x, y), b = warm > bayer(x + 3, y + 5), v = a && b ? both : a ? blue : b ? red : paper, i = (y * W + x) * 4;
+    out.data[i] = v[0]; out.data[i + 1] = v[1]; out.data[i + 2] = v[2]; out.data[i + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+}
+/** The tones of a cover, its own black and white taken as the ends of the scale. */
+function tonesOf(img, W, H) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }), k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+  g.imageSmoothingQuality = 'high'; g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+  const d = g.getImageData(0, 0, W, H).data, l = new Float32Array(W * H);
+  for (let i = 0; i < l.length; i++) l[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
+  const by = [...l].sort((a, b) => a - b), lo = by[Math.floor(by.length * .03)], hi = Math.max(lo + .15, by[Math.floor(by.length * .97)]);
+  return (x, y) => { const i = y * W + x, v = Math.max(0, Math.min(1, (l[i] - lo) / (hi - lo))); return [1 - v, Math.max(0, (d[i * 4] - (d[i * 4 + 1] + d[i * 4 + 2]) / 2) / 255 * 1.5)]; };
+}
+/** A book without a picture gets a sheet of its own by its name: a coast, hills, rings on water, rain or a rising sun. */
+function sheet(id, W, H) {
+  let n = [...id].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261) ^ 0x5bd1e995; const r = () => ((n = Math.imul(n ^ n >>> 15, 2246822507) >>> 0) / 4294967296); r(); r();
+  const kind = Math.floor(r() * 5), x0 = W * (.2 + r() * .6), y0 = H * (.2 + r() * .55), R = W * (.13 + r() * .16), k = 5 + Math.floor(r() * 5), p = r() * 6, lean = (r() - .5) * .9, flip = r() < .5;
+  if (kind === 1) return (x, y) => { const row = Math.floor(k * .8), at = Array.from({ length: row }, (_, i) => H * (.34 + .66 * i / row) + Math.sin(x / W * (3 + i) + p + i * 2.1) * H * .07 + Math.sin(x / W * 11 + i) * H * .015).filter(v => y > v).length; return [at ? .1 + .8 * at / row : .04, !at && Math.hypot(x - x0, y - H * .2) < R ? 1 : at === 1 ? .35 : 0]; };
+  if (kind === 2) return (x, y) => { const d = Math.hypot(x - x0, (y - y0) * 1.15); return [d < R * .9 ? 0 : .34 + .36 * Math.sin(d / W * k * 5 + p) + .12 * y / H, d < R * .9 ? 1 : 0]; };
+  if (kind === 3) return (x, y) => { const s = x + y * lean, band = Math.abs(y - y0 - Math.sin(x / W * 5 + p) * H * .05) < H * .09; return [(Math.floor(s / W * k * 2.2) % 2 ? .82 : .12) * (band ? .25 : 1), band ? .85 : 0]; };
+  if (kind === 4) return (x, y) => { const hy = H * (flip ? .74 : .62), a = Math.atan2(hy - y, x - x0), d = Math.hypot(x - x0, y - hy); return y > hy ? [.72 + .2 * Math.sin(y * .7), Math.abs(x - x0) < R * .8 && y % 5 < 2 ? .8 : 0] : [d < R ? 0 : Math.floor((a / Math.PI + 1) * k * 2) % 2 ? .5 : .08, d < R ? 1 : 0]; };
+  return coast(id, W, H);
+}
+/** A coast by a book's name. */
+function coast(id, W, H) {
+  let n = [...id].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261); const r = () => ((n = Math.imul(n ^ n >>> 15, 2246822507) >>> 0) / 4294967296);
+  const sea = H * (.38 + r() * .3), sx = W * (.2 + r() * .6), sy = sea * (.35 + r() * .5), sr = W * (.1 + r() * .2), f = .05 + r() * .09, p = r() * 6, side = r() < .5, reach = .35 + r() * .5, big = H * (.08 + r() * .22);
+  return (x, y) => {
+    const sun = Math.hypot(x - sx, y - sy) < sr, q = (side ? x : W - x) / W, land = y > sea - big * Math.max(0, 1 - q / reach) * (.8 + .2 * Math.sin(q * 23 + p)) && q < reach && y < sea + 1;
+    if (land) return [.86, 0];
+    if (y < sea) return [.06 + .3 * (1 - y / sea), sun ? .95 : .1 * y / sea];
+    const t = (y - sea) / (H - sea); return [.26 + .5 * t + .26 * Math.sin(x * f + p + Math.sin(y * .31) * 2) * Math.sin(y * (.9 - .5 * t)), Math.abs(x - sx) < sr * (.35 + t) && Math.sin(y * 1.7) > .1 ? .6 : 0];
+  };
 }
 
 function titleMetrics(small) {
@@ -108,258 +142,28 @@ kit.registerTheme({
   tagline: 'A press sheet in pen blue and three risograph spot drums; each machine prints through its own screen and face.',
   conditions: ['day', 'night'], conditionNames: { day: 'positive', night: 'negative' },
   epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', 'agent-memory': 'sig. 5', discovery: 'sig. 6', graph: 'sig. 7' },
-  manuscriptsOnShelf: true,
+  outlines: true,
   swatch: { ground: '#E9E9E3', leaf: '#E9E9E3', ink: '#22232A', accent: '#2337F0', chips: ['#E9E9E3', '#2337F0', '#E03516'] },
   graph: 'pixelfield',
-  reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). In the galley, a book’s bar is as long as the book and as dense as how far you have read it; whole rows pack cleanly onto numbered sheets. The strip at the right edge of the reader resolves as you read.',
+  reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The strip at the right edge of the reader resolves as you read.',
   slots: {
+    // A press sheet: every cover pulled in two inks, its title beside it.
     shelf(el, ctx) {
-      const sheet = document.createElement('div'); sheet.className = 'p-sheet';
-      const g = document.createElement('div'); g.className = 'p-galley';
-      const pager = document.createElement('div'); pager.className = 'p-pager'; pager.hidden = true;
-      sheet.append(g, pager);
-      el.append(sheet);
-
-      const items = kit.A.manuscripts.map(m => ({
-        id: m.id, title: m.title, author: 'yours',
-        pages: m.words / 300, progress: m.words / m.targetWords, mine: true,
-      })).concat(ctx.works);
-
-      const rows = {};
-      const rowList = items.map(w => {
-        const r = document.createElement('button');
-        r.type = 'button';
-        r.className = 'p-row' + (w.mine ? ' mine' : '');
-        const cv = document.createElement('canvas');
-        bar(cv, Math.min(1, (w.pages || 200) / 726), .1 + .9 * (w.progress || 0), w.timesRead > 1 ? 1 : 0);
-        const t = document.createElement('span'); t.className = 'pt';
-        t.innerHTML = kit.esc(w.short || w.title) + '<i>' + kit.esc(w.mine ? 'yours' : (w.authorSort || '').split(',')[0]) + '</i>';
-        r.title = w.title + (w.author && !w.mine ? ' — ' + w.author : '');
-        r.append(cv, t);
-        r.onclick = () => curCtx.select(w.id);
-        r.ondblclick = () => curCtx.open(w.id);
-        rows[w.id] = r;
-        return { w, r };
+      const { h } = kit, beside = 104;
+      kit.grid(el, ctx, {
+        spine: { font: '400 "Newsreader"' },
+        least: 162, most: 560, across: 22, down: 18, tall: w => (w - beside) * 1.5,
+        title: (w, h) => ({ wide: beside - 18, high: h * .72, leading: 1.1, lines: 5 }),
+        draw(w, b, { u, night, size, name: nameOf }) {
+          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1;
+          const c = h('canvas', { class: 'p-plate', width: Math.round((b.w - beside * u) / dot), height: Math.round(b.h / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
+          if (!w.offered) {
+            print(c, sheet(w.id, c.width, c.height), night);
+            if (kit.hasPicture(w)) { const img = kit.picture(kit.coverOf(w), { onload: () => print(c, tonesOf(img, c.width, c.height), night) }); }
+          }
+          return [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
+        },
       });
-
-      let curCtx = ctx;
-      let pages = []; // each page is an array of columns; each column is an array of { w, r }
-      let pageOf = {};
-      let curPage = 0;
-      let lastDims = '';
-
-      function colCount(width) {
-        if (width < 1140) return 3;
-        if (width < 1820) return 4;
-        return 5;
-      }
-
-      function balanceIntoCols(slice, heights, cols, maxH) {
-        // Distribute a slice evenly across cols when all items fit within maxH.
-        const totalH = slice.reduce((a, it) => a + heights.get(it.w.id), 0);
-        const target = totalH / cols;
-        const out = Array.from({ length: cols }, () => []);
-        let c = 0, acc = 0;
-        for (let i = 0; i < slice.length; i++) {
-          const it = slice[i];
-          const h = heights.get(it.w.id);
-          const remItems = slice.length - i;
-          const remCols = cols - c;
-          if (c < cols - 1 && out[c].length > 0 && (acc + h > maxH || (acc + h * 0.5 > target && remItems >= remCols))) {
-            c++; acc = 0;
-          }
-          out[c].push(it);
-          acc += h;
-        }
-        // Verify no column overflows maxH; if any does, caller falls back to greedy.
-        for (let k = 0; k < cols; k++) {
-          const ch = out[k].reduce((a, it) => a + heights.get(it.w.id), 0);
-          if (ch > maxH + 0.5) return null;
-        }
-        return out;
-      }
-
-      function packPages(heights, cols, availH) {
-        const allPages = [];
-        let idx = 0;
-        while (idx < rowList.length) {
-          const pageCols = Array.from({ length: cols }, () => []);
-          const startIdx = idx;
-          for (let c = 0; c < cols && idx < rowList.length; c++) {
-            let h = 0;
-            while (idx < rowList.length) {
-              const ih = heights.get(rowList[idx].w.id);
-              if (pageCols[c].length > 0 && h + ih > availH) break;
-              pageCols[c].push(rowList[idx]);
-              h += ih;
-              idx++;
-            }
-          }
-          // If this is the last page (or only page), rebalance its items cleanly across all columns.
-          if (idx >= rowList.length) {
-            const balanced = balanceIntoCols(rowList.slice(startIdx), heights, cols, availH);
-            allPages.push(balanced || pageCols);
-          } else {
-            allPages.push(pageCols);
-          }
-        }
-        return allPages;
-      }
-
-      function renderPage(pi) {
-        if (!pages.length) return;
-        curPage = Math.max(0, Math.min(pages.length - 1, pi));
-        g.innerHTML = '';
-        const pageCols = pages[curPage];
-        pageCols.forEach(slice => {
-          const col = document.createElement('div'); col.className = 'p-col';
-          const hd = document.createElement('div'); hd.className = 'p-colhead';
-          const first = slice.find(it => it.w.authorSort);
-          const last = slice.length ? slice[slice.length - 1].w : null;
-          hd.textContent = curCtx.sort === 'author' && first && last && last.authorSort
-            ? `${first.w.authorSort.split(',')[0]} – ${last.authorSort.split(',')[0]}`
-            : '';
-          col.append(hd);
-          slice.forEach(it => col.append(it.r));
-          g.append(col);
-        });
-        renderPager();
-        applyMarks();
-      }
-
-      function renderPager() {
-        pager.innerHTML = '';
-        if (pages.length <= 1) { pager.hidden = true; return; }
-        pager.hidden = false;
-        const prev = document.createElement('button');
-        prev.type = 'button'; prev.className = 'p-pg'; prev.textContent = '‹';
-        prev.setAttribute('aria-label', 'Previous sheet');
-        prev.disabled = curPage <= 0;
-        prev.onclick = () => renderPage(curPage - 1);
-        pager.append(prev);
-        pages.forEach((colsArr, idx) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'p-pg' + (idx === curPage ? ' on' : '');
-          b.textContent = 'Sheet ' + (ROMAN[idx] || (idx + 1));
-          b.setAttribute('aria-current', idx === curPage ? 'page' : 'false');
-          if (curCtx.matches) {
-            const has = colsArr.some(col => col.some(it => curCtx.matches.has(it.w.id)));
-            if (has) b.classList.add('has-match');
-          }
-          b.onclick = () => renderPage(idx);
-          pager.append(b);
-        });
-        const next = document.createElement('button');
-        next.type = 'button'; next.className = 'p-pg'; next.textContent = '›';
-        next.setAttribute('aria-label', 'Next sheet');
-        next.disabled = curPage >= pages.length - 1;
-        next.onclick = () => renderPage(curPage + 1);
-        pager.append(next);
-      }
-
-      function applyMarks() {
-        for (const id in rows) {
-          rows[id].classList.toggle('on', id === curCtx.selected);
-          rows[id].classList.toggle('dim', !!(curCtx.matches && !curCtx.matches.has(id)));
-        }
-      }
-
-      function paginate(force) {
-        if (!el.isConnected) return;
-        const W = el.clientWidth || innerWidth;
-        const H = el.clientHeight;
-        if (!W || !H) return;
-        const cols = colCount(W);
-        const dimKey = `${Math.round(W)}x${Math.round(H)}:${cols}:${kit.scale || 1}`;
-        if (!force && dimKey === lastDims && pages.length) return;
-        lastDims = dimKey;
-
-        g.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-
-        // Measure exact rendered row heights and column head height in the real column width.
-        pager.hidden = true;
-        g.innerHTML = '';
-        const measCol = document.createElement('div'); measCol.className = 'p-col';
-        const measHd = document.createElement('div'); measHd.className = 'p-colhead';
-        measCol.append(measHd);
-        rowList.forEach(it => measCol.append(it.r));
-        g.append(measCol);
-
-        const gCS = getComputedStyle(g);
-        const padY = (parseFloat(gCS.paddingTop) || 0) + (parseFloat(gCS.paddingBottom) || 0);
-        const hdCS = getComputedStyle(measHd);
-        const hdH = measHd.getBoundingClientRect().height + (parseFloat(hdCS.marginBottom) || 0);
-        const heights = new Map();
-        rowList.forEach(it => heights.set(it.w.id, it.r.getBoundingClientRect().height));
-
-        // First check whether all 95 items fit cleanly on a single sheet with zero pager.
-        const fullAvailH = Math.max(80, H - padY - hdH - 2);
-        const oneSheet = packPages(heights, cols, fullAvailH);
-        if (oneSheet.length <= 1) {
-          pages = oneSheet;
-        } else {
-          // Reserve exact space for the press-sheet pager so not a single bottom row is ever sliced.
-          pager.hidden = false;
-          pager.innerHTML = '<button type="button" class="p-pg">Sheet I</button>';
-          const pagerH = pager.getBoundingClientRect().height || 40;
-          const pagedAvailH = Math.max(80, H - pagerH - padY - hdH - 4);
-          pages = packPages(heights, cols, pagedAvailH);
-        }
-
-        pageOf = {};
-        pages.forEach((colsArr, pi) => colsArr.forEach(col => col.forEach(it => { pageOf[it.w.id] = pi; })));
-        const selPage = pageOf[curCtx.selected];
-        renderPage(selPage != null ? selPage : 0);
-      }
-
-      // Wheel smoothly turns press sheets when paginated.
-      let wheelLock = 0;
-      g.addEventListener('wheel', e => {
-        if (pages.length <= 1) return;
-        const now = performance.now();
-        if (now < wheelLock) return;
-        if (e.deltaY > 12 && curPage < pages.length - 1) {
-          e.preventDefault(); wheelLock = now + 260; renderPage(curPage + 1);
-        } else if (e.deltaY < -12 && curPage > 0) {
-          e.preventDefault(); wheelLock = now + 260; renderPage(curPage - 1);
-        }
-      }, { passive: false });
-
-      function update(c) {
-        const prevSel = curCtx.selected;
-        curCtx = c;
-        if (!pages.length) { paginate(true); return; }
-        const selPage = pageOf[c.selected];
-        if (selPage != null && selPage !== curPage && (c.selected !== prevSel || !c.matches)) {
-          renderPage(selPage);
-          return;
-        }
-        if (c.matches && pages.length > 1) {
-          const curHas = pages[curPage].some(col => col.some(it => c.matches.has(it.w.id)));
-          if (!curHas) {
-            const firstMatch = pages.findIndex(colsArr => colsArr.some(col => col.some(it => c.matches.has(it.w.id))));
-            if (firstMatch >= 0 && firstMatch !== curPage) { renderPage(firstMatch); return; }
-          }
-        }
-        renderPager();
-        applyMarks();
-      }
-
-      el._update = update;
-      paginate(true);
-      if (document.fonts && document.fonts.status !== 'loaded') {
-        document.fonts.ready.then(() => { if (el.isConnected) paginate(true); });
-      }
-      if (typeof ResizeObserver !== 'undefined') {
-        let raf = 0;
-        const ro = new ResizeObserver(() => {
-          if (!el.isConnected) { ro.disconnect(); return; }
-          cancelAnimationFrame(raf);
-          raf = requestAnimationFrame(() => paginate(false));
-        });
-        ro.observe(el);
-      }
     },
     ornament(el) {
       [[4, 56, 't'], ['r', 56, 't'], [4, 'b', 'b'], ['r', 'b', 'b']].forEach(([x, y, pos]) => {
