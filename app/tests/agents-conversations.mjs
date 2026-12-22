@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import {
   setExclusion,
   listOutbound,
@@ -881,30 +882,46 @@ async function main() {
         );
         assert.equal(leaked, false, 'Runner must never be invoked for blocked reused questions');
 
-        // 2. Scope switches (`all:manuscripts` and `all:linked-notes`) hold back quoted earlier turns.
+        // 2. Scope switches (`all:manuscripts`, whole manuscript, single chapter, and `all:linked-notes`) hold back quoted earlier turns.
         const msLine = 'The lantern glass cracked during the second winter squall.';
         const noteLine = 'Never mention the hidden cellar ledger under the boathouse.';
-        await fs.mkdir(path.join(deepDir, 'manuscripts', 'ms-draft', 'chapters'), { recursive: true });
-        await fs.writeFile(path.join(deepDir, 'manuscripts', 'ms-draft', 'chapters', '01.md'), msLine + '\n', 'utf8');
+        const { manuscript: createdMs } = await createManuscript(deepDir, { title: 'My Draft', kind: 'essay' });
+        await saveManuscriptChapter(deepDir, createdMs.id, 1, { title: 'Opening', text: msLine });
         await fs.mkdir(path.join(deepDir, 'memory', 'notes', 'journal'), { recursive: true });
         await fs.writeFile(path.join(deepDir, 'memory', 'notes', 'journal', 'cellar.md'), '# Cellar\n\n' + noteLine + '\n', 'utf8');
 
-        const sScope = await runConversationTurn(deepDir, {
-          agent: 'claude',
-          prompt: 'Summarize my motifs.',
-          place: 'library',
-          runner: async ({ onDelta }) => { onDelta(`Draft says "${msLine}" and note says "${noteLine}".`); },
-        });
-        await setExclusion(deepDir, 'all:manuscripts', { label: 'All manuscripts' });
-        let afterMsPrompt = '';
-        await runConversationTurn(deepDir, {
-          threadId: sScope.thread.id,
-          agent: 'claude',
-          prompt: 'Go on.',
-          place: 'library',
-          runner: async ({ prompt, onDelta }) => { afterMsPrompt = prompt; onDelta('Continuing cleanly.'); },
-        });
-        assert.ok(!afterMsPrompt.includes(msLine), 'all:manuscripts must hold back turn quoting a manuscript');
+        for (const msRef of ['all:manuscripts', createdMs.id, `${createdMs.id}/01`]) {
+          const sMs = await runConversationTurn(deepDir, {
+            agent: 'claude',
+            prompt: `What do you think of "${msLine}"?`,
+            place: 'library',
+            runner: async ({ onDelta }) => { onDelta(`Draft says "${msLine}".`); },
+          });
+          await setExclusion(deepDir, msRef, true, { label: msRef });
+          let msReuseLeaked = false;
+          await assert.rejects(
+            () => runConversationTurn(deepDir, {
+              threadId: sMs.thread.id,
+              agent: 'codex',
+              prompt: '',
+              blind: true,
+              place: 'library',
+              runner: async () => { msReuseLeaked = true; },
+            }),
+            (err) => err && err.statusCode === 403
+          );
+          assert.equal(msReuseLeaked, false, `${msRef} must block blind invite reusing private manuscript question`);
+          let afterMsPrompt = '';
+          await runConversationTurn(deepDir, {
+            threadId: sMs.thread.id,
+            agent: 'claude',
+            prompt: 'And the rhythm?',
+            place: 'library',
+            runner: async ({ prompt, onDelta }) => { afterMsPrompt = prompt; onDelta('Continuing cleanly.'); },
+          });
+          assert.ok(!afterMsPrompt.includes(msLine), `${msRef} must hold back turns quoting the real manuscript`);
+          await setExclusion(deepDir, msRef, false);
+        }
 
         // Linked-notes scope switch
         const sNote = await runConversationTurn(deepDir, {

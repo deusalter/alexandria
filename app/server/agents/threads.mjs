@@ -609,17 +609,46 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
   };
 
   const scanManuscriptChapters = async (msId, chapterFilter, ex) => {
-    const chDir = safeResolve(archiveDir, 'manuscripts', msId, 'chapters');
-    const files = (await fs.readdir(chDir).catch(() => [])).filter((f) => f.endsWith('.md'));
-    for (const fname of files) {
+    const msDir = safeResolve(archiveDir, 'manuscripts', msId);
+    const meta = await readJsonIfExists(safeResolve(msDir, 'manuscript.json'), null);
+    const targets = [];
+    const seenPaths = new Set();
+
+    const addTarget = (filePath, chNum) => {
+      const resolved = path.resolve(filePath);
+      if (seenPaths.has(resolved)) return;
+      seenPaths.add(resolved);
+      targets.push({ filePath: resolved, chNum });
+    };
+
+    if (meta && Array.isArray(meta.chapters)) {
+      for (const ch of meta.chapters) {
+        if (!ch || typeof ch.file !== 'string' || !ch.file.trim()) continue;
+        const chNum = Number.isFinite(ch.n) ? String(ch.n).padStart(2, '0') : ch.file.replace(/\.md$/i, '');
+        try {
+          addTarget(safeResolve(msDir, ch.file), chNum);
+        } catch {}
+      }
+    }
+
+    // Also scan undeclared .md files directly in manuscripts/<id>/ (excluding README.md) and legacy chapters/
+    for (const dir of [msDir, safeResolve(msDir, 'chapters')]) {
+      const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const ent of entries) {
+        if (!ent.isFile() || !ent.name.endsWith('.md') || /^readme\.md$/i.test(ent.name)) continue;
+        const numMatch = /^(\d+)/.exec(ent.name);
+        const chNum = numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, '');
+        addTarget(path.join(dir, ent.name), chNum);
+      }
+    }
+
+    for (const { filePath, chNum } of targets) {
       if (remaining.size === 0) return true;
-      const numMatch = /^(\d+)/.exec(fname);
-      const chNum = numMatch ? numMatch[1] : fname.replace(/\.md$/i, '');
       if (chapterFilter && chNum !== chapterFilter && String(Number(chNum)) !== String(Number(chapterFilter))) continue;
       const chRef = `${msId}/${chNum}`;
       const hit = matchExclusion(exclusions, chRef, { manuscriptId: msId, kind: 'chapter' }, archiveMap);
       if (!hit) continue;
-      const content = stripFrontMatter(await fs.readFile(safeResolve(chDir, fname), 'utf8').catch(() => ''));
+      const content = stripFrontMatter(await fs.readFile(filePath, 'utf8').catch(() => ''));
       if (content && testRawChunks(chRef, hit || ex, content.split(/\n+/))) return true;
     }
     return remaining.size === 0;
@@ -723,6 +752,22 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
           if (!chapterHit) continue;
           const chunks = doc.blocks.map((b) => extractBlockText(b)).filter(Boolean);
           if (testRawChunks(doc.id || ref, chapterHit, chunks)) return;
+        }
+        // Also scan margin notes attached to this excluded book.
+        const notesPath = safeResolve(archiveDir, 'books', ref, 'notes.jsonl');
+        const rawNotes = await fs.readFile(notesPath, 'utf8').catch(() => '');
+        if (rawNotes) {
+          for (const line of rawNotes.split(/\r?\n/)) {
+            if (!line.trim()) continue;
+            let row;
+            try { row = JSON.parse(line); } catch { continue; }
+            if (!row || typeof row !== 'object') continue;
+            const annRef = row.id || ref;
+            const annHit = matchExclusion(exclusions, annRef, { workId: ref, textId: row.textId, kind: 'note' }, archiveMap);
+            if (!annHit) continue;
+            const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
+            if (parts.length > 0 && testRawChunks(annRef, annHit, parts.flatMap((p) => p.split(/\n+/)))) return;
+          }
         }
       } else if (ref.startsWith('t-')) {
         const [textId, blockPart] = ref.split(':');
