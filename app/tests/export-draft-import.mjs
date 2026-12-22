@@ -3,12 +3,15 @@
 // Scrivener (.scriv folder & .scriv.zip), preview/commit, and hostile inputs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 
 import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { safeResolve } from '../server/fs-atomic.mjs';
+import { MAX_DRAFT_BYTES, MAX_JSON_BYTES } from '../server/http.mjs';
+import { startServer } from '../server/index.mjs';
 import {
   parseDraftBuffer,
   parseDraftPath,
@@ -1236,6 +1239,109 @@ try {
     assert.deepEqual(parsedBookPartsDocx.parts, [{ n: 1, title: 'Part One' }]);
     assert.equal(parsedBookPartsDocx.chapters.length, 1);
     assert.equal(parsedBookPartsDocx.chapters[0].title, 'Chapter One');
+  });
+
+  await check('POST /api/drafts/import accepts edited JSON splits over 2 MB up to 64 MB and refuses > 64 MB with 413', async () => {
+    const httpArchive = path.join(tmpDir, 'http-archive');
+    await ensureArchiveLayout(httpArchive);
+    const srv = await startServer({
+      archiveDir: httpArchive,
+      port: 0,
+      host: '127.0.0.1',
+    });
+    try {
+      const sentence =
+        'Along the grey harbour wall, the surveyor measured each tide mark with patience — café, 東京, עברית — before dusk settled. ';
+      const chapterText = (sentence.repeat(20) + '\n\n').repeat(20); // ~8,000 words, ~54 KB per chapter
+      const chapters = [];
+      for (let i = 1; i <= 45; i++) {
+        chapters.push({ title: `Chapter ${i}`, part: i <= 22 ? 1 : 2, text: chapterText });
+      }
+      const payload = JSON.stringify({
+        title: 'Long Harbour Novel',
+        byline: 'A. Novelist',
+        kind: 'novel',
+        parts: [
+          { n: 1, title: 'The Sounding' },
+          { n: 2, title: 'The Crossing' },
+        ],
+        chapters,
+      });
+      const payloadBytes = Buffer.byteLength(payload, 'utf8');
+      assert.ok(payloadBytes > MAX_JSON_BYTES, `Expected payload (${payloadBytes}) > MAX_JSON_BYTES (${MAX_JSON_BYTES})`);
+
+      const res = await fetch(`http://127.0.0.1:${srv.port}/api/drafts/import`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Alexandria-Token': srv.token,
+        },
+        body: payload,
+      });
+      const json = await res.json();
+      assert.equal(res.status, 201, `Expected 201 for >2 MB JSON draft import, got ${res.status}: ${json?.error || ''}`);
+      assert.equal(json.manuscript.title, 'Long Harbour Novel');
+      assert.equal(json.chapters.length, 45);
+
+      const loaded = await loadArchive(httpArchive);
+      const ms = loaded.manuscripts.find((m) => m.id === json.manuscript.id);
+      assert.ok(ms, 'Imported large manuscript should appear in loadArchive');
+      assert.equal(ms.chapters.length, 45);
+      assert.equal(ms.chapters[0].rawText, chapterText, 'First chapter text must match byte for byte');
+      assert.equal(ms.chapters[44].rawText, chapterText, 'Last chapter text must match byte for byte');
+
+      // Over 64 MB JSON body is refused with 413 and writes nothing to disk.
+      const overRes = await new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port: srv.port,
+            path: '/api/drafts/import',
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Alexandria-Token': srv.token,
+              'Transfer-Encoding': 'chunked',
+            },
+          },
+          (resp) => {
+            const chunks = [];
+            resp.on('data', (c) => chunks.push(c));
+            resp.on('end', () => {
+              let bodyJson = null;
+              try {
+                bodyJson = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              } catch {}
+              resolve({ status: resp.statusCode, json: bodyJson });
+            });
+          }
+        );
+        req.on('error', reject);
+        const chunk = Buffer.alloc(1024 * 1024, 0x20);
+        let sent = 0;
+        const target = MAX_DRAFT_BYTES + 1024;
+        const pump = () => {
+          while (sent < target) {
+            const left = target - sent;
+            const buf = left >= chunk.length ? chunk : chunk.subarray(0, left);
+            sent += buf.length;
+            if (!req.write(buf)) {
+              req.once('drain', pump);
+              return;
+            }
+          }
+          req.end();
+        };
+        pump();
+      });
+      assert.equal(overRes.status, 413, `Expected 413 for >64 MB draft import, got ${overRes.status}`);
+      assert.match(overRes.json?.error || '', /64 MB/i);
+
+      const afterOver = await loadArchive(httpArchive);
+      assert.equal(afterOver.manuscripts.length, 1, 'Oversized import must not create a manuscript');
+    } finally {
+      await srv.close().catch(() => {});
+    }
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
