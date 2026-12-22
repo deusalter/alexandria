@@ -326,8 +326,9 @@ export async function note(P, at) {
   const leaving = e => {
     const text = body.text();
     if (text === saved || (!P.path && !text.trim())) return;
+    const under = busy; // what is on its way is older than this, so the last words cannot follow it blindly
     save();
-    if (text.length > 15000 || !P.path) return e.preventDefault();
+    if (under || text.length > 15000 || !P.path) return e.preventDefault();
     const last = JSON.stringify({ path: P.path, content: text, expectedMtimeMs: mtime });
     fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
       () => {},
