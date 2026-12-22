@@ -226,7 +226,7 @@ html[data-theme=legenda] .st-book.face::after { inset: calc(9 * var(--u)); borde
   background: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--genus) 30%, transparent) 0 1px, transparent 1px 5.4px), color-mix(in srgb, var(--genus) 8%, transparent); }
 html[data-theme=legenda] .st-book:has(img) .lg-hatch, html[data-theme=legenda] .st-book:has(.lg-beast) .lg-hatch { display: none; }
 html[data-theme=legenda] .st-spine { inset: calc(5 * var(--u) - 1px) 0; font-family: var(--f-text); font-weight: 500; } html[data-theme=legenda] .st-spine > span { padding: calc(4 * var(--u)) 0; background: var(--leaf); }
-html[data-theme=legenda] .st-title { font: italic 400 1em var(--f-display); } html[data-theme=legenda] .st-author { font-family: var(--f-display); color: var(--ink-soft); }
+html[data-theme=legenda] .st-title { font: italic 400 1em/1.1 var(--f-display); } html[data-theme=legenda] .st-author { font-family: var(--f-display); color: var(--ink-soft); }
 .lg-beast { position: absolute; inset: 34% 8% 22%; display: grid; place-items: center; } .lg-beast svg { width: 100%; max-height: 100%; }
 .lg-tabs { position: absolute; left: 0; right: 0; top: calc(-8 * var(--u)); height: calc(7 * var(--u)); display: flex; justify-content: center; gap: calc(2 * var(--u)); }
 .lg-tabs i { width: calc(2.4 * var(--u)); background: var(--p-you); }

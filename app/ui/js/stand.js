@@ -19,7 +19,8 @@ import { beside, layGrid, linesOf, plan } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
-/** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page, small and large, says how far it is off. */
+/** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page at three sizes says how far it is off;
+    where letters are set to whole pixels, the smallest are the widest. */
 export function ruler({ font, caps = false, track = 0 }, el) {
   const cut = font.search(/"/), known = new Map(), at = font.slice(0, cut) + '100px ' + font.slice(cut); let off = null;
   const wide = text => { pen.font = at; return pen.measureText(caps ? text.toUpperCase() : text).width / 100; };
@@ -29,11 +30,12 @@ export function ruler({ font, caps = false, track = 0 }, el) {
         const line = h('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: font.slice(0, cut) + size + 'px ' + font.slice(cut), fontSizeAdjust: '.47', textTransform: caps ? 'uppercase' : 'none', letterSpacing: '0' } }, say);
         el.append(line); const ratio = line.getBoundingClientRect().width / size / wide(say) * 1.02 || 1; line.remove(); return ratio;
       };
-      off = [at(17), at(57)];
+      off = [at(12) * 1.01, at(17), at(57)];
     }
     let w = known.get(text);
     if (w == null) known.set(text, w = wide(text));
-    return (w * (off[0] + (off[1] - off[0]) * Math.max(0, Math.min(1, (px - 17) / 40))) + text.length * track) * px;
+    const k = px < 17 ? off[1] + (off[0] - off[1]) * Math.min(1, (17 - px) / 5) : off[1] + (off[2] - off[1]) * Math.min(1, (px - 17) / 40);
+    return (w * k + text.length * track) * px;
   };
 }
 const titleOf = w => w.short || w.title || 'Untitled';
@@ -106,7 +108,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (inside) it.append(...[inside(w, b, look)].flat());
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false' }));
     else if (b.face) it.append(h('span', { class: 'st-title', style: { fontSize: fitTitle(titleOf(w), b.w - 48 * u, b.h - 110 * u, u, onCover) + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'st-author' }, w.author || ''));
-    else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px' } }, h('span', {}, titleOf(w))));
+    else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, titleOf(w))));
     dress(it, w, b, look);
     return it;
   }

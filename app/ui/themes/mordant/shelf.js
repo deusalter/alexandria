@@ -181,7 +181,7 @@ export function shelf(el, ctx) {
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
     if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false' }));
     else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));
-    else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, titleOf(w)));
+    else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, titleOf(w)));
     return it;
   }
   function ground(canvas, W, seed, u, small, edge) {
