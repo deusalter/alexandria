@@ -616,13 +616,7 @@ async function buildZipBufferFromFiles(files, now, { maxBytes }) {
   let totalBytes = 0;
 
   for (const file of files) {
-    let data;
-    try {
-      data = await fs.readFile(file.fullPath);
-    } catch (err) {
-      if (err && err.code === 'ENOENT') continue; // File removed cleanly while scanning
-      throw err;
-    }
+    const data = await fs.readFile(file.fullPath);
     totalBytes += data.length;
     if (totalBytes > maxBytes) {
       throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
@@ -854,13 +848,7 @@ async function streamZipToDisk(destPath, files, now, { maxBytes }) {
 
     for (const file of files) {
       if (file.size > STREAM_FILE_THRESHOLD) {
-        let streamed;
-        try {
-          streamed = await writeStreamedLargeEntry(file);
-        } catch (err) {
-          if (err && err.code === 'ENOENT') continue;
-          throw err;
-        }
+        const streamed = await writeStreamedLargeEntry(file);
         totalBytes += streamed.size;
         if (totalBytes > maxBytes) {
           throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
@@ -872,13 +860,7 @@ async function streamZipToDisk(destPath, files, now, { maxBytes }) {
           sha256: streamed.sha256,
         });
       } else {
-        let data;
-        try {
-          data = await fs.readFile(file.fullPath);
-        } catch (err) {
-          if (err && err.code === 'ENOENT') continue;
-          throw err;
-        }
+        const data = await fs.readFile(file.fullPath);
         totalBytes += data.length;
         if (totalBytes > maxBytes) {
           throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
@@ -1669,8 +1651,9 @@ export async function createArchiveBackup(archiveDir, options = {}) {
     let buffer = null;
     let zipSize = 0;
 
-    // Retry briefly only on transient OS busy/lock errors; per-file snapshots already tolerate concurrent updates.
-    const maxAttempts = 3;
+    // Retry on vanished/renamed files (ENOENT) or transient OS busy/lock errors so a fresh listing
+    // captures moved files instead of silently omitting them; in-place atomic updates succeed in one pass.
+    const maxAttempts = 5;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const files = await collectArchiveFileEntries(base, {
@@ -1731,7 +1714,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
         if (!isTransient || attempt >= maxAttempts) {
           throw err;
         }
-        await new Promise((resolve) => setTimeout(resolve, attempt * 60));
+        await new Promise((resolve) => setTimeout(resolve, attempt * 40));
       }
     }
 

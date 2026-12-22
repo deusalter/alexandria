@@ -1464,6 +1464,44 @@ try {
     assert.equal(await fs.readFile(path.join(origArch, 'memory', 'yours', 'keep.md'), 'utf8'), 'Keep this prose.\n');
     assert.equal(await fs.readFile(path.join(origArch, 'state.json'), 'utf8'), '{"place":"reader"}\n');
   });
+
+  await check('renaming a notes folder mid-backup triggers a fresh listing and never silently drops files', async () => {
+    const renArch = path.join(rootTmp, 'rename-mid-backup-arch');
+    const renOut = path.join(rootTmp, 'rename-mid-backup-out');
+    const notesRoot = path.join(renArch, 'memory', 'notes');
+    await fs.mkdir(path.join(notesRoot, 'aa'), { recursive: true });
+    await fs.mkdir(path.join(notesRoot, 'zz-journal'), { recursive: true });
+    await fs.mkdir(renOut, { recursive: true });
+
+    for (let i = 0; i < 600; i++) {
+      await fs.writeFile(path.join(notesRoot, 'aa', `n${i}.md`), 'x'.repeat(1500) + i);
+    }
+    for (let i = 0; i < 20; i++) {
+      await fs.writeFile(path.join(notesRoot, 'zz-journal', `j${i}.md`), `my words ${i}\n`);
+    }
+
+    let renamed = false;
+    const renameTask = (async () => {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const entries = await fs.readdir(renOut).catch(() => []);
+        if (entries.some((n) => n.endsWith('.tmp'))) {
+          await fs.rename(path.join(notesRoot, 'zz-journal'), path.join(notesRoot, 'zz-diary'));
+          renamed = true;
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 2));
+      }
+    })();
+
+    const bk = await createArchiveBackup(renArch, { destDir: renOut });
+    await renameTask;
+
+    const keptNotes = bk.manifest.files.filter((f) => /zz-(journal|diary)\//.test(f.path));
+    assert.equal(keptNotes.length, 20, `Expected all 20 notes in backup (renamed=${renamed}), got ${keptNotes.length}`);
+    const inspected = await inspectBackup(bk.path);
+    assert.equal(inspected.ok, true);
+  });
 } finally {
   await fs.rm(rootTmp, { recursive: true, force: true });
 }
