@@ -60,16 +60,19 @@ export function makeNotes(o) {
     if (m.conflict) return m.chain || Promise.resolve();
     m.chain = safe.during((m.chain || Promise.resolve()).then(async () => {
       const was = m.id; if (m.gone || m.conflict) return; if (text === m.note && text && !m.draft) return kept(page, m, was, text);
-      const rev = m.rev ? { rev: m.rev } : {};
+      const rev = m.rev ? { rev: m.rev } : {}, begun = m.draft;
+      // Gone elsewhere while this was on its way (follow): the answer is about that note, and your words are a new one, still to be saved.
+      const other = () => { if (begun || m.id === was || m.gone) return false; save(page, m, m._words ? m._words.innerText.replace(/\n$/, '') : text, true); return true; };
       try {
         if (!text.trim()) {                          // emptied: the mark stays, the note goes, once you have left it
           if (!done) return; if (m.draft) return discard(page, m);
-          if (m.note) { const { annotation } = await ctx.api('PATCH', url(m), { note: '', kind: 'mark', ...rev }); m.note = ''; m.rev = annotation.rev; memory(m, { note: '', kind: 'mark', rev: annotation.rev }); }
+          if (m.note) { const { annotation } = await ctx.api('PATCH', url(m), { note: '', kind: 'mark', ...rev }); if (other()) return; m.note = ''; m.rev = annotation.rev; memory(m, { note: '', kind: 'mark', rev: annotation.rev }); }
           return drop(page, m);
         }
-        if (m.draft) await create(page, m, text); else { const { annotation } = await ctx.api('PATCH', url(m), { note: text, kind: 'note', ...rev }); m.rev = annotation.rev; memory(m, { note: text, kind: 'note', rev: annotation.rev }); }
+        if (m.draft) await create(page, m, text); else { const { annotation } = await ctx.api('PATCH', url(m), { note: text, kind: 'note', ...rev }); if (other()) return; m.rev = annotation.rev; memory(m, { note: text, kind: 'note', rev: annotation.rev }); }
         m.note = text; m.baseRev = null; m._words?.removeAttribute('data-unsaved'); clearConflict(m); kept(page, m, was, text);
       } catch (e) {
+        if (other()) return;
         if (e.status === 409 && e.data?.annotation) { showConflict(page, m, e.data.annotation); return; }
         m._words?.setAttribute('data-unsaved', '');
         o.say('Your note could not be saved. It is still here.', { word: 'Try again', fn: () => m._words && save(page, m, m._words.innerText.replace(/\n$/, ''), true) });
@@ -86,7 +89,7 @@ export function makeNotes(o) {
     clearConflict(m); m.conflict = true; m._words.setAttribute('data-unsaved', '');
     const mineNow = opts.mine !== undefined ? opts.mine : (m._words.isConnected ? m._words.innerText.replace(/\n$/, '') : m._words.textContent);
     m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: mineNow, ...(m.baseRev ? { rev: m.baseRev } : {}), conflict: true }, m._keepKey);
-    const useNewer = () => { m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id, m._keepKey); m._keepKey = null; if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
+    const useNewer = () => { if (m.draft) return discard(page, m); m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id, m._keepKey); m._keepKey = null; if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
     let choosing = false;
     const keepBoth = async () => {
       if (choosing) return;
@@ -128,7 +131,7 @@ export function makeNotes(o) {
     rename(page, m, annotation.id); m.draft = false; m.note = note || ''; m.date = annotation.date; m.rev = annotation.rev || null;
     ctx.remember?.('add', annotation);
   }
-  function memory(m, patch) { ctx.remember?.('change', { id: m.id, ...patch }); }
+  function memory(m, patch) { if (m.gone && !leaving.has(m)) return; ctx.remember?.('change', { id: m.id, ...patch }); }
   function rename(page, m, id) {
     const was = m.id; m.id = id;
     page.col?.querySelectorAll(`mark[data-a~="${CSS.escape(was)}"]`).forEach((x) => { x.dataset.a = x.dataset.a.split(' ').map((y) => y === was ? id : y).join(' '); });

@@ -201,6 +201,25 @@ try {
     for (const x of [id, ...made]) await page.waitForSelector(`.note[data-a="${x}"]`, { state: 'detached' });
   });
 
+  await check('a note removed elsewhere while your words for it are on their way: they are kept, and saved as a new note', async () => {
+    await start('#reader/' + one); await page.waitForSelector('.page.reader [data-block]');
+    const onDisk = async () => { const { annotations } = await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json(); return annotations.filter(a => /^Late/.test(a.note || '')).map(a => a.note); };
+    for (const first of [true, false]) { // the archive had your words before it was removed, or never got them
+      const { annotation: { id } } = await send('POST', '/api/annotations', { textId: one, block: 7, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Late' });
+      const words = page.locator('.note .nt', { hasText: 'Late' }), url = '**/api/annotations/' + id + '*'; await words.waitFor();
+      let answer; const held = new Promise(done => { answer = done; }), gone = new Promise(done => page.route(url, async r => { const got = first ? await r.fetch() : null; done(); await held; await (got ? r.fulfill({ response: got }) : r.continue()); }));
+      await words.click(); await page.keyboard.press('Control+End'); await page.keyboard.type(', and mine'); await page.keyboard.press('Escape'); await gone;
+      await send('DELETE', '/api/annotations/' + id);
+      await page.waitForSelector(`.note[data-a="${id}"]`, { state: 'detached' });
+      equal(await words.innerText(), 'Late, and mine', 'Your words meanwhile');
+      answer(); await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes') && !document.querySelector('.note[data-a^="draft-"]'));
+      await page.unroute(url);
+      equal([await onDisk(), await words.allInnerTexts(), await page.evaluate(() => window.ALEXANDRIA.annotations.filter(a => /^Late/.test(a.note || '')).length)], [['Late, and mine'], ['Late, and mine'], 1], 'On disk, on the page and in the window');
+      const now = await page.locator('.note', { hasText: 'Late' }).getAttribute('data-a');
+      await send('DELETE', '/api/annotations/' + now); await words.waitFor({ state: 'detached' });
+    }
+  });
+
   await check('an address that names a passage stays, and so does the passage, whatever comes from elsewhere meanwhile', async () => {
     const { texts: [two] } = await importEpubApi(srv.baseUrl, book('Harbour Lights'), 'harbour.epub');
     for (const [width, block, turned] of [[1280, 9], [820, 10], [1280, 9, true], [820, 10, true]]) { // in a narrow window notes stand among the paragraphs
