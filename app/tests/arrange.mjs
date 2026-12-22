@@ -51,10 +51,12 @@ function parseSse(text) {
   return events;
 }
 
-async function postArrangeSse(baseUrl, body) {
+async function postArrangeSse(baseUrl, body, token) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['X-Alexandria-Token'] = token;
   const res = await fetch(`${baseUrl}/api/arrange`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
   });
   const text = await res.text();
@@ -379,7 +381,7 @@ async function main() {
         request: 'Make this comfortable for late night reading.',
         place: 'reader',
         state: { theme: 'mordant', light: 'night' },
-      });
+      }, started.token);
 
       assert.equal(res.status, 200);
       assert.match(res.contentType, /text\/event-stream/i);
@@ -437,7 +439,7 @@ async function main() {
         agent: 'codex',
         request: 'Order the shelves by most marked.',
         place: 'library',
-      });
+      }, started.token);
 
       assert.equal(res.status, 200);
       assert.deepEqual(seenAttempts, [1, 2]);
@@ -495,7 +497,7 @@ async function main() {
         agent: 'claude',
         request: 'Warm the page and quiet the chrome.',
         place: 'reader',
-      });
+      }, started.token);
 
       assert.equal(res.status, 200);
       const doneEvents = res.events.filter((e) => e.event === 'done');
@@ -555,7 +557,7 @@ async function main() {
         place: 'graph',
         graph: 'celestial',
         state: { condition: 'night', motifs: ['Whiteness', 'Salt'] },
-      });
+      }, started.token);
 
       assert.equal(res.status, 200);
       assert.match(capturedPrompt, /Graph Vocabulary \(celestial\)/);
@@ -647,7 +649,7 @@ async function main() {
         agent: 'claude',
         request: 'Tidy the reading view.',
         place: 'reader',
-      });
+      }, started.token);
 
       assert.equal(res.status, 200);
       assert.equal(calls, 2);
@@ -670,10 +672,11 @@ async function main() {
     });
 
     await check('POST /api/arrange: invalid request bodies return HTTP 400', async () => {
+      const auth = { 'X-Alexandria-Token': started.token };
       // Unknown agent
       const badAgent = await fetch(`${baseUrl}/api/arrange`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...auth, 'Content-Type': 'application/json' },
         body: JSON.stringify({ agent: 'mystery-bot', request: 'Hello' }),
       });
       assert.equal(badAgent.status, 400);
@@ -683,7 +686,7 @@ async function main() {
       // Empty request
       const emptyReq = await fetch(`${baseUrl}/api/arrange`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...auth, 'Content-Type': 'application/json' },
         body: JSON.stringify({ agent: 'claude', request: '   ' }),
       });
       assert.equal(emptyReq.status, 400);
@@ -693,7 +696,7 @@ async function main() {
       // Malformed JSON
       const malformed = await fetch(`${baseUrl}/api/arrange`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...auth, 'Content-Type': 'application/json' },
         body: '{not valid json',
       });
       assert.equal(malformed.status, 400);

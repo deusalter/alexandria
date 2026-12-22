@@ -469,7 +469,7 @@ async function runSuite() {
           `http://127.0.0.1:${srv.port}/api/manuscripts/${encodeURIComponent(manuscript.id)}/chapters/1`,
           {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
             body: JSON.stringify({ title: 'Low Tide', text: 'Stale HTTP save', baseRevision: r1 }),
           }
         );
@@ -486,7 +486,7 @@ async function runSuite() {
           `http://127.0.0.1:${srv.port}/api/manuscripts/${encodeURIComponent(manuscript.id)}/chapters/1`,
           {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
             body: JSON.stringify({ title: 'Low Tide', text: 'from window 2' }),
           }
         );
@@ -682,7 +682,7 @@ async function runSuite() {
         });
         const res = await fetch(`http://127.0.0.1:${srv.port}/api/state`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
           body: JSON.stringify({ key: 'theme', value: 'night' }),
         });
         assert.equal(res.status, 507);

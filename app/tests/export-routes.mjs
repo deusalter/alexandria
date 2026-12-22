@@ -85,6 +85,13 @@ try {
 
   emptySrv = await startServer({ archiveDir: emptyArchiveDir, port: 0 });
   const emptyUrl = `http://${emptySrv.host}:${emptySrv.port}`;
+  const rawFetch = globalThis.fetch;
+  const fetch = (url, init = {}) => {
+    const token = String(url).startsWith(emptyUrl) ? emptySrv.token : srv.token;
+    const headers = new Headers(init.headers || {});
+    if (token && !headers.has('X-Alexandria-Token')) headers.set('X-Alexandria-Token', token);
+    return rawFetch(url, { ...init, headers });
+  };
 
   await check('GET /api/export/options returns plain options for all 4 formats and blank EPUB language default', async () => {
     const res = await fetch(`${baseUrl}/api/export/options`);
@@ -517,15 +524,16 @@ try {
     const movedSrv = await startServer({ archiveDir: movedDir, port: 0 });
     try {
       const mUrl = `http://${movedSrv.host}:${movedSrv.port}`;
-      const saveRes = await fetch(`${mUrl}/api/backup`, {
+      const mHeaders = { 'X-Alexandria-Token': movedSrv.token };
+      const saveRes = await rawFetch(`${mUrl}/api/backup`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...mHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({ save: true }),
       });
       assert.equal(saveRes.status, 200);
       const saved = await saveRes.json();
 
-      const listRes = await fetch(`${mUrl}/api/backup/list`);
+      const listRes = await rawFetch(`${mUrl}/api/backup/list`, { headers: mHeaders });
       assert.equal(listRes.status, 200);
       const listed = await listRes.json();
       assert.equal(listed.backups.length, 1, 'Moved archive should see its newly created backup in /api/backup/list');
