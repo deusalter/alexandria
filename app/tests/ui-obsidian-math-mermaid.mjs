@@ -52,9 +52,12 @@ const mermaidShowcaseMd = [
   '',
   '```mermaid',
   'flowchart LR',
-  '  A[Draft] --> B{Review}',
-  '  B -->|Pass| C[Archive]',
-  '  B -->|Revise| A',
+  '  A[Take the bearings] --> B{Do they agree}',
+  '  B -->|Yes| C[Draw the marks]',
+  '  B -->|No| A',
+  '  subgraph Ashore',
+  '    C --> D[Print the sheet]',
+  '  end',
   '```',
   '',
   '```mermaid',
@@ -235,15 +238,28 @@ try {
     const dayInfo = await page.evaluate(() => {
       const svgs = [...document.querySelectorAll('pre.md-mermaid .md-mermaid-svg svg')];
       const bad = document.querySelectorAll('pre.md-mermaid script, pre.md-mermaid foreignObject, pre.md-mermaid a').length;
+      const firstPre = document.querySelector('pre.md-mermaid');
+      const ganttTicks = [...document.querySelectorAll('.mermaid-gantt g.tick text')].map(t => t.textContent);
       return {
         count: svgs.length,
         bad,
-        themeKey: document.querySelector('pre.md-mermaid')?.dataset.mermaidTheme || '',
+        themeKey: firstPre?.dataset.mermaidTheme || '',
         sampleStyle: svgs[0]?.getAttribute('style') || '',
+        wideFade: firstPre?.dataset.fade || '',
+        wideScrolls: firstPre ? firstPre.scrollWidth > firstPre.clientWidth : false,
+        seqActors: document.querySelectorAll('.mermaid-sequence rect.actor').length,
+        ganttTicks,
+        mindLines: document.querySelectorAll('.mermaid-mindmap line[class*="node-line"]').length,
+        pieOuter: document.querySelectorAll('.mermaid-pie .pieOuterCircle').length,
       };
     });
     must(dayInfo.count === 5, 'expected all 5 diagram kinds (flowchart, sequence, gantt, mindmap, pie) rendered');
     must(dayInfo.bad === 0, 'rendered Mermaid SVG contained disallowed script/foreignObject/anchor');
+    must(dayInfo.wideScrolls && dayInfo.wideFade === 'right', 'wide flowchart should scroll with right edge fade: ' + JSON.stringify(dayInfo));
+    must(dayInfo.seqActors === 2, 'sequence diagram should not mirror actors at bottom: ' + dayInfo.seqActors);
+    must(dayInfo.ganttTicks.length >= 2 && dayInfo.ganttTicks.every(t => /^\d{1,2} [A-Z][a-z]{2}$/.test(t)), 'gantt ticks should use compact %-d %b format: ' + JSON.stringify(dayInfo.ganttTicks));
+    must(dayInfo.mindLines === 0, 'mindmap should have no stray Mermaid node-line underlines');
+    must(dayInfo.pieOuter === 0, 'pie chart should have no outer ring');
 
     // Switch to night and verify automatic redraw with night theme tokens
     await page.evaluate(() => {
@@ -267,7 +283,7 @@ try {
     await page.locator('pre.md-mermaid').first().click();
     await page.waitForSelector('.sheet textarea.md-edit');
     const editVal = await page.locator('.sheet textarea.md-edit').inputValue();
-    must(editVal.includes('flowchart LR') && editVal.includes('A[Draft] --> B{Review}'), 'clicking Mermaid diagram did not open raw source');
+    must(editVal.includes('flowchart LR') && editVal.includes('A[Take the bearings] --> B{Do they agree}'), 'clicking Mermaid diagram did not open raw source');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelectorAll('pre.md-mermaid .md-mermaid-svg svg').length === 5);
     must(fs.readFileSync(mermaidFile, 'utf8') === before, 'Mermaid render/edit cycle modified file on disk');

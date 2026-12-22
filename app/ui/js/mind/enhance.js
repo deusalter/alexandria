@@ -240,6 +240,7 @@ function renderMathWith(temml, el) {
     el.classList.remove('md-math-fallback');
     delete el.dataset.mathError;
     el.dataset.mathDone = '1';
+    if (displayMode) attachScrollFade(el);
   } catch {
     fallback();
   }
@@ -300,13 +301,16 @@ function readThemeTokens(host) {
   // Derive secondary surfaces and group rules strictly from --ink mixed into --leaf
   // (never --ground-2 or --rule, which belong to the ground outside the leaf).
   const tint = mixHex(ink, leaf, 0.07);
-  const tintMid = mixHex(ink, leaf, 0.14);
+  const tint10 = mixHex(ink, leaf, 0.1);
+  const tint20 = mixHex(ink, leaf, 0.2);
   const groupRule = mixHex(ink, leaf, 0.24);
-  const midInk = mixHex(ink, leaf, 0.42);
+  const tint38 = mixHex(ink, leaf, 0.38);
+  const tint62 = mixHex(ink, leaf, 0.62);
   const darkMode = document.documentElement.dataset.light === 'night' || isDarkHex(leaf);
   const key = `${document.documentElement.dataset.theme || ''}:${document.documentElement.dataset.light || ''}:${ink}:${leaf}:${accent}:${fontSize}`;
   return {
     key,
+    palette: { ink, inkSoft, accent, leaf, tint, groupRule },
     themeVariables: {
       darkMode,
       fontFamily,
@@ -354,36 +358,45 @@ function readThemeTokens(host) {
       todayLineColor: accent,
       doneTaskBkgColor: tint,
       doneTaskBorderColor: inkSoft,
-      activeTaskBkgColor: accent,
+      activeTaskBkgColor: leaf,
       activeTaskBorderColor: accent,
       taskBkgColor: leaf,
       taskBorderColor: inkSoft,
       taskTextColor: ink,
       taskTextOutsideColor: ink,
       taskTextDarkColor: ink,
-      pie1: accent,
-      pie2: midInk,
-      pie3: groupRule,
-      pie4: tintMid,
-      pie5: tint,
-      pie6: inkSoft,
+      pie1: tint62,
+      pie2: tint38,
+      pie3: tint20,
+      pie4: tint10,
+      pie5: tint62,
+      pie6: tint38,
+      pie7: tint20,
+      pie8: tint10,
+      pie9: tint62,
+      pie10: tint38,
+      pie11: tint20,
+      pie12: tint10,
       pieStrokeColor: leaf,
       pieStrokeWidth: '1px',
+      pieOuterStrokeWidth: '0px',
+      pieOuterStrokeColor: 'transparent',
       pieOpacity: '1',
       pieTitleTextColor: ink,
+      pieSectionTextColor: ink,
       pieLegendTextColor: ink,
       git0: accent,
       git1: inkSoft,
       git2: groupRule,
       git3: ink,
       cScale0: leaf,
-      cScale1: tint,
-      cScale2: tintMid,
-      cScale3: tint,
+      cScale1: leaf,
+      cScale2: leaf,
+      cScale3: leaf,
       cScale4: leaf,
-      cScale5: tint,
-      cScale6: tintMid,
-      cScale7: tint,
+      cScale5: leaf,
+      cScale6: leaf,
+      cScale7: leaf,
       cScalePeer0: inkSoft,
       cScalePeer1: inkSoft,
       cScalePeer2: inkSoft,
@@ -464,6 +477,167 @@ function sanitizeSvgNode(node, outDoc) {
   return out;
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const PIE_WEIGHTS = [0.62, 0.38, 0.2, 0.1];
+const fadeObservers = new WeakMap();
+
+function updateScrollFade(el) {
+  if (!el || !el.isConnected) return;
+  const overflow = el.scrollWidth - el.clientWidth > 2;
+  if (!overflow) {
+    delete el.dataset.fade;
+    return;
+  }
+  const hasLeft = el.scrollLeft > 1;
+  const hasRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+  if (hasLeft && hasRight) el.dataset.fade = 'both';
+  else if (hasLeft) el.dataset.fade = 'left';
+  else if (hasRight) el.dataset.fade = 'right';
+  else delete el.dataset.fade;
+}
+
+function attachScrollFade(el) {
+  if (!el) return;
+  if (!fadeObservers.has(el)) {
+    const sync = () => updateScrollFade(el);
+    el.addEventListener('scroll', sync, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(sync);
+      ro.observe(el);
+      fadeObservers.set(el, ro);
+    } else {
+      fadeObservers.set(el, true);
+    }
+  }
+  requestAnimationFrame(() => updateScrollFade(el));
+}
+
+function squareBoxFromPath(pathEl) {
+  const nums = (pathEl.getAttribute('d') || '').match(/-?\d+(?:\.\d+)?/g);
+  if (!nums || nums.length < 4) return null;
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    const x = Number(nums[i]);
+    const y = Number(nums[i + 1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return null;
+  const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  rect.setAttribute('x', String(minX));
+  rect.setAttribute('y', String(minY));
+  rect.setAttribute('width', String(maxX - minX));
+  rect.setAttribute('height', String(maxY - minY));
+  rect.setAttribute('rx', '0');
+  rect.setAttribute('ry', '0');
+  return rect;
+}
+
+function polishDiagramSvg(svg, palette, hostWidth) {
+  const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
+  const vbW = vb.length === 4 ? Number(vb[2]) : 0;
+  svg.removeAttribute('width');
+  svg.removeAttribute('height');
+  svg.style.height = 'auto';
+  svg.style.display = 'block';
+  if (vbW > 0 && Number.isFinite(vbW)) {
+    const minW = Math.round(vbW * 0.85);
+    if (vbW <= hostWidth) {
+      svg.style.width = `${vbW}px`;
+      svg.style.maxWidth = '100%';
+    } else if (minW <= hostWidth) {
+      svg.style.width = `${hostWidth}px`;
+      svg.style.maxWidth = '100%';
+    } else {
+      // Never shrink below 0.85x natural size; let the diagram scroll inside its block instead.
+      svg.style.width = `${minW}px`;
+      svg.style.minWidth = `${minW}px`;
+      svg.style.maxWidth = 'none';
+    }
+  } else {
+    svg.style.maxWidth = '100%';
+  }
+
+  // Square corners on edge labels, actor boxes, and Gantt task bars.
+  for (const r of svg.querySelectorAll('.edgeLabel rect, rect.task, rect.actor, .node rect')) {
+    r.setAttribute('rx', '0');
+    r.setAttribute('ry', '0');
+  }
+
+  // Gantt: format ISO dates as `%-d %b`, keep tick labels >= 70px apart, active bar outlined in accent on leaf.
+  if (svg.classList.contains('mermaid-gantt')) {
+    let lastTickX = -Infinity;
+    for (const tick of svg.querySelectorAll('g.tick')) {
+      const txt = tick.querySelector('text');
+      if (!txt) continue;
+      const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec((txt.textContent || '').trim());
+      if (iso) {
+        const mIdx = Number(iso[2]) - 1;
+        const day = Number(iso[3]);
+        if (mIdx >= 0 && mIdx < 12) txt.textContent = `${day} ${SHORT_MONTHS[mIdx]}`;
+      }
+      const x = Number(txt.getAttribute('x') || tick.querySelector('line')?.getAttribute('x1') || NaN);
+      if (Number.isFinite(x)) {
+        if (x - lastTickX < 70) txt.remove();
+        else lastTickX = x;
+      }
+    }
+    for (const r of svg.querySelectorAll('rect[class*="active"]')) {
+      r.setAttribute('fill', palette.leaf);
+      r.setAttribute('stroke', palette.accent);
+      r.setAttribute('stroke-width', '2');
+    }
+    for (const t of svg.querySelectorAll('text[class*="active"]')) {
+      t.setAttribute('fill', palette.ink);
+    }
+  }
+
+  // Mindmap: remove stray Mermaid underline rules, draw 1px --ink-soft branches, square --leaf boxes, accent-outlined root.
+  if (svg.classList.contains('mermaid-mindmap')) {
+    for (const line of svg.querySelectorAll('line[class^="node-line-"], line[class*=" node-line-"]')) line.remove();
+    for (const edge of svg.querySelectorAll('.mindmap-edges path')) {
+      edge.setAttribute('stroke', palette.inkSoft);
+      edge.setAttribute('stroke-width', '1');
+    }
+    for (const node of svg.querySelectorAll('.mindmap-node')) {
+      const isRoot = node.classList.contains('section-root');
+      const bkg = node.querySelector('.node-bkg');
+      if (bkg) {
+        if (isRoot) {
+          bkg.setAttribute('fill', palette.leaf);
+          bkg.setAttribute('stroke', palette.accent);
+          bkg.setAttribute('stroke-width', '2');
+        } else {
+          const sq = bkg.localName.toLowerCase() === 'path' ? squareBoxFromPath(bkg) : null;
+          const target = sq || bkg;
+          target.setAttribute('class', bkg.getAttribute('class') || 'node-bkg');
+          target.setAttribute('fill', palette.leaf);
+          target.setAttribute('stroke', palette.inkSoft);
+          target.setAttribute('stroke-width', '1');
+          if (sq) bkg.replaceWith(sq);
+        }
+      }
+      for (const t of node.querySelectorAll('text')) t.setAttribute('fill', palette.ink);
+    }
+  }
+
+  // Pie: remove outer ring; slices above 50% ink get --leaf text, lighter slices get --ink text.
+  if (svg.classList.contains('mermaid-pie')) {
+    for (const ring of svg.querySelectorAll('.pieOuterCircle')) ring.remove();
+    const sliceTexts = [...svg.querySelectorAll('text.slice')];
+    sliceTexts.forEach((t, idx) => {
+      const weight = PIE_WEIGHTS[idx % PIE_WEIGHTS.length];
+      t.setAttribute('fill', weight > 0.5 ? palette.leaf : palette.ink);
+    });
+  }
+}
+
 export function sanitizeSvg(svgText) {
   const doc = new DOMParser().parseFromString(String(svgText || ''), 'image/svg+xml');
   if (doc.querySelector('parsererror')) return null;
@@ -477,14 +651,6 @@ export function sanitizeSvg(svgText) {
     return t !== 'defs' && t !== 'style' && t !== 'title' && t !== 'desc' && t !== 'marker' && t !== 'clippath';
   });
   if (!hasVisible) return null;
-  const vb = (clean.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
-  const vbW = vb.length === 4 ? Number(vb[2]) : 0;
-  clean.removeAttribute('width');
-  clean.removeAttribute('height');
-  if (vbW > 0 && Number.isFinite(vbW)) clean.style.width = `${vbW}px`;
-  clean.style.maxWidth = '100%';
-  clean.style.height = 'auto';
-  clean.style.display = 'block';
   return clean;
 }
 
@@ -515,7 +681,7 @@ function renderMermaidElement(el) {
       return;
     }
     if (!el.isConnected) return;
-    const { key, themeVariables } = readThemeTokens(el);
+    const { key, palette, themeVariables } = readThemeTokens(el);
     if (el.dataset.mermaidDone === '1' && el.dataset.mermaidTheme === key && !el.dataset.mermaidFallback) return;
 
     const timeoutMs =
@@ -545,6 +711,7 @@ function renderMermaidElement(el) {
           'maxEdges',
           'htmlLabels',
           'flowchart',
+          'sequence',
           'class',
           'state',
           'er',
@@ -553,10 +720,11 @@ function renderMermaidElement(el) {
           'themeVariables',
         ],
         flowchart: { htmlLabels: false, curve: 'linear' },
+        sequence: { mirrorActors: false, height: 36, boxMargin: 8 },
         class: { htmlLabels: false },
         state: { htmlLabels: false },
         er: { htmlLabels: false },
-        gantt: { useWidth: hostWidth },
+        gantt: { useWidth: hostWidth, axisFormat: '%-d %b' },
         theme: 'base',
         themeVariables,
       });
@@ -575,6 +743,7 @@ function renderMermaidElement(el) {
         fallbackMermaid(el, src, 'sanitize');
         return;
       }
+      polishDiagramSvg(cleanSvg, palette, hostWidth);
       el.replaceChildren(h('div', { class: 'md-mermaid-svg', role: 'img', 'aria-label': 'Diagram' }, cleanSvg));
       el.classList.add('md-mermaid');
       el.classList.remove('md-mermaid-fallback');
@@ -582,6 +751,7 @@ function renderMermaidElement(el) {
       el.dataset.mermaidTheme = key;
       delete el.dataset.mermaidFallback;
       delete el.dataset.mermaidError;
+      attachScrollFade(el);
     } catch (err) {
       clearTimeout(timer);
       if (el.isConnected) fallbackMermaid(el, src, err && err.message === 'timeout' ? 'timeout' : 'syntax');
