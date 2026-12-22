@@ -18,6 +18,7 @@ export function addEverywhere() {
     { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
     { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
+    { id: 'sources', name: 'Sources', group: 'Everywhere', run: () => go('#sources') },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
