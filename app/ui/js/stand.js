@@ -62,6 +62,9 @@ export function shorten(title, room, height, px, measure, leading = 1.12) {
   return words.join(' ').replace(/[\s,;:.–—-]+$/, '') + '…';
 }
 
+/** The words of a title on a cover, where it is set at this size: at the smallest it takes less than half of the board. */
+export const onBoard = (title, room, height, u, px, measure) => (px > 14 * u ? title : shorten(title, room, Math.min(height, (height + 110 * u) * .42), px, measure));
+
 export function grid(el, ctx, { least, most, tall, grow, good, across, down, head, middle, title, ...how }) {
   // One size for a page of titles: the largest that all but the longest can have. Those are set smaller.
   const sizing = (p, look, all) => {
@@ -107,7 +110,10 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
     if (inside) it.append(...[inside(w, b, look)].flat());
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
-    else if (b.face) it.append(h('span', { class: 'st-title', style: { fontSize: fitTitle(titleOf(w), b.w - 48 * u, b.h - 110 * u, u, onCover) + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'st-author' }, w.author || ''));
+    else if (b.face) {
+      const room = b.w - 48 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
+      it.append(h('span', { class: 'st-title', style: { fontSize: px + 'px' } }, onBoard(titleOf(w), room, high, u, px, onCover).replace(/-/g, '\u2011')), h('span', { class: 'st-author' }, w.author || ''));
+    }
     else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, titleOf(w))));
     dress(it, w, b, look);
     return it;

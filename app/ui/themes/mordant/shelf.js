@@ -1,6 +1,6 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { coverOf, h, picture } from '../../js/theme-kit.js';
+import { coverOf, h, onBoard, picture } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { beside, plan } from '../../js/shelf-plan.js';
@@ -180,7 +180,7 @@ export function shelf(el, ctx) {
     const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + bare + (w.offered ? ' offered' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
     if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
-    else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));
+    else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));
     else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, titleOf(w)));
     return it;
   }
