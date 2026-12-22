@@ -4,6 +4,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 
 export const SCHEMA_VERSION = 3;
 export const INDEX_DIR_NAME = '.alexandria';
@@ -1131,7 +1132,7 @@ export class ArchiveIndex extends EventEmitter {
     this._warmReconciling = false;
     this._pendingMutationScopes = new Map(); // scope -> count
     this._pendingFullMutations = 0;
-    this._pendingClientId = null;
+    this._activeMutationClientIds = [];
     this._stmts = null;
   }
 
@@ -1162,7 +1163,7 @@ export class ArchiveIndex extends EventEmitter {
         if (dbPath !== ':memory:') {
           db.exec('PRAGMA journal_mode = WAL;');
           db.exec('PRAGMA synchronous = NORMAL;');
-          db.exec('PRAGMA busy_timeout = 5000;');
+          db.exec('PRAGMA busy_timeout = 15000;');
         }
         db.exec('PRAGMA temp_store = MEMORY;');
         db.exec('PRAGMA foreign_keys = ON;');
@@ -1511,7 +1512,7 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
-  beginMutation(dirtyPaths = null) {
+  beginMutation(dirtyPaths = null, { clientId = null } = {}) {
     if (dirtyPaths && dirtyPaths.length > 0) {
       for (const p of dirtyPaths) {
         const key = toPosixRel(p);
@@ -1520,25 +1521,71 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations += 1;
     }
+    if (clientId && typeof clientId === 'string') {
+      this._activeMutationClientIds.push(clientId);
+    }
   }
 
-  finishMutation(dirtyPaths = null, { clientId = null } = {}) {
-    if (dirtyPaths && dirtyPaths.length > 0) {
-      for (const p of dirtyPaths) {
-        const key = toPosixRel(p);
+  _getActiveMutationClientId() {
+    return this._activeMutationClientIds.length > 0
+      ? this._activeMutationClientIds[this._activeMutationClientIds.length - 1]
+      : null;
+  }
+
+  async flushWatchChanges() {
+    if (this.closed) return null;
+    if (this._watchTimer) {
+      clearTimeout(this._watchTimer);
+      this._watchTimer = null;
+    }
+    // Wait for any watcher scan already in flight inside _syncQueue so it cannot pick up a
+    // subsequent HTTP write without its clientId.
+    await this._syncQueue;
+    if (this.closed) return null;
+    if (!this._watchNeedsFullScan && this._watchDirtyPaths.size === 0) return null;
+    return this.sync({ clientId: null });
+  }
+
+  async finishMutation(dirtyPaths = null, { clientId = null } = {}) {
+    const normalizedPaths = dirtyPaths && dirtyPaths.length > 0 ? dirtyPaths.map(toPosixRel) : null;
+    if (normalizedPaths) {
+      for (const key of normalizedPaths) {
         const cur = this._pendingMutationScopes.get(key) || 0;
         if (cur <= 1) this._pendingMutationScopes.delete(key);
         else this._pendingMutationScopes.set(key, cur - 1);
-        this._watchDirtyPaths.add(key);
       }
     } else {
       this._pendingFullMutations = Math.max(0, this._pendingFullMutations - 1);
-      this._watchNeedsFullScan = true;
     }
     if (clientId && typeof clientId === 'string') {
-      this._pendingClientId = clientId;
+      const idx = this._activeMutationClientIds.lastIndexOf(clientId);
+      if (idx !== -1) this._activeMutationClientIds.splice(idx, 1);
     }
-    return this.sync({ clientId: clientId || null });
+
+    let result;
+    if (normalizedPaths) {
+      // Sync ONLY this mutation's own scope with clientId so unrelated hand edits in _watchDirtyPaths
+      // are never merged into or tagged with this client's id.
+      result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
+      for (const wp of [...this._watchDirtyPaths]) {
+        const covered = normalizedPaths.some(
+          (sp) =>
+            wp === sp ||
+            wp.startsWith(`${sp}/`) ||
+            (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
+        );
+        if (covered) this._watchDirtyPaths.delete(wp);
+      }
+    } else {
+      result = await this.sync({ force: true, clientId: clientId || null });
+      this._watchDirtyPaths.clear();
+      this._watchNeedsFullScan = false;
+    }
+
+    if (!this.closed && !this._hasPendingMutations() && (this._watchDirtyPaths.size > 0 || this._watchNeedsFullScan)) {
+      this._scheduleWatchSync();
+    }
+    return result;
   }
 
   async _doSync(opts = {}) {
@@ -1569,8 +1616,7 @@ export class ArchiveIndex extends EventEmitter {
       };
     }
 
-    const clientId = opts.clientId || this._pendingClientId || null;
-    this._pendingClientId = null;
+    const clientId = opts.clientId || null;
 
     let dirtySet = null;
     if (opts.dirtyPaths && opts.dirtyPaths.size > 0 && !opts.force && this._hasSyncedOnce) {
@@ -2897,10 +2943,12 @@ export class ArchiveIndex extends EventEmitter {
     const msStarted = typeof ms.started === 'string' && ms.started ? ms.started : todayIso();
 
     const mdByName = new Map();
+    const mdByNfc = new Map();
     const mdByNum = new Map();
     for (const m of mdStats) {
       const content = (await safeReadText(path.join(msDir, m.fileName))) || '';
       mdByName.set(m.fileName, content);
+      mdByNfc.set(m.fileName.normalize('NFC'), { fileName: m.fileName, content });
       const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(m.fileName);
       if (numMatch) {
         const num = parseInt(numMatch[1], 10);
@@ -2924,6 +2972,10 @@ export class ArchiveIndex extends EventEmitter {
       if (typeof ch.file === 'string' && mdByName.has(ch.file)) {
         matchedFile = ch.file;
         rawMarkdown = mdByName.get(ch.file);
+      } else if (typeof ch.file === 'string' && mdByNfc.has(ch.file.normalize('NFC'))) {
+        const hit = mdByNfc.get(ch.file.normalize('NFC'));
+        matchedFile = hit.fileName;
+        rawMarkdown = hit.content;
       } else if (mdByNum.has(n)) {
         const hit = mdByNum.get(n);
         matchedFile = hit.fileName;
@@ -2942,8 +2994,8 @@ export class ArchiveIndex extends EventEmitter {
         id: chId,
         manuscriptId: msId,
         n,
-        title: (typeof ch.title === 'string' && ch.title) || `Chapter ${n}`,
-        part: ch.part ?? 1,
+        title: typeof ch.title === 'string' ? ch.title : `Chapter ${n}`,
+        part: ch.part !== undefined ? ch.part : 1,
         words,
         status: (typeof ch.status === 'string' && ch.status) || 'drafting',
         lastEdited: (typeof ch.lastEdited === 'string' && ch.lastEdited) || msStarted,
@@ -2953,45 +3005,44 @@ export class ArchiveIndex extends EventEmitter {
         text: paragraphs,
         rawText: rawMarkdown,
         ...(matchedFile ? { file: matchedFile } : {}),
+        ...(typeof ch.rev === 'string' ? { rev: ch.rev } : {}),
+        ...(typeof ch.target === 'number' ? { target: ch.target } : {}),
         ...(ch.formerTitle ? { formerTitle: ch.formerTitle } : {}),
         ...(ch.published ? { published: ch.published } : {}),
       });
     }
 
-    const usedNums = new Set(chapters.map((c) => c.n));
-    for (const m of mdStats) {
-      if (usedMdFiles.has(m.fileName)) continue;
-      const rawMarkdown = mdByName.get(m.fileName) || '';
-      const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(m.fileName);
-      let n = numMatch ? parseInt(numMatch[1], 10) : chapters.length + 1;
-      while (usedNums.has(n)) n++;
-      usedNums.add(n);
-
-      const padded = String(n).padStart(2, '0');
-      const rawSlug = numMatch && numMatch[2] ? numMatch[2] : path.basename(m.fileName, '.md');
-      const titleFromFile = rawSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || `Chapter ${n}`;
-      const paragraphs = splitParagraphs(rawMarkdown);
-      const words = wordCount(paragraphs);
-
+    const unlisted = await discoverUnlistedChapters(
+      this.archiveDir,
+      msId,
+      msDir,
+      chapters,
+      usedMdFiles,
+      mdStats.map((m) => m.fileName),
+      typeof ms.nextN === 'number' ? ms.nextN : 1
+    );
+    for (const u of unlisted) {
+      const paragraphs = splitParagraphs(u.text);
       chapters.push({
-        id: `${msId}/${padded}`,
+        id: u.id,
         manuscriptId: msId,
-        n,
-        title: titleFromFile,
-        part: 1,
-        words,
+        n: u.n,
+        title: u.title,
+        part: msRaw ? null : 1,
+        words: wordCount(paragraphs),
+        rev: u.rev,
         status: 'drafting',
         lastEdited: msStarted,
         summary: '',
         motifs: [],
         hasFullText: true,
         text: paragraphs,
-        rawText: rawMarkdown,
-        file: m.fileName,
+        rawText: u.text,
+        file: u.file,
       });
     }
 
-    // Preserve manuscript.json chapters array order; undeclared .md files follow in natural order.
+    // Preserve manuscript.json chapters array order; hand-added .md files follow in natural order.
     const totalWords = chapters.reduce((acc, c) => acc + c.words, 0);
     const kind = (typeof ms.kind === 'string' && ms.kind) || 'novel';
 
@@ -2999,6 +3050,7 @@ export class ArchiveIndex extends EventEmitter {
       id: msId,
       title: (typeof ms.title === 'string' && ms.title) || dirName,
       subtitle: typeof ms.subtitle === 'string' ? ms.subtitle : '',
+      ...(typeof ms.byline === 'string' ? { byline: ms.byline } : {}),
       kind,
       status: (typeof ms.status === 'string' && ms.status) || 'drafting',
       started: msStarted,
@@ -3009,6 +3061,8 @@ export class ArchiveIndex extends EventEmitter {
       dayTarget: typeof ms.dayTarget === 'number' && Number.isFinite(ms.dayTarget)
         ? ms.dayTarget
         : null,
+      ...(ms.style !== undefined ? { style: ms.style } : {}),
+      ...(ms.beside !== undefined ? { beside: ms.beside } : {}),
       epigraph: ms.epigraph ?? null,
       premise: typeof ms.premise === 'string' ? ms.premise : '',
       synopsis: Array.isArray(ms.synopsis) ? ms.synopsis : [],
@@ -3937,7 +3991,7 @@ export class ArchiveIndex extends EventEmitter {
     });
   }
 
-  loadArchiveData({ includeBlocks = true } = {}) {
+  loadArchiveData({ includeBlocks = true, includeTexts = true } = {}) {
     this._ensureOpen();
     const db = this.db;
 
@@ -3952,6 +4006,7 @@ export class ArchiveIndex extends EventEmitter {
     for (let i = 0; i < workRows.length; i++) {
       const w = parseCachedJson(workRows[i].meta_json);
       w.anchorTexts = [];
+      w.chapterCount = 0;
       w.annotationsInCorpus = 0;
       w.annotationCount = 0;
       works.push(w);
@@ -3962,59 +4017,97 @@ export class ArchiveIndex extends EventEmitter {
       list.push(w);
     }
 
-    // 2. Texts (ordered by book dir_name naturalSort, then chapter seq)
-    const textRows = db
-      .prepare(
-        `SELECT dir_name, file_name, id, work_id, seq, title, label, short, form, author, translator, source_json,
-                words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
-         FROM texts`
-      )
-      .all();
-    textRows.sort((a, b) => {
-      const da = dirOrder.get(a.dir_name) ?? 1e9;
-      const dbIdx = dirOrder.get(b.dir_name) ?? 1e9;
-      if (da !== dbIdx) return da - dbIdx;
-      return a.seq - b.seq;
-    });
-
-    const sourceCache = new Map();
-    const texts = new Array(textRows.length);
-    for (let i = 0; i < textRows.length; i++) {
-      const r = textRows[i];
-      let src = sourceCache.get(r.source_json);
-      if (src === undefined) {
-        src = parseCachedJson(r.source_json);
-        sourceCache.set(r.source_json, src);
+    // 2. Texts (full chapter list OR fast per-work count + essential chapter records when includeTexts=false)
+    let texts;
+    let totalTextCount = 0;
+    let totalTextWords = 0;
+    let totalTextBlocks = 0;
+    const essentialTextIds = !includeTexts ? new Set() : null;
+    if (!includeTexts) {
+      const countRows = db
+        .prepare('SELECT dir_name, COUNT(*) AS c, COALESCE(SUM(words), 0) AS w, COALESCE(SUM(block_count), 0) AS b FROM texts GROUP BY dir_name')
+        .all();
+      const firstRows = db
+        .prepare('SELECT dir_name, id FROM texts WHERE seq = 0')
+        .all();
+      const firstByDir = new Map();
+      for (const r of firstRows) firstByDir.set(r.dir_name, r.id);
+      for (const r of countRows) {
+        const c = Number(r.c) || 0;
+        totalTextCount += c;
+        totalTextWords += Number(r.w) || 0;
+        totalTextBlocks += Number(r.b) || 0;
+        const w = workByDir.get(r.dir_name);
+        if (w) {
+          w.chapterCount = c;
+          const firstId = w.startTextId || firstByDir.get(r.dir_name) || null;
+          if (firstId) {
+            w.anchorTexts = [firstId];
+            essentialTextIds.add(firstId);
+          }
+        }
       }
-      const extra = r.extra_json && r.extra_json !== '{}' ? parseCachedJson(r.extra_json) : null;
-      const body = includeBlocks
-        ? this._readChapterBlocksSync(r.id, r.dir_name, r.file_name)
-        : null;
-      const obj = {
-        ...(extra || {}),
-        id: r.id,
-        workId: r.work_id,
-        title: r.title,
-        label: r.label,
-        short: r.short,
-        form: r.form,
-        author: r.author,
-        translator: r.translator,
-        source: src,
-        words: r.words,
-        chars: r.chars,
-        blockCount: r.block_count,
-        paragraphs: r.paragraphs,
-        speeches: r.speeches,
-        stanzas: r.stanzas,
-        lines: r.lines,
-        blocks: body ? body.blocks : [],
-        footnotes: body ? body.footnotes : [],
-        ...(includeBlocks ? {} : { _blocksLoaded: false }),
-      };
-      texts[i] = obj;
-      const w = workByDir.get(r.dir_name);
-      if (w) w.anchorTexts.push(r.id);
+      texts = [];
+    } else {
+      const textRows = db
+        .prepare(
+          `SELECT dir_name, file_name, id, work_id, seq, title, label, short, form, author, translator, source_json,
+                  words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
+           FROM texts`
+        )
+        .all();
+      textRows.sort((a, b) => {
+        const da = dirOrder.get(a.dir_name) ?? 1e9;
+        const dbIdx = dirOrder.get(b.dir_name) ?? 1e9;
+        if (da !== dbIdx) return da - dbIdx;
+        return a.seq - b.seq;
+      });
+
+      const sourceCache = new Map();
+      texts = new Array(textRows.length);
+      totalTextCount = textRows.length;
+      for (let i = 0; i < textRows.length; i++) {
+        const r = textRows[i];
+        totalTextWords += Number(r.words) || 0;
+        totalTextBlocks += Number(r.block_count) || 0;
+        let src = sourceCache.get(r.source_json);
+        if (src === undefined) {
+          src = parseCachedJson(r.source_json);
+          sourceCache.set(r.source_json, src);
+        }
+        const extra = r.extra_json && r.extra_json !== '{}' ? parseCachedJson(r.extra_json) : null;
+        const body = includeBlocks
+          ? this._readChapterBlocksSync(r.id, r.dir_name, r.file_name)
+          : null;
+        const obj = {
+          ...(extra || {}),
+          id: r.id,
+          workId: r.work_id,
+          title: r.title,
+          label: r.label,
+          short: r.short,
+          form: r.form,
+          author: r.author,
+          translator: r.translator,
+          source: src,
+          words: r.words,
+          chars: r.chars,
+          blockCount: r.block_count,
+          paragraphs: r.paragraphs,
+          speeches: r.speeches,
+          stanzas: r.stanzas,
+          lines: r.lines,
+          blocks: body ? body.blocks : [],
+          footnotes: body ? body.footnotes : [],
+          ...(includeBlocks ? {} : { _blocksLoaded: false }),
+        };
+        texts[i] = obj;
+        const w = workByDir.get(r.dir_name);
+        if (w) {
+          w.anchorTexts.push(r.id);
+          w.chapterCount += 1;
+        }
+      }
     }
 
     // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
@@ -4099,9 +4192,105 @@ export class ArchiveIndex extends EventEmitter {
     // 8. State
     const state = this.getState();
 
+    // When texts are omitted (lean mode), still verify any saved default text id and include
+    // lightweight chapter metadata for each book's first chapter, default text, and any chapter
+    // referenced by annotations, summons, or agent memory so A.label(ref) never shows raw ids.
+    let verifiedLastText = null;
+    if (!includeTexts) {
+      if (state && typeof state === 'object') {
+        const stDef = state.defaults && typeof state.defaults === 'object' ? state.defaults : {};
+        for (const cand of [state.lastText, stDef.text, state['last.reader']]) {
+          if (typeof cand === 'string' && cand) {
+            const hit = db.prepare('SELECT id FROM texts WHERE id = ? LIMIT 1').get(cand);
+            if (hit) {
+              verifiedLastText = hit.id;
+              essentialTextIds.add(hit.id);
+              break;
+            }
+          }
+        }
+      }
+      const addRefTextId = (ref) => {
+        if (typeof ref !== 'string' || !ref) return;
+        const colon = ref.lastIndexOf(':');
+        const tid = colon > 0 ? ref.slice(0, colon) : ref;
+        if (tid.startsWith('t-')) essentialTextIds.add(tid);
+      };
+      for (const a of annotations) {
+        if (a.textId) essentialTextIds.add(a.textId);
+        addRefTextId(a.target);
+        for (const l of a.links || []) addRefTextId(l);
+      }
+      for (const s of summons) {
+        if (s.anchor && s.anchor.ref) addRefTextId(s.anchor.ref);
+        if (s.residue && Array.isArray(s.residue.crossrefs)) {
+          for (const c of s.residue.crossrefs) {
+            addRefTextId(c.from);
+            addRefTextId(c.to);
+          }
+        }
+      }
+      for (const aid of AGENT_IDS) {
+        const mem = agentMemory[aid] || {};
+        for (const x of mem.interpretations || []) addRefTextId(x.target);
+        for (const x of mem.hypotheses || []) {
+          for (const ev of x.evidence || []) addRefTextId(ev.ref);
+        }
+        for (const x of mem.research || []) {
+          for (const sr of x.sources || []) addRefTextId(sr.ref);
+        }
+      }
+
+      if (essentialTextIds.size > 0) {
+        const idsArr = [...essentialTextIds];
+        const fetched = [];
+        const seenIds = new Set();
+        const CHUNK = 400;
+        for (let i = 0; i < idsArr.length; i += CHUNK) {
+          const slice = idsArr.slice(i, i + CHUNK);
+          const ph = slice.map(() => '?').join(',');
+          const rows = db
+            .prepare(
+              `SELECT dir_name, seq, id, work_id, title, label, short, form, words, chars, block_count
+               FROM texts WHERE id IN (${ph})`
+            )
+            .all(...slice);
+          for (const r of rows) {
+            if (seenIds.has(r.id)) continue;
+            seenIds.add(r.id);
+            fetched.push(r);
+          }
+        }
+        fetched.sort((a, b) => {
+          const da = dirOrder.get(a.dir_name) ?? 1e9;
+          const dbIdx = dirOrder.get(b.dir_name) ?? 1e9;
+          if (da !== dbIdx) return da - dbIdx;
+          return a.seq - b.seq;
+        });
+        texts = fetched.map((r) => ({
+          id: r.id,
+          workId: r.work_id,
+          title: r.title,
+          label: r.label,
+          short: r.short,
+          form: r.form,
+          words: r.words,
+          chars: r.chars,
+          blockCount: r.block_count,
+          blocks: [],
+          footnotes: [],
+          _blocksLoaded: false,
+        }));
+      }
+    }
+
     return {
       works,
       texts,
+      totalTextCount,
+      totalTextWords,
+      totalTextBlocks,
+      verifiedLastText,
       annotations,
       manuscripts,
       memories,
@@ -4109,6 +4298,65 @@ export class ArchiveIndex extends EventEmitter {
       summons,
       state,
     };
+  }
+
+  /**
+   * Accent- and case-insensitive chapter title lookup for Go to (`GET /api/texts?q=&limit=40`).
+   * Matches when every query word appears across work title, work short name, chapter title, or chapter short name.
+   */
+  searchTextsByName(rawQuery, { limit = 40 } = {}) {
+    this._ensureOpen();
+    const norm = (s) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const words = norm(rawQuery).trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return [];
+    const cap = Math.max(1, Math.min(100, Number(limit) || 40));
+
+    const rev = this.getRevision();
+    if (!this._chapterNameCache || this._chapterNameCache.revision !== rev) {
+      const worksByDir = new Map();
+      for (const w of this.db.prepare('SELECT dir_name, title, short FROM works').all()) {
+        worksByDir.set(w.dir_name, `${w.title || ''} ${w.short || ''}`);
+      }
+      const rows = this.db
+        .prepare('SELECT dir_name, seq, id, work_id, title, short FROM texts ORDER BY dir_name ASC, seq ASC')
+        .all();
+      const seen = new Set();
+      const entries = [];
+      for (const r of rows) {
+        if (seen.has(r.id)) continue;
+        seen.add(r.id);
+        const wStr = worksByDir.get(r.dir_name) || '';
+        entries.push({
+          id: r.id,
+          workId: r.work_id,
+          title: r.title,
+          short: r.short,
+          haystack: norm(`${wStr} ${r.title || ''} ${r.short || ''}`),
+        });
+      }
+      this._chapterNameCache = { revision: rev, entries };
+    }
+
+    const out = [];
+    const entries = this._chapterNameCache.entries;
+    for (let i = 0; i < entries.length && out.length < cap; i++) {
+      const e = entries[i];
+      let ok = true;
+      for (let w = 0; w < words.length; w++) {
+        if (!e.haystack.includes(words[w])) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        out.push({ id: e.id, workId: e.workId, title: e.title, short: e.short });
+      }
+    }
+    return out;
   }
 
   // ---------- File Watcher ----------
@@ -4175,11 +4423,50 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
+  _pathOverlapsPendingScope(wp) {
+    if (this._pendingFullMutations > 0) return true;
+    for (const sp of this._pendingMutationScopes.keys()) {
+      if (
+        wp === sp ||
+        wp.startsWith(`${sp}/`) ||
+        sp.startsWith(`${wp}/`) ||
+        (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   _scheduleWatchSync() {
     if (this._watchTimer) clearTimeout(this._watchTimer);
     this._watchTimer = setTimeout(() => {
       this._watchTimer = null;
       if (this.closed) return;
+      if (this._hasPendingMutations()) {
+        if (this._pendingFullMutations > 0 || this._watchNeedsFullScan) {
+          this._scheduleWatchSync();
+          return;
+        }
+        // Flush any dirty watcher paths outside active mutation scopes right away so long-running
+        // requests (like /api/summon or /api/arrange) never silence unrelated SSE events.
+        const readyPaths = [];
+        for (const wp of [...this._watchDirtyPaths]) {
+          if (!this._pathOverlapsPendingScope(wp)) {
+            readyPaths.push(wp);
+            this._watchDirtyPaths.delete(wp);
+          }
+        }
+        if (readyPaths.length > 0) {
+          this.sync({ dirtyPaths: new Set(readyPaths), clientId: null }).catch((err) => {
+            if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
+          });
+        }
+        if (this._watchDirtyPaths.size > 0) {
+          this._scheduleWatchSync();
+        }
+        return;
+      }
       this.sync().catch((err) => {
         if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
       });
@@ -4305,9 +4592,15 @@ export function closeAllArchiveIndexes() {
   activeRegistry.clear();
 }
 
-export function beginArchiveMutation(archiveDir, dirtyRelPaths = null) {
+export function beginArchiveMutation(archiveDir, dirtyRelPaths = null, opts = {}) {
   const idx = getActiveArchiveIndex(archiveDir);
-  if (idx) idx.beginMutation(dirtyRelPaths);
+  if (idx) idx.beginMutation(dirtyRelPaths, opts);
+}
+
+export async function flushArchiveWatchChanges(archiveDir) {
+  const idx = getActiveArchiveIndex(archiveDir);
+  if (!idx) return null;
+  return idx.flushWatchChanges();
 }
 
 export async function endArchiveMutation(archiveDir, dirtyRelPaths = null, opts = {}) {
@@ -4319,8 +4612,9 @@ export async function endArchiveMutation(archiveDir, dirtyRelPaths = null, opts 
 export async function notifyArchiveChanged(archiveDir, dirtyRelPaths = null, opts = {}) {
   const idx = getActiveArchiveIndex(archiveDir);
   if (!idx) return null;
+  const effectiveClientId = opts.clientId !== undefined ? opts.clientId : idx._getActiveMutationClientId();
   if (dirtyRelPaths && dirtyRelPaths.length > 0) {
-    return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)), clientId: opts.clientId || null });
+    return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)), clientId: effectiveClientId || null });
   }
-  return idx.sync({ force: true, clientId: opts.clientId || null });
+  return idx.sync({ force: true, clientId: effectiveClientId || null });
 }

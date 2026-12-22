@@ -10,6 +10,7 @@ import {
   closeArchiveIndex,
   closeAllArchiveIndexes,
   beginArchiveMutation,
+  flushArchiveWatchChanges,
   endArchiveMutation,
   notifyArchiveChanged,
 } from './index-db.mjs';
@@ -34,6 +35,7 @@ export {
   closeArchiveIndex,
   closeAllArchiveIndexes,
   beginArchiveMutation,
+  flushArchiveWatchChanges,
   endArchiveMutation,
   notifyArchiveChanged,
 };
@@ -94,12 +96,12 @@ function attachChapterRevisions(data) {
  * incrementally syncing any plain files that changed on disk.
  * Pass `{ includeBlocks: false }` to load chapter metadata without chapter text.
  */
-export async function loadArchive(archiveDir, { includeBlocks = true, sync = true, forceSync = false } = {}) {
+export async function loadArchive(archiveDir, { includeBlocks = true, includeTexts = true, sync = true, forceSync = false } = {}) {
   return withArchiveIndex(archiveDir, async (idx) => {
     if (sync) {
       await idx.sync({ force: forceSync });
     }
-    return attachChapterRevisions(idx.loadArchiveData({ includeBlocks }));
+    return attachChapterRevisions(idx.loadArchiveData({ includeBlocks, includeTexts }));
   });
 }
 
@@ -130,6 +132,16 @@ export async function getTextsByIds(archiveDir, ids) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
     return idx.getTextsByIds(ids);
+  });
+}
+
+/**
+ * Search chapters by name across book title/short and chapter title/short (for Go to).
+ */
+export async function searchTextsByName(archiveDir, q, opts = {}) {
+  return withArchiveIndex(archiveDir, async (idx) => {
+    await idx.sync();
+    return idx.searchTextsByName(q, opts);
   });
 }
 

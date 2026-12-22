@@ -22,8 +22,8 @@ try {
   await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { 'content-type': 'application/epub+zip' }, body: epub }).then(r => { if (!r.ok) throw new Error('import failed: ' + r.status); });
   browser = await launchBrowser();
   // Each visit is a new browser, as each start of the desktop app is: it brings nothing of its own.
-  const visit = async (address = '/', before = null) => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const visit = async (address = '/', before = null, colorScheme = 'light') => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme });
     const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(e.message));
     if (before) await before(page);
@@ -45,14 +45,12 @@ try {
   await runner.check('what you did last is kept when the window closes at once', async () => {
     const page = await visit();
     await page.waitForSelector('.page.library');
-    await page.click('#places a[href="#reader"]');
-    await page.waitForSelector('.page.reader');
-    await page.click('#theme-btn');
-    await page.click('#theme-menu .theme-opt[data-id="tacet"]');
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(800);
-    await page.keyboard.press('d');
+    await page.click('#to-settings');
+    await page.click('.look[data-id="tacet"]');
+    await page.click('.choice [data-id="night"]');
     await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
+    await page.click('#places a[href="#reader"]');
+    await page.waitForSelector('.page.reader [data-block]');
     text = await page.evaluate(() => location.hash);
     await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 900; });
     await page.waitForFunction(() => document.querySelector('#main .scroller').scrollTop === 900);
@@ -115,13 +113,13 @@ try {
     await page.context().close();
   });
 
-  // A theme that is night by itself, and the first theme set to night without ever choosing a theme.
-  for (const [what, state] of [['a night theme', { theme: 'lucubration' }], ['the first theme, set to night,', { 'light.mordant': 'night' }]]) await runner.check('the first paint of ' + what + ' is night', async () => {
+  // A theme that is night by itself, the first theme set to night without ever choosing a theme, and a light taken from the computer.
+  for (const [what, state] of [['a night theme', { theme: 'lucubration' }], ['the first theme, set to night,', { 'light.mordant': 'night' }], ['a light taken from a dark computer', { 'light.computer': true }]]) await runner.check('the first paint of ' + what + ' is night', async () => {
     const write = () => fs.writeFileSync(path.join(srv.archiveDir, 'state.json'), JSON.stringify(state)); // again if the last page still had something to say
     await until('the server has that state', async () => write() || JSON.stringify(await stateOf(srv)) === JSON.stringify(state));
     let release;
     const held = new Promise(r => { release = r; });
-    const page = await visit('/', p => p.route('**/js/main.js', async r => { await held; await r.continue(); }));
+    const page = await visit('/', p => p.route('**/js/main.js', async r => { await held; await r.continue(); }), 'dark');
     await page.waitForSelector('#head', { state: 'attached' });
     const ground = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ground').trim());
     const first = await ground();

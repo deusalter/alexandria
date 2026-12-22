@@ -23,7 +23,13 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, tags, collections, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line
-  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files append in natural order)
+  manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order
+  manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
+  manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
+  manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
+  .alexandria/undo/<ms-id>.json           undo cache (not backed up); deleting it loses only the undo history
+  .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted
+  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
   memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
   memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
@@ -35,12 +41,18 @@ Plain files a person or a coding agent can read without the app. Every write is 
   scholar/files/<id>/<file>            attached files imported from Zotero exports
   scholar/quotations/<id>.json         saved quotations copied from the Reader with source provenance
   scholar/projects/<id>/               research projects (project.json + notes/<id>.md with YAML front matter)
+  discoveries/d-<nnn>.json             one readable JSON file per discovery (claim, thesis, wrongIf, exact quoted nodes, status, answers)
+  discoveries/settings.json            discovery schedule mode (`off` by default), per-day target, daily agent-call ceiling, battery and idle guards
+  discoveries/feedback.jsonl           append-only verdict history (`kept`, `contested` with verbatim reason, `dismissed`, `new` undo)
+  discoveries/judged.jsonl             append-only log of judged candidate pairs so refused pairs are not repeated
+  discoveries/usage.jsonl              append-only log of agent calls enforcing the daily ceiling
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
   trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
   state.json                         interface state (theme, last place, reading positions)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
   .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
+  .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
 ```
 
@@ -53,15 +65,19 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | Method and path | Body | Answer |
 | --- | --- | --- |
 | `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
+| `GET /api/events` | | Server-Sent Events stream (`text/event-stream`). Emits `ready { seq, revision, watching }` on connect and `change { seq, revision, timestamp, clientId?, changes: [{ kind, action, id, workId?, textId?, relPath? }] }` whenever archive files change (via HTTP writes or direct edits on disk). Echoes `X-Alexandria-Client` as `clientId` and replays missed events on `Last-Event-ID`. |
 | `GET /api/search` | | Full-text ranked search (`?q=&limit=60&offset=0&kind=&workId=&work=&manuscript=&author=&order=relevance\|reading`) across books (`passage`), notes (`note`), manuscripts (`manuscript`), memories and linked notes (`memory`), agent memory (`agent`), and agent replies (`answer`). Returns `{ query, total, tookMs, counts, hits }` with `snippet: [[text, isMatch], ...]`, exact `block`/`blockId`, and UTF-16 `start`/`end`. |
-| `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Pass `?mode=lean` to omit chapter `blocks`/`footnotes` (keeping chapter metadata including `chars` and `blockCount`) and load chapters on demand via `A.loadText(id)`. Never cached. |
-| `GET /api/corpus.json` | | JSON archive payload (`?mode=lean` by default, or `?mode=full`). Never cached. |
+| `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Pass `?mode=lean` for ultra-lean startup (works with `chapterCount` and `annotationCount`, essential chapter records for first/default/referenced chapters in `A.texts`, no embedded graph; load chapters per book via `A.loadWorkTexts(workId)`, text via `A.loadText(id)`, graph via `A.loadGraph()`, and call `A.reindex()` after local mutations). Pass `?mode=graph` for the five graph pages (lean archive + cached thinned graph + ~400-char chapter openings and full marked blocks for every graph node). Supports `gzip` when requested. Never cached. |
+| `GET /api/corpus.json` | | JSON archive payload (`?mode=lean` by default keeping only essential chapter records, `?include=texts` for full chapter metadata, or `?mode=full`). Never cached. |
 | `GET /api/texts/:id` | | One chapter in full: metadata, `blocks`, `footnotes`, `annotations` on that chapter, and `prevId`/`nextId`. |
-| `GET /api/texts?ids=a,b` | | Batch fetch of up to 20 chapters (`{ texts: [...] }`) for neighbour prefetching. |
+| `GET /api/texts?ids=a,b` | | Batch fetch of up to 20 chapters (`{ texts: [...] }`) for neighbour prefetching, OR `?q=<words>&limit=40` for accent-insensitive chapter lookup by book/chapter title (`{ texts: [{ id, workId, title, short }] }`). |
 | `GET /api/works/:id/texts` | | Ordered chapter list for a work (`{ workId, texts: [...] }`), without chapter text unless `?include=blocks`. |
+| `GET /api/graph` | | Cached real-archive graph (<= 36 groups, <= 6,000 nodes, <= 20,000 edges, `rule`, `left: { chapters }`). Pass `?group=<id>` for full unthinned contents of one group, or `?seed=<n>` for a deterministic rotation. |
+| `GET /api/links?ref=<id>` | | Up to 50 non-`"chapter of"` links touching `ref`, best first: `[{ id, kind, why, provenance, discovery?, here: { ref, start, end, quote }, there: { ref, start, end, quote } }]`. |
 | `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
 | `GET /api/works/:id/cover` | | Cover image bytes for the work |
 | `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |
+| `GET /api/works/:id/source` | | Original imported source file (`source.pdf`, `source.epub`, etc.) with HTTP `Range` support |
 | `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `format`, `rights`, `quotable`) | `{ work }` |
 | `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
 | `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
@@ -71,13 +87,21 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `PATCH /api/annotations/:id` | `{ note?, kind? }` | `{ annotation }` |
 | `DELETE /api/annotations/:id` | | `{ ok }` |
 | `POST /api/manuscripts` | `{ title, kind: 'novel'|'essay' }` | `{ manuscript }` |
+| `PATCH /api/manuscripts/:id` | `{ title?, byline?, targetWords?, dayTarget?, style?, beside? }` | `{ manuscript }` |
+| `GET /api/manuscripts/:id/draft` | | `{ manuscript, texts: { "<nn>": { text, rev } }, nextN, undo: { revs, state } or null }` |
+| `PUT /api/manuscripts/:id/draft` | `{ base: { "<nn>": rev }, order: [{ part, title } or { n, title, summary?, target? }], texts: { "<nn>": text } }` (`texts` carries only changed chapters) | `{ manuscript, revs, words, version? }`, or 409 `{ error, changed: { "<nn>": { text, rev } } }` and nothing written |
+| `PUT /api/manuscripts/:id/undo` | `{ revs, state }` (at most 4 MB) | `{ ok }` |
+| `GET /api/manuscripts/:id/versions` | | `[{ id, at, name, auto, words, chapters }]`, newest first |
+| `POST /api/manuscripts/:id/versions` | `{ name? }` | `{ version }` |
+| `GET /api/manuscripts/:id/versions/:v` | | `{ version, order, texts }` |
+| `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
 | `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text, baseRevision?, expectedRevision? }` (Markdown) | `{ chapter, words, revision }` (or `409` `{ error, conflict: true, currentRevision, currentText }` on stale revision or destination collision) |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
 | `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
 | `GET /api/mcp/commands` | | `{ archiveDir, entrypoint, claude, codex, antigravity }`: one copyable CLI command (`command`) and `stdio` descriptor per coding agent to register Alexandria's read-only MCP server. |
 | `POST /api/summon` | `{ agent, prompt, anchor?, place, threadId?, graph?, state?, allowRearrange?, useMcp?, blind?, replyToTurnId?, retry? }` | `text/event-stream`: `started { threadId, turnId, agent, outboundId }`, `delta { text }` repeated, optional `arrangement { id, agent, scope, graph, say, do, refused }`, then `done { summon, thread, turn, do, refused, arrangement, memoryUpdates, outbound, ms }` or `error { message, code }`. Saved under `summons/`. Returns HTTP 403 JSON if the anchor is excluded. |
 | `GET /api/conversations`, `POST /api/conversations` | `?anchorRef=&limit=` / same body as `/api/summon` | `{ conversations }` / SSE conversation stream. |
-| `GET /api/conversations/:id` | | `{ conversation }` (`{ id, anchor, turns, participants, crux }`). |
+| `GET /api/conversations/:id`, `DELETE /api/conversations/:id`, `POST /api/conversations/restore` | `{ id }` | Get a conversation, move it from `summons/` to `trash/summons/` (`{ trashed: { id } }`, 409 while streaming), or restore it (`{ conversation }`). |
 | `POST /api/conversations/:id/turns`, `/invite`, `/retry`, `/stop`, `/crux` | `{ agent, prompt?, blind?, replyToTurnId? }` | Follow-up turn, second-agent invite (with optional blind mode + crux), retry, abort stream (`{ stopped }`), or compute `{ crux, conversation }`. |
 | `GET /api/arrangements`, `GET /api/arrangements/kept`, `POST /api/arrangements/kept`, `GET/DELETE /api/arrangements/kept/:name` | `{ name, agent, scope?, graph?, say?, do }` | List past and kept arrangements, save a validated arrangement by name under `arrangements/kept/`, read or move it to archive trash. |
 | `GET /api/agent-memory`, `POST /api/agent-memory`, `GET/PATCH/DELETE /api/agent-memory/:id` | `?agent=&kind=&includeWithdrawn=` / entry body | Read (withdrawn omitted by default; evidence titles enriched), add, revise/withdraw (enforcing agent ownership), or trash-delete (`{ trashed: { id } }`). |
@@ -102,7 +126,27 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
 | `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
 | `POST /api/notes/import/obsidian/dry-run` | `{ vaultPath }` | Strictly read-only Obsidian vault preview: folder list (`path`, `depth`, `notes`, `words`, `attachments`, `new`, `changed`, `same`, `conflict`, `suggest`, `allowAgents: false`, optional `chapters`), totals, and `skipped[]` |
+| `POST /api/notes/import/obsidian/run` | `{ vaultPath, folders?: [{ path, action, allowAgents?, title?, chapterOrder? }] }` (`?stream=1` or `Accept: text/event-stream` for SSE) | Copies from the vault strictly read-only into `notes`, `daybook`, `manuscript`, `sources`, or `exclude` with incremental hash tracking, keep-both conflicts, and default `allowAgents: false`; returns `{ report }` (or SSE `progress` events followed by `done { report }`) |
 | `GET /api/notes/import/obsidian/reports` | | `{ reports }` — saved Obsidian import reports, newest first |
+| `GET /api/export/options` | | `{ formats, citationStyles, citationFormats, draftImportFormats }` (plain option definitions for Studio) |
+| `POST /api/export/manuscript/:msId` | `{ format: 'docx'\|'epub'\|'pdf'\|'markdown', ...options }` | Binary download (`Content-Disposition: attachment`, `X-Export-Word-Count`, `X-Export-Page-Count` for PDF) |
+| `POST /api/export/citation` | `{ textId?, blockId?, workId?, quote?, style?: 'chicago'\|'mla'\|'apa'\|'plain', format?, page?, chapter?, locator? }` | `{ style, quote, citation, citeTag, text, markdown, html, source }` |
+| `POST /api/drafts/preview` | raw file upload (`x-filename`: `.docx`, `.md`, `.txt`, `.scriv.zip`) or `{ path, splitMode?, title?, kind? }` | `{ title, subtitle, byline, kind, parts, chapters: [{ title, part, firstWords, words, text }], warnings }` without writing to disk |
+| `POST /api/drafts/import` | raw file upload (`x-filename`), `{ path, ... }`, or edited split `{ title, subtitle?, byline?, kind?, parts?, chapters }` | `201 { manuscript, chapters, warnings }` |
+| `POST /api/backup` | `{ save?: boolean, destDir?, includeTrash?, thin?: boolean }` (optional) | `.zip` binary download, or `{ ok, path, filename, size, fileCount, totalBytes, manifest, thinned? }` when saving to a folder |
+| `GET /api/backup/settings`, `PUT /api/backup/settings` | `{ enabled?, folder?, keepDaily?, keepWeekly?, keepMonthly?, runNow? }` | `{ settings, interruptedRestore? }` (stored locally in `backup-settings.json`, excluded from backups) |
+| `GET /api/backup/list` | optional `?dir=<folder>` | `{ folder, backups }` |
+| `POST /api/backup/restore` | raw `.zip` upload or `{ path }` | `{ ok, restoredFiles, preservedAt, manifest }` (verifies checksums first and preserves prior archive under `.trash/pre-restore-.../`) |
+| `POST /api/backup/recover` | | `{ recovered, restoredFrom?, movedInterruptedTo?, restoredEntries? }` |
+| `GET /api/sources`, `GET /api/styles`, `POST /api/works/:id/source` | optional `?q=` | Studio shortcuts: picker rows `[{ id, key, title, author, year, type, workId }]`, styles `[{ id, name, class, builtin }]`, and `{ source, created }` for a Library book |
+| `POST /api/manuscripts/:id/citations` | `{ texts?: { "<nn>": markdown }, style? }` | Live chapter citations across the manuscript (defaults to `manuscript.json` `style`): `{ style, styleClass, chapters: { "<nn>": [{ from, to, text, note?, noteHtml?, noteNumber?, missing? }] }, works: [{ id, text, html, runs }], missing, ms }` |
+| `GET /api/scholar/sources`, `POST /api/scholar/sources`, `POST /api/scholar/sources/from-work/:workId` | `?q=&type=&workId=&hasFile=` / CSL-JSON body | `{ sources, picker }` (usefulness-ranked for Studio autocomplete) / `{ source }` / `{ source, created }` (see `app/docs/SCHOLAR.md`) |
+| `GET /PATCH /DELETE /api/scholar/sources/:id`, `GET /api/scholar/files/:sourceId/:filename` | patch fields | `{ source }` / trash result / sandboxed Zotero attachment bytes |
+| `POST /api/scholar/import`, `GET /api/scholar/export` | `{ content, format?, onDuplicate? }` or `{ dirPath }` or raw Zotero ZIP / `?format=bibtex|ris|csl-json&download=1` | `{ format, imported, skipped, errors, warnings }` / exported bibliography |
+| `GET /POST /api/scholar/styles`, `DELETE /api/scholar/styles/:id`, `POST /api/scholar/citations/render` | CSL XML / `{ markdown, style?, manuscriptId?, chapterId?, firstNote? }` | `{ styles }` / `{ style }` / live citations (`start`, `end`, `label`, `noteText`, `runs`), `notes`, `bibliography`, `missing` |
+| `POST /api/scholar/quotations/copy`, `GET /DELETE /api/scholar/quotations/:id`, `GET /api/scholar/quotations/resolve`, `POST /api/scholar/quotations/verify` | `{ workId, textId?, blockId, start?, end?, page?, quote?, style? }` / `{ markdown?, manuscriptId?, chapterId? }` | `{ quotation, citation, marker, markdown, html }` / target with `route: "#reader/<textId>?at=<blockId>"` / mismatch report |
+| `GET /POST /PATCH /DELETE /api/scholar/projects` & `/api/scholar/projects/:projectId/notes` | project & note JSON (`question`/`claim`/`evidence`, passage `links`, `tags`, `body`) | Plain-file projects and Markdown notes with lossless front-matter patching |
+| `GET /api/scholar/lookup/info`, `POST /api/scholar/lookup` | `?doi=` or `?isbn=` / `{ doi?, isbn?, confirm: true, save? }` | Offline service disclosure (`Crossref` / `Open Library`) / opt-in CSL-JSON lookup (400 unless `confirm: true`) |
 
 ## Rules both sides keep
 
@@ -110,6 +154,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 - Imported book markup is reduced to text blocks; no script or style from an EPUB ever reaches the page.
 - Paths from requests are checked so nothing outside the archive is read or written.
 - Nothing invented is shown as yours: a collection with nothing in it is empty, not filled with sample content.
+- In manuscripts, `n` in `ms-<slug>/<nn>` is a chapter's permanent name, never reused even after the chapter moves to trash; the place is the order of `chapters` in `manuscript.json`. A chapter missing from `order` moves to `.trash/` with its words; putting it back in `order` brings it back under the same name. An automatic version is kept before the first change of a sitting (30 minutes idle or since server start) and before any single save that removes more than 200 words from a chapter.
 
 ## Live arrangement (`POST /api/arrange`)
 
@@ -128,7 +173,7 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - `app/server/graph-real.mjs` builds the graph returned by `ALEXANDRIA.makeGraph()` and `ALEXANDRIA.graphToTyped()` in `GET /api/corpus.js`, strictly from real archive items (works, chapters, marked blocks/footnotes, annotations, manuscripts, chapters, characters, human memory, summons, agent memory, discoveries). Zero filler nodes and zero invented dates: works carry their real publication year (or import year when unknown); notes, manuscripts, memories, and summons carry the year they were written.
 - Every node's `id` equals its `ref` and resolves via `ALEXANDRIA.get(id)`. Clusters are real groupings (one per work named with its short title, plus `Manuscripts` and `Your memory` when present); your notes pull the passages they touch closer together.
 - Cross-work textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters of different works, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); every cross-work edge stores its explanation on `edge.why`.
-- The five graph pages in `app/ui/graphs/` load `/api/corpus.js`.
+- The five graph pages in `app/ui/graphs/` load `/api/corpus.js?mode=graph`.
 - The Graph place (`app/ui/js/places/graph.js`) offers the five graphs, opens the one its theme names until you choose another, draws it again when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
 
 ## Archive MCP server (`app/server/mcp/server.mjs`)

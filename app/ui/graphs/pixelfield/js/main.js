@@ -1,6 +1,7 @@
 // PIXELFIELD — a pixelated particle field. Zoom is resolution.
 import { Renderer, IDX } from './gl.js';
 import { createNoise3D } from '/ui/vendor/simplex-noise.js';
+import { createRest } from '../../rest.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -351,14 +352,16 @@ R.setGraph({ N, E, attr, enodes: T.edges, eattr, order: rest, bridges });
 
 // ------------------------------------------------------------------ view state
 let Wc = innerWidth, Hc = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
-let Wd = Math.round(Wc * dpr), Hd = Math.round(Hc * dpr);
+let Wd = Math.round(Wc * dpr), Hd = Math.round(Hc * dpr), tilesDpr = 0;
 function resize() {
+  if (innerWidth <= 0 || innerHeight <= 0) return;
   Wc = innerWidth; Hc = innerHeight; dpr = Math.min(2, devicePixelRatio || 1);
   Wd = Math.round(Wc * dpr); Hd = Math.round(Hc * dpr);
   canvas.width = Wd; canvas.height = Hd; canvas.style.width = Wc + 'px'; canvas.style.height = Hc + 'px';
-  makeTiles();
+  if (tilesDpr !== dpr || !TILES.length) { tilesDpr = dpr; makeTiles(); }
 }
-addEventListener('resize', () => {
+function handleResize() {
+  if (innerWidth <= 0 || innerHeight <= 0) return;
   const wasNearHome = state.loaded && !cam.fly && ratio() <= 1.15 && Math.hypot(cam.x - home.x, cam.y - home.y) < 120;
   const flyDest = cam.fly && cam.fly.dest ? { ...cam.fly.dest } : null;
   const rel = state.loaded ? (flyDest ? flyDest.rel : ratio()) : 1;
@@ -377,7 +380,7 @@ addEventListener('resize', () => {
   for (let k = 0; k < DUSTN; k++) respawn(k);
   bmpCache.clear(); labelPlan = []; lastDeclutter = 0;
   for (const c of CL) c.lastPlace = null;
-});
+}
 
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
@@ -462,7 +465,7 @@ function relationsOf(i) {
 let focusRel = null;
 function setFocusNode(i) {
   if (i === focusNode) return;
-  focusNode = i;
+  focusNode = i; if (sched) sched.nudge();   // one more frame: the plate and its names follow what is in focus
   if (i < 0) { focusRel = null; focus.fill(128); R.setFocus(focus); R.setFocusEdges([]); return; }
   focus.fill(60);
   focusRel = relationsOf(i);
@@ -1710,15 +1713,16 @@ function updateGlass(v, sem) {
   if (best !== glassNode) {
     glassNode = best;
     if (best < 0) { if (!el.hidden) develop(el, false, 250); }
-    else { const q = glassText(best); el.innerHTML = `<div class="kick">${nodeKicker(best)}</div><p>${esc(q)}</p><div class="src">${esc(A.label(g.nodes[best].ref) || g.nodes[best].label)}</div>`; develop(el, true, 420); }
+    else { const q = glassText(best); el.innerHTML = `<div class="kick">${nodeKicker(best)}</div><p>${esc(q)}</p><div class="src">${esc(A.label(g.nodes[best].ref) || g.nodes[best].label)}</div>`; develop(el, true, 420); el._gw = el.offsetWidth || 330; el._gh = el.offsetHeight || 180; el._tr = ''; }
   }
   if (glassNode >= 0) {
     const s = sizeOf(glassNode, sem, focusNode >= 0) || 5;
     const [bx, by] = toBuf(v, X[glassNode], Y[glassNode]);
-    const gw = el.offsetWidth || 330, gh = el.offsetHeight || 180;
+    const gw = el._gw || el.offsetWidth || 330, gh = el._gh || el.offsetHeight || 180;
     const gx = Math.round(clamp(bufToCss(v, bx) + s / 2 + 16, 16, Math.max(16, Wc - gw - 16)));
     const gy = Math.round(clamp(bufToCss(v, by) - 14, 16, Math.max(16, Hc - gh - 16)));
-    el.style.transform = `translate(${gx}px, ${gy}px)`;
+    const tr = `translate(${gx}px, ${gy}px)`;
+    if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
   }
 }
 const glassCache = new Map();
@@ -1733,34 +1737,46 @@ function glassText(i) {
 }
 
 // ------------------------------------------------------------------ chrome text
+let _chromeEls = null, _chromeCache = {};
 function updateChrome(v, sem) {
-  const pl = $('#plate'); if (pl) pl.textContent = `1:${v.P}`;
+  if (!_chromeEls) {
+    _chromeEls = {
+      pl: $('#plate'), bs: $('#backSheet'), rb: $('#resetBtn'), ms: $('#mast'),
+      pb: $('#pressBtn'), pr: $('#press'), res: $('#res'), zoomv: $('#zoomv'), vis: $('#vis'),
+    };
+  }
+  const c = _chromeEls, cc = _chromeCache;
+  const plTxt = `1:${v.P}`;
+  if (c.pl && cc.pl !== plTxt) { c.pl.textContent = plTxt; cc.pl = plTxt; }
   const away = isAwayFromHome();
   const zoomedIn = state.loaded && !ARR.st.sort && (v.P < 4 || selected >= 0);
-  const bs = $('#backSheet'); if (bs) bs.hidden = !zoomedIn;
-  const rb = $('#resetBtn'); if (rb) rb.hidden = !away;
-  const ms = $('#mast'); if (ms) ms.classList.toggle('away', away);
-  const pb = $('#pressBtn'); if (pb) pb.classList.toggle('on', !$('#press').hidden);
-  $('#res').textContent = `${v.w}×${v.h}`;
-  $('#zoomv').textContent = `×${ratio().toFixed(2)}`;
-  $('#vis').textContent = fmt(Math.min(N, sem.showCount));
+  if (c.bs && cc.bs !== !zoomedIn) { c.bs.hidden = !zoomedIn; cc.bs = !zoomedIn; }
+  if (c.rb && cc.rb !== !away) { c.rb.hidden = !away; cc.rb = !away; }
+  if (c.ms && cc.away !== away) { c.ms.classList.toggle('away', away); cc.away = away; }
+  const prOn = !!(c.pr && !c.pr.hidden);
+  if (c.pb && cc.prOn !== prOn) { c.pb.classList.toggle('on', prOn); cc.prOn = prOn; }
+  const resTxt = `${v.w}×${v.h}`;
+  if (c.res && cc.res !== resTxt) { c.res.textContent = resTxt; cc.res = resTxt; }
+  const zTxt = `×${ratio().toFixed(2)}`;
+  if (c.zoomv && cc.z !== zTxt) { c.zoomv.textContent = zTxt; cc.z = zTxt; }
+  const visTxt = fmt(Math.min(N, sem.showCount));
+  if (c.vis && cc.vis !== visTxt) { c.vis.textContent = visTxt; cc.vis = visTxt; }
 }
 
 // ------------------------------------------------------------------ loop
 let resolveLoaded;
 const loadedPromise = new Promise((r) => { resolveLoaded = r; });
-let last = performance.now(), frames = [], cpuAvg = 0, hudT = 0, dustAcc = 0, tick = 0, tickAcc = 0;
+let last = performance.now(), frames = [], cpuAvg = 0, hudT = 0, dustAcc = 0, tick = 0, tickAcc = 0, decoTime = 0, lastCursor = '';
 const t0 = performance.now();
 const startP = 32;
 let loadGen = null, loadP = startP, loadDone = false;
 let shownP = startP, prevShownP = null, transT0 = 0;
-function frame(now) {
-  requestAnimationFrame(frame);
+function frame(now, dt, wind) {
   stepAggregates(6);
   const cpu0 = performance.now();
-  const dt = Math.min(0.05, (now - last) / 1000); last = now; state.dt = dt;
+  last = now; state.dt = dt;
   frames.push(dt * 1000); if (frames.length > 120) frames.shift();
-  const time = (now - t0) / 1000;
+  decoTime += dt * wind;
 
   // loading: relax the layout while the plate develops from 1:32
   if (!loadDone) {
@@ -1808,18 +1824,22 @@ function frame(now) {
     else prog = Math.ceil(f * 6) / 6;     // twelve frames a second: six stepped frames per develop
   }
 
+  const viewKey = `${cam.x},${cam.y},${cam.logZ},${shownP}`;
+  state.viewMoved = viewKey !== state.viewKey; state.viewKey = viewKey;
+
   // hover (after a short intent delay)
   if (state.loaded && !state.ambient && state.pointer && !cam.drag && !cam.fly) {
     const h = pickNode(state.pointer[0], state.pointer[1]);
     if (h !== pendingHover) { pendingHover = h; hoverT = now; }
     if (now - hoverT > 70 && h !== hover) { hover = h; if (selected < 0) setFocusNode(shownP <= 2 ? hover : -1); }
     const clickable = h >= 0 || (ratio() < 2.2 && (titleAt(state.pointer[0], state.pointer[1]) >= 0 || clusterAt(state.pointer[0], state.pointer[1]) >= 0));
-    canvas.style.cursor = clickable ? 'pointer' : 'crosshair';
+    const cur = clickable ? 'pointer' : 'crosshair';
+    if (cur !== lastCursor) { lastCursor = cur; canvas.style.cursor = cur; }
   } else if (!state.pointer && hover >= 0 && state.fromNode == null) { hover = -1; if (selected < 0) setFocusNode(-1); }
   if (selected < 0 && focusNode >= 0 && shownP > 2 && state.fromNode == null) setFocusNode(-1);
 
   // decoration clock (12 fps steps)
-  tickAcc += dt; if (tickAcc > 1 / 12) { const n = Math.floor(tickAcc * 12); tickAcc -= n / 12; tick += n; if (state.deco) stepDust(time, n / 12); }
+  tickAcc += dt * wind; if (tickAcc > 1 / 12) { const n = Math.floor(tickAcc * 12); tickAcc -= n / 12; tick += n; if (state.deco) stepDust(decoTime, n / 12); }
 
   // render
   const sem = semantics(state.loaded ? r : 1, shownP);
@@ -1831,7 +1851,7 @@ function frame(now) {
     if (selected >= 0) { const s = sizeOf(selected, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[selected], Y[selected]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
   const flowGF = FGF * (Wc > 1800 ? 0.56 : 0.72);
-  const common = { time: state.deco || true ? time : 0, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
+  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0, dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
@@ -2878,9 +2898,16 @@ function handKey(e) {
   return false;
 }
 window.graph = {
-  direct, plan: (agent, req, target) => plan(agent, req, target ? resolveTarget(target) : (ARR.lockedTarget || currentTarget())), request,
+  direct: (list, opts) => { sched.wake(); return direct(list, opts); },
+  plan: (agent, req, target) => plan(agent, req, target ? resolveTarget(target) : (ARR.lockedTarget || currentTarget())),
+  request: (id, agent) => { sched.wake(); return request(id, agent); },
   get list() { return ARR.list.map(({ id, ...d }) => d); }, verbs: VERBS, inks: Object.keys(INKS), brief: modelBrief,
-  back: stepBack, revert: revertAll, keep: keepView, views: () => ARR.views.map((v) => v.name), restore: restoreView, original: showOriginal,
+  back: () => { sched.wake(); return stepBack(); },
+  revert: () => { sched.wake(); return revertAll(); },
+  keep: (name) => { sched.wake(); return keepView(name); },
+  views: () => ARR.views.map((v) => v.name),
+  restore: (name) => { sched.wake(); return restoreView(name); },
+  original: (on) => { sched.wake(); return showOriginal(on); },
 };
 
 // embed postMessage bridge: accepts only { type: 'graph.direct', list: [...] } from window.parent when embedded (or self when top-level)
@@ -2892,6 +2919,7 @@ window.addEventListener('message', async (e) => {
   const origin = e.origin && e.origin !== 'null' ? e.origin : '*';
   try {
     if (!state.loaded) await loadedPromise;
+    sched.wake();
     const out = await direct(msg.list);
     const refused = (out.refused || []).map(({ index, verb, reason }) => ({ index, verb, reason }));
     const applied = typeof out.applied === 'number' ? out.applied : msg.list.length - refused.length;
@@ -2932,7 +2960,7 @@ function applyInitialView() {
     if (fr && fr.node != null) {
       const zz = z0 * 10; cam.x = X[fr.node]; cam.y = Y[fr.node]; cam.logZ = cam.tLogZ = Math.log(zz); lvl = levelFor(10); lvl = levelFor(10);
       state.fromNode = fr.node; hover = fr.node; setFocusNode(fr.node);
-      setTimeout(() => { if (state.fromNode == null) return; state.fromNode = null; hover = -1; setFocusNode(-1); flyTo(home.x, home.y, home.z, { rho: 1.4, ms: Q.get('zoom') === 'mid' ? 1800 : 2600 }); }, 1400);
+      setTimeout(() => { if (state.fromNode == null) return; state.fromNode = null; hover = -1; setFocusNode(-1); flyTo(home.x, home.y, home.z, { rho: 1.4, ms: Q.get('zoom') === 'mid' ? 1800 : 2600 }); sched.wake(); }, 1400);
     }
   }
   for (let k = 0; k < DUSTN; k++) respawn(k);
@@ -2957,12 +2985,38 @@ document.body.classList.toggle('nodeco', !state.deco);
 if (Q.get('hud') === '0') state.hud = false;
 $('#hud').hidden = !state.hud; $('#colophon').hidden = !state.hud;
 applyPalette(null);
+function isBusy() {
+  const now = performance.now();
+  if (!loadDone || AGG.gen) return true;
+  if (ARR.anim || ARR.proposal) return true;
+  if (ARR.st.develop && !state.original && !REDUCED) {
+    const t0d = ARR.devT0.get(ARR.st.develop.id) || 0;
+    if (now - t0d < ARR.st.develop.over * 1000) return true;
+  }
+  if (state.viewMoved) return true;   // what is under the pointer is known one frame after the view has stopped
+  if (state.ambient || state.camMoving || cam.fly || cam.drag || cam.keys.size > 0) return true;
+  if (Math.abs(cam.tLogZ - cam.logZ) > 1e-4) return true;
+  if (prevShownP !== null || state.palOld !== null) return true;
+  if (now < (state.dustHLUntil || 0)) return true;
+  if (state.loaded && !state.ambient && state.pointer && !cam.drag && !cam.fly && pendingHover !== hover) return true;
+  if (state.loaded && !state.ambient && selected < 0 && shownP === 1 && ratio() >= 4.75 && (now - lastWheelAt <= 550)) return true;
+  return false;
+}
+
+const sched = createRest({
+  busy: isBusy,
+  hasDecor: () => state.deco && !REDUCED && N > 0,
+  keepWind: () => state.ambient,
+  onResize: handleResize,
+  onShow: () => { labelPlan = []; lastDeclutter = 0; },
+});
+
 Promise.race([document.fonts.load('11px "Departure Mono"'), new Promise((r) => setTimeout(r, 1500))])
   .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"'), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))
-  .then(() => requestAnimationFrame(frame));
+  .then(() => sched.loop(frame));
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); $('#fail').hidden = false; $('#fail .why').textContent = 'The graphics context was lost. Reload to print the plate again.'; });
 
-// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend', on } from the
+// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }.
 window.addEventListener('message', async (e) => {
   const m = e.data;
@@ -2973,7 +3027,8 @@ window.addEventListener('message', async (e) => {
     if (m.op === 'revert') { window.graph.revert(); ok = true; }
     else if (m.op === 'untouched') { window.graph.original(!!m.on); ok = true; }
     else if (m.op === 'stepBack') { ok = !!window.graph.back(); }
-    else if (m.op === 'legend') { toggleLegend(m.on == null ? undefined : !!m.on); ok = true; }
+    else if (m.op === 'legend') { toggleLegend(m.on == null ? undefined : !!m.on); sched.wake(); ok = true; }
+    else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });

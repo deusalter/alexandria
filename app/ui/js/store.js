@@ -3,23 +3,25 @@
 import { api } from './archive.js';
 
 let memory = { ...window.ALEXANDRIA_STATE };
-const waiting = new Map(); // key -> timer: changes the server has not been told yet
+const timers = Object.create(null);
+const unsent = new Set();        // keys whose value the server has not been told yet
+let sending = Promise.resolve(); // one after the other, so that an older value never arrives last
 
 export const store = {
   get(key, fallback) { return key in memory ? memory[key] : fallback; },
   set(key, value) {
     memory[key] = value;
-    clearTimeout(waiting.get(key));
-    waiting.set(key, setTimeout(() => send(key), key.startsWith('scroll.') ? 300 : 80));
+    unsent.add(key);
+    clearTimeout(timers[key]);
+    timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, key.startsWith('scroll.') ? 300 : 80);
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() { memory = {}; },
 };
 
-function send(key, opts) {
-  clearTimeout(waiting.get(key)); waiting.delete(key);
-  api('PUT', '/api/state', { key, value: memory[key] }, opts).catch(() => {});
+async function send(key, opts) {
+  if (unsent.delete(key)) await api('PUT', '/api/state', { key, value: memory[key] }, opts);
 }
 
 // The window closes: whatever is still waiting goes now, and outlives the page.
-addEventListener('pagehide', () => { for (const key of [...waiting.keys()]) send(key, { keepalive: true }); });
+addEventListener('pagehide', () => { for (const key of [...unsent]) send(key, { keepalive: true }).catch(() => {}); });

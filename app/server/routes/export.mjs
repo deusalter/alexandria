@@ -1,0 +1,550 @@
+import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
+
+import { MAX_UPLOAD_BYTES } from '../http.mjs';
+import { notifyArchiveChanged } from '../index-db.mjs';
+import { safeResolve } from '../fs-atomic.mjs';
+import { getExportOptions } from '../export/options.mjs';
+import { exportManuscriptDocx } from '../export/docx.mjs';
+import { exportManuscriptEpub } from '../export/epub.mjs';
+import { exportManuscriptPdf } from '../export/pdf.mjs';
+import { exportManuscriptMarkdown, formatPassageCitation } from '../export/markdown.mjs';
+import {
+  previewDraftBuffer,
+  previewDraftPath,
+  importDraftBuffer,
+  importDraftPath,
+  commitDraftSplit,
+} from '../export/draft-import.mjs';
+import {
+  MAX_BACKUP_UNCOMPRESSED_BYTES,
+  createArchiveBackup,
+  restoreArchiveBackup,
+  recoverInterruptedRestore,
+  getBackupSettings,
+  updateBackupSettings,
+  listBackups,
+  thinBackups,
+  runScheduledBackupIfDue,
+  startBackupScheduler,
+} from '../export/backup.mjs';
+
+const activeSchedulers = new Map(); // resolvedArchiveDir -> { refs, handle }
+
+export function ensureBackupScheduler(archiveDir) {
+  const key = path.resolve(archiveDir);
+  let entry = activeSchedulers.get(key);
+  if (!entry) {
+    entry = { refs: 0, handle: startBackupScheduler(key) };
+    activeSchedulers.set(key, entry);
+  }
+  entry.refs += 1;
+  return entry.handle;
+}
+
+export function stopBackupScheduler(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const entry = activeSchedulers.get(key);
+  if (!entry) return;
+  entry.refs -= 1;
+  if (entry.refs <= 0) {
+    activeSchedulers.delete(key);
+    try {
+      entry.handle.stop();
+    } catch {
+      // Ignore shutdown errors
+    }
+  }
+}
+
+function makeContentDisposition(filename) {
+  const raw = String(filename || 'export.bin').replace(/[\r\n\0]/g, '');
+  const asciiFallback = raw
+    .replace(/[^\x20-\x7E]/g, '_')
+    .replace(/["\\]/g, '_')
+    .trim() || 'export.bin';
+  const encoded = encodeURIComponent(raw).replace(/[!'()*]/g, (ch) =>
+    `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+function sendBinary(res, statusCode, buffer, { contentType, filename, extraHeaders = {} }) {
+  res.writeHead(statusCode, {
+    'Content-Type': contentType,
+    'Content-Length': String(buffer.length),
+    'Content-Disposition': makeContentDisposition(filename),
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(buffer);
+}
+
+function contentTypeOf(req) {
+  return String(req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+function parseHostHeader(rawHost) {
+  const s = String(rawHost || '').trim().toLowerCase();
+  if (!s || /[\s/@\\]/.test(s)) return null;
+  if (s.startsWith('[')) {
+    const m = /^(\[[^\]]+\])(?::(\d+))?$/.exec(s);
+    if (!m) return null;
+    return { host: m[1], port: m[2] ? Number(m[2]) : null };
+  }
+  const colonIdx = s.lastIndexOf(':');
+  if (colonIdx !== -1) {
+    const portStr = s.slice(colonIdx + 1);
+    if (!/^\d+$/.test(portStr)) return null;
+    return { host: s.slice(0, colonIdx), port: Number(portStr) };
+  }
+  return { host: s, port: null };
+}
+
+/**
+ * Guard export, draft-import, and backup/restore endpoints against DNS rebinding
+ * and cross-origin browser requests (CSRF / simple text/plain POSTs).
+ */
+function assertLocalOrigin(req, httpError) {
+  const localPort = req.socket?.localPort || null;
+  const hostHeader = req.headers.host;
+  if (hostHeader !== undefined) {
+    const parsedHost = parseHostHeader(hostHeader);
+    if (!parsedHost || !LOOPBACK_HOSTS.has(parsedHost.host)) {
+      throw httpError(403, 'Requests must target the local Alexandria server.');
+    }
+    if (localPort && parsedHost.port !== null && parsedHost.port !== localPort) {
+      throw httpError(403, 'Host port does not match this Alexandria server.');
+    }
+  }
+
+  const originHeader = req.headers.origin;
+  if (originHeader !== undefined) {
+    let parsedOrigin;
+    try {
+      parsedOrigin = new URL(String(originHeader));
+    } catch {
+      throw httpError(403, 'Cross-origin requests are not permitted.');
+    }
+    if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+      throw httpError(403, 'Cross-origin requests are not permitted.');
+    }
+    const originHost = parsedOrigin.hostname.toLowerCase();
+    if (!LOOPBACK_HOSTS.has(originHost)) {
+      throw httpError(403, 'Cross-origin requests are not permitted.');
+    }
+    if (localPort) {
+      const originPort = parsedOrigin.port
+        ? Number(parsedOrigin.port)
+        : (parsedOrigin.protocol === 'https:' ? 443 : 80);
+      if (originPort !== localPort) {
+        throw httpError(403, 'Cross-origin requests are not permitted.');
+      }
+    }
+  }
+
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    throw httpError(403, 'Cross-site requests are not permitted.');
+  }
+}
+
+function assertJsonOrEmptyContentType(req, httpError) {
+  const ct = contentTypeOf(req);
+  if (ct && ct !== 'application/json') {
+    throw httpError(415, 'Content-Type must be application/json.');
+  }
+}
+
+function assertRestoreContentType(req, httpError) {
+  const ct = contentTypeOf(req);
+  if (ct !== 'application/json' && ct !== 'application/zip' && ct !== 'application/octet-stream') {
+    throw httpError(415, 'Content-Type must be application/json, application/zip, or application/octet-stream.');
+  }
+}
+
+function assertLocalFolderParam(rawPath, label, httpError) {
+  const s = String(rawPath || '').trim();
+  if (/^(?:\\\\|\/\/)/.test(s)) {
+    throw httpError(400, `${label} must be a local folder, not a network share.`);
+  }
+}
+
+async function readOptionalJsonBody(req, readRawBody, httpError) {
+  const buf = await readRawBody(req, 10 * 1024 * 1024);
+  const text = buf.toString('utf8').trim();
+  if (!text) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw httpError(400, 'Invalid JSON in request body.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw httpError(400, 'Request body must be a JSON object.');
+  }
+  return parsed;
+}
+
+async function streamUploadToTempFile(req, maxBytes, httpError) {
+  const tmpFile = path.join(os.tmpdir(), `alex-backup-upload-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.zip`);
+  let total = 0;
+  const limiter = new Transform({
+    transform(chunk, _enc, cb) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        cb(httpError(413, 'Backup upload is too large.'));
+        return;
+      }
+      cb(null, chunk);
+    },
+  });
+  try {
+    await pipeline(req, limiter, fsSync.createWriteStream(tmpFile));
+    if (total === 0) {
+      await fs.rm(tmpFile, { force: true }).catch(() => {});
+      throw httpError(400, 'Restore upload body is empty.');
+    }
+    return tmpFile;
+  } catch (err) {
+    await fs.rm(tmpFile, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+function parseDraftQueryOptions(query) {
+  const opts = {};
+  const splitMode = query.get('splitMode');
+  if (splitMode) opts.splitMode = splitMode;
+  const title = query.get('title');
+  if (title) opts.title = title;
+  const kind = query.get('kind');
+  if (kind) opts.kind = kind;
+  return opts;
+}
+
+function cleanExportOptions(body) {
+  const opts = { ...body };
+  delete opts.format;
+  // Empty string language means "use the manuscript's own language" rather than overriding it.
+  if (typeof opts.language === 'string' && !opts.language.trim()) {
+    delete opts.language;
+  }
+  return opts;
+}
+
+export const routes = [
+  {
+    method: 'GET',
+    path: '/api/export/options',
+    async handler(req, res, { httpError, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      sendJson(res, 200, getExportOptions());
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/export/manuscript/:msId',
+    paramLabels: { msId: 'manuscript id' },
+    async handler(req, res, { archiveDir, params, query, httpError, readRawBody }) {
+      assertLocalOrigin(req, httpError);
+      assertJsonOrEmptyContentType(req, httpError);
+      const body = await readOptionalJsonBody(req, readRawBody, httpError);
+      const format = String(body.format || query.get('format') || '').trim().toLowerCase();
+      if (!format) {
+        throw httpError(400, 'Choose an export format: docx, epub, pdf, or markdown.');
+      }
+      const opts = cleanExportOptions(body);
+      let result;
+      if (format === 'docx') {
+        result = await exportManuscriptDocx(archiveDir, params.msId, opts);
+      } else if (format === 'epub') {
+        result = await exportManuscriptEpub(archiveDir, params.msId, opts);
+      } else if (format === 'pdf') {
+        result = await exportManuscriptPdf(archiveDir, params.msId, opts);
+      } else if (format === 'markdown' || format === 'md') {
+        result = await exportManuscriptMarkdown(archiveDir, params.msId, opts);
+      } else {
+        throw httpError(400, `Unsupported export format: ${format}.`);
+      }
+
+      const extraHeaders = {};
+      if (typeof result.wordCount === 'number') {
+        extraHeaders['X-Export-Word-Count'] = String(result.wordCount);
+      }
+      if (typeof result.pageCount === 'number') {
+        extraHeaders['X-Export-Page-Count'] = String(result.pageCount);
+      }
+      if (typeof result.chapterCount === 'number') {
+        extraHeaders['X-Export-Chapter-Count'] = String(result.chapterCount);
+      }
+      sendBinary(res, 200, result.buffer, {
+        contentType: result.contentType,
+        filename: result.filename,
+        extraHeaders,
+      });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/export/citation',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      assertJsonOrEmptyContentType(req, httpError);
+      const body = await readJsonBody(req);
+      const payload = { ...body };
+      if (!payload.locator && payload.page !== undefined && payload.page !== null && String(payload.page).trim()) {
+        payload.locator = `p. ${String(payload.page).trim()}`;
+      }
+      const result = await formatPassageCitation(archiveDir, payload);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/drafts/preview',
+    async handler(req, res, { query, httpError, readJsonBody, readRawBody, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      const ct = contentTypeOf(req);
+      let result;
+      if (ct === 'application/json') {
+        const body = await readJsonBody(req);
+        if (typeof body.path !== 'string' || !body.path.trim()) {
+          throw httpError(400, 'Draft path must be a non-empty string.');
+        }
+        result = await previewDraftPath(body.path, body);
+      } else {
+        const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
+        if (!buf.length) {
+          throw httpError(400, 'Draft upload body is empty.');
+        }
+        const rawFilename = req.headers['x-filename'] || query.get('filename');
+        const filename = typeof rawFilename === 'string' && rawFilename.trim() ? rawFilename.trim() : '';
+        if (!filename) {
+          throw httpError(400, 'Provide x-filename header (with extension .docx, .md, .txt, or .scriv.zip).');
+        }
+        result = await previewDraftBuffer(buf, filename, parseDraftQueryOptions(query));
+      }
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/drafts/import',
+    async handler(req, res, { archiveDir, query, httpError, readJsonBody, readRawBody, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      const ct = contentTypeOf(req);
+      let result;
+      if (ct === 'application/json') {
+        const body = await readJsonBody(req);
+        if (Array.isArray(body.chapters)) {
+          if (body.chapters.length === 0) {
+            throw httpError(400, 'Draft split must contain at least one chapter.');
+          }
+          for (let i = 0; i < body.chapters.length; i++) {
+            const ch = body.chapters[i];
+            if (!ch || typeof ch !== 'object' || typeof ch.text !== 'string') {
+              throw httpError(400, `Chapter ${i + 1} must include a text string.`);
+            }
+          }
+          result = await commitDraftSplit(archiveDir, body);
+        } else if (typeof body.path === 'string' && body.path.trim()) {
+          result = await importDraftPath(archiveDir, body.path, body);
+        } else {
+          throw httpError(400, 'Supply a file path or a chapters list to import a draft.');
+        }
+      } else {
+        const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
+        if (!buf.length) {
+          throw httpError(400, 'Draft upload body is empty.');
+        }
+        const rawFilename = req.headers['x-filename'] || query.get('filename');
+        const filename = typeof rawFilename === 'string' && rawFilename.trim() ? rawFilename.trim() : '';
+        if (!filename) {
+          throw httpError(400, 'Provide x-filename header (with extension .docx, .md, .txt, or .scriv.zip).');
+        }
+        result = await importDraftBuffer(archiveDir, buf, filename, parseDraftQueryOptions(query));
+      }
+      await notifyArchiveChanged(archiveDir, ['manuscripts']).catch(() => {});
+      sendJson(res, 201, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/backup',
+    async handler(req, res, { archiveDir, httpError, readRawBody, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      assertJsonOrEmptyContentType(req, httpError);
+      const body = await readOptionalJsonBody(req, readRawBody, httpError);
+      const includeTrash = Boolean(body.includeTrash);
+      const saveToDisk = Boolean(body.save || (typeof body.destDir === 'string' && body.destDir.trim()));
+
+      if (saveToDisk) {
+        const settings = await getBackupSettings(archiveDir);
+        const targetDir =
+          typeof body.destDir === 'string' && body.destDir.trim()
+            ? body.destDir.trim()
+            : settings.folder;
+        if (!targetDir) {
+          throw httpError(400, 'Choose a backup folder first (or pass destDir).');
+        }
+        assertLocalFolderParam(targetDir, 'Backup folder', httpError);
+        const created = await createArchiveBackup(archiveDir, {
+          destDir: targetDir,
+          includeTrash,
+          returnBuffer: false,
+          timestamped: Boolean(body.timestamped),
+        });
+        let thinned = null;
+        if (body.thin === true) {
+          thinned = await thinBackups(targetDir, {
+            archiveId: created.archiveId,
+            archiveDir,
+            keepDaily: settings.keepDaily,
+            keepWeekly: settings.keepWeekly,
+            keepMonthly: settings.keepMonthly,
+          });
+        }
+        sendJson(res, 200, {
+          ok: true,
+          path: created.path,
+          filename: created.filename,
+          size: created.size,
+          fileCount: created.fileCount,
+          totalBytes: created.totalBytes,
+          manifest: created.manifest,
+          ...(thinned ? { thinned } : {}),
+        });
+        return;
+      }
+
+      // Stream direct downloads via a temporary file so archives of any size (including > 512 MiB) work without buffering in RAM.
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const tmpZip = path.join(os.tmpdir(), `alex-backup-dl-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.zip`);
+      let cleanupDone = false;
+      const cleanup = () => {
+        if (cleanupDone) return;
+        cleanupDone = true;
+        fs.rm(tmpZip, { force: true }).catch(() => {});
+      };
+      try {
+        const created = await createArchiveBackup(archiveDir, {
+          destPath: tmpZip,
+          includeTrash,
+          returnBuffer: false,
+        });
+        const filename = `alexandria-backup-${dateStr}.zip`;
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Length': String(created.size),
+          'Content-Disposition': makeContentDisposition(filename),
+          'Cache-Control': 'no-store',
+          'X-Backup-File-Count': String(created.fileCount),
+        });
+        res.once('close', cleanup);
+        await pipeline(fsSync.createReadStream(tmpZip), res);
+        cleanup();
+      } catch (err) {
+        cleanup();
+        throw err;
+      }
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/backup/settings',
+    async handler(req, res, { archiveDir, httpError, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      const settings = await getBackupSettings(archiveDir);
+      let interruptedRestore = false;
+      try {
+        await fs.access(safeResolve(archiveDir, '.trash', '.restore-in-progress.json'));
+        interruptedRestore = true;
+      } catch {
+        interruptedRestore = false;
+      }
+      sendJson(res, 200, { settings, interruptedRestore });
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/backup/settings',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      assertJsonOrEmptyContentType(req, httpError);
+      const body = await readJsonBody(req);
+      if (typeof body.folder === 'string' && body.folder.trim()) {
+        assertLocalFolderParam(body.folder, 'Backup folder', httpError);
+      }
+      const runNow = body.runNow === true;
+      const patch = { ...body };
+      delete patch.runNow;
+      const settings = await updateBackupSettings(archiveDir, patch);
+      let scheduled = null;
+      if (runNow && settings.enabled && settings.folder) {
+        scheduled = await runScheduledBackupIfDue(archiveDir);
+      }
+      sendJson(res, 200, scheduled ? { settings, scheduled } : { settings });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/backup/list',
+    async handler(req, res, { archiveDir, query, httpError, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      const settings = await getBackupSettings(archiveDir);
+      const folder = (query.get('dir') || '').trim() || settings.folder || '';
+      if (!folder) {
+        sendJson(res, 200, { folder: '', backups: [] });
+        return;
+      }
+      assertLocalFolderParam(folder, 'Backup folder', httpError);
+      const backups = await listBackups(folder, { archiveId: settings.archiveId || undefined, archiveDir });
+      sendJson(res, 200, { folder, backups });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/backup/restore',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      assertRestoreContentType(req, httpError);
+      const ct = contentTypeOf(req);
+      let result;
+      if (ct === 'application/json') {
+        const body = await readJsonBody(req);
+        if (typeof body.path !== 'string' || !body.path.trim()) {
+          throw httpError(400, 'Backup path must be a non-empty string.');
+        }
+        result = await restoreArchiveBackup(archiveDir, body.path);
+      } else {
+        const tmpZip = await streamUploadToTempFile(req, MAX_BACKUP_UNCOMPRESSED_BYTES, httpError);
+        try {
+          result = await restoreArchiveBackup(archiveDir, tmpZip);
+        } finally {
+          await fs.rm(tmpZip, { force: true }).catch(() => {});
+        }
+      }
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/backup/recover',
+    async handler(req, res, { archiveDir, httpError, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      const result = await recoverInterruptedRestore(archiveDir);
+      sendJson(res, 200, result);
+    },
+  },
+];
