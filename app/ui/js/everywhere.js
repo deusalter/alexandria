@@ -34,7 +34,7 @@ export const PLACE_KEYS = {
   reader: [['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note']],
   studio: [['[ ]', 'Chapter'], ['Enter', 'Write'], ['Esc', 'Leave the text']],
   'human-memory': [['[ ]', 'Note']],
-  'agent-memory': [['[ ]', 'Agent'], ['↑ ↓', 'Thought']],
+  'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
   graph: [['Shift D', 'Ornament']],
 };

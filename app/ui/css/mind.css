@@ -272,7 +272,7 @@ html[data-surface=discovery] #stamp { bottom: calc(56 * var(--u) + var(--s-2)); 
 .claimed { display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
 .claimed .fd-foot > a { justify-self: start; margin-left: calc(-1 * var(--s-3)); }
 .claim { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) calc(400 * var(--u)) minmax(0, 1fr); gap: 0 var(--s-6); align-items: center; width: 100%; max-width: calc(1560 * var(--u)); margin: 0 auto; padding: 0 var(--edge); min-height: 0; }
-.cm-side { display: grid; grid-template: auto minmax(0, auto) / minmax(0, 1fr); max-height: 100%; padding: var(--s-5) 0; }
+.cm-side { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); max-height: 100%; padding: var(--s-5) 0; }
 .mind .cm-side h3 { font: var(--t-2)/1.3 var(--f-label); color: var(--ground-soft); margin: 0 var(--s-3) var(--s-4); }
 .cm-side.l { text-align: right; }
 .ev { overflow-y: auto; scrollbar-width: none; padding: 0 var(--s-3); display: grid; gap: var(--s-5); align-content: start; }
@@ -282,10 +282,18 @@ html[data-surface=discovery] #stamp { bottom: calc(56 * var(--u) + var(--s-2)); 
 .mind .ev-note { margin: 0; font-size: var(--t-3); line-height: 1.5; text-wrap: pretty; max-width: calc(380 * var(--u)); }
 .ev-of .ev-title { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
 .ev-of[href]:hover .ev-words { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.cm-mid { z-index: 2; min-width: 0; }
+/* With nothing against it the claim stands nearer the middle of what is there. */
+.claim.unopposed { grid-template-columns: minmax(0, 1fr) calc(440 * var(--u)) minmax(0, .3fr); }
+/* The room at its sides is for the edge of the label, which lies outside it. */
+.cm-mid { z-index: 2; min-width: 0; max-height: 100%; overflow-y: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-5)); padding: var(--s-5); }
+
 .claim .th-say p { font-size: var(--t-5); line-height: 1.28; }
 .mind .cm-sure { list-style: none; display: flex; justify-content: center; gap: var(--s-2); margin: var(--s-3) 0; padding: 0; font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); }
 .cm-sure li:last-child { color: var(--ground-ink); }
+.cm-sure button { font: inherit; color: inherit; padding: 0; text-decoration: underline dotted 1px; text-underline-offset: .3em; }
+.cm-sure button:is(:hover, [aria-expanded=true]) { text-decoration-style: solid; }
+.mind .cm-why { font-size: var(--t-3); line-height: 1.5; text-align: center; text-wrap: pretty; white-space: pre-line; margin: 0 0 var(--s-3); }
+.cm-why[hidden] { display: none; }
 .cm-sure li + li::before { content: "→"; margin-right: var(--s-2); color: var(--ground-soft); }
 /* What it wrote besides the claim. */
 .cm-more { max-height: 34vh; overflow-y: auto; margin: var(--s-3) 0; padding: 0 var(--s-2); font-size: var(--t-3); line-height: 1.5; }

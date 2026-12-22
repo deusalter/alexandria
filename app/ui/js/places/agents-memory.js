@@ -71,6 +71,7 @@ const inOrder = () => AGENTS.flatMap(claimsOf);
 const at = c => `${HOME}/${c.agent}/${c.id}`;
 /** Words that are yours, and not a book's that you marked. */
 function isYours(e) {
+  if (typeof e.yours === 'boolean') return e.yours; // the server knows, for notes and letters as well
   const kind = A.typeOf(e.ref);
   return ['memory', 'chapter', 'manuscript'].includes(kind) || (kind === 'annotation' && !(A.get(e.ref).quote || '').includes(e.quote));
 }
@@ -80,6 +81,8 @@ const put = c => {
   else known.items[i] = c;
 };
 
+/** What you said to it, whichever word it was sent with. */
+const stanceOf = c => c.reply && ({ confirmed: 'right', contested: 'not-so', rejected: 'not-so' }[c.reply.stance] || c.reply.stance);
 /** What you say to a claim: 'right', 'not-so', or null to take it back. */
 async function reply(c, stance, text = '') {
   const was = { ...c };
@@ -270,7 +273,7 @@ function foot(agent, count, none) {
       }),
     );
   return b(
-    count ? 'Read me again' : 'Read me',
+    count ? 'Have it read you again' : 'Read me',
     () => {
       about = agent;
       redraw();
@@ -305,22 +308,29 @@ function one(page, c, ctx) {
     return h('div', { class: 'cm-side ' + (isFor ? 'l' : 'r') }, all.length ? h('h3', null, isFor ? 'For' : 'Against') : null, list);
   };
 
-  const steps = (c.history || []).reduce((out, x) => {
-    // how sure it has been, a word each time the word changed
-    const word = sureWord(x.sure);
-    return out.length && out.at(-1).word === word ? out : [...out, { word, x }];
-  }, []);
-  if (!steps.length || steps.at(-1).word !== sureWord(c.sure)) steps.push({ word: sureWord(c.sure), x: {} });
+  const steps = []; // how sure it has been: a word each time the word changed, and what it said had changed its mind
+  for (const x of [...(c.history || []), { sure: c.sure }]) {
+    if (steps.at(-1)?.word !== sureWord(x.sure)) steps.push({ word: sureWord(x.sure), notes: [] });
+    if (x.note) steps.at(-1).notes.push(x.note);
+  }
+  const why = h('p', { class: 'cm-why voice', 'data-agent': c.agent, hidden: true }),
+    whyOf = (s, e) => {
+      const open = why.hidden || why.textContent !== s.notes.join('\n');
+      why.textContent = open ? s.notes.join('\n') : '';
+      why.hidden = !open;
+      for (const x of e.currentTarget.closest('ol').querySelectorAll('button')) x.setAttribute('aria-expanded', String(open && x === e.currentTarget));
+      settle();
+    };
   const said = c.reply && c.reply.text ? h('p', { class: 'cl-reply mk-you' }, c.reply.text) : null;
   const slip = h('div', { class: 'cm-slip', hidden: true });
   const stance = (label, value, act, cls = '') =>
-    b(label, act, cls + (c.reply && c.reply.stance === value ? ' on' : ''), {
-      'aria-pressed': String(!!c.reply && c.reply.stance === value),
+    b(label, act, cls + (stanceOf(c) === value ? ' on' : ''), {
+      'aria-pressed': String(stanceOf(c) === value),
     });
-  const right = () => (c.reply && c.reply.stance === 'right' && !c.reply.text ? reply(c, null) : reply(c, 'right'));
+  const right = () => (stanceOf(c) === 'right' && !c.reply.text ? reply(c, null) : reply(c, 'right'));
   const notSo = () => {
     if (!slip.hidden) return;
-    if (c.reply && c.reply.stance === 'not-so' && !c.reply.text) return reply(c, null);
+    if (stanceOf(c) === 'not-so' && !c.reply.text) return reply(c, null);
     const box = h('textarea', {
       rows: 2,
       class: 'mk-you',
@@ -328,7 +338,8 @@ function one(page, c, ctx) {
       'aria-label': 'What is so instead',
       spellcheck: 'true',
     });
-    box.value = (c.reply && c.reply.stance === 'not-so' && c.reply.text) || '';
+    const had = (stanceOf(c) === 'not-so' && c.reply.text) || '';
+    box.value = had;
     const close = () => {
       slip.hidden = true;
       acts.hidden = false;
@@ -340,12 +351,13 @@ function one(page, c, ctx) {
     const save = () => {
       const text = box.value.trim() ? box.value : '';
       close();
-      reply(c, 'not-so', text);
+      reply(c, had && !text ? null : 'not-so', text); // your words taken out take back what you said
     };
     box.addEventListener('input', () => {
       box.style.height = 'auto';
       box.style.height = box.scrollHeight + 'px';
       settle();
+      slip.lastChild.scrollIntoView({ block: 'nearest' });
     });
     box.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -374,14 +386,17 @@ function one(page, c, ctx) {
   const longer = [c.text, c.summary].find(t => typeof t === 'string' && t.trim() && t.trim() !== c.claim.trim());
   const middle = h(
     'div',
-    { class: 'cm-mid' },
+    { class: 'cm-mid', onscroll: () => settle() },
     h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': c.agent }, agentName(c.agent))),
     say,
     h(
       'ol',
       { class: 'cm-sure', 'aria-label': 'How sure it has been' },
-      steps.map(s => h('li', { title: s.x.note || null }, s.word)),
+      steps.map(s =>
+        h('li', null, s.notes.length ? h('button', { type: 'button', 'aria-expanded': 'false', onclick: e => whyOf(s, e) }, s.word) : s.word),
+      ),
     ),
+    why,
     longer || (c.findings || []).length || (c.sources || []).length
       ? h(
           'div',
@@ -399,7 +414,7 @@ function one(page, c, ctx) {
   );
   const canvas = threads(),
     el = h('div', {
-      class: 'claim',
+      class: 'claim' + ((c.evidence || []).some(e => !e.for && (e.quote || e.note)) ? '' : ' unopposed'),
       'data-agent': c.agent,
       'data-id': c.id,
       'data-status': c.status === 'contested' ? 'contested' : c.reply ? 'kept' : 'new',
