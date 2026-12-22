@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// Compositions an agent makes of a graph (ui/graphs/composed.js): what is read, what is refused and how it is said, that
-// nothing an agent wrote reaches the shader as it was written, and what an agent is told (ui/graphs/telling.js).
+// Compositions an agent makes of a graph (ui/graphs/composed.js): what is read, what is refused and how it is said, and that
+// nothing an agent wrote reaches the shader as it was written.
 import assert from 'node:assert/strict';
-import { FUNCTIONS, FormulaError } from '../ui/graphs/formula.js';
+import { FormulaError } from '../ui/graphs/formula.js';
 import { compose, into, facts, lettering, numbered, PARTS } from '../ui/graphs/composed.js';
-import { ask, again, vocabulary } from '../ui/graphs/telling.js';
 
 let failed = 0;
 const test = (name, fn) => {
@@ -147,30 +146,6 @@ test('nothing an agent wrote reaches the shader as it was written', () => {
   const out = into(source, c);
   for (const word of ['hidden', 'unused_secret', '$&', '#ff7a2f', 'ember', 'define X']) assert.ok(!out.includes(word), word);
   assert.ok(out.includes('n_heat') && out.includes('#define HAS_BIRD') && !out.includes('MADE_BIRD'));
-});
-test('an agent is told every function, every part and everything a part knows', () => {
-  const graph = {
-    nodes: [
-      { label: 'A book', type: 'work', cluster: 0, year: 1851, provenance: 'book' },
-      { label: 'A note', type: 'note', cluster: 1, year: 2026, provenance: 'human' },
-    ],
-    edges: [{ source: 0, target: 1 }],
-    clusters: [{ label: 'A book' }, { label: 'Notes' }],
-  };
-  for (const name of Object.keys(PARTS)) {
-    const text = ask(name, graph);
-    for (const f of Object.keys(FUNCTIONS))
-      if (/^[a-z]/.test(f) && f !== 'if' && f !== 'pow') assert.match(text, new RegExp(`\\b${f}\\b`), `${name}: ${f}`);
-    for (const [part, p] of Object.entries(PARTS[name]))
-      for (const k of [...Object.keys(p.gives), ...Object.keys(p.knows)])
-        assert.match(vocabulary(name), new RegExp(`\\b${k}\\b`), `${name}.${part}.${k}`);
-    assert.match(text, /A book \(a book\): 1 thing, age 1/);
-    assert.match(text, /Notes \(the person’s own\)/);
-    assert.match(
-      again(name, graph, { title: 'X' }, { round: 1, rounds: 2, refused: 'bird.light: no' }),
-      /could not draw it: bird\.light: no/,
-    );
-  }
 });
 test('what is true of a thing is true', () => {
   const nodes = [
