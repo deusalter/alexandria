@@ -208,3 +208,11 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - Covers books, marginal annotations, linked notes under `memory/notes/**` (`note:<path>`), manuscripts, and personal memory; enforces `privacy/exclusions.json` (including `note:` and `note-folder:` exclusions for text, titles, folder names, counts, and links), records outbound reads to `privacy/outbound.jsonl`, and fences all returned archival material inside `<archive-material>` blocks.
 - `GET /api/mcp/commands` returns one copyable registration command each for Claude Code (`claude mcp add`), Codex (`codex mcp add`), and Antigravity (`agy mcp add`).
 - `GET /api/agents` includes per-agent isolation fields (`isolated`, `canReadLocalFiles`, `isolationNote`, `allowedOnPrivateArchive`, `blockedOnArchive`, `blockedReason`). Any agent that can read other files on this computer is blocked (`403`) on archives with excluded items or Obsidian imports until allowed via `POST /api/privacy/agents` (`{ agent, allow: true|false }`).
+
+### Imported highlights from other readers
+
+- `POST /api/import/queue` and `POST /api/import` accept Kindle `My Clippings.txt`, Kindle HTML notebook exports, Kobo `KoboReader.sqlite` (always read from a temporary copy, never the device's file), and Readwise CSV exports.
+- Highlights are placed into `notes/<workId>.jsonl` by matching their words (never by location numbers) and deduplicated by `importKey`. Highlights whose book or passage cannot yet be placed wait in `highlights/waiting.jsonl` and are placed automatically when a matching book is imported.
+- `GET /api/import/highlights/waiting` returns `{ total, books: [{ key, title, author, source, matchedWorkId, items: [{ id, quote, note, date, location, reason, source }] }], items }`.
+- `POST /api/import/highlights/reconcile` (`{}` or `{ key, workId }`) re-runs placement across all books or explicitly matches waiting group `key` to `workId`.
+- `DELETE /api/import/highlights/waiting/:id` moves a waiting highlight to `trash/highlights/`; `POST /api/import/highlights/waiting/:id/restore` brings it back.

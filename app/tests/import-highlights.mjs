@@ -1,0 +1,637 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { startServer } from '../server/index.mjs';
+import {
+  parseReaderDate,
+  parseKindleClippings,
+  parseKindleHtml,
+  parseReadwiseCsv,
+  importHighlightsBuffer,
+  importHighlightsFile,
+  listWaitingHighlights,
+  reconcileWaitingHighlights,
+  trashWaitingHighlight,
+  restoreWaitingHighlight,
+} from '../server/import/highlights.mjs';
+import { importBuffer } from '../server/import/index.mjs';
+import { closeImportQueue } from '../server/import/queue.mjs';
+import { startRealServer, launchBrowser, authenticateContext } from './ui-harness.mjs';
+
+let passed = 0;
+let failed = 0;
+
+async function test(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS ${name}`);
+    passed++;
+  } catch (err) {
+    console.error(`FAIL ${name}: ${err && err.stack ? err.stack : err}`);
+    failed++;
+  }
+}
+
+async function makeTempDir(prefix = 'alex-hl-') {
+  return fs.mkdtemp(path.join(os.tmpdir(), prefix));
+}
+
+function makeBookMarkdown({ title, author, chapters }) {
+  const parts = [`---\ntitle: ${title}\nauthor: ${author}\n---\n`];
+  for (const ch of chapters) {
+    parts.push(`# ${ch.title}\n\n${ch.body}\n`);
+  }
+  return Buffer.from(parts.join('\n'), 'utf8');
+}
+
+function buildSyntheticKoboDb(dbPath, { wal = false } = {}) {
+  const db = new DatabaseSync(dbPath);
+  if (wal) db.exec('PRAGMA journal_mode = WAL');
+  db.exec(`
+    CREATE TABLE content (
+      ContentID TEXT PRIMARY KEY,
+      BookID TEXT,
+      ContentType TEXT,
+      Title TEXT,
+      BookTitle TEXT,
+      Attribution TEXT
+    );
+    CREATE TABLE Bookmark (
+      BookmarkID TEXT PRIMARY KEY,
+      VolumeID TEXT,
+      ContentID TEXT,
+      StartContainerPath TEXT,
+      Text TEXT,
+      Annotation TEXT,
+      DateCreated TEXT,
+      DateModified TEXT,
+      Type TEXT,
+      Hidden TEXT
+    );
+  `);
+
+  db.prepare(
+    'INSERT INTO content (ContentID, BookID, ContentType, Title, BookTitle, Attribution) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(
+    'file:///mnt/onboard/Harbour_Light.epub',
+    null,
+    '6',
+    'Harbour Light',
+    null,
+    'Clara Fenwick'
+  );
+  db.prepare(
+    'INSERT INTO content (ContentID, BookID, ContentType, Title, BookTitle, Attribution) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(
+    'file:///mnt/onboard/Salt_Atlas.epub',
+    null,
+    '6',
+    'The Salt Atlas',
+    null,
+    'Owen Marsh'
+  );
+
+  // Valid highlight + note on Harbour Light
+  db.prepare(
+    'INSERT INTO Bookmark VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    'bm-1',
+    'file:///mnt/onboard/Harbour_Light.epub',
+    'file:///mnt/onboard/Harbour_Light.epub#ch1',
+    'span#kobo.1.1',
+    'Lanterns along the breakwater answered the bell before dawn.',
+    'Notice how light replaces sound here.',
+    '2024-06-18T08:15:00Z',
+    '2024-06-18T08:16:00Z',
+    'note',
+    'false'
+  );
+
+  // Hidden/deleted highlight that must be skipped
+  db.prepare(
+    'INSERT INTO Bookmark VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    'bm-hidden',
+    'file:///mnt/onboard/Harbour_Light.epub',
+    'file:///mnt/onboard/Harbour_Light.epub#ch1',
+    'span#kobo.1.2',
+    'Deleted highlight text that must never appear.',
+    '',
+    '2024-06-18T08:17:00Z',
+    '2024-06-18T08:17:00Z',
+    'highlight',
+    'true'
+  );
+
+  // Waiting highlight for a book not yet in the library
+  db.prepare(
+    'INSERT INTO Bookmark VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    'bm-wait',
+    'file:///mnt/onboard/Salt_Atlas.epub',
+    'file:///mnt/onboard/Salt_Atlas.epub#ch2',
+    'span#kobo.2.1',
+    'Tide tables are only honest when the wind drops to nothing.',
+    'Check against harbour records.',
+    '2024-07-02T19:00:00Z',
+    '2024-07-02T19:00:00Z',
+    'note',
+    'false'
+  );
+
+  db.close();
+}
+
+async function readNotesForWork(archiveDir, workId) {
+  const p = path.join(archiveDir, 'notes', `${workId}.jsonl`);
+  try {
+    const raw = await fs.readFile(p, 'utf8');
+    return raw
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+async function main() {
+  const cleanupDirs = [];
+  try {
+    // 1. Multi-language Kindle date parsing
+    await test('parses Kindle and Readwise dates across languages and formats', async () => {
+      assert.equal(parseReaderDate('Added on Friday, March 15, 2024 9:14:22 AM'), '2024-03-15');
+      assert.equal(parseReaderDate('Added on Friday, 15 March 2024 09:14:22'), '2024-03-15');
+      assert.equal(parseReaderDate('Hinzugefügt am Freitag, 15. März 2024 09:14:22'), '2024-03-15');
+      assert.equal(parseReaderDate('Ajouté le jeudi 8 févr. 2024 18:02:11'), '2024-02-08');
+      assert.equal(parseReaderDate('Añadido el viernes, 15 de marzo de 2024 9:14:22'), '2024-03-15');
+      assert.equal(parseReaderDate('Aggiunto in data lunedì 22 lug 2024 21:00:00'), '2024-07-22');
+      assert.equal(parseReaderDate('Adicionado: sexta-feira, 15 de março de 2024 09:14:22'), '2024-03-15');
+      assert.equal(parseReaderDate('作成日: 2024年3月15日金曜日 9:14:22'), '2024-03-15');
+      assert.equal(parseReaderDate('添加于 2024年3月15日星期五 上午9:14:22'), '2024-03-15');
+      assert.equal(parseReaderDate('2024년 3월 15일 금요일 오전 9:14:22'), '2024-03-15');
+      assert.equal(parseReaderDate('Добавлено: пятница, 15 марта 2024 г. 09:14:22'), '2024-03-15');
+      assert.equal(parseReaderDate('2024-03-15T14:22:10+00:00'), '2024-03-15');
+      assert.equal(parseReaderDate('not a date at all'), null);
+    });
+
+    // 2. Kindle My Clippings.txt parser (multilingual, note pairing, re-highlight collapse, bookmarks/limit skipped)
+    await test('parses multilingual Kindle My Clippings.txt, pairs notes, collapses re-highlights, skips bookmarks and clip limits', async () => {
+      const clippings = [
+        '\uFEFFHarbour Light (Fenwick, Clara)',
+        '- Your Highlight on page 12 | Location 99910-99915 | Added on Friday, March 15, 2024 9:14:22 AM',
+        '',
+        'Lanterns along the breakwater',
+        '==========',
+        '\uFEFFHarbour Light (Fenwick, Clara)',
+        '- Your Highlight on page 12 | Location 99910-99918 | Added on Friday, March 15, 2024 9:14:40 AM',
+        '',
+        'Lanterns along the breakwater answered the bell before dawn.',
+        '==========',
+        'Harbour Light (Fenwick, Clara)',
+        '- Your Note on page 12 | Location 99918 | Added on Friday, March 15, 2024 9:15:01 AM',
+        '',
+        'Keep this opening image.',
+        '==========',
+        'Harbour Light (Fenwick, Clara)',
+        '- Your Bookmark on page 14 | Location 210 | Added on Friday, March 15, 2024 9:16:00 AM',
+        '',
+        '',
+        '==========',
+        'Harbour Light (Fenwick, Clara)',
+        '- Ihre Markierung auf Seite 18 | bei Position 240-245 | Hinzugefügt am Samstag, 16. März 2024 10:00:00',
+        '',
+        'Salt crusted the iron rings where the ferry tied up.',
+        '==========',
+        'Harbour Light (Fenwick, Clara)',
+        '- 18ページ|位置No. 245のメモ |作成日: 2024年3月16日土曜日 10:01:00',
+        '',
+        'Ferries ran twice a day.',
+        '==========',
+        'Harbour Light (Fenwick, Clara)',
+        '- Votre surlignement sur la page 19 | emplacement 300-305 | Ajouté le jeudi 8 févr. 2024 18:02:11',
+        '',
+        '<You have reached the clipping limit for this item>',
+        '==========',
+        'Winter Almanac (Expanded Edition) (Gale, Martin)',
+        '- Tu subrayado en la página 4 | posición 42-48 | Añadido el viernes, 15 de marzo de 2024 9:14:22',
+        '',
+        'Frost settled first along the north stone wall.',
+        '==========',
+      ].join('\r\n');
+
+      const items = parseKindleClippings(clippings);
+      assert.equal(items.length, 3, 'should keep 3 items (collapsed re-highlight, German+Japanese note pair, Spanish waiting)');
+      assert.equal(items[0].bookTitle, 'Harbour Light');
+      assert.equal(items[0].bookAuthor, 'Fenwick, Clara');
+      assert.equal(items[0].quote, 'Lanterns along the breakwater answered the bell before dawn.');
+      assert.equal(items[0].note, 'Keep this opening image.');
+      assert.equal(items[0].date, '2024-03-15');
+
+      assert.equal(items[1].quote, 'Salt crusted the iron rings where the ferry tied up.');
+      assert.equal(items[1].note, 'Ferries ran twice a day.');
+      assert.equal(items[1].date, '2024-03-16');
+
+      assert.equal(items[2].bookTitle, 'Winter Almanac (Expanded Edition)');
+      assert.equal(items[2].bookAuthor, 'Gale, Martin');
+      assert.equal(items[2].date, '2024-03-15');
+    });
+
+    // 3. Word-based placement (ignoring bogus location numbers), waiting highlights, auto-placement when book arrives, and idempotency
+    await test('places highlights strictly by words, keeps waiting ones, auto-places when book arrives, and never duplicates on re-import', async () => {
+      const archiveDir = await makeTempDir('alex-hl-arch-');
+      cleanupDirs.push(archiveDir);
+
+      // Import Harbour Light ONLY (Winter Almanac is NOT in library yet)
+      const book1 = makeBookMarkdown({
+        title: 'Harbour Light',
+        author: 'Clara Fenwick',
+        chapters: [
+          {
+            title: 'Chapter 1',
+            body: 'The bay slept under mist. Lanterns along the breakwater answered the bell before dawn. No boat stirred.\n\nLater at noon, salt crusted the iron rings where the ferry tied up — even in calm weather.',
+          },
+          {
+            title: 'Chapter 2',
+            body: 'Evening brought a bright “harbour glow” across the stone pier.\n\nA second paragraph continued the harbour watch until midnight.',
+          },
+        ],
+      });
+      const res1 = await importBuffer(archiveDir, book1, 'harbour-light.md');
+      const workId1 = res1.work.id;
+
+      // Clippings with intentionally wrong location numbers (999999) + straight quotes vs curly quotes + multi-paragraph + waiting book
+      const clippingsBuf = Buffer.from(
+        [
+          'Harbour Light (Fenwick, Clara)',
+          '- Your Highlight on page 999 | Location 999990-999999 | Added on Friday, March 15, 2024 9:14:22 AM',
+          '',
+          'Lanterns along the breakwater answered the bell before dawn.',
+          '==========',
+          'Harbour Light (Fenwick, Clara)',
+          '- Your Note on page 999 | Location 999999 | Added on Friday, March 15, 2024 9:15:00 AM',
+          '',
+          'Exact user note — never altered.',
+          '==========',
+          'Harbour Light (Fenwick, Clara)',
+          '- Your Highlight on page 2 | Location 20-25 | Added on Saturday, March 16, 2024 10:00:00 AM',
+          '',
+          'Evening brought a bright "harbour glow" across the stone pier.',
+          '==========',
+          'Winter Almanac (Martin Gale)',
+          '- Your Highlight on page 4 | Location 42-48 | Added on Sunday, March 17, 2024 11:00:00 AM',
+          '',
+          'Frost settled first along the north stone wall before sunrise.',
+          '==========',
+        ].join('\n'),
+        'utf8'
+      );
+
+      const imp1 = await importHighlightsBuffer(archiveDir, clippingsBuf, 'My Clippings.txt');
+      assert.equal(imp1.placed, 2);
+      assert.equal(imp1.waiting, 1);
+      assert.equal(imp1.duplicates, 0);
+      assert.deepEqual(imp1.works, [workId1]);
+
+      // Verify exact UTF-16 offsets in the chapters!
+      const notes1 = await readNotesForWork(archiveDir, workId1);
+      assert.equal(notes1.length, 2);
+      const ch1 = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', workId1, 'text', '001.json'), 'utf8'));
+      const ch2 = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', workId1, 'text', '002.json'), 'utf8'));
+      const n0 = notes1[0];
+      assert.equal(n0.textId, ch1.id);
+      assert.equal(n0.note, 'Exact user note — never altered.');
+      assert.equal(ch1.blocks[0].text.slice(n0.start, n0.end), n0.quote);
+
+      const n1 = notes1[1];
+      assert.equal(n1.textId, ch2.id);
+      // Curly quotes in book matched by straight quotes in highlight, stored with book's exact substring so Reader highlights cleanly
+      assert.equal(ch2.blocks[0].text.slice(n1.start, n1.end), n1.quote);
+      assert.ok(n1.quote.includes('“harbour glow”'));
+
+      // Check waiting list grouped by book
+      const waitBefore = await listWaitingHighlights(archiveDir);
+      assert.equal(waitBefore.total, 1);
+      assert.equal(waitBefore.books.length, 1);
+      assert.equal(waitBefore.books[0].title, 'Winter Almanac');
+      assert.equal(waitBefore.books[0].author, 'Martin Gale');
+      assert.equal(waitBefore.books[0].items.length, 1);
+
+      // Re-importing the exact same file adds NOTHING twice
+      const imp2 = await importHighlightsBuffer(archiveDir, clippingsBuf, 'My Clippings.txt');
+      assert.equal(imp2.placed, 0);
+      assert.equal(imp2.waiting, 0);
+      assert.equal(imp2.duplicates, 3);
+      assert.equal((await readNotesForWork(archiveDir, workId1)).length, 2);
+      assert.equal((await listWaitingHighlights(archiveDir)).total, 1);
+
+      // Now import Winter Almanac -> waiting highlight auto-places into it!
+      const book2 = makeBookMarkdown({
+        title: 'Winter Almanac',
+        author: 'Martin Gale',
+        chapters: [
+          {
+            title: 'January',
+            body: 'The meadow lay quiet. Frost settled first along the north stone wall before sunrise. Smoke rose straight.',
+          },
+        ],
+      });
+      const res2 = await importBuffer(archiveDir, book2, 'winter-almanac.md');
+      const workId2 = res2.work.id;
+
+      const waitAfter = await listWaitingHighlights(archiveDir);
+      assert.equal(waitAfter.total, 0);
+      assert.equal(waitAfter.books.length, 0);
+
+      // Plain text containing `==========` dividers without Kindle metadata must still import as a book, not clippings
+      const plainTxt = Buffer.from('A Short Treatise\n==========\n\nThis is an ordinary text book with a decorative rule.\n', 'utf8');
+      const plainRes = await importBuffer(archiveDir, plainTxt, 'treatise.txt');
+      assert.equal(plainRes.kind, undefined, 'plain text with ========== divider imports as a book');
+      assert.ok(plainRes.work && plainRes.work.id);
+
+      const notes2 = await readNotesForWork(archiveDir, workId2);
+      assert.equal(notes2.length, 1);
+      assert.equal(notes2[0].quote, 'Frost settled first along the north stone wall before sunrise.');
+
+      // Re-importing the exact same file a THIRD time after auto-placement STILL adds nothing!
+      const imp3 = await importHighlightsBuffer(archiveDir, clippingsBuf, 'My Clippings.txt');
+      assert.equal(imp3.placed, 0);
+      assert.equal(imp3.waiting, 0);
+      assert.equal(imp3.duplicates, 3);
+      assert.equal((await readNotesForWork(archiveDir, workId2)).length, 1);
+    });
+
+    // 4. Kindle HTML notebook export + manual reconcile { key, workId } when titles differ completely
+    await test('imports Kindle HTML notebook export and supports manual reconcile { key, workId } when titles differ', async () => {
+      const archiveDir = await makeTempDir('alex-hl-html-');
+      cleanupDirs.push(archiveDir);
+
+      // Book has a completely different title than the Kindle export
+      const book = makeBookMarkdown({
+        title: 'Collected Essays of the North',
+        author: 'Eleanor Finch',
+        chapters: [
+          {
+            title: 'On Glass',
+            body: 'Old panes ripple like water held still in a wooden frame.',
+          },
+        ],
+      });
+      const { work } = await importBuffer(archiveDir, book, 'essays.md');
+
+      const kindleHtml = `<!DOCTYPE html>
+<html><body>
+  <div class="notebookFor">Notebook Export</div>
+  <div class="bookTitle">Unrelated Kindle Edition Title</div>
+  <div class="authors">Someone Else</div>
+  <h3 class="sectionHeading">On Glass</h3>
+  <div class="noteHeading">Highlight (yellow) - Page 7 · Location 88</div>
+  <div class="noteText">Old panes ripple like water held still</div>
+  <div class="noteHeading">Note - Page 7 · Location 88</div>
+  <div class="noteText">Lovely metaphor for memory.</div>
+  <div class="noteHeading">Bookmark - Page 9 · Location 112</div>
+  <div class="noteText"></div>
+</body></html>`;
+
+      const parsed = parseKindleHtml(kindleHtml);
+      assert.equal(parsed.length, 1);
+      assert.equal(parsed[0].note, 'Lovely metaphor for memory.');
+
+      // Short quote (< 6 words? Wait: 7 words -> let's also verify exact title mismatch behaviour with a 4-word quote!)
+      const kindleHtmlShort = kindleHtml.replace(
+        'Old panes ripple like water held still',
+        'Old panes ripple like'
+      );
+      const imp = await importHighlightsBuffer(archiveDir, Buffer.from(kindleHtmlShort, 'utf8'), 'notebook.html');
+      assert.equal(imp.placed, 0);
+      assert.equal(imp.waiting, 1);
+
+      const waiting = await listWaitingHighlights(archiveDir);
+      assert.equal(waiting.books.length, 1);
+      assert.equal(waiting.books[0].title, 'Unrelated Kindle Edition Title');
+      const groupKey = waiting.books[0].key;
+
+      // Person says: "these belong to this book of mine"
+      const rec = await reconcileWaitingHighlights(archiveDir, { key: groupKey, workId: work.id });
+      assert.equal(rec.placed, 1);
+      assert.equal(rec.remaining, 0);
+
+      const notes = await readNotesForWork(archiveDir, work.id);
+      assert.equal(notes.length, 1);
+      assert.equal(notes[0].quote, 'Old panes ripple like');
+      assert.equal(notes[0].note, 'Lovely metaphor for memory.');
+    });
+
+    // 5. Kobo KoboReader.sqlite (reads a copy, never touches the device file, handles WAL + hidden rows + bad sqlite)
+    await test('imports KoboReader.sqlite from a copy without touching the original file and rejects non-Kobo sqlite cleanly', async () => {
+      const archiveDir = await makeTempDir('alex-hl-kobo-');
+      const deviceDir = await makeTempDir('alex-kobo-dev-');
+      cleanupDirs.push(archiveDir, deviceDir);
+
+      const book = makeBookMarkdown({
+        title: 'Harbour Light',
+        author: 'Clara Fenwick',
+        chapters: [
+          {
+            title: 'Chapter 1',
+            body: 'Lanterns along the breakwater answered the bell before dawn.',
+          },
+        ],
+      });
+      const { work } = await importBuffer(archiveDir, book, 'harbour-light.md');
+
+      const koboPath = path.join(deviceDir, 'KoboReader.sqlite');
+      buildSyntheticKoboDb(koboPath, { wal: true });
+      const origBytesBefore = await fs.readFile(koboPath);
+      const origStatBefore = await fs.stat(koboPath);
+
+      const imp = await importHighlightsFile(archiveDir, koboPath, { allowOutsideArchive: true });
+      assert.equal(imp.source, 'kobo');
+      assert.equal(imp.placed, 1);
+      assert.equal(imp.waiting, 1); // Salt Atlas waits
+      assert.equal(imp.duplicates, 0);
+
+      // Original file must be byte-identical and untouched
+      const origBytesAfter = await fs.readFile(koboPath);
+      const origStatAfter = await fs.stat(koboPath);
+      assert.ok(origBytesBefore.equals(origBytesAfter), 'original Kobo SQLite bytes unchanged');
+      assert.equal(origStatBefore.mtimeMs, origStatAfter.mtimeMs, 'original Kobo SQLite mtime untouched');
+
+      const notes = await readNotesForWork(archiveDir, work.id);
+      assert.equal(notes.length, 1);
+      assert.equal(notes[0].note, 'Notice how light replaces sound here.');
+      assert.equal(notes[0].date, '2024-06-18');
+
+      // Re-importing same Kobo DB adds nothing twice
+      const impAgain = await importHighlightsFile(archiveDir, koboPath, { allowOutsideArchive: true });
+      assert.equal(impAgain.placed, 0);
+      assert.equal(impAgain.waiting, 0);
+      assert.equal(impAgain.duplicates, 2);
+
+      // Non-Kobo SQLite produces a clean 400 error under 90 chars
+      const badDbPath = path.join(deviceDir, 'other.sqlite');
+      const badDb = new DatabaseSync(badDbPath);
+      badDb.exec('CREATE TABLE foo (id INTEGER)');
+      badDb.close();
+      await assert.rejects(
+        () => importHighlightsFile(archiveDir, badDbPath, { allowOutsideArchive: true }),
+        (err) => err && err.statusCode === 400 && err.message.length < 90
+      );
+    });
+
+    // 6. Readwise CSV (RFC 4180 multiline, quotes, tags, dedup, waiting trash & restore)
+    await test('imports Readwise CSV with multiline quotes, notes, tags, and supports trashing/restoring waiting highlights', async () => {
+      const archiveDir = await makeTempDir('alex-hl-rw-');
+      cleanupDirs.push(archiveDir);
+
+      const book = makeBookMarkdown({
+        title: 'Harbour Light',
+        author: 'Clara Fenwick',
+        chapters: [
+          {
+            title: 'Chapter 1',
+            body: 'Lanterns along the breakwater, "small stars," answered the bell before dawn.',
+          },
+        ],
+      });
+      const { work } = await importBuffer(archiveDir, book, 'harbour-light.md');
+
+      const csv = [
+        '\uFEFFHighlight,Book Title,Book Author,Amazon Book ID,Note,Color,Tags,Location Type,Location,Highlighted at,Document tags',
+        '"Lanterns along the breakwater, ""small stars,"" answered the bell before dawn.",Harbour Light,Clara Fenwick,,"Line one\nLine two",yellow,,location,104,2024-08-10T12:00:00Z,"maritime, light"',
+        '"Rivers remember every bend they abandon.",River Notes,T. Brook,,Waiting note,blue,,location,55,2024-08-11T15:30:00Z,',
+      ].join('\r\n');
+
+      const parsed = parseReadwiseCsv(csv);
+      assert.equal(parsed.length, 2);
+      assert.equal(parsed[0].note, 'Line one\nLine two');
+      assert.deepEqual(parsed[0].motifs, ['maritime', 'light']);
+
+      const imp = await importHighlightsBuffer(archiveDir, Buffer.from(csv, 'utf8'), 'readwise-data.csv');
+      assert.equal(imp.source, 'readwise');
+      assert.equal(imp.placed, 1);
+      assert.equal(imp.waiting, 1);
+
+      const notes = await readNotesForWork(archiveDir, work.id);
+      assert.equal(notes.length, 1);
+      assert.equal(notes[0].note, 'Line one\nLine two');
+      assert.deepEqual(notes[0].motifs, ['maritime', 'light']);
+
+      // Trash and restore waiting highlight
+      const wait1 = await listWaitingHighlights(archiveDir);
+      assert.equal(wait1.total, 1);
+      const wid = wait1.books[0].items[0].id;
+      await trashWaitingHighlight(archiveDir, wid);
+      assert.equal((await listWaitingHighlights(archiveDir)).total, 0);
+      const trashFiles = await fs.readdir(path.join(archiveDir, 'trash', 'highlights'));
+      assert.ok(trashFiles.length >= 1, 'trashed highlight kept in trash/highlights');
+
+      await restoreWaitingHighlight(archiveDir, wid);
+      assert.equal((await listWaitingHighlights(archiveDir)).total, 1);
+    });
+
+    // 7. End-to-end HTTP queue + waiting endpoints + real browser Library & Reader check
+    await test('imports highlights through the Library queue UI, shows summary, and renders placed highlight in the Reader', async () => {
+      let srv = null;
+      let browser = null;
+      try {
+        srv = await startRealServer();
+        const book = makeBookMarkdown({
+          title: 'Harbour Light',
+          author: 'Clara Fenwick',
+          chapters: [
+            {
+              title: 'Chapter 1',
+              body: 'Lanterns along the breakwater answered the bell before dawn. Salt crusted the iron rings.',
+            },
+          ],
+        });
+        const impBookRes = await fetch(`${srv.baseUrl}/api/import`, {
+          method: 'POST',
+          headers: { ...srv.headers, 'Content-Type': 'text/markdown', 'x-filename': 'harbour-light.md' },
+          body: book,
+        });
+        assert.equal(impBookRes.status, 200);
+        const bookData = await impBookRes.json();
+
+        const clipPath = path.join(srv.archiveDir, 'My Clippings.txt');
+        await fs.writeFile(
+          clipPath,
+          [
+            'Harbour Light (Clara Fenwick)',
+            '- Your Highlight on page 1 | Location 10-20 | Added on Friday, March 15, 2024 9:14:22 AM',
+            '',
+            'Lanterns along the breakwater answered the bell before dawn.',
+            '==========',
+            'Harbour Light (Clara Fenwick)',
+            '- Your Note on page 1 | Location 20 | Added on Friday, March 15, 2024 9:15:00 AM',
+            '',
+            'Imported from Kindle.',
+            '==========',
+            'Unseen Volume (A. Writer)',
+            '- Your Highlight on page 3 | Location 50-60 | Added on Saturday, March 16, 2024 10:00:00 AM',
+            '',
+            'Words waiting for their book to arrive.',
+            '==========',
+          ].join('\n'),
+          'utf8'
+        );
+
+        browser = await launchBrowser();
+        const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+        await authenticateContext(page.context(), srv);
+        const pageErrors = [];
+        page.on('pageerror', (e) => pageErrors.push(e.message));
+
+        await page.goto(`${srv.baseUrl}/ui/index.html#library`, { waitUntil: 'load' });
+        const fileInp = page.locator('input.lib-picker:not([webkitdirectory])').first();
+        const accept = await fileInp.getAttribute('accept');
+        assert.ok(accept && accept.includes('.csv') && accept.includes('.sqlite'), 'picker accepts .csv and .sqlite');
+
+        await fileInp.setInputFiles(clipPath);
+
+        // Wait for waiting-highlights endpoint to reflect the 1 waiting item and toast to settle
+        await page.waitForFunction(
+          () => /highlight.*placed.*wait/i.test(document.body.innerText || ''),
+          { timeout: 10000 }
+        );
+
+        // Verify waiting endpoint shape over HTTP
+        const waitResp = await fetch(`${srv.baseUrl}/api/import/highlights/waiting`, { headers: srv.headers });
+        assert.equal(waitResp.status, 200);
+        const waitJson = await waitResp.json();
+        assert.equal(waitJson.total, 1);
+        assert.equal(waitJson.books[0].title, 'Unseen Volume');
+
+        // Open the book in the Reader and confirm the placed highlight and note render!
+        await page.goto(`${srv.baseUrl}/ui/index.html#reader/${bookData.texts[0]}`, { waitUntil: 'load' });
+        await page.waitForFunction(
+          () => (document.querySelector('#main')?.innerText || '').includes('Imported from Kindle.'),
+          { timeout: 10000 }
+        );
+
+        assert.equal(pageErrors.length, 0, `unexpected page errors: ${pageErrors.join('; ')}`);
+      } finally {
+        if (browser) await browser.close();
+        if (srv) await srv.stop();
+      }
+    });
+  } finally {
+    for (const d of cleanupDirs) {
+      closeImportQueue(d);
+      await fs.rm(d, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  console.log(`passed: ${passed}, failed: ${failed}`);
+  if (failed > 0) process.exit(1);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
