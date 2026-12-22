@@ -165,6 +165,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 
 /* A book that came as a PDF: where each printed page begins, and that page as it was, a second leaf beside the words. */
 .book .leaf-no { position: absolute; inset-inline-start: calc(100% + 8px); margin: 0; padding: 0; font: var(--t-1)/var(--line) var(--f-label); letter-spacing: 0; text-indent: 0; font-variant-numeric: lining-nums; color: var(--ink-soft); white-space: nowrap; user-select: none; }
+.book.turned .leaf-no { position: static; display: inline; line-height: inherit; margin-inline: .3em; }   /* nothing stands outside a turned page */
 .book .leaf-no:hover, .book .leaf-no:focus-visible { color: var(--accent); }
 .reading-host.beside > :is(.page-run, .read-foot) { right: var(--orig-w); width: auto; } .reading-host.beside > .page-run { margin-right: var(--orig-w); } .beside > .turner.next { right: var(--orig-w); } .beside > .ribbon { left: calc((100% - var(--orig-w)) / 2); } .beside .read-name { display: none; }
 .original { position: absolute; z-index: 13; inset: 0 0 0 auto; width: var(--orig-w); display: grid; grid-template-rows: minmax(0, 1fr) calc(48 * var(--u, 1px)); color: var(--ground-ink); } .original[hidden] { display: none; }

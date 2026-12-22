@@ -161,6 +161,8 @@ try {
     equal(await page.locator('.leaf-no').allTextContents(), ['p. 1', 'p. 2'], 'pages named');
     ok(await page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="2"]'), b = p.closest('.blk'); return b.textContent.includes('Tidal Observations') && b.dataset.block && !b._text.includes('p. 2'); }), 'the number stands where the page begins, and is not one of the words');
     ok(await page.isHidden('.original'), 'closed at first');
+    const seen = () => page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="1"]').getBoundingClientRect(), c = document.querySelector('.book .column').getBoundingClientRect(); return p.width > 0 && p.left >= c.left - 1 && p.right <= c.right + 1; });
+    await page.evaluate(() => AX.state.page.flow.setType({ turned: true })); await page.waitForSelector('.book.turned .leaf-no'); ok(await seen(), 'cut off on a turned page'); await page.evaluate(() => AX.state.page.flow.setType({ turned: false })); await page.waitForSelector('.book:not(.turned) .leaf-no');
     await page.keyboard.press('o'); await drawn(1);
     const size = await page.locator('.orig-page').evaluate((c) => [c.width, c.height]); ok(size[0] > 300 && size[1] > size[0], 'too small to read: ' + size);
     const [fits, right, left] = await scroll(); ok(fits && right <= left, 'the page covers words: ' + [fits, right, left]);
@@ -200,6 +202,7 @@ try {
     ok(/scanned pages with no text layer/i.test(await page.locator('.book .column').innerText()), 'the notice'); equal(await page.locator('.scanned button').allTextContents(), ['1', '2'], 'numbers'); equal(await page.locator('.leaf-no').count(), 0, 'no page is numbered twice');
     // JBIG2 is decoded by pdf.js in WebAssembly: a page that stayed blank would look the same to everything else here.
     const dark = await page.locator('.orig-page').evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 16) if (d[i] < 128 && d[i + 1] < 128 && d[i + 2] < 128) n++; return n; }); ok(dark > 50, 'blank page, dark samples: ' + dark);
+    await page.keyboard.press('Control+f'); ok(await page.isHidden('.page-panel'), 'there are no words to find');
     await page.keyboard.press('ArrowRight'); await drawn(2); equal(await page.locator('.scanned button[aria-current]').textContent(), '2', 'marked'); await page.locator('.scanned button').first().click(); await drawn(1); await page.keyboard.press('End'); await drawn(2);
     await kept(page, `"leaf.${scannedImp.work.id}":2`); await page.reload(); await drawn(2);
   });
