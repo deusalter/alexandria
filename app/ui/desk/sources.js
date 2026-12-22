@@ -84,7 +84,8 @@ export function makeSources(given) {
     } catch (e) { if (dead && f !== 'type') unsent.set(id, [...unsent.get(id) || [], [f, wordsOf({ ...one(), [f]: v }, f)]]); o.say('It could not be changed. ' + e.message); return false; }
   }
   function settle(id, source) {
-    list = list.map((x) => x.id === id || x.id === source.id ? source : x); if (dead) return; const it = shown.find((x) => x.r && (x.id === id || x.id === source.id)); tally(); if (!it) return;
+    list = list.map((x) => x.id === id || x.id === source.id ? source : x); if (dead) return; const it = shown.find((x) => x.r && (x.id === id || x.id === source.id)); 
+    if (!tally() && unfinished && !chosen) { draw(); return; } if (!it) return; // the last one is finished: all of them again
     if (chosen === it.id) { chosen = source.id; entry?.now(source); } it.id = source.id; it.r = row(source); for (const c of [...it.el.children]) if (!c.classList.contains('src-open')) c.remove(); it.el.prepend(...cells(it.r));
   }
   const add = once(async (what) => { try { const { source } = await o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true }); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
