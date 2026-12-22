@@ -2,6 +2,7 @@
 // slip upon it, to the left when it speaks for, to the right when it speaks against. Where nothing was found the thread is bare.
 // The slip you are at is whole, and what can be done with it stands on it. A real table underneath: arrows go from cell to cell.
 import { h } from '../js/dom.js';
+import { textOf } from '../reader/set.js';
 import { match, rowsFrom } from './find-source.js';
 import { makeAsking } from './table-ask.js';
 
@@ -28,7 +29,7 @@ export function cut(els) {
 export async function makeTable(o) {
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
-  const name = (r) => { const s = r.workId && o.called(r.workId); return s && !s.includes(r.author) ? s : r.title.split(/[:;]/)[0]; }, short = (agent) => o.agentName(agent).split(' ')[0], link = (e) => '#reader/' + e.textId + (e.blockId ? '?at=' + encodeURIComponent(e.blockId) : '');
+  const name = (r) => { const s = r.workId && o.called(r.workId); return s && !(r.author && s.includes(r.author)) ? s : r.title.split(/[:;]/)[0]; }, short = (agent) => o.agentName(agent).split(' ')[0], link = (e) => '#reader/' + e.textId + (e.blockId ? '?at=' + encodeURIComponent(e.blockId) : '');
 
   // ---- drawing ----
   const signed = (e) => (e.proposedBy ? { 'data-agent': e.proposedBy } : {});
@@ -66,7 +67,7 @@ export async function makeTable(o) {
   }
   // As far up as it needs to stand in the window.
   function fit(el) {
-    el.style.top = ''; const box = el.getBoundingClientRect(), room = root.getBoundingClientRect(); if (box.bottom > room.bottom - 8) el.style.top = Math.max(room.top + table.tHead.offsetHeight + 4 - box.top, room.bottom - 8 - box.bottom) + el.offsetTop + 'px';
+    const room = root.getBoundingClientRect(), most = room.height - table.tHead.offsetHeight - 12; el.style.top = el.style.maxHeight = el.style.overflowY = ''; if (el.offsetHeight > most) { el.style.maxHeight = most + 'px'; el.style.overflowY = 'auto'; } const box = el.getBoundingClientRect(); if (box.bottom > room.bottom - 8) el.style.top = Math.max(room.top + table.tHead.offsetHeight + 4 - box.top, room.bottom - 8 - box.bottom) + el.offsetTop + 'px';
   }
   const open = (e) => { if (e?.textId) { o.keep(at); o.go(link(e)); } };
 
@@ -76,16 +77,17 @@ export async function makeTable(o) {
     const put = (what) => run(async () => { const made = await o.api('POST', o.url + '/table/cells', { rowKey: r.rowKey, questionId: q, relation: 'answers', ...what }); return ['', () => o.api('DELETE', o.url + '/notes/' + made.note.id)]; });
     async function look() {
       const mine = ++turnNo, words = field.value.trim(); if (words.length < 2) return list.replaceChildren(); let found = [];
-      try { const { hits } = await o.api('GET', `/api/search?kind=passage&limit=8&workId=${encodeURIComponent(r.workId)}&q=${encodeURIComponent(words)}`); found = await Promise.all(hits.filter((x) => x.blockId).map(async (x) => { const id = x.blockId || x.block, textId = String(id).split(':')[0], b = (await o.chapter(textId)).blocks.find((y) => y.id === id); return b?.text ? { textId, blockId: id, ...sentenceAt(b.text, x.start || 0), text: b.text } : null; })); } catch (e) { if (mine === turnNo && !dead) o.say('The book could not be searched. ' + e.message); return; }
+      try { const { hits } = await o.api('GET', `/api/search?kind=passage&limit=8&workId=${encodeURIComponent(r.workId)}&q=${encodeURIComponent(words)}`); found = await Promise.all(hits.filter((x) => x.blockId).map(async (x) => { const id = x.blockId || x.block, textId = String(id).split(':')[0], b = (await o.chapter(textId)).blocks.find((y) => y.id === id), text = b ? textOf(b) : ''; return text ? { textId, blockId: id, ...sentenceAt(text, x.start || 0), text } : null; })); } catch (e) { if (mine === turnNo && !dead) o.say('The book could not be searched. ' + e.message); return; }
       if (dead || mine !== turnNo) return; const seen = new Set(); found = found.filter((x) => x && !seen.has(x.blockId + x.start) && seen.add(x.blockId + x.start)).slice(0, 5);
       list.replaceChildren(...(found.length ? found.map((x) => h('button', { type: 'button', role: 'option', 'aria-selected': 'false', onclick: () => put({ textId: x.textId, blockId: x.blockId, start: x.start, end: x.end, quote: x.text.slice(x.start, x.end) }) }, x.text.slice(x.start, x.end))) : [h('p', null, 'Nothing')])); fit(el.parentNode);
     }
     if (r.readable) field.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(look, 160); });
-    const el = h('div', { class: 'rt-finder' }, h('div', { class: 'rt-line' }, field, page), r.readable ? list : null);
+    const write = () => { if (field.value.trim()) put({ quote: field.value.trim(), page: page.value.trim() }); else field.focus(); };
+    const el = h('div', { class: 'rt-finder' }, h('div', { class: 'rt-line' }, field, page), r.readable ? list : h('div', { class: 'rt-acts' }, h('span', { class: 'rt-gap' }), act('Add', write)));
     el.addEventListener('keydown', (e) => {
       if (e.isComposing) return; const all = [...list.querySelectorAll('button')], i = all.indexOf(document.activeElement);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const to = i + (e.key === 'ArrowDown' ? 1 : -1); (to < 0 ? field : all[to])?.focus(); }
-      else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); e.stopPropagation(); if (r.readable) all[0]?.focus(); else if (field.value.trim()) put({ quote: field.value.trim(), page: page.value.trim() }); }
+      else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); e.stopPropagation(); if (r.readable) all[0]?.focus(); else write(); }
     }); return el;
   }
 
@@ -139,6 +141,7 @@ export async function makeTable(o) {
   });
 
   const leave = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && asking.stop()) { e.preventDefault(); e.stopPropagation(); } }; asking.el.addEventListener('keydown', leave);
-  await load(); if (!dead) draw();
-  return { root, focus, say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy() { dead = true; asking.destroy(); watch.disconnect(); cancelAnimationFrame(soon); document.fonts.removeEventListener('loadingdone', recut); root.remove(); } };
+  const destroy = () => { dead = true; asking.destroy(); watch.disconnect(); cancelAnimationFrame(soon); document.fonts.removeEventListener('loadingdone', recut); root.remove(); };
+  try { await load(); } catch (e) { destroy(); throw e; } if (!dead) draw();
+  return { root, focus, say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy };
 }
