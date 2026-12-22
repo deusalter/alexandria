@@ -424,7 +424,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
   for (const key of [
     'cover', 'binding', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
-    'hasTextLayer', 'pageSizes',
+    'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress',
   ]) {
     if (meta[key] !== undefined) extraMeta[key] = meta[key];
   }

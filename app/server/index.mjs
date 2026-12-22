@@ -14,6 +14,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
+import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
@@ -321,6 +322,7 @@ export async function startServer({
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    shutdownAllOcrWorkers();
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
