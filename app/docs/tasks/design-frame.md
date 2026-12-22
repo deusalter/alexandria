@@ -1,6 +1,6 @@
 # design: frame
 
-You are the designer of the whole: how the app is entered, moved through and settled into. The owner judges by looks first. They called Mordant "the easiest to navigate overall and really nice to use" and it is the default. Look at the captures in `C:/Users/abhin/.t3/projects/alexandria/design/` (local only) and at the running app before you draw anything, and read `design/docs/JOURNAL.md` for what they already refused.
+You are the designer of the whole: how the app is entered, moved through and settled into. The owner judges by looks first. They called Mordant "the easiest to navigate overall and really nice to use" and it is the default. Look at the captures in `~/.t3/projects/alexandria/design/` (local only) and at the running app before you draw anything, and read `design/docs/JOURNAL.md` for what they already refused.
 
 What is wrong today, from looking at it:
 
