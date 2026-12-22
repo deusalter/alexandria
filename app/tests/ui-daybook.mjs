@@ -165,7 +165,12 @@ try {
     const name = newest()[0],
       whole = read(name);
     fs.writeFileSync(path.join(yours, name), whole.replace(/(\r?\n---\r?\n)[^]*$/, '$1'));
-    await call('GET', '/api/corpus.json');
+    // A slow computer hears of a file changed by hand a little later.
+    for (let i = 0; i < 80; i++) {
+      const now = (await call('GET', '/api/corpus.json')).body.memories.find(m => !/^2025/.test(m.date));
+      if (now && !(now.text || []).join('').trim()) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
     await at();
     await page.waitForSelector('.today .db-write');
     await page.fill('.today .db-write', 'Once more.');

@@ -4,7 +4,7 @@ import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
-import { ask, b, forget, isNote, linksFollowed, nowOpen, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { margin } from './margin.js';
 import { openMenu } from './menu.js';
 import { sheet } from './sheet.js';
@@ -85,9 +85,10 @@ export async function note(P, at) {
       const x = l ? null : await ask('/api/notes/resolve', { target, from: P.path });
       const path = x && x.resolvedPath;
       if (path) return go(toNote(path));
-      const name = target.split('#')[0].split('/').pop();
-      const made = await api('POST', '/api/notes/file', { folder: P.folder, title: name, content: '' });
-      forget(P.folder);
+      const to = target.split('#')[0].replace(/^\/+/, ''),
+        folder = to.includes('/') ? parent(to) : P.folder;
+      const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
+      forget();
       go(toNote(made.note.path));
     } catch (e) {
       failed(e);
@@ -114,7 +115,7 @@ export async function note(P, at) {
       if (web(t)) return h('a', { href: t, target: '_blank', rel: 'noreferrer noopener' }, alt || t);
       const e = (n.embeds || []).find(x => x.target === t || x.raw === target) || resolved(t) || {},
         path = e.resolvedPath;
-      if (!path) return h('span', { class: 'wl new' }, alt || t);
+      if (!path) return h('span', { class: 'wl new', 'data-embed': target, 'data-alt': alt || null }, alt || t);
       if (PICTURE.test(path)) return picture(path, { alt: alt || '', width: /^\d+/.test(size || '') ? parseInt(size, 10) : null });
       return h('a', { class: 'wl embed', href: toNote(path) }, alt || stem(path));
     },
@@ -140,16 +141,30 @@ export async function note(P, at) {
       timer = setTimeout(save, 700);
     },
     complete: async q => {
-      const l = await ask('/api/notes/list', { q, limit: 8 }).catch(() => ({ notes: [] }));
-      return (l.notes || [])
+      const l = await ask('/api/notes/list', { q, limit: 40 }).catch(() => ({ notes: [] }));
+      const all = (l.notes || []).filter(x => isNote(x.path)),
+        same = x => all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
+      return all
         .filter(x => x.path !== P.path)
         .slice(0, 8)
-        .map(x => ({ label: x.title || stem(x.path), where: (x.folder || '').split('/').pop(), insert: stem(x.path) }));
+        .map(x => ({
+          label: x.title || stem(x.path),
+          where: (x.folder || '').split('/').pop(),
+          insert: same(x) && x.folder ? `${x.folder}/${stem(x.path)}|${stem(x.path)}` : stem(x.path),
+        }));
     },
   });
 
   // One thing at a time: a save waits for a rename that is under way, and the other way round.
-  const inTurn = act => (busy = (busy || Promise.resolve()).then(act));
+  let under = 0; // how many are under way
+  P.save = () => save();
+  const inTurn = act => {
+    under++;
+    return (busy = (busy || Promise.resolve())
+      .then(act)
+      .catch(failed)
+      .finally(() => under--));
+  };
   function save() {
     clearTimeout(timer);
     return inTurn(write);
@@ -163,6 +178,7 @@ export async function note(P, at) {
       const s = await api('PUT', '/api/notes/file', { path: P.path, content: text, expectedMtimeMs: mtime });
       mtime = s.note.mtimeMs;
       saved = text;
+      learn(s.note);
       aside.say(s.note);
     } catch (e) {
       if (e.status !== 409 && e.status !== 404) {
@@ -179,6 +195,15 @@ export async function note(P, at) {
       } catch (x) {
         toast('Not saved. Copy your words before you leave.', 12000);
       }
+    }
+  }
+  /** What was linked or shown a moment ago is known now. */
+  function learn(now) {
+    n.embeds = now.embeds || n.embeds;
+    for (const l of now.outgoingLinks || []) found.set(l.target, l);
+    for (const x of body.el.querySelectorAll('[data-embed]')) {
+      const el = ctx.embed(x.dataset.embed, x.dataset.alt);
+      if (!el.dataset.embed) x.replaceWith(el);
     }
   }
   /** What you wrote, as a note of its own next to the one that changed. */
@@ -248,7 +273,10 @@ export async function note(P, at) {
   async function rename() {
     await write();
     const to = P.path && newPath();
-    if (!to) return;
+    if (!to) {
+      if (P.path && !untitled && !title.value.trim()) title.value = stem(P.path); // a note keeps the name it had
+      return fit();
+    }
     try {
       const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
       P.path = to;
@@ -274,7 +302,7 @@ export async function note(P, at) {
       e.preventDefault();
       body.start();
     } else if (e.key === 'Escape') {
-      title.value = stem(P.path);
+      title.value = P.path ? stem(P.path) : '';
       title.blur();
     }
   });
@@ -329,9 +357,9 @@ export async function note(P, at) {
   const leaving = e => {
     const text = body.text();
     if (text === saved || (!P.path && !text.trim())) return;
-    const under = busy; // what is on its way is older than this, so the last words cannot follow it blindly
+    const older = under; // what is on its way holds fewer words than this, so these cannot follow it blindly
     save();
-    if (under || text.length > 15000 || !P.path) return e.preventDefault();
+    if (older || text.length > 15000 || !P.path) return e.preventDefault();
     const last = JSON.stringify({ path: P.path, content: text, expectedMtimeMs: mtime });
     fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
       () => {},

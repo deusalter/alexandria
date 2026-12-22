@@ -33,8 +33,10 @@ const levels = new Map(); // folder → what is in it, as last read
 export const forget = folder => (folder == null ? levels.clear() : levels.delete(folder));
 let moving = null,
   sought = '';
-export const startMoving = path => {
+let movingFolder = false;
+export const startMoving = (path, isFolder = false) => {
   moving = path;
+  movingFolder = isFolder;
   go(toFolder(parent(path)));
 };
 on('archive:changed', e => {
@@ -163,6 +165,7 @@ export function column(P) {
             h('b', null, f.notes || ''),
           ),
         ),
+        P.folder || moving ? null : b('New folder', () => newFolder(P), 'nc-make'),
         at.folders.length && at.notes.length ? h('hr') : null,
         ...at.notes.map(entry),
         P.folder || moving ? null : h('div', { class: 'nc-recent' }),
@@ -276,16 +279,17 @@ async function mayRead(P, allowAgents, all) {
     failed(e);
   }
 }
+const newFolder = P =>
+  nameIt(P, '', async name => {
+    await api('POST', '/api/notes/folder', { path: (P.folder ? P.folder + '/' : '') + name });
+    await P.redrawColumn(true);
+  });
 function folderMenu(P, at, button) {
   const shut = (at.folders || []).some(f => !f.allowAgents);
   openMenu(button, [
     {
       label: 'New folder',
-      act: () =>
-        nameIt(P, '', async name => {
-          await api('POST', '/api/notes/folder', { path: (P.folder ? P.folder + '/' : '') + name });
-          await P.redrawColumn(true);
-        }),
+      act: () => newFolder(P),
     },
     {
       label: 'Rename',
@@ -293,7 +297,7 @@ function folderMenu(P, at, button) {
     },
     {
       label: 'Move',
-      act: () => startMoving(P.folder),
+      act: () => startMoving(P.folder, true),
     },
     null,
     { label: 'Private', on: !at.allowAgents, act: () => mayRead(P, false) },
@@ -326,6 +330,7 @@ function nameIt(P, was, done) {
 /** An empty page. It has no file until something is written on it. */
 export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
 async function move(from, to, isFolder) {
+  await openPage?.save?.(); // the last words go with it
   const done = await api('POST', '/api/notes/move', { from, to, updateLinks: true });
   forget();
   linksFollowed(done);
@@ -341,7 +346,7 @@ async function putHere(P) {
     name = from.split('/').pop();
   moving = null;
   try {
-    await move(from, (P.folder ? P.folder + '/' : '') + name, !/\.[a-z0-9]+$/i.test(name));
+    await move(from, (P.folder ? P.folder + '/' : '') + name, movingFolder);
   } catch (e) {
     failed(e);
     redraw();
@@ -350,6 +355,7 @@ async function putHere(P) {
 export async function throwAway(path, then) {
   const from = openPage;
   try {
+    await openPage?.save?.();
     const { trashed } = await api('POST', '/api/notes/trash', { path });
     forget();
     if (openPage === from) go(then, { replace: true });
@@ -393,27 +399,54 @@ export async function contents(P) {
       const [d, m, y] = longDate(iso(new Date(n.mtimeMs))).split(' ');
       return y === year ? `${d} ${m}` : `${m} ${y}`;
     };
-  const notes = deep.notes.filter(n => isNote(n.path));
+  /* The rows of some notes, and a way to the rest. */
+  let last = '',
+    asked = 0;
+  const rows = ({ notes, total = 0 }) => {
+    asked += notes.length;
+    const left = total - asked;
+    return [
+      ...notes
+        .filter(n => isNote(n.path))
+        .map(n => {
+          const now = n.mtimeMs ? when(n) : '',
+            say = now === last ? '' : now;
+          last = now;
+          return h(
+            'a',
+            { class: 'fp-row', href: toNote(n.path) },
+            h('span', { class: 'fp-when' }, say),
+            h(
+              'span',
+              null,
+              h('b', null, n.title || stem(n.path)),
+              n.opening ? h('span', { class: 'fp-opening' }, asRead(n.opening)) : null,
+              n.folder !== P.folder ? h('span', { class: 'fp-in' }, n.folder.slice(P.folder.length + 1).split('/').join(' › ')) : null,
+            ),
+          );
+        }),
+      left > 0 && notes.length
+        ? b(`${left.toLocaleString()} more`, async e => {
+            const button = e.currentTarget;
+            try {
+              const some = rows(await ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: 200, offset: asked }));
+              button.replaceWith(...some);
+              some[0]?.focus();
+            } catch (x) {
+              failed(x);
+            }
+          })
+        : null,
+    ].filter(Boolean);
+  };
+  const some = rows(deep);
   P.leaf.append(
     h(
       'div',
       { class: 'fp scroller' },
       h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
-      notes.map((n, i) =>
-        h(
-          'a',
-          { class: 'fp-row', href: toNote(n.path) },
-          h('span', { class: 'fp-when' }, n.mtimeMs && (!i || when(n) !== when(notes[i - 1])) ? when(n) : ''),
-          h(
-            'span',
-            null,
-            h('b', null, n.title || stem(n.path)),
-            n.opening ? h('span', { class: 'fp-opening' }, asRead(n.opening)) : null,
-            n.folder !== P.folder ? h('span', { class: 'fp-in' }, n.folder.slice(P.folder.length + 1).split('/').join(' › ')) : null,
-          ),
-        ),
-      ),
-      notes.length ? null : b('New note', () => newNote(P), 'main big'),
+      some,
+      some.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
 }
