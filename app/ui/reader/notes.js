@@ -6,6 +6,7 @@ import { makeKeep } from './keep.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt } from './offsets.js';
 
 const EDIT = '[contenteditable], input, textarea, select';
+const FROM = { kindle: 'Kindle', kobo: 'Kobo', readwise: 'Readwise' };   // where a mark was made that was not made here
 
 // o: { host, flow(), ctx, say(text, act), hush() }
 export function makeNotes(o) {
@@ -14,11 +15,13 @@ export function makeNotes(o) {
   let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map(), removed = [], leaving = new Set();   // unsent: notes with letters that are not on their way yet
   const on = (el, type, fn, opt) => { el.addEventListener(type, fn, opt); off.push(() => el.removeEventListener(type, fn, opt)); };
 
+  const cameFrom = (m) => { const at = FROM[ctx.A?.get(m.id)?.source]; return at ? h('span', { class: 'came-from' }, 'From ' + at) : null; };
+
   // ---- one note in the margin ----
   function item(page, m) {
     const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`);
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', spellcheck: 'true' }, m.note);
-    const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, h('button', { type: 'button', onclick: () => remove(page, m) }, 'Remove')));
+    const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: () => remove(page, m) }, 'Remove')));
     const it = { el, find, anchor: find(), last: () => [...page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`)].at(-1), block: m.block, kind: 'yours', id: m.id };
     const lit = (yes) => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`).forEach((x) => x.classList.toggle('lit', yes));
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
@@ -319,7 +322,7 @@ export function makeNotes(o) {
     const m = ms[0]; if (!m) return; held = m;
     const sel = () => { const b = page.blocks.get(m.block).el; return { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote: m.quote || b._text.slice(m.start, m.end) }], range: rangeOf(b, m.start, m.end), quote: b._text.slice(m.start, m.end) }; };
     const rect = el.getClientRects()[0];
-    show(rect, [word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
+    show(rect, [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----

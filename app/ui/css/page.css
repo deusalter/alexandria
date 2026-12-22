@@ -145,6 +145,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; } .book .column:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
 .book .note-acts { position: absolute; top: 100%; left: 0; opacity: 0; pointer-events: none; font-style: normal; background: var(--note-ground, transparent); }
 .book .note-acts button { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; padding: 2px 0; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; } .book .note-acts button:hover { color: var(--ink); }
+.came-from { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; white-space: nowrap; opacity: .8; } .note-acts .came-from { margin-inline-end: var(--s-3); color: var(--ink-soft); opacity: 1; } .selbar .came-from { align-self: center; padding: 0 var(--s-3); font-size: var(--t-2); }
 .book .note:focus-within .note-acts, .book .note:hover .note-acts { opacity: 1; pointer-events: auto; }
 .book .note.folded .note-acts { display: none; }
 .book mark.hl.lit { outline: none; text-decoration: underline; text-decoration-color: var(--p-you); text-decoration-thickness: 1px; text-underline-offset: .22em; }
