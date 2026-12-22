@@ -1,7 +1,7 @@
 /* Pages the archive has two versions of, because two computers wrote on them. Nothing is said while everything agrees.
    Where there are two, a small tab hangs from the bar on that page; it leads to both, side by side (places/versions.js).
    A page that has not come whole from the other computer says so in the same spot. */
-import { api } from './archive.js';
+import { api, known } from './archive.js';
 import { on, emit } from './bus.js';
 import { h } from './dom.js';
 import { state } from './state.js';
@@ -14,8 +14,14 @@ export const awaited = folder => missing.filter(x => x.startsWith(folder + '/') 
 
 const plain = s => { try { return decodeURIComponent(s); } catch { return s; } };
 const here = () => plain((state.route?.hash || '').split('?')[0]);
-/** Whether the open address is this page, or something inside it. */
-const isAt = route => { const at = here(), r = route && plain(route); return !!r && r.includes('/') && (at === r || at.startsWith(r + '/')); };
+/** Whether the open address is this page, or something inside it: a chapter, for the notes in a book. */
+const isAt = route => {
+  const at = here(), r = route && plain(route);
+  if (!r || !r.includes('/')) return false;
+  if (at === r || at.startsWith(r + '/')) return true;
+  const { surface, arg } = state.route, open = surface === 'reader' && known((arg || '').split(':')[0]);
+  return !!open && r === '#reader/' + open.workId;
+};
 
 let tab = null;
 function mark() {
@@ -45,5 +51,6 @@ export function look() {
   return asking;
 }
 on('route', mark);
+on('archive:named', mark);
 on('sync', look);
 addEventListener('focus', look); // you may come from the other computer's words having just arrived

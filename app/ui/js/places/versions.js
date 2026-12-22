@@ -1,7 +1,7 @@
 /* A page with two versions: #versions/<id>. It is one text where they agree and parts into two where they do not. Take one
    version, keep both as two pages, or press the passages you want and make one page of them. Whatever you do not take
    goes to the archive's trash. */
-import { api } from '../archive.js';
+import { api, known } from '../archive.js';
 import { h } from '../dom.js';
 import { iso, longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
@@ -9,7 +9,7 @@ import { go } from '../router.js';
 import { apartIn, forks, together } from '../two.js';
 import { look } from '../versions.js';
 
-const name = c => c.title.split('/').pop();
+const name = c => (c.domain === 'annotations' && known(c.openRoute.split('/')[1])?.title) || c.title.split('/').pop();
 const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with: it outlives the page
 const FEW = 3; // paragraphs of what both have that stay in sight on each side of a fork
 /** The words in a record of a list, such as a note beside a book. */

@@ -2,13 +2,14 @@
 // A page two computers wrote on: a tab on that page and nowhere else, both versions, and each way of settling it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), errors = [];
 const must = (ok, what) => { if (!ok) throw new Error(what); };
 let srv = null, browser = null;
 try {
   srv = await startRealServer();
+  const book = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick', year: '1894' }), 'soundings.epub');
   const root = path.join(srv.archiveDir, 'memory', 'notes', 'Bar');
   fs.mkdirSync(root, { recursive: true });
   const file = name => path.join(root, name), read = name => fs.readFileSync(file(name), 'utf8');
@@ -99,6 +100,25 @@ try {
     must((await page.inputValue('.tw-hand')) === 'Mine by hand.', 'your words are gone');
     await button('Back to both').press('Enter');
     must((await page.locator('.tw-side').last().textContent()).includes('And more.'), 'the new words are not shown');
+  });
+  await runner.check('a note in a book written on twice: the tab is on its chapters, its words are shown, and both can be kept', async () => {
+    const text = book.texts[0], work = await page.evaluate(async id => (await import('/ui/js/archive.js')).known(id)?.workId, text) || book.workId;
+    must(work, 'the book is not known');
+    const line = note => JSON.stringify({ id: 'a-001', date: '2026-12-21', kind: 'note', workId: work, textId: text, target: text, targetType: 'text', quote: '', note, motifs: [], links: [] }) + '\n';
+    const notes = path.join(srv.archiveDir, 'notes');
+    fs.mkdirSync(notes, { recursive: true });
+    fs.writeFileSync(path.join(notes, work + '.jsonl'), line('He counts the masts.'));
+    fs.writeFileSync(path.join(notes, `${work}.${COPY}.jsonl`), line('He counts the men.'));
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&again#reader/${text}`);
+    await page.waitForSelector('a#two'); await page.focus('a#two'); await page.keyboard.press('Enter');
+    await page.waitForSelector('.tw-fork');
+    must((await page.textContent('.tw-head h1')) === 'The Northern Soundings', await page.textContent('.tw-head h1'));
+    must((await page.locator('.tw-side').allTextContents()).join('|') === 'He counts the masts.|He counts the men.', 'the words');
+    must((await button('Put together').count()) === 0, 'a list of records is not put together by hand');
+    await button('Keep both').press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+    const kept = fs.readFileSync(path.join(notes, work + '.jsonl'), 'utf8');
+    must(kept.includes('the masts') && kept.includes('the men'), kept);
   });
   await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
 } catch (e) {
