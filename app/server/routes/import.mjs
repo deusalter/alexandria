@@ -6,6 +6,7 @@ import { notifyArchiveChanged } from '../archive.mjs';
 import { importBuffer, importFile, formatImportError } from '../import/index.mjs';
 import { getImportQueue } from '../import/queue.mjs';
 import { setWorkCover, deleteWorkCover } from '../import/works.mjs';
+import { dryRunCalibreLibrary, runCalibreImport } from '../import/calibre.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -170,6 +171,31 @@ export const routes = [
     method: 'POST',
     path: '/api/import/queue',
     handler: handleQueueEnqueue,
+  },
+  {
+    method: 'POST',
+    path: '/api/import/calibre/dry-run',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const folder = typeof body.folder === 'string' ? body.folder : body.path;
+      const result = await dryRunCalibreLibrary(archiveDir, { folder });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/calibre/run',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const folder = typeof body.folder === 'string' ? body.folder : body.path;
+      const result = await runCalibreImport(archiveDir, {
+        folder,
+        bookIds: Array.isArray(body.bookIds) ? body.bookIds : null,
+        collection: typeof body.collection === 'string' ? body.collection : null,
+        skipAlreadyHere: body.skipAlreadyHere !== false,
+      });
+      sendJson(res, 202, result);
+    },
   },
   {
     method: 'POST',

@@ -1,0 +1,759 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  safeResolve,
+  readJsonIfExists,
+  atomicWriteJson,
+} from '../fs-atomic.mjs';
+import {
+  httpError,
+  LANG_MAP,
+  normalizeLanguage,
+  computeFingerprint,
+} from './common.mjs';
+import {
+  computeWorkFingerprint,
+  computeShortTitle,
+  computeAuthorSort,
+  setWorkCover,
+} from './works.mjs';
+import { getImportQueue } from './queue.mjs';
+
+// Format priority (best readable format first)
+const FORMAT_PRIORITY = [
+  'EPUB',
+  'KEPUB',
+  'PDF',
+  'DOCX',
+  'HTML',
+  'HTM',
+  'XHTML',
+  'MD',
+  'MARKDOWN',
+  'TXT',
+];
+
+const FORMAT_RANK = new Map(FORMAT_PRIORITY.map((fmt, idx) => [fmt, idx]));
+
+// Map Calibre's ISO 639-2/3 language codes to ISO 639-1 codes understood by LANG_MAP
+const ISO3_TO_ISO1 = {
+  eng: 'en', fra: 'fr', fre: 'fr', deu: 'de', ger: 'de', ita: 'it',
+  spa: 'es', por: 'pt', lat: 'la', ell: 'el', gre: 'el', grc: 'grc',
+  rus: 'ru', nld: 'nl', dut: 'nl', ara: 'ar', heb: 'he', fas: 'fa',
+  per: 'fa', urd: 'ur', yid: 'yi', pus: 'ps', snd: 'sd', uig: 'ug',
+  syr: 'syr', jpn: 'ja', zho: 'zh', chi: 'zh', kor: 'ko', hin: 'hi',
+  san: 'sa', ben: 'bn', tam: 'ta', tur: 'tr', pol: 'pl', ces: 'cs',
+  cze: 'cs', swe: 'sv', dan: 'da', nor: 'no', nob: 'nb', nno: 'nn',
+  fin: 'fi', hun: 'hu', ron: 'ro', rum: 'ro', ukr: 'uk', bul: 'bg',
+  srp: 'sr', hrv: 'hr', vie: 'vi', tha: 'th', ind: 'id', msa: 'ms',
+  may: 'ms', swa: 'sw', gle: 'ga', cym: 'cy', wel: 'cy', gla: 'gd',
+};
+
+const COVER_CANDIDATES = ['cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp'];
+
+function mapCalibreLanguage(rawCode) {
+  const clean = String(rawCode || '').trim().toLowerCase();
+  if (!clean) return 'English';
+  const base = clean.split(/[-_]/)[0];
+  const mapped = ISO3_TO_ISO1[base] || base;
+  return LANG_MAP[mapped] || normalizeLanguage(clean);
+}
+
+function parseCalibreYear(pubdate) {
+  const s = String(pubdate || '').trim();
+  if (!s) return null;
+  const m = /^(-?\d{4})/.exec(s);
+  if (!m) return null;
+  const y = Number(m[1]);
+  // Calibre uses 0101-01-01 as its "unset" publication date sentinel
+  if (!Number.isInteger(y) || y === 101 || y < -10000 || y > 2100) return null;
+  return y;
+}
+
+function stripHtmlToPlain(html) {
+  const s = String(html || '');
+  if (!s.trim()) return '';
+  return s
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\n\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function isInsideRealRoot(realRoot, realTarget) {
+  const rel = path.relative(realRoot, realTarget);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+async function resolveInsideCalibre(calibreRealRoot, ...segments) {
+  for (const seg of segments) {
+    if (typeof seg !== 'string' || !seg || seg.includes('\0')) return null;
+  }
+  const candidate = path.resolve(calibreRealRoot, ...segments);
+  const rel = path.relative(calibreRealRoot, candidate);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  try {
+    const real = await fs.realpath(candidate);
+    if (!isInsideRealRoot(calibreRealRoot, real)) return null;
+    return real;
+  } catch {
+    return null;
+  }
+}
+
+export async function validateCalibreLibraryPath(archiveDir, rawFolder) {
+  if (typeof rawFolder !== 'string' || !rawFolder.trim() || rawFolder.includes('\0')) {
+    throw httpError(400, 'Calibre library folder path is required.');
+  }
+  const resolved = path.resolve(rawFolder.trim());
+  let st;
+  try {
+    st = await fs.stat(resolved);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      throw httpError(404, 'That Calibre folder could not be found.');
+    }
+    throw err;
+  }
+  if (!st.isDirectory()) {
+    throw httpError(400, 'Choose the Calibre library folder that holds metadata.db.');
+  }
+
+  const realFolder = await fs.realpath(resolved);
+  if (archiveDir) {
+    try {
+      const realArchive = await fs.realpath(archiveDir);
+      if (realFolder.toLowerCase() === realArchive.toLowerCase()) {
+        throw httpError(400, 'Choose a Calibre library folder, not your Alexandria archive.');
+      }
+    } catch (err) {
+      if (err && typeof err.statusCode === 'number') throw err;
+    }
+  }
+
+  const dbPath = path.join(realFolder, 'metadata.db');
+  let dbStat;
+  try {
+    dbStat = await fs.stat(dbPath);
+  } catch {
+    throw httpError(400, 'This folder does not contain a Calibre metadata.db file.');
+  }
+  if (!dbStat.isFile()) {
+    throw httpError(400, 'This folder does not contain a Calibre metadata.db file.');
+  }
+
+  return { folder: realFolder, dbPath };
+}
+
+async function readCalibreMetadataFromCopy(dbPath) {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-calibre-'));
+  const copyPath = path.join(tmpDir, 'metadata.db');
+  let db = null;
+
+  try {
+    // Always copy metadata.db (and non-symlink WAL/SHM sidecars) so the Calibre folder is never touched or locked.
+    await fs.copyFile(dbPath, copyPath);
+    for (const suffix of ['-wal', '-shm']) {
+      const sidecar = `${dbPath}${suffix}`;
+      try {
+        const lst = await fs.lstat(sidecar);
+        if (lst.isFile() && !lst.isSymbolicLink()) {
+          await fs.copyFile(sidecar, `${copyPath}${suffix}`);
+        }
+      } catch (err) {
+        if (!err || err.code !== 'ENOENT') throw err;
+      }
+    }
+
+    db = new DatabaseSync(copyPath, { readOnly: true });
+
+    const tables = new Set(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all()
+        .map((r) => String(r.name || ''))
+    );
+
+    if (!tables.has('books')) {
+      throw httpError(400, 'This metadata.db file is not a valid Calibre library database.');
+    }
+
+    const colsOf = (tableName) => {
+      if (!tables.has(tableName)) return new Set();
+      return new Set(
+        db
+          .prepare(`PRAGMA table_info(${tableName})`)
+          .all()
+          .map((r) => String(r.name || ''))
+      );
+    };
+
+    const bookCols = colsOf('books');
+    const bCol = (name) => (bookCols.has(name) ? name : 'NULL');
+
+    const bookRows = db
+      .prepare(
+        `SELECT
+          ${bCol('id')} AS id,
+          ${bCol('title')} AS title,
+          ${bCol('sort')} AS sort,
+          ${bCol('pubdate')} AS pubdate,
+          ${bCol('series_index')} AS series_index,
+          ${bCol('author_sort')} AS author_sort,
+          ${bCol('isbn')} AS isbn,
+          ${bCol('path')} AS path,
+          ${bCol('has_cover')} AS has_cover
+        FROM books
+        ORDER BY id ASC`
+      )
+      .all();
+
+    // Authors
+    const authorsByBook = new Map();
+    if (tables.has('authors') && tables.has('books_authors_link')) {
+      const aRows = db
+        .prepare(
+          `SELECT l.book AS book, a.name AS name, a.sort AS sort
+           FROM books_authors_link l
+           JOIN authors a ON a.id = l.author
+           ORDER BY l.id ASC`
+        )
+        .all();
+      for (const r of aRows) {
+        const bid = Number(r.book);
+        if (!authorsByBook.has(bid)) authorsByBook.set(bid, []);
+        const name = String(r.name || '').trim();
+        if (name) authorsByBook.get(bid).push({ name, sort: String(r.sort || '').trim() });
+      }
+    }
+
+    // Series
+    const seriesByBook = new Map();
+    if (tables.has('series') && tables.has('books_series_link')) {
+      const sRows = db
+        .prepare(
+          `SELECT l.book AS book, s.name AS name
+           FROM books_series_link l
+           JOIN series s ON s.id = l.series`
+        )
+        .all();
+      for (const r of sRows) {
+        const name = String(r.name || '').trim();
+        if (name) seriesByBook.set(Number(r.book), name);
+      }
+    }
+
+    // Tags
+    const tagsByBook = new Map();
+    if (tables.has('tags') && tables.has('books_tags_link')) {
+      const tRows = db
+        .prepare(
+          `SELECT l.book AS book, t.name AS name
+           FROM books_tags_link l
+           JOIN tags t ON t.id = l.tag
+           ORDER BY t.name ASC`
+        )
+        .all();
+      for (const r of tRows) {
+        const bid = Number(r.book);
+        const name = String(r.name || '').trim();
+        if (!name) continue;
+        if (!tagsByBook.has(bid)) tagsByBook.set(bid, []);
+        if (!tagsByBook.get(bid).includes(name)) tagsByBook.get(bid).push(name);
+      }
+    }
+
+    // Languages
+    const langByBook = new Map();
+    if (tables.has('languages') && tables.has('books_languages_link')) {
+      const lRows = db
+        .prepare(
+          `SELECT l.book AS book, g.lang_code AS lang_code
+           FROM books_languages_link l
+           JOIN languages g ON g.id = l.lang_code
+           ORDER BY l.item_order ASC, l.id ASC`
+        )
+        .all();
+      for (const r of lRows) {
+        const bid = Number(r.book);
+        const code = String(r.lang_code || '').trim();
+        if (code && !langByBook.has(bid)) langByBook.set(bid, code);
+      }
+    }
+
+    // Publishers
+    const pubByBook = new Map();
+    if (tables.has('publishers') && tables.has('books_publishers_link')) {
+      const pRows = db
+        .prepare(
+          `SELECT l.book AS book, p.name AS name
+           FROM books_publishers_link l
+           JOIN publishers p ON p.id = l.publisher`
+        )
+        .all();
+      for (const r of pRows) {
+        const name = String(r.name || '').trim();
+        if (name) pubByBook.set(Number(r.book), name);
+      }
+    }
+
+    // Comments (book synopsis/description — never overwrites user notes)
+    const commentsByBook = new Map();
+    if (tables.has('comments')) {
+      const cRows = db.prepare('SELECT book, text FROM comments').all();
+      for (const r of cRows) {
+        const plain = stripHtmlToPlain(r.text);
+        if (plain) commentsByBook.set(Number(r.book), plain);
+      }
+    }
+
+    // Identifiers (ISBN, DOI, etc.)
+    const idsByBook = new Map();
+    if (tables.has('identifiers')) {
+      const iRows = db.prepare('SELECT book, type, val FROM identifiers').all();
+      for (const r of iRows) {
+        const bid = Number(r.book);
+        const type = String(r.type || '').trim().toLowerCase();
+        const val = String(r.val || '').trim();
+        if (!type || !val) continue;
+        if (!idsByBook.has(bid)) idsByBook.set(bid, {});
+        idsByBook.get(bid)[type] = val;
+      }
+    }
+
+    // Data files (formats)
+    const formatsByBook = new Map();
+    if (tables.has('data')) {
+      const dRows = db
+        .prepare('SELECT book, format, uncompressed_size, name FROM data ORDER BY id ASC')
+        .all();
+      for (const r of dRows) {
+        const bid = Number(r.book);
+        const format = String(r.format || '').trim().toUpperCase();
+        const name = String(r.name || '').trim();
+        if (!format || !name) continue;
+        if (!formatsByBook.has(bid)) formatsByBook.set(bid, []);
+        formatsByBook.get(bid).push({
+          format,
+          name,
+          size: Number(r.uncompressed_size) || 0,
+        });
+      }
+    }
+
+    return bookRows.map((row) => {
+      const id = Number(row.id);
+      const authorList = authorsByBook.get(id) || [];
+      const authors = authorList.map((a) => a.name);
+      const author = authors.join(', ');
+      const authorSort = String(row.author_sort || '').trim() || (authorList[0]?.sort || '') || computeAuthorSort(author);
+      const series = seriesByBook.get(id) || null;
+      const rawSeriesIdx = row.series_index;
+      const seriesIndex =
+        series && rawSeriesIdx !== null && rawSeriesIdx !== undefined && Number.isFinite(Number(rawSeriesIdx))
+          ? Number(rawSeriesIdx)
+          : null;
+      const identifiers = idsByBook.get(id) || {};
+      const isbn = identifiers.isbn || String(row.isbn || '').trim() || null;
+
+      return {
+        calibreId: id,
+        title: String(row.title || '').trim() || `Book ${id}`,
+        author,
+        authors,
+        authorSort,
+        year: parseCalibreYear(row.pubdate),
+        language: mapCalibreLanguage(langByBook.get(id)),
+        publisher: pubByBook.get(id) || null,
+        isbn,
+        doi: identifiers.doi || null,
+        series,
+        seriesIndex,
+        tags: tagsByBook.get(id) || [],
+        description: commentsByBook.get(id) || '',
+        relPath: String(row.path || '').trim(),
+        hasCoverFlag: Boolean(row.has_cover),
+        formats: formatsByBook.get(id) || [],
+      };
+    });
+  } catch (err) {
+    if (err && typeof err.statusCode === 'number') throw err;
+    throw httpError(400, 'Could not read Calibre metadata.db. Check that it is not damaged.');
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {}
+    }
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function locateFormatFile(calibreRealRoot, bookRelPath, fmtEntry) {
+  const dirReal = await resolveInsideCalibre(calibreRealRoot, bookRelPath);
+  if (!dirReal) return null;
+
+  const fmtLower = fmtEntry.format.toLowerCase();
+  const candidates =
+    fmtLower === 'kepub'
+      ? [`${fmtEntry.name}.kepub.epub`, `${fmtEntry.name}.kepub`, `${fmtEntry.name}.epub`]
+      : [`${fmtEntry.name}.${fmtLower}`];
+
+  for (const filename of candidates) {
+    const fileReal = await resolveInsideCalibre(calibreRealRoot, bookRelPath, filename);
+    if (fileReal) {
+      try {
+        const st = await fs.stat(fileReal);
+        if (st.isFile()) {
+          return {
+            filePath: fileReal,
+            importFilename: fmtLower === 'kepub' ? `${fmtEntry.name}.epub` : filename,
+          };
+        }
+      } catch {}
+    }
+  }
+
+  // Case-insensitive directory scan fallback (Linux / mixed-case Calibre filenames)
+  try {
+    const entries = await fs.readdir(dirReal, { withFileTypes: true });
+    const wantedNames = new Set(candidates.map((c) => c.toLowerCase()));
+    for (const e of entries) {
+      if (!e.isFile()) continue;
+      if (wantedNames.has(e.name.toLowerCase())) {
+        const fileReal = await resolveInsideCalibre(calibreRealRoot, bookRelPath, e.name);
+        if (fileReal) {
+          return {
+            filePath: fileReal,
+            importFilename: fmtLower === 'kepub' ? `${fmtEntry.name}.epub` : e.name,
+          };
+        }
+      }
+    }
+  } catch {}
+
+  return null;
+}
+
+async function locateCoverFile(calibreRealRoot, bookRelPath) {
+  for (const name of COVER_CANDIDATES) {
+    const coverReal = await resolveInsideCalibre(calibreRealRoot, bookRelPath, name);
+    if (coverReal) {
+      try {
+        const st = await fs.stat(coverReal);
+        if (st.isFile() && st.size > 0) return coverReal;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+async function indexExistingWorks(archiveDir) {
+  const byCalibreId = new Map();
+  const byFingerprint = new Map();
+  const booksDir = safeResolve(archiveDir, 'books');
+  let entries = [];
+  try {
+    entries = await fs.readdir(booksDir, { withFileTypes: true });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { byCalibreId, byFingerprint };
+    throw err;
+  }
+
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    const meta = await readJsonIfExists(safeResolve(booksDir, e.name, 'meta.json'), null).catch(() => null);
+    if (!meta || typeof meta !== 'object') continue;
+    const wid = meta.id || e.name;
+    if (Number.isInteger(meta.calibreId)) {
+      byCalibreId.set(meta.calibreId, wid);
+    }
+    const fp = meta.fingerprint || computeWorkFingerprint(meta.title, meta.author);
+    if (fp && fp !== '::' && !byFingerprint.has(fp)) {
+      byFingerprint.set(fp, wid);
+    }
+  }
+  return { byCalibreId, byFingerprint };
+}
+
+async function inspectCalibreLibrary(archiveDir, rawFolder) {
+  const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
+  const rawBooks = await readCalibreMetadataFromCopy(dbPath);
+  const existing = await indexExistingWorks(archiveDir);
+
+  const seriesCounts = new Map();
+  const tagCounts = new Map();
+  const formatCounts = {};
+  const books = [];
+
+  let readyCount = 0;
+  let alreadyInArchiveCount = 0;
+  let unsupportedCount = 0;
+  let missingFileCount = 0;
+
+  for (const b of rawBooks) {
+    if (b.series) seriesCounts.set(b.series, (seriesCounts.get(b.series) || 0) + 1);
+    for (const t of b.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+
+    const availableFormats = b.formats.map((f) => f.format);
+    for (const fmt of availableFormats) {
+      formatCounts[fmt] = (formatCounts[fmt] || 0) + 1;
+    }
+
+    // Choose best readable format by priority rank
+    const readable = b.formats
+      .filter((f) => FORMAT_RANK.has(f.format))
+      .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
+
+    const fp = computeWorkFingerprint(b.title, b.author);
+    const existingWorkId =
+      existing.byCalibreId.get(b.calibreId) ||
+      (fp && fp !== '::' ? existing.byFingerprint.get(fp) : null) ||
+      null;
+
+    const coverPath = await locateCoverFile(folder, b.relPath);
+    let chosenFormat = null;
+    let chosenFile = null;
+    let status = 'unsupported';
+    let reason = null;
+
+    if (readable.length === 0) {
+      status = 'unsupported';
+      reason = availableFormats.length
+        ? `Only ${availableFormats.join(', ')} available (not readable here).`
+        : 'No book file listed in Calibre.';
+      unsupportedCount++;
+    } else {
+      for (const candidate of readable) {
+        const located = await locateFormatFile(folder, b.relPath, candidate);
+        if (located) {
+          chosenFormat = candidate.format;
+          chosenFile = located;
+          break;
+        }
+      }
+      if (!chosenFile) {
+        status = 'missing-file';
+        reason = 'The book file listed in Calibre is missing from its folder.';
+        missingFileCount++;
+      } else if (existingWorkId) {
+        status = 'already-here';
+        alreadyInArchiveCount++;
+      } else {
+        status = 'ready';
+        readyCount++;
+      }
+    }
+
+    books.push({
+      calibreId: b.calibreId,
+      title: b.title,
+      author: b.author,
+      authors: b.authors,
+      authorSort: b.authorSort,
+      series: b.series,
+      seriesIndex: b.seriesIndex,
+      year: b.year,
+      language: b.language,
+      publisher: b.publisher,
+      isbn: b.isbn,
+      doi: b.doi,
+      tags: b.tags,
+      description: b.description,
+      hasCover: Boolean(coverPath),
+      chosenFormat,
+      availableFormats,
+      status,
+      existingWorkId,
+      reason,
+      _filePath: chosenFile ? chosenFile.filePath : null,
+      _importFilename: chosenFile ? chosenFile.importFilename : null,
+      _coverPath: coverPath,
+    });
+  }
+
+  const series = [...seriesCounts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
+  const tags = [...tagCounts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
+  return {
+    folder,
+    libraryName: path.basename(folder),
+    totalBooks: books.length,
+    readyCount,
+    alreadyInArchiveCount,
+    unsupportedCount,
+    missingFileCount,
+    series,
+    tags,
+    formats: formatCounts,
+    books,
+  };
+}
+
+function toPublicDryRunBook(b) {
+  const { _filePath, _importFilename, _coverPath, ...pub } = b;
+  return pub;
+}
+
+export async function dryRunCalibreLibrary(archiveDir, { folder } = {}) {
+  const plan = await inspectCalibreLibrary(archiveDir, folder);
+  return {
+    ...plan,
+    books: plan.books.map(toPublicDryRunBook),
+  };
+}
+
+/**
+ * Enqueue selected books from a Calibre library into the archive's import queue.
+ * Nothing in the Calibre library is ever modified.
+ */
+export async function runCalibreImport(
+  archiveDir,
+  { folder, bookIds = null, collection = null, skipAlreadyHere = true } = {}
+) {
+  const plan = await inspectCalibreLibrary(archiveDir, folder);
+  const selectedIds = Array.isArray(bookIds)
+    ? new Set(bookIds.map((id) => Number(id)).filter((n) => Number.isInteger(n)))
+    : null;
+
+  const collections = [];
+  if (typeof collection === 'string' && collection.trim()) {
+    collections.push(collection.trim());
+  }
+
+  const queue = getImportQueue(archiveDir);
+  const entries = [];
+  let skipped = 0;
+
+  for (const b of plan.books) {
+    if (selectedIds && !selectedIds.has(b.calibreId)) continue;
+    if (!b._filePath || b.status === 'unsupported' || b.status === 'missing-file') {
+      skipped++;
+      continue;
+    }
+    if (skipAlreadyHere && b.status === 'already-here') {
+      skipped++;
+      continue;
+    }
+
+    entries.push({
+      filePath: b._filePath,
+      filename: b._importFilename,
+      collections: [...collections],
+      calibreMeta: {
+        calibreId: b.calibreId,
+        title: b.title,
+        author: b.author || null,
+        authorSort: b.authorSort || null,
+        year: b.year,
+        language: b.language,
+        publisher: b.publisher,
+        isbn: b.isbn,
+        doi: b.doi,
+        series: b.series,
+        seriesIndex: b.seriesIndex,
+        tags: b.tags,
+        description: b.description,
+        coverPath: b._coverPath || null,
+      },
+    });
+  }
+
+  const items = await queue.enqueueCalibreEntries(entries);
+  return {
+    folder: plan.folder,
+    libraryName: plan.libraryName,
+    enqueued: items.length,
+    skipped,
+    items,
+  };
+}
+
+/**
+ * Apply Calibre library details (series, tags, publisher, isbn, cover) onto an imported work's meta.json
+ * without ever altering user notes or chapter texts.
+ */
+export async function applyCalibreMetadata(archiveDir, workId, calibreMeta) {
+  if (!calibreMeta || typeof calibreMeta !== 'object') return null;
+  const bookDir = safeResolve(archiveDir, 'books', workId);
+  const metaPath = safeResolve(bookDir, 'meta.json');
+  const meta = await readJsonIfExists(metaPath, null);
+  if (!meta || typeof meta !== 'object') return null;
+
+  const next = { ...meta };
+  if (calibreMeta.title) {
+    next.title = calibreMeta.title;
+    next.short = computeShortTitle(calibreMeta.title);
+  }
+  if (calibreMeta.author) {
+    next.author = calibreMeta.author;
+    next.authorSort = calibreMeta.authorSort || computeAuthorSort(calibreMeta.author);
+  }
+  if (Number.isInteger(calibreMeta.year)) {
+    next.year = calibreMeta.year;
+    next.yearLabel = String(calibreMeta.year);
+  }
+  if (calibreMeta.language) next.language = calibreMeta.language;
+  if (calibreMeta.publisher) next.publisher = calibreMeta.publisher;
+  if (calibreMeta.isbn) next.isbn = calibreMeta.isbn;
+  if (calibreMeta.doi) next.doi = calibreMeta.doi;
+  if (calibreMeta.series) {
+    next.series = calibreMeta.series;
+    if (typeof calibreMeta.seriesIndex === 'number' && Number.isFinite(calibreMeta.seriesIndex)) {
+      next.seriesIndex = calibreMeta.seriesIndex;
+    }
+  }
+  if (Array.isArray(calibreMeta.tags) && calibreMeta.tags.length > 0) {
+    const existingTags = Array.isArray(next.tags) ? next.tags : [];
+    next.tags = [...new Set([...existingTags, ...calibreMeta.tags])];
+  }
+  if (calibreMeta.description && !next.description) {
+    next.description = calibreMeta.description;
+  }
+  if (Number.isInteger(calibreMeta.calibreId)) {
+    next.calibreId = calibreMeta.calibreId;
+  }
+  next.fingerprint = computeFingerprint(next.title, next.author);
+
+  await atomicWriteJson(metaPath, next);
+
+  // Copy Calibre's cover.jpg if present and the book has no custom cover yet
+  if (calibreMeta.coverPath && !next.coverCustom) {
+    try {
+      const coverBuf = await fs.readFile(calibreMeta.coverPath);
+      if (coverBuf.length > 0) {
+        const res = await setWorkCover(archiveDir, workId, coverBuf);
+        if (res && res.work) {
+          // Clear coverCustom since this is the imported book's publisher/Calibre cover, not a manual override
+          const updated = await readJsonIfExists(metaPath, null);
+          if (updated && updated.coverCustom) {
+            delete updated.coverCustom;
+            await atomicWriteJson(metaPath, updated);
+            return updated;
+          }
+          return res.work;
+        }
+      }
+    } catch {
+      // Non-fatal: keep book's own cover or title-hashed spine
+    }
+  }
+
+  return next;
+}
