@@ -530,11 +530,13 @@ export async function captureArchiveSnapshot(
   const isCheckpoint = Boolean(checkpoint || cleanName || !auto);
   const id = isCheckpoint ? await allocateCheckpointId(daysDir, now, tag) : `${dayStr}-${tag}`;
 
-  // Load most recent snapshot to skip re-reading unchanged files (incremental hashing by size + mtimeMs).
+  // Load most recent snapshot for this machine (falling back to newest overall) to skip
+  // re-reading unchanged files via size + mtimeMs (avoids mtime churn across synced machines).
   const prevManifests = await readAllSnapshotManifests(base);
   const prevByPath = new Map();
-  if (prevManifests.length > 0) {
-    for (const pf of prevManifests[0].files) {
+  const prevBase = prevManifests.find((m) => m.machineTag === tag) || prevManifests[0] || null;
+  if (prevBase) {
+    for (const pf of prevBase.files) {
       if (pf && typeof pf.path === 'string') {
         prevByPath.set(normalizePosix(pf.path), pf);
       }
@@ -1133,26 +1135,48 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
   throw httpError(400, `Unsupported ref "${r}". Pass ?path= instead.`);
 }
 
+function parseTrashTimestampIso(tsStr) {
+  // Compact format from buildTrashFileName(): YYYYMMDDTHHMMSSmmmZ
+  const compact = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z$/i.exec(tsStr);
+  if (compact) {
+    return `${compact[1]}-${compact[2]}-${compact[3]}T${compact[4]}:${compact[5]}:${compact[6]}.${compact[7]}Z`;
+  }
+  // Hyphenated format: YYYY-MM-DDTHH-MM-SSZ
+  const hyph = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z$/i.exec(tsStr);
+  if (hyph) {
+    return `${hyph[1]}T${hyph[2]}:${hyph[3]}:${hyph[4]}Z`;
+  }
+  return null;
+}
+
 async function listTrashVersionsForPath(archiveDir, relPath) {
   const base = path.resolve(archiveDir);
   const trashDir = safeResolve(base, '.trash');
   const entries = await safeReadDir(trashDir);
-  const flatNeedle = `__${relPath.replace(/\//g, '__')}`;
   const flatExact = relPath.replace(/\//g, '__');
+  const flatNeedle = `__${flatExact}`;
+  const posixHash = crypto.createHash('sha256').update(relPath, 'utf8').digest('hex').slice(0, 10);
+  const winHash = crypto.createHash('sha256').update(relPath.replace(/\//g, '\\'), 'utf8').digest('hex').slice(0, 10);
   const items = [];
 
   for (const e of entries) {
     if (!e.isFile()) continue;
-    const m = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)-[a-z0-9]+-(.+)$/i.exec(e.name);
+    const m = /^(\d{8}T\d{9}Z|\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)-[a-z0-9]+-(.+)$/i.exec(e.name);
     if (!m) continue;
     const suffix = m[2];
-    if (suffix !== flatExact && !suffix.endsWith(flatNeedle)) continue;
+    const matches =
+      suffix === flatExact ||
+      suffix.endsWith(flatNeedle) ||
+      suffix.startsWith(`${posixHash}-`) ||
+      suffix.startsWith(`${winHash}-`);
+    if (!matches) continue;
     const abs = path.join(trashDir, e.name);
     const buf = await safeReadBuf(abs);
     if (!buf) continue;
     const text = tryDecodeUtf8(buf);
     if (text === null) continue;
-    const tsIso = m[1].replace(/T(\d{2})-(\d{2})-(\d{2})Z/, 'T$1:$2:$3Z');
+    const tsIso = parseTrashTimestampIso(m[1]);
+    if (!tsIso) continue;
     items.push({
       id: `trash:${e.name}`,
       source: 'trash',
@@ -1326,8 +1350,8 @@ async function loadPageVersionBytes(archiveDir, relPath, versionId) {
     const trashAbs = safeResolve(base, '.trash', trashName);
     const buf = await safeReadBuf(trashAbs);
     if (!buf) throw httpError(404, 'Trashed version not found.');
-    const tsM = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/.exec(trashName);
-    const at = tsM ? tsM[1].replace(/T(\d{2})-(\d{2})-(\d{2})Z/, 'T$1:$2:$3Z') : null;
+    const tsM = /^(\d{8}T\d{9}Z|\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)-/i.exec(trashName);
+    const at = tsM ? parseTrashTimestampIso(tsM[1]) : null;
     return {
       buf,
       meta: {
@@ -1365,6 +1389,11 @@ export async function getPageVersionDetail(archiveDir, { relPath = null, ref = n
   const currentMtime = currentSt ? new Date(currentSt.mtimeMs).toISOString() : null;
   const cls = classifyHistoryPath(resolvedPath, currentText ?? text);
 
+  const diff =
+    loaded.buf.length <= MAX_DIFF_TEXT_BYTES && (!currentBuf || currentBuf.length <= MAX_DIFF_TEXT_BYTES)
+      ? computeLineDiff(currentText ?? '', text)
+      : [];
+
   return {
     path: resolvedPath,
     domain: cls.domain,
@@ -1394,7 +1423,7 @@ export async function getPageVersionDetail(archiveDir, { relPath = null, ref = n
     currentExists: Boolean(currentBuf),
     currentText: currentText ?? '',
     currentRev,
-    diff: computeLineDiff(currentText ?? '', text),
+    diff,
   };
 }
 
