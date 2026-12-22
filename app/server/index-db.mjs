@@ -220,7 +220,7 @@ export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
 
       if (b.kind === 'verse' || b.type === 'stanza') {
         const lines = Array.isArray(b.lines)
-          ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l && l.n != null ? l.n : li + 1, text: safeToString(l && l.text) }))
+          ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l && l.n != null ? l.n : li + 1, text: safeToString(l && l.text), ...(l && l.indent ? { indent: l.indent } : {}) }))
           : safeToString(b.text).split('\n').map((t, li) => ({ n: li + 1, text: t }));
         const text = b.text != null ? safeToString(b.text) : lines.map((l) => l.text).join('\n');
         return {
@@ -1037,6 +1037,7 @@ CREATE TABLE IF NOT EXISTS search_docs (
 CREATE INDEX IF NOT EXISTS idx_search_docs_kind ON search_docs(kind);
 CREATE INDEX IF NOT EXISTS idx_search_docs_work ON search_docs(work_id);
 CREATE INDEX IF NOT EXISTS idx_search_docs_text ON search_docs(text_id);
+CREATE INDEX IF NOT EXISTS idx_search_docs_meta ON search_docs(doc_id, kind, work_id, author);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
   title,
@@ -1399,11 +1400,21 @@ export class ArchiveIndex extends EventEmitter {
     if (watch) this.startWatching();
     if (this.hasCachedData()) {
       this._hasSyncedOnce = true;
-      // Synchronously reconcile all editable/human-authored folders first (< 10 ms) so
-      // offline edits to manuscripts, notes, memories, agent memory, summons, or state
-      // are immediately visible on the first request and can never be overwritten.
+      // Synchronously reconcile all editable/human-authored folders and book meta.json files first
+      // (< 15 ms even at 500 books) so offline or just-finished edits to books metadata,
+      // manuscripts, notes, memories, agent memory, summons, or state are immediately visible
+      // on the first request and can never be overwritten.
       await this.sync({
-        dirtyPaths: new Set(['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json']),
+        dirtyPaths: new Set([
+          'books:meta',
+          'notes',
+          'manuscripts',
+          'memory/yours',
+          'memory/her',
+          'memory/agents',
+          'summons',
+          'state.json',
+        ]),
       });
       // Reconcile read-only books and large linked-note folders in the background.
       this._warmReconciling = true;
@@ -1448,6 +1459,16 @@ export class ArchiveIndex extends EventEmitter {
    * Only reads and updates files whose mtime or size changed (or that were added/removed).
    * Automatically recovers and rebuilds if the SQLite file is corrupted mid-file.
    */
+  async flushPendingSync() {
+    while (this._syncPromise) {
+      try {
+        await this._syncPromise;
+      } catch {
+        break;
+      }
+    }
+  }
+
   _hasPendingMutations() {
     return this._pendingFullMutations > 0 || this._pendingMutationScopes.size > 0;
   }
@@ -1589,6 +1610,7 @@ export class ArchiveIndex extends EventEmitter {
     const touchedLinkedNoteRels = new Set();
     const touchedAgents = new Set();
     const touchedSummonFiles = new Set();
+    let scanBooksMeta = false;
     let scanAllNotes = false;
     let scanAllManuscripts = false;
     let scanAllMemories = false;
@@ -1600,6 +1622,10 @@ export class ArchiveIndex extends EventEmitter {
 
     for (const rawRel of dirtySet) {
       const rel = toPosixRel(rawRel);
+      if (rel === 'books:meta') {
+        scanBooksMeta = true;
+        continue;
+      }
       if (isIgnoredWatchPath(rel)) continue;
       const parts = rel.split('/');
       if (parts[0] === 'books') {
@@ -1669,6 +1695,45 @@ export class ArchiveIndex extends EventEmitter {
     let filesUpdated = 0;
     let filesRemoved = 0;
     let booksMutated = false;
+
+    if (scanBooksMeta) {
+      const booksDir = path.join(this.archiveDir, 'books');
+      const diskBookDirs = (await safeReadDir(booksDir))
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name);
+      const diskBookSet = new Set(diskBookDirs);
+
+      for (const row of this.db.prepare('SELECT dir_name FROM works').all()) {
+        if (!diskBookSet.has(row.dir_name)) {
+          touchedBookDirs.add(row.dir_name);
+        }
+      }
+      for (const relPath of existingFiles.keys()) {
+        if (relPath.startsWith('books/')) {
+          const slash2 = relPath.indexOf('/', 6);
+          if (slash2 > 6) {
+            const cachedDir = relPath.slice(6, slash2);
+            if (!diskBookSet.has(cachedDir)) {
+              touchedBookDirs.add(cachedDir);
+            }
+          }
+        }
+      }
+
+      const metaChecks = await mapConcurrent(diskBookDirs, STAT_CONCURRENCY, async (dirName) => {
+        const metaRel = `books/${dirName}/meta.json`;
+        const st = await safeStat(path.join(booksDir, dirName, 'meta.json'));
+        return { dirName, metaRel, st };
+      });
+      filesScanned += metaChecks.length;
+      for (const { dirName, metaRel, st } of metaChecks) {
+        const prev = existingFiles.get(metaRel);
+        if (!st || !st.isFile() || !isSameStat(st, prev)) {
+          touchedBookDirs.add(dirName);
+          touchedBookMetaDirs.add(dirName);
+        }
+      }
+    }
 
     const allBookDirs = new Set([...touchedBookDirs, ...touchedBookMetaDirs, ...touchedBookTextFiles.keys()]);
     for (const dirName of allBookDirs) {

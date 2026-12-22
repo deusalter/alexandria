@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// Every shape a book's block can take is drawn, and a mark across indented verse keeps the poet's lines.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+
+const runner = createRunner(), errors = [];
+let srv = null, browser = null;
+try {
+  srv = await startRealServer();
+  const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { 'content-type': 'application/epub+zip', 'x-filename': 'shapes.epub' }, body: createSampleEpub() });
+  if (!res.ok) throw new Error('import failed: ' + res.status);
+  const books = path.join(srv.archiveDir, 'books'), book = fs.readdirSync(books)[0], dir = path.join(books, book, 'text');
+  const file = path.join(dir, fs.readdirSync(dir).sort()[0]), text = JSON.parse(fs.readFileSync(file, 'utf8')), id = n => `${text.id}:${n}`;
+  text.blocks = [
+    { id: id(1), kind: 'h', level: 3, text: 'A smaller heading' },
+    { id: id(2), kind: 'p', text: 'Once a LIGHT was lit.', dropcap: { chars: 1 }, sc: [[7, 12]], strong: [[13, 16]], em: [[17, 20]], refs: [{ at: 21, id: 'fn1', mark: '1' }] },
+    { id: id(3), kind: 'verse', lines: [{ text: 'Out of the dark' }, { text: 'the lamp', indent: 2 }, { text: 'the lamp again', indent: 1 }] },
+    { id: id(4), kind: 'quote', text: 'All is well.', attribution: 'The keeper' },
+    { id: id(5), kind: 'letter', text: 'Dear Clara,' },
+    { id: id(6), kind: 'table', caption: 'Soundings', headers: [['Day', 'Depth']], rows: [['Monday', '4']] },
+    { id: id(7), kind: 'break', text: '' },
+    { id: id(8), kind: 'p', text: 'שלום', dir: 'rtl', lang: 'he' },
+    { id: id(9), kind: 'image', alt: 'A chart', caption: 'The chart' },
+  ];
+  fs.writeFileSync(file, JSON.stringify(text));
+  browser = await launchBrowser();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on('pageerror', e => errors.push(e.message));
+  const open = async () => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#reader/${text.id}`); await page.waitForSelector('.page.reader .blk-table'); };
+  await open();
+
+  await runner.check('each block is drawn as what it is', async () => {
+    const missing = await page.evaluate(() => ['h3.blk-h', '.dropcap', '.smcap', '.blk strong', '.blk em', 'sup.fnref[data-fn="fn1"]', '.stanza .verse-line:nth-of-type(2)[style*="padding"]',
+      'blockquote .blk-attrib', '.blk-letter', '.blk-table th', '.blk-table td', '.blk-break[role=separator]', '.blk[dir=rtl][lang=he]', '.blk-image figcaption'].filter(s => !document.querySelector('.column ' + s)));
+    if (missing.length) throw new Error('Not drawn: ' + missing.join(', '));
+  });
+
+  await runner.check('a mark over two indented lines is kept with its line break, and shown on both', async () => {
+    await page.evaluate(() => {
+      const lines = document.querySelectorAll('.verse-line'), r = document.createRange();
+      r.setStart(lines[1].firstChild, 4); r.setEnd(lines[2].firstChild, 8);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await page.keyboard.press('m');
+    const notes = path.join(srv.archiveDir, 'notes', book + '.jsonl');
+    for (const end = Date.now() + 5000; !fs.existsSync(notes); await new Promise(r => setTimeout(r, 50))) if (Date.now() > end) throw new Error('The mark was not saved');
+    const a = JSON.parse(fs.readFileSync(notes, 'utf8').trim().split('\n').pop());
+    if (a.quote !== 'lamp\nthe lamp' || a.start !== 20 || a.end !== 33) throw new Error('Saved as ' + JSON.stringify([a.quote, a.start, a.end]));
+    await open();
+    const shown = await page.evaluate(() => [...document.querySelectorAll('.verse-line')].map(l => l.querySelector('mark')?.textContent || ''));
+    if (shown.join('|') !== '|lamp|the lamp') throw new Error('Shown as ' + shown.join('|'));
+  });
+  await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);
