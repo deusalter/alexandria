@@ -179,6 +179,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/scholar/projects/:projectId/table/propose/preview`, `POST .../propose`, `POST .../propose/:runId/stop` | `{ agent, cells: [{ rowKey, questionId }], confirm? }` | Previews exact outbound disclosure (`{ allowed, cells, excluded, totalChars, estimatedTokens }`) / streams verified proposals (`text/event-stream` or JSON with `?stream=0`, saving each cell atomically and signing honest empty checks) / stops an active run while keeping what arrived |
 | `GET /api/scholar/projects/:projectId/table/export` | `?format=docx\|csv&style=&includeProposed=0\|1` | Downloads a landscape Word table (repeating heading row, short citations with pages, bibliography beneath) or formula-guarded RFC 4180 CSV |
 | `GET /api/scholar/lookup/info`, `POST /api/scholar/lookup` | `?doi=` or `?isbn=` / `{ doi?, isbn?, confirm: true, save? }` | Offline service disclosure (`Crossref` / `Open Library`) / opt-in CSL-JSON lookup (400 unless `confirm: true`) |
+| `GET /api/scholar/returns`, `GET /api/scholar/returns/let-go` | `?for=today\|chapter&limit=&textId=&manuscriptId=&chapter=&recordShown=0\|1` | Marks and notes returning at good moments for today (morning page) or for an open chapter (Reader margin), in their place in the book; append-only `scholar/returns.jsonl`, never overdue, never modifying `notes/*.jsonl` (see Returning Marks below) |
+| `POST /api/scholar/returns/shown`, `POST /api/scholar/returns/:annotationId/action` | `{ surface, contextRef?, items }` / `{ action: 'keep'\|'let-go'\|'answer'\|'restore', text?, title?, projectId?, questionId?, relation? }` | Records shown returns (cooling them down and rotating the lead) or acts on a mark (`keep` rests it, `let-go` stops it returning without deleting it, `answer` writes a verbatim reflection to Your memory or an open question, `restore` brings a let-go mark back) |
 | `GET /api/discoveries` | `?status=&q=&limit=&cursor=` | `{ items, nextCursor, total, counts: { new, kept, contested, dismissed } }` backed by plain `discoveries/d-*.json` files and rebuildable `.alexandria/discoveries-index.json` |
 | `GET /api/discoveries/settings`, `PUT /api/discoveries/settings` | `{ mode?: 'off'\|'ask'\|'daily', perDay?, ceiling?, agent?, respectBattery?, idleSeconds?, localEmbeddings? }` | Current discovery limits, `usedToday`, `remainingToday`, `foundToday`, `supportedAgents`, `pausedReason`, `onBattery`, and `busy` (strictly `mode: 'off'` by default) |
 | `POST /api/discoveries/activity` | `{}` | Records typing/reading activity to defer unasked daily background checks (`{ ok, lastActivityAt }`) |
@@ -230,6 +232,63 @@ Sources stand against your project's questions in one table projected directly f
   `{ "ok": true, "runId": "tbl-m1a2b3-c4d5e6", "stopped": true }`
 - **`GET /api/scholar/projects/:projectId/table/export?format=docx|csv&style=&includeProposed=0|1`** — Example response:
   Binary attachment (`application/vnd.openxmlformats-officedocument.wordprocessingml.document` landscape `.docx` with repeating heading row, short citations + pages, and bibliography beneath; or `text/csv; charset=utf-8` with UTF-8 BOM and `'`-prefixed formula guard on cells starting with `=`, `+`, `-`, `@`, tab, or CR).
+
+## What you marked comes back (`/api/scholar/returns`)
+
+Returns a small handful (default 3, max 5) of your marks and notes from `notes/*.jsonl` at good moments—for today (morning page) or for the chapter open in the Reader margin—without scores, streaks, or an overdue queue. State lives in one append-only event log (`scholar/returns.jsonl`, unique non-sequential `id` per line for clean two-computer union merge) and never edits or deletes `notes/*.jsonl`. The same book or passage never leads twice in a row, and any mark you let go is never returned or used as a reason for anything again.
+
+- **`GET /api/scholar/returns?for=today&limit=3`** (morning page; also supports `?for=chapter&textId=<id>` for the Reader margin, optional `manuscriptId`, `chapter`, `recordShown=1`) — Example answer:
+  ```json
+  {
+    "surface": "today",
+    "generatedAt": "2026-12-22T21:10:00.000Z",
+    "context": {
+      "reading": { "workId": "w-phaedrus", "textId": "t-phaedrus-2", "title": "Speech of Socrates" },
+      "writing": { "manuscriptId": "ms-essay", "chapterId": "ms-essay/01", "title": "External Memory" }
+    },
+    "items": [
+      {
+        "annotationId": "a-001",
+        "kind": "note",
+        "date": "2026-10-12",
+        "quote": "this discovery of yours will create forgetfulness",
+        "note": "Thamus warns against mistaking reminders for wisdom",
+        "motifs": [],
+        "work": { "id": "w-phaedrus", "title": "Phaedrus", "author": "Plato", "year": -370 },
+        "chapter": { "id": "t-phaedrus-2", "title": "The Myth of Theuth", "n": 2, "page": "275a" },
+        "place": {
+          "workId": "w-phaedrus",
+          "textId": "t-phaedrus-2",
+          "blockId": "t-phaedrus-2:358",
+          "start": 102,
+          "end": 152,
+          "page": "275a",
+          "route": "#reader/t-phaedrus-2?at=t-phaedrus-2:358",
+          "context": {
+            "before": "Theuth praised letters as an elixir of memory.",
+            "block": "For this discovery of yours will create forgetfulness in the learners' souls.",
+            "after": "They will trust to the external written characters."
+          }
+        },
+        "reason": {
+          "kind": "writing",
+          "label": "Echoes your draft “External Memory”",
+          "ref": "ms-essay/01",
+          "title": "External Memory",
+          "route": "#studio/ms-essay/01",
+          "sharedWords": ["forgetfulness", "thamus"]
+        },
+        "history": { "lastShownAt": null, "lastActedAt": null, "lastAction": null, "answersCount": 0 }
+      }
+    ]
+  }
+  ```
+- **`POST /api/scholar/returns/shown`** (`{ surface: 'today'|'chapter', contextRef?, items: [{ annotationId, lead?, reasonKind? }] }`) — Example answer:
+  `{ "ok": true, "recorded": 1, "events": [{ "id": "ret-1766437800000-a1b2c3d4", "at": "2026-12-22T21:10:00.000Z", "type": "shown", "annotationId": "a-001", "workId": "w-phaedrus", "surface": "today", "lead": true, "reasonKind": "writing", "contextRef": "ms-essay/01", "restUntil": "2026-12-29T21:10:00.000Z" }] }`
+- **`POST /api/scholar/returns/:annotationId/action`** (`{ action: 'keep'|'let-go'|'answer'|'restore', text?, title?, projectId?, questionId?, relation? }`) — Example answer (`action: 'answer'` to Your memory):
+  `{ "ok": true, "action": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "answer": { "kind": "memory", "entry": { "id": "h-2026-12-22", "title": "On Phaedrus", "kind": "reflection" } }, "event": { "id": "ret-1766437805000-d4e5f6a7", "at": "2026-12-22T21:10:05.000Z", "type": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "answerKind": "memory", "answerRef": "h-2026-12-22", "restUntil": "2027-02-05T21:10:05.000Z" }, "state": { "annotationId": "a-001", "workId": "w-phaedrus", "letGo": false, "lastAction": "answer" } }`
+- **`GET /api/scholar/returns/let-go`** — Example answer:
+  `{ "items": [{ "annotationId": "a-002", "kind": "mark", "date": "2026-09-01", "quote": "...", "note": "", "work": { "id": "w-walden", "title": "Walden", "author": "Henry David Thoreau" }, "place": { "workId": "w-walden", "textId": "t-walden-1", "blockId": "t-walden-1:10", "route": "#reader/t-walden-1?at=t-walden-1:10" }, "letGoAt": "2026-12-22T21:12:00.000Z" }] }`
 
 ## Rules both sides keep
 
