@@ -52,7 +52,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
   history/days/<id>.json               plain-file day snapshots (`<YYYY-MM-DD>-<machine>.json`) and named checkpoints (`<YYYY-MM-DD>T<HH-MM-SS>Z-<machine>.json`); bounded by GFS retention and byte cap. Book source files (`books/*/source.*`) are recorded by path and hash only (never copied). Emptying the trash does not purge history; use `POST /api/history/forget` to remove a page from every earlier day for good.
   history/objects/<hh>/<sha256><ext>   content-addressed plain files shared across days and synced computers (each version stored once)
-  state.json                         interface state (theme, last place, reading positions)
+  state.json                         interface state (theme, last place, reading positions, how the last sixty morning pages stood)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
   .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
