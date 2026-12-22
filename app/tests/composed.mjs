@@ -209,6 +209,26 @@ test('what is true of a thing is true', () => {
   assert.equal(f.groups.of(0).age, 1);
   assert.equal(f.groups.of(2).yours, 1);
 });
+test('how long since you read it is when its book was last opened', () => {
+  const nodes = [
+    { type: 'work', cluster: 0, ref: 'w-1', provenance: 'book' },
+    { type: 'passage', cluster: 0, provenance: 'book' },
+    { type: 'work', cluster: 1, ref: 'w-2', provenance: 'book' },
+    { type: 'work', cluster: 2, ref: 'w-3', provenance: 'book' },
+    { type: 'note', cluster: 3, provenance: 'human' },
+  ];
+  const now = Date.parse('2026-06-30T12:00:00Z'),
+    works = [
+      { id: 'w-1', lastOpened: '2026-06-30T11:00:00Z' },
+      { id: 'w-2', lastOpened: '2026-06-09' },
+      { id: 'w-3', lastOpened: null },
+    ];
+  const f = facts({ nodes, edges: [] }, works, now);
+  near(f.of(0).read, 0, 0.01);
+  near(f.of(1).read, 0, 0.01);
+  near(f.of(2).read, 0.52, 0.02);
+  assert.deepEqual([f.of(3).read, f.of(4).read], [1, 1]);
+});
 test('names are light on a dark ground and dark on a light one', () => {
   assert.equal(lettering([[0.01, 0.01, 0.03]]).dark, true);
   assert.equal(lettering([[0.8, 0.75, 0.6]]).dark, false);

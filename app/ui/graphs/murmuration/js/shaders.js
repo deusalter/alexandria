@@ -857,8 +857,7 @@ void main(){
     }
   }
   vec3 mc = scene * (1.0 - min(Mb.a, 1.0)) + Mb.rgb;
-  { float mx = max(mc.r, max(mc.g, mc.b)); if (mx > 0.7) { float to = 0.7 + 0.3 * (1.0 - exp(-(mx - 0.7) / 0.3)); mc = mix(mc * to / mx, vec3(to), 0.35 * clamp((mx - 1.0) * 0.5, 0.0, 1.0)); } }   // a lamp may be brighter than the picture can be: it keeps its colour
-  mc = mix(12.92 * mc, 1.055 * pow(max(mc, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, mc));
+  mc = f_screen(f_knee(mc, 0.3, 0.35, 1.0));
   mc += (gh(gl_FragCoord.xy) + gh(gl_FragCoord.xy * 1.7 + 3.1) - 1.0) * uGrain * 0.008 + (ign(gl_FragCoord.xy) - 0.5) / 255.0;
   o = vec4(mc, 1.0); return;
 #else

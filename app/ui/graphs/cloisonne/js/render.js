@@ -2,7 +2,7 @@
 // HDR target with a small bloom, tonemapped composite.
 
 import { beginPrograms, withConstants } from '../../programs.js';
-import { into, factsTexture } from '../../composed.js';
+import { wardrobe, dress } from '../../composed.js';
 const TEXW = 2048;
 
 const GLASS_VS = `#version 300 es
@@ -438,8 +438,7 @@ void main(){
     colLit = g * 1.45;
 #ifdef MADE
     colLit += base * madeLight * (0.45 + 0.75 * hgt) * (0.8 + 0.4 * hammer);
-    // however bright, it keeps the hue it was given: a knee on the strongest channel, and only a lamp's heart goes white
-    { float mx = max(colLit.r, max(colLit.g, colLit.b)); if (mx > 0.7){ float to = 0.7 + 0.3 * (1.0 - exp(-(mx - 0.7) / 0.45)); colLit = mix(colLit * to / mx, vec3(to), 0.18 * clamp((mx - 1.4) * 0.5, 0.0, 1.0)); } }
+    colLit = f_knee(colLit, 0.45, 0.18, 1.4);
 #endif
   }
   vec3 col = mix(colFlat, colLit, decor);
@@ -1064,11 +1063,11 @@ export async function createRenderer() {
   // ---------------------------------------------------------------- draw
   /* What an agent composed (../../composed.js), worn instead of the pot colours; null: as it was. */
   R.made = null;
+  const change = wardrobe(gl, programs, { glass: [GLASS_VS, withConstants(GLASS_FS, { ...NO_CRAFT, uNight: '0.0' })] });
   R.wear = async (composed, truths) => {
-    if (!composed) { R.made = null; return; }
-    const glass = await programs.another('glass', into(GLASS_VS, composed), into(withConstants(GLASS_FS, { ...NO_CRAFT, uNight: '0.0' }), composed, true));
-    const t = composed.parts.ties, tie = (agent) => (t ? [...(t.value('colour', { strength: 0.6, agent }) || [1, 0.6, 0.16]), Math.max(0.004, t.value('seen', { strength: 0.6, agent }) ?? 1)] : [0, 0, 0, 0]);
-    R.made = { glass, facts: factsTexture(gl, truths), tie: tie(0), tieAgent: tie(1) };
+    const next = await change(composed, truths); if (next === undefined) return false;
+    const t = composed?.parts.ties, tie = (agent) => (t ? [...(t.value('colour', { strength: 0.6, agent }) || [1, 0.6, 0.16]), Math.max(0.004, t.value('seen', { strength: 0.6, agent }) ?? 1)] : [0, 0, 0, 0]);
+    R.made = next && { ...next, tie: tie(0), tieAgent: tie(1) }; return true;
   };
   R.draw = (v) => {
     const { cx, cy, zoom, dpr, W: cw, H: ch } = v;
@@ -1081,7 +1080,7 @@ export async function createRenderer() {
     const zp = zoom * dpr;
     // glass
     const G = R.made ? R.made.glass : programs.pick('glass', none(v.craft) && none(v.weather) && !v.spotOn); gl.useProgram(G.p);
-    if (R.made) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, R.made.facts); gl.uniform1i(G.u.uFacts, 5); gl.uniform1f(G.u.uClock, v.time); }
+    if (R.made) dress(gl, R.made, G, v.time, v.reduced);
     gl.uniform2f(G.u.uCenter, cx, cy); gl.uniform1f(G.u.uZoom, zp); gl.uniform2f(G.u.uRes, w, h);
     gl.uniform1f(G.u.uTime, v.time); gl.uniform1f(G.u.uDecor, v.decor); gl.uniform1f(G.u.uYear, v.year);
     gl.uniform1f(G.u.uMeanR, v.meanR); gl.uniform2f(G.u.uSun, v.sun[0], v.sun[1]); gl.uniform4f(G.u.uBounds, ...v.bounds);

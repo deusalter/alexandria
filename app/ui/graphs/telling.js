@@ -33,8 +33,8 @@ There is no other function, and no way to define one. “names” holds formulas
 const digits = v => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(2)));
 
 /** The person’s things, in numbers: a line for each group, and what is the same everywhere. */
-export function things(graph) {
-  const f = facts(graph),
+export function things(graph, works) {
+  const f = facts(graph, works),
     kept = ['age', 'ties', 'read', 'crowd'],
     title = g => graph.clusters?.[g]?.label || graph.nodes.find(n => (n.cluster || 0) === g)?.label;
   const lines = [...f.groups.many.keys()]
@@ -45,7 +45,7 @@ export function things(graph) {
       const t = f.groups.of(g),
         whose = t.yours ? 'the person’s own' : t.agent ? 'agents’' : 'a book',
         n = f.groups.many[g];
-      return `  ${g}  ${title(g)} (${whose}): ${n} ${n === 1 ? 'thing' : 'things'}, age ${digits(t.age)}, ties ${digits(t.ties)}, crowd ${digits(t.crowd)}`;
+      return `  ${g}  ${title(g)} (${whose}): ${n} ${n === 1 ? 'thing' : 'things'}, age ${digits(t.age)}, ties ${digits(t.ties)}, read ${digits(t.read)}, crowd ${digits(t.crowd)}`;
     });
   const first = f.of(0),
     same = kept.filter(k => graph.nodes.every((_, i) => Math.abs(f.of(i)[k] - first[k]) < 1e-6));
@@ -78,7 +78,7 @@ export function vocabulary(name) {
     .join('\n\n');
 }
 
-export function ask(name, graph) {
+export function ask(name, graph, works) {
   return `You are making a picture out of a person’s own library: the graph of the books they read, their notes and the ties between them. It fills their screen, it moves slowly, and they will live with it for days. They chose this app for its looks. Make something nobody has drawn before, and make it beautiful.
 
 THE GRAPH: ${name}
@@ -99,7 +99,7 @@ THE PARTS OF THIS GRAPH
 ${vocabulary(name)}
 
 THE PERSON’S THINGS
-${things(graph)}
+${things(graph, works)}
 
 HOW TO MAKE IT GOOD
 Begin with something seen in the world: an hour, a weather, a material, a place, a craft. Not with a palette, and not with “glowing neon on black”.
@@ -116,8 +116,8 @@ Answer with the JSON object alone.`;
 }
 
 /** After it was drawn: the picture goes back to the agent that made it. */
-export function again(name, graph, made, { round, rounds, refused = null, notes = [] }) {
-  return `${ask(name, graph)
+export function again(name, graph, made, { works, round, rounds, refused = null, notes = [] }) {
+  return `${ask(name, graph, works)
     .replace(/The picture attached shows[^\n]*\n/, 'The picture attached is yours, as the person would see it now.\n')
     .replace(/\n\nAnswer with the JSON object alone\.$/, '')}
 

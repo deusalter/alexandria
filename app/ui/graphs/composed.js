@@ -10,6 +10,7 @@
    shader for each part; the graph puts it where its own drawing says MADE_BIRD, MADE_SKY and so on. */
 import { read, check, glsl, value, fromLight, toLight, GLSL, FormulaError } from './formula.js';
 
+export const STILL = 20; // the second a composition stands still at
 const FASTEST = 3, // beats a second: more than that flashes
   DEAREST = 900; // for one part, where an addition is 1
 const time = { kind: 'number', rate: 1, most: 1e5 };
@@ -17,7 +18,7 @@ const time = { kind: 'number', rate: 1, most: 1e5 };
 const THING = {
   age: ['how old it is among the person’s things: 0 the newest, 1 the oldest', 'fact(who, 0).x'],
   ties: ['how much it is tied to: 0 nothing, 1 the most', 'fact(who, 0).y'],
-  read: ['how long since the person read it: 0 just now, 1 never or long ago', 'fact(who, 0).z'],
+  read: ['how long since the person last opened its book: 0 today, 0.5 three weeks ago, 1 a year ago or never', 'fact(who, 0).z'],
   crowd: ['how many things its group holds: 0 the smallest group, 1 the largest', 'fact(who, 0).w'],
   whole: ['1 when it is a whole work, 0 when it is a passage, a note or a thought', 'fact(who, 1).w'],
   group: ['the number of its group: 0, 1, 2, …', 'fact(who, 1).x', 48],
@@ -191,7 +192,11 @@ export const PARTS = {
 const TOOLS = `
 uniform highp sampler2D uFacts; uniform float uClock;
 vec4 fact(int i, int k){ int j = i * 2 + k; return texelFetch(uFacts, ivec2(j & 1023, j >> 10), 0); }
-${GLSL}`;
+${GLSL}
+// A lamp may be brighter than a screen can be. It keeps the hue it was given, and only its heart goes white.
+vec3 f_knee(vec3 c, float soft, float white, float from){ float m = max(c.r, max(c.g, c.b)); if (m <= 0.7) return c;
+  float to = 0.7 + 0.3 * (1.0 - exp(-(m - 0.7) / soft)); return mix(c * to / m, vec3(to), white * clamp((m - from) * 0.5, 0.0, 1.0)); }
+vec3 f_screen(vec3 c){ return mix(12.92 * c, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }`;
 
 const problem = (where, text) => {
   throw new FormulaError(`${where}: ${text}`);
@@ -350,14 +355,21 @@ export function into(source, composed, pixels = false) {
   return out;
 }
 
-/** What is true of each thing, two texels for each: age ties read crowd | group whose one whole. */
-export function facts(graph, readAt = null) {
+/** What is true of each thing, two texels for each: age ties read crowd | group whose one whole. works: the archive's,
+    which say when each was last opened. */
+export function facts(graph, works = [], now = Date.now()) {
   const { nodes, edges } = graph,
-    rank = values => {
-      const sorted = [...new Set(values)].sort((a, b) => a - b);
-      const at = new Map(sorted.map((v, i) => [v, sorted.length > 1 ? i / (sorted.length - 1) : 0]));
-      return v => at.get(v) ?? 0;
-    };
+    opened = new Map(works.filter(w => w.lastOpened).map(w => [w.id, Date.parse(w.lastOpened)])),
+    since = new Map(); // for each group, from the work it is the group of
+  for (const n of nodes) {
+    const days = n.type === 'work' ? (now - opened.get(n.ref ?? n.id)) / 864e5 : NaN;
+    if (days >= -2) since.set(n.cluster || 0, Math.min(1, Math.log(1 + Math.max(0, days)) / Math.log(366)));
+  }
+  const rank = values => {
+    const sorted = [...new Set(values)].sort((a, b) => a - b);
+    const at = new Map(sorted.map((v, i) => [v, sorted.length > 1 ? i / (sorted.length - 1) : 0]));
+    return v => at.get(v) ?? 0;
+  };
   const spread = values => {
     // where each lies among all of them, evenly from 0 to 1, whatever they are
     const sorted = Float64Array.from(values).sort(),
@@ -382,7 +394,7 @@ export function facts(graph, readAt = null) {
     const all = {
       age: 1 - byYear(year[i]),
       ties: byTies(ties[i]),
-      read: readAt?.(n) ?? 1,
+      read: since.get(n.cluster || 0) ?? 1,
       crowd: most > fewest ? (Math.log(count.get(n.cluster || 0)) - fewest) / (most - fewest) : 0.5,
       group: n.cluster || 0,
       whose: Math.max(0, hands.indexOf(n.provenance)),
@@ -414,7 +426,7 @@ export function facts(graph, readAt = null) {
   };
   return { data, width: 1024, rows, of: told(data), groups: { data: ofGroups, width: 1024, rows: 1, many, of: told(ofGroups) } };
 }
-export function factsTexture(gl, f) {
+function factsTexture(gl, f) {
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
   for (const [k, v] of [
@@ -427,6 +439,41 @@ export function factsTexture(gl, f) {
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, f.width, f.rows, 0, gl.RGBA, gl.FLOAT, f.data);
   return t;
+}
+
+/** How a graph changes into a composition and out of it: wear = wardrobe(gl, programs, { land: [VS, FS] }), then
+    await wear(composed, facts) gives { land, facts }, or null for none. One is worn at a time, the last one asked for:
+    undefined when another was asked for meanwhile. What was worn before is let go of. */
+export function wardrobe(gl, programs, sources) {
+  let turn = 0,
+    worn = null;
+  const letGo = w => {
+    if (!w) return;
+    gl.deleteTexture(w.facts);
+    for (const name of Object.keys(sources)) gl.deleteProgram(w[name].p);
+  };
+  return async (composed, truths) => {
+    const mine = ++turn;
+    let next = null;
+    if (composed) {
+      const made = Object.entries(sources).map(async ([name, [vs, fs]]) => [
+        name,
+        await programs.another(name, into(vs, composed), into(fs, composed, true)),
+      ]);
+      next = Object.fromEntries(await Promise.all(made));
+      next.facts = factsTexture(gl, truths);
+    }
+    if (mine !== turn) return letGo(next);
+    letGo(worn);
+    return (worn = next);
+  };
+}
+/** Before drawing with one of them: what is true of each thing, and the time, which stands still for whoever asked for no movement. */
+export function dress(gl, worn, { u }, time, reduced, unit = 5) {
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, worn.facts);
+  gl.uniform1i(u.uFacts ?? null, unit);
+  gl.uniform1f(u.uClock ?? null, reduced ? STILL : time);
 }
 
 const written = c => toLight(c).map(v => Math.round(255 * Math.min(1, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)));

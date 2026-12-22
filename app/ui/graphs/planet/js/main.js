@@ -105,8 +105,8 @@ window.addEventListener('message', async (ev) => {
 let truths = null, wears = 0, tieMade = null;
 async function wear(composition) {
   const c = composition && compose({ land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' }, ...composition });
-  truths ??= facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }));
-  await R.wear(c, truths);
+  truths ??= facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), A.works);
+  if (!await R.wear(c, truths)) return false;
   W.nwPlain ??= W.nw.slice();
   const rise = c?.parts.thing; const nw = W.nwPlain.map((v, i) => v * (rise ? Math.min(4, Math.max(0.02, rise.value('rise', truths.of(i)) || 0)) : 1));
   if (nw.some((v, i) => Math.abs(v - W.nw[i]) > 1e-4)) { W.nw.set(nw); R.weigh(W.nw); setField(W, R.splat(Y1 + 0.999, true), RES.READ); analyse(W); R.setStrata(W); buildRoutes(W); findSeas(W); prepareYears(); }

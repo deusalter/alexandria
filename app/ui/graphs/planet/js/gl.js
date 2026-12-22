@@ -3,7 +3,7 @@
 // years, lit by Imhof's sun with a real terminator → the air and the dark beyond it → tracks → survey marks.
 import { beginPrograms, withConstants } from '../../programs.js';
 import { MARGIN, FACES } from './sphere.js';
-import { into, factsTexture } from '../../composed.js';
+import { wardrobe, dress } from '../../composed.js';
 
 const VS_FULL = `#version 300 es
 void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
@@ -220,9 +220,7 @@ void main(){
     sc = mix(sc, vec3(dot(sc, vec3(0.3, 0.55, 0.15))) * 0.8, fold * 0.7);
     if (wet) { vec3 hs = normalize(uSun + vdir); sc += (own * 0.6 + 0.04) * pow(max(dot(d, hs), 0.0), 26.0) * 0.55 * madeShade * day * uDecor; }
     sc = mix(sc, sc * 0.4, uDim);
-    { float mx = max(sc.r, max(sc.g, sc.b)); if (mx > 0.75) { float to = 0.75 + 0.25 * (1.0 - exp(-(mx - 0.75) / 0.25)); sc = mix(sc * to / mx, vec3(to), 0.35 * clamp((mx - 1.0) * 0.6, 0.0, 1.0)); } }
-    sc = mix(12.92 * sc, 1.055 * pow(max(sc, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, sc));
-    o = vec4(sc + (hash(gl_FragCoord.xy) - 0.5) / 160.0, 1.0); return;
+    o = vec4(f_screen(f_knee(sc, 0.3, 0.35, 1.0)) + (hash(gl_FragCoord.xy) - 0.5) / 160.0, 1.0); return;
   }
 #endif
   // form lines: equal steps of e, finer as you come closer
@@ -542,9 +540,7 @@ void main(){
     madeStar = step(0.994, sv) * exp(-dot(in5, in5) * mix(60.0, 18.0, fract(sv * 977.0))) * (0.35 + 0.65 * fract(sv * 3571.0));
     vec3 madeColour = vec3(0.15, 0.0, 0.0);
     MADE_SKY
-    vec3 sc = min(f_light(madeColour), 1.0);
-    sc = mix(12.92 * sc, 1.055 * pow(sc, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, sc));
-    o = vec4(sc + (hash(gl_FragCoord.xy) - 0.5) / 160.0, 1.0); return; }
+    o = vec4(f_screen(min(f_light(madeColour), 1.0)) + (hash(gl_FragCoord.xy) - 0.5) / 160.0, 1.0); return; }
 #endif
   vec3 airC = mix(vec3(0.60, 0.66, 0.84), vec3(0.98, 0.84, 0.64), pow(max(dot(rd, uSun), 0.0), 6.0));
   airC = mix(airC, mix(vec3(0.94, 0.44, 0.42), vec3(1.0, 0.74, 0.38), smoothstep(-0.2, 0.7, dot(n, uSun))), alp);
@@ -953,17 +949,14 @@ export async function createRenderer() {
 
   /* What an agent composed (../../composed.js), worn instead of the atlas; null: as it was. */
   R.made = null;
-  R.wear = async (composed, truths) => {
-    if (!composed) { R.made = null; return; }
-    const [land, space] = await Promise.all([programs.another('land', into(VS_LAND, composed), into(withConstants(FS_LAND, NO_MOOD), composed, true)), programs.another('space', VS_FULL, into(FS_SPACE, composed, true))]);
-    R.made = { land, space, facts: factsTexture(gl, truths.groups) };
-  };
+  const change = wardrobe(gl, programs, { land: [VS_LAND, withConstants(FS_LAND, NO_MOOD)], space: [VS_FULL, FS_SPACE] });
+  R.wear = async (composed, truths) => { const next = await change(composed, truths.groups); if (next === undefined) return false; R.made = next; return true; };
   R.weigh = (nw) => {   // how much ground each record raises
     const { N, dirs, year } = R.world, inst = new Float32Array(Math.max(1, N) * 5);
     for (let i = 0; i < N; i++) inst.set([dirs[3 * i], dirs[3 * i + 1], dirs[3 * i + 2], nw[i], year[i]], 5 * i);
     gl.bindBuffer(gl.ARRAY_BUFFER, R.splatQ.ib); gl.bufferData(gl.ARRAY_BUFFER, inst, gl.STATIC_DRAW);
   };
-  const madeUniforms = (Q, S) => { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, R.made.facts); gl.uniform1i(Q.u.uFacts, 5); gl.uniform1f(Q.u.uClock, S.decoTime ?? S.time); gl.uniform1f(Q.u.uTop, R.world.top || 1); };
+  const madeUniforms = (Q, S) => { dress(gl, R.made, Q, S.decoTime, S.reduced); gl.uniform1f(Q.u.uTop ?? null, R.world.top || 1); };
   // the space, the air and the land, into whatever target is bound (the screen, or the small probe for label ink)
   function drawWorld(S, C, w, h, dpr) {
     const W0 = R.world;

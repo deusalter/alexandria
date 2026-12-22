@@ -12,7 +12,7 @@ import { createRest } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
-import { compose, into, facts, factsTexture, lettering, shade } from '../../composed.js';
+import { compose, wardrobe, dress, facts, lettering, shade } from '../../composed.js';
 import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
@@ -437,14 +437,13 @@ gl.bindTexture(gl.TEXTURE_2D, st[1].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 
 
 let { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
 /* What an agent composed (../../composed.js), worn instead of the dusk: the same birds, drawn by its formulas. */
-let made = null, tFacts = null, truths = null;
+let made = null, worn = null;
 const plain = { pBird, pEdge, pBun, pComp };
+const change = wardrobe(gl, programs, { bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
 async function wear(composition) {
-  if (!composition) { made = null; ({ pBird, pEdge, pBun, pComp } = plain); letter(); return true; }
-  const c = compose({ sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' }, ...composition });
-  if (!tFacts) { truths = facts(G); tFacts = factsTexture(gl, truths); }
-  const [bird, edge, bundle, comp] = await Promise.all([['bird', SH.BIRD_VS, SH.BIRD_FS], ['edge', SH.EDGE_VS, SH.EDGE_FS], ['bundle', SH.BUNDLE_VS, SH.BUNDLE_FS], ['composite', SH.TRI_VS, SH.COMPOSITE_FS]].map(([name, vs, fs]) => programs.another('' + name, into(vs, c), into(fs, c, true))));
-  made = c; pBird = bird; pEdge = edge; pBun = bundle; pComp = comp; letter(); return true;
+  const c = composition && compose({ sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' }, ...composition });
+  const next = await change(c, c && facts(G, A.works)); if (next === undefined) return false;
+  made = c || null; worn = next; ({ pBird, pEdge, pBun, pComp } = worn ? { pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain); letter(); return true;
 }
 const skyAt = (x, y) => made.parts.sky.value('colour', { x, y, time: 20, high: clamp((y + 0.72) / 1.72, 0, 1), water: +(y < -0.72), hills: 0, near: Math.max(0, 1 - Math.hypot(x, y)), group: 0 });
 // the water mirrors the sky and is darker the more it is looked down into, as the shader has it
@@ -781,7 +780,7 @@ function render() {
   gl.viewport(0, 0, absT.w, absT.h);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, made ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
-  const rz = relZ(), clock = REDUCED ? 20 : decoTime;
+  const rz = relZ();
   // bundles: between landed roosts (mid) and landed flocks (far to mid); thinning as single relations take over
   gl.useProgram(pBun.p);
   bindTex(gl, 4, tClu, pBun.u.uClu);
@@ -816,7 +815,7 @@ function render() {
   gl.uniform1i(pBird.u.uSel, linkEdge >= 0 ? T.edges[linkEdge * 2] : ui.sel);
   gl.uniform1i(pBird.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
   gl.uniform1i(pBird.u.uHov, hasAlone() ? -1 : ui.hoverN);
-  if (made) { bindTex(gl, 9, tFacts, pBird.u.uFacts ?? null); gl.uniform1f(pBird.u.uClock, clock); }
+  if (made) dress(gl, worn, pBird, decoTime, REDUCED, 9);
   gl.bindVertexArray(birdVAO);
   if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P);
   gl.disable(gl.BLEND);
@@ -838,7 +837,7 @@ function render() {
   gl.uniform3fv(pComp.u.uWB, WB);
   gl.uniform3fv(pComp.u.uFwd, skyCam.fwd); gl.uniform3fv(pComp.u.uRight, skyCam.right); gl.uniform3fv(pComp.u.uUp, skyCam.up);
   gl.uniform1f(pComp.u.uTanH, skyCam.tanH); gl.uniform1f(pComp.u.uAspect, W / H);
-  if (made) { bindTex(gl, 4, tClu, pComp.u.uClu ?? null); gl.uniform1f(pComp.u.uClock, clock); gl.uniform1i(pComp.u.uFlocks, C); gl.uniform4f(pComp.u.uCam, cam.x, cam.y, H / 2 / cam.zoom, W / H); }
+  if (made) { dress(gl, worn, pComp, decoTime, REDUCED, 9); bindTex(gl, 4, tClu, pComp.u.uClu ?? null); gl.uniform1i(pComp.u.uFlocks, C); gl.uniform4f(pComp.u.uCam, cam.x, cam.y, H / 2 / cam.zoom, W / H); }
   gl.bindVertexArray(triVAO);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindVertexArray(null);
