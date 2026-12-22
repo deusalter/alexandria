@@ -29,6 +29,7 @@ import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.m
 import {
   computeQuickNoteBounds,
   formatAcceleratorForDisplay,
+  normalizeAccelerator,
   normalizeQuickNoteConfig,
   QUICK_NOTE_MAX_HEIGHT,
   QUICK_NOTE_MIN_HEIGHT,
@@ -164,6 +165,7 @@ let setupWindow = null;
 let quickNoteWindow = null;
 let quickNoteReady = false;
 let quickNoteLoadedOrigin = null;
+let quickNoteOpenedFromExternal = false;
 let quickNoteShortcuts = null;
 let quickNoteShortcutStatus = { enabled: false, accelerator: '', registered: false, taken: false, error: null };
 let welcomeServer = null;
@@ -384,11 +386,12 @@ async function ensureQuickNoteWindow(serverInfo) {
     frame: false,
     transparent: false,
     hasShadow: true,
+    roundedCorners: false,
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
     maximizable: false,
-    minimizable: false,
+    minimizable: true,
     fullscreenable: false,
     backgroundColor: bgHex,
     show: false,
@@ -433,10 +436,22 @@ async function ensureQuickNoteWindow(serverInfo) {
 
 function hideQuickNoteWindow() {
   if (!quickNoteWindow || quickNoteWindow.isDestroyed()) return;
-  const mainWasFocused = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused());
+  if (process.platform === 'win32') {
+    // Minimizing before hiding asks Win32 to restore foreground focus directly to the
+    // previous window in Z-order (another app or Alexandria's main window) rather than Shell_TrayWnd.
+    if (!hideWindow && quickNoteWindow.isVisible()) {
+      try {
+        quickNoteWindow.minimize();
+      } catch {
+        // Fall through to hide.
+      }
+    }
+    quickNoteWindow.hide();
+    return;
+  }
   quickNoteWindow.blur();
   quickNoteWindow.hide();
-  if (process.platform === 'darwin' && !mainWasFocused && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())) {
+  if (process.platform === 'darwin' && quickNoteOpenedFromExternal) {
     try {
       app.hide();
     } catch {
@@ -488,6 +503,11 @@ async function toggleQuickNoteWindow() {
     return { ok: true, visible: false };
   }
 
+  quickNoteOpenedFromExternal = Boolean(
+    !(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) &&
+    !(setupWindow && !setupWindow.isDestroyed() && setupWindow.isFocused())
+  );
+
   const bounds = computeQuickNoteBounds(
     screen.getCursorScreenPoint(),
     screen.getAllDisplays(),
@@ -499,9 +519,8 @@ async function toggleQuickNoteWindow() {
   } catch {
     // Ignore invalid color strings.
   }
-  win.setBounds(bounds, false);
 
-  // Wait until the renderer has applied the active theme & painted before showing (zero white flash).
+  // Wait until the renderer has applied the active theme before showing (zero white flash).
   const painted = new Promise((resolve) => {
     let done = false;
     const finish = () => {
@@ -515,7 +534,7 @@ async function toggleQuickNoteWindow() {
       if (win.isDestroyed() || event.sender !== win.webContents) return;
       finish();
     };
-    const timer = setTimeout(finish, 450);
+    const timer = setTimeout(finish, 200);
     ipcMain.on('quick-note:painted', onPainted);
   });
 
@@ -523,8 +542,14 @@ async function toggleQuickNoteWindow() {
   await painted;
 
   if (!hideWindow && !win.isDestroyed()) {
+    if (win.isMinimized()) {
+      win.restore();
+    }
+    win.setBounds(bounds, false);
     win.show();
     win.focus();
+  } else if (!win.isDestroyed()) {
+    win.setBounds(bounds, false);
   }
   return { ok: true, visible: true };
 }
@@ -1360,9 +1385,28 @@ function registerIpcHandlers() {
 
   ipcMain.handle('desktop:set-quick-note-shortcut', async (event, opts) => {
     if (!isMainSender(event)) return null;
+    const prevCfg = normalizeQuickNoteConfig(desktopConfig ? desktopConfig.quickNote : null);
+    const prevStatus = { ...quickNoteShortcutStatus };
+    const wantEnabled = Boolean(opts && opts.enabled);
+    if (wantEnabled && !normalizeAccelerator(opts && opts.accelerator)) {
+      return {
+        ...getQuickNoteShortcutPayload(prevCfg),
+        taken: true,
+        error: 'Choose another key combination.',
+      };
+    }
     const nextCfg = normalizeQuickNoteConfig(opts);
     const status = applyQuickNoteShortcutConfig(nextCfg);
-    if (desktopConfig && (!nextCfg.enabled || !status.taken)) {
+    if (nextCfg.enabled && status.taken) {
+      // Previous working shortcut stayed registered; keep stored status honest on revisit.
+      quickNoteShortcutStatus = { ...prevStatus, taken: false, error: null };
+      return {
+        ...getQuickNoteShortcutPayload(prevCfg),
+        taken: true,
+        error: status.error || 'Taken by another program.',
+      };
+    }
+    if (desktopConfig) {
       desktopConfig = { ...desktopConfig, quickNote: nextCfg };
       await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
     }
@@ -1387,8 +1431,8 @@ function registerIpcHandlers() {
     if (!isQuickNoteSender(event) || !quickNoteWindow || quickNoteWindow.isDestroyed()) return;
     const nextH = Math.max(QUICK_NOTE_MIN_HEIGHT, Math.min(QUICK_NOTE_MAX_HEIGHT, Math.round(Number(rawHeight) || QUICK_NOTE_MIN_HEIGHT)));
     const cur = quickNoteWindow.getBounds();
-    if (cur.height !== nextH) {
-      quickNoteWindow.setBounds({ x: cur.x, y: cur.y, width: cur.width, height: nextH }, false);
+    if (cur.height !== nextH || cur.width !== QUICK_NOTE_WIDTH) {
+      quickNoteWindow.setBounds({ x: cur.x, y: cur.y, width: QUICK_NOTE_WIDTH, height: nextH }, false);
     }
   });
 

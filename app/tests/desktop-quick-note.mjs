@@ -48,6 +48,8 @@ try {
     assert.equal(normalizeAccelerator('CmdOrCtrl+Shift+Space'), 'CommandOrControl+Shift+Space');
     assert.equal(isValidQuickNoteAccelerator('a'), false, 'Bare letter must be rejected');
     assert.equal(isValidQuickNoteAccelerator('Shift+A'), false, 'Shift-only must be rejected');
+    assert.equal(isValidQuickNoteAccelerator('CommandOrControl+C'), false, 'Bare Copy shortcut must be rejected');
+    assert.equal(isValidQuickNoteAccelerator('Control+V'), false, 'Bare Paste shortcut must be rejected');
     assert.equal(isValidQuickNoteAccelerator('CommandOrControl+Alt+N'), true);
 
     assert.equal(formatAcceleratorForDisplay('CommandOrControl+Alt+N', 'win32'), 'Ctrl Alt N');
@@ -97,18 +99,19 @@ try {
     assert.equal(r1.taken, false);
     assert.equal(mine.has('CommandOrControl+Alt+N'), true);
 
-    // Trying to claim a shortcut already held by another program fails cleanly without touching it.
+    // Trying to claim a shortcut already held by another program fails cleanly without dropping our working one.
     const rTaken = mgr.apply({ enabled: true, accelerator: 'CommandOrControl+Alt+T' }, () => {});
     assert.equal(rTaken.registered, false);
     assert.equal(rTaken.taken, true);
     assert.equal(rTaken.error, 'Taken by another program.');
     assert.equal(takenByOther.has('CommandOrControl+Alt+T'), true);
-    assert.equal(mine.has('CommandOrControl+Alt+N'), false, 'Previous own shortcut is unregistered cleanly');
+    assert.equal(mine.has('CommandOrControl+Alt+N'), true, 'Previous working shortcut must remain registered when new key is taken');
 
     // Turning off unregisters without calling unregisterAll.
     const rOff = mgr.apply({ enabled: false, accelerator: '' }, () => {});
     assert.equal(rOff.enabled, false);
     assert.equal(rOff.registered, false);
+    assert.equal(mine.has('CommandOrControl+Alt+N'), false);
     assert.equal(unregisteredAll, false);
   });
 
@@ -149,7 +152,15 @@ try {
         const cfgOff = await loadDesktopConfig(udDir);
         assert.equal(cfgOff.quickNote.enabled, false);
 
-        // 2. Open quick-note sheet, write a note, press Esc -> saves to memory/yours/ as its own daybook entry!
+        // 1b. Open Notes -> Daybook so we verify live daybook updates without reload.
+        await mainPage.evaluate(() => { window.location.hash = '#human-memory'; });
+        await mainPage.waitForFunction(
+          () => Boolean(document.querySelector('.db')),
+          null,
+          { timeout: 25000, polling: 25 }
+        );
+
+        // 2. Open quick-note sheet, write a note, press Esc -> saves to memory/yours/ AND appears live in the open daybook!
         const qnWinPromise = appInst.waitForEvent('window', { timeout: 30000 });
         await mainPage.evaluate(() => window.alexandriaDesktop.openQuickNote());
         const qnPage = await qnWinPromise;
@@ -193,17 +204,37 @@ try {
         const savedBody = await fsp.readFile(path.join(yoursDir, files[0]), 'utf8');
         assert.ok(savedBody.includes('First quick note captured from anywhere.'));
 
+        // Verify the open daybook updates live without reloading or navigating away!
+        await mainPage.waitForFunction(
+          () => (document.querySelector('.db')?.innerText || '').includes('First quick note captured from anywhere.'),
+          null,
+          { timeout: 15000, polling: 50 }
+        );
+
+        // 2b. Save a second slip and verify BOTH slips appear live in the open daybook.
+        await mainPage.evaluate(() => window.alexandriaDesktop.openQuickNote());
+        await qnPage.locator('#qn-body').fill('Second slip appears beside the first.');
+        await qnPage.locator('#qn-body').press('Escape');
+        await mainPage.waitForFunction(
+          () => {
+            const text = document.querySelector('.db')?.innerText || '';
+            return text.includes('First quick note captured from anywhere.') && text.includes('Second slip appears beside the first.');
+          },
+          null,
+          { timeout: 15000, polling: 50 }
+        );
+
         // 3. Only spaces + Esc -> writes nothing new.
         await mainPage.evaluate(() => window.alexandriaDesktop.openQuickNote());
         await qnPage.locator('#qn-body').fill('    \n  ');
         await qnPage.locator('#qn-body').press('Escape');
         await new Promise((r) => setTimeout(r, 250));
         const afterSpaces = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'));
-        assert.equal(afterSpaces.length, 1, 'Whitespace-only quick note must not create a file');
+        assert.equal(afterSpaces.length, 2, 'Whitespace-only quick note must not create a file');
 
-        // 4. Write a second quick note and quit the app WITHOUT pressing Esc -> quit holds until saved!
+        // 4. Write a third quick note and quit the app WITHOUT pressing Esc -> quit holds until saved!
         await mainPage.evaluate(() => window.alexandriaDesktop.openQuickNote());
-        await qnPage.locator('#qn-body').fill('Second note saved cleanly while quitting.');
+        await qnPage.locator('#qn-body').fill('Third note saved cleanly while quitting.');
         await appInst.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
 
         const exited = await new Promise((resolve) => {
@@ -214,9 +245,9 @@ try {
         assert.equal(exited, true, 'App must exit cleanly without hanging on hidden quick-note window');
 
         const finalFiles = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'));
-        assert.equal(finalFiles.length, 2, 'Second quick note must be saved before quit finishes');
+        assert.equal(finalFiles.length, 3, 'Third quick note must be saved before quit finishes');
         const allText = (await Promise.all(finalFiles.map((f) => fsp.readFile(path.join(yoursDir, f), 'utf8')))).join('\n');
-        assert.ok(allText.includes('Second note saved cleanly while quitting.'));
+        assert.ok(allText.includes('Third note saved cleanly while quitting.'));
       } finally {
         if (proc && proc.exitCode === null) await appInst.close().catch(() => {});
       }

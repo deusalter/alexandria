@@ -41,6 +41,7 @@ const ALLOWED_SPECIAL_KEYS = new Set([
 ]);
 
 const MODIFIER_ONLY_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'Command', 'Super', 'CommandOrControl']);
+const RESERVED_SINGLE_MOD_KEYS = new Set(['A', 'C', 'F', 'P', 'Q', 'S', 'V', 'W', 'X', 'Y', 'Z']);
 
 export function normalizeAccelerator(raw) {
   if (typeof raw !== 'string') return '';
@@ -76,6 +77,14 @@ export function normalizeAccelerator(raw) {
   if (!hasPrimaryMod) return '';
 
   const orderedMods = MODIFIER_ORDER.filter((m) => mods.has(m));
+  // Never allow binding bare Ctrl/Cmd + common editing keys (Copy, Paste, Undo, etc.) globally.
+  if (
+    orderedMods.length === 1 &&
+    (orderedMods[0] === 'CommandOrControl' || orderedMods[0] === 'Control' || orderedMods[0] === 'Command') &&
+    RESERVED_SINGLE_MOD_KEYS.has(key)
+  ) {
+    return '';
+  }
   return [...orderedMods, key].join('+');
 }
 
@@ -180,9 +189,10 @@ export class QuickNoteShortcutManager {
 
   apply(config, onTrigger) {
     const normalized = normalizeQuickNoteConfig(config);
-    this.unregisterOwn();
+    const previous = this.currentAccelerator;
 
     if (!normalized.enabled || !normalized.accelerator) {
+      this.unregisterOwn();
       return {
         enabled: false,
         accelerator: '',
@@ -202,9 +212,33 @@ export class QuickNoteShortcutManager {
       };
     }
 
-    // Never steal or overwrite a shortcut already registered.
+    const restorePrevious = () => {
+      if (!previous || this.currentAccelerator === previous) return;
+      try {
+        if (this.api.register(previous, onTrigger)) {
+          this.currentAccelerator = previous;
+        }
+      } catch {
+        // Ignore if previous cannot be re-acquired.
+      }
+    };
+
+    // Never steal or overwrite a shortcut already registered by another program.
     try {
-      if (typeof this.api.isRegistered === 'function' && this.api.isRegistered(normalized.accelerator)) {
+      if (normalized.accelerator === previous && typeof this.api.isRegistered === 'function' && this.api.isRegistered(previous)) {
+        return {
+          enabled: true,
+          accelerator: previous,
+          registered: true,
+          taken: false,
+          error: null,
+        };
+      }
+      if (
+        normalized.accelerator !== previous &&
+        typeof this.api.isRegistered === 'function' &&
+        this.api.isRegistered(normalized.accelerator)
+      ) {
         return {
           enabled: true,
           accelerator: normalized.accelerator,
@@ -213,8 +247,10 @@ export class QuickNoteShortcutManager {
           error: 'Taken by another program.',
         };
       }
+      this.unregisterOwn();
       const ok = Boolean(this.api.register(normalized.accelerator, onTrigger));
       if (!ok) {
+        restorePrevious();
         return {
           enabled: true,
           accelerator: normalized.accelerator,
@@ -232,6 +268,7 @@ export class QuickNoteShortcutManager {
         error: null,
       };
     } catch {
+      restorePrevious();
       return {
         enabled: true,
         accelerator: normalized.accelerator,

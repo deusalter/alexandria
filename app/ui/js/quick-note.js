@@ -197,17 +197,21 @@ bodyEl.addEventListener('keydown', (e) => {
 if (bridge) {
   bridge.onShow((info) => {
     void (async () => {
+      bodyEl.readOnly = false;
       await applyTheme(info);
       refreshDate();
       wantHideAfterSave = false;
+      lastRequestedHeight = 0;
+      void root.offsetWidth;
       updateWindowHeight();
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       bodyEl.focus({ preventScroll: true });
       const end = bodyEl.value.length;
       bodyEl.setSelectionRange(end, end);
-      if (typeof bridge.notifyPainted === 'function') {
-        bridge.notifyPainted();
-      }
+      setTimeout(() => {
+        if (typeof bridge.notifyPainted === 'function') {
+          bridge.notifyPainted();
+        }
+      }, 0);
     })();
   });
 
@@ -216,7 +220,9 @@ if (bridge) {
   });
 
   bridge.onFlushBeforeQuit(async () => {
+    bodyEl.readOnly = true;
     const ok = await saveEntry({ hideOnSuccess: false });
+    if (!ok) bodyEl.readOnly = false;
     bridge.sendQuitFlushReady(ok);
   });
 
