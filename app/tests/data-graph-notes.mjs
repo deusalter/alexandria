@@ -106,6 +106,9 @@ async function run() {
         return (a.startsWith('note:') && b.startsWith('t-')) || (b.startsWith('note:') && a.startsWith('t-'));
       });
       assert.ok(noteToBookEdges.length >= 1, `Expected >= 1 rare-term tie between a linked note and a book chapter, got ${noteToBookEdges.length}`);
+      for (const e of noteToBookEdges) {
+        assert.match(e.why, /^Both use .+ and .+\.$/, `A tie between a note and a book must read as a plain sentence, got: ${e.why}`);
+      }
 
       // `left` always carries both `{ chapters, notes }`
       assert.equal(typeof g.left.chapters, 'number');
