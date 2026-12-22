@@ -43,10 +43,14 @@ export function wholeOf(ref) {
 function pageOf(n) {
   if (isNote(n.ref)) return { ...noteAsPage(n), href: hrefFor(n.ref) };
   const [textId] = String(n.ref || '').split(':');
-  const chapter = A.get(textId),
-    blocks = (chapter && Array.isArray(chapter.blocks) && chapter.blocks) || [];
+  const chapter = A.get(textId);
+  // A chapter of your own has its paragraphs as plain text.
+  const blocks =
+    (chapter && chapter.manuscriptId ? (chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), text })) : chapter && chapter.blocks) ||
+    [];
   const work = wholeOf(n.ref);
-  const at = blocks.findIndex(b => b.id === n.ref);
+  let at = blocks.findIndex(b => b.id === n.ref);
+  if (at < 0 && n.quote) at = blocks.findIndex(b => textOf(b).includes(n.quote)); // only the chapter is known, and the words
   const own = at < 0 ? '' : textOf(blocks[at]);
   let start = n.start,
     end = n.end;

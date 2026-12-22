@@ -52,7 +52,7 @@ function parseCollectionsHeader(raw) {
     .filter(Boolean);
 }
 
-async function handleQueueEnqueue(req, res, { archiveDir, httpError, readJsonBody, readRawBody, sendJson }) {
+async function handleQueueEnqueue(req, res, { archiveDir, query, httpError, readJsonBody, readRawBody, sendJson }) {
   const contentType = String(req.headers['content-type'] || '')
     .split(';')[0]
     .trim()
@@ -102,12 +102,14 @@ async function handleQueueEnqueue(req, res, { archiveDir, httpError, readJsonBod
   if (!buf.length) {
     throw httpError(400, 'This file is empty. Choose a file with readable text.');
   }
-  const rawFilename = req.headers['x-filename'];
+  // A header can hold only Latin letters; the page sends names in the address.
+  const rawFilename = query.get('name') || req.headers['x-filename'];
   const filename =
     typeof rawFilename === 'string' && rawFilename.trim()
       ? rawFilename.trim()
       : 'book.epub';
-  const collections = parseCollectionsHeader(req.headers['x-collections']);
+  const into = (query.get('in') || '').trim();
+  const collections = into ? [into] : parseCollectionsHeader(req.headers['x-collections']);
   const item = await queue.enqueueBuffer(buf, filename, { collections });
   sendJson(res, 202, { item, items: [item] });
 }

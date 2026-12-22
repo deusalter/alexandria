@@ -121,7 +121,7 @@ function onBrowserMove() {
 /** An address you come back to: where you had read to, not the note or passage you first came for. */
 function whereYouWere(hash) {
   const r = parse(hash);
-  if (!r.query.has('at') || (store.get('scroll.' + r.arg, null) == null && store.get('last.reader', null) !== r.arg)) return hash;
+  if (!r.query.has('at') || (store.get('scroll.' + r.arg, null) == null && !store.hasPlace(r.arg))) return hash;
   r.query.delete('at');
   return '#' + r.surface + '/' + r.arg + (r.query.size ? '?' + r.query : '');
 }
@@ -186,7 +186,6 @@ export function openLabel(w) {
 }
 /** Where anything in the archive can be seen, by its id. */
 export function hrefFor(id) {
-  if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
   const x = A.get(id);
   switch (A.typeOf(id)) {
     case 'block': case 'footnote': return '#reader/' + id.split(':')[0] + '?at=' + id;
@@ -199,6 +198,7 @@ export function hrefFor(id) {
     case 'discovery': return '#discovery/' + id;
     case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return '#agent-memory/' + x.agent + '/' + id;
     case 'summons': return x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
-    default: return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
+    default: if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
+      return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
   }
 }
