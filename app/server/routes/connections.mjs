@@ -17,11 +17,14 @@ import { broadcastArchiveChange } from '../events.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates, isStrongLocalCandidate } from '../connections/candidates.mjs';
 import {
+  assertIsolatedContestAgent,
   assertIsolatedJudgeAgent,
   buildPrivacyChecker,
+  CONTEST_ANSWER_AGENT_IDS,
   JUDGE_AGENT_IDS,
   normalizeAgentId,
 } from '../connections/judge.mjs';
+import { getConversationRunner } from '../agents/cli.mjs';
 import { buildLearningProfile } from '../connections/learning.mjs';
 import { getPowerStatus } from '../connections/power.mjs';
 import {
@@ -40,6 +43,7 @@ import {
   abortActiveLooks,
   applyDiscoveryVerdict,
   getDiscoveryGraphLinks,
+  isContestAnswerInFlight,
   lookForDiscovery,
   respondToContestedDiscovery,
 } from '../connections/index.mjs';
@@ -80,6 +84,7 @@ async function buildSettingsPayload(archiveDir) {
     return {
       ...st.settings,
       supportedAgents: [...JUDGE_AGENT_IDS],
+      answerAgents: [...CONTEST_ANSWER_AGENT_IDS],
       pausedReason: st.pausedReason,
       onBattery: st.onBattery,
       busy: st.busy,
@@ -106,6 +111,7 @@ async function buildSettingsPayload(archiveDir) {
   return {
     ...settings,
     supportedAgents: [...JUDGE_AGENT_IDS],
+    answerAgents: [...CONTEST_ANSWER_AGENT_IDS],
     pausedReason,
     onBattery: power.onBattery,
     busy: false,
@@ -414,13 +420,123 @@ export const routes = [
     paramLabels: { id: 'discovery id' },
     async handler(req, res, { archiveDir, params, readRawBody, sendJson, httpError }) {
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
-      const result = await respondToContestedDiscovery(archiveDir, params.id, {
-        agent: body.agent || null,
-        objection: typeof body.reason === 'string' && body.reason.trim() ? body.reason : null,
-        runner: testRunner,
+      const rawClientId = req.headers['x-alexandria-client'];
+      const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
+      const objection = typeof body.reason === 'string' && body.reason.trim() ? body.reason : null;
+      const wantsStream = Boolean(body.stream) || String(req.headers.accept || '').includes('text/event-stream');
+
+      const ac = new AbortController();
+      let closed = false;
+      const onClose = () => {
+        if (!res.writableEnded) {
+          closed = true;
+          ac.abort();
+        }
+      };
+
+      if (!wantsStream) {
+        req.on('aborted', onClose);
+        res.on('close', onClose);
+        try {
+          const result = await respondToContestedDiscovery(archiveDir, params.id, {
+            agent: body.agent || null,
+            objection,
+            runner: testRunner,
+            signal: ac.signal,
+          });
+          if (result.answer) {
+            broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
+          }
+          if (!closed && !res.writableEnded) {
+            const status = result.ceilingReached ? 429 : 200;
+            sendJson(res, status, result);
+          }
+        } finally {
+          req.off('aborted', onClose);
+          res.off('close', onClose);
+        }
+        return;
+      }
+
+      // Validate upfront before opening SSE headers so 400/404/409 stay real HTTP errors
+      const existing = await getDiscovery(archiveDir, params.id);
+      if (!existing) throw httpError(404, `Discovery ${params.id} was not found.`);
+      if (existing.status !== 'contested') {
+        throw httpError(400, 'Only a contested discovery can be answered.');
+      }
+      const hasStoredReason = Boolean(
+        objection ||
+        (typeof existing.response === 'string' && existing.response.trim()) ||
+        (typeof existing.response?.text === 'string' && existing.response.text.trim())
+      );
+      if (!hasStoredReason) {
+        throw httpError(400, 'A contested discovery needs a reason before an agent can answer it.');
+      }
+      const ownerAgent = normalizeAgentId(existing.agent);
+      const requestedAgent = body.agent != null && String(body.agent).trim() ? normalizeAgentId(body.agent) : null;
+      if (body.agent != null && String(body.agent).trim() && !requestedAgent) {
+        throw httpError(400, 'Invalid agent.');
+      }
+      if (ownerAgent && requestedAgent && requestedAgent !== ownerAgent) {
+        throw httpError(400, `This discovery was made by ${ownerAgent}; only ${ownerAgent} can answer it.`);
+      }
+      const settings = await getDiscoverySettings(archiveDir);
+      const chosenAgent = ownerAgent || requestedAgent || normalizeAgentId(settings.agent) || 'claude';
+      if (!testRunner && !getConversationRunner()) {
+        assertIsolatedContestAgent(chosenAgent);
+      }
+      if (isContestAnswerInFlight(archiveDir, params.id)) {
+        throw httpError(409, 'This discovery is already being answered.');
+      }
+
+      res.writeHead(200, {
+        ...API_SECURITY_HEADERS,
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
       });
-      const status = result.ceilingReached ? 429 : 200;
-      sendJson(res, status, result);
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+      req.on('aborted', onClose);
+      res.on('close', onClose);
+
+      const sendEvent = (name, data) => {
+        if (closed || res.writableEnded) return false;
+        res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+        return true;
+      };
+
+      sendEvent('started', { discoveryId: existing.id, agent: chosenAgent });
+
+      try {
+        const result = await respondToContestedDiscovery(archiveDir, params.id, {
+          agent: chosenAgent,
+          objection,
+          runner: testRunner,
+          signal: ac.signal,
+          onDelta: (text) => {
+            if (text) sendEvent('delta', { text });
+          },
+        });
+        if (result.answer) {
+          broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
+        }
+        if (!closed && !res.writableEnded) {
+          sendEvent('done', result);
+        }
+      } catch (err) {
+        if (!closed && !res.writableEnded) {
+          sendEvent('error', {
+            message: err?.message || 'Could not answer this discovery.',
+            ...(err?.errorCode ? { code: err.errorCode } : {}),
+          });
+        }
+      } finally {
+        req.off('aborted', onClose);
+        res.off('close', onClose);
+        if (!res.writableEnded) res.end();
+      }
     },
   },
   {
