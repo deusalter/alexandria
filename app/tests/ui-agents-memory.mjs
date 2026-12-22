@@ -43,6 +43,8 @@ try {
   const until = (what, arg) => page.waitForFunction(what, arg);
   // What the archive says comes a moment later, on a slow computer a second or more.
   const shown = n => until(n => document.querySelectorAll('.cl').length === n, n);
+  // What is changed here, and not in the page, it has to be told, as the archive tells it.
+  const changed = () => page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }));
   // And what the page shows at once reaches the archive a moment later.
   const kept = async (id, is) => {
     for (let i = 0; i < 400; i++) {
@@ -156,7 +158,7 @@ try {
       if (++lists === 1) await held;
       return r.fulfill({ response: answer });
     });
-    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }));
+    await changed();
     for (let i = 0; i < 100 && !lists; i++) await page.waitForTimeout(50);
     await page.click('text=That is right');
     await page.waitForSelector('.th-acts .on >> text=That is right');
@@ -184,8 +186,7 @@ try {
     let free,
       lists = 0;
     const held = new Promise(done => (free = done)),
-      list = /\/api\/agent-memory$/,
-      changed = () => page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }));
+      list = /\/api\/agent-memory$/;
     await page.route(list, async r => {
       const answer = await r.fetch();
       if (++lists === 1) await held;
@@ -279,6 +280,7 @@ try {
     await page.click('text=Save');
     await kept(id, c => c && !c.reply);
     await sent('DELETE', '/api/agent-memory/' + id);
+    await changed();
   });
 
   await runner.check('an agent’s arrangement is followed until you choose yourself', async () => {
@@ -298,7 +300,6 @@ try {
     await page.waitForSelector('.voices[data-front="2"]');
     await shown(1); // only the research
     // It holds when the memory changes under it.
-    const changed = () => page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }));
     const id = await add('codex', 'You read at night.', 0.5, { kind: 'research' });
     await changed();
     await shown(2);
