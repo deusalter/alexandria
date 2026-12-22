@@ -35,7 +35,7 @@ export function search(state, q, o = {}) {
 export function makeFind(o) {
   const { view } = o, st = () => view.state; let open = false, replacing = false, found = [], rows = [], on = -1, from = null, was = null, wait = 0, moved = false, exact = false, whole = false; const left = new Set();
   const input = (name, more) => h('input', { type: 'text', class: 'pp-find', 'aria-label': name, placeholder: name, autocomplete: 'off', spellcheck: 'false', ...more });
-  const field = input('Find', { role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'find-list' }), into = input('Replace with'), count = h('span', { class: 'pp-count', role: 'status' });
+  const field = input('Find', { role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'find-list' }), into = input('Replace with', { 'aria-controls': 'find-list' }), count = h('span', { class: 'pp-count', role: 'status' });
   const flip = (word, name, get, set) => { const b = h('button', { type: 'button', 'aria-pressed': 'false', title: name, onclick: () => { set(!get()); b.setAttribute('aria-pressed', String(get())); look(); field.focus(); } }, word); return b; };
   const kinds = h('div', { class: 'pp-tabs pp-kinds' }, flip('Exactly', 'As typed: capitals and accents too', () => exact, (v) => { exact = v; }), flip('Whole words', 'Not inside longer words', () => whole, (v) => { whole = v; }), h('button', { type: 'button', class: 'pp-swap', title: keyLabel('Ctrl H'), onclick: () => swap() }, 'Replace'));
   const list = h('div', { class: 'pp-list', id: 'find-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Found' }), all = h('button', { type: 'button', class: 'pp-do', onclick: () => make() }), act = h('div', { class: 'pp-foot', hidden: true }, all), second = h('div', { class: 'pp-top pp-second', hidden: true }, into);
@@ -58,7 +58,8 @@ export function makeFind(o) {
   function choose(i, how = 'nearest') { if (!rows.length) { on = -1; return; } i = Math.max(0, Math.min(rows.length - 1, i)); rows[on]?.el.setAttribute('aria-selected', 'false'); on = i; const r = rows[on].el; r.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', r.id); if (how) r.scrollIntoView({ block: how }); }
   // Words in a footnote stand in the margin: the page goes to where its number is.
   function see(x, stay) { let { from, to } = x; const s = section(st(), indexAt(st(), from)); if (s?.kind === 'chapter' && from >= s.body) for (const [id, d] of footnotes(st(), s).defs) if (from >= d.from && from <= d.to) { const at = st().sliceDoc(s.body, s.end).indexOf(`[^${id}]`); if (at >= 0) { from = s.body + at; to = from; } } o.go(from, { to, focus: !!stay, y: stay ? undefined : view.scrollDOM.clientHeight * .34 }); }
-  const step = (i) => { choose(i); clearTimeout(wait); wait = setTimeout(() => { if (open && rows[on]) { moved = true; see(rows[on].x); mark(); } }, 70); };
+  // The second field points at a change only while you go through them: not at each letter you write in it.
+  const step = (i) => { choose(i); if (rows[on]) into.setAttribute('aria-activedescendant', rows[on].el.id); clearTimeout(wait); wait = setTimeout(() => { if (open && rows[on]) { moved = true; see(rows[on].x); mark(); } }, 70); };
   function leave(i) { const r = rows[i]; if (!r) return; left.has(r.key) ? left.delete(r.key) : left.add(r.key); on = i; draw(); }
   function make() {
     const chosen = found.filter((x) => !left.has(x.from)); if (!chosen.length) return; const n = chosen.length; view.dispatch({ changes: chosen.map((x) => ({ from: x.from, to: x.to, insert: suited(x.was, into.value, exact) })), userEvent: 'input.replace' });
@@ -66,7 +67,7 @@ export function makeFind(o) {
   }
   function next(d) { const l = search(st(), field.value, { exact, whole }), r = st().selection.main; if (!l.length) return false; const x = d > 0 ? l.find((y) => y.from >= r.to && y.from > r.from) || l[0] : l.findLast((y) => y.to <= r.from) || l.at(-1); see(x, true); return true; }
 
-  field.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(look, 60); }); into.addEventListener('input', draw);
+  field.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(look, 60); }); into.addEventListener('input', () => { into.removeAttribute('aria-activedescendant'); draw(); });
   list.addEventListener('click', (e) => { const r = e.target.closest('.pp-row')?._r; if (r) { choose(rows.indexOf(r)); moved = true; see(r.x); mark(); if (!replacing) { was = null; close(true); view.focus(); } else field.focus(); } });
   el.addEventListener('keydown', (e) => {
     const k = e.key, d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k], done = () => { e.preventDefault(); e.stopPropagation(); };
