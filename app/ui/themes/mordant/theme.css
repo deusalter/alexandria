@@ -312,7 +312,7 @@ html[data-theme=mordant] .furniture { z-index: 2; pointer-events: none; }
 html[data-theme=mordant]:not([data-light=night]) .note .nd { color: #A93E19; }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
-html[data-theme=mordant] { --f-sc: "Libertinus Serif", serif; --rail-r: 14; }
+html[data-theme=mordant] { --f-sc: "Libertinus Serif", serif; --rail-r: 22; }
 /* ---------- the Library: books in painted cloth on an inked line (shelf.js) ---------- */
 html[data-theme=mordant] { --act: #3B2416; --bar-style: normal; }
 html[data-theme=mordant][data-light=night] { --act: #E9A36B; --on-act: #1C1512; }

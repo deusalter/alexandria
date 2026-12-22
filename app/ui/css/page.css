@@ -123,7 +123,8 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-name { font-style: italic; margin-inline-end: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
-.reading-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
+.reading-host.away .read-foot .acts:not(:focus-within) { opacity: .55; }   /* quiet while you read, never gone: a hand has to know where to go */
+.desk-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
 
 /* The line of the book, along the very edge. Pressing it goes there. */
 .read-thread { position: absolute; inset: auto 0 0 0; height: 3px; z-index: 21; color: color-mix(in srgb, var(--ground-ink) 24%, transparent); cursor: pointer; transition: height var(--m-1, 120ms); }

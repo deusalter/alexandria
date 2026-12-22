@@ -32,7 +32,7 @@ export function makeFlow(scroller, o) {
     const fold = Math.round(76 * scale);
     // Two pages when there is room for both at a comfortable width, and a margin on either side.
     let spread = false;
-    if (type.turned) { const room = (W - 2 * edge - fold - 2 * (gutter + least)) / 2; if (room >= avg * 52) { spread = true; measure = Math.round(Math.min(measure, room)); } }
+    if (type.turned) { const room = (W - 2 * edge - fold - 2 * (gutter + least)) / 2; if (room >= avg * 50) { spread = true; measure = Math.round(Math.min(measure, room)); } }
     const open = spread ? measure * 2 + fold : measure;
     const margin = Math.round(clamp((W - open) / 2 - gutter - edge, 0, 320 * scale));
     const top = Math.round((type.turned ? 34 : 0) * scale), foot = 56 * scale;

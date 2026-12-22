@@ -202,6 +202,17 @@ html[data-theme=tacet] .page.reader .column {
   box-shadow: -10px 0 0 0 var(--leaf), 12px 0 0 0 var(--leaf);
 }
 
+/* By night the page is the sheet itself, as it is by day: no box pressed against the letters. */
+html[data-theme=tacet][data-light=night] .page.reader .column {
+  background: var(--ground);
+  box-shadow: -10px 0 0 0 var(--ground), 12px 0 0 0 var(--ground);
+}
+
+/* The leaf you write on has a margin of its own on either side. */
+html[data-theme=tacet] .page.studio .desk-sides .column {
+  box-shadow: -22px 0 0 0 var(--t-studio-leaf), 22px 0 0 0 var(--t-studio-leaf);
+}
+
 html[data-theme=tacet] .column {
   background: var(--leaf);
   font-family: var(--f-text);
