@@ -126,24 +126,38 @@ try {
     await inPage(async () => (await import('/ui/js/themes.js')).toggleLight());
   });
 
-  await check('a marked passage chosen in the Graph opens in the Reader before its chapter was ever read', async () => {
+  const graph = async () => {
     await start('#graph');
     await page.waitForSelector('.page.graph');
     await page.waitForFunction(() => [...document.querySelectorAll('iframe')].some(f => f.contentWindow && f.contentWindow.graph && document.querySelector('[data-state="ready"]')));
-    const block = await inPage(() => window.ALEXANDRIA.annotations[0].target);
-    equal(await inPage(ref => window.ALEXANDRIA.get(ref), block), null, 'The passage, before');
-    // From the graph's own window, as a graph does it.
+  };
+  // From the graph's own window, as a graph does it.
+  const select = async ref => {
     for (const f of page.frames()) {
-      if (f !== page.mainFrame() && await f.evaluate(() => !!window.graph).catch(() => false)) {
-        await f.evaluate(ref => parent.postMessage({ type: 'graph.select', node: { id: ref, ref, kind: 'passage', title: 'A passage', held: true, degree: 1 } }, '*'), block);
-        break;
-      }
+      if (f === page.mainFrame() || !await f.evaluate(() => !!window.graph).catch(() => false)) continue;
+      await f.evaluate(ref => parent.postMessage({ type: 'graph.select', node: { id: ref, ref, kind: 'passage', title: 'A passage', held: true, degree: 1 } }, '*'), ref);
+      break;
     }
     await page.waitForSelector('.graph-sel .gs-open', { timeout: 5000 });
+  };
+  await check('a marked passage chosen in the Graph opens in the Reader before its chapter was ever read', async () => {
+    await graph();
+    const block = await inPage(() => window.ALEXANDRIA.annotations[0].target);
+    equal(await inPage(ref => window.ALEXANDRIA.get(ref), block), null, 'The passage, before');
+    await select(block);
     if (/null/.test(await page.locator('.graph-sel').innerText())) throw new Error('It says null');
     await page.locator('.graph-sel .gs-open').click();
     await words(two);
     await page.waitForSelector(`[data-block="${block}"].flash, [data-block="${block}"] .flash`);
+  });
+
+  await check('a passage in a chapter of which nothing is known yet opens too', async () => {
+    await graph();
+    await inPage(() => { const A = window.ALEXANDRIA; A.meta.chaptersOnDemand = true; A.texts.length = 0; A.reindex(); }); // as an archive with very many chapters arrives
+    await select(two + ':2');
+    await page.locator('.graph-sel .gs-open').click();
+    await words(two);
+    equal(await inPage(() => location.hash), `#reader/${two}?at=${two}:2`, 'Address');
   });
 
   await check('the last answer opens beside its words in a chapter that has to be brought', async () => {
@@ -156,6 +170,20 @@ try {
     }, { id: two, ...await inPage(() => { const a = window.ALEXANDRIA.annotations[0]; return { block: a.target, quote: a.quote }; }) });
     await page.waitForSelector('.reader-wait', { state: 'attached' });
     await letGo();
+    await page.locator('.summon.answer', { hasText: 'Because it was deep.' }).waitFor({ timeout: 5000 });
+  });
+
+  await check('when that chapter cannot be brought at first, the answer comes with its words', async () => {
+    const url = '**/api/texts/' + two;
+    await page.route(url, r => r.abort());
+    await start('#library');
+    await page.waitForSelector('.page.library');
+    await inPage(async () => { (await import('/ui/js/ask.js')).showLastAnswer(); });
+    const again = page.locator('.live-empty button', { hasText: 'Try again' });
+    await again.waitFor();
+    equal(await page.locator('.summon.answer').count(), 0, 'Answers standing over Try again');
+    await page.unroute(url);
+    await again.click();
     await page.locator('.summon.answer', { hasText: 'Because it was deep.' }).waitFor({ timeout: 5000 });
   });
 
