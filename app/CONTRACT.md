@@ -263,8 +263,14 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 
 ### Imported highlights from other readers
 
-- `POST /api/import/queue` and `POST /api/import` accept Kindle `My Clippings.txt`, Kindle HTML notebook exports, Kobo `KoboReader.sqlite` (always read from a temporary copy, never the device's file), and Readwise CSV exports.
+- `POST /api/import/queue` and `POST /api/import` accept Kindle `My Clippings.txt`, Kindle HTML notebook exports, Kobo `KoboReader.sqlite` (always read from a temporary copy, never the device's file), and Readwise CSV exports. Example completed queue item:
+  `{ "id": "imp-1", "filename": "My Clippings.txt", "state": "done", "highlights": { "format": "kindle-clippings", "source": "kindle", "total": 12, "placed": 9, "waiting": 3, "duplicates": 0, "works": ["w-moby-dick"] } }`
 - Highlights are placed into `notes/<workId>.jsonl` by matching their words (never by location numbers) and deduplicated by `importKey`. Highlights whose book or passage cannot yet be placed wait in `highlights/waiting.jsonl` and are placed automatically when a matching book is imported.
-- `GET /api/import/highlights/waiting` returns `{ total, books: [{ key, title, author, source, matchedWorkId, items: [{ id, quote, note, date, location, reason, source }] }], items }`.
-- `POST /api/import/highlights/reconcile` (`{}` or `{ key, workId }`) re-runs placement across all books or explicitly matches waiting group `key` to `workId`.
-- `DELETE /api/import/highlights/waiting/:id` moves a waiting highlight to `trash/highlights/`; `POST /api/import/highlights/waiting/:id/restore` brings it back.
+- **`GET /api/import/highlights/waiting`** — Example answer:
+  `{ "total": 1, "books": [{ "key": "hb-4a9c2e10b7d1", "title": "Middlemarch", "author": "George Eliot", "source": "kindle", "matchedWorkId": null, "items": [{ "id": "wh-001", "quote": "Miss Brooke had that kind of beauty...", "note": "", "date": "2024-06-03", "location": "40-42", "reason": "book-not-in-library", "source": "kindle" }] }], "items": [{ "id": "wh-001", "key": "hb-4a9c2e10b7d1", "bookTitle": "Middlemarch", "bookAuthor": "George Eliot", "source": "kindle", "quote": "Miss Brooke had that kind of beauty...", "note": "", "date": "2024-06-03", "location": "40-42", "reason": "book-not-in-library", "matchedWorkId": null }] }`
+- **`POST /api/import/highlights/reconcile`** (`{}` or `{ key, workId }`) — Example answer:
+  `{ "placed": 1, "remaining": 0, "works": ["w-middlemarch"] }`
+- **`DELETE /api/import/highlights/waiting/:id`** — Moves a waiting highlight to `trash/highlights/`. Example answer:
+  `{ "ok": true, "id": "wh-001", "trashedTo": "trash/highlights/wh-001-1734880000000-a1b2c3.json" }`
+- **`POST /api/import/highlights/waiting/:id/restore`** — Brings a trashed waiting highlight back. Example answer:
+  `{ "ok": true, "item": { "id": "wh-001", "bookTitle": "Middlemarch", "bookAuthor": "George Eliot", "quote": "Miss Brooke had that kind of beauty..." } }`
