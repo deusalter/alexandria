@@ -32,7 +32,7 @@ node tests/run.mjs reader notes   the suites with these words in their names
 ```
 
 - Every worktree uses its own port and its own archive. Tests take a free port from the system and a temporary archive.
-- Many threads share this computer, and it is the slowest thing we have. **Do not run all the tests here**: GitHub runs every suite on six machines, in about two minutes, each time you push to a pull request. Here, run the suites your change touches.
+- Many threads share this computer, and it is the slowest thing we have. **Do not run all the tests here**: GitHub runs every suite on six machines, once, when your pull request is ready. Here, run the suites your change touches.
 - GitHub has no desktop window and no Windows. If your change touches `desktop/`, or how files are written, moved or locked, also run `desktop`, `durability` and `export-backup` here.
 - Run one browser at a time, close browsers and servers you start, and stop only processes you started.
 - Keep checks quick: wait for a condition, not a fixed time. Split long ones so they run side by side.
@@ -41,7 +41,7 @@ node tests/run.mjs reader notes   the suites with these words in their names
 
 1. One concern per pull request, from a fresh branch off `origin/master`: `area/short-name`. Small and merged beats large and waiting.
 2. Behaviour needs a test. Interface work needs you to look at your own screenshots at 1280×800 and 1920×1080, day and night, in Mordant and at least two other themes. Do not commit screenshots.
-3. Merge `origin/master` into your branch, run `npm run check` and the suites your change touches, and push. Wait for GitHub's checks before you ask for a review. They run again on the exact commit that lands.
+3. Merge `origin/master` into your branch, run `npm run check` and the suites your change touches, and push. Open the pull request as a draft while you still work on it: a draft runs nothing on GitHub. Mark it ready when it is, and GitHub runs every suite once; wait for that before you ask for a review. A later push runs nothing by itself: when your mends are done, ask once with `gh workflow run ci.yml --ref <branch>` (and `windows-desktop.yml` if your change touches files or the desktop). Twenty machines serve everybody, so never ask twice for the same thing. What lands is tested again, all together.
 4. **Two open pull requests per area at most.** Merge before you start more. Keep them under about 1,000 lines; split what is larger.
 5. The description carries one line for each step it works on, from `app/docs/steps.json`, counting from 1: `Step: data 1 finishes` when merging it completes the step for the person using the app, `Step: data 1 part` when it does not. The owner's progress page is drawn from these lines, so only write `finishes` when it is true.
 6. The description says what changes for the person using the app, how you checked it, and what you did not check. Plain sentences.

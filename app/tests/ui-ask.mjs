@@ -230,7 +230,8 @@ try {
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
     const back = () => page.evaluate(async () => (await import('/ui/js/ask.js')).askOpen());
     for (let i = 0; i < 100 && !(await back()); i++) await page.waitForTimeout(50);
-    must((await page.locator('.margin.left .dl-said').innerText()) === before, 'it says something else');
+    const after = await page.locator('.margin.left .dl-said').innerText();
+    must(after === before, 'it says something else: ' + JSON.stringify([before, after]));
     must((await page.locator('.asked').count()) === 1, 'the words are marked twice');
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });

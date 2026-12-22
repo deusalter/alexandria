@@ -7,6 +7,8 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .mbt:active, .mbt[aria-expanded=true] { background: var(--wash-2); }
 .mbt.main { background: var(--ground-ink); color: var(--ground); padding: 0 var(--s-4); }
 .mbt.main:hover { background: color-mix(in srgb, var(--ground-ink) 86%, var(--ground)); }
+.nt-leaf .mbt.main { background: var(--ink); color: var(--leaf); }
+.nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--ink) 86%, var(--leaf)); }
 .mbt.big { height: var(--action-h); font-size: var(--t-3); padding: 0 var(--s-5); }
 .mb-more { white-space: pre; }
 .mind-empty { grid-area: 1 / 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); }
@@ -118,13 +120,14 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-list .nc-hit { padding: var(--s-3) 0; margin-left: var(--s-3); }
 .nc-hit > span { display: block; }
 .nc-t { font: var(--t-3)/1.35 var(--f-you); }
-.nc-list .nc-say { font-size: var(--t-2); line-height: 1.45; color: var(--ground-soft); }
+.nc-list .nc-hit .nc-say { font-size: var(--t-2); line-height: 1.45; color: var(--ground-soft); }
 .nc-say mark { background: none; color: var(--ground-ink); box-shadow: 0 1px 0 var(--accent); }
 .nc-in { font: var(--t-1)/1.5 var(--f-label); color: var(--ground-soft); }
 .nt-leaf { position: relative; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); margin: calc(28 * var(--u)) 0 0; min-width: 0; min-height: 0; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 13%, transparent); overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .nt-side { position: relative; min-height: 0; min-width: 0; }
 /* the daybook */
 .db { scrollbar-width: none; padding: 0 var(--s-6) var(--s-7) 0; position: relative; }
+.db:has(> .mind-empty) { padding: 0; }
 .mind .db-month { margin: var(--s-6) 0 var(--s-4) calc(116 * var(--u)); font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }
 .mind .db-month:first-child { margin-top: var(--s-5); }
 .db-day { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, calc(620 * var(--u))); margin-bottom: var(--s-5); content-visibility: auto; contain-intrinsic-size: auto calc(140 * var(--u)); }
@@ -538,6 +541,16 @@ html[data-theme] .path .pa-why.mk-agent[data-agent] .mk-name { font-size: inheri
 /* The page ends where the path begins. */
 body.on-path #main > .reader-place { position: relative; height: calc(100% - var(--path-h, 0px)); }
 body.on-path #main > :not(.path, .reader-place) { padding-bottom: var(--path-h, 0px); box-sizing: border-box; }
+
+/* a folded chapter: each paragraph left out is a line as long as it is, and opens */
+html .book .shut[data-block] { height: calc(3 * var(--u)); width: calc(100% * var(--long)); margin: calc(5 * var(--u)) 0; padding: 0; text-indent: 0; font-size: 0; line-height: 0; overflow: hidden; background: currentColor content-box; border: solid transparent; border-width: calc(2 * var(--u)) 0; color: var(--ink-soft); opacity: .42; cursor: pointer; box-sizing: content-box; }
+html .book :not(.shut, .text-head) + .shut[data-block] { margin-top: calc(.7 * var(--line)); }
+html .book .shut + [data-block]:not(.shut) { margin-top: calc(.55 * var(--line)); }
+html .book .shut[data-block]::first-letter, html .book .shut[data-block]::first-line { font-size: 0 !important; line-height: 0 !important; padding: 0 !important; margin: 0 !important; }
+html .book .shut[data-block] *, html .book .shut[data-block]::before, html .book .shut[data-block]::after { display: none !important; } /* nothing in it is seen, reached by the keyboard, or has a note standing beside it */
+html .book.verse .stanza.shut[data-block] { margin-inline-start: var(--verse, 0px); max-width: calc(100% - var(--verse, 0px)); }
+html .book .shut[data-block]:is(:hover, :focus-visible) { opacity: 1; color: var(--accent); }
+html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(--p-you); opacity: .9; }
 
 /* a rearrangement is watched: what stays travels, what is new comes in */
 ::view-transition-group(*) { animation-duration: var(--m-3); animation-timing-function: cubic-bezier(.3, .7, .2, 1); }

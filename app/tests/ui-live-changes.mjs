@@ -181,6 +181,26 @@ try {
     await send('DELETE', '/api/annotations/' + await mine.getAttribute('data-a')); await mine.waitFor({ state: 'detached' });
   });
 
+  await check('a note you remove does not come back while it is on its way out, and Undo brings it once, whatever comes from elsewhere', async () => {
+    await start('#reader/' + one); await page.waitForSelector('.page.reader [data-block]');
+    const { annotation: { id } } = await send('POST', '/api/annotations', { textId: one, block: 5, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Out and in again' });
+    const mine = page.locator('.note', { hasText: 'Out and in again' }), made = []; await mine.waitFor();
+    const during = async (url, act, n) => { // what comes while the server's answer is still on its way here
+      let answer; const held = new Promise(done => { answer = done; }), there = new Promise(done => { page.route(url, async r => { const got = act.before ? null : await r.fetch(); done(); await held; await (got ? r.fulfill({ response: got }) : r.continue()); }); });
+      await act(); await there;
+      const { annotation } = await send('POST', '/api/annotations', { textId: one, block: 6, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Meanwhile ' + n }); made.push(annotation.id);
+      await page.locator('.note', { hasText: 'Meanwhile ' + n }).waitFor(); const seen = await mine.count();
+      answer(); await page.locator('.read-status', { hasText: act.said }).waitFor({ state: act.said ? 'visible' : 'attached' }); await page.unroute(url); return seen;
+    };
+    const out = () => mine.getByRole('button', { name: 'Remove' }).press('Enter'); out.before = true; out.said = 'Note removed.';
+    equal([await during('**/api/annotations/' + id + '*', out, 'one'), await mine.count()], [0, 0], 'Removed');
+    const undo = () => page.locator('.read-status button', { hasText: 'Undo' }).press('Enter'); undo.said = '';
+    await during('**/api/annotations/*/restore', undo, 'two'); await mine.first().waitFor(); await page.waitForTimeout(300);
+    equal([await mine.count(), await page.evaluate(() => window.ALEXANDRIA.annotations.filter(a => a.note === 'Out and in again').length)], [1, 1], 'Brought back');
+    for (const x of [id, ...made]) await send('DELETE', '/api/annotations/' + x);
+    for (const x of [id, ...made]) await page.waitForSelector(`.note[data-a="${x}"]`, { state: 'detached' });
+  });
+
   await check('an address that names a passage stays, and so does the passage, whatever comes from elsewhere meanwhile', async () => {
     const { texts: [two] } = await importEpubApi(srv.baseUrl, book('Harbour Lights'), 'harbour.epub');
     for (const [width, block, turned] of [[1280, 9], [820, 10], [1280, 9, true], [820, 10, true]]) { // in a narrow window notes stand among the paragraphs
