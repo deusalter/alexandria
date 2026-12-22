@@ -1683,11 +1683,12 @@ async function printWithElectron(electronBin, htmlPath, pdfPath, statsPath, { pr
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
+    const safeCwd = fsSync.existsSync(APP_DIR) && fsSync.statSync(APP_DIR).isDirectory() ? APP_DIR : os.tmpdir();
     const args = [scriptPath, htmlPath, pdfPath, statsPath];
     if (profileDir) args.push(profileDir);
 
     const child = spawn(electronBin, args, {
-      cwd: APP_DIR,
+      cwd: safeCwd,
       env,
       // Do not open an un-drained stdout pipe; a chatty browser would deadlock once the pipe buffer fills.
       stdio: ['ignore', 'ignore', 'pipe'],
@@ -2110,25 +2111,45 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
 
   try {
     await fs.writeFile(htmlPath, html, 'utf8');
-    const electronBin = requestedEngine === 'playwright' ? null : await resolveElectronBinary(options);
     let engine = 'electron';
-    if (electronBin) {
-      try {
-        await printWithElectron(electronBin, htmlPath, pdfPath, statsPath, {
-          profileDir,
-          deadline,
-          signal,
-          workerScript: options.electronWorker,
-        });
-      } catch (err) {
-        if (
-          requestedEngine === 'electron' ||
-          err?.code === 'PDF_ABORTED' ||
-          err?.code === 'PDF_TIMEOUT' ||
-          signal?.aborted ||
-          deadline - Date.now() < 3000
-        ) {
-          throw err;
+    if (
+      requestedEngine !== 'playwright' &&
+      !options.electronWorker &&
+      !process.env.ALEXANDRIA_PDF_WORKER &&
+      typeof globalThis.__alexandriaPrintPdf === 'function'
+    ) {
+      await globalThis.__alexandriaPrintPdf(htmlPath, pdfPath, statsPath);
+    } else {
+      const electronBin = requestedEngine === 'playwright' ? null : await resolveElectronBinary(options);
+      if (electronBin) {
+        try {
+          await printWithElectron(electronBin, htmlPath, pdfPath, statsPath, {
+            profileDir,
+            deadline,
+            signal,
+            workerScript: options.electronWorker,
+          });
+        } catch (err) {
+          if (
+            requestedEngine === 'electron' ||
+            err?.code === 'PDF_ABORTED' ||
+            err?.code === 'PDF_TIMEOUT' ||
+            signal?.aborted ||
+            deadline - Date.now() < 3000
+          ) {
+            throw err;
+          }
+          engine = 'playwright';
+          await printWithPlaywright(htmlPath, pdfPath, statsPath, {
+            deadline,
+            signal,
+            executablePath: options.executablePath,
+            onBeforePdf: options.onBeforePdf,
+          });
+        }
+      } else {
+        if (requestedEngine === 'electron') {
+          throw makePdfError(503, 'PDF_NO_BROWSER', 'No print browser is available to make your PDF.');
         }
         engine = 'playwright';
         await printWithPlaywright(htmlPath, pdfPath, statsPath, {
@@ -2138,17 +2159,6 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
           onBeforePdf: options.onBeforePdf,
         });
       }
-    } else {
-      if (requestedEngine === 'electron') {
-        throw makePdfError(503, 'PDF_NO_BROWSER', 'No print browser is available to make your PDF.');
-      }
-      engine = 'playwright';
-      await printWithPlaywright(htmlPath, pdfPath, statsPath, {
-        deadline,
-        signal,
-        executablePath: options.executablePath,
-        onBeforePdf: options.onBeforePdf,
-      });
     }
 
     if (signal?.aborted) throw pdfAbortedError(signal.reason);
