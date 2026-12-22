@@ -823,6 +823,25 @@ try {
     if (osReload.light !== osStepBack.light) {
       throw new Error(`Step back (${JSON.stringify(osStepBack)}) disagreed with reload (${JSON.stringify(osReload)}) under followsComputer`);
     }
+    // Switching off followsComputer by pressing D on an agent theme while OS is dark must also keep Step back aligned with reload.
+    await page.evaluate(() => {
+      window.alexandria.direct([
+        { agent: 'claude', verb: 'theme.switch', params: { theme: 'proof', light: 'night' }, reason: 'Proof night.' },
+      ]);
+    });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
+    await page.locator('#stamp .st-back').click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 5000 });
+    const leaveOsStepBack = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
+    await page.waitForTimeout(250);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 6000 });
+    const leaveOsReload = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
+    if (leaveOsStepBack.light !== 'day' || leaveOsReload.light !== leaveOsStepBack.light) {
+      throw new Error(`Leaving followsComputer via D disagreed: stepBack=${JSON.stringify(leaveOsStepBack)} reload=${JSON.stringify(leaveOsReload)}`);
+    }
     await page.emulateMedia({ colorScheme: 'light' });
     await page.click('.choice [data-id="day"]');
   });
