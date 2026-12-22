@@ -23,7 +23,13 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, tags, collections, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line
-  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files append in natural order)
+  manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order
+  manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
+  manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
+  manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
+  .alexandria/undo/<ms-id>.json           undo cache (not backed up); deleting it loses only the undo history
+  .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted
+  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
   memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
   memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
@@ -68,11 +74,18 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/works/:id/texts` | | Ordered chapter list for a work (`{ workId, texts: [...] }`), without chapter text unless `?include=blocks`. |
 | `GET /api/graph` | | Cached real-archive graph (<= 36 groups, <= 6,000 nodes, <= 20,000 edges, `rule`, `left: { chapters }`). Pass `?group=<id>` for full unthinned contents of one group, or `?seed=<n>` for a deterministic rotation. |
 | `GET /api/links?ref=<id>` | | Up to 50 non-`"chapter of"` links touching `ref`, best first: `[{ id, kind, why, provenance, discovery?, here: { ref, start, end, quote }, there: { ref, start, end, quote } }]`. |
-| `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
+| `GET /api/import` | | Current import queue (persisted across reloads, newest last): `{ items: [{ id, filename, state, work?, same?, error? }] }` (`state = waiting\|reading\|done\|same\|failed\|cancelled`) |
+| `GET /api/import/events` | | `text/event-stream`: `snapshot { items }` on connect, then `item { item }` and `removed { id }` as the import queue changes |
+| `POST /api/import` | raw file bytes (EPUB, PDF, DOCX, MD, HTML, TXT) with `x-filename`, or `{ path }` for synchronous import; pass `?queue=1` or `{ folder }` / `{ paths }` / `{ queue: true }` to enqueue non-blocking | `{ work, texts: [ids] }` (200 sync) or `{ item, items }` / `{ collection, total, items }` (202 queued) |
+| `POST /api/import/queue` | raw file bytes with `x-filename` (and optional `x-collections`), or `{ path }` / `{ paths }` / `{ folder, collections?, recursive? }` | `202` with queued `{ item, items }` (or `{ collection, total, items }` for a folder) |
+| `POST /api/import/cancel-all` | optional `{ includeReading? }` | Cancels all waiting queue items; `{ cancelled, items }` |
+| `POST /api/import/:id` | `{ action: 'cancel'\|'retry'\|'replace'\|'keep-both'\|'dismiss' }` | Acts on one queue item (`{ item }`, or `{ ok, id }` on dismiss) |
 | `GET /api/works/:id/cover` | | Cover image bytes for the work |
+| `PUT /api/works/:id/cover` | raw PNG, JPEG, or WebP bytes | Replaces work cover (moving any previous cover to `trash/covers/`), updates `{ file, width, height }` and `spineColor`; `{ work }` |
+| `DELETE /api/works/:id/cover` | | Moves work cover to `trash/covers/` and clears `cover`; `{ work }` |
 | `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |
 | `GET /api/works/:id/source` | | Original imported source file (`source.pdf`, `source.epub`, etc.) with HTTP `Range` support |
-| `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `format`, `rights`, `quotable`) | `{ work }` |
+| `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `binding`, `format`, `rights`, `quotable`) | `{ work }` |
 | `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
 | `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
 | `GET /api/trash` | | `{ items: [{ id, originalId, title, author, trashedAt, notesPreserved }] }` (newest first) |
@@ -81,6 +94,14 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `PATCH /api/annotations/:id` | `{ note?, kind? }` | `{ annotation }` |
 | `DELETE /api/annotations/:id` | | `{ ok }` |
 | `POST /api/manuscripts` | `{ title, kind: 'novel'|'essay' }` | `{ manuscript }` |
+| `PATCH /api/manuscripts/:id` | `{ title?, byline?, targetWords?, dayTarget?, style?, beside? }` | `{ manuscript }` |
+| `GET /api/manuscripts/:id/draft` | | `{ manuscript, texts: { "<nn>": { text, rev } }, nextN, undo: { revs, state } or null }` |
+| `PUT /api/manuscripts/:id/draft` | `{ base: { "<nn>": rev }, order: [{ part, title } or { n, title, summary?, target? }], texts: { "<nn>": text } }` (`texts` carries only changed chapters) | `{ manuscript, revs, words, version? }`, or 409 `{ error, changed: { "<nn>": { text, rev } } }` and nothing written |
+| `PUT /api/manuscripts/:id/undo` | `{ revs, state }` (at most 4 MB) | `{ ok }` |
+| `GET /api/manuscripts/:id/versions` | | `[{ id, at, name, auto, words, chapters }]`, newest first |
+| `POST /api/manuscripts/:id/versions` | `{ name? }` | `{ version }` |
+| `GET /api/manuscripts/:id/versions/:v` | | `{ version, order, texts }` |
+| `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
 | `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text, baseRevision?, expectedRevision? }` (Markdown) | `{ chapter, words, revision }` (or `409` `{ error, conflict: true, currentRevision, currentText }` on stale revision or destination collision) |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
 | `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
@@ -139,6 +160,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 - Imported book markup is reduced to text blocks; no script or style from an EPUB ever reaches the page.
 - Paths from requests are checked so nothing outside the archive is read or written.
 - Nothing invented is shown as yours: a collection with nothing in it is empty, not filled with sample content.
+- In manuscripts, `n` in `ms-<slug>/<nn>` is a chapter's permanent name, never reused even after the chapter moves to trash; the place is the order of `chapters` in `manuscript.json`. A chapter missing from `order` moves to `.trash/` with its words; putting it back in `order` brings it back under the same name. An automatic version is kept before the first change of a sitting (30 minutes idle or since server start) and before any single save that removes more than 200 words from a chapter.
 
 ## Live arrangement (`POST /api/arrange`)
 

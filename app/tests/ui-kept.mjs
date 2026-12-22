@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // What you chose or wrote is still there after a reload, and a book added from the empty Reader opens there.
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), errors = [];
 let srv = null, browser = null;
@@ -13,7 +13,7 @@ try {
 
   await runner.check('a book added from the empty Reader opens in the Reader', async () => {
     await at('#reader');
-    await page.locator('.live-import-input').first().setInputFiles({ name: 'soundings.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub() });
+    await page.locator('.lib-picker').first().setInputFiles({ name: 'soundings.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub() });
     await page.waitForSelector('.page.reader .column .blk', { timeout: 10000 });
   });
 
@@ -72,6 +72,28 @@ try {
     await page.reload();
     await ed.waitFor();
     if (await ed.inputValue() !== 'Nobody remembered who cut it.') throw new Error('Not on the server: ' + await ed.inputValue());
+  });
+  await runner.check('a save that failed is tried again by itself, and one the server refused is not', async () => {
+    const chapters = '**/api/manuscripts/*/chapters/*', ed = page.locator('textarea.live-editor'), error = page.locator('.live-save-mark.is-error');
+    let tries = 0, answer = r => r.abort();
+    await page.route(chapters, r => { if (r.request().method() !== 'PUT') return r.continue(); tries++; return answer(r); });
+    await ed.fill('It was cut in the winter of the salt.');
+    await error.waitFor({ timeout: 5000 });
+    await ed.blur(); // leaving the text is a try as well
+    await waitForCondition(() => tries >= 2, 'a try on leaving the text', 5000); await error.waitFor({ timeout: 5000 });
+    await error.locator('button').focus(); const before = tries;
+    await waitForCondition(() => tries > before, 'a try with nothing typed or clicked', 9000);
+    if (!await error.locator('button').evaluate(b => b === document.activeElement)) throw new Error('A try nobody asked for took the focus from Retry');
+    const arrives = page.waitForResponse(r => /chapters/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 14000 });
+    answer = r => r.continue();
+    await arrives;
+    await page.locator('.live-save-mark.is-saved').waitFor({ timeout: 5000 });
+    answer = r => r.fulfill({ status: 413, contentType: 'application/json', body: '{"error":"Too long."}' });
+    await ed.fill('Nobody asked who had cut it.'); await error.waitFor({ timeout: 5000 });
+    const refused = tries; await page.waitForTimeout(2600);
+    if (tries !== refused) throw new Error('Sent again after the server had refused it');
+    if (await ed.inputValue() !== 'Nobody asked who had cut it.') throw new Error('The words are gone');
+    await page.unroute(chapters); await error.locator('button').click(); await page.locator('.live-save-mark.is-saved').waitFor({ timeout: 5000 });
   });
   await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
 } finally {

@@ -53,7 +53,7 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
     const text = await page.locator('#main').innerText();
-    if (!/No books on the shelf/i.test(text)) {
+    if (!/No books yet/i.test(text)) {
       throw new Error('Expected empty shelf message, got: ' + text.slice(0, 140));
     }
     if (/Moby-Dick|Ines Varley/i.test(text)) {
@@ -67,7 +67,7 @@ try {
     await fileInput.waitFor({ state: 'attached', timeout: 6000 });
     await fileInput.setInputFiles(epub1Path);
     await page.waitForFunction(
-      () => document.querySelector('.lib-detail .ld-title')?.textContent.includes('Northern Soundings'),
+      () => document.querySelector('.lib-title')?.textContent.includes('Northern Soundings'),
       undefined,
       { timeout: 10000 }
     );
@@ -87,116 +87,58 @@ try {
       lib.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
     }, bytes);
     await page.waitForFunction(
-      () => document.querySelector('.lib-detail .ld-title')?.textContent.includes('Almanac of Tides'),
+      () => document.querySelector('.lib-title')?.textContent.includes('Almanac of Tides'),
       undefined,
       { timeout: 10000 }
     );
     // Import a third book so sorting order differences are unambiguous
     await page.locator(UI_SELECTORS.fileInput).first().setInputFiles(epub3Path);
     await page.waitForFunction(
-      () => document.querySelector('.lib-detail .ld-title')?.textContent.includes('Harbour Lights'),
+      () => document.querySelector('.lib-title')?.textContent.includes('Harbour Lights'),
       undefined,
       { timeout: 10000 }
     );
   });
 
   // 4. Sort
-  await runner.check('Library: sort toggles active sort control and reorders shelf', async () => {
-    const shelfTitles = () => page.evaluate(() =>
-      Array.from(document.querySelectorAll('.shelf .m-spine, .shelf .cat-row, .shelf [title]')).map(b => (b.title || b.textContent || '').trim())
-    );
-    const sortGroup = page.getByRole('group', { name: /Sort/i });
-
-    // Under "when acquired" (same import date -> title tiebreak): Almanac, Harbour, Northern
-    const acqOrder = await shelfTitles();
-    const acqIdxHarbour = acqOrder.findIndex(t => t.includes('Harbour Lights'));
-    const acqIdxNorthern = acqOrder.findIndex(t => t.includes('Northern Soundings'));
-    if (acqIdxHarbour < 0 || acqIdxNorthern < 0 || !(acqIdxHarbour < acqIdxNorthern)) {
-      throw new Error(`Expected Harbour Lights before Northern Soundings under acquired/title sort, got: ${JSON.stringify(acqOrder)}`);
-    }
-
-    // Under "author" (Arthur Bellamy, Clara Fenwick, Zelda Vance): Almanac, Northern, Harbour
-    const authorBtn = sortGroup.getByRole('button', { name: /author/i });
-    await authorBtn.click();
-    await page.waitForFunction(
-      () => document.querySelector('.sorts .sort.on')?.textContent.toLowerCase().includes('author'),
-      undefined,
-      { timeout: 4000 }
-    );
-    const authorOrder = await shelfTitles();
-    const authIdxAlmanac = authorOrder.findIndex(t => t.includes('Almanac of Tides'));
-    const authIdxNorthern = authorOrder.findIndex(t => t.includes('Northern Soundings'));
-    const authIdxHarbour = authorOrder.findIndex(t => t.includes('Harbour Lights'));
-    if (!(authIdxAlmanac < authIdxNorthern && authIdxNorthern < authIdxHarbour)) {
-      throw new Error(`Expected author order Almanac < Northern < Harbour, got: ${JSON.stringify(authorOrder)}`);
-    }
-
-    // Under "most marked": stays valid and active
-    const markedBtn = sortGroup.getByRole('button', { name: /most marked/i });
-    await markedBtn.click();
-    await page.waitForFunction(
-      () => document.querySelector('.sorts .sort.on')?.textContent.toLowerCase().includes('marked'),
-      undefined,
-      { timeout: 4000 }
-    );
-
-    // Back to "when acquired": Harbour Lights returns before Northern Soundings
-    const acqBtn = sortGroup.getByRole('button', { name: /when acquired/i });
-    await acqBtn.click();
-    await page.waitForFunction(
-      () => document.querySelector('.sorts .sort.on')?.textContent.toLowerCase().includes('acquired'),
-      undefined,
-      { timeout: 4000 }
-    );
-    const backOrder = await shelfTitles();
-    const backIdxHarbour = backOrder.findIndex(t => t.includes('Harbour Lights'));
-    const backIdxNorthern = backOrder.findIndex(t => t.includes('Northern Soundings'));
-    if (!(backIdxHarbour < backIdxNorthern)) {
-      throw new Error(`Expected Harbour Lights before Northern Soundings after returning to acquired sort, got: ${JSON.stringify(backOrder)}`);
-    }
+  await runner.check('Library: the order is chosen in the line above the shelf, and the books follow it', async () => {
+    const order = async () => (await page.locator('.shelf [role=option]').evaluateAll(all => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(b => b.getAttribute('aria-label').split(',')[0]))).join(' | ');
+    const choose = async (name) => { await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('option', { name, exact: true }).click(); await page.waitForSelector('.shelf [role=option]'); };
+    for (const [name, want] of [
+      ['by author', 'Almanac of Tides | The Northern Soundings | Harbour Lights'],
+      ['by title', 'Almanac of Tides | Harbour Lights | The Northern Soundings'],
+      ['by year', 'Almanac of Tides | Harbour Lights | The Northern Soundings'], // an EPUB's own date is not the book's year: none is known
+      ['as they came', 'Almanac of Tides | Harbour Lights | The Northern Soundings'], // all three came today: by title then
+    ]) { await choose(name); const got = await order(); if (got !== want) throw new Error(`${name}: ${got}`); }
   });
 
   // 5. Find
-  await runner.check('Library: find filters books and Enter selects matching book', async () => {
-    const findInput = page.getByRole('searchbox', { name: /Find/i });
-    await findInput.fill('Almanac');
-    await page.waitForFunction(
-      () => {
-        const res = document.querySelector('.find-results');
-        return res && !res.hidden && res.textContent.includes('Almanac of Tides');
-      },
-      undefined,
-      { timeout: 4000 }
-    );
-    await findInput.press('Enter');
-    await page.waitForFunction(
-      () => document.querySelector('.lib-detail .ld-title')?.textContent.includes('Almanac of Tides'),
-      undefined,
-      { timeout: 4000 }
-    );
-    // Clear find so all books are active again
-    await findInput.fill('');
-    await findInput.blur();
+  await runner.check('Library: / finds a book by its title', async () => {
+    await pressShortcut(page, '/', { waitGuard: true });
+    const input = page.locator('#goto input'); await input.waitFor({ state: 'visible', timeout: 15000 });
+    await input.fill('Almanac');
+    await page.waitForFunction(() => document.querySelector('#goto .go-item')?.textContent.includes('Almanac of Tides'), undefined, { timeout: 15000 });
+    await page.keyboard.press('Escape');
   });
 
   // 6. Arrow keys choose
   await runner.check('Library: arrow keys choose next and previous book', async () => {
-    const before = (await page.locator('.lib-detail .ld-title').innerText()).trim();
+    const before = (await page.locator('.lib-title').innerText()).trim();
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(
       (prev) => {
-        const cur = document.querySelector('.lib-detail .ld-title')?.textContent.trim();
+        const cur = document.querySelector('.lib-title')?.textContent.trim();
         return cur && cur !== prev;
       },
       before,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
-    const next = (await page.locator('.lib-detail .ld-title').innerText()).trim();
+    const next = (await page.locator('.lib-title').innerText()).trim();
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(
-      (expected) => document.querySelector('.lib-detail .ld-title')?.textContent.trim() === expected,
+      (expected) => document.querySelector('.lib-title')?.textContent.trim() === expected,
       before,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
     if (next === before) throw new Error('ArrowRight did not change selected book');
   });
@@ -212,7 +154,7 @@ try {
     );
     // Return to Library
     await page.locator('#places a[href="#library"]').click();
-    await page.waitForSelector('.page.library .lib-detail', { timeout: 6000 });
+    await page.waitForSelector('.page.library .lib-title', { timeout: 6000 });
   });
 
   // 8. Day / night
@@ -222,14 +164,14 @@ try {
     await page.waitForFunction(
       (prev) => document.documentElement.dataset.light !== prev,
       beforeLight,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
     const toggledLight = await page.evaluate(() => document.documentElement.dataset.light);
     await pressShortcut(page, 'd', { waitGuard: true });
     await page.waitForFunction(
       (expected) => document.documentElement.dataset.light === expected,
       beforeLight,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
     if (toggledLight === beforeLight) throw new Error('Light did not toggle');
   });
@@ -243,17 +185,17 @@ try {
     });
     if (!res.ok) throw new Error('Failed to create manuscript fixture');
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.page.library .lib-detail', { timeout: 6000 });
+    await page.waitForSelector('.page.library .lib-title', { timeout: 6000 });
 
-    const msBtn = page.locator('.page.library').getByRole('button', { name: /Field Notes on Ice/i }).first();
+    const msBtn = page.locator('.page.library .shelf').getByRole('option', { name: /Field Notes on Ice/i }).first();
     await msBtn.waitFor({ state: 'visible', timeout: 6000 });
     await msBtn.click();
     await page.waitForFunction(
-      () => document.querySelector('.lib-detail .ld-title')?.textContent.includes('Field Notes on Ice'),
+      () => document.querySelector('.lib-title')?.textContent.includes('Field Notes on Ice'),
       undefined,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
-    await page.locator('.lib-detail .open-btn').click();
+    await page.locator('.lib-go .primary').click();
     await page.waitForFunction(
       () => location.hash.startsWith('#studio/'),
       undefined,

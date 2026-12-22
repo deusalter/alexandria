@@ -374,10 +374,11 @@ export function parseQuotationMarkers(markdown) {
     let placement = 'standalone';
 
     if (beforeOnLine.trimStart().startsWith('>')) {
-      // Marker sits at the end of the last line of a blockquote: collect ALL contiguous preceding '>' lines.
-      placement = 'inline-block';
+      // Marker sits at the end of a '>' blockquote line.
+      // Check if an inline quotation (“...” [@k, 1]) was pasted inside a single blockquote line first.
       const linesBefore = text.slice(prevMarkerEnd, lineStart).replace(/\r?\n$/, '').split(/\r?\n/);
-      const bqLines = [beforeOnLine.replace(/^\s*>\s?/, '')];
+      const currentBqLine = beforeOnLine.replace(/^\s*>\s?/, '');
+      const bqLines = [currentBqLine];
       if (lineStart > prevMarkerEnd) {
         for (let idx = linesBefore.length - 1; idx >= 0; idx--) {
           if (/^\s*>/.test(linesBefore[idx])) {
@@ -387,10 +388,21 @@ export function parseQuotationMarkers(markdown) {
           }
         }
       }
-      extractedQuote = bqLines
-        .join('\n')
-        .replace(/\s*\[[^\]]*@[^\]]*\]\s*$/, '')
-        .trim();
+      const withoutTrailingCite = currentBqLine.replace(/\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/, '').trim();
+      const inlineInsideBq =
+        bqLines.length === 1 && /[”»"]$/.test(withoutTrailingCite)
+          ? extractLastQuotedSpan(currentBqLine)
+          : null;
+      if (inlineInsideBq != null) {
+        placement = 'inline';
+        extractedQuote = inlineInsideBq;
+      } else {
+        placement = 'inline-block';
+        extractedQuote = bqLines
+          .join('\n')
+          .replace(/\s*\[[^\]]*@[^\]]*\]\s*$/, '')
+          .trim();
+      }
     } else if (beforeOnLine.trim()) {
       // Inline marker after text on the same line (may wrap across lines within the same paragraph)
       placement = 'inline';
