@@ -18,7 +18,7 @@ const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 // { width(), style(), styles(), restyle(id), works() -> [{ id }], missing() -> [key], uses(key) -> [{ from, to }], see(place), cite(key), read(workId), changed(), say(text, act), onClose(from) }
 export function makeSources(given) {
   const o = { works: () => [], missing: () => [], uses: () => [], changed: async () => {}, onClose() {}, say: tell, ...given };
-  let open = false, unfinished = false, busy = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false;
+  let open = false, unfinished = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false, turn = 0;
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find or add a source', placeholder: 'Find, DOI or ISBN', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'src-list' });
   const styled = h('div', { class: 'src-style' }), top = h('div', { class: 'pp-top' }, field, styled), rows = h('div', { class: 'pp-list', id: 'src-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Sources' });
   const file = h('input', { type: 'file', multiple: true, hidden: true, accept: '.bib,.ris,.json,.zip,.csl,.txt', onchange: () => { bring([...file.files]); file.value = ''; } });
@@ -29,7 +29,7 @@ export function makeSources(given) {
   o.host.append(el);
   function tell(text, then) { said.replaceChildren(text + (then ? ' ' : ''), then ? h('button', { type: 'button', class: 'word', onclick: () => { said.replaceChildren(); then.fn(); } }, then.word) : ''); }
 
-  const once = (fn) => async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } }; // a second press while the first is at work does nothing
+  const once = (fn) => { let busy = false; return async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } }; }; // a second press while the first is at work does nothing
   const load = async () => { await keeping; list = (await o.api('GET', STORE)).sources; if (draft) list.push(draft); };
   const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
   const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
@@ -73,7 +73,7 @@ export function makeSources(given) {
 
   // ---- one of them, open ----
   function expand(id, focus = true) {
-    if (chosen === id && entry && focus) { entry.open(); return; } for (const x of shown) if (x.el.classList.contains('open')) { x.el.classList.remove('open'); x.el.querySelector('.src-open')?.remove(); }
+    if (chosen === id && entry && focus) { entry.open(); return; } turn++; for (const x of shown) if (x.el.classList.contains('open')) { x.el.classList.remove('open'); x.el.querySelector('.src-open')?.remove(); }
     const it = shown.find((x) => x.id === id && x.r); if (!it) return; leave(); chosen = id; if (draft && id !== draft.id && !draft.touched) { list = list.filter((x) => x !== draft); const i = shown.findIndex((x) => x.id === draft.id); if (i >= 0) { shown[i].el.remove(); shown.splice(i, 1); on = -1; select(shown.indexOf(it)); } draft = null; tally(); }
     const s = it.r.s, uses = o.uses(it.r.key), work = it.r.workId; let at = -1;
     entry = makeEntry(s, { change: (f, v) => mend(it.id, { [f]: v }), done: () => field.focus({ preventScroll: true }) }); entry.id = id;
@@ -99,14 +99,15 @@ export function makeSources(given) {
   const add = once(async (what) => { try { const { source } = await o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true }); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
   const take = once(async (workId) => { try { const { source } = await o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {}); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } });
   // Without a title there is nothing to keep yet: it stands open in the list until it has one.
-  function fresh(what = {}) { if (what.title) return add(what); if (draft?.touched) { field.value = ''; draw(draft.id); entry?.open('title'); return; } if (draft) list = list.filter((x) => x !== draft); const { id: wanted } = what; draft = { id: 'new ' + ++news, type: 'book', wanted }; list.push(draft); field.value = ''; unfinished = false; draw(draft.id); entry?.open('author'); }
+  function fresh(what = {}) { turn++; if (what.title) return add(what); if (draft?.touched) { field.value = ''; draw(draft.id); entry?.open('title'); return; } if (draft) list = list.filter((x) => x !== draft); const { id: wanted } = what; draft = { id: 'new ' + ++news, type: 'book', wanted }; list.push(draft); field.value = ''; unfinished = false; draw(draft.id); entry?.open('author'); }
   const remove = once(async (id) => {
+    turn++;
     // A new one whose title is just being kept is taken away after that, like any other.
     const drop = () => { list = list.filter((x) => x !== draft); draft = null; return true; }; let never = draft?.id === id && !draft.title && drop();
     try { if (!never) await keep(async () => { if (draft?.id === id) never = drop(); else await o.api('DELETE', STORE + '/' + encodeURIComponent(renamed.get(id) || id)); }); } catch (e) { return o.say('It could not be removed. ' + e.message); }
     unsent.delete(id); entry = null; if (never) { chosen = null; draw(); field.focus({ preventScroll: true }); return; }
     const s = list.find((x) => x.id === (renamed.get(id) || id)); list = list.filter((x) => x !== s); chosen = null; await o.changed(); draw(); field.focus({ preventScroll: true });
-    const undo = { word: 'Undo', fn: once(async () => { try { await o.api('POST', STORE, s); } catch (e) { o.say('It could not be put back. ' + e.message, undo); return; } await load(); await o.changed(); draw(s.id); }) }; o.say('Removed.', undo);
+    const undo = { word: 'Undo', fn: once(async () => { const mine = ++turn; try { await o.api('POST', STORE, s); } catch (e) { o.say('It could not be put back. ' + e.message, undo); return; } await load(); await o.changed(); if (dead) return; if (turn === mine) draw(s.id); else if (!chosen) draw(); else tally(); }) }; o.say('Removed.', undo);
   });
 
   // ---- bringing them in ----
@@ -129,7 +130,7 @@ export function makeSources(given) {
   el.addEventListener('drop', (e) => { el.classList.remove('over'); if (e.dataTransfer.files.length) { e.preventDefault(); bring([...e.dataTransfer.files]); } });
 
   // ---- by keyboard ----
-  field.addEventListener('input', () => { chosen = null; draw(); });
+  field.addEventListener('input', () => { turn++; chosen = null; draw(); });
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { if (o.page && e.target === field && !field.value) return; e.preventDefault(); e.stopPropagation(); if (e.target === field && field.value) { field.value = ''; draw(); } else if (e.target !== field) field.focus({ preventScroll: true }); else close(); return; }
     if (e.target !== field) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
