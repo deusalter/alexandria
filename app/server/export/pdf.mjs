@@ -668,16 +668,16 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       if (firstOver >= kids.length) return { action: 'none' };
       const overEl = kids[firstOver];
       const trailing = kids.slice(firstOver + 1);
-      // Try splitting the overflowing child if it's a <p>
-      if (overEl.tagName === 'P') {
-        const subSplit = splitParagraphToFit(overEl, maxBottom, forceSplit ? 1 : 2, forceSplit ? 1 : 2, 'cont-para');
-        if (subSplit.action === 'split') {
-          const restBq = document.createElement('blockquote');
-          restBq.className = 'flow-block quote-cont';
-          restBq.appendChild(subSplit.restEl);
-          for (const t of trailing) restBq.appendChild(t);
-          return { action: 'split', restEl: restBq };
-        }
+      // Try splitting the overflowing child recursively (<p>, .verse, <ul>/<ol>, <pre>, nested <blockquote>)
+      const subSplit = overEl.tagName === 'P'
+        ? splitParagraphToFit(overEl, maxBottom, forceSplit ? 1 : 2, forceSplit ? 1 : 2, 'cont-para')
+        : splitBlockToFit(overEl, maxBottom, forceSplit);
+      if (subSplit.action === 'split') {
+        const restBq = document.createElement('blockquote');
+        restBq.className = 'flow-block quote-cont';
+        restBq.appendChild(subSplit.restEl);
+        for (const t of trailing) restBq.appendChild(t);
+        return { action: 'split', restEl: restBq };
       }
       if (firstOver > 0) {
         const restBq = document.createElement('blockquote');
@@ -1645,17 +1645,18 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
     const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
     const blocks = stripDuplicateChapterHeading(rawBlocks, ch.title);
     const chDisplayTitle = ch.title ? (smartTypography ? smartenText(ch.title) : ch.title) : '';
-    const runningLabel = chDisplayTitle || `Chapter ${chOrder}`;
+    const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
+    const untitledLabel = isNovel ? `Chapter ${toRoman(chOrder).toUpperCase()}` : `Chapter ${chOrder}`;
+    const runningLabel = chDisplayTitle || untitledLabel;
 
     const ctx = createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources });
     const flowHtml = renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn });
     totalFootnotes += ctx.footnotes.length;
 
-    const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
     const numLine = isNovel && chDisplayTitle && !/^chapter\b/i.test(chDisplayTitle)
       ? `<p class="ch-num">Chapter ${toRoman(chOrder)}</p>`
       : '';
-    const titleLine = `<h1>${escapeXml(chDisplayTitle || (isNovel ? `Chapter ${toRoman(chOrder).toUpperCase()}` : `Chapter ${chOrder}`))}</h1>`;
+    const titleLine = `<h1>${escapeXml(chDisplayTitle || untitledLabel)}</h1>`;
 
     const fnTemplates = ctx.footnotes
       .map((fn) => {

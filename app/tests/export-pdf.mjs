@@ -239,6 +239,36 @@ try {
     assert.ok(res.placedWords >= res.wordCount - syntaxTokens, `Lost words during pagination: placed ${res.placedWords} < expected ${res.wordCount - syntaxTokens}`);
   });
 
+  await check('Print PDF splits multi-page poems and lists nested inside blockquotes without clipping', async () => {
+    const nestedId = 'ms-nested-blocks';
+    const nestedDir = safeResolve(tmpDir, 'manuscripts', nestedId);
+    await atomicWriteJson(safeResolve(nestedDir, 'manuscript.json'), {
+      id: nestedId,
+      title: 'Quoted Verse and Lists',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: '', file: '01-quoted-poem.md' },
+        { n: 2, title: 'Quoted List', file: '02-quoted-list.md' },
+      ],
+    });
+    const quotedPoem = Array.from({ length: 70 }, (_, i) => `> | Quoted stanza line ${i + 1} stays inside the book margin.`).join('\n');
+    const quotedList = Array.from({ length: 70 }, (_, i) => `> - Quoted list item ${i + 1} continues onto the next page cleanly.`).join('\n');
+    await fs.writeFile(safeResolve(nestedDir, '01-quoted-poem.md'), quotedPoem, 'utf8');
+    await fs.writeFile(safeResolve(nestedDir, '02-quoted-list.md'), quotedList, 'utf8');
+
+    const res = await exportManuscriptPdf(tmpDir, nestedId, {
+      trimSize: '6x9',
+      includeHalfTitle: false,
+      rectoChapters: false,
+    });
+
+    assert.equal(res.overflowSheets, 0, `Expected 0 overflowing sheets for nested blockquote blocks, got ${res.overflowSheets}`);
+    assert.ok(res.pageCount >= 4, `Expected >= 4 pages for 70-line quoted poem + 70-item quoted list, got ${res.pageCount}`);
+    assert.equal(res.chapterStarts[0].title, 'Chapter I', 'Untitled novel chapter running head should use Roman numerals');
+    // Subtract `>` and `|` / `-` Markdown markers (2 per line * 140 lines = 280)
+    assert.ok(res.placedWords >= res.wordCount - 280, `Lost words in quoted poem/list: placed ${res.placedWords} < expected ${res.wordCount - 280}`);
+  });
+
   await check('Print PDF rejects invalid path traversal manuscript id', async () => {
     await assert.rejects(
       () => exportManuscriptPdf(tmpDir, '../books/w-moby-dick'),
