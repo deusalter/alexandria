@@ -162,6 +162,9 @@ try {
     await ask('@claude Where?');
     await page.waitForFunction(() => /second chapter/.test(document.querySelector('.dl-spread .dl-said')?.innerText || ''));
     await rests();
+    // Make sure the server's corpus index holds this earlier turn before the next exchange runs.
+    await lookAgain();
+    await page.evaluate(async () => (await import('/ui/js/archive.js')).refresh());
     await page.keyboard.press('Escape');
     await slip.waitFor();
     must(
@@ -203,21 +206,41 @@ try {
     await rests();
   });
 
-  await runner.check('closed, it stays in the margin in a few words; words not sent are kept; it opens again', async () => {
-    await line.fill('Half a thought');
-    await page.keyboard.press('Escape');
-    const gloss = page.locator('.margin.left .gloss');
-    await gloss.waitFor();
-    must((await slip.count()) === 0 && /It goes on/.test(await gloss.innerText()), 'the gloss');
-    await gloss.locator('button').click();
-    await slip.waitFor();
-    must((await gloss.count()) === 0 && (await wordsOf()).length > 0, 'it did not open where it was');
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
-    await page.keyboard.press('@');
-    must((await line.inputValue()) === 'Half a thought', 'the words you had not sent are gone');
-    await line.fill('');
-    await page.keyboard.press('Escape');
+  await runner.check('closed, it stays in the margin in a few words; words not sent are kept; it opens right the first time even if the full fetch is held back', async () => {
+    // Hold back /api/conversations/* so a stale A.summons entry cannot be masked by whole() catching up.
+    let releaseWhole = null;
+    let wholeCalled = 0;
+    const holdWhole = async route => {
+      wholeCalled += 1;
+      await new Promise(done => (releaseWhole = done));
+      await route.continue();
+    };
+    await page.route('**/api/conversations/*', holdWhole);
+    try {
+      await line.fill('Half a thought');
+      await page.keyboard.press('Escape');
+      const gloss = page.locator('.margin.left .gloss');
+      await gloss.waitFor();
+      must((await slip.count()) === 0 && /It goes on/.test(await gloss.innerText()), 'the gloss');
+      await gloss.locator('button').click();
+      await slip.waitFor();
+      const opened = await page.locator('.margin.left .dl-said').innerText();
+      must(
+        /And then\?/.test(opened) && /It goes on\./.test(opened),
+        `opened with older turns while /api/conversations/* was held back: ${opened}`,
+      );
+      must(wholeCalled === 0, `expected newest turns already in A.summons without calling whole(), got ${wholeCalled} fetch`);
+      must((await gloss.count()) === 0 && (await wordsOf()).length > 0, 'it did not open where it was');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await page.keyboard.press('@');
+      must((await line.inputValue()) === 'Half a thought', 'the words you had not sent are gone');
+      await line.fill('');
+      await page.keyboard.press('Escape');
+    } finally {
+      if (releaseWhole) releaseWhole();
+      await page.unroute('**/api/conversations/*', holdWhole);
+    }
   });
 
   await runner.check('a new theme leaves the dialogue open where it was, though the Reader has written its address meanwhile', async () => {

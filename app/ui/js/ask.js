@@ -1,6 +1,6 @@
 /* Asking an agent. A question is asked beside what it is about, the answer comes back there, and the two grow down
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
-import { A, AGENTS, agentName, api, refresh } from './archive.js';
+import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
 import { on } from './bus.js';
 import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
@@ -313,6 +313,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     draw(o);
     if (attended) o.view.focus();
     remember(o);
+    if (o.id && o.turns.length) putSummons(o.id, snapshot(o));
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) return;
     if (o.at.P && o.at.P.col.isConnected && turn.text) leave(o);
@@ -381,7 +382,9 @@ export function glossOf(s) {
 function openThread(s, el) {
   const P = pageAt(el) || marginPage(), item = P && P.items.left.find(i => i.el === el);
   closeAsk();
-  const a = s.anchor || {}, saved = A.get(s.id) || s, known = item && item.anchor && item.anchor.closest('[data-block]');
+  const a = s.anchor || {}, listed = A.get(s.id);
+  const saved = listed && !(Array.isArray(s.turns) && s.turns.length > turnsOf(listed).length) ? listed : s;
+  const known = item && item.anchor && item.anchor.closest('[data-block]');
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
@@ -398,8 +401,30 @@ async function whole(o) {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id) return;
     o.turns = c.turns; o.crux = c.crux;
+    putSummons(c.id, c);
     if (open === o) draw(o);
   } catch (e) { console.error(e); } // what the list had of it is there
+}
+
+/** The conversation in the shape A.summons holds, with its full newest turns and crux. */
+function snapshot(o) {
+  const { about } = o, existing = A.get(o.id) || {};
+  const firstYou = o.turns.find(t => t.by === 'you');
+  const firstAgent = o.turns.find(t => t.by !== 'you' && t.text) || o.turns.find(t => t.by !== 'you');
+  const anchor = existing.anchor || (about.P
+    ? { textId: about.textId, block: about.blockId, quote: about.quote }
+    : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
+  return {
+    ...existing,
+    id: o.id,
+    agent: (firstAgent && firstAgent.by) || existing.agent || o.view.agent,
+    anchor,
+    prompt: firstYou ? firstYou.text : (existing.prompt || ''),
+    response: firstAgent && firstAgent.text ? firstAgent.text.split(/\n{2,}/) : (existing.response || []),
+    followups: o.turns.slice(2).map(t => ({ who: t.by, text: t.text })),
+    turns: o.turns.map(t => ({ ...t })),
+    crux: o.crux || null,
+  };
 }
 
 function remember(o) {
