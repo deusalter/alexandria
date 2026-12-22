@@ -54,6 +54,7 @@ function foldPunct(str) {
   return stripSoftHyphens(String(str || ''))
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFC')
     .replace(/[’‘ʼ`´]/g, "'")
     .replace(/[“”„«»]/g, '"')
     .replace(/[—–‐‑−]/g, '-')
@@ -1082,9 +1083,11 @@ function buildFoldedIndex(raw) {
     let folded = ch
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
+      .normalize('NFC')
       .replace(/[’‘ʼ`´]/g, "'")
       .replace(/[“”„«»]/g, '"')
       .replace(/[—–‐‑−]/g, '-')
+      .replace(/…/g, '...')
       .toLowerCase();
     if (!folded) continue;
     for (let k = 0; k < folded.length; k++) {
@@ -1124,27 +1127,50 @@ function yieldLoop() {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
+const UNSPACED_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const HANGUL_CHAR_RE = /\p{Script=Hangul}/u;
+const UNSPACED_OR_HANGUL_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
 function findQuoteInBlock(blockText, quote, { allowFuzzy = true, qFold = null, qToks = null } = {}) {
   if (!blockText || !quote) return null;
 
   // Pass 1: exact normalized string match (smart quotes, dashes, diacritics, whitespace folded)
-  // Respect word boundaries so short highlights like "war" do not land inside "toward".
+  // Respect word boundaries on space-delimited scripts so short highlights like "war" do not land inside "toward",
+  // while allowing Chinese/Japanese substrings and Korean phrases ending before an attached particle.
   const isWordChar = (ch) => Boolean(ch && /[\p{L}\p{N}]/u.test(ch));
   const bFold = buildFoldedIndex(blockText);
   const qf = qFold || buildFoldedIndex(quote);
   if (qf.norm.length >= 2) {
-    const startsWord = isWordChar(qf.norm[0]);
-    const endsWord = isWordChar(qf.norm[qf.norm.length - 1]);
+    const firstCh = qf.norm[0];
+    const lastCh = qf.norm[qf.norm.length - 1];
+    const startsWord = isWordChar(firstCh);
+    const endsWord = isWordChar(lastCh);
+    const firstUnspaced = UNSPACED_SCRIPT_RE.test(firstCh);
+    const lastUnspaced = UNSPACED_SCRIPT_RE.test(lastCh);
+    const lastHangul = HANGUL_CHAR_RE.test(lastCh);
     let from = 0;
     while (from <= bFold.norm.length - qf.norm.length) {
       const idx = bFold.norm.indexOf(qf.norm, from);
       if (idx === -1) break;
       const start = bFold.mapStart[idx];
       const end = bFold.mapEnd[idx + qf.norm.length - 1];
-      const leftOk = !startsWord || start === 0 || !isWordChar(blockText[start - 1]);
-      const rightOk = !endsWord || end >= blockText.length || !isWordChar(blockText[end]);
+      const prevCh = start > 0 ? blockText[start - 1] : '';
+      const nextCh = end < blockText.length ? blockText[end] : '';
+      const leftOk =
+        !startsWord ||
+        !prevCh ||
+        !isWordChar(prevCh) ||
+        firstUnspaced ||
+        UNSPACED_SCRIPT_RE.test(prevCh);
+      const rightOk =
+        !endsWord ||
+        !nextCh ||
+        !isWordChar(nextCh) ||
+        lastUnspaced ||
+        UNSPACED_SCRIPT_RE.test(nextCh) ||
+        (lastHangul && HANGUL_CHAR_RE.test(nextCh) && qf.norm.length >= 2);
       if (leftOk && rightOk) {
-        return { start, end, score: 1.0, matchedQuote: blockText.slice(start, end) };
+        return { start, end, score: 1.0, matchedQuote: blockText.slice(start, end), fuzzy: false };
       }
       from = idx + 1;
     }
@@ -1168,7 +1194,7 @@ function findQuoteInBlock(blockText, quote, { allowFuzzy = true, qFold = null, q
       if (match) {
         const start = bToks[i].start;
         const end = bToks[i + qt.length - 1].end;
-        return { start, end, score: 0.98, matchedQuote: blockText.slice(start, end) };
+        return { start, end, score: 0.98, matchedQuote: blockText.slice(start, end), fuzzy: false };
       }
     }
   }
@@ -1204,7 +1230,7 @@ function findQuoteInBlock(blockText, quote, { allowFuzzy = true, qFold = null, q
         if (ratio >= 0.85 && (!best || ratio > best.score)) {
           const start = bToks[startOff].start;
           const end = bToks[endIdx].end;
-          best = { start, end, score: ratio, matchedQuote: blockText.slice(start, end) };
+          best = { start, end, score: ratio, matchedQuote: blockText.slice(start, end), fuzzy: true };
         }
       }
     }
@@ -1236,15 +1262,18 @@ function chapterWordCoverage(wordSet, qUniqueWords) {
 function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
   if (!quote || !quote.trim() || !workIndex || !workIndex.chapters.length) return null;
 
-  const qFold = buildFoldedIndex(quote);
+  const qFold = buildFoldedIndex(String(quote).normalize('NFC'));
   const qToks = tokenizeWithSpans(quote);
   if (qToks.length === 0 && qFold.norm.length < 2) return null;
 
   const qUniqueWords = [...new Set(qToks.map((t) => t.word))];
-  const canFuzzy = allowFuzzy && qToks.length >= 8;
+  const isUnspacedOrHangul = UNSPACED_OR_HANGUL_RE.test(qFold.norm);
+  const canFuzzy = allowFuzzy && qToks.length >= 8 && !isUnspacedOrHangul;
 
-  // Work-level fast reject: O(k) word-set lookup skips absent books in microseconds!
-  if (qUniqueWords.length > 0) {
+  // Work-level fast reject:
+  // - For space-delimited scripts: O(k) word-set lookup skips absent books in microseconds.
+  // - For CJK/Hangul/unspaced scripts: check folded chapter text directly so substrings & particles match cleanly.
+  if (!isUnspacedOrHangul && qUniqueWords.length > 0) {
     if (canFuzzy) {
       if (chapterWordCoverage(workIndex.workWordSet, qUniqueWords) < 0.82) return null;
     } else {
@@ -1261,7 +1290,13 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
   const fuzzyChapters = [];
 
   for (const ch of workIndex.chapters) {
-    if (qUniqueWords.length > 0) {
+    if (isUnspacedOrHangul) {
+      if (qFold.norm.length >= 2 && !ch.foldedAll.includes(qFold.norm)) {
+        // Check if multi-block match is possible when the opening snippet appears in this chapter
+        const probe = qFold.norm.slice(0, Math.min(8, qFold.norm.length));
+        if (!probe || !ch.foldedAll.includes(probe)) continue;
+      }
+    } else if (qUniqueWords.length > 0) {
       let allPresent = true;
       for (let i = 0; i < qUniqueWords.length; i++) {
         if (!ch.wordSet.has(qUniqueWords[i])) {
@@ -1277,11 +1312,15 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
       }
     }
 
-    // Exact candidate chapter: check individual blocks (skipping blocks lacking the anchor word!)
+    // Exact candidate chapter: check individual blocks (skipping blocks lacking the anchor!)
     for (let bi = 0; bi < ch.blocks.length; bi++) {
       const b = ch.blocks[bi];
       if (!b.rawText) continue;
-      if (anchorWord && !b.folded.includes(anchorWord)) continue;
+      if (isUnspacedOrHangul) {
+        if (qFold.norm.length >= 2 && !b.folded.includes(qFold.norm)) continue;
+      } else if (anchorWord && !b.folded.includes(anchorWord)) {
+        continue;
+      }
       const hit = findQuoteInBlock(b.rawText, quote, { allowFuzzy: false, qFold, qToks });
       if (hit) {
         return {
@@ -1291,16 +1330,17 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
           end: hit.end,
           quote: hit.matchedQuote,
           score: hit.score,
+          fuzzy: Boolean(hit.fuzzy),
         };
       }
     }
 
     // Pass 3: multi-paragraph highlight spanning consecutive blocks inside this candidate chapter
-    if (qToks.length >= 5) {
-      const firstWord = qToks[0].word;
+    if (qToks.length >= 5 || (isUnspacedOrHangul && qFold.norm.length >= 8)) {
+      const firstProbe = isUnspacedOrHangul ? qFold.norm.slice(0, Math.min(6, qFold.norm.length)) : qToks[0]?.word;
       for (let bi = 0; bi < ch.blocks.length - 1; bi++) {
         const b0 = ch.blocks[bi];
-        if (!b0.rawText || (firstWord && !b0.folded.includes(firstWord))) continue;
+        if (!b0.rawText || (firstProbe && !b0.folded.includes(firstProbe))) continue;
         const pieces = [b0.rawText];
         for (let k = 1; k < 4 && bi + k < ch.blocks.length; k++) {
           const nextB = ch.blocks[bi + k];
@@ -1318,6 +1358,7 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
               quote: b0.rawText.slice(hit.start, endInFirst),
               fullQuote: normSpace(quote),
               score: hit.score,
+              fuzzy: false,
             };
           }
         }
@@ -1348,6 +1389,7 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
             end: hit.end,
             quote: hit.matchedQuote,
             score: hit.score,
+            fuzzy: Boolean(hit.fuzzy),
           };
         }
       }
@@ -1365,14 +1407,22 @@ function scoreBookTitleMatch(highlightTitle, highlightAuthor, workMeta) {
   const hSub = normalizeBookTitleForMatch(stripSubtitle(highlightTitle));
   const wSub = normalizeBookTitleForMatch(stripSubtitle(workMeta.title || workMeta.short || ''));
 
+  // Never treat distinct numbered volumes ("Volume 0" vs "Volume 3") as the same book,
+  // while still allowing subtitle edition numbers like "Catch-22: 50th Anniversary Edition".
+  const hNums = (hSub || hFull).match(/\d+/g) || [];
+  const wNums = (wSub || wFull).match(/\d+/g) || [];
+  if (hNums.length > 0 && wNums.length > 0 && hNums.join(',') !== wNums.join(',')) {
+    return 0;
+  }
+
   let score = 0;
   if (hFull === wFull) score = 1.0;
   else if (hSub && wSub && hSub === wSub) score = 0.92;
   else if (hFull.length >= 5 && wFull.length >= 5 && (hFull.includes(wFull) || wFull.includes(hFull))) {
     score = 0.82;
   } else {
-    const hWords = new Set(hSub.split(' ').filter((w) => w.length >= 2));
-    const wWords = new Set(wSub.split(' ').filter((w) => w.length >= 2));
+    const hWords = new Set(hSub.split(' ').filter((w) => w.length >= 2 || /\d/.test(w)));
+    const wWords = new Set(wSub.split(' ').filter((w) => w.length >= 2 || /\d/.test(w)));
     if (hWords.size > 0 && wWords.size > 0) {
       let common = 0;
       for (const w of hWords) if (wWords.has(w)) common++;
@@ -1447,13 +1497,14 @@ async function loadWorkChapters(archiveDir, work, chapterCache) {
       const b = ch.blocks[bi];
       const rawText = blockPlainText(b);
       if (!rawText) continue;
-      const folded = foldPunct(rawText);
+      const folded = foldPunct(rawText).replace(/\s+/g, ' ').trim();
       indexedBlocks.push({ id: b.id || `${ch.id}:${bi}`, rawText, folded });
       chapterFoldedParts.push(folded);
     }
-    const wordSet = fastWordSet(chapterFoldedParts.join(' '));
+    const foldedAll = chapterFoldedParts.join('\n');
+    const wordSet = fastWordSet(foldedAll);
     for (const w of wordSet) workWordSet.add(w);
-    chapters.push({ id: ch.id, blocks: indexedBlocks, wordSet });
+    chapters.push({ id: ch.id, blocks: indexedBlocks, wordSet, foldedAll });
   }
 
   const workIndex = { chapters, workWordSet };
@@ -1759,7 +1810,15 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     let duplicates = 0;
     const touchedWorks = new Set();
 
-    for (const entry of planned) {
+    // Process exact matches before fuzzy matches so an exact highlight claims its passage
+    // and a distinct fuzzy collision stays waiting instead of being dropped as a duplicate.
+    const orderedEntries = [...planned].sort((a, b) => {
+      const aFuzzy = !a.duplicate && a.res?.placed && a.res.match?.fuzzy ? 1 : 0;
+      const bFuzzy = !b.duplicate && b.res?.placed && b.res.match?.fuzzy ? 1 : 0;
+      return aFuzzy - bFuzzy;
+    });
+
+    for (const entry of orderedEntries) {
       if (entry.duplicate) {
         duplicates++;
         continue;
@@ -1770,9 +1829,38 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
         continue;
       }
 
+      const pushWaiting = (reason, matchedWorkId) => {
+        state.seenKeys.add(importKey);
+        newWaiting.push({
+          id: state.allocWaitingId(),
+          key: makeBookGroupKey(item.bookTitle, item.bookAuthor),
+          bookTitle: item.bookTitle || '',
+          bookAuthor: item.bookAuthor || '',
+          source: item.source || source,
+          sourceFile: filename ? path.basename(filename) : '',
+          kind: item.note ? 'note' : 'highlight',
+          quote: item.quote || '',
+          note: item.note || '',
+          date: item.date || null,
+          location: item.location || '',
+          motifs: Array.isArray(item.motifs) ? item.motifs.map(String) : [],
+          reason,
+          matchedWorkId: matchedWorkId || null,
+          importKey,
+          addedAt: new Date().toISOString(),
+        });
+        waiting++;
+      };
+
       if (res.placed) {
         const sig = `${res.workId}\0${res.match.target}\0${res.match.start}\0${res.match.end}\0${normMatchKey(res.match.quote)}\0${normSpace(item.note || '')}`;
         if (state.seenExact.has(sig)) {
+          if (res.match.fuzzy) {
+            // A distinct highlight collided with an already-placed passage only via fuzzy matching:
+            // never silently drop it — keep it waiting.
+            pushWaiting('passage-not-found', res.workId);
+            continue;
+          }
           duplicates++;
           state.seenKeys.add(importKey);
           continue;
@@ -1803,27 +1891,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
         touchedWorks.add(res.workId);
         placed++;
       } else {
-        state.seenKeys.add(importKey);
-        const rec = {
-          id: state.allocWaitingId(),
-          key: makeBookGroupKey(item.bookTitle, item.bookAuthor),
-          bookTitle: item.bookTitle || '',
-          bookAuthor: item.bookAuthor || '',
-          source: item.source || source,
-          sourceFile: filename ? path.basename(filename) : '',
-          kind: item.note ? 'note' : 'highlight',
-          quote: item.quote || '',
-          note: item.note || '',
-          date: item.date || null,
-          location: item.location || '',
-          motifs: Array.isArray(item.motifs) ? item.motifs.map(String) : [],
-          reason: res.reason,
-          matchedWorkId: res.matchedWorkId || null,
-          importKey,
-          addedAt: new Date().toISOString(),
-        };
-        newWaiting.push(rec);
-        waiting++;
+        pushWaiting(res.reason, res.matchedWorkId);
       }
     }
 
@@ -2018,58 +2086,88 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
     let placed = 0;
     let changed = false;
 
-    for (const row of state.waitingRows) {
+    // Two-pass placement decision so exact matches always claim their span first,
+    // and any fuzzy hit that collides with an already-placed highlight stays safely in waiting.jsonl.
+    const acceptedRowIndices = new Set();
+    const rowSigs = new Map();
+    for (let idx = 0; idx < state.waitingRows.length; idx++) {
+      const item = state.waitingRows[idx].obj;
+      if (!item || typeof item !== 'object' || !item.id) continue;
+      const hit = placementsById.get(item.id);
+      if (!hit) continue;
+      const sig = `${hit.workId}\0${hit.match.target}\0${hit.match.start}\0${hit.match.end}\0${normMatchKey(hit.match.quote)}\0${normSpace(item.note || '')}`;
+      rowSigs.set(idx, { hit, sig });
+    }
+
+    const commitPlacement = (idx) => {
+      const item = state.waitingRows[idx].obj;
+      const { hit, sig } = rowSigs.get(idx);
+      const isDuplicate = state.seenExact.has(sig);
+      if (isDuplicate && hit.match.fuzzy) {
+        // Distinct highlight collided via fuzzy match: keep it waiting, never delete it.
+        return false;
+      }
+      acceptedRowIndices.add(idx);
+      if (!isDuplicate) {
+        state.seenExact.add(sig);
+        const ann = {
+          id: state.allocAnnotationId(),
+          date: item.date || todayIso(),
+          kind: item.note ? 'note' : 'highlight',
+          workId: hit.workId,
+          textId: hit.match.textId,
+          target: hit.match.target,
+          targetType: 'block',
+          quote: hit.match.quote,
+          start: hit.match.start,
+          end: hit.match.end,
+          note: item.note || '',
+          motifs: Array.isArray(item.motifs) ? item.motifs.map(String) : [],
+          links: [],
+          source: item.source || 'kindle',
+          importKey: item.importKey || makeImportKey(item),
+          ...(hit.match.fullQuote ? { fullQuote: hit.match.fullQuote } : {}),
+        };
+        if (!newByWork.has(hit.workId)) newByWork.set(hit.workId, []);
+        newByWork.get(hit.workId).push(ann);
+        touchedWorks.add(hit.workId);
+      }
+      placed++;
+      changed = true;
+      return true;
+    };
+
+    // Pass 1: exact hits first
+    for (const [idx, info] of rowSigs.entries()) {
+      if (!info.hit.match.fuzzy) commitPlacement(idx);
+    }
+    // Pass 2: fuzzy hits only if span is unclaimed
+    for (const [idx, info] of rowSigs.entries()) {
+      if (info.hit.match.fuzzy) commitPlacement(idx);
+    }
+
+    for (let idx = 0; idx < state.waitingRows.length; idx++) {
+      if (acceptedRowIndices.has(idx)) continue;
+      const row = state.waitingRows[idx];
       const item = row.obj;
       if (!item || typeof item !== 'object') {
         keptLines.push(row.raw);
         continue;
       }
-
       const itemKey = item.key || makeBookGroupKey(item.bookTitle, item.bookAuthor);
-      const hit = item.id ? placementsById.get(item.id) : null;
-
-      if (hit) {
-        const sig = `${hit.workId}\0${hit.match.target}\0${hit.match.start}\0${hit.match.end}\0${normMatchKey(hit.match.quote)}\0${normSpace(item.note || '')}`;
-        if (!state.seenExact.has(sig)) {
-          state.seenExact.add(sig);
-          const ann = {
-            id: state.allocAnnotationId(),
-            date: item.date || todayIso(),
-            kind: item.note ? 'note' : 'highlight',
-            workId: hit.workId,
-            textId: hit.match.textId,
-            target: hit.match.target,
-            targetType: 'block',
-            quote: hit.match.quote,
-            start: hit.match.start,
-            end: hit.match.end,
-            note: item.note || '',
-            motifs: Array.isArray(item.motifs) ? item.motifs.map(String) : [],
-            links: [],
-            source: item.source || 'kindle',
-            importKey: item.importKey || makeImportKey(item),
-            ...(hit.match.fullQuote ? { fullQuote: hit.match.fullQuote } : {}),
-          };
-          if (!newByWork.has(hit.workId)) newByWork.set(hit.workId, []);
-          newByWork.get(hit.workId).push(ann);
-          touchedWorks.add(hit.workId);
-        }
-        placed++;
+      // Only record matchedWorkId on remaining rows if at least one highlight in this group actually matched strictWorkId
+      if (
+        strictWorkId &&
+        matchedAnyInStrictGroup &&
+        placed > 0 &&
+        itemKey === key &&
+        (item.matchedWorkId !== strictWorkId || item.reason !== 'passage-not-found')
+      ) {
+        const updated = { ...item, matchedWorkId: strictWorkId, reason: 'passage-not-found' };
+        keptLines.push(JSON.stringify(updated));
         changed = true;
       } else {
-        // Only record matchedWorkId on remaining rows if at least one highlight in this group actually matched strictWorkId
-        if (
-          strictWorkId &&
-          matchedAnyInStrictGroup &&
-          itemKey === key &&
-          (item.matchedWorkId !== strictWorkId || item.reason !== 'passage-not-found')
-        ) {
-          const updated = { ...item, matchedWorkId: strictWorkId, reason: 'passage-not-found' };
-          keptLines.push(JSON.stringify(updated));
-          changed = true;
-        } else {
-          keptLines.push(row.raw);
-        }
+        keptLines.push(row.raw);
       }
     }
 

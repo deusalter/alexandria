@@ -397,6 +397,8 @@ try {
     const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await authenticateContext(ctx1, srv);
     await authenticateContext(ctx2, srv);
+    // Window 2 has not heard of what window 1 does: an open window follows changes, and would show them before you write.
+    await ctx2.route('**/api/session/ticket?target=events', (r) => r.abort());
     const p1 = await ctx1.newPage();
     const p2 = await ctx2.newPage();
 

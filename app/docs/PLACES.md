@@ -55,6 +55,7 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | File | Owns |
 |---|---|
 | `archive.js` | the archive in memory (`A`), asking the server (`api`), reading it again (`refresh`) |
+| `live.js` | what another window, an agent or your own editor writes: reads it, and draws the open place again when nothing is in your hands |
 | `notes.js` | saving, changing and removing marks and notes, and the form they are written in |
 | `store.js` | what the interface remembers (`state.json` in the archive) |
 | `router.js` | addresses, Back and Forward, scroll positions, where a thing can be seen (`hrefFor`) |
@@ -67,6 +68,7 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `places/bring-in.js` | Bringing a draft in: `#bring-in`. The draft and its cuts, before any of it is kept, from `ui/desk/bringin.js` |
 | `places/sources.js` | Sources: `#sources`, or `#sources/<source>` with that one open. What you cite, finished where it is listed, from `ui/desk/sources.js` |
 | `places/questions.js` | Questions: `#questions/<manuscript>`. Questions, claims, and what speaks for and against them, from `ui/desk/questions.js` |
+| `places/versions.js` | A page two computers wrote on: `#versions/<conflict>`. Both versions as one text that parts where they differ (`two.js`), and the ways to settle it. `versions.js` knows what there is and hangs the tab on the page it is about |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
 | `ui/reader/` | the Reader’s book: its page, margins, marks, contents, search and type. `places/reader.js` gives it the archive and an address |
 | `ui/studio/` | the Studio: a whole manuscript in one editor (CodeMirror), its structure, notes, search, versions, and a book beside it. `places/studio.js` gives it the archive and an address |

@@ -12,6 +12,7 @@ import { howMany } from './waiting.js';
 
 const adding = new Set(); // their names; what is being added goes on when you leave
 const added = new Map();  // name → the book it became, for a page drawn while they were being added
+let last = null;          // the one you chose last: still chosen when the page is drawn again
 let changed = null;       // draws the ten, while they are shown
 
 async function add(books) {
@@ -78,8 +79,8 @@ export function mountClassics(page, app, fitTitle) {
     if (gone) return;
     for (const b of got.books) if (!b.workId && !adding.has(b.name)) added.delete(b.name); // removed since
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
-    ctx = { all: books, works: books, groups: [{ name: '', ids: books.map(b => b.id) }], selected: books[0].id, still: true, bare: true, matches: null,
-      select(id) { ctx.selected = id; draw(); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
+    ctx = { all: books, works: books, groups: [{ name: '', ids: books.map(b => b.id) }], selected: (books.find(b => b.id === last) || books[0]).id, still: true, bare: true, matches: null,
+      select(id) { ctx.selected = last = id; draw(); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plain); else plain(shelf, ctx);
     draw();
   }).catch(e => { if (!gone) toast(e.message); });

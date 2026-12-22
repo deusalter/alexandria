@@ -125,6 +125,32 @@ try {
     );
     must((await page.textContent('.cm-side.l .ev-note')) === 'You marked it twice.', 'its own words are missing');
     must((await page.locator('.claim .threads g').count()) === 3, 'three threads');
+    await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: under the claim
+    await page.waitForFunction(() => {
+      const [say, l, r] = ['.claim .th-say', '.cm-side.l q', '.cm-side.r q'].map(s => document.querySelector(s).getBoundingClientRect());
+      return (
+        Math.min(l.top, r.top) > say.bottom && l.width > 90 && r.width > 90 && document.querySelectorAll('.claim .threads g').length === 3
+      );
+    });
+    await page.setViewportSize({ width: 620, height: 420 }); // and one too low for all of it: it scrolls, and nothing lies over anything
+    await page.waitForFunction(() => {
+      const claim = document.querySelector('.claim'),
+        foot = document.querySelector('.cm-mid').getBoundingClientRect().bottom;
+      const apart = [...document.querySelectorAll('.ev-of, .ev-note')].every(e => e.getBoundingClientRect().top >= foot - 1);
+      claim.scrollTop = claim.scrollHeight;
+      const last = Math.max(...[...document.querySelectorAll('.ev-of, .ev-note')].map(e => e.getBoundingClientRect().bottom));
+      return apart && claim.scrollHeight > claim.clientHeight + 40 && last <= claim.getBoundingClientRect().bottom + 1;
+    });
+    const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.claim .th-say p')).fontSize));
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const usual = await size();
+    await page.setViewportSize({ width: 1920, height: 1080 }); // a wide one: a short claim stands large, with room for both sides
+    await page.waitForFunction(usual => {
+      const p = document.querySelector('.claim .th-say p');
+      const [say, l, r] = ['.claim .th-say', '.cm-side.l q', '.cm-side.r q'].map(s => document.querySelector(s).getBoundingClientRect());
+      return parseFloat(getComputedStyle(p).fontSize) > usual * 1.3 && l.right < say.left && say.right < r.left && r.right < innerWidth;
+    }, usual);
+    await page.setViewportSize({ width: 1280, height: 800 });
     must((await page.getAttribute('.cm-side.l a', 'href')).endsWith('?at=' + first.ref), 'it leads elsewhere');
   });
 
@@ -371,6 +397,7 @@ try {
     await page.waitForSelector('.cl[data-id=cl-u-77]');
     must(body.agent === 'claude', 'another agent was asked');
     await page.waitForSelector('.vc-reading', { state: 'detached' });
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); // the list may be on its way again
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

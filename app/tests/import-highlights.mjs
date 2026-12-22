@@ -799,6 +799,198 @@ async function main() {
         if (srv) await srv.stop();
       }
     });
+
+    // 14. Regressions: Japanese/Chinese/Korean placement, fuzzy collision never deletes waiting highlight, numbered volumes stay distinct
+    await test('Japanese, Chinese, and Korean highlights place cleanly (including dakuten, mid-clause CJK, and Korean particles)', async () => {
+      const dir = await makeTempDir('alex-hl-cjk-');
+      cleanupDirs.push(dir);
+      await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: '吾輩は猫である',
+            author: '夏目漱石',
+            chapters: [
+              { heading: '一', body: '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ…そして夜が明けた。' },
+            ],
+          }),
+          'utf8'
+        ),
+        'cat.md'
+      );
+      await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: '海鸥与灯塔',
+            author: '测试作者',
+            chapters: [
+              { heading: '第一章', body: '这是一个关于海鸥和灯塔的很长的故事。话说天下大势分久必合合久必分。' },
+            ],
+          }),
+          'utf8'
+        ),
+        'zh.md'
+      );
+      await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: '바다의 기록',
+            author: '김작가',
+            chapters: [
+              { heading: '첫장', body: '나는 오늘 바다에서 갈매기를 보았다.' },
+            ],
+          }),
+          'utf8'
+        ),
+        'ko.md'
+      );
+
+      const clip = [
+        '吾輩は猫である (夏目漱石)',
+        '- 位置No. 1-5のハイライト | 作成日: 2024年6月3日 9:00:00',
+        '',
+        '名前はまだ無い。',
+        '==========',
+        '吾輩は猫である (夏目漱石)',
+        '- 位置No. 1-3のハイライト | 作成日: 2024年6月3日 9:01:00',
+        '',
+        '吾輩は猫である',
+        '==========',
+        '海鸥与灯塔 (测试作者)',
+        '- 您在位置 #10-15的标注 | 添加于 2024年6月3日星期一 上午9:00:00',
+        '',
+        '海鸥和灯塔',
+        '==========',
+        '海鸥与灯塔 (测试作者)',
+        '- 您在位置 #20-25的标注 | 添加于 2024年6月3日星期一 上午9:02:00',
+        '',
+        '天下大势',
+        '==========',
+        '바다의 기록 (김작가)',
+        '- Your Highlight on Location 10-15 | Added on Monday, June 3, 2024 9:00:00 AM',
+        '',
+        '바다에서 갈매기',
+        '==========',
+        '吾輩は猫である (夏目漱石)',
+        '- 位置No. 6-12のハイライト | 作成日: 2024年6月3日 9:05:00',
+        '',
+        '見当がつかぬ…そして夜が明けた。',
+        '==========',
+        '吾輩は猫である (夏目漱石)',
+        '- 位置No. 13-15のハイライト | 作成日: 2024年6月3日 9:06:00',
+        '',
+        '名前はまだ無い。'.normalize('NFD'),
+        '==========',
+      ].join('\r\n');
+
+      const res = await importHighlightsBuffer(dir, Buffer.from(clip, 'utf8'), 'My Clippings.txt');
+      assert.equal(res.placed, 6, `Expected all 6 unique JP/ZH/KO highlights (incl. ellipsis; NFD dedupes cleanly), got ${JSON.stringify(res)}`);
+      assert.equal(res.waiting, 0);
+    });
+
+    await test('fuzzy collision never deletes a distinct waiting highlight and distinct volume numbers do not cross-match', async () => {
+      const dir = await makeTempDir('alex-hl-fuzzy-');
+      cleanupDirs.push(dir);
+      // 1. Morning & evening highlights arrive BEFORE book
+      const clip = [
+        'The Lighthouse Keeper (A. Author)',
+        '- Your Highlight on Location 10-20 | Added on Monday, June 3, 2024 9:00:00 AM',
+        '',
+        'In the morning the old keeper climbed the tower and lit the great lamp',
+        '==========',
+        'The Lighthouse Keeper (A. Author)',
+        '- Your Highlight on Location 30-40 | Added on Monday, June 3, 2024 9:05:00 AM',
+        '',
+        'In the evening the old keeper climbed the tower and lit the great lamp',
+        '==========',
+        'Absent Volume 0 (B. Author)',
+        '- Your Highlight on Location 50-60 | Added on Monday, June 3, 2024 9:10:00 AM',
+        '',
+        'This entirely absent sentence number zero speaks of the sea and of the old man who walked there',
+        '==========',
+        'Absent Volume 3 (B. Author)',
+        '- Your Highlight on Location 70-80 | Added on Monday, June 3, 2024 9:11:00 AM',
+        '',
+        'This entirely absent sentence number three speaks of the sea and of the old man who walked there',
+        '==========',
+      ].join('\r\n');
+
+      const first = await importHighlightsBuffer(dir, Buffer.from(clip, 'utf8'), 'My Clippings.txt');
+      assert.equal(first.waiting, 4);
+
+      // Book arrives containing ONLY the morning sentence (and Volume 3 arrives containing ONLY its sentence)
+      const lhImp = await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: 'The Lighthouse Keeper',
+            author: 'A. Author',
+            chapters: [
+              { heading: 'Chapter 1', body: 'In the morning the old keeper climbed the tower and lit the great lamp.' },
+            ],
+          }),
+          'utf8'
+        ),
+        'lighthouse.md'
+      );
+      const v3Imp = await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: 'Absent Volume 3',
+            author: 'B. Author',
+            chapters: [
+              { heading: 'Chapter 1', body: 'This entirely absent sentence number three speaks of the sea and of the old man who walked there.' },
+            ],
+          }),
+          'utf8'
+        ),
+        'vol3.md'
+      );
+
+      // Auto-reconcile placed morning into Lighthouse Keeper and number three into Absent Volume 3;
+      // evening and Absent Volume 0 must remain waiting and never be silently deleted.
+      const lhNotes = await readNotesForWork(dir, lhImp.work.id);
+      const v3Notes = await readNotesForWork(dir, v3Imp.work.id);
+      assert.equal(lhNotes.length, 1, 'Expected 1 placed annotation in Lighthouse Keeper');
+      assert.ok(lhNotes[0].quote.includes('morning'));
+      assert.equal(v3Notes.length, 1, 'Expected 1 placed annotation in Absent Volume 3');
+      assert.ok(v3Notes[0].quote.includes('number three'));
+
+      const rec = await reconcileWaitingHighlights(dir, {});
+      assert.equal(rec.placed, 0);
+      assert.equal(rec.remaining, 2, `Expected evening + Volume 0 to remain waiting, got ${JSON.stringify(rec)}`);
+
+      const waiting = await listWaitingHighlights(dir);
+      assert.equal(waiting.total, 2);
+      const quotes = waiting.items.map((x) => x.quote);
+      assert.ok(quotes.some((q) => q.includes('evening')), 'Evening highlight must stay waiting and never be silently dropped');
+      assert.ok(quotes.some((q) => q.includes('number zero')), 'Absent Volume 0 highlight must stay waiting and not cross-match Volume 3');
+
+      // Also verify when book is ALREADY present before importing morning + evening together
+      const dir2 = await makeTempDir('alex-hl-fuzzy-direct-');
+      cleanupDirs.push(dir2);
+      await importBuffer(
+        dir2,
+        Buffer.from(
+          makeBookMarkdown({
+            title: 'The Lighthouse Keeper',
+            author: 'A. Author',
+            chapters: [
+              { heading: 'Chapter 1', body: 'In the morning the old keeper climbed the tower and lit the great lamp.' },
+            ],
+          }),
+          'utf8'
+        ),
+        'lighthouse.md'
+      );
+      const direct = await importHighlightsBuffer(dir2, Buffer.from(clip, 'utf8'), 'My Clippings.txt');
+      assert.equal(direct.placed, 1);
+      assert.equal(direct.duplicates, 0, 'Distinct evening highlight must not be counted as duplicate');
+      assert.equal(direct.waiting, 3);
+    });
   } finally {
     for (const d of cleanupDirs) {
       closeImportQueue(d);
