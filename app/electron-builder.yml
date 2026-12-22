@@ -62,6 +62,7 @@ files:
   - node_modules/temml/dist/temml.min.js
   - node_modules/temml/dist/Temml-Local.css
   - node_modules/temml/dist/Temml.woff2
+  - "!node_modules/@napi-rs/**"
   - "!**/*.map"
   - "!**/*.ts"
   - "!**/README*"
@@ -70,6 +71,7 @@ files:
   - "!**/tests/**"
   - "!dev-archive/**"
   - "!docs/**"
+  - "!models/**"
   - "!scripts/**"
   - "!starter-library/**"
   - "!tests/**"
@@ -79,6 +81,10 @@ extraResources:
     to: starter-library
     filter:
       - "**/*"
+  - from: models
+    to: models
+    filter:
+      - "*.alxvec"
 
 win:
   icon: desktop/icons/app.ico

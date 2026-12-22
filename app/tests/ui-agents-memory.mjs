@@ -397,6 +397,7 @@ try {
     await page.waitForSelector('.cl[data-id=cl-u-77]');
     must(body.agent === 'claude', 'another agent was asked');
     await page.waitForSelector('.vc-reading', { state: 'detached' });
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); // the list may be on its way again
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

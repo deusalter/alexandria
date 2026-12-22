@@ -1,6 +1,6 @@
 {
   "name": "alexandria",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "main": "desktop/main.mjs",
@@ -13,6 +13,7 @@
     "dist:win": "electron-builder --config electron-builder.yml --win nsis portable",
     "dist:mac": "electron-builder --config electron-builder.yml --mac dmg --arm64 --x64",
     "seed": "node scripts/seed.mjs",
+    "prepare:vectors": "node scripts/fetch-vector-model.mjs",
     "test": "node tests/run.mjs",
     "check": "node --experimental-vm-modules --no-warnings scripts/check.mjs"
   },

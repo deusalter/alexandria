@@ -13,6 +13,7 @@ import {
 } from './linked-notes.mjs';
 import {
   answerContestedDiscovery,
+  assertIsolatedContestAgent,
   assertIsolatedJudgeAgent,
   buildPrivacyChecker,
   checkRefsPrivacy,
@@ -21,6 +22,7 @@ import {
   normalizeAgentId,
   verifyDiscoveryNodesInArchive,
 } from './judge.mjs';
+import { getConversationRunner } from '../agents/cli.mjs';
 import { buildLearningProfile, extractFeedbackTerms } from './learning.mjs';
 import {
   getDiscovery,
@@ -44,6 +46,11 @@ const ERROR_COOLDOWN_MS = 10 * 60 * 1000;
 const inFlightPairs = new Set();
 const recentPairErrors = new Map();
 const activeLookControllers = new Map(); // resolvedArchiveDir -> Set<{ ac, reason }>
+const activeContestAnswers = new Set();
+
+export function isContestAnswerInFlight(archiveDir, discoveryId) {
+  return activeContestAnswers.has(`${path.resolve(archiveDir)}\0${discoveryId}`);
+}
 
 /**
  * Abort any active `lookForDiscovery` runs for an archive (for example when you turn mode Off).
@@ -303,6 +310,14 @@ export async function lookForDiscovery(
           status: 'none',
           alreadyContested: true,
           reason: 'You already contested this connection; contested discoveries are not repeated.',
+          attempts: 0,
+        };
+      }
+      if (profile.dismissedPairKeys && profile.dismissedPairKeys.has(direct.key)) {
+        return {
+          status: 'none',
+          alreadyDismissed: true,
+          reason: 'You already dismissed this connection; dismissed discoveries are not repeated.',
           attempts: 0,
         };
       }
@@ -637,11 +652,18 @@ export async function applyDiscoveryVerdict(
     if (!hasReason) {
       throw httpError(400, 'A contested discovery needs a reason before an agent can answer it.');
     }
-    if (typeof runner !== 'function') {
+    const ownerAgent = normalizeAgentId(pre.agent);
+    const requestedAgent = agent != null && String(agent).trim() ? normalizeAgentId(agent) : null;
+    if (agent != null && String(agent).trim() && !requestedAgent) {
+      throw httpError(400, 'Invalid agent.');
+    }
+    if (ownerAgent && requestedAgent && requestedAgent !== ownerAgent) {
+      throw httpError(400, `This discovery was made by ${ownerAgent}; only ${ownerAgent} can answer it.`);
+    }
+    if (typeof runner !== 'function' && !getConversationRunner()) {
       const settings = await getDiscoverySettings(archiveDir, { date });
-      const chosen = normalizeAgentId(agent || pre.agent || settings.agent || 'claude');
-      if (!chosen) throw httpError(400, 'Invalid agent.');
-      assertIsolatedJudgeAgent(chosen);
+      const chosen = ownerAgent || requestedAgent || normalizeAgentId(settings.agent) || 'claude';
+      assertIsolatedContestAgent(chosen);
     }
   }
 
@@ -721,6 +743,7 @@ export async function respondToContestedDiscovery(
     objection = null,
     runner = null,
     signal = null,
+    onDelta = null,
     archive = null,
     date = todayIso(),
     allowWhenOff = false,
@@ -734,10 +757,17 @@ export async function respondToContestedDiscovery(
   }
 
   const settings = await getDiscoverySettings(archiveDir, { date });
-  const chosenAgent = normalizeAgentId(agent || existing.agent || settings.agent || 'claude');
-  if (!chosenAgent) throw httpError(400, 'Invalid agent.');
-  if (typeof runner !== 'function') {
-    assertIsolatedJudgeAgent(chosenAgent);
+  const ownerAgent = normalizeAgentId(existing.agent);
+  const requestedAgent = agent != null && String(agent).trim() ? normalizeAgentId(agent) : null;
+  if (agent != null && String(agent).trim() && !requestedAgent) {
+    throw httpError(400, 'Invalid agent.');
+  }
+  if (ownerAgent && requestedAgent && requestedAgent !== ownerAgent) {
+    throw httpError(400, `This discovery was made by ${ownerAgent}; only ${ownerAgent} can answer it.`);
+  }
+  const chosenAgent = ownerAgent || requestedAgent || normalizeAgentId(settings.agent) || 'claude';
+  if (typeof runner !== 'function' && !getConversationRunner()) {
+    assertIsolatedContestAgent(chosenAgent);
   }
 
   if (settings.mode === 'off' && !allowWhenOff) {
@@ -752,6 +782,12 @@ export async function respondToContestedDiscovery(
   }
 
   const resolvedArchiveKey = path.resolve(archiveDir);
+  const answerLockKey = `${resolvedArchiveKey}\0${discoveryId}`;
+  if (activeContestAnswers.has(answerLockKey)) {
+    throw httpError(409, 'This discovery is already being answered.');
+  }
+  activeContestAnswers.add(answerLockKey);
+
   const contestAc = new AbortController();
   const contestEntry = { ac: contestAc, reason: null };
   let activeSet = activeLookControllers.get(resolvedArchiveKey);
@@ -784,7 +820,7 @@ export async function respondToContestedDiscovery(
       };
     }
 
-    const priv = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(existing), { archive: loadedArchive });
+    const priv = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(existing, { archive: loadedArchive }), { archive: loadedArchive });
     if (!priv.allowed) {
       return {
         ok: true,
@@ -857,6 +893,7 @@ export async function respondToContestedDiscovery(
         objection,
         runner,
         signal: contestAc.signal,
+        onDelta,
         date,
       });
     } catch (err) {
@@ -909,13 +946,27 @@ export async function respondToContestedDiscovery(
       return { ...ansRes, discovery: existing };
     }
 
+    let savedAnswer = false;
     const saved = await updateDiscovery(archiveDir, discoveryId, (d) => {
+      if (d.status !== 'contested') return d;
       d.answers = Array.isArray(d.answers) ? [...d.answers, ansRes.answer] : [ansRes.answer];
+      savedAnswer = true;
       return d;
     });
+    if (!savedAnswer) {
+      return {
+        ok: true,
+        blocked: false,
+        aborted: true,
+        discovery: saved,
+        answer: null,
+        reason: 'This discovery is no longer contested.',
+      };
+    }
 
     return { ok: true, blocked: false, discovery: saved, answer: ansRes.answer, outboundId: ansRes.outboundId };
   } finally {
+    activeContestAnswers.delete(answerLockKey);
     if (signal) signal.removeEventListener('abort', onParentAbort);
     const s = activeLookControllers.get(resolvedArchiveKey);
     if (s) {
