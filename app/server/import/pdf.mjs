@@ -2495,6 +2495,9 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       sourceBuffer: buf,
       sourceExt: '.pdf',
       builtTexts,
+      onBeforeWrite: options.onBeforeWrite,
+      onCommit: options.onCommit,
+      signal: options.signal,
     });
   } finally {
     if (loadingTask) {

@@ -9,6 +9,7 @@ import {
   surnameOf,
 } from './markdown-ast.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
+import { isPartHeading } from './draft-import.mjs';
 import { buildZip } from './zip.mjs';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -1081,7 +1082,10 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
 
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart) {
       currentPart = ch.part;
-      const partLabel = `Part ${ch.part}: ${partTitles.get(Number(ch.part))}`;
+      const rawPartTitle = partTitles.get(Number(ch.part));
+      const partLabel = isPartHeading(rawPartTitle)
+        ? rawPartTitle
+        : `Part ${ch.part}: ${rawPartTitle}`;
       bodyParas.push(renderParagraph(renderTextRun(smartTypography ? smartenText(partLabel) : partLabel), {
         pStyle: 'Heading1',
         pageBreakBefore: idx > 0 || preset === 'manuscript',

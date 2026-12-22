@@ -14,8 +14,9 @@ import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { saveCustomStyle } from '../server/scholar/styles.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { exportManuscriptEpub } from '../server/export/epub.mjs';
-import { buildManuscriptPrintHtml, exportManuscriptPdf } from '../server/export/pdf.mjs';
+import { buildBook, exportManuscriptPdf } from '../server/export/pdf.mjs';
 import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
+import { previewExport } from '../server/export/preview.mjs';
 
 let failed = 0;
 
@@ -281,7 +282,7 @@ try {
       }
 
       // 3. Print PDF HTML (exact HTML fed to Chromium, with hyphenation off for exact string matching)
-      const printBuilt = await buildManuscriptPrintHtml(archiveDir, ms.id, {
+      const printBuilt = await buildBook(archiveDir, ms.id, {
         citationStyle: st.id,
         hyphenate: false,
         includeHalfTitle: false,
@@ -319,6 +320,11 @@ try {
     assert.ok(pdfRes.buffer.subarray(0, 5).toString('latin1') === '%PDF-');
     assert.ok(pdfRes.pageCount >= 2);
     assert.equal(pdfRes.footnoteCount, 5, 'Expected 3 notes in ch1 + 2 notes in ch2 = 5 total footnotes');
+
+    // Word preview restarts footnote numbering at 1 per chapter section
+    const wordPre = await previewExport(archiveDir, ms.id, 'docx', { preset: 'essay', citationStyle: 'house-notes' });
+    const fnNums = [...wordPre.html.matchAll(/data-fn-id="\d+">(\d+)<\/span>/g)].map((m) => Number(m[1]));
+    assert.deepEqual(fnNums, [1, 2, 3, 1, 2], `Word preview must restart footnotes per chapter: got ${JSON.stringify(fnNums)}`);
   });
 } finally {
   if (srv) await srv.close().catch(() => {});

@@ -142,12 +142,12 @@ try {
 
       // Go to (G) offers Last answer and opens it
       await pressShortcut(page, 'g', { waitGuard: true });
-      await page.waitForSelector('#goto:not([hidden]) .go-item', { timeout: 5000 });
-      const gotoText = await page.locator('#goto').innerText();
+      await page.waitForSelector('#finder:not([hidden]) .fi-hit', { timeout: 5000 });
+      const gotoText = await page.locator('#finder').innerText();
       if (!/Last answer/i.test(gotoText)) {
-        throw new Error('Expected Go to to offer Last answer, got: ' + gotoText.slice(0, 140));
+        throw new Error('Expected Search to offer Last answer, got: ' + gotoText.slice(0, 140));
       }
-      await page.locator('#goto .go-item', { hasText: /Last answer/i }).first().click();
+      await page.locator('#finder .fi-hit', { hasText: /Last answer/i }).first().click();
       await page.waitForFunction(
         () => document.querySelector('.summon.answer .ans-body')?.innerText.includes('fixed tidal datum'),
         undefined,
