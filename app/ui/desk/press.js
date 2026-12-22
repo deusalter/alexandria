@@ -12,6 +12,8 @@ export const FORMATS = [
   { id: 'docx', name: 'Word', asks: [['preset', 'Layout', [['manuscript', 'Manuscript'], ['essay', 'Essay']]], ['paperSize', 'Paper', [['letter', 'Letter'], ['a4', 'A4']]], ['font', 'Face', [['auto'], ['Times New Roman', 'Times'], ['Courier Prime', 'Courier'], ['Georgia', 'Georgia'], ['Garamond', 'Garamond']]]] },
   { id: 'markdown', name: 'Markdown', asks: [['layout', 'Files', [['single', 'One'], ['chapters', 'By chapter']]], ['frontMatter', 'Details', [[true, 'At the top'], [false, 'Left out']]]] },
 ];
+// The reading table of a piece, when it has one.
+const tableForm = (waiting) => ({ id: 'table', name: 'Reading table', asks: [['file', 'File', [['docx', 'Word'], ['csv', 'CSV']]], ...(waiting ? [['waiting', 'Suggestions', [[false, 'Left out'], [true, 'Included']]]] : [])] });
 const TEXT = { '5x8': 10.2, '5.5x8.5': 10.6, '6x9': 11, 'trade-uk': 10.2, royal: 11, a5: 10.5 };
 /** What is asked of the server for these choices. Only what differs from what it does by itself. */
 export function wanted(format, chosen, kind) {
@@ -22,28 +24,29 @@ export function wanted(format, chosen, kind) {
 }
 const nameIn = (r) => { const d = r.headers.get('content-disposition') || '', m = /filename\*=UTF-8''([^;]+)/.exec(d) || /filename="([^"]+)"/.exec(d); return m ? decodeURIComponent(m[1]) : 'export'; };
 
+// table: the reading table, or null, as a promise of { url, data }; first: the format to open with, when it is not the last one
 // o: { host, ms: { id, title, kind, byline }, store, light(), still(), sign(name) }
 export function makePress(o) {
-  const { ms, store } = o, kept = { format: 'pdf', ...store.get('press', {}) }; let frame = null, stage = null, info = null, at = 1, close = false, coming = 0, making = null, dead = false;
-  const form = () => FORMATS.find((f) => f.id === kept.format), chosen = () => kept[kept.format] || {};
+  const { ms, store } = o, kept = { format: 'pdf', ...store.get('press', {}) }; let forms = FORMATS, sheet = null, frame = null, stage = null, info = null, at = 1, close = false, coming = 0, making = null, dead = false;
+  const form = () => forms.find((f) => f.id === kept.format) || forms[0], chosen = () => kept[form().id] || {};
   const say = h('p', { class: 'press-say', role: 'status' });
   const hold = h('div', { class: 'press-hold', tabindex: '0', role: 'group', 'aria-label': 'Pages' }), wait = h('div', { class: 'press-wait', hidden: true });
   const track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
   const nearer = h('button', { type: 'button', class: 'press-near', 'aria-pressed': 'false', onclick: () => look(!close) }, 'Enlarge');
   const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, where, nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
-  const kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map((f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name)));
+  const kindOf = (f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name), kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map(kindOf));
   const asks = h('div', { class: 'press-asks' }), save = h('button', { type: 'button', class: 'primary', onclick: () => keep() }, 'Save'), stop = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => making?.abort() }, 'Stop');
   const root = h('div', { class: 'page press even' }, h('div', { class: 'press-stage' }, h('div', { class: 'press-view' }, hold, wait), under), h('aside', { class: 'press-side', 'aria-label': 'Export' }, h('h1', null, ms.title), by, kinds, asks, h('div', { class: 'press-do' }, save, stop), say)); o.host.append(root);
 
   // ---- the choices ----
   function draw() {
-    kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === kept.format; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
+    kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === form().id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
     asks.replaceChildren(...form().asks.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; kept[kept.format] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); asks.querySelectorAll('.menu-word > button')[form().asks.findIndex((a) => a[0] === key)]?.focus(); })); }));
   }
   const wantedNow = (key, options) => key === 'preset' ? wanted('docx', chosen(), ms.kind).preset : options.some(([id]) => id === chosen()[key]) ? chosen()[key] : options[0][0];
-  function become(id) { if (id === kept.format) return; kept.format = id; store.set('press', kept); draw(); info = null; say.textContent = ''; load(); }
-  kinds.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = (FORMATS.indexOf(form()) + d + FORMATS.length) % FORMATS.length; become(FORMATS[i].id); kinds.children[i].focus(); });
+  function become(id) { if (id === form().id) return; kept.format = id; store.set('press', kept); draw(); info = null; say.textContent = ''; load(); }
+  kinds.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = (forms.indexOf(form()) + d + forms.length) % forms.length; become(forms[i].id); kinds.children[i].focus(); });
   let signing = null; // true once the name is kept; Save waits for it, and does not go on without it
   function signed() { const name = by.value.trim(); if (signing) return signing; if (name === (ms.byline || '')) return Promise.resolve(true); signing = (async () => { try { await o.sign(name); ms.byline = name; if (!dead) load(); return true; } catch (e) { say.textContent = 'The name could not be kept. ' + e.message; return false; } finally { signing = null; } })(); return signing; }
   by.addEventListener('blur', signed); by.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); by.blur(); } else if (e.key === 'Escape') { e.preventDefault(); by.value = ms.byline || ''; by.blur(); } });
@@ -53,15 +56,16 @@ export function makePress(o) {
   const place = () => { if (!info?.starts.length) return { part: at / (info?.count || 1) }; let i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
   const back = (p) => { if (p.page) return p.page; if (p.i != null && info.starts[p.i]) { const from = info.starts[p.i].page, to = info.starts[p.i + 1]?.page ?? info.count + 1; return Math.min(to - 1, from + Math.floor(p.part * (to - from))); } return Math.max(1, Math.round((p.part || 0) * info.count)); };
   async function load() {
+    sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting); hold.after(sheet); return; }
     const mine = ++coming, was = info && place(), next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
-    const q = new URLSearchParams({ format: kept.format, ...wanted(kept.format, chosen(), ms.kind), ...(o.light() === 'night' ? { night: 1 } : {}) });
+    const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(o.light() === 'night' ? { night: 1 } : {}) });
     hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
     try {
       const lost = 'Alexandria did not answer.', let_in = await fetch('/api/session/ticket?target=preview', { method: 'POST' }).then((r) => r.json(), () => { throw new Error(lost); }); if (dead || mine !== coming) return; q.set('ticket', let_in.ticket);
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
       const got = await s.ready; if (dead || mine !== coming) return; frame?.remove(); frame = next; stage = s; info = got; next.classList.remove('coming'); root.classList.remove('failed');
-      at = Math.max(1, Math.min(info.count, was ? back(was) : kept.format === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (close) look(true); ruler(); tell(); under.hidden = false;
+      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (close) look(true); ruler(); tell(); under.hidden = false;
       if (/^The pages/.test(say.textContent)) say.textContent = '';
     } catch (e) { if (dead || mine !== coming) return; next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
@@ -94,12 +98,18 @@ export function makePress(o) {
 
   // ---- saving ----
   async function keep() {
-    if (making || !await signed() || making) return; const form = kept.format; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
+    if (making || !await signed() || making) return; const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
     try {
-      const r = await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: form, ...wanted(form, chosen(), ms.kind) }), signal: ctl.signal });
+      const r = id === 'table' ? await fetch(`${o.table.url}/table/export?format=${chosen().file || 'docx'}&includeProposed=${chosen().waiting ? 1 : 0}`, { signal: ctl.signal }) : await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: id, ...wanted(id, chosen(), ms.kind) }), signal: ctl.signal });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(), name = nameIn(r), url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); say.textContent = name;
     } catch (e) { say.textContent = ctl.signal.aborted ? 'Stopped.' : 'It could not be saved. ' + e.message; } finally { clearTimeout(long); making = null; if (!dead) { save.disabled = false; stop.hidden = true; root.classList.remove('making'); if (document.activeElement === document.body) save.focus(); } }
   }
-  draw(); load();
+  // What the table says, plainly, as it will be in the file.
+  function laid(data, waiting) {
+    const said = (r, q) => (data.cells[`${r.rowKey}::${q.questionId}`]?.entries || []).filter((e) => waiting || e.status !== 'proposed').map((e) => h('p', null, e.quote ? `“${e.quote}” ` : e.title + ' ', h('cite', null, e.shortCitation)));
+    return h('div', { class: 'press-sheet', tabindex: '0', role: 'group', 'aria-label': 'Reading table' }, h('table', null, h('thead', null, h('tr', null, h('td'), data.columns.map((q) => h('th', { scope: 'col' }, q.title)))), h('tbody', null, data.rows.map((r) => h('tr', null, h('th', { scope: 'row' }, r.title.split(/[:;]/)[0], h('small', null, r.author)), data.columns.map((q) => h('td', null, said(r, q))))))));
+  }
+  const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
+  if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }
   return { root, key, focus: () => save, again: load, get info() { return info; }, get at() { return at; }, destroy() { dead = true; making?.abort(); root.remove(); } };
 }
