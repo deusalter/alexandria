@@ -420,12 +420,14 @@ function parseCruxResponse(raw) {
 }
 
 const ARCHIVE_REF_IN_TEXT_RE = /\b(?:w|t|h|a|ms)-[a-z0-9][a-z0-9:/_-]*\b|\b(?:cl|cx|ag)-[uihr]-\d+\b|note:[^\s\]"'`<>),;]+/gi;
-const QUOTED_IN_TEXT_RE = /(?:["“]([^"”\n]{12,400})["”]|‘([^’\n]{12,400})’)/g;
-const MAX_EXCLUDED_SCAN_ITEMS = 25;
-const MAX_EXCLUDED_SCAN_BYTES = 200_000;
+const QUOTED_IN_TEXT_RE = /(?:["“]([^"”\n]{12,400})["”]|‘([^’\n]{12,400})’|(?:^|[\s([—–-])'([^'\n]{12,400})'(?=[\s.,;:!?)\]]|$))/g;
 
 function normalizeMatchText(s) {
   return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function stripFrontMatter(md) {
+  return String(md || '').replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
 }
 
 function findExcludedRefInText(text, exclusions, archiveMap) {
@@ -465,60 +467,263 @@ function findExcludedRefInValue(val, exclusions, archiveMap, depth = 0) {
   return null;
 }
 
-async function loadExcludedSourceTexts(archiveDir, exclusions, archiveMap, outboundRecords) {
-  const sources = [];
-  let bytesRead = 0;
+function extractTurnQuotes(turnText) {
+  const quotes = [];
+  for (const m of String(turnText || '').matchAll(QUOTED_IN_TEXT_RE)) {
+    const q = normalizeMatchText(m[1] || m[2] || m[3] || '');
+    if (q.length >= 12) quotes.push(q);
+  }
+  return quotes;
+}
 
-  const pushSource = (ref, hit, rawChunks) => {
+/**
+ * Stream-check candidate turns against excluded archive sources one file at a time (no cap on
+ * book length or exclusion count, and supports all `all:*` scope switches while honoring allow
+ * overrides). Mutates `matchesByIdx` with the first excluded source matched for each turn index.
+ */
+async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMap, outboundRecords, candidates, matchesByIdx) {
+  if (candidates.length === 0) return;
+
+  const remaining = new Set(candidates);
+
+  const testRawChunks = (ref, hit, rawChunks) => {
+    if (remaining.size === 0 || !rawChunks || rawChunks.length === 0) return remaining.size === 0;
     const chunks = [];
     for (const c of rawChunks) {
       const norm = normalizeMatchText(c);
       if (norm.length >= 12) chunks.push(norm);
     }
-    if (chunks.length === 0) return;
-    sources.push({ ref, hit, chunks, fullText: chunks.join(' ') });
+    if (chunks.length === 0) return false;
+    const fullText = chunks.join(' ');
+
+    for (const cand of [...remaining]) {
+      let matched = false;
+      if (cand.quotes.length > 0) {
+        for (const q of cand.quotes) {
+          if (fullText.includes(q)) { matched = true; break; }
+        }
+      }
+      if (!matched) {
+        for (const chunk of chunks) {
+          if (chunk.length >= 20 && cand.normTurn.includes(chunk)) {
+            matched = true;
+            break;
+          }
+          if (chunk.length > 80) {
+            for (const sent of chunk.split(/(?<=[.!?])\s+/)) {
+              if (sent.length >= 24 && cand.normTurn.includes(sent)) {
+                matched = true;
+                break;
+              }
+            }
+            if (matched) break;
+          }
+        }
+      }
+      if (matched) {
+        matchesByIdx.set(cand.idx, { ref, hit });
+        remaining.delete(cand);
+      }
+    }
+    return remaining.size === 0;
   };
 
-  // 1. Collect texts from any prior outbound items that are now excluded.
+  // 1. Check texts from any prior outbound items that are now excluded.
   for (const rec of outboundRecords) {
+    if (remaining.size === 0) return;
     if (!Array.isArray(rec?.items)) continue;
     for (const it of rec.items) {
       if (!it || it.kind === 'conversation-turn' || it.kind === 'conversation-question' || it.kind === 'archive-context') continue;
       const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
       if (hit && typeof it.text === 'string' && it.text.trim()) {
-        pushSource(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/));
+        if (testRawChunks(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/))) return;
       }
     }
   }
 
-  // 2. Collect text blocks from directly excluded books, chapters, notes, memories, and manuscripts.
-  const directItems = (Array.isArray(exclusions?.items) ? exclusions.items : []).slice(0, MAX_EXCLUDED_SCAN_ITEMS);
-  for (const ex of directItems) {
-    if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
+  const notesRoot = safeResolve(archiveDir, 'memory', 'notes');
+  const scannedNoteFolders = new Set();
+  let scannedAllNotes = false;
+  let scannedAllAnnotations = false;
+  let scannedAllMemories = false;
+  let scannedAllManuscripts = false;
+  let scannedAllAgentMemory = false;
+
+  const scanLinkedNotesDir = async (folderRel, ex) => {
+    const key = folderRel || '.';
+    if (scannedAllNotes || scannedNoteFolders.has(key)) return remaining.size === 0;
+    scannedNoteFolders.add(key);
+    if (key === '.') scannedAllNotes = true;
+    const rootDir = folderRel && folderRel !== '.'
+      ? safeResolve(archiveDir, 'memory', 'notes', folderRel)
+      : notesRoot;
+    const queue = [rootDir];
+    while (queue.length > 0 && remaining.size > 0) {
+      const cur = queue.shift();
+      const entries = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
+      for (const ent of entries) {
+        if (remaining.size === 0) return true;
+        const full = path.join(cur, ent.name);
+        if (ent.isDirectory()) {
+          if (!ent.name.startsWith('.')) queue.push(full);
+        } else if (ent.isFile() && /\.(?:md|markdown|txt)$/i.test(ent.name)) {
+          const relNote = path.relative(notesRoot, full).split(path.sep).join('/');
+          const noteRef = `note:${relNote}`;
+          const hit = matchExclusion(exclusions, noteRef, { kind: 'linked-note' }, archiveMap);
+          if (!hit) continue;
+          const content = stripFrontMatter(await fs.readFile(full, 'utf8').catch(() => ''));
+          if (content && testRawChunks(noteRef, hit || ex, content.split(/\n+/))) return true;
+        }
+      }
+    }
+    return remaining.size === 0;
+  };
+
+  const scanBookAnnotations = async (ex, targetAnnotationId = null) => {
+    if (!targetAnnotationId && scannedAllAnnotations) return remaining.size === 0;
+    if (!targetAnnotationId) scannedAllAnnotations = true;
+    const booksDir = safeResolve(archiveDir, 'books');
+    const dirs = await fs.readdir(booksDir, { withFileTypes: true }).catch(() => []);
+    for (const d of dirs) {
+      if (remaining.size === 0) return true;
+      if (!d.isDirectory()) continue;
+      const workId = d.name;
+      const notesPath = safeResolve(booksDir, workId, 'notes.jsonl');
+      const raw = await fs.readFile(notesPath, 'utf8').catch(() => '');
+      if (!raw) continue;
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        let row;
+        try { row = JSON.parse(line); } catch { continue; }
+        if (!row || typeof row !== 'object') continue;
+        if (targetAnnotationId && row.id !== targetAnnotationId) continue;
+        const annRef = row.id || workId;
+        const hit = matchExclusion(exclusions, annRef, { workId, textId: row.textId, kind: 'note' }, archiveMap);
+        if (!hit) continue;
+        const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
+        if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)))) return true;
+        if (targetAnnotationId) return remaining.size === 0;
+      }
+    }
+    return remaining.size === 0;
+  };
+
+  const scanManuscriptChapters = async (msId, chapterFilter, ex) => {
+    const chDir = safeResolve(archiveDir, 'manuscripts', msId, 'chapters');
+    const files = (await fs.readdir(chDir).catch(() => [])).filter((f) => f.endsWith('.md'));
+    for (const fname of files) {
+      if (remaining.size === 0) return true;
+      const numMatch = /^(\d+)/.exec(fname);
+      const chNum = numMatch ? numMatch[1] : fname.replace(/\.md$/i, '');
+      if (chapterFilter && chNum !== chapterFilter && String(Number(chNum)) !== String(Number(chapterFilter))) continue;
+      const chRef = `${msId}/${chNum}`;
+      const hit = matchExclusion(exclusions, chRef, { manuscriptId: msId, kind: 'chapter' }, archiveMap);
+      if (!hit) continue;
+      const content = stripFrontMatter(await fs.readFile(safeResolve(chDir, fname), 'utf8').catch(() => ''));
+      if (content && testRawChunks(chRef, hit || ex, content.split(/\n+/))) return true;
+    }
+    return remaining.size === 0;
+  };
+
+  const scanHumanMemories = async (ex, targetId = null) => {
+    if (!targetId && scannedAllMemories) return remaining.size === 0;
+    if (!targetId) scannedAllMemories = true;
+    const yoursDir = safeResolve(archiveDir, 'memory', 'yours');
+    const files = (await fs.readdir(yoursDir).catch(() => [])).filter((f) => f.endsWith('.md'));
+    for (const fname of files) {
+      if (remaining.size === 0) return true;
+      const raw = await fs.readFile(safeResolve(yoursDir, fname), 'utf8').catch(() => '');
+      if (!raw) continue;
+      const idMatch = /^id:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(raw);
+      const memId = idMatch ? idMatch[1].trim() : fname.replace(/\.md$/i, '');
+      if (targetId && memId !== targetId && !fname.includes(targetId)) continue;
+      const hit = matchExclusion(exclusions, memId, { kind: 'memory' }, archiveMap);
+      if (!hit) continue;
+      const body = stripFrontMatter(raw);
+      if (body && testRawChunks(memId, hit || ex, body.split(/\n+/))) return true;
+      if (targetId) return remaining.size === 0;
+    }
+    return remaining.size === 0;
+  };
+
+  const scanAgentMemory = async (ex, targetId = null) => {
+    if (!targetId && scannedAllAgentMemory) return remaining.size === 0;
+    if (!targetId) scannedAllAgentMemory = true;
+    const agentsDir = safeResolve(archiveDir, 'memory', 'agents');
+    const dirs = await fs.readdir(agentsDir, { withFileTypes: true }).catch(() => []);
+    for (const d of dirs) {
+      if (remaining.size === 0) return true;
+      if (!d.isDirectory()) continue;
+      const files = (await fs.readdir(safeResolve(agentsDir, d.name)).catch(() => [])).filter((f) => f.endsWith('.jsonl'));
+      for (const fname of files) {
+        if (remaining.size === 0) return true;
+        const raw = await fs.readFile(safeResolve(agentsDir, d.name, fname), 'utf8').catch(() => '');
+        if (!raw) continue;
+        for (const line of raw.split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          let entry;
+          try { entry = JSON.parse(line); } catch { continue; }
+          if (!entry || typeof entry !== 'object') continue;
+          if (targetId && entry.id !== targetId) continue;
+          const memRef = entry.id || d.name;
+          const hit = matchExclusion(exclusions, memRef, { kind: 'agent-memory' }, archiveMap);
+          if (!hit) continue;
+          const parts = [
+            entry.claim,
+            entry.note,
+            entry.reply?.text,
+            ...(Array.isArray(entry.evidence) ? entry.evidence.map((ev) => ev?.quote) : []),
+          ].filter((s) => typeof s === 'string' && s.trim());
+          if (parts.length > 0 && testRawChunks(memRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)))) return true;
+          if (targetId) return remaining.size === 0;
+        }
+      }
+    }
+    return remaining.size === 0;
+  };
+
+  // 2. Stream-scan ALL excluded items (no item cap and no total byte cap).
+  const allItems = Array.isArray(exclusions?.items) ? exclusions.items : [];
+  for (const ex of allItems) {
+    if (remaining.size === 0) return;
     const ref = typeof ex?.ref === 'string' ? ex.ref.trim() : '';
-    if (!ref || ref.startsWith('all:')) continue;
+    if (!ref) continue;
 
     try {
-      if (ref.startsWith('w-')) {
-        const textDir = safeResolve(archiveDir, 'books', ref, 'text');
-        const files = (await fs.readdir(textDir).catch(() => [])).filter((f) => f.endsWith('.json'));
-        const chunks = [];
-        for (const fname of files) {
-          if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
-          const doc = await readJsonIfExists(safeResolve(textDir, fname), null);
-          if (!doc || !Array.isArray(doc.blocks)) continue;
-          if (doc.id && !matchExclusion(exclusions, doc.id, { workId: ref, textId: doc.id, kind: 'text' }, archiveMap)) {
-            continue;
-          }
-          for (const b of doc.blocks) {
-            const t = extractBlockText(b);
-            if (!t) continue;
-            bytesRead += t.length;
-            chunks.push(t);
-            if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
+      if (ref === 'all:linked-notes') {
+        if (await scanLinkedNotesDir('.', ex)) return;
+      } else if (ref === 'all:notes') {
+        if (await scanLinkedNotesDir('.', ex)) return;
+        if (await scanBookAnnotations(ex)) return;
+      } else if (ref === 'all:memory') {
+        if (await scanHumanMemories(ex)) return;
+        if (await scanLinkedNotesDir('.', ex)) return;
+      } else if (ref === 'all:manuscripts') {
+        if (!scannedAllManuscripts) {
+          scannedAllManuscripts = true;
+          const msRoot = safeResolve(archiveDir, 'manuscripts');
+          const dirs = await fs.readdir(msRoot, { withFileTypes: true }).catch(() => []);
+          for (const d of dirs) {
+            if (!d.isDirectory()) continue;
+            if (await scanManuscriptChapters(d.name, null, ex)) return;
           }
         }
-        pushSource(ref, ex, chunks);
+      } else if (ref === 'all:agent-memory') {
+        if (await scanAgentMemory(ex)) return;
+      } else if (ref.startsWith('w-')) {
+        const textDir = safeResolve(archiveDir, 'books', ref, 'text');
+        const files = (await fs.readdir(textDir).catch(() => [])).filter((f) => f.endsWith('.json'));
+        for (const fname of files) {
+          if (remaining.size === 0) return;
+          const doc = await readJsonIfExists(safeResolve(textDir, fname), null);
+          if (!doc || !Array.isArray(doc.blocks)) continue;
+          const chapterHit = doc.id
+            ? matchExclusion(exclusions, doc.id, { workId: ref, textId: doc.id, kind: 'text' }, archiveMap)
+            : ex;
+          if (!chapterHit) continue;
+          const chunks = doc.blocks.map((b) => extractBlockText(b)).filter(Boolean);
+          if (testRawChunks(doc.id || ref, chapterHit, chunks)) return;
+        }
       } else if (ref.startsWith('t-')) {
         const [textId, blockPart] = ref.split(':');
         const workId = archiveMap?.textToWork?.get(textId) || null;
@@ -532,116 +737,35 @@ async function loadExcludedSourceTexts(archiveDir, exclusions, archiveMap, outbo
               ? doc.blocks.filter((b, i) => b && (b.id === ref || String(b.n) === blockPart || String(i + 1) === blockPart))
               : doc.blocks;
             const chunks = blocks.map((b) => extractBlockText(b)).filter(Boolean);
-            bytesRead += chunks.reduce((a, b) => a + b.length, 0);
-            pushSource(ref, ex, chunks);
+            if (testRawChunks(ref, ex, chunks)) return;
             break;
           }
         }
       } else if (ref.startsWith('note:')) {
         const rel = ref.slice('note:'.length);
-        const filePath = safeResolve(archiveDir, 'memory', 'notes', rel);
-        const content = (await fs.readFile(filePath, 'utf8').catch(() => '')).replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
-        if (content) {
-          bytesRead += content.length;
-          pushSource(ref, ex, content.split(/\n+/));
+        const hit = matchExclusion(exclusions, ref, { kind: 'linked-note' }, archiveMap);
+        if (hit) {
+          const filePath = safeResolve(archiveDir, 'memory', 'notes', rel);
+          const content = stripFrontMatter(await fs.readFile(filePath, 'utf8').catch(() => ''));
+          if (content && testRawChunks(ref, hit, content.split(/\n+/))) return;
         }
       } else if (ref.startsWith('note-folder:')) {
         const folderRel = ref.slice('note-folder:'.length);
-        const rootDir = folderRel && folderRel !== '.'
-          ? safeResolve(archiveDir, 'memory', 'notes', folderRel)
-          : safeResolve(archiveDir, 'memory', 'notes');
-        const notesRoot = safeResolve(archiveDir, 'memory', 'notes');
-        const queue = [rootDir];
-        const chunks = [];
-        let filesRead = 0;
-        while (queue.length > 0 && filesRead < 25 && bytesRead < MAX_EXCLUDED_SCAN_BYTES) {
-          const cur = queue.shift();
-          const entries = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
-          for (const ent of entries) {
-            if (filesRead >= 25 || bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
-            const full = path.join(cur, ent.name);
-            if (ent.isDirectory()) {
-              if (!ent.name.startsWith('.')) queue.push(full);
-            } else if (ent.isFile() && /\.(?:md|markdown|txt)$/i.test(ent.name)) {
-              const relNote = path.relative(notesRoot, full).split(path.sep).join('/');
-              const noteRef = `note:${relNote}`;
-              if (!matchExclusion(exclusions, noteRef, { kind: 'linked-note' }, archiveMap)) continue;
-              const content = (await fs.readFile(full, 'utf8').catch(() => '')).replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
-              if (content) {
-                filesRead += 1;
-                bytesRead += content.length;
-                chunks.push(...content.split(/\n+/));
-              }
-            }
-          }
-        }
-        pushSource(ref, ex, chunks);
+        if (await scanLinkedNotesDir(folderRel, ex)) return;
       } else if (ref.startsWith('h-')) {
-        const yoursDir = safeResolve(archiveDir, 'memory', 'yours');
-        const files = (await fs.readdir(yoursDir).catch(() => [])).filter((f) => f.endsWith('.md'));
-        for (const fname of files) {
-          if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
-          const raw = await fs.readFile(safeResolve(yoursDir, fname), 'utf8').catch(() => '');
-          if (raw && (raw.includes(`id: ${ref}`) || fname.includes(ref))) {
-            const body = raw.replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
-            bytesRead += body.length;
-            pushSource(ref, ex, body.split(/\n+/));
-            break;
-          }
-        }
+        if (await scanHumanMemories(ex, ref)) return;
       } else if (ref.startsWith('ms-')) {
-        const [msId] = ref.split('/');
-        const chDir = safeResolve(archiveDir, 'manuscripts', msId, 'chapters');
-        const files = (await fs.readdir(chDir).catch(() => [])).filter((f) => f.endsWith('.md'));
-        const chunks = [];
-        for (const fname of files) {
-          if (bytesRead >= MAX_EXCLUDED_SCAN_BYTES) break;
-          const content = (await fs.readFile(safeResolve(chDir, fname), 'utf8').catch(() => '')).replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
-          if (content) {
-            bytesRead += content.length;
-            chunks.push(...content.split(/\n+/));
-          }
-        }
-        pushSource(ref, ex, chunks);
+        const [msId, chapterFilter] = ref.split('/');
+        if (await scanManuscriptChapters(msId, chapterFilter || null, ex)) return;
+      } else if (ref.startsWith('a-')) {
+        if (await scanBookAnnotations(ex, ref)) return;
+      } else if (/^(?:cl|cx|ag)-[uihr]-\d+$/i.test(ref)) {
+        if (await scanAgentMemory(ex, ref)) return;
       }
     } catch {
       // Best-effort scan of excluded source text.
     }
   }
-
-  return sources;
-}
-
-function textContainsExcludedMaterial(turnText, excludedSources) {
-  const normTurn = normalizeMatchText(turnText);
-  if (normTurn.length < 12 || excludedSources.length === 0) return null;
-
-  const quotes = [];
-  for (const m of String(turnText || '').matchAll(QUOTED_IN_TEXT_RE)) {
-    const q = normalizeMatchText(m[1] || m[2] || '');
-    if (q.length >= 12) quotes.push(q);
-  }
-
-  for (const src of excludedSources) {
-    if (quotes.length > 0 && src.fullText) {
-      for (const q of quotes) {
-        if (src.fullText.includes(q)) return { ref: src.ref, hit: src.hit };
-      }
-    }
-    for (const chunk of src.chunks) {
-      if (chunk.length >= 20 && normTurn.includes(chunk)) {
-        return { ref: src.ref, hit: src.hit };
-      }
-      if (chunk.length > 80) {
-        for (const sent of chunk.split(/(?<=[.!?])\s+/)) {
-          if (sent.length >= 24 && normTurn.includes(sent)) {
-            return { ref: src.ref, hit: src.hit };
-          }
-        }
-      }
-    }
-  }
-  return null;
 }
 
 /**
@@ -662,7 +786,6 @@ async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     listOutbound(archiveDir, { limit: 1000 }),
   ]);
   const outboundById = new Map(outboundRecords.map((r) => [r.id, r]));
-  const excludedSources = await loadExcludedSourceTexts(archiveDir, exclusions, archiveMap, outboundRecords);
 
   const checkOutboundRecord = (rec, excludedTurnRefs) => {
     if (!rec || !Array.isArray(rec.items)) return null;
@@ -687,14 +810,14 @@ async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     return null;
   };
 
-  const allowed = [];
-  const excluded = [];
-  const excludedIds = new Set();
+  const matchesByIdx = new Map();
   const excludedTurnRefs = new Set();
+  const textScanCandidates = [];
 
   let prevAtMs = thread?.createdAt ? Date.parse(thread.createdAt) : 0;
 
-  for (const pt of list) {
+  for (let idx = 0; idx < list.length; idx++) {
+    const pt = list[idx];
     if (!pt) continue;
     const turnRef = thread?.id && pt.id ? `${thread.id}:${pt.id}` : (pt.id || 'turn');
     let match = null;
@@ -743,19 +866,45 @@ async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
       match = findExcludedRefInText(pt.text, exclusions, archiveMap);
     }
 
-    // 5. Check quoted or verbatim material from currently excluded archive items / outbound items.
-    if (!match && pt.text) {
-      match = textContainsExcludedMaterial(pt.text, excludedSources);
-    }
-
     if (pt.at) {
       const ms = Date.parse(pt.at);
       if (Number.isFinite(ms)) prevAtMs = ms;
     }
 
     if (match) {
-      excludedIds.add(pt.id);
+      matchesByIdx.set(idx, match);
       excludedTurnRefs.add(turnRef);
+    } else if (pt.text) {
+      const normTurn = normalizeMatchText(pt.text);
+      if (normTurn.length >= 12) {
+        textScanCandidates.push({ idx, pt, normTurn, quotes: extractTurnQuotes(pt.text) });
+      }
+    }
+  }
+
+  // 5. Stream-scan remaining turns against quoted/verbatim material in ALL excluded archive items.
+  if (textScanCandidates.length > 0) {
+    await scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMap, outboundRecords, textScanCandidates, matchesByIdx);
+  }
+
+  // 6. Propagate transitive exclusions (e.g. a later turn whose outbound record included a turn caught in step 5).
+  const allowed = [];
+  const excluded = [];
+  const excludedIds = new Set();
+  const finalExcludedTurnRefs = new Set();
+
+  for (let idx = 0; idx < list.length; idx++) {
+    const pt = list[idx];
+    if (!pt) continue;
+    const turnRef = thread?.id && pt.id ? `${thread.id}:${pt.id}` : (pt.id || 'turn');
+    let match = matchesByIdx.get(idx) || null;
+    if (!match && pt.outboundId) {
+      const ownRec = outboundById.get(pt.outboundId);
+      if (ownRec) match = checkOutboundRecord(ownRec, finalExcludedTurnRefs);
+    }
+    if (match) {
+      excludedIds.add(pt.id);
+      finalExcludedTurnRefs.add(turnRef);
       excluded.push({
         ref: turnRef,
         matchedExclusion: match.hit?.ref || match.ref,
@@ -768,6 +917,36 @@ async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   }
 
   return { allowed, excluded, excludedIds };
+}
+
+function findReusedPromptTurn(existingThread, { retry = false, retryTurnId = null, replyToTurn = null } = {}) {
+  if (!existingThread || !Array.isArray(existingThread.turns)) return null;
+  const turns = existingThread.turns;
+  if (retry) {
+    const isRetryableStatus = (st) => st === 'failed' || st === 'stopped' || st === 'streaming';
+    let retryIdx = -1;
+    if (retryTurnId) {
+      retryIdx = turns.findIndex((t) => t.id === retryTurnId && t.by !== 'you');
+    } else {
+      for (let i = turns.length - 1; i >= 0; i--) {
+        if (turns[i].by !== 'you' && isRetryableStatus(turns[i].status)) {
+          retryIdx = i;
+          break;
+        }
+      }
+    }
+    if (retryIdx > 0) {
+      for (let i = retryIdx - 1; i >= 0; i--) {
+        if (turns[i]?.by === 'you' && turns[i].text) {
+          return turns[i];
+        }
+      }
+    }
+  }
+  const lastHumanTurn = [...turns].reverse().find((t) => t.by === 'you');
+  if (retry && lastHumanTurn) return lastHumanTurn;
+  if (replyToTurn) return null;
+  return lastHumanTurn || null;
 }
 
 /**
@@ -895,7 +1074,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
  */
 export async function previewConversationOutbound(
   archiveDir,
-  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null } = {}
+  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null, retry = false, retryTurnId = null } = {}
 ) {
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
@@ -929,6 +1108,17 @@ export async function previewConversationOutbound(
       preview.allowed = false;
       if (!preview.blockedReason) {
         preview.blockedReason = 'That earlier reply draws on material marked never to be sent to agents.';
+      }
+    }
+    const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    if (!cleanPrompt) {
+      const replyTurn = replyToTurnId ? existing.turns.find((t) => t.id === replyToTurnId) || null : null;
+      const reusedTurn = findReusedPromptTurn(existing, { retry, retryTurnId, replyToTurn: replyTurn });
+      if (reusedTurn && priorPrivacy.excludedIds.has(reusedTurn.id)) {
+        preview.allowed = false;
+        if (!preview.blockedReason) {
+          preview.blockedReason = 'That earlier question draws on material marked never to be sent to agents.';
+        }
       }
     }
   }
@@ -1077,6 +1267,7 @@ export async function runConversationTurn(
   // Determine the user prompt text (explicit, or from retrying / inviting a second agent on the last reader question).
   let effectivePrompt = typeof rawPrompt === 'string' ? rawPrompt.trim() : '';
   let replyToTurn = null;
+  let reusedPromptTurn = null;
 
   if (existingThread) {
     if (replyToTurnId) {
@@ -1086,37 +1277,11 @@ export async function runConversationTurn(
       }
     }
     if (!effectivePrompt) {
-      if (retry) {
-        const isRetryableStatus = (st) => st === 'failed' || st === 'stopped' || st === 'streaming';
-        let retryIdx = -1;
-        if (retryTurnId) {
-          retryIdx = existingThread.turns.findIndex((t) => t.id === retryTurnId && t.by !== 'you');
-        } else {
-          for (let i = existingThread.turns.length - 1; i >= 0; i--) {
-            if (existingThread.turns[i].by !== 'you' && isRetryableStatus(existingThread.turns[i].status)) {
-              retryIdx = i;
-              break;
-            }
-          }
-        }
-        if (retryIdx > 0) {
-          for (let i = retryIdx - 1; i >= 0; i--) {
-            if (existingThread.turns[i]?.by === 'you' && existingThread.turns[i].text) {
-              effectivePrompt = existingThread.turns[i].text;
-              break;
-            }
-          }
-        }
-      }
-      if (!effectivePrompt) {
-        const lastHumanTurn = [...existingThread.turns].reverse().find((t) => t.by === 'you');
-        if (retry && lastHumanTurn) {
-          effectivePrompt = lastHumanTurn.text;
-        } else if (replyToTurn) {
-          effectivePrompt = `Respond to ${replyToTurn.by}'s turn above on this question.`;
-        } else if (lastHumanTurn) {
-          effectivePrompt = lastHumanTurn.text;
-        }
+      reusedPromptTurn = findReusedPromptTurn(existingThread, { retry, retryTurnId, replyToTurn });
+      if (reusedPromptTurn) {
+        effectivePrompt = reusedPromptTurn.text;
+      } else if (replyToTurn) {
+        effectivePrompt = `Respond to ${replyToTurn.by}'s turn above on this question.`;
       }
     }
   }
@@ -1201,10 +1366,13 @@ export async function runConversationTurn(
     });
   }
 
-  if (replyToTurn && existingThread) {
-    const replyPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, existingThread, existingThread.turns);
-    if (replyPrivacy.excludedIds.has(replyToTurn.id)) {
+  if (existingThread && (replyToTurn || reusedPromptTurn)) {
+    const existingPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, existingThread, existingThread.turns);
+    if (replyToTurn && existingPrivacy.excludedIds.has(replyToTurn.id)) {
       throw httpError(403, 'That earlier reply draws on material marked never to be sent to agents.');
+    }
+    if (reusedPromptTurn && existingPrivacy.excludedIds.has(reusedPromptTurn.id)) {
+      throw httpError(403, 'That earlier question draws on material marked never to be sent to agents.');
     }
   }
 

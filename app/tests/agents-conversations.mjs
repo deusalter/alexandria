@@ -786,6 +786,147 @@ async function main() {
         await fs.rm(privDir, { recursive: true, force: true }).catch(() => {});
       }
     });
+
+    await check('Reused private question (blind invite, retry, empty follow-up), long books, many exclusions, and all:* scopes are all held back', async () => {
+      const deepDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-conv-deep-'));
+      try {
+        await seedFixtureArchive(deepDir);
+        const secretLine = 'Orla buried the iron key beneath the elder tree before dawn.';
+
+        // 1. Reused question quoting a book later marked private: blind invite, retry, empty follow-up, and preview must all block.
+        const q1 = await runConversationTurn(deepDir, {
+          agent: 'claude',
+          prompt: `What does "${secretLine}" suggest?`,
+          place: 'library',
+          runner: async ({ onDelta }) => { onDelta('It suggests secrecy.'); },
+        });
+        // Add a second book holding secretLine in chapter 10 after >250k chars of earlier chapters.
+        const bigBookDir = path.join(deepDir, 'books', 'w-long-priv', 'text');
+        await fs.mkdir(bigBookDir, { recursive: true });
+        await fs.writeFile(
+          path.join(deepDir, 'books', 'w-long-priv', 'meta.json'),
+          JSON.stringify({ id: 'w-long-priv', title: 'Long Secret Book', author: 'S. Author', anchorTexts: Array.from({ length: 10 }, (_, i) => `t-long-priv-${i + 1}`) }),
+          'utf8'
+        );
+        const filler = 'Ordinary harbor chronicle prose repeated for length. '.repeat(550);
+        for (let i = 1; i <= 9; i++) {
+          await fs.writeFile(
+            path.join(bigBookDir, `${String(i).padStart(3, '0')}.json`),
+            JSON.stringify({ id: `t-long-priv-${i}`, title: `Chapter ${i}`, blocks: [{ id: `t-long-priv-${i}:1`, n: 1, text: filler }] }),
+            'utf8'
+          );
+        }
+        await fs.writeFile(
+          path.join(bigBookDir, '010.json'),
+          JSON.stringify({ id: 't-long-priv-10', title: 'Chapter 10', blocks: [{ id: 't-long-priv-10:1', n: 1, text: secretLine }] }),
+          'utf8'
+        );
+        // Add 30 earlier exclusions sorting before w-long-priv to verify there is no 25-exclusion cap.
+        for (let i = 1; i <= 30; i++) {
+          await setExclusion(deepDir, `h-2026-01-${String(i).padStart(2, '0')}`, { label: `Day ${i}` });
+        }
+        await setExclusion(deepDir, 'w-long-priv', { label: 'Long Secret Book' });
+
+        // Preview with empty prompt (reused question) must report allowed: false.
+        const prevReuse = await previewConversationOutbound(deepDir, {
+          agent: 'codex',
+          threadId: q1.thread.id,
+          prompt: '',
+          place: 'library',
+        });
+        assert.equal(prevReuse.allowed, false, 'Preview must block reused question quoting private book');
+
+        let leaked = false;
+        // "Ask Codex too" (blind: true, prompt: '')
+        await assert.rejects(
+          () => runConversationTurn(deepDir, {
+            threadId: q1.thread.id,
+            agent: 'codex',
+            prompt: '',
+            blind: true,
+            place: 'library',
+            runner: async () => { leaked = true; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        // Empty follow-up (prompt: '')
+        await assert.rejects(
+          () => runConversationTurn(deepDir, {
+            threadId: q1.thread.id,
+            agent: 'claude',
+            prompt: '',
+            place: 'library',
+            runner: async () => { leaked = true; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        // Failed turn retry (retry: true, prompt: '')
+        const qFail = await runConversationTurn(deepDir, {
+          agent: 'claude',
+          prompt: `Interpret "${secretLine}" briefly.`,
+          place: 'library',
+          runner: async () => { throw new Error('simulated cli failure'); },
+        }).catch((e) => e);
+        assert.ok(qFail && qFail.thread);
+        await assert.rejects(
+          () => runConversationTurn(deepDir, {
+            threadId: qFail.thread.id,
+            agent: 'claude',
+            prompt: '',
+            retry: true,
+            place: 'library',
+            runner: async () => { leaked = true; },
+          }),
+          (err) => err && err.statusCode === 403
+        );
+        assert.equal(leaked, false, 'Runner must never be invoked for blocked reused questions');
+
+        // 2. Scope switches (`all:manuscripts` and `all:linked-notes`) hold back quoted earlier turns.
+        const msLine = 'The lantern glass cracked during the second winter squall.';
+        const noteLine = 'Never mention the hidden cellar ledger under the boathouse.';
+        await fs.mkdir(path.join(deepDir, 'manuscripts', 'ms-draft', 'chapters'), { recursive: true });
+        await fs.writeFile(path.join(deepDir, 'manuscripts', 'ms-draft', 'chapters', '01.md'), msLine + '\n', 'utf8');
+        await fs.mkdir(path.join(deepDir, 'memory', 'notes', 'journal'), { recursive: true });
+        await fs.writeFile(path.join(deepDir, 'memory', 'notes', 'journal', 'cellar.md'), '# Cellar\n\n' + noteLine + '\n', 'utf8');
+
+        const sScope = await runConversationTurn(deepDir, {
+          agent: 'claude',
+          prompt: 'Summarize my motifs.',
+          place: 'library',
+          runner: async ({ onDelta }) => { onDelta(`Draft says "${msLine}" and note says "${noteLine}".`); },
+        });
+        await setExclusion(deepDir, 'all:manuscripts', { label: 'All manuscripts' });
+        let afterMsPrompt = '';
+        await runConversationTurn(deepDir, {
+          threadId: sScope.thread.id,
+          agent: 'claude',
+          prompt: 'Go on.',
+          place: 'library',
+          runner: async ({ prompt, onDelta }) => { afterMsPrompt = prompt; onDelta('Continuing cleanly.'); },
+        });
+        assert.ok(!afterMsPrompt.includes(msLine), 'all:manuscripts must hold back turn quoting a manuscript');
+
+        // Linked-notes scope switch
+        const sNote = await runConversationTurn(deepDir, {
+          agent: 'claude',
+          prompt: 'Check cellar note.',
+          place: 'library',
+          runner: async ({ onDelta }) => { onDelta(`Your note says "${noteLine}".`); },
+        });
+        await setExclusion(deepDir, 'all:linked-notes', { label: 'All folders' });
+        let afterNotePrompt = '';
+        await runConversationTurn(deepDir, {
+          threadId: sNote.thread.id,
+          agent: 'claude',
+          prompt: 'More?',
+          place: 'library',
+          runner: async ({ prompt, onDelta }) => { afterNotePrompt = prompt; onDelta('Nothing private sent.'); },
+        });
+        assert.ok(!afterNotePrompt.includes(noteLine), 'all:linked-notes must hold back turn quoting a linked note');
+      } finally {
+        await fs.rm(deepDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     resetConversationRunner();
     await fs.rm(archiveDir, { recursive: true, force: true }).catch(() => {});
