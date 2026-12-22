@@ -73,6 +73,17 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/mcp/commands` | | `{ archiveDir, entrypoint, claude, codex, antigravity }`: one copyable CLI command (`command`) and `stdio` descriptor per coding agent to register Alexandria's read-only MCP server. |
 | `POST /api/summon` | `{ agent, prompt, anchor: { textId, block, quote } | null, place }` | `text/event-stream`: `delta { text }` repeated, then `done { summon }` or `error { message }`. The finished summon is saved under `summons/`. |
 | `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
+| `GET /api/notes/tree` | `?folder=&includeAttachments=true&sync=0` | One-level folder listing: `{ root, folder, allowAgents, trail, folders: [{ path, name, notes, folders, attachments, words, updated, allowAgents }], files, counts }` |
+| `GET /api/notes/list` | `?folder=&recursive=true&tag=&kind=&q=&sort=&limit=&offset=` | `{ total, limit, offset, notes: [{ id, path, folder, title, opening, words, updated, mtimeMs, allowAgents, match? }] }`; `q=` searches titles first then body words |
+| `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text or binary metadata, outgoing links, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
+| `POST /api/notes/file` | `{ path?, folder?, title?, content? }` | `201 { note }`; calling with only `{ folder }` creates `Untitled.md` (or `Untitled 2.md` …) with `title: ""` |
+| `PUT /api/notes/file` | `{ path, content, expectedMtimeMs? }` | `{ note }` saved verbatim (`409` on mtime conflict, `422` on non-UTF-8 file) |
+| `DELETE /api/notes/file`, `POST /api/notes/trash` | `?path=` / `{ path }` | `{ trashed: { id, originalPath, trashRelPath, isDir, trashedAt } }` |
+| `GET /api/notes/trash`, `POST /api/notes/trash/restore` | `{ id, targetPath? }` | `{ items }` / `{ restored }` |
+| `POST /api/notes/folder`, `POST /api/notes/move` | `{ path }` / `{ from, to, updateLinks? }` | `{ folder, ref }` / `{ moved, updatedFiles, skippedFiles? }` |
+| `GET /api/notes/backlinks`, `/links`, `/resolve`, `/tags`, `/tasks`, `/search` | query params | Sentence backlinks (`{ path, title, folder, text, start, end }`), outgoing links, resolution, tags, tasks, full-text search |
+| `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
+| `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
 
 ## Rules both sides keep
 
@@ -91,7 +102,7 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
   - **Body:** `{ agent: 'claude'|'codex'|'antigravity', request, place, graph?: string|null, state?: object }`
   - **Answer:** `text/event-stream`: `progress { stage, message }`, then `done { id, say, do, refused, scope, graph, agent, ms }` or `error { message }`.
   - Runs the chosen CLI read-only with a 120 s limit, parses JSON strictly (never `eval`), validates against the active vocabulary removing out-of-range or unknown items with reasons, and retries once with the error if JSON parsing fails or nothing survives validation.
-  - The interface (`app/ui/live/06-arrange.js`) routes appearance/layout/list/graph requests from Ask (`@`) to `/api/arrange` and applies the returned list through `window.alexandria.direct(...)` (as one `graph.direct` directive for a standalone graph), keeping changes signed, logged, one Step back from undone, and comparable with Hold (`U`).
+  - The interface (`app/ui/js/arrange.js`) routes appearance/layout/list/graph requests from Ask (`@`) to `/api/arrange` and applies the returned list through `window.alexandria.direct(...)` (as one `graph.direct` directive for a standalone graph), keeping changes signed, logged, one Step back from undone, and comparable with Hold (`U`).
 
 ## The real-archive knowledge graph
 
@@ -99,7 +110,7 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - Every node's `id` equals its `ref` and resolves via `ALEXANDRIA.get(id)`. Clusters are real groupings (one per work named with its short title, plus `Manuscripts` and `Your memory` when present); your notes pull the passages they touch closer together.
 - Cross-work textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters of different works, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); every cross-work edge stores its explanation on `edge.why`.
 - The five graph pages in `app/ui/graphs/` load `/api/corpus.js`.
-- In live mode (`app/ui/live/07-graph.js`), the Graph place offers only the real-archive WebGL graphs, pairs each theme with a WebGL default, refreshes cached graph iframes when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
+- The Graph place (`app/ui/js/places/graph.js`) offers the five graphs, opens the one its theme names until you choose another, draws it again when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
 
 ## Archive MCP server (`app/server/mcp/server.mjs`)
 

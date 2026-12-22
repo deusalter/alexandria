@@ -8,7 +8,7 @@ The goal is an app a person can install, move their books and drafts into, and u
 
 | Area | Owns | Done when |
 | --- | --- | --- |
-| **core** | `ui/index.html`, `ui/js/`, `ui/live/` | `ui/live/` is folded into the interface it patches; no function is wrapped after the fact; the invented persona is gone from code and text; "Her" is "Your"; nothing lost |
+| **core** | `ui/index.html`, `ui/js/`, `ui/css/` | `ui/live/` is folded into the interface it patches; no function is wrapped after the fact; the invented persona is gone from code and text; "Her" is "Your"; nothing lost |
 | **data** | `server/archive.mjs`, `corpus.mjs`, `graph-real.mjs`, search | 500 books open in under a second; text loads chapter by chapter; full-text search across everything; pages hear about changes instead of refetching it all |
 | **server** | `server/index.mjs`, `static.mjs`, `tests/`, CI | Routes split by area; other websites and other users of the machine cannot reach the archive; a large test library can be generated |
 | **import** | `server/import/`, `epub.mjs` | EPUB with pictures, PDF, Word, Markdown, HTML and text all read well; books open at the first real page; metadata can be edited |
