@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+// Search (docs/design/frame.md): what is found, by name and by the words inside, that every hit can be reached and
+// seen in its place, and that Enter opens exactly it.
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
+const post = (path, body) => fetch(srv.baseUrl + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify(body) }).then((r) => r.json());
+const book = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
+await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Café Émigré', author: 'Zoë Müller', chapters: [{ title: 'One', body: ['The word anchorage is here once.', ...Array.from({ length: 150 }, (_, i) => `Paragraph ${i} speaks of a lantern on the quay, and says nothing more than that.`)] }, { title: 'Two', body: ['“Don’t,” she said, “touch the naïve heart.”'] }] }), 'cafe.epub');
+await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Lamps', author: 'Ada Wick', chapters: Array.from({ length: 230 }, (_, i) => ({ title: i === 220 ? 'The Lamps Go Out' : `Light ${i + 1}`, body: [`Lamp ${i + 1} is a lantern above the quay.`] })) }), 'lamps.epub');
+await post('/api/annotations', { textId: book.texts[0], block: `${book.texts[0]}:1`, start: 22, end: 41, quote: 'mark cut into stone', kind: 'note', note: 'A datum for the whole coast.' });
+await post('/api/memory', { title: 'Morning on the pier', body: 'Calm. The harbourmaster spoke of lanterns again.' });
+await post('/api/manuscripts', { title: 'Field Notes on Ice', kind: 'essay' });
+
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
+page.on('pageerror', (e) => pageErrors.push(e.message));
+const rows = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); await page.waitForTimeout(100); await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
+const seen = () => page.locator('.fi-see').innerText();
+
+try {
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
+
+  await runner.check('a book, a person, a chapter, a place and a command are found by name', async () => {
+    for (const [q, want] of [['soundings', /^The Northern Soundings/], ['fenwick', /^The Northern Soundings Clara Fenwick/], ['white paper', /White Paper/], ['disc', /^Discoveries 6/], ['next th', /^Next theme T/], ['field', /^Field Notes on Ice/]]) { const r = await type(q); ok(want.test(r[0]), `${q}: ${r[0]}`); }
+  });
+  await runner.check('accents, capitals and curly quotes do not matter, and what matched is marked as it stands', async () => {
+    ok(/Café Émigré/.test((await type('CAFE emigre'))[0]), 'the title'); ok((await type("don't")).some((r) => r.includes('Don’t')), 'the quote'); ok(/naïve/.test((await type('naive'))[0]), 'the diaeresis');
+    ok((await page.locator('.fi-hit mark').first().innerText()) === 'naïve', 'marked otherwise');
+  });
+  await runner.check('your notes, entries and the words in books are found, each saying whose they are', async () => {
+    ok(/A datum for the whole coast\. Your note, The Northern Soundings/.test((await type('datum'))[0]), (await rows())[0]); ok((await seen()).includes('mark cut into stone'), 'the words it is about are missing');
+    ok(/harbourmaster spoke.*Morning on the pier/.test((await type('harbourmaster'))[0]), (await rows())[0]);
+  });
+  await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
+    ok((await type('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await type('lanter ')).length === 0, 'finished');
+  });
+  await runner.check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); ok((await type('zzzz')).length === 0 && /Nothing found/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said'); ok(!pageErrors.length, pageErrors.join()); });
+
+  await runner.check('a chapter is found by its name, and not every chapter of a book that is called so', async () => {
+    ok(/^Light 77/.test((await type('light 77'))[0]), (await rows())[0]); const r = (await type('lamps')).slice(0, 2).join(' / '); ok(r === 'Lamps Ada Wick / The Lamps Go Out Lamps', r); await type('light'); ok(/Chapters 100\+/.test(await page.locator('.fi-chips').innerText()), await page.locator('.fi-chips').innerText());
+  });
+  await runner.check('every passage can be reached by keys, though they come two hundred at a time, and the one in view is shown in its place', async () => {
+    await type('lantern quay'); const all = () => page.locator('#finder .fi-hit').count(); ok(await all() < 100, 'all are drawn at once');
+    await waitForCondition(async () => { await page.keyboard.press('PageDown'); return await page.locator('#finder [aria-selected=true]').getAttribute('data-i') === '230'; }, 'the last is not reached');
+    const r = await page.evaluate(() => { const a = document.querySelector('#finder [aria-selected=true]').getBoundingClientRect(), b = document.querySelector('.fi-list').getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }); ok(r, 'it is out of sight');
+    ok(/lantern/.test(await seen()), 'it is not shown');
+  });
+  await runner.check('Enter straight after typing opens what was typed, not what was there before', async () => {
+    await type('field notes'); await page.locator('#finder input').evaluate((i) => { i.value = 'cafe'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await page.waitForSelector('.page.reader'); ok(/cafe/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));
+  });
+  await runner.check('narrowing to one kind shows all of that kind', async () => {
+    await type('lantern'); const chip = page.locator('.fi-chips [role=radio]', { hasText: 'Yours' }); await chip.click(); const r = await rows(); ok(r.length === 1 && /pier/.test(r[0]), r.join(' / '));
+    await page.locator('.fi-chips [role=radio]', { hasText: 'Everything' }).click();
+  });
+  await runner.check('Enter opens the very paragraph', async () => {
+    await type('anchorage'); await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.page.reader .blk'); ok(await page.locator('#finder').isHidden(), 'it stays open');
+    await waitForCondition(() => page.evaluate(() => { const b = [...document.querySelectorAll('.page.reader .blk')].find((x) => /anchorage/.test(x.textContent)), r = b && b.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; }), 'the paragraph is not in view');
+  });
+  await runner.check('it says what you last asked, so the next hit is one key away; the pointer can open too', async () => {
+    await page.keyboard.press('Control+k'); ok(await page.locator('#finder input').inputValue() === 'anchorage', 'forgotten'); await type('morning'); await page.locator('.fi-hit').first().click(); await page.waitForFunction(() => location.hash.startsWith('#human-memory/'));
+  });
+  await runner.check('what lies under it is out of reach, Tab stays inside, and Esc gives the focus back', async () => {
+    await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('soundings');
+    for (let i = 0; i < 12; i++) { await page.keyboard.press('Tab'); ok(await page.evaluate(() => !!document.activeElement.closest('#finder')), 'Tab left Search'); }
+    ok(await page.evaluate(() => document.getElementById('main').inert && document.getElementById('head').inert), 'the page under it answers');
+    await page.keyboard.press('Escape'); ok(await page.evaluate(() => document.activeElement.id === 'to-settings' && !document.getElementById('main').inert), 'the focus is lost');
+  });
+  await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^Reader · /.test(x)), r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
+  await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
+    const lean = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(lean.context(), srv); lean.on('pageerror', (e) => pageErrors.push('lean: ' + e.message));
+    await lean.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await lean.waitForSelector('.page.library'); await lean.keyboard.press('Control+k');
+    ok(await lean.evaluate(() => ALEXANDRIA.texts.every((t) => !t.blocks.length)), 'the text is in the page');
+    await lean.locator('#finder input').fill('anchorage'); await lean.waitForSelector('.fi-hit mark'); ok(/^The word anchorage is here once\./.test(await lean.locator('.fi-hit').first().innerText()), await lean.locator('.fi-hit').first().innerText());
+    await waitForCondition(async () => /Paragraph 3 speaks/.test(await lean.locator('.fi-see').innerText()), 'its place is not shown');
+    await lean.locator('#finder input').fill('zzzz'); await lean.waitForSelector('.fi-none');
+    await lean.locator('#finder input').evaluate((i) => { i.value = 'lantern quay'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await waitForCondition(() => lean.evaluate(() => /^#reader\/.*\?at=/.test(location.hash)), 'Enter was lost'); await lean.close();
+  });
+  await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
+} finally { await browser.close(); await srv.stop(); }
+process.exit(runner.finish() ? 1 : 0);
