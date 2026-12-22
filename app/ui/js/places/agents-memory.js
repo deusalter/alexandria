@@ -530,7 +530,14 @@ function one(page, c, ctx) {
         const words = range.getBoundingClientRect(),
           y = words.top + words.height / 2;
         if (y < view.top || y > view.bottom) continue;
-        const within = Math.max(m.top + 16, Math.min(y, m.bottom - 16));
+        const within = Math.max(m.top + 16, Math.min(y, m.bottom - 16)),
+          half = (m.top + m.bottom) / 2;
+        if (view.top >= m.bottom) {
+          // A narrow window: the evidence lies under the claim.
+          if (isLeft) thread(canvas, words.left - 9, y, m.left - 4, half, 'l', (o.left + m.left) / 2);
+          else thread(canvas, words.right + 9, y, m.right + 4, half, 'r', (o.right + m.right) / 2);
+          continue;
+        }
         if (isLeft) thread(canvas, words.right + 9, y, m.left, within, 'l');
         else thread(canvas, words.left - 9, y, m.right, within, 'r');
       }

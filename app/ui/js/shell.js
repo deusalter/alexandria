@@ -21,7 +21,9 @@ import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js'
 function fitHead() {
   const html = document.documentElement, head = document.getElementById('head');
   const last = document.getElementById('to-settings'), room = el => parseFloat(getComputedStyle(el).paddingRight);
+  delete html.dataset.hangs;
   for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1) return; }
+  if (!document.getElementById('stamp').hidden) html.dataset.hangs = '';
 }
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio' }; // screens of a place, marked in the bar as that place

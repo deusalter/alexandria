@@ -41,6 +41,9 @@ try {
 
   await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
     const direct = (list) => page.evaluate((l) => window.alexandria.direct(l), list), by = (agent, verb, params, target = { surface: 'library' }) => ({ agent, verb, target, params, reason: 'Because.' });
+    await direct([by('claude', 'library.order', { by: 'author' })]); await page.setViewportSize({ width: 620, height: 800 });
+    const cut = await page.evaluate(() => [...document.querySelectorAll('.tool, #stamp > *')].filter((e) => e.offsetWidth).filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map((e) => e.textContent));
+    ok(!cut.length, `in a narrow window these are out of reach: ${cut.join(', ')}`);
     const steps = [[by('claude', 'library.order', { by: 'author' })], [by('codex', 'tokens.tune', { leading: 1.7 }, {})], [by('antigravity', 'tokens.tune', { size: 21 }, {})]];
     for (const some of steps) {
       await direct(some);
