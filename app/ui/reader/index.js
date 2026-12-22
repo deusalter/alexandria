@@ -92,6 +92,7 @@ export function mount(host, route, ctx) {
       const r = (el._text && rangeOf(el, m.at, m.at + 1) || el).getClientRects()[0]; return r && r.bottom > s.top + 2 && r.top < s.bottom - 20 && r.left >= s.left && r.left < s.right; });
   }
   function bookmark() {
+    if (!flow.active) return;
     const old = here(); let list = bookmarks();
     if (old) { list = list.filter((m) => m !== old && !(m.textId === old.textId && m.block === old.block && m.at === old.at)); say('Bookmark removed.', { word: 'Undo', fn: () => { store.set(KEY.marks, [...bookmarks(), old]); paint(); tellPlace(); } }); }
     else {
@@ -107,7 +108,7 @@ export function mount(host, route, ctx) {
   let looking = '';
   const panel = makePanel({ host: root, book, here: () => at,
     width: () => { const g = flow.geo, col = flow.active ? flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left : 0; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); },
-    go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: async () => { const p = panel.from; panel.from = null; if (p) { await go(p); tellPlace(); } },
+    go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: async () => { const p = panel.from; panel.from = null; if (p && await go(p)) tellPlace(); },
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); tellPlace(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note }))),
@@ -132,7 +133,7 @@ export function mount(host, route, ctx) {
 
   // ---- keys ----
   const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), m: () => { if (notes.held) return; const s = notes.current(); if (s) notes.mark(s); }, n: () => notes.note(notes.current() || sentence()), a: () => notes.ask(notes.current() || sentence()), '[': () => step(-1), ']': () => step(1) };
-  const step = (d) => flow.chapterBy(d);
+  const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }); };
   function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
   // True when the key was the Reader's.
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
@@ -140,6 +141,7 @@ export function mount(host, route, ctx) {
     if (dead || e.defaultPrevented || ctx.over?.(e)) return;
     const k = e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
     if ((e.ctrlKey || e.metaKey) && !e.altKey) { if (low === 'f') { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); } return; }
+    if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
     if (e.altKey && k === 'ArrowLeft' && trail.length) { done(); back(); return; }
     if (typing && !(e.altKey && letters[low])) return;
     if (k === 'Escape') { if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } return; }

@@ -155,10 +155,11 @@ export function makeFlow(scroller, o) {
     if (type.turned || !active) return;
     const id = active.id, next = near(id, 1), prev = near(id, -1);
     if (next) { const P = await open(next); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { active.page.after(P.page); dress(P); settle(P); if (held && short > 1) shift(short); short = 0; } }
-    if (prev) { const P = await open(prev); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) steady(() => { active.page.before(P.page); dress(P); settle(P); }); }
-    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { steady(() => P.page.remove()); pages.delete(pid); }
+    if (prev) { const P = await open(prev); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { steady(() => { active.page.before(P.page); dress(P); settle(P); }); settle(active); } }
+    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { const below = pages.get(near(pid, 1)); steady(() => P.page.remove()); pages.delete(pid); if (below?.page) settle(below); }
   }
-  // Pages added or taken away above do not move the reader: the words are measured, for an opening is shorter when a chapter stands above it.
+  // Pages added or taken away above do not move the reader: the words are measured, for an opening is shorter when a chapter
+  // stands above it. The notes of the page below are then laid out again.
   function steady(change) { const a = active.col.querySelector('.blk, .stanza') || active.col, y = () => a.getBoundingClientRect().top + scroller.scrollTop, was = y(), top = scroller.scrollTop; change(); const d = y() - was; if (d) { scroller.scrollTop = top + d; still += d; } }   // set in one step, or the browser clamps it on the way
   // Near the end of a chapter the page cannot go all the way until the next one stands below it: what is missing is made up then.
   let short = 0;
@@ -217,7 +218,6 @@ export function makeFlow(scroller, o) {
     sheet = next; slide(P, to(P, sheet));
   }
   // A chapter on or back; the start or the end of this one.
-  async function chapterBy(d) { const id = active && near(active.id, d); return id ? go(id) : null; }
   function edge(end) {
     const P = active; if (!P) return; held = null;
     if (type.turned) { sheet = end ? P.sheets - 1 : 0; slide(P, to(P, sheet)); }
@@ -262,6 +262,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(); } });
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
-  return { go, turn, chapterBy, edge, place, settle, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, edge, place, settle, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; ro.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }
