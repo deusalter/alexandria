@@ -67,6 +67,17 @@ async function moveOldMemoryFolder(base) {
   await fs.rmdir(from).catch(() => {});
 }
 
+const deferredCleanupTimers = new Map();
+
+export function cancelDeferredTempCleanup(archiveDir) {
+  const base = path.resolve(archiveDir);
+  const t = deferredCleanupTimers.get(base);
+  if (t) {
+    clearTimeout(t);
+    deferredCleanupTimers.delete(base);
+  }
+}
+
 /**
  * Create the expected on-disk archive directory layout.
  */
@@ -76,11 +87,15 @@ export async function ensureArchiveLayout(archiveDir, { deferTempCleanup = false
   await moveOldMemoryFolder(base);
   await Promise.all(ARCHIVE_DIRS.map((rel) => ensureDir(path.join(base, rel))));
   if (deferTempCleanup) {
+    cancelDeferredTempCleanup(base);
     const t = setTimeout(() => {
+      deferredCleanupTimers.delete(base);
       cleanupStaleTempFiles(base).catch(() => {});
     }, 2500);
     if (typeof t.unref === 'function') t.unref();
+    deferredCleanupTimers.set(base, t);
   } else {
+    cancelDeferredTempCleanup(base);
     await cleanupStaleTempFiles(base).catch(() => {});
   }
   return base;
