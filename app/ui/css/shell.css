@@ -298,9 +298,6 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 
 /* ---------- graph ---------- */
 .page.graph { display: flex; flex-direction: column; height: 100%; }
-.graph-bar { display: flex; align-items: baseline; gap: 26px; padding-right: 56px; flex: none; }
-.graph-bar .where { padding-top: 18px; padding-bottom: 14px; }
-.graph-bar .place-title { font-size: calc(var(--title-size) * .62); }
 .graph-switch { position: relative; }
 .graph-btn { font: 15px var(--f-label); color: var(--ground-ink); padding: 4px 2px; border-bottom: 1px solid currentColor; }
 .graph-switch .menu { left: 0; right: auto; top: 34px; width: 300px; }
@@ -327,10 +324,7 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 /* With the hand open, the graph gives it room instead of lying under it. */
 html[data-surface=graph] body.hand-open .graph-stage { margin-right: 380px; }
 html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 272px; }
-html[data-surface=graph] body.hand-open .graph-bar { padding-right: 404px; }
-html[data-surface=graph] body.hand-open.hand-slim .graph-bar { padding-right: 296px; }
 /* The hand's stamp, in the Graph's head row. */
-.graph-bar #stamp { position: static; margin-left: auto; align-self: center; white-space: nowrap; max-width: 100%; }
 .legend-btn { text-decoration: underline; text-underline-offset: 3px; }
 .graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .9s ease; }
 #graph-host[data-state=ready] .graph-veil { opacity: 0; }
@@ -396,7 +390,6 @@ body.hand-slim .hand-ctl button { font-size: 12px; padding: 4px 7px; }
 .he.st-silent, .he.st-left { color: var(--ink-soft); }
 .he.st-sent .hw { color: var(--ink-soft); }
 html[data-surface=graph] #main { pointer-events: none; }
-html[data-surface=graph] #main .graph-bar { pointer-events: auto; }
 
 /* agents' memory: an index and one item at a time, as calm as the reader */
 .am-index .am-g { margin-top: 0; padding-top: 20px; }
@@ -544,35 +537,12 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 #stamp .st-btn { min-height: 28px; padding: 4px 10px; margin-left: 10px; font: inherit; font-size: 12.5px; text-decoration: none; border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); background: transparent; color: var(--ink); vertical-align: middle; }
 #stamp .st-btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 #stamp .hold-btn:active, body.holding #stamp .hold-btn { background: color-mix(in srgb, var(--ink) 14%, transparent); }
-.graph-bar #stamp { overflow: visible; }
 
 /* Large monitors: the reading page grows with --ax-scale (1 up to 1600 px wide, 1.5 at 2560). Type, measure and
    margins grow together, so a line keeps its 60-75 characters. Margin layout divides by the zoom (reader.js). */
 .reading-body { zoom: var(--ax-scale, 1); }
 
 /* ---------- intelligent UI: graph Commission, Library pull, Studio chapters, list mark, Ask bar ---------- */
-.commission-switch { position: relative; }
-.commission-btn { font: 15px var(--f-label); color: var(--ground-ink); padding: 4px 2px; border-bottom: 1px solid currentColor; min-height: 28px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.commission-btn.turns-on { border-bottom-color: var(--accent); color: var(--accent); }
-.commission-btn .cm-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
-#commission-menu { left: 0; right: auto; top: 36px; width: 320px; max-height: calc(100vh - 140px); overflow-y: auto; padding: 10px 12px 12px; }
-#commission-menu[hidden] { display: none; }
-.cm-agents { display: flex; gap: 6px; border-bottom: 1px solid var(--rule); padding-bottom: 8px; margin-bottom: 8px; }
-.cm-agent { flex: 1; min-height: 28px; padding: 4px 6px; font: 13px var(--f-label); text-align: center; border-bottom: 2px solid transparent; }
-.cm-agent.on, .cm-agent:hover { border-bottom-color: currentColor; background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.cm-looks { display: flex; flex-direction: column; gap: 4px; }
-.cm-look, .cm-improv { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; min-height: 30px; padding: 6px 10px; font: 14px var(--f-label); color: var(--ink); border: 1px solid transparent; }
-.cm-look:hover, .cm-improv:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); border-color: var(--rule); }
-.cm-improv { margin-top: 4px; border-top: 1px solid var(--rule); border-left-width: 2px; border-left-style: dashed; border-left-color: var(--accent); }
-.cm-improv[data-agent=claude] { border-left-color: var(--p-claude); }
-.cm-improv[data-agent=codex] { border-left-color: var(--p-codex); }
-.cm-improv[data-agent=antigravity] { border-left-color: var(--p-antigravity); }
-.cm-turns-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.cm-turns-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 5px 10px; font: 13px var(--f-label); color: var(--ink); border: 1px solid var(--rule); }
-.cm-turns-btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
-.cm-turns-btn[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.cm-turns-btn:disabled { opacity: .45; cursor: default; }
-.cm-turns-state { font-size: 11px; color: var(--ink-soft); }
 
 /* Library pulled-forward bar (only shown when an agent has pulled a set of books) */
 .lib-pull { flex: none; margin: 10px 56px 0; padding: 6px 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); border: 1px solid var(--rule); border-left: 3px solid var(--accent); font: 13.5px var(--f-label); }
@@ -621,7 +591,6 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 .summon.changed .ask-undo:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 
 @media (max-width: 1100px) {
-  .graph-bar { gap: 16px; padding-right: 24px; }
   .lib-pull { margin: 8px 24px 0; }
 }
 

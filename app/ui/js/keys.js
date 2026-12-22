@@ -3,7 +3,7 @@ import { answerVerdict, askOpen, closeAsk, openAsk } from './ask.js';
 import { h } from './dom.js';
 import { goTo, goToOpen } from './goto.js';
 import { hand } from './hand.js';
-import { closeGraphMenus, closeGraphSelection, graphHost, graphLegend } from './places/graph.js';
+import { closeGraphSelection, graphHost, graphLegend } from './places/graph.js';
 import { PLACES, back, go } from './router.js';
 import { state } from './state.js';
 import { currentTheme, menuKeys, nextTheme, themeMenu, toggleLight } from './themes.js';
@@ -87,7 +87,6 @@ document.addEventListener('keydown', e => {
     if (goToOpen()) return goTo(false);
     if (!document.getElementById('keys').hidden) return toggleKeys(false);
     if (!document.getElementById('theme-menu').hidden) return themeMenu(false);
-    if (closeGraphMenus()) return;
     if (closeGraphSelection()) return;
     if (askOpen()) return closeAsk();
     if (!document.getElementById('hand').hidden) return hand.toggle(false);

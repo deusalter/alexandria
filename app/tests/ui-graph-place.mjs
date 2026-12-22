@@ -30,7 +30,7 @@ try {
   await runner.check('with nothing in the archive: its name, and a way to add a book', async () => {
     await at('graph');
     must((await page.textContent('#main h1')) === 'Graph', 'wrong words');
-    must((await page.locator('.gf, .gc').count()) === 0, 'there is a line for a graph that is not there');
+    must((await page.locator('.gfoot, .gc').count()) === 0, 'there is a line for a graph that is not there');
     await page.click('#main a');
     await page.waitForFunction(() => location.hash.startsWith('#library'));
   });
@@ -43,7 +43,7 @@ try {
   if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
   await at('graph');
   await page.click('.graph-btn');
-  await page.click('.mind-menu >> text=Planet');
+  await page.click('.mind-menu >> text=Uranographia');
   await ready();
   const book = await page.evaluate(() => {
     const A = ALEXANDRIA;
@@ -52,7 +52,7 @@ try {
 
   await runner.check('at rest there is one line over it, and nothing else', async () => {
     const said = (await page.locator('#main').innerText()).split(/\s*\n\s*/).filter(Boolean);
-    must(/^Planet/i.test(said[0]) && said.length <= 4, `over the graph: ${said}`);
+    must(/^Uranographia/i.test(said[0]) && said.length <= 4, `over the graph: ${said}`);
     must(!(await card.isVisible()), 'a card is open');
   });
 
@@ -110,12 +110,22 @@ try {
     await page.waitForFunction(() => document.getElementById('head').getClientRects().length);
   });
 
+  await runner.check('Ask is a question to a real agent, and nothing is offered in an agent’s name', async () => {
+    await page.locator('.gfoot >> text=Ask').click();
+    await page.waitForSelector('.summon');
+    await key('Escape');
+    must(!/take turns|improvise/i.test(await page.locator('body').innerText()), 'a look nobody made is still offered');
+  });
+
   await runner.check('an agent’s look is signed at the foot, and Step back undoes it', async () => {
-    await page.click('#commission-btn');
-    await page.locator('.cm-look:not(.cm-anything)').first().click();
+    await page.evaluate(async () => {
+      const { hand } = await import('/ui/js/hand.js');
+      const list = [{ agent: 'codex', verb: 'ink', target: null, params: { condition: 'chart' }, reason: 'A paper plate.' }];
+      hand.direct([{ agent: 'codex', verb: 'graph.direct', target: { graph: 'celestial' }, params: { list }, reason: 'A paper plate.' }]);
+    });
     const stamp = page.locator('.graph-stage #stamp');
     await stamp.waitFor();
-    must(/Claude|Codex|Antigravity/.test(await stamp.textContent()), 'nobody signed it');
+    must(/Codex/.test(await stamp.textContent()), 'nobody signed it');
     await stamp.locator('text=Step back').click();
     await stamp.waitFor({ state: 'hidden' });
   });

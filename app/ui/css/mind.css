@@ -130,7 +130,7 @@ body.graph-wide #head { display: none; }
 /* One line at the foot, on a slip of the theme's own paper, so it can be read over any drawing. */
 .gfoot { position: absolute; left: var(--s-5); bottom: var(--s-4); z-index: 3; display: flex; align-items: center; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }
 .gfoot .mbt, .gfoot-find { height: calc(40 * var(--u)); }
-.gfoot .graph-btn, .gfoot .commission-btn { border: 0; font: var(--t-2)/1 var(--f-label); }
+.gfoot .mbt { border: 0; font: var(--t-2)/1 var(--f-label); }
 .gfoot-find { width: calc(88 * var(--u)); border: 0; background: none; color: inherit; padding: 0 var(--s-3); font: var(--t-2)/1 var(--f-label); transition: width var(--m-2); }
 .gfoot-find::placeholder { color: inherit; opacity: 1; }
 .gfoot-find:hover { background: var(--wash-1); }
@@ -144,7 +144,6 @@ body.graph-wide #head { display: none; }
 .gfoot-hits button:focus-visible, .gc-ties button:focus-visible, .gc-end:focus-visible { outline-offset: -2px; }
 .gc-kind { font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); }
 .gc-to { font: var(--t-3)/1.35 var(--f-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.graph-stage #commission-menu { left: 0; right: auto; top: auto; bottom: calc(100% + var(--s-1)); background: var(--leaf); }
 .graph-stage #stamp { position: absolute; left: auto; right: var(--s-5); bottom: var(--s-4); top: auto; margin: 0; z-index: 3; }
 /* The card is a leaf of the book the thing is in: its cloth shows behind the outer edge. */
 .gc { position: absolute; right: var(--s-5); top: var(--s-5); bottom: calc(72 * var(--u)); height: fit-content; max-height: calc(100% - 96 * var(--u)); width: calc(344 * var(--u)); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); z-index: 2; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent); overflow: auto; }
