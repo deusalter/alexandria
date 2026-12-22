@@ -226,6 +226,11 @@ if (bridge) {
     bridge.sendQuitFlushReady(ok);
   });
 
+  // The save is still under way; what you add meanwhile is kept for the next one.
+  bridge.onStayed?.(() => {
+    bodyEl.readOnly = false;
+  });
+
   bridge
     .getState()
     .then((info) => {

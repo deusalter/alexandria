@@ -210,6 +210,7 @@ let serverClosedForQuit = false;
 let mainWindow = null;
 let setupWindow = null;
 let quickNoteWindow = null;
+let quickNoteHeight = QUICK_NOTE_MIN_HEIGHT; // as the slip last asked
 let quickNoteReady = false;
 let quickNoteLoadedOrigin = null;
 let quickNoteOpenedFromExternal = false;
@@ -409,6 +410,16 @@ function flushQuickNoteSaves(timeoutMs = 4000) {
   });
 }
 
+// Quitting or switching was called off because the note is not saved yet: it can be written in again.
+function returnQuickNote() {
+  if (!quickNoteWindow || quickNoteWindow.isDestroyed()) return;
+  quickNoteWindow.webContents.send('quick-note:stayed');
+  if (!hideWindow) {
+    quickNoteWindow.show();
+    quickNoteWindow.focus();
+  }
+}
+
 async function ensureQuickNoteWindow(serverInfo) {
   if (!serverInfo) return null;
   const origin = `http://${serverInfo.host}:${serverInfo.port}`;
@@ -452,7 +463,7 @@ async function ensureQuickNoteWindow(serverInfo) {
   win.on('close', (event) => {
     if (!quitRequested && !serverClosedForQuit && mainWindow && !mainWindow.isDestroyed()) {
       event.preventDefault();
-      win.hide();
+      hideQuickNoteWindow();
     }
   });
 
@@ -555,12 +566,8 @@ async function toggleQuickNoteWindow() {
     !(setupWindow && !setupWindow.isDestroyed() && setupWindow.isFocused())
   );
 
-  const bounds = computeQuickNoteBounds(
-    screen.getCursorScreenPoint(),
-    screen.getAllDisplays(),
-    screen.getPrimaryDisplay(),
-    { width: QUICK_NOTE_WIDTH, height: QUICK_NOTE_MIN_HEIGHT }
-  );
+  const cursor = screen.getCursorScreenPoint();
+  quickNoteHeight = QUICK_NOTE_MIN_HEIGHT;
   try {
     win.setBackgroundColor(liveTheme.ground);
   } catch {
@@ -588,6 +595,13 @@ async function toggleQuickNoteWindow() {
   win.webContents.send('quick-note:show', liveTheme);
   await painted;
 
+  // Placed after the slip has said how tall its words are.
+  const bounds = computeQuickNoteBounds(
+    cursor,
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay(),
+    { width: QUICK_NOTE_WIDTH, height: quickNoteHeight }
+  );
   if (!hideWindow && !win.isDestroyed()) {
     if (win.isMinimized()) {
       win.restore();
@@ -660,10 +674,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
     if (quickNoteWindow && !quickNoteWindow.isDestroyed() && started) {
       const qnFlush = await flushQuickNoteSaves(4000);
       if (!qnFlush.saved && !smokeTest) {
-        if (!hideWindow && !quickNoteWindow.isDestroyed()) {
-          quickNoteWindow.show();
-          quickNoteWindow.focus();
-        }
+        returnQuickNote();
         return { canceled: true };
       }
       if (!quickNoteWindow.isDestroyed()) quickNoteWindow.hide();
@@ -1479,6 +1490,7 @@ function registerIpcHandlers() {
   ipcMain.on('quick-note:resize', (event, rawHeight) => {
     if (!isQuickNoteSender(event) || !quickNoteWindow || quickNoteWindow.isDestroyed()) return;
     const nextH = Math.max(QUICK_NOTE_MIN_HEIGHT, Math.min(QUICK_NOTE_MAX_HEIGHT, Math.round(Number(rawHeight) || QUICK_NOTE_MIN_HEIGHT)));
+    quickNoteHeight = nextH;
     const cur = quickNoteWindow.getBounds();
     if (cur.height !== nextH || cur.width !== QUICK_NOTE_WIDTH) {
       quickNoteWindow.setBounds({ x: cur.x, y: cur.y, width: QUICK_NOTE_WIDTH, height: nextH }, false);
@@ -1839,10 +1851,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
         if (quickNoteWindow && !quickNoteWindow.isDestroyed() && (quitRequested || process.platform !== 'darwin')) {
           const qnFlush = await flushQuickNoteSaves(4000);
           if (!qnFlush.saved && !smokeTest) {
-            if (!hideWindow && !quickNoteWindow.isDestroyed()) {
-              quickNoteWindow.show();
-              quickNoteWindow.focus();
-            }
+            returnQuickNote();
             flushingClose = false;
             quitRequested = false;
             return;
@@ -2178,10 +2187,7 @@ if (!gotSingleInstanceLock) {
       if (quickNoteWindow && !quickNoteWindow.isDestroyed()) {
         const qnFlush = await flushQuickNoteSaves(4000);
         if (!qnFlush.saved && !smokeTest) {
-          if (!hideWindow && !quickNoteWindow.isDestroyed()) {
-            quickNoteWindow.show();
-            quickNoteWindow.focus();
-          }
+          returnQuickNote();
           quitRequested = false;
           return;
         }
