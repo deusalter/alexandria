@@ -22,6 +22,7 @@ import {
 import {
   AGENT_IDS,
   probeSingleAgent,
+  assertAgentAllowedOnArchive,
   streamAgentReply,
 } from './agents/cli.mjs';
 
@@ -850,6 +851,12 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
   const graphVocab = isGraphPlace ? await loadVocab(graph) : null;
 
   const resolvedArchiveDir = path.resolve(archiveDir);
+  try {
+    await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
+  } catch (err) {
+    sendJson(res, err?.statusCode || 403, { error: err?.message || 'This agent is not allowed on this archive.' });
+    return;
+  }
   await ensureDir(resolvedArchiveDir);
 
   let cachedArchiveIndex = null;
