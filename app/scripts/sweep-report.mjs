@@ -25,15 +25,17 @@ function escapeCell(text) {
 
 export function failingChecksOf(out, code) {
   const names = [];
-  for (const raw of String(out || '').split(/\r?\n/)) {
+  const normalized = String(out || '').replace(/Timed out after 5 minutes\.(?=FAIL[: ])/g, 'Timed out after 5 minutes.\n');
+  const timedOut = /Timed out after 5 minutes\./.test(normalized);
+  for (const raw of normalized.split(/\r?\n/)) {
     const m = /^FAIL(?::\s*|\s+)(.+)$/.exec(raw.trim());
     if (!m) continue;
     const name = m[1].trim().split(/\s+[—–]\s+|\s+--\s+/)[0].trim();
-    if (name) names.push(name);
+    if (name) names.push(timedOut ? `${name} (timed out)` : name);
   }
   if (names.length) return names;
-  if (/Timed out after 5 minutes\./.test(out)) return ['Timed out after 5 minutes'];
-  const errLine = String(out || '').split(/\r?\n/).map((s) => s.trim())
+  if (timedOut) return ['Timed out after 5 minutes'];
+  const errLine = normalized.split(/\r?\n/).map((s) => s.trim())
     .find((s) => /^(?:[A-Za-z]*Error|AssertionError|TypeError|ReferenceError):/.test(s));
   if (errLine) return [errLine.slice(0, 120)];
   return [`exit ${code ?? 'unknown'}`];

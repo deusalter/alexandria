@@ -102,6 +102,10 @@ await check('failingChecksOf extracts check names, timeouts, and crash errors', 
     ['first check', 'second check']
   );
   assert.deepEqual(failingChecksOf('Timed out after 5 minutes.', null), ['Timed out after 5 minutes']);
+  assert.deepEqual(
+    failingChecksOf('Timed out after 5 minutes.FAIL planet: choosing, following, coming back, keys — closed\n', null),
+    ['planet: choosing, following, coming back, keys (timed out)']
+  );
   assert.deepEqual(failingChecksOf('TypeError: boom\n    at x.mjs:1:1', 1), ['TypeError: boom']);
   assert.deepEqual(failingChecksOf('', 1), ['exit 1']);
 });
@@ -116,6 +120,8 @@ await check('sweep workflow is manual-only, never cancels siblings, and caps at 
   assert.match(yml, /fail-fast:\s*false/);
   const mp = /max-parallel:\s*(\d+)/.exec(yml);
   assert.ok(mp && Number(mp[1]) >= 1 && Number(mp[1]) <= 12, 'max-parallel must be between 1 and 12');
+  const tm = /timeout-minutes:\s*(\d+)/.exec(yml);
+  assert.ok(tm && Number(tm[1]) >= 120, 'sweep job timeout-minutes must cover 10 rounds of the slowest shard');
 });
 
 // Each wait is given 0.3 s for something that takes 1 s.

@@ -105,7 +105,7 @@ const run = (file, round = 1) => new Promise((resolve) => {
   const p = spawn(process.execPath, [path.join(DIR, file)], { cwd: APP });
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
   const timer = setTimeout(() => {
-    out += '\nTimed out after 5 minutes.';
+    out += '\nTimed out after 5 minutes.\n';
     try { p.kill(); } catch {}
     setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 5000).unref();
   }, LONGEST);
@@ -160,13 +160,13 @@ for (let round = 1; round <= repeat; round++) {
           failed++;
           for (const name of failingChecks) st.failingChecks[name] = (st.failingChecks[name] || 0) + 1;
         }
+        writeReport();
       } finally {
         if (place) leave(place);
       }
     }
   };
   await Promise.all(Array.from({ length: jobs }, worker));
-  writeReport();
   if (repeat > 1) {
     const roundFails = [...stats.values()].reduce((n, s) => n + s.fails, 0);
     console.log(`round ${round}/${repeat} complete (total failures so far: ${roundFails})`);
