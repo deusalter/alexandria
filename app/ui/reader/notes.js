@@ -318,7 +318,8 @@ export function makeNotes(o) {
     if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it.open = true; flow().settle(page); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m;
     const sel = () => { const b = page.blocks.get(m.block).el; return { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote: m.quote || b._text.slice(m.start, m.end) }], range: rangeOf(b, m.start, m.end), quote: b._text.slice(m.start, m.end) }; };
-    const rect = el.getClientRects()[0]; show(rect, [word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
+    const rect = el.getClientRects()[0];
+    show(rect, [word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----

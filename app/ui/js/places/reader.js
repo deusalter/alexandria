@@ -13,6 +13,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { mount as openReader, waiting } from '../../reader/index.js';
 import { readerCopyCitationAction } from '../../desk/copy-quote.js';
+import { createEvidencePicker } from '../../desk/evidence.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the same words stay under the eye.
 let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
@@ -59,6 +60,7 @@ const lay = {
   at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reveal(P, el); },
 };
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
+const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
   A, store, api, chapter: openChapter, stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale,
@@ -68,11 +70,11 @@ const context = shell => ({
   asset,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
-  selectionActions: () => [readerCopyCitationAction({ api, store, A })],
+  selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('quiet', yes),
-  over: e => ['theme-menu', 'hand'].some(isShown) || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
+  over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
   empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', { label: 'Choose a book', onclick: () => go('#library') }))),
 });
 
@@ -129,11 +131,11 @@ export function mount(main, route, shell) {
     follow: () => it.reader?.follow?.(),
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
-    key: e => (it.reader?.key ? it.reader.key(e) : false),
+    key: e => (evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {
-  clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
+  evidence.close(); clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
 }
