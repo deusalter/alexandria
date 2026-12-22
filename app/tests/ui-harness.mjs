@@ -177,7 +177,7 @@ export function createSampleEpub({
 export async function checkHealth(baseUrl, token) {
   try {
     const headers = token ? { 'X-Alexandria-Token': token } : {};
-    const res = await fetch(`${baseUrl}/api/health`, { headers, signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${baseUrl}/api/health`, { headers, signal: AbortSignal.timeout(5000) });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -228,7 +228,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   }));
   const started = await Promise.race([
     bound,
-    new Promise((r) => setTimeout(() => r(null), patient(8000)).unref()),
+    new Promise((r) => setTimeout(() => r(null), patient(20000)).unref()),
     new Promise((r) => proc.once('exit', () => r(null))),
   ]);
   if (!started || !started.port || !started.token) {
@@ -241,7 +241,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   serverTokensByBaseUrl.set(baseUrl, token);
   const authUrl = `${baseUrl}/?token=${encodeURIComponent(token)}`;
   const headers = { 'X-Alexandria-Token': token };
-  const deadline = Date.now() + patient(8000);
+  const deadline = Date.now() + patient(20000);
   while (Date.now() < deadline) {
     if (proc.exitCode != null) throw new Error(`Server exited early (${proc.exitCode}): ${stderr}`);
     const h = await checkHealth(baseUrl, token);

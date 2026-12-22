@@ -1,0 +1,339 @@
+/**
+ * Shared Scholar CSL citation bridge for all manuscript exporters (Word, EPUB 3, Print PDF, Markdown).
+ * Routes built-in styles and user-added `<archive>/scholar/styles/*.csl` files through `server/scholar`
+ * so Studio and every exported file produce identical citation and bibliography wording.
+ */
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { safeResolve } from '../fs-atomic.mjs';
+import {
+  orderClustersInReadingOrder,
+  parseCitations,
+  renderManuscriptCitationsSync,
+} from '../scholar/citations.mjs';
+import { createCslProcessor } from '../scholar/csl-engine.mjs';
+import { getStyleXml } from '../scholar/styles.mjs';
+
+export const CITE_TOKEN_OPEN = '\uE000AXCITE:';
+export const CITE_TOKEN_CLOSE = '\uE001';
+
+const STYLE_ALIASES = new Map([
+  ['chicago-notes', 'chicago-note-bibliography'],
+  ['chicago', 'chicago-note-bibliography'],
+]);
+
+export function normalizeCitationStyleId(requestedStyle, manuscriptStyle = '') {
+  const raw =
+    typeof requestedStyle === 'string' && requestedStyle.trim()
+      ? requestedStyle.trim()
+      : typeof manuscriptStyle === 'string' && manuscriptStyle.trim()
+        ? manuscriptStyle.trim()
+        : 'chicago-note-bibliography';
+  return STYLE_ALIASES.get(raw.toLowerCase()) || raw;
+}
+
+/**
+ * Heading for the bibliography / works list matching Scholar & Studio conventions:
+ * - MLA -> "Works Cited"
+ * - APA, Chicago author-date, or any other in-text style -> "References"
+ * - Note styles (Chicago notes & bibliography, custom note CSL) -> "Bibliography"
+ */
+export function bibliographyHeadingForStyle(styleId, styleClass = 'note') {
+  const low = String(styleId || '').toLowerCase();
+  if (low === 'mla' || low.startsWith('mla-')) return 'Works Cited';
+  if (low === 'apa' || low.startsWith('apa-') || low === 'chicago-author-date' || styleClass === 'in-text') {
+    return 'References';
+  }
+  return 'Bibliography';
+}
+
+/**
+ * Convert Scholar CSL structured runs (`[{ text, italic?, bold?, smallCaps?, superscript? }]`)
+ * directly into export Markdown AST inline nodes without HTML round-tripping.
+ */
+export function cslRunsToInlines(runs, { trimTrailingPeriod = false } = {}) {
+  const list = Array.isArray(runs) ? runs.map((r) => ({ ...r })) : [];
+  if (trimTrailingPeriod && list.length > 0) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const t = String(list[i].text ?? '');
+      if (!t) continue;
+      if (t.endsWith('.')) {
+        list[i].text = t.slice(0, -1);
+      }
+      break;
+    }
+  }
+
+  const out = [];
+  for (const run of list) {
+    const text = String(run?.text ?? '');
+    if (!text) continue;
+    let node = { type: 'text', text };
+    if (run.italic && run.bold) {
+      node = { type: 'strongEm', children: [node] };
+    } else if (run.italic) {
+      node = { type: 'em', children: [node] };
+    } else if (run.bold) {
+      node = { type: 'strong', children: [node] };
+    }
+    if (run.smallCaps) {
+      node = { type: 'smallCaps', children: [node] };
+    }
+    if (run.superscript) {
+      node = { type: 'superscript', children: [node] };
+    }
+    out.push(node);
+  }
+  return out;
+}
+
+async function readJsonBomSafe(filePath) {
+  try {
+    const raw = await fs.readFile(filePath, 'utf8');
+    return JSON.parse(raw.replace(/^\uFEFF/, ''));
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+function addSourceRecord(map, record, fallbackId = '') {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+  const id = String(record.id || fallbackId || '').trim();
+  if (!id) return;
+  const normalized = { ...record, id };
+  map.set(id, normalized);
+  if (typeof record['citation-key'] === 'string' && record['citation-key'].trim()) {
+    const ck = record['citation-key'].trim();
+    if (!map.has(ck)) map.set(ck, normalized);
+  }
+}
+
+/**
+ * Load CSL-JSON sources from both `<archive>/sources/` and `<archive>/scholar/sources/`,
+ * plus any caller-supplied `extraSources` (Array or Map).
+ */
+export async function loadScholarSourcesMap(archiveDir, extraSources = null) {
+  const map = new Map();
+  if (archiveDir) {
+    const dirs = [
+      safeResolve(archiveDir, 'sources'),
+      safeResolve(archiveDir, 'scholar', 'sources'),
+    ];
+    for (const dir of dirs) {
+      let entries;
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const d of entries) {
+        if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
+        try {
+          const data = await readJsonBomSafe(safeResolve(dir, d.name));
+          if (data && typeof data === 'object' && !Array.isArray(data)) {
+            addSourceRecord(map, data, path.basename(d.name, '.json'));
+          }
+        } catch {
+          // Ignore malformed JSON source files
+        }
+      }
+    }
+  }
+
+  if (extraSources instanceof Map) {
+    for (const [k, v] of extraSources.entries()) {
+      if (v && typeof v === 'object') {
+        addSourceRecord(map, v, k);
+        if (!map.has(k)) map.set(k, v);
+      }
+    }
+  } else if (Array.isArray(extraSources)) {
+    for (const rec of extraSources) addSourceRecord(map, rec);
+  }
+
+  return map;
+}
+
+/**
+ * Splice private-use citation tokens (`\uE000AXCITE:<index>\uE001`) into a chapter's raw Markdown.
+ * - For note styles in body text (`!inFootnote && !inText`), applies Pandoc-style note-mark
+ *   placement: removes preceding space and moves the note mark after immediately following
+ *   closing punctuation (e.g. `themselves [@plato, 275a].` -> `themselves.\uE000AXCITE:0\uE001`).
+ * - For in-text styles (APA, MLA, author-date) and citations inside user footnotes, keeps the
+ *   exact original position and surrounding space.
+ * - Unresolved citations (where every key is missing) are left untouched as literal Markdown.
+ */
+function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
+  if (!citations.length) {
+    return { splicedMarkdown: rawText, citationMap: new Map() };
+  }
+
+  const citationMap = new Map();
+  let out = String(rawText || '');
+
+  // Process from end to start so UTF-16 offsets remain exact.
+  const orderedDesc = [...citations].sort((a, b) => b.start - a.start);
+  for (const c of orderedDesc) {
+    const items = Array.isArray(c.items) ? c.items : [];
+    const hasResolved = items.some((it) => !it.missing);
+    if (!hasResolved) continue;
+
+    const token = `${CITE_TOKEN_OPEN}${c.index}${CITE_TOKEN_CLOSE}`;
+    const entry = {
+      ...c,
+      isNoteStyle,
+      trimTrailingPeriod: false,
+    };
+
+    if (isNoteStyle && !c.inFootnote && !c.inText) {
+      // Trim horizontal space immediately before `[...]`, and collapse a soft line break
+      // (including matching blockquote `>` prefixes) onto the previous prose line so
+      // `> Long words\n> [@plato, 3]` attaches the note mark directly without a space.
+      let leftEnd = c.start;
+      let scan = leftEnd;
+      while (scan > 0 && (out[scan - 1] === ' ' || out[scan - 1] === '\t')) {
+        scan--;
+      }
+      const lineStart = scan > 0 ? out.lastIndexOf('\n', scan - 1) + 1 : 0;
+      const linePrefix = out.slice(lineStart, c.start);
+      const isLineStartOrQuotePrefix = /^[ \t]*(?:>[ \t]*)*$/.test(linePrefix);
+      if (!isLineStartOrQuotePrefix) {
+        leftEnd = scan;
+      } else if (lineStart > 0) {
+        const prevBreakEnd = out[lineStart - 1] === '\n' && out[lineStart - 2] === '\r' ? lineStart - 2 : lineStart - 1;
+        const prevLineStart = out.lastIndexOf('\n', prevBreakEnd - 1) + 1;
+        const prevLine = out.slice(prevLineStart, prevBreakEnd);
+        const curQuotes = (linePrefix.match(/>/g) || []).length;
+        const prevQuoteMatch = /^([ \t]*(?:>[ \t]*)*)(.*)$/.exec(prevLine);
+        const prevQuotes = prevQuoteMatch ? (prevQuoteMatch[1].match(/>/g) || []).length : 0;
+        const prevBody = prevQuoteMatch ? prevQuoteMatch[2] : '';
+        if (
+          prevQuotes === curQuotes &&
+          prevBody.trim() &&
+          !/^#{1,6}\s/.test(prevBody) &&
+          !/^(`{3,}|~{3,})/.test(prevBody) &&
+          !/^\s*(\*\s*\*\s*\*|-\s*-\s*-|_\s*_\s*_)\s*$/.test(prevBody) &&
+          !/\\$|  $/.test(prevBody)
+        ) {
+          leftEnd = prevLineStart + prevLine.replace(/[ \t]+$/, '').length;
+        }
+      }
+
+      // Move note mark after immediately following closing punctuation (looking past any
+      // inline HTML comment such as `<!-- ax-quote ... -->` placed right after the citation).
+      const after = out.slice(c.end);
+      const commentPrefixMatch = /^((?:<!--[\s\S]*?-->)+)/.exec(after);
+      const commentPrefix = commentPrefixMatch ? commentPrefixMatch[1] : '';
+      const afterComments = after.slice(commentPrefix.length);
+      const punctMatch = /^([.,;:!?]+(?:["'\u201D\u2019)\]]*)?)/.exec(afterComments);
+      const punct = punctMatch ? punctMatch[1] : '';
+      out = out.slice(0, leftEnd) + punct + token + commentPrefix + afterComments.slice(punct.length);
+    } else if (isNoteStyle && !c.inFootnote && c.inText) {
+      // Narrative note citation (e.g. `@plato-phaedrus [275a]` -> `Plato¹`)
+      const authorPrefix = String(c.label || '').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '');
+      out = out.slice(0, c.start) + authorPrefix + token + out.slice(c.end);
+    } else {
+      // In-text style or citation inside a user footnote: keep exact position & space
+      if (isNoteStyle && c.inFootnote && out[c.end] === '.') {
+        entry.trimTrailingPeriod = true;
+      }
+      out = out.slice(0, c.start) + token + out.slice(c.end);
+    }
+
+    citationMap.set(c.index, entry);
+  }
+
+  return { splicedMarkdown: out, citationMap };
+}
+
+/**
+ * Prepare all Scholar-formatted citations and the bibliography list for a manuscript across
+ * all chapters, using built-in styles or any user-added `<archive>/scholar/styles/<id>.csl`.
+ */
+export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
+  const styleId = normalizeCitationStyleId(options.citationStyle, ms?.style);
+  const { xml: styleXml } = await getStyleXml(archiveDir, styleId);
+  const sources = await loadScholarSourcesMap(archiveDir, options.sources);
+  const knownKeys = new Set(sources.keys());
+
+  const chaptersList = Array.isArray(ms?.chapters) ? ms.chapters : [];
+
+  // Pass 1: collect all cited source IDs across the manuscript for consistent bibliography & disambiguation.
+  const allManuscriptCitedIds = new Set();
+  for (const ch of chaptersList) {
+    const raw = String(ch.rawText || '');
+    if (!raw) continue;
+    const clusters = parseCitations(raw, { knownKeys });
+    for (const cl of clusters) {
+      for (const it of cl.items) {
+        const src = sources.get(it.key);
+        if (src) allManuscriptCitedIds.add(src.id);
+      }
+    }
+  }
+
+  // Pass 2: render chapters sequentially carrying priorClusters for Ibid. / subsequent-note state,
+  // while resetting note numbers to 1 at the start of each chapter.
+  const priorClusters = [];
+  const chapterPlans = new Map();
+  let styleMeta = null;
+  let works = [];
+  const missingSet = new Set();
+
+  for (const ch of chaptersList) {
+    const raw = String(ch.rawText || '');
+    const rendered = renderManuscriptCitationsSync(raw, {
+      sources,
+      styleId,
+      styleXml,
+      firstNote: 1,
+      priorClusters,
+      allManuscriptCitedIds: allManuscriptCitedIds.size > 0 ? allManuscriptCitedIds : null,
+    });
+    if (!styleMeta) styleMeta = rendered.style;
+    if (rendered.manuscriptBibliography?.length) {
+      works = rendered.manuscriptBibliography;
+    }
+    for (const m of rendered.missing || []) missingSet.add(m);
+
+    const { ordered } = orderClustersInReadingOrder(raw, rendered.citations);
+    for (const { cluster: c, inFootnote } of ordered) {
+      priorClusters.push({ items: c.items, inText: c.inText, inFootnote });
+    }
+
+    const isNoteStyle = Boolean(rendered.style?.isNoteStyle);
+    const { splicedMarkdown, citationMap } = spliceChapterCitations(raw, rendered.citations, {
+      isNoteStyle,
+    });
+    chapterPlans.set(ch, {
+      splicedMarkdown,
+      citationMap,
+      citations: rendered.citations,
+      notes: rendered.notes,
+    });
+  }
+
+  if (!styleMeta) {
+    const proc = createCslProcessor({ styleXml, sources });
+    styleMeta = proc.style;
+  }
+  if (!works.length && allManuscriptCitedIds.size > 0) {
+    const proc = createCslProcessor({ styleXml, sources });
+    works = proc.formatBibliography([...allManuscriptCitedIds]);
+  }
+
+  const styleClass = styleMeta?.class || (styleMeta?.isNoteStyle ? 'note' : 'in-text');
+  const isNoteStyle = Boolean(styleMeta?.isNoteStyle ?? styleClass === 'note');
+
+  return {
+    styleId,
+    style: styleMeta,
+    styleClass,
+    isNoteStyle,
+    bibliographyHeading: bibliographyHeadingForStyle(styleId, styleClass),
+    works,
+    missing: [...missingSet],
+    chapterPlans,
+  };
+}

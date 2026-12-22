@@ -2,8 +2,8 @@
 // Hierarchy (bloom > lot > cell), importance-sized circle layout, exact power diagram (weighted Voronoi),
 // the lead network as a graph, and routing of gold seams along it. Pure JS, deterministic.
 
-export const KIND = { contains: 0, wrote: 1, annotates: 2, echoes: 3, cites: 4, recalls: 5, drafts: 6, inferred: 7, bridges: 8 };
-export const KIND_NAMES = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges'];
+export const KIND = { contains: 0, wrote: 1, annotates: 2, echoes: 3, cites: 4, recalls: 5, drafts: 6, inferred: 7, bridges: 8, links: 9 };
+export const KIND_NAMES = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
 export const TYPE_NAMES = ['work', 'author', 'passage', 'note', 'memory', 'scene', 'character', 'motif', 'hypothesis', 'discovery'];
 export const PROV_NAMES = ['book', 'human', 'claude', 'codex', 'antigravity'];
 // lead classes
@@ -492,7 +492,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     const m = new Map();
     for (let e = 0; e < E; e++) {
       const k = keyOf(src[e], dst[e]); if (k === null) continue;
-      let r = m.get(k); if (!r) { r = { a: k[0], b: k[1], n: 0, agent: 0, bridges: 0, kinds: new Uint16Array(9) }; m.set(k, r); }
+      let r = m.get(k); if (!r) { r = { a: k[0], b: k[1], n: 0, agent: 0, bridges: 0, kinds: new Uint16Array(KIND_NAMES.length) }; m.set(k, r); }
       r.n++; if (ep[e] >= 2) r.agent++; if (ek[e] === KIND.bridges) r.bridges++; r.kinds[ek[e]]++;
     }
     return [...m.values()].filter((r) => r.n >= minCount).sort((p, q) => q.n - p.n);

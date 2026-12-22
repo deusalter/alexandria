@@ -36,7 +36,7 @@ export function bookName(id) {
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
-  if (!p) return { settings: 'Settings', export: 'Export', 'bring-in': 'Your draft' }[r.surface] || 'Library';
+  if (!p) return { settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions' }[r.surface] || 'Library';
   let what = '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {

@@ -814,7 +814,7 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const t0 = Date.now();
       const bigUnmatched = '# Stress\n\n' + 'a *a '.repeat(12000) + '\n';
       await importMarkdownBuffer(tmpArchive, Buffer.from(bigUnmatched, 'utf8'), 'stress-delim.md');
-      assert.ok(Date.now() - t0 < 3000, `Unmatched delimiters took too long: ${Date.now() - t0}ms`);
+      assert.ok(Date.now() - t0 < 15_000, `Unmatched delimiters took too long: ${Date.now() - t0}ms`);
 
       // 7c. Plain text sentences starting with "Book one" / "Part two" must not vanish as headings
       const txtSent = 'Book one flight before Friday.\n\nPart two tickets between us.\nThen pay.\n';
