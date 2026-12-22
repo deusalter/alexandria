@@ -1,5 +1,5 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
-import { A, AGENTS, agentName, api } from '../archive.js';
+import { A, AGENTS, agentName, api, hasWords, isChapter, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { every, keyLabel, run } from '../commands.js';
 import { h } from '../dom.js';
@@ -45,9 +45,13 @@ function skin(id, light) {
 const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--f-text': 'serif', '--title-style': 'normal', '--title-weight': '400' };
 /** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
     are, or from the start, that has a few lines of verse or a long enough paragraph. */
-function sample() {
-  const open = A.get(lastText('reader')), book = open ? A.texts.filter(t => t.workId === open.workId) : [], at = Math.max(0, book.indexOf(open));
-  for (const t of [...book.slice(at), ...book.slice(0, at)]) {
+async function sample() {
+  const here = lastText('reader'); if (!isChapter(here)) return '';
+  await openChapter(here);
+  const open = A.get(here), book = A.texts.filter(t => t.workId === open.workId), at = book.indexOf(open);
+  for (const { id } of [...book.slice(at), ...book.slice(0, at)].slice(0, 12)) {
+    if (!hasWords(id)) await openChapter(id);
+    const t = A.get(id);
     const verse = t.blocks.filter(b => b.kind === 'verse');
     if (verse.length > t.blocks.length / 2) return verse.slice(0, 3).map(b => b.text).join('\n').split('\n').slice(0, 6).join('\n');
     const long = t.blocks.find(b => (b.text || '').length > 200); if (!long) continue;
@@ -57,10 +61,10 @@ function sample() {
   return '';
 }
 function look(host) {
-  const words = sample();
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
-    h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name), words ? h('span', { class: 'look-words' }, words) : null))));
+    h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
+  sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words))); }).catch(e => console.error(e));
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
   const draw = () => {
     row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
