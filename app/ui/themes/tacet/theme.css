@@ -21,9 +21,9 @@ html[data-theme=tacet] {
   --p-you: #D23417;
   --p-book: #121419;
   --p-correspondent: #4D4538;
-  --p-claude: #EAA50A;
+  --p-claude: #EAA50A; --v-claude: #7D5200;
   --p-codex: #2443CF;
-  --p-antigravity: #00876A;
+  --p-antigravity: #00876A; --v-antigravity: #006B54;
   --g-claude: #EAA50A;
   --g-codex: #2443CF;
   --g-antigravity: #00876A;
@@ -94,9 +94,9 @@ html[data-theme=tacet][data-light=night] {
   --p-you: #FF6A43;
   --p-book: #E3DFD3;
   --p-correspondent: #C9C0AE;
-  --p-claude: #F3BB3B;
+  --p-claude: #F3BB3B; --v-claude: var(--p-claude);
   --p-codex: #7D9BFF;
-  --p-antigravity: #3FCF9E;
+  --p-antigravity: #3FCF9E; --v-antigravity: var(--p-antigravity);
   --g-claude: #F3BB3B;
   --g-codex: #7D9BFF;
   --g-antigravity: #3FCF9E;
