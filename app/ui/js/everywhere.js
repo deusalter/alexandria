@@ -2,17 +2,22 @@
    foot, for Settings; the place itself answers to them (ctx.onKey). */
 import { openAsk } from './ask.js';
 import { command } from './commands.js';
-import { goTo } from './goto.js';
+import { searchFor } from './search.js';
 import { hand } from './hand.js';
 import { graphHost } from './places/graph.js';
-import { PLACES, back, behind, go } from './router.js';
+import { PLACES, back, behind, go, lastText } from './router.js';
+import { state } from './state.js';
 import { currentTheme, nextTheme, toggleLight } from './themes.js';
+
+/** The manuscript that is open in the Studio. */
+const piece = () => (state.route?.arg || lastText('studio') || '').split('/')[0];
 
 export function addEverywhere() {
   for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => go('#' + p.id) });
   const all = [
-    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => goTo(true) },
+    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
+    { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Go', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
