@@ -50,9 +50,13 @@ async function readAll(route) {
 }
 const masterNow = async () => (await read('git/ref/heads/master')).object.sha;
 
-async function checksOf(sha) {
-  for (let i = 0; i < 120; i++, await wait(5)) {
-    const runs = (await read(`commits/${sha}/check-runs?per_page=100`)).check_runs;
+// GitHub runs the checks by itself only when a request opens, so here they are asked for on the commit that lands.
+async function checksOf({ sha, ref }) {
+  for (let i = 0, asked = false; i < 120; i++, await wait(5)) {
+    const latest = new Map();
+    for (const r of (await read(`commits/${sha}/check-runs?per_page=100`)).check_runs) if (!(latest.get(r.name)?.id > r.id)) latest.set(r.name, r);
+    const runs = [...latest.values()].filter((r) => r.conclusion !== 'cancelled');
+    if (!runs.length && !asked && i > 1) { asked = true; try { api('actions/workflows/ci.yml/dispatches', '-X', 'POST', '-f', `ref=${ref}`); } catch (e) { return [`GitHub would not start them: ${`${e.stderr}`.trim()}`]; } }
     if (!runs.length || runs.some((r) => r.status !== 'completed')) continue;
     return runs.filter((r) => !['success', 'neutral', 'skipped'].includes(r.conclusion)).map((r) => `${r.name} ${r.html_url}`);
   }
@@ -65,7 +69,7 @@ async function approve(pr) {
   if (pr.base.ref !== 'master') stop(`it goes into ${pr.base.ref}, not master`);
   if (/^\W*(co-authored-by|generated-by|assisted-by):|generated with \W*(claude|gemini|codex|chatgpt|copilot)|noreply@anthropic/im.test(pr.body || '')) stop('its description names an AI as author');
   const files = await readAll(`pulls/${number}/files`);
-  if (files.length && files.every((f) => f.filename.endsWith('.md'))) return;
+  if (files.length && files.every((f) => f.filename.endsWith('.md'))) return 'documents';
   // A verdict is a line of its own, so quoting one in an answer does not count.
   const said = [...await readAll(`issues/${number}/comments`), ...await readAll(`pulls/${number}/reviews`)]
     .map((c) => ({ at: c.submitted_at || c.created_at || '', verdict: [...(c.body || '').matchAll(/^[*_`#\s]*VERDICT:[*_`\s]*(merge|changes)[*_`.\s]*$/gim)].at(-1)?.[1].toLowerCase() }))
@@ -77,7 +81,7 @@ await approve(await read(`pulls/${number}`)); // no need to queue for a refusal
 await takeTurn();
 for (let round = 0; round < 4; round++) {
   let pr = await read(`pulls/${number}`);
-  await approve(pr);
+  const documents = await approve(pr);
   const master = await masterNow();
   const { behind_by: behind } = await read(`compare/${master}...${pr.head.sha}`);
   if (behind) {
@@ -88,9 +92,11 @@ for (let round = 0; round < 4; round++) {
     for (let i = 0; i < 30 && pr.head.sha === old; i++) { await wait(2); pr = await read(`pulls/${number}`); }
     if (pr.head.sha === old) stop('the updated branch did not appear');
   }
-  console.log(`waiting for the checks on ${pr.head.sha.slice(0, 7)}`);
-  const failed = await checksOf(pr.head.sha);
-  if (failed.length) stop(`checks failed\n${failed.join('\n')}`);
+  if (!documents) {
+    console.log(`waiting for the checks on ${pr.head.sha.slice(0, 7)}`);
+    const failed = await checksOf(pr.head);
+    if (failed.length) stop(`checks failed\n${failed.join('\n')}`);
+  }
   if (await masterNow() !== master) { console.log('master moved, going round again'); continue; }
   await approve(await read(`pulls/${number}`));
   try { const done = api(`pulls/${number}/merge`, '-X', 'PUT', '-f', 'merge_method=squash', '-f', `sha=${pr.head.sha}`); console.log(`#${number} merged as ${done.sha.slice(0, 7)}`); process.exit(0); }

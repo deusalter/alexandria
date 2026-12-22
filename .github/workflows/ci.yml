@@ -1,10 +1,14 @@
 name: ci
+# GitHub gives a private project a limited number of minutes a month. So this runs once when a pull request opens,
+# and once on the exact commit that lands: scripts/land.mjs asks for that one. What lands is what was tested, so
+# master is not tested again. To run it in between: gh workflow run ci.yml --ref <branch>
 on:
   pull_request:
-  push:
-    branches: [master]
+    types: [opened, reopened, ready_for_review]
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 permissions:
   contents: read

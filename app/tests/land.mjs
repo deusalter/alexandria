@@ -21,10 +21,12 @@ if (method === 'PUT' && parts[2] === 'update-branch') { if (pr.conflict) refuse(
 if (method === 'PUT' && parts[2] === 'merge') { if (pr.on !== hub.master) refuse('merged untested'); pr.state = 'closed'; pr.merged = true; hub.master = 'm' + parts[1]; hub.log.push(parts[1]); say({ sha: 'm' + parts[1] + '000000' }); }
 if (where === 'git/ref/heads/master') say({ object: { sha: hub.master } });
 if (parts[0] === 'compare') { const p = Object.values(hub.prs).find((x) => x.head === where.split('...')[1]); say({ behind_by: p.on === hub.master ? 0 : 1 }); }
-if (parts[0] === 'commits') { if (hub.moves) { hub.moves--; hub.master += "'"; } const p = Object.values(hub.prs).find((x) => x.head === parts[1]); say({ check_runs: [{ name: 'test', html_url: 'u', status: 'completed', conclusion: p.fails ? 'failure' : 'success' }] }); }
+if (parts[0] === 'actions') { const p = Object.values(hub.prs).find((x) => process.argv.includes('ref=' + x.head.split('+')[0])); if (p.old) refuse('HTTP 422: no trigger'); p.unchecked = false; hub.asked = (hub.asked || 0) + 1; say({}); }
+if (parts[0] === 'commits' && Object.values(hub.prs).find((x) => x.head === parts[1]).unchecked) say({ check_runs: [{ id: 1, name: 'test', status: 'completed', conclusion: 'cancelled' }] });
+if (parts[0] === 'commits') { if (hub.moves) { hub.moves--; hub.master += "'"; } const p = Object.values(hub.prs).find((x) => x.head === parts[1]); say({ check_runs: [{ id: 1, name: 'test', status: 'completed', conclusion: 'cancelled' }, { id: 2, name: 'test', html_url: 'u', status: 'completed', conclusion: p.fails ? 'failure' : 'success' }] }); }
 if (parts[0] === 'issues') part(pr.comments);
 if (parts[2] === 'files') part(pr.files); if (parts[2] === 'reviews') part(pr.reviews);
-if (parts[0] === 'pulls') say({ state: pr.state || 'open', merged: !!pr.merged, draft: !!pr.draft, body: pr.body || '', head: { sha: pr.head }, base: { ref: pr.base || 'master' } });
+if (parts[0] === 'pulls') say({ state: pr.state || 'open', merged: !!pr.merged, draft: !!pr.draft, body: pr.body || '', head: { sha: pr.head, ref: pr.head.split('+')[0] }, base: { ref: pr.base || 'master' } });
 refuse('unknown ' + route);
 `);
 
@@ -47,7 +49,9 @@ const checks = {
   'an approved request lands': () => landed({}),
   'one that is behind is brought up to date first': async () => assert.match((await landed({ on: 'old' })).out, /up to date/),
   'when master moves during the checks it goes round again': async () => assert.match((await landed({}, { moves: 1 })).out, /going round again/),
-  'documents need no review': () => landed({ files: [{ filename: 'AGENTS.md' }], comments: [] }),
+  'documents need no review and no checks': () => landed({ files: [{ filename: 'AGENTS.md' }], comments: [], fails: true }),
+  'checks that never ran, or were cancelled, are asked for once': async () => { const h = hub({ 1: { on: 'old', unchecked: true } }); const r = await h.land(1); assert.equal(r.status, 0, r.out); assert.equal(h.now().asked, 1); },
+  'when GitHub will not start the checks it says so': () => refused({ unchecked: true, old: true }, /would not start them/),
   'one file of code among a hundred documents needs one': () => refused({ files: [...Array.from({ length: 100 }, (_, i) => ({ filename: `${i}.md` })), ...code], comments: [] }, /nobody has reviewed/),
   'nobody has reviewed it': () => refused({ comments: [] }, /nobody has reviewed/),
   'the last review asks for changes': () => refused({ comments: [...yes, c('VERDICT: changes', '11:00')] }, /asks for changes/),
