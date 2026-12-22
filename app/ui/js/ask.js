@@ -5,6 +5,7 @@ import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, sho
 import { on } from './bus.js';
 import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
+import { carried, slip } from './errands.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
 import { apart, beside, twoOf } from './mind/open-out.js';
@@ -216,6 +217,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about) };
   o.view = dialogue({
     send: words => send(o, words),
+    errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
     too: agent => ask(o, { agent, blind: true }),
@@ -248,6 +250,19 @@ async function findWho(o) {
   const have = installed(map), last = [...o.turns].reverse().find(t => t.by !== 'you');
   o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : 'No agent is installed on this computer.' });
   draw(o);
+}
+
+/** The question goes off with an agent that reads for it: this book, a shelf, or books you choose on the errands' page. */
+function errand(o, yes) {
+  const { about } = o, id = about.textId || about.ref, x = A.get(id), book = x && (A.typeOf(id) === 'work' ? x : A.typeOf(x.workId) === 'work' ? A.get(x.workId) : null);
+  const gone = () => { if (open !== o) return; closeAsk(); draft = ''; };
+  if (yes && !(book && (book.anchorTexts || []).length)) {
+    Object.assign(carried, { question: o.view.words.trim(), works: [], agent: o.view.agent });
+    gone(); go('#errands/new'); return;
+  }
+  const s = yes ? slip({ book: book.id, agent: () => o.view.agent, question: () => o.view.words, cancel: () => errand(o, false), gone }) : null;
+  o.view.draw({ slip: s });
+  if (s) s.focus(); else o.view.focus();
 }
 
 export function openAsk() {

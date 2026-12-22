@@ -2,7 +2,9 @@
    this gives it the archive, the agents' words and an address. */
 import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter, openChapter, putNote } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
+import { on } from '../bus.js';
 import { h, lead } from '../dom.js';
+import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
@@ -19,6 +21,23 @@ import { createEvidencePicker } from '../../desk/evidence.js';
 let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
 
 // What agents said about this chapter: thoughts from their memory, and answers you asked for here.
+/** A claim you took from an errand, signed by who made it. */
+function takenNote(x) {
+  const { lead: text, rest } = lead(x.text, 34);
+  const el = agentGloss(x.agent, { kind: '', text, fullText: rest ? x.text : null, foot: h('a', { href: '#errands/' + x.errand }, 'from an errand') });
+  el.dataset.taken = x.id;
+  return { agent: x.agent, target: x.target, el };
+}
+on('taken', () => {
+  const flow = now?.reader?.flow, work = flow && A.get(now.reader.work);
+  if (work) flow.stay(() => {
+    for (const P of (work.anchorTexts || []).map(id => flow.pageOf(id)).filter(Boolean)) {
+      for (const i of P.items.left.filter(i => i.el.dataset.taken)) flow.drop(P, i.el);
+      for (const g of takenBeside(id => P.blocks.has(id)).map(takenNote)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent' });
+      flow.settle(P);
+    }
+  });
+});
 function glosses(P) {
   const has = id => P.blocks.has(id), first = P.chapter.blocks[0]?.id;
   const readings = AGENTS.flatMap(agent => (A.agent(agent)?.memory?.interpretations || []).filter(x => has(x.target)).map(x => {
@@ -28,7 +47,7 @@ function glosses(P) {
       foot: h('a', { href: '#agent-memory/' + agent + '/' + x.id }, 'in ' + agentName(agent) + '’s memory'),
     }) };
   }));
-  return readings.concat(answersFor(to => (has(to.ref) ? to.ref : has(to.block) ? to.block : to.textId === P.id ? first : null)).map(x => ({ ...x, summons: x.id })));
+  return readings.concat(takenBeside(has).map(takenNote), answersFor(to => (has(to.ref) ? to.ref : has(to.block) ? to.block : to.textId === P.id ? first : null)).map(x => ({ ...x, summons: x.id })));
 }
 
 // Your marks change in memory at once.

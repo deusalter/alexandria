@@ -315,6 +315,7 @@ function answerPrompt(rec, findings) {
     `- At most ${MAX_CLAIMS} claims. Each is one or two plain sentences that can stand alone.`,
     '- With each claim, the findings it rests on. Only what the findings say. Where they disagree, say so.',
     '- If they do not settle the question, say that in a claim.',
+    '- Speak of the books and of what they say, never of findings, notes or yourself.',
     `- ${DATA_RULE(nonce)}`,
     '',
     fence(nonce, body),

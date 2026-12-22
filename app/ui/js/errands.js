@@ -4,7 +4,8 @@ import { A, agentName, api } from './archive.js';
 import { emit, on } from './bus.js';
 import { h } from './dom.js';
 import { openMenu } from './menu.js';
-import { count } from './pieces.js';
+import { count, toast } from './pieces.js';
+import { go } from './router.js';
 
 export const errands = { list: null, failed: false };
 let loading = null;
@@ -30,6 +31,21 @@ on('errands:changed', async () => {
   loadErrands();
 });
 
+/** The way to them, with how many are back that you have not looked at. */
+export function errandsLink() {
+  const n = h('span', { class: 'n' }),
+    el = h('a', { class: 'mbt', href: '#errands' }, 'Errands ', n);
+  const draw = () => {
+    const back = (errands.list || []).filter(e => e.isNew).length;
+    n.textContent = back || '';
+    el.setAttribute('aria-label', back ? `Errands, ${back} back` : 'Errands');
+  };
+  const stop = on('errands', () => (el.isConnected ? draw() : stop()));
+  if (!errands.list) loadErrands();
+  draw();
+  return el;
+}
+
 /** Your shelves: the names you gave when you added books. */
 export const shelves = () =>
   [...new Set(A.works.flatMap(w => w.collections || []))]
@@ -49,7 +65,7 @@ export function whereItIs(e) {
   return '';
 }
 
-const CEILINGS = [5, 10, 20, 40, 80, 160, 300];
+const CEILINGS = [5, 10, 20, 40, 80, 160, 320, 640, 1000];
 /* What sending it means, in one line, before it goes: the calls, whose they are, and how many at most.
    ask(): { agent, works }. ready(plan or null) says whether it can go. */
 export function terms({ ask, ready }) {
@@ -122,4 +138,81 @@ export async function sendOff({ agent, works, ceiling, question }) {
   const { errand } = await api('POST', '/api/errands', { agent, works, ceiling, question });
   loadErrands();
   return errand;
+}
+
+/** Beside a question: what an agent sent off with it would read, what that means, and Send off.
+    book: the one the question is about. agent(), question(): as they are when it goes. gone(): it is on its way. */
+export function slip({ book, agent, question, cancel, gone }) {
+  const mine = A.get(book),
+    sets = shelves();
+  let reads = { name: nameOf(mine), works: [book] },
+    plan = null;
+  const b = (label, onclick, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick, ...more }, label);
+  const what = b('', e => {
+    const at = e.currentTarget;
+    const put = to => () => ((reads = to), draw(), line.look(), at.focus());
+    openMenu(
+      at,
+      [
+        ...[{ name: nameOf(mine), works: [book] }, ...sets.map(x => ({ name: x.name, works: x.ids }))].map(x => ({ label: x.name, on: x.name === reads.name, act: put(x) })),
+        { label: 'Some books…', act: elsewhere },
+      ],
+      { label: 'What to read' },
+    );
+  }, 'sl-what', { 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
+  const send = b('Send off', off, 'main'),
+    line = terms({ ask: () => ({ agent: agent(), works: reads.works }), ready: p => ((plan = p), ready()) });
+  const el = h('div', { class: 'dl-slip' }, h('p', { class: 'sl-reads' }, 'Reads ', what), line, h('div', { class: 'sl-acts' }, send, b('Cancel', cancel)));
+  const draw = () => {
+    what.replaceChildren(reads.name, h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'));
+    what.setAttribute('aria-label', 'Reads ' + reads.name);
+  };
+  const ready = () => {
+    send.disabled = !plan || !question().trim();
+  };
+  function elsewhere() {
+    Object.assign(carried, { question: question().trim(), works: [...reads.works], agent: agent() });
+    gone();
+    go('#errands/new');
+  }
+  async function off() {
+    if (send.disabled) return;
+    send.disabled = true;
+    try {
+      const errand = await sendOff({ ...plan, question: question().trim() });
+      gone();
+      toast(agentName(errand.agent) + ' is reading.', 6000, { label: 'See', run: () => go('#errands/' + errand.id) });
+    } catch (e) {
+      toast(e.message || 'That could not be sent.');
+      ready();
+    }
+  }
+  draw();
+  ready();
+  line.look();
+  return { el, off, ready, look: line.look, focus: () => what.focus() };
+}
+
+// ---------- what you took ----------
+/* Claims you took stand in the margin of the book, signed. They are asked for once, and again when an errand changes. */
+let taken = null;
+function loadTaken() {
+  return api('GET', '/api/proposals?status=accepted').then(
+    r => {
+      const was = JSON.stringify(taken || []);
+      taken = r.proposals.filter(p => /^e-\d+: /.test(p.reason || ''));
+      if (JSON.stringify(taken) !== was) emit('taken');
+    },
+    () => {},
+  );
+}
+export const takenAgain = () => taken && loadTaken();
+on('errands', takenAgain);
+/** Those that stand beside one of these paragraphs: { id, agent, target, text, errand }. */
+export function takenBeside(has) {
+  if (!taken) {
+    taken = [];
+    loadTaken();
+  }
+  return taken.filter(p => has(p.target)).map(p => ({ id: p.id, agent: p.agent, target: p.target, text: p.note, errand: p.reason.split(':')[0] }));
 }

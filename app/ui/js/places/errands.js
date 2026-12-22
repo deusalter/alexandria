@@ -5,7 +5,7 @@
 import { A, AGENTS, agentName, api, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, terms, whereItIs } from '../errands.js';
+import { carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
 import { onKey } from '../keys.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
@@ -53,7 +53,7 @@ function edges(e, { lit = new Set() } = {}) {
         h(
           'span',
           { class: 'eg-leaves' },
-          states.map((s, i) => h('i', { class: [s, i + 1 === now ? 'now' : '', lit.has(book.id + '/' + (i + 1)) ? 'lit' : ''].join(' ').trim() })),
+          states.map((s, i) => h('i', { class: [s, i + 1 === now && 'now', lit.has(book.id + '/' + (i + 1)) && 'lit'].filter(Boolean).join(' ') })),
         ),
       );
     }),
@@ -89,7 +89,7 @@ function all(page) {
             'article',
             { class: 'ea-row' + (e.isNew ? ' new' : ''), 'data-id': e.id, 'data-state': e.state },
             h('a', { class: 'ea-q mk-you', href: '#errands/' + e.id }, e.question),
-            h('p', { class: 'ea-by' }, name(e.agent), h('span', null, few(e.books.map(nameOf)))),
+            h('p', { class: 'ea-by' }, name(e.agent), e.state === 'running' ? null : h('span', null, few(e.books.map(nameOf)))),
             h('p', { class: 'ea-is', role: busy(e) ? 'status' : null }, whereItIs(e)),
             busy(e) && !e.elsewhere ? b('Stop', () => api('POST', `/api/errands/${e.id}/stop`).then(loadErrands, sorry), 'ea-do') : h('time', { class: 'ea-do' }, date(e.endedAt || e.asked)),
             e.state === 'running' ? edges(e) : null,
@@ -110,6 +110,7 @@ function one(page, id, chosenId) {
     items = [],
     chosen = null,
     passage = 0,
+    more = /^f/.test(chosenId || ''),
     follows = !chosenId, // while it reads, the page shows what came last until you choose
     book = null; // the leaf on the right
   const canvas = threads(),
@@ -127,11 +128,20 @@ function one(page, id, chosenId) {
         else if (!e) failed(page, fetchIt);
       },
     );
+  /** The newest first while it reads; then the claims, and below them, if you ask, what else it noted. */
+  function inOrder() {
+    if (!e.answer) return busy(e) ? [...e.findings].reverse() : e.findings;
+    return more ? [...e.answer.claims, ...others()] : e.answer.claims;
+  }
+  const others = () => {
+    const used = new Set(e.answer.claims.flatMap(c => c.findings));
+    return e.findings.filter(x => !used.has(x.id));
+  };
   function take(next) {
     e = next;
-    items = e.answer ? e.answer.claims : e.findings;
+    items = inOrder();
     const had = chosen && items.find(x => x.id === chosen.id);
-    chosen = had && !(follows && busy(e)) ? had : (chosenId && items.find(x => x.id === chosenId)) || (busy(e) ? items.at(-1) : items.find(x => x.evidence.length) || items[0]) || null;
+    chosen = had && !(follows && busy(e)) ? had : (chosenId && items.find(x => x.id === chosenId)) || items.find(x => x.evidence.length) || items[0] || null;
     if (chosen !== had) passage = 0;
     if (!spread.isConnected) {
       page.replaceChildren(spread, foot);
@@ -160,8 +170,8 @@ function one(page, id, chosenId) {
     draw();
   };
   const decide = state => {
-    if (!e.answer || !chosen || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
-    api('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state }).then(r => take(r.errand), sorry);
+    if (!chosen?.state || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
+    api('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state }).then(r => (take(r.errand), takenAgain()), sorry);
   };
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -186,7 +196,7 @@ function one(page, id, chosenId) {
         ? h(
             'div',
             { class: 'ec-acts' },
-            !e.answer
+            !x.state
               ? null
               : x.state === 'open'
                 ? [n ? b('Take', () => decide('taken'), 'main') : null, b('Leave', () => decide('left'))]
@@ -204,10 +214,16 @@ function one(page, id, chosenId) {
     const open = e.unread.filter(u => ['ceiling', 'stopped', 'failed'].includes(u.why)),
       never = e.unread.filter(u => !open.includes(u)),
       calls = e.calls.leftToMake;
-    if (!open.length && !never.length && e.state === 'done') return null;
+    const rest_ = e.answer && !more ? others().length : 0,
+      out = e.answer?.findingsLeftOut;
+    if (!open.length && !never.length && !rest_ && !out && e.state === 'done') return null;
     return h(
       'div',
       { class: 'eo-rest' },
+      rest_
+        ? h('div', { class: 'eo-on' }, b(`What else it noted, ${rest_}`, () => ((more = true), take(e), choose(items[e.answer.claims.length]))))
+        : null,
+      out ? h('p', null, `The answer holds ${e.findings.length - out} of its ${e.findings.length} notes.`) : null,
       e.problem ? h('p', null, e.problem) : null,
       open.length ? h('p', null, 'Not read: ', few(open.map(stretch), 4)) : null,
       never.length ? h('p', null, 'Kept from it or gone: ', few(never.map(stretch), 4)) : null,
@@ -215,7 +231,7 @@ function one(page, id, chosenId) {
         ? h(
             'div',
             { class: 'eo-on' },
-            b(e.state === 'done' ? 'Read the rest' : 'Go on', () => api('POST', `/api/errands/${id}/go-on`, { ceiling: Math.min(300, Math.max(e.calls.ceiling, e.calls.made + calls)) }).then(r => ((follows = true), take(r.errand), loadErrands()), sorry), 'main'),
+            b(e.state === 'done' ? 'Read the rest' : 'Go on', () => api('POST', `/api/errands/${id}/go-on`, { ceiling: Math.min(1000, Math.max(e.calls.ceiling, e.calls.made + calls)) }).then(r => ((follows = true), take(r.errand), loadErrands()), sorry), 'main'),
             h('span', null, `${count(calls, 'more call')} to ${agentName(e.agent)}`),
           )
         : null,
@@ -223,7 +239,9 @@ function one(page, id, chosenId) {
   }
   let drawnLeaf = '';
   function draw() {
-    const top = left.scrollTop,
+    const mine = left.querySelector('.ec.on'),
+      stood = !follows && mine?.dataset.id === chosen?.id ? mine.getBoundingClientRect().top : null,
+      top = left.scrollTop,
       held = left.contains(document.activeElement) && document.activeElement.textContent;
     const lit = new Set((chosen?.evidence || []).map(x => `${x.workId}/${x.chapter}`));
     spread.dataset.agent = e.agent;
@@ -239,6 +257,7 @@ function one(page, id, chosenId) {
       ].filter(Boolean),
     );
     left.scrollTop = top;
+    if (stood != null && busy(e)) left.scrollTop += (left.querySelector('.ec.on')?.getBoundingClientRect().top ?? stood) - stood;
     if (held) [...left.querySelectorAll('button')].find(x => x.textContent === held)?.focus({ preventScroll: true });
     const node = chosen?.evidence[passage],
       key = node ? `${node.ref}/${node.start}/${node.end}` : 'none';
