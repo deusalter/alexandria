@@ -146,8 +146,9 @@ function one(page, id, chosenId) {
     if (!spread.isConnected) {
       page.replaceChildren(spread, foot);
       keepSettled(spread, settle);
-    }
-    draw();
+      draw();
+      if (chosenId) left.querySelector('.ec.on')?.scrollIntoView({ block: 'center' });
+    } else draw();
     if (e.isNew) api('POST', `/api/errands/${e.id}/seen`).then(loadErrands, () => {});
   }
 

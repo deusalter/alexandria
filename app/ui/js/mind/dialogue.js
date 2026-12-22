@@ -177,7 +177,8 @@ export function dialogue(act) {
     );
     form.hidden = busy;
     beside.hidden = !now.slip;
-    if (now.slip ? beside.firstChild !== now.slip.el : beside.firstChild) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
+    const turned = now.slip ? beside.firstChild !== now.slip.el : !!beside.firstChild;
+    if (turned) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
     line.disabled = !!now.agents && !have.length;
     send.disabled = line.disabled;
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
@@ -195,6 +196,7 @@ export function dialogue(act) {
       ).filter(Boolean),
     );
     rows();
+    if (turned) grow(); // the question has more room beside it, or less
     notice.hidden = !now.notice;
     notice.textContent = now.notice || '';
     if (act.grown) act.grown();

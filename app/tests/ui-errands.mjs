@@ -135,6 +135,15 @@ try {
     equal((await listProposedNotes(dir, {})).length, 0, 'Taken without a passage');
   });
 
+  await check('opened at one of its claims, that claim is in sight', async () => {
+    await page.setViewportSize({ width: 1280, height: 480 });
+    await open(`#errands/${id}?claim=c4`);
+    await page.locator('.ec.on', { hasText: 'smugglers' }).waitFor();
+    const [claim, room] = await page.evaluate(() => ['.ec.on .ec-say', '.eo-said'].map(x => document.querySelector(x).getBoundingClientRect()).map(x => [x.top, x.bottom]));
+    ok(claim[0] >= room[0] && claim[1] <= room[1], `It lies at ${claim}, the page shows ${room}`);
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await check('a claim you take stands signed in the margin of the book, and one step takes it back', async () => {
     await page.locator('.ec-say', { hasText: 'night 2' }).click();
     await key('k');

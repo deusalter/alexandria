@@ -16,7 +16,7 @@
 .ec { margin: 0 0 var(--s-2) calc(-1 * var(--s-4)); }
 .ec-say { display: block; position: relative; width: 100%; text-align: left; text-wrap: pretty; padding: var(--s-2) var(--s-4); }
 .errands .ec-say { font-size: var(--t-3); line-height: 1.5; }
-.errands .ec-say.mk-agent { font-size: var(--t-4); line-height: 1.4; padding: var(--s-4); margin: var(--s-3) 0 var(--s-2); }
+html .errands .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-4); line-height: 1.4; padding: var(--s-4); margin: var(--s-3) 0 var(--s-2); }
 .ec-say.voice:hover { background: var(--wash-1); }
 .ec[data-state=left]:not(.on) .ec-say > span { opacity: .6; text-decoration: line-through 1px; }
 .ec[data-state=taken]:not(.on) .ec-say { box-shadow: inset 2px 0 0 currentColor; }
@@ -85,7 +85,7 @@ time.ea-do { color: var(--ground-soft); }
 .dlg .sl-reads { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
 .sl-what { padding: 0; min-width: 0; text-align: left; white-space: normal; font-weight: 600; }
 .dl-slip .terms { margin: 0; min-height: 1.5em; }
-.sl-acts { display: flex; align-items: center; gap: var(--s-3); }
+.sl-acts { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-1); }
 .sl-acts .mbt:disabled { opacity: .45; }
 
 @media (max-width: 859px) {
