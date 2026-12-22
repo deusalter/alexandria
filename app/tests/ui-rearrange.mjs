@@ -228,10 +228,11 @@ try {
     await shut.nth(3).click();
     await page.waitForFunction(n => document.querySelectorAll('.shut').length === n - 2, n);
     await signed();
-    await page.evaluate(to => (location.hash = to), `#reader/${text.id}?at=%`); // a broken address does no harm
-    await page.waitForFunction(n => document.querySelectorAll('.shut').length === n - 2, n);
     await stepBack('#reader/' + text.id);
     must((await shut.count()) === 0 && (await words()) === before, 'it is not as it was');
+    const other = book('A Winter Ledger').texts[0].id; // a broken address still opens its book
+    await page.evaluate(to => (location.hash = to), `#reader/${other}?at=%`);
+    await page.waitForSelector(`.book[data-text="${other}"] [data-block]`);
   });
 
   await runner.check('a folded chapter by keyboard: line after line, page after page, and a line you marked is yours', async () => {
