@@ -64,7 +64,7 @@ The newer a thing, the more ember it has, and each breathes slowly in its own ti
 ```
 
 - `colours` are at most 16, and `names` at most 24: a name is a formula that others may use.
-- Each graph has **parts**: the land, the sea, the sky and the ties of the Planet, the panes and the ground of Cloisonné, the birds and the sky of Murmuration. What can be said about a part, and what is true there, is in `PARTS` in `app/ui/graphs/composed.js`. A part that is not named stays as it is.
+- Each graph has **parts**: the land, the sea, the sky and the ties of the Planet, the panes and the ground of Cloisonné, the birds and the sky of Murmuration, the stars, the sky and the engraved figures of Uranographia, the plate and the marks of Pixelfield. What can be said about a part, and what is true there, is in `PARTS` in `app/ui/graphs/composed.js`. A part that is not named stays as it is.
 - Text is never a formula's business. The names of your books keep the graph's own ink and halo.
 
 ## How one is made
