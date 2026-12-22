@@ -1,22 +1,45 @@
 /* Studio: a manuscript open where you left it, saved as you write. The writing itself is ui/studio; this gives it the
    archive, what agents said about it, and an address. */
-import { A, api, openChapter, refresh } from '../archive.js';
+import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
+import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
-import { answersFor, drawFurniture } from '../page.js';
+import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
+import { bodyOf, nn, sections } from '../../studio/text.js';
 import { makeDesk } from '../../desk/index.js';
 import { asset, remember, stuck, unsaved } from './reader.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the caret stays where it was.
 let now = null; // { host, arg, studio, page, leaving }
 let wrote = false;
+let syncedDoc = null, syncedTitle = null;
+
+function syncLive(force = false) {
+  const view = now?.studio.view, id = now?.studio.id;
+  if (!view || !id) return;
+  const x = A.manuscripts.find(y => y.id === id);
+  if (!x) return;
+  const st = view.state, title = now.studio.draft?.meta?.title || x.title;
+  if (!force && syncedDoc === st.doc && syncedTitle === title) return;
+  syncedDoc = st.doc; syncedTitle = title;
+  const byN = new Map((x.chapters || []).map(c => [c.n, c]));
+  x.title = title;
+  x.chapters = sections(st).filter(s => s.kind === 'chapter').map(s => {
+    const old = byN.get(s.n) || {}, body = bodyOf(st, s);
+    return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
+  });
+  emit('manuscripts:changed', { id });
+}
+on('search:open', () => syncLive());
+on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
 const remarks = id => answersFor(to => {
@@ -35,15 +58,16 @@ const context = shell => ({
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
-  desk: room => makeDesk({ ...room, A, api, go }),
+  desk: room => makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS }),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('writing', yes),
-  over: () => searching() || askOpen() || isShown('hand'),
+  // A conversation stands beside the writing: Esc closes it and Enter sends in it, every other key is the Studio's.
+  over: e => searching() || isShown('hand') || (askOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !!e.target.closest?.('.dlg')))),
   made: () => refresh(),
   unsaved,
-  kept(m) { wrote = true; const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); },
+  kept(m) { wrote = true; const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
 export function mount(main, route, shell) {
@@ -67,14 +91,14 @@ export function mount(main, route, shell) {
   };
 }
 function close() {
-  clearTimeout(now.leaving); const saved = now.studio.destroy(), last = parting = Promise.resolve(saved).finally(() => { if (parting === last) parting = null; }); now.host.remove(); now = null;
+  clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), last = parting = Promise.resolve(saved).finally(() => { if (parting === last) parting = null; }); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
   const after = () => { if (wrote) { wrote = false; return refresh(); } }; // a new title may still be on its way
   Promise.resolve(saved).then(after, after).catch(e => console.error(e));
 }
 
 /* The desktop app asks for the last words before its window closes, with 'ax:save'. The answer stands on the page:
    data-saved is "no" while they are on their way, then "yes" or "error". Words that are not in the archive are kept in
-   localStorage under alexandria.unsaved.<manuscript>, notes under alexandria.unsaved-notes; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
+   localStorage under alexandria.unsaved.<manuscript>, notes under alexandria.unsaved-notes, and sent by ui/js/unsent.js when the Studio is not open; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
 let parting = null; // the last words of a manuscript you have just left
 addEventListener('ax:save', async () => {
   const words = [parting, now?.studio.save?.()].filter(Boolean), root = document.documentElement;

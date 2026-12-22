@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   safeResolve,
+  ensureDir,
   atomicWriteFile,
   atomicWriteJson,
   areSameFile,
@@ -28,7 +29,7 @@ const ALLOWED_ANNOTATION_KINDS = new Set([
 ]);
 
 const ALLOWED_MANUSCRIPT_KINDS = new Set(['novel', 'essay', 'essays']);
-const FORBIDDEN_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const FORBIDDEN_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
 
 const writeQueues = new Map();
 
@@ -278,6 +279,8 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
 
   throw httpError(404, 'Text not found.');
 }
+
+const restoredTrash = new Map();
 
 async function nextAnnotationId(archiveDir) {
   const notesDir = safeResolve(archiveDir, 'notes');
@@ -547,24 +550,122 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
     const here = `${path.resolve(archiveDir)}\n`;
     for (const [key, made] of madeNotes) if (made === id && key.startsWith(here)) madeNotes.delete(key);
 
+    let trashPath = null;
     if (items.length === 0) {
-      await moveToTrash(archiveDir, filePath);
+      trashPath = await moveToTrash(archiveDir, filePath);
     } else {
-      let trashBackupPath = null;
-      if (!checkRev) {
-        const workKey = path.basename(filePath, '.jsonl');
-        trashBackupPath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw);
-      }
+      trashPath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw);
       const output = items.map((x) => x.raw).join('\n') + '\n';
       try {
         await atomicWriteFile(filePath, output, 'utf8');
       } catch (writeErr) {
-        await safeUnlink(trashBackupPath);
+        await safeUnlink(trashPath);
         throw writeErr;
       }
     }
 
-    return { ok: true };
+    return {
+      ok: true,
+      trash: trashPath ? path.basename(trashPath) : null,
+      workId: workKey,
+    };
+  });
+}
+
+export async function restoreAnnotation(archiveDir, id, opts = {}) {
+  if (typeof id !== 'string' || !id.trim()) {
+    throw httpError(400, 'Annotation id is required.');
+  }
+  assertObject(opts);
+  const trashName = typeof opts.trash === 'string' ? opts.trash.trim() : '';
+  if (!trashName || trashName.includes('/') || trashName.includes('\\') || trashName === '.' || trashName === '..') {
+    throw httpError(400, 'Valid trash filename is required.');
+  }
+  const trashPath = safeResolve(archiveDir, '.trash', trashName);
+  const rawWorkId = opts.workId !== undefined && opts.workId !== null && opts.workId !== ''
+    ? String(opts.workId).trim()
+    : null;
+  if (rawWorkId && (!/^[A-Za-z0-9._-]+$/.test(rawWorkId) || rawWorkId === '.' || rawWorkId === '..')) {
+    throw httpError(400, 'Invalid work id.');
+  }
+
+  const restoreKey = `${path.resolve(archiveDir)}\n${trashName}`;
+  const rememberRestore = (restoredId) => {
+    restoredTrash.set(restoreKey, restoredId);
+    if (restoredTrash.size > MADE_NOTES_KEPT) {
+      restoredTrash.delete(restoredTrash.keys().next().value);
+    }
+  };
+
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const prevId = restoredTrash.get(restoreKey);
+    if (prevId) {
+      const prev = await findAnnotationFile(archiveDir, prevId);
+      if (prev) {
+        const prevWork = path.basename(prev.filePath, '.jsonl');
+        const cur = prev.items[prev.index].obj;
+        return { annotation: { ...cur, workId: cur.workId || prevWork, rev: annotationRevision(cur, prevWork) } };
+      }
+    }
+
+    let trashRaw;
+    try {
+      trashRaw = await fs.readFile(trashPath, 'utf8');
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        throw httpError(404, 'Removed note could not be found in trash.');
+      }
+      throw err;
+    }
+
+    const trashItems = readJsonlLines(trashRaw);
+    const entry = trashItems.find((x) => x.obj && x.obj.id === id);
+    if (!entry) {
+      throw httpError(404, 'Removed note could not be found in trash.');
+    }
+
+    const parsed = entry.obj;
+    const existing = await findAnnotationFile(archiveDir, id);
+    if (existing && existing.items[existing.index].raw === entry.raw) {
+      const existingWork = path.basename(existing.filePath, '.jsonl');
+      const cur = existing.items[existing.index].obj;
+      rememberRestore(id);
+      return { annotation: { ...cur, workId: cur.workId || existingWork, rev: annotationRevision(cur, existingWork) } };
+    }
+
+    const objWorkId = typeof parsed.workId === 'string' && /^[A-Za-z0-9._-]+$/.test(parsed.workId) ? parsed.workId : null;
+    const workKey = rawWorkId || objWorkId || await resolveWorkIdForAnnotation(archiveDir, parsed.textId || null, null);
+    const notesDir = safeResolve(archiveDir, 'notes');
+    await ensureDir(notesDir);
+    const filePath = safeResolve(notesDir, `${workKey}.jsonl`);
+
+    let curRaw = '';
+    try {
+      curRaw = await fs.readFile(filePath, 'utf8');
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err;
+    }
+    const existingItems = readJsonlLines(curRaw);
+    const lines = existingItems.map((x) => x.raw);
+
+    let restoredObj = parsed;
+    let restoredRaw = entry.raw;
+    if (existing) {
+      const freshId = await nextAnnotationId(archiveDir);
+      restoredObj = { ...parsed, id: freshId };
+      restoredRaw = JSON.stringify(restoredObj);
+    }
+    lines.push(restoredRaw);
+    await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+    rememberRestore(restoredObj.id);
+
+    return {
+      annotation: {
+        ...restoredObj,
+        workId: restoredObj.workId || workKey,
+        rev: annotationRevision(restoredObj, workKey),
+      },
+    };
   });
 }
 
@@ -1122,10 +1223,87 @@ export async function createMemoryEntry(archiveDir, body) {
   });
 }
 
-export async function getState(archiveDir) {
+function archiveStateId(archiveDir) {
+  const resolved = path.resolve(archiveDir);
+  const norm = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  return crypto.createHash('sha256').update(norm).digest('hex').slice(0, 16);
+}
+
+function splitStateAndRev(raw) {
+  const state = Object.create(null);
+  const rev = Object.create(null);
+  let maxSeq = 0;
+
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      if (!FORBIDDEN_STATE_KEYS.has(k)) {
+        state[k] = v;
+      }
+    }
+    if (raw._rev && typeof raw._rev === 'object' && !Array.isArray(raw._rev)) {
+      for (const [k, entry] of Object.entries(raw._rev)) {
+        if (FORBIDDEN_STATE_KEYS.has(k) || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const seq = Number.isSafeInteger(entry.seq) && entry.seq >= 0 ? entry.seq : 0;
+        const at = typeof entry.at === 'number' && Number.isFinite(entry.at) && entry.at >= 0 ? Math.trunc(entry.at) : 0;
+        const clean = { seq, at };
+        if (entry.deleted === true) clean.deleted = true;
+        rev[k] = clean;
+        if (seq > maxSeq) maxSeq = seq;
+      }
+    }
+  }
+
+  return { state, rev, maxSeq };
+}
+
+function jsonValueEqual(a, b) {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+async function waitForPendingStateWrite(archiveDir) {
+  const pending = writeQueues.get(archiveQueueKey(archiveDir, 'state').toLowerCase());
+  if (pending) await pending;
+}
+
+async function readStateJson(statePath) {
+  try {
+    const data = await readJsonIfExists(statePath, {});
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { data: {}, corrupt: true };
+    }
+    return { data, corrupt: false };
+  } catch (err) {
+    if (err instanceof SyntaxError) return { data: {}, corrupt: true };
+    throw err;
+  }
+}
+
+export async function getStateWithMeta(archiveDir) {
+  await waitForPendingStateWrite(archiveDir);
   const statePath = safeResolve(archiveDir, 'state.json');
-  const data = await readJsonIfExists(statePath, {});
-  const state = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const { data } = await readStateJson(statePath);
+  const { state, rev, maxSeq } = splitStateAndRev(data);
+  const keys = Object.create(null);
+  for (const [k, entry] of Object.entries(rev)) {
+    if (entry.seq > 0) keys[k] = entry.seq;
+  }
+  return {
+    state: Object.fromEntries(Object.entries(state)),
+    meta: {
+      archive: archiveStateId(archiveDir),
+      seq: maxSeq,
+      keys: Object.fromEntries(Object.entries(keys)),
+    },
+  };
+}
+
+export async function getState(archiveDir) {
+  const { state } = await getStateWithMeta(archiveDir);
   return { state };
 }
 
@@ -1139,22 +1317,65 @@ export async function putState(archiveDir, body) {
     throw httpError(400, 'Invalid state key.');
   }
 
+  let clientSeq = null;
+  if (body.seq !== undefined && body.seq !== null) {
+    if (!Number.isSafeInteger(body.seq) || body.seq <= 0) {
+      throw httpError(400, 'State seq must be a positive integer.');
+    }
+    clientSeq = body.seq;
+  }
+
   return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
     const statePath = safeResolve(archiveDir, 'state.json');
-    const existing = await readJsonIfExists(statePath, {});
-    const nextState = Object.create(null);
+    const { data: existing, corrupt } = await readStateJson(statePath);
+    const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
 
-    if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
-      for (const [k, v] of Object.entries(existing)) {
-        if (!FORBIDDEN_STATE_KEYS.has(k)) {
-          nextState[k] = v;
-        }
+    const prevEntry = rev[body.key] || null;
+    const prevSeq = prevEntry ? prevEntry.seq : 0;
+    const prevAt = prevEntry ? prevEntry.at : 0;
+
+    if (clientSeq !== null) {
+      if (clientSeq < prevSeq) {
+        return { state: Object.fromEntries(Object.entries(nextState)) };
+      }
+      const sameVal =
+        body.value === undefined
+          ? !(body.key in nextState)
+          : body.key in nextState && jsonValueEqual(nextState[body.key], body.value);
+      if (clientSeq === prevSeq && sameVal) {
+        return { state: Object.fromEntries(Object.entries(nextState)) };
       }
     }
-    nextState[body.key] = body.value;
+
+    const nowMs = Date.now();
+    const nextSeq = clientSeq !== null ? clientSeq : Math.max(nowMs * 1000, maxSeq + 1);
+    const nextAt = Math.max(nowMs, prevAt);
+
+    if (body.value === undefined) {
+      delete nextState[body.key];
+      rev[body.key] = { seq: nextSeq, at: nextAt, deleted: true };
+    } else {
+      nextState[body.key] = body.value;
+      rev[body.key] = { seq: nextSeq, at: nextAt };
+    }
 
     const plainState = Object.fromEntries(Object.entries(nextState));
-    await atomicWriteJson(statePath, plainState);
+    const diskState = {
+      ...plainState,
+      _rev: Object.fromEntries(Object.entries(rev)),
+    };
+
+    // Preserve an unreadable state.json verbatim in .trash/ before replacing it.
+    let corruptBackupPath = null;
+    if (corrupt) {
+      corruptBackupPath = await copyToTrash(archiveDir, statePath);
+    }
+    try {
+      await atomicWriteJson(statePath, diskState);
+    } catch (writeErr) {
+      await safeUnlink(corruptBackupPath);
+      throw writeErr;
+    }
 
     return { state: plainState };
   });
