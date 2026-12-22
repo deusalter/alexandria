@@ -280,23 +280,12 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
   throw httpError(404, 'Text not found.');
 }
 
-const maxSeenNoteNum = new Map();
 const restoredTrash = new Map();
-
-function bumpSeenNoteId(archiveDir, id) {
-  const m = typeof id === 'string' && /^a-(\d+)$/i.exec(id);
-  if (!m) return;
-  const num = Number(m[1]);
-  if (!Number.isFinite(num)) return;
-  const root = path.resolve(archiveDir);
-  if (num > (maxSeenNoteNum.get(root) || 0)) maxSeenNoteNum.set(root, num);
-}
 
 async function nextAnnotationId(archiveDir) {
   const notesDir = safeResolve(archiveDir, 'notes');
   const entries = await listDirEntries(notesDir);
-  const root = path.resolve(archiveDir);
-  let maxNum = maxSeenNoteNum.get(root) || 0;
+  let maxNum = 0;
   const seen = new Set();
 
   for (const entry of entries) {
@@ -326,7 +315,6 @@ async function nextAnnotationId(archiveDir) {
     next += 1;
     candidate = `a-${String(next).padStart(3, '0')}`;
   }
-  maxSeenNoteNum.set(root, next);
   return candidate;
 }
 
@@ -558,7 +546,7 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
 
     const removedRaw = items[index].raw;
     items.splice(index, 1);
-    bumpSeenNoteId(archiveDir, id);
+    // The next note may be given this id.
     const here = `${path.resolve(archiveDir)}\n`;
     for (const [key, made] of madeNotes) if (made === id && key.startsWith(here)) madeNotes.delete(key);
 
@@ -670,7 +658,6 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     lines.push(restoredRaw);
     await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
     rememberRestore(restoredObj.id);
-    bumpSeenNoteId(archiveDir, restoredObj.id);
 
     return {
       annotation: {

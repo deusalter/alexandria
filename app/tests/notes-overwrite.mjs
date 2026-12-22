@@ -240,17 +240,17 @@ try {
     assert.equal(restored2.status, 200);
     assert.equal((await fs.readFile(richPath, 'utf8')).trim().split('\n').filter(Boolean).length, 1);
 
-    // Deleting a note and immediately creating another note never reuses the deleted id, and forced id collision allocates a fresh id without touching the newer note
+    // Deleting a note and immediately creating another note reuses the id; restoring allocates a fresh id and never overwrites the newer note
     const seq1 = await api(srv, 'POST', '/api/annotations', { textId: 't-harbour-1', block: 't-harbour-1:1', start: 0, end: 11, quote: 'Every stone', kind: 'note', note: 'First sequential note' });
     assert.equal(seq1.status, 201);
     const delSeq1 = await api(srv, 'DELETE', `/api/annotations/${seq1.json.annotation.id}`);
     assert.equal(delSeq1.status, 200);
     const seq2 = await api(srv, 'POST', '/api/annotations', { textId: 't-harbour-1', block: 't-harbour-1:2', start: 0, end: 11, quote: 'By midnight', kind: 'note', note: 'Second sequential note' });
     assert.equal(seq2.status, 201);
-    assert.notEqual(seq2.json.annotation.id, seq1.json.annotation.id, 'New note after delete must not reuse the deleted id');
+    assert.equal(seq2.json.annotation.id, seq1.json.annotation.id, 'Next note after delete reuses the freed id');
     const restoreSeq1 = await api(srv, 'POST', `/api/annotations/${seq1.json.annotation.id}/restore`, { trash: delSeq1.json.trash, workId: delSeq1.json.workId });
     assert.equal(restoreSeq1.status, 200);
-    assert.equal(restoreSeq1.json.annotation.id, seq1.json.annotation.id);
+    assert.notEqual(restoreSeq1.json.annotation.id, seq2.json.annotation.id, 'Restoring into a reused id allocates a fresh id');
     const rawAfterSeq = await fs.readFile(richPath, 'utf8');
     assert.ok(rawAfterSeq.includes('First sequential note') && rawAfterSeq.includes('Second sequential note'), 'Both notes must survive remove -> create -> restore');
 
