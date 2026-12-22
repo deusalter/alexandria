@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// Every theme's Library at 3, 10, 80 and 500 books and two sizes of window (docs/design/frame.md): its own drawing, and
+// in all of them no two books overlap, no title is cut or runs into another, and the chosen book is in sight.
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
+await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
+const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+const NAMES = ['The Tides', 'A Short History of Fog and Other Weather', 'Soundings', 'The Divine Comedy', 'Kelp', 'Bilderatlas Mnemosyne', 'The Marriage of Heaven and Hell', 'On the Origin of Species', 'Athanasius Kircher’s Theatre of the World', 'Donaudampfschifffahrtsgesellschaft'];
+const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, names = ${JSON.stringify(NAMES)};
+  const authors = 'Austen Borges Carson Dante Eliot Freud Goethe Homer Ibsen Joyce Kafka Lucretius Melville Nabokov Ovid Plato Quincey Rilke Sebald Tolstoy Undset Virgil Woolf Xenophon Yourcenar Zola'.split(' ');
+  const more = Array.from({ length: ${n} - 1 }, (_, i) => ({ ...one, id: 'w' + i, title: names[i % 10] + (i > 9 ? ' ' + i : ''), short: '', author: 'Abraham ' + authors[i % 26], authorSort: authors[i % 26],
+    year: 1500 + i, spineMm: 10 + i % 40, heightMm: 170 + i % 90, annotationCount: i * 7 % 60, timesRead: i % 4 }));
+  A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
+
+/** What is wrong with the shelf as it stands, in words. */
+const wrong = (page) => page.evaluate(() => {
+  const out = [], box = (el) => el.getBoundingClientRect(), shelf = document.querySelector('.shelf'), S = box(shelf), hand = box(document.querySelector('.lib-hand')), books = [...shelf.querySelectorAll('.st-book')];
+  if (!books.length) return ['no books'];
+  if (S.bottom > hand.top + 1 || hand.bottom > innerHeight + 1) out.push('the shelf runs into the book in hand');
+  if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window');
+  const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 2 || chosen.bottom > S.bottom + 2) out.push('the chosen book is out of sight');
+  const words = (el) => { const r = document.createRange(); r.selectNodeContents(el); return box(r); }, places = [];
+  for (const b of books) {
+    const said = [...b.querySelectorAll('span')].filter((s) => s.textContent.trim() && !s.querySelector('span') && s.offsetHeight), name = b.getAttribute('aria-label');
+    if (!said.length && !b.querySelector('img')) out.push('no title: ' + name);
+    const turned = b.style.transform; if (/rotate/.test(turned)) b.style.transform = 'none'; else places.push(box(b)); // a bent shelf turns its books: look at the words along the book
+    const B = box(b), at = said.map(words);
+    at.forEach((r, i) => {
+      const near = 2 + parseFloat(getComputedStyle(said[i]).fontSize) * .2; // letters are given more room than their line
+      if (r.left < B.left - near || r.right > B.right + near || r.top < B.top - near || r.bottom > B.bottom + near) out.push(`runs out of its place: ${name} (${said[i].className}) ${[r.left - B.left, B.right - r.right, r.top - B.top, B.bottom - r.bottom].map(Math.round)}`);
+      at.slice(i + 1).forEach((q) => { if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 2 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > r.height * .25) out.push('two lines of words overlap: ' + name); });
+    });
+    b.style.transform = turned;
+  }
+  places.forEach((r, i) => { const q = places[i + 1]; if (q && Math.min(r.right, q.right) - Math.max(r.left, q.left) > 2 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 2) out.push('two books overlap'); });
+  return [...new Set(out)];
+});
+
+try {
+  const themes = process.argv[2] ? process.argv.slice(2) : ['habitus', 'glossa', 'engine']; // Mordant's has a test of its own
+  for (const n of [3, 10, 80, 500]) {
+    const pages = await Promise.all([[1280, 800], [1920, 1080]].map(async ([width, height]) => {
+      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(page.context(), srv);
+      page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
+      await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
+      await page.route('**/api/state', (r) => r.fulfill({ json: { state: {} } }));
+      return { page, width };
+    }));
+    for (const theme of themes) await Promise.all(pages.map(({ page, width }) => runner.check(`${theme}: ${n} books at ${width}`, async () => {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.st-book[aria-selected=true]');
+      await page.evaluate(() => document.fonts.ready); const first = await wrong(page); ok(!first.length, first.slice(0, 5).join('; '));
+      const id = () => page.locator('.shelf [aria-selected=true]').getAttribute('id');
+      await page.locator('.shelf').focus(); await page.keyboard.press('Home'); const start = await id(); await page.keyboard.press('End'); ok(await id() !== start, 'End did nothing');
+      let left = []; await waitForCondition(async () => !(left = await wrong(page)).length, 'after End', 3000).catch(() => { throw new Error('after End: ' + left.slice(0, 5).join('; ')); });
+      if (n > 10) { const end = await id(); await page.keyboard.press('ArrowUp'); ok(await id() !== end, 'up did nothing'); await page.keyboard.press('ArrowDown'); await waitForCondition(async () => !(await wrong(page)).length, 'after up and down'); }
+    })));
+    await Promise.all(pages.map(({ page }) => page.close()));
+  }
+  await runner.check('no page threw an error', async () => ok(!pageErrors.length, [...new Set(pageErrors)].slice(0, 5).join('; ')));
+} finally { await browser.close(); await srv.stop(); }
+process.exit(runner.finish() ? 1 : 0);

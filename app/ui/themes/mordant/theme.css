@@ -336,6 +336,6 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .m-title { position: relative; font-family: "IM Fell Double Pica", serif; font-style: italic; line-height: 1.06; letter-spacing: -.012em; text-wrap: balance; }
 .m-author { position: relative; margin-top: auto; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; }
 .m-book.face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; mix-blend-mode: multiply; } html[data-light=night] .m-book.face img { mix-blend-mode: normal; filter: brightness(.72); }
-.m-under { position: absolute; left: 0; top: 0; height: calc(3 * var(--u)); background: var(--accent); z-index: 1; } .m-under[hidden] { display: none; }
+.m-under { position: absolute; left: 0; top: calc(-3 * var(--u)); height: calc(4 * var(--u)); background: var(--accent); z-index: 1; } .m-under[hidden] { display: none; }
 .m-shelf.live .m-stage > .m-under { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), width var(--m-3); }
 .m-name { position: absolute; white-space: nowrap; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; color: var(--ground-soft); }
