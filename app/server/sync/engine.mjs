@@ -8,6 +8,7 @@ import {
   copyToTrash,
   ensureDir,
   moveToTrash,
+  renameWithRetry,
   safeResolve,
   wordCount,
 } from '../fs-atomic.mjs';
@@ -274,13 +275,17 @@ export async function cleanCacheConflictCopies(archiveDir) {
  * Write or refresh this server instance's presence heartbeat file in `.alexandria/peers/`.
  * Each instance owns its own filename so two open apps never conflict on presence.
  */
-export async function writePeerHeartbeat(archiveDir, { machineId = PROCESS_MACHINE_ID, pid = process.pid, startedAt } = {}) {
+export async function writePeerHeartbeat(
+  archiveDir,
+  { instanceId = PROCESS_MACHINE_ID, machineId = PROCESS_MACHINE_ID, pid = process.pid, startedAt } = {}
+) {
   const peersDir = path.join(path.resolve(archiveDir), '.alexandria', 'peers');
   await ensureDir(peersDir);
-  const fileName = `${machineId}-${pid}.json`;
+  const fileName = `${instanceId}.json`;
   const filePath = path.join(peersDir, fileName);
   const nowIso = new Date().toISOString();
   const payload = {
+    instanceId,
     machineId,
     platform: process.platform,
     pid,
@@ -294,15 +299,18 @@ export async function writePeerHeartbeat(archiveDir, { machineId = PROCESS_MACHI
 /**
  * Remove this server instance's presence file on clean shutdown.
  */
-export async function removePeerHeartbeat(archiveDir, { machineId = PROCESS_MACHINE_ID, pid = process.pid } = {}) {
-  const filePath = path.join(path.resolve(archiveDir), '.alexandria', 'peers', `${machineId}-${pid}.json`);
+export async function removePeerHeartbeat(archiveDir, { instanceId = PROCESS_MACHINE_ID } = {}) {
+  const filePath = path.join(path.resolve(archiveDir), '.alexandria', 'peers', `${instanceId}.json`);
   await fs.unlink(filePath).catch(() => {});
 }
 
 /**
  * List other live Alexandria instances currently open on this archive (same computer or synced).
  */
-export async function listActivePeers(archiveDir, { selfMachineId = PROCESS_MACHINE_ID, selfPid = process.pid, nowMs = Date.now() } = {}) {
+export async function listActivePeers(
+  archiveDir,
+  { selfInstanceId = null, selfMachineId = PROCESS_MACHINE_ID, selfPid = process.pid, nowMs = Date.now() } = {}
+) {
   const peersDir = path.join(path.resolve(archiveDir), '.alexandria', 'peers');
   const entries = await safeReadDir(peersDir);
   const peers = [];
@@ -318,7 +326,10 @@ export async function listActivePeers(archiveDir, { selfMachineId = PROCESS_MACH
       continue;
     }
     if (!data || typeof data !== 'object') continue;
-    if (data.machineId === selfMachineId && Number(data.pid) === Number(selfPid)) {
+    if (selfInstanceId && data.instanceId === selfInstanceId) {
+      continue;
+    }
+    if (!selfInstanceId && !data.instanceId && data.machineId === selfMachineId && Number(data.pid) === Number(selfPid)) {
       continue;
     }
     const hbMs = Date.parse(data.heartbeatAt || '') || 0;
@@ -329,6 +340,7 @@ export async function listActivePeers(archiveDir, { selfMachineId = PROCESS_MACH
     }
     if (ageMs <= PEER_STALE_MS && ageMs >= -60_000) {
       peers.push({
+        instanceId: String(data.instanceId || `${data.machineId || 'unknown'}-${data.pid || 0}`),
         machineId: String(data.machineId || 'unknown'),
         platform: String(data.platform || 'unknown'),
         startedAt: data.startedAt || null,
@@ -590,42 +602,45 @@ export async function reconcileSyncArchive(
         }
 
         // Record-level merge for append-only `.jsonl` files (notes/*.jsonl, agent memory, logs).
-        if (cls.isAppendOnlyJsonl && autoMerge && conflictInfo.status === 'ok') {
+        if (cls.isAppendOnlyJsonl && conflictInfo.status === 'ok') {
           const primaryRaw = primaryInfo && primaryInfo.text ? primaryInfo.text : '';
           const conflictRaw = conflictInfo.text || '';
           const res = mergeJsonlContent(primaryRaw, conflictRaw, { domain: cls.domain });
           if (res.recordConflicts.length === 0) {
-            if (res.changed || !primaryExists) {
-              await atomicWriteFile(primaryAbs, res.mergedText, 'utf8');
+            if (autoMerge) {
+              if (res.changed || !primaryExists) {
+                await atomicWriteFile(primaryAbs, res.mergedText, 'utf8');
+              }
+              await moveToTrash(base, fullPath).catch(() => {});
+              autoMerged += 1;
+              mergedRelPaths.push(primaryRel);
+              continue;
             }
-            await moveToTrash(base, fullPath).catch(() => {});
-            autoMerged += 1;
-            mergedRelPaths.push(primaryRel);
+          } else {
+            // Same record edited differently on both computers -> keep BOTH files and surface conflict!
+            const id = conflictIdFor('jsonl-record', primaryRel, relPath);
+            if (!seenConflictIds.has(id)) {
+              seenConflictIds.add(id);
+              conflicts.push({
+                id,
+                kind: 'jsonl-record',
+                provider: parsedConflict.provider,
+                domain: cls.domain,
+                title: friendlyTitleForPath(primaryRel, cls.domain),
+                relPath: primaryRel,
+                otherRelPath: relPath,
+                openRoute: cls.openRoute,
+                detectedAt: nowIso,
+                currentMtime: primaryStat ? new Date(primaryStat.mtimeMs).toISOString() : null,
+                otherMtime: st ? new Date(st.mtimeMs).toISOString() : null,
+                currentWords: primaryInfo?.text ? wordCount(primaryInfo.text) : 0,
+                otherWords: conflictInfo.text ? wordCount(conflictInfo.text) : 0,
+                detail: `${parsedConflict.detail} (${res.recordConflicts.length} edited record conflict${res.recordConflicts.length === 1 ? '' : 's'})`,
+                recordConflictCount: res.recordConflicts.length,
+              });
+            }
             continue;
           }
-          // Same record edited differently on both computers -> keep BOTH files and surface conflict!
-          const id = conflictIdFor('jsonl-record', primaryRel, relPath);
-          if (!seenConflictIds.has(id)) {
-            seenConflictIds.add(id);
-            conflicts.push({
-              id,
-              kind: 'jsonl-record',
-              provider: parsedConflict.provider,
-              domain: cls.domain,
-              title: friendlyTitleForPath(primaryRel, cls.domain),
-              relPath: primaryRel,
-              otherRelPath: relPath,
-              openRoute: cls.openRoute,
-              detectedAt: nowIso,
-              currentMtime: primaryStat ? new Date(primaryStat.mtimeMs).toISOString() : null,
-              otherMtime: st ? new Date(st.mtimeMs).toISOString() : null,
-              currentWords: primaryInfo?.text ? wordCount(primaryInfo.text) : 0,
-              otherWords: conflictInfo.text ? wordCount(conflictInfo.text) : 0,
-              detail: `${parsedConflict.detail} (${res.recordConflicts.length} edited record conflict${res.recordConflicts.length === 1 ? '' : 's'})`,
-              recordConflictCount: res.recordConflicts.length,
-            });
-          }
-          continue;
         }
 
         // Prose / page / metadata conflict copy: ALWAYS keep both and surface to the user!
@@ -653,7 +668,11 @@ export async function reconcileSyncArchive(
       }
 
       // Non-conflict file: check integrity (half-written / git in-file markers).
-      if (isTextExt(name)) {
+      // Skip reading bodies of ordinary imported book chapters (`books/*/text/*.json`) to stay
+      // fast on 500-book archives (conflict copies, placeholders, and name collisions in books/*/text/
+      // are still checked above, and index-db guards half-written chapter JSONs during indexing).
+      const isOrdinaryBookChapter = relPrefix.startsWith('books/') && relPrefix.endsWith('/text');
+      if (isTextExt(name) && !isOrdinaryBookChapter) {
         const info = await inspectFileIntegrity(fullPath, name, st);
         if (info.status === 'incomplete') {
           incomplete.push({ relPath, reason: info.reason });
@@ -735,8 +754,10 @@ export async function reconcileSyncArchive(
 
   conflicts.sort((a, b) => a.relPath.localeCompare(b.relPath, 'en') || a.id.localeCompare(b.id, 'en'));
 
-  const peers = await listActivePeers(base);
   const state = syncMonitors.get(archiveKey(base));
+  const peers = await listActivePeers(base, {
+    selfInstanceId: state ? state.instanceId : null,
+  });
   const summary = {
     machineId: PROCESS_MACHINE_ID,
     multipleOpen: peers.length > 0,
@@ -949,8 +970,9 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
   let createdPath = null;
 
   const trackTrash = (res) => {
-    if (res && res.trashPath) {
-      trashedPaths.push(path.relative(base, res.trashPath).replace(/\\/g, '/'));
+    const p = typeof res === 'string' ? res : res?.trashPath;
+    if (p) {
+      trashedPaths.push(path.relative(base, p).replace(/\\/g, '/'));
     }
   };
 
@@ -1019,12 +1041,15 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
       if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
       await atomicWriteFile(nfcAbs, otherRead ? otherRead.buf : Buffer.from(detail.other.text, 'utf8'));
     } else if (choice === 'keep-both') {
-      const otherRead = await safeReadBuffer(otherAbs);
       const dirAbs = path.dirname(currentAbs);
       const siblingName = await allocateNonConflictSibling(dirAbs, path.basename(nfcAbs), body.keepBothName, { domain: detail.domain });
       const siblingAbs = path.join(dirAbs, siblingName);
-      await atomicWriteFile(siblingAbs, otherRead ? otherRead.buf : Buffer.from(detail.other.text, 'utf8'));
-      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
+      if (sameInode) {
+        const otherRead = await safeReadBuffer(otherAbs);
+        await atomicWriteFile(siblingAbs, otherRead ? otherRead.buf : Buffer.from(detail.other.text, 'utf8'));
+      } else {
+        await renameWithRetry(otherAbs, siblingAbs);
+      }
       createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
     } else if (choice === 'save-merged') {
       if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
@@ -1041,12 +1066,10 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
       await atomicWriteFile(currentAbs, otherRead ? otherRead.buf : Buffer.from(detail.other.text, 'utf8'));
       trackTrash(await moveToTrash(base, otherAbs));
     } else if (choice === 'keep-both') {
-      const otherRead = await safeReadBuffer(otherAbs);
       const dirAbs = path.dirname(currentAbs);
       const siblingName = await allocateNonConflictSibling(dirAbs, path.basename(currentAbs), body.keepBothName, { domain: detail.domain });
       const siblingAbs = path.join(dirAbs, siblingName);
-      await atomicWriteFile(siblingAbs, otherRead ? otherRead.buf : Buffer.from(detail.other.text, 'utf8'));
-      trackTrash(await moveToTrash(base, otherAbs));
+      await renameWithRetry(otherAbs, siblingAbs);
       createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
     } else if (choice === 'save-merged') {
       if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
@@ -1138,8 +1161,10 @@ export function startSyncMonitor(archiveDir, { onAutoMerged = null, onRetryCompl
   }
 
   const startedAt = new Date().toISOString();
+  const instanceId = `${PROCESS_MACHINE_ID}-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
   const state = {
     archiveDir: base,
+    instanceId,
     refCount: 1,
     stopped: false,
     startedAt,
@@ -1153,14 +1178,20 @@ export function startSyncMonitor(archiveDir, { onAutoMerged = null, onRetryCompl
   };
   syncMonitors.set(key, state);
 
-  ensureCacheSyncProtection(base)
-    .then(() => writePeerHeartbeat(base, { startedAt }))
-    .then(() => reconcileSyncArchive(base, { autoMerge: true, cleanCache: false, onAutoMerged }))
+  state.readyPromise = ensureCacheSyncProtection(base)
+    .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
+    .catch(() => {});
+
+  state.initPromise = state.readyPromise
+    .then(() => {
+      if (state.stopped) return;
+      return reconcileSyncArchive(base, { autoMerge: true, cleanCache: false, onAutoMerged });
+    })
     .catch(() => {});
 
   const hb = setInterval(() => {
     if (state.stopped) return;
-    writePeerHeartbeat(base, { startedAt }).catch(() => {});
+    writePeerHeartbeat(base, { instanceId, startedAt }).catch(() => {});
   }, PEER_HEARTBEAT_MS);
   if (typeof hb.unref === 'function') hb.unref();
   state.heartbeatTimer = hb;
@@ -1190,7 +1221,7 @@ export async function stopSyncMonitor(archiveDir) {
     state.retryTimer = null;
   }
   syncMonitors.delete(key);
-  await removePeerHeartbeat(base);
+  await removePeerHeartbeat(base, { instanceId: state.instanceId });
 }
 
 /**

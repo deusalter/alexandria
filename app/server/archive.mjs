@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { cleanupStaleTempFiles, contentRevision, ensureDir } from './fs-atomic.mjs';
-import { ensureCacheSyncProtection } from './sync/engine.mjs';
 import {
   ArchiveIndex,
   retainArchiveIndex,
@@ -87,7 +86,6 @@ export async function ensureArchiveLayout(archiveDir, { deferTempCleanup = false
   await ensureDir(base);
   await moveOldMemoryFolder(base);
   await Promise.all(ARCHIVE_DIRS.map((rel) => ensureDir(path.join(base, rel))));
-  await ensureCacheSyncProtection(base).catch(() => {});
   if (deferTempCleanup) {
     cancelDeferredTempCleanup(base);
     const t = setTimeout(() => {

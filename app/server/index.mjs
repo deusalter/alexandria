@@ -294,13 +294,16 @@ export async function startServer({
     throw err;
   }
   attachArchiveEvents(resolvedArchiveDir);
-  startSyncMonitor(resolvedArchiveDir, {
+  const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     onAutoMerged: async () => {
       if (!archiveIndex.closed) {
         await archiveIndex.sync({ force: true }).catch(() => {});
       }
     },
   });
+  if (syncMonitor && syncMonitor.readyPromise) {
+    await syncMonitor.readyPromise.catch(() => {});
+  }
   ensureBackupScheduler(resolvedArchiveDir);
   ensureDiscoveryScheduler(resolvedArchiveDir);
   let releasedIndex = false;
