@@ -1074,6 +1074,7 @@ export async function loadArchiveSources(archiveDir, extraSources = []) {
     if (!src || typeof src !== 'object') return;
     const keys = new Set();
     if (src.id) keys.add(String(src.id).toLowerCase());
+    if (src['citation-key']) keys.add(String(src['citation-key']).toLowerCase());
     if (src.citationKey) keys.add(String(src.citationKey).toLowerCase());
     if (src.key) keys.add(String(src.key).toLowerCase());
     if (src.id && String(src.id).startsWith('w-')) {
