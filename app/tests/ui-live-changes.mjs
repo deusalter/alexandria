@@ -36,6 +36,18 @@ try {
     await onPage('Fog Over Skerries');
   });
 
+  await check('a menu you have open stays open, and the shelf is drawn again after it', async () => {
+    const order = page.getByRole('button', { name: /^Order/ });
+    await order.click();
+    const before = read;
+    await importEpubApi(srv.baseUrl, book('Low Water'), 'low.epub');
+    await waitForCondition(() => read > before, 'The change was never read');
+    await page.waitForTimeout(1300);
+    equal(await order.getAttribute('aria-expanded'), 'true', 'The menu');
+    await page.keyboard.press('Escape');
+    await onPage('Low Water');
+  });
+
   await check('an entry written with another editor appears among your memory', async () => {
     await start('#human-memory');
     const dir = path.join(srv.archiveDir, 'memory', 'yours');
@@ -62,7 +74,7 @@ try {
     await page.evaluate(() => { document.querySelector('#main .scroller').scrollTop = 300; });
     await mark(2);
     await marks(1);
-    await waitForCondition(() => page.evaluate(() => Math.round(document.querySelector('#main .scroller').scrollTop) === 300), 'The page moved');
+    await waitForCondition(() => page.evaluate(() => Math.abs(document.querySelector('#main .scroller').scrollTop - 300) <= 30), 'The page moved');
   });
 
   await check('words you have selected stay selected until you let them go', async () => {

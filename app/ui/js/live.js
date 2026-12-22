@@ -18,7 +18,7 @@ let timer = null, behind = false, retry = null, revision = null;
 /** Whether drawing again now would take away words being written, a selection, an answer or an open menu. */
 function busy() {
   const sel = getSelection();
-  return isAsking() || (sel && !sel.isCollapsed) || !!document.querySelector('#main textarea, #main input:focus, #main .menu:not([hidden])');
+  return isAsking() || (sel && !sel.isCollapsed) || !!document.querySelector('#main textarea, #main input:focus, #main [contenteditable]:focus, [role=menu]:not([hidden]), #main .menu-list');
 }
 /** Whether what changed is on the open page. The Graph and Discoveries listen for themselves; Studio holds what you are writing. */
 function shown(changes, everything) {
