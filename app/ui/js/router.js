@@ -2,7 +2,7 @@
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
 import { A, agentName, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
-import { emit } from './bus.js';
+import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -101,9 +101,12 @@ export function back() {
   history.back();
 }
 
-/** Goes back to where you were at an address, as you left it; or there, if you never were. */
+/** Goes back to where you were at an address, as you left it; or there, if you never were. Resolves when you are there. */
 export function backTo(hash) {
-  for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) return history.go(i - trail.at);
+  for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) {
+    history.go(i - trail.at);
+    return new Promise(done => { const off = on('route', () => { off(); done(); }); setTimeout(() => { off(); done(); }, 600); });
+  }
   return go(hash);
 }
 
