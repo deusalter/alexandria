@@ -284,8 +284,10 @@ const newFolder = P =>
     await api('POST', '/api/notes/folder', { path: (P.folder ? P.folder + '/' : '') + name });
     await P.redrawColumn(true);
   });
-function folderMenu(P, at, button) {
-  const shut = (at.folders || []).some(f => !f.allowAgents);
+async function folderMenu(P, at, button) {
+  const { folders } = await ask('/api/notes/privacy').catch(() => ({ folders: at.folders.map(f => ({ folder: f.path, ...f })) })),
+    shut = folders.some(f => f.folder.startsWith(P.folder + '/') && !f.allowAgents);
+  if (!button.isConnected) return;
   openMenu(button, [
     {
       label: 'New folder',

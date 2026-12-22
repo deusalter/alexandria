@@ -2,6 +2,7 @@
 import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_NAMES, PROV_NAMES } from './build.js';
 import { createRenderer } from './render.js';
 import { createRest } from '../../rest.js';
+import { HOSTED, hosted } from '../../hosted.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -12,7 +13,7 @@ const PARAM = {
   seed: parseInt(Q.get('seed') || '1', 10) || 1,
   zoom: Q.get('zoom'), focus: Q.get('focus'), ambient: Q.get('ambient') === '1',
   hud: Q.get('hud') === '1', decor: Q.get('decor') !== '0', year: Q.get('year') ? parseFloat(Q.get('year')) : null,
-  intro: Q.get('intro') !== '0', embed: Q.get('embed') === '1', hosted: Q.get('hosted') === '1',
+  intro: Q.get('intro') !== '0', embed: Q.get('embed') === '1', hosted: HOSTED,
 };
 if (PARAM.embed || PARAM.hosted) document.body.classList.add('embed');
 if (PARAM.hosted) document.body.classList.add('hosted');
@@ -34,7 +35,7 @@ const state = {
   cx: 0, cy: 0, zoom: 1, logZ: 0, targetLogZ: 0, vx: 0, vy: 0, anchor: null, dragging: false, moved: 0,
   time: 0, decoTime: 0, decor: PARAM.decor ? 1 : 0, decorTarget: PARAM.decor ? 1 : 0,
   year: PARAM.year ?? YEAR_END, yearTarget: PARAM.year ?? YEAR_END, yearRate: 0,
-  hover: -1, hoverCand: -1, hoverSince: 0, hoverMoved: false, hoverDim: false, lastMouse: [-1, -1], selected: -1, fly: null, ambient: false, hud: PARAM.hud, legend: false,
+  hover: -1, hoverCand: -1, hoverSince: 0, hoverMoved: false, hoverDim: false, lastMouse: [-1, -1], selected: -1, link: -1, lit: null, fly: null, ambient: false, hud: PARAM.hud, legend: false,
   keys: new Set(), mouse: [-1, -1], sun: [0, 0], lastInput: 0,
   hour: Q.get('hour') !== null ? ((parseFloat(Q.get('hour')) % 24) + 24) % 24 : nowHour(), hourFixed: Q.get('hour') !== null, glint: 0,
 };
@@ -131,8 +132,8 @@ function finish(world, tb) {
   if (PARAM.zoom === 'far') setView(...farView());
   if (PARAM.focus && !PARAM.zoom) enterFrom(PARAM.focus);
   if (PARAM.ambient) startAmbient();
-  cartoon.handOver(glaze ? 'glazing the archive' : '');
-  cartoon.ownLoop = false;
+  if (HOSTED) { cartoon.stop(); app = joinApp(); }
+  else { cartoon.handOver(glaze ? 'glazing the archive' : ''); cartoon.ownLoop = false; }
   ready = true;
   if (readyResolve) readyResolve();
   sched.loop(frame);
@@ -303,7 +304,7 @@ function computeFit() {
   const padX = Math.max(18, Math.round(availW * 0.025));
   const padY = Math.max(16, Math.round(availH * 0.032));
   fitZoom = Math.min((availW - 2 * padX) / (x1 - x0), (availH - 2 * padY) / (y1 - y0));   // contain: whole window fits with dark margin on all four sides
-  minZoom = fitZoom;
+  minZoom = HOSTED ? fitZoom * 0.35 : fitZoom;
   maxZoom = 185 / W.meanR;                                          // close-up antique glass: rich detail without oversized empty panes
 }
 function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - FRAME.bottom) / 2 / fitZoom, fitZoom]; }
@@ -335,6 +336,12 @@ const clampZ = (z) => Math.max(minZoom, Math.min(maxZoom, z));
 function clampPan() {
   // the visible glass is the rect inside the stone; never pan past the window's own edge
   const [x0, y0, x1, y1] = W.bounds, z = state.zoom;
+  if (HOSTED && hostFree) {
+    const ox = hostFree.x + hostFree.w / 2 - state.W / 2, oy = hostFree.y + hostFree.h / 2 - state.H / 2;
+    state.cx = Math.max(x0 - ox / z, Math.min(x1 - ox / z, state.cx));
+    state.cy = Math.max(y0 + oy / z, Math.min(y1 + oy / z, state.cy));
+    return;
+  }
   const loX = x0 + (state.W / 2 - FRAME.side) / z, hiX = x1 - (state.W / 2 - FRAME.side) / z;
   const loY = y0 + (state.H / 2 - FRAME.bottom) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
   state.cx = loX > hiX ? (loX + hiX) / 2 : Math.max(loX, Math.min(hiX, state.cx));
@@ -390,10 +397,20 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', (e) => {
   if (!ready) return;
   state.dragging = false;
-  if (state.moved < 5) { const s = pickAt(e.clientX, e.clientY); if (s >= 0) select(s, true); else deselect(); state.vx = state.vy = 0; }
+  if (state.moved < 5) {
+    const s = pickAt(e.clientX, e.clientY);
+    if (app) {
+      const lk = pickLink(e.clientX, e.clientY), p = s >= 0 ? toScreen(W.incX[s], W.incY[s]) : null;
+      const inCore = p && Math.hypot(e.clientX - p[0], e.clientY - p[1]) <= Math.min(10, W.incR[s] * state.zoom * 0.45);
+      if (lk >= 0 && !inCore) app.pressed(-1, e.clientX, e.clientY);
+      else if (s >= 0) app.pressed(s, e.clientX, e.clientY);
+      else if (state.selected >= 0 || state.link >= 0) app.pressed(-1, e.clientX, e.clientY);
+    } else if (s >= 0) select(s, true); else deselect();
+    state.vx = state.vy = 0;
+  }
 });
 canvas.addEventListener('pointerleave', () => { state.mouse = [-1, -1]; state.hoverMoved = false; });
-canvas.addEventListener('dblclick', (e) => { if (!ready) return; const s = pickAt(e.clientX, e.clientY); if (s >= 0) flyToCell(s, 1.0); });
+canvas.addEventListener('dblclick', (e) => { if (!ready) return; const s = pickAt(e.clientX, e.clientY); if (s >= 0) { if (app) app.opened(s); else flyToCell(s, 1.0); } });
 addEventListener('keydown', (e) => {
   if (!ready) return;
   if (e.target.tagName === 'INPUT') { if (e.key === 'Escape') closeSearch(); else if (e.key === 'Enter') goResult(); else if (e.key === 'ArrowDown') { resultSel = Math.min(results.length - 1, resultSel + 1); drawResults(); e.preventDefault(); } else if (e.key === 'ArrowUp') { resultSel = Math.max(0, resultSel - 1); drawResults(); e.preventDefault(); } return; }
@@ -587,15 +604,16 @@ const focusTarget = new Float32Array(1), focusShown = new Float32Array(1);
 let focusDirty = true;
 function initFocus() { W.fT = new Float32Array(W.S).fill(0.5); W.fS = new Float32Array(W.S).fill(0.5); W.inkT = new Float32Array(W.S); W.inkS = new Float32Array(W.S); W.rimT = new Float32Array(W.S); W.rimS = new Float32Array(W.S); }
 function neighbours(i) { const out = []; for (let k = W.off[i]; k < W.off[i + 1]; k++) out.push([W.adj[k], W.adjE[k]]); return out; }
+const alone = () => (state.link >= 0 ? new Set([W.src[state.link], W.dst[state.link]]) : state.selected < 0 ? state.lit : null);
 function applyFocus() {
-  const sel = state.selected;
-  const hov = state.hover;
+  const sel = state.selected, al = alone(), hov = al ? -1 : state.hover;
   const zf = fitZoom ? state.zoom / fitZoom : 1;
-  // At far zoom, never dim the whole window on hover.
-  // At mid/near zoom, hover softens unrelated panes gently only after a deliberate pointer move + dwell,
-  // and never removes other panes' inscriptions. Selection always focuses immediately.
-  const dimByHover = sel < 0 && hov >= 0 && zf >= 1.65 && state.hoverDim && state.hoverMoved;
-  if (sel >= 0) {
+  const dimByHover = sel < 0 && !al && hov >= 0 && zf >= 1.65 && state.hoverDim && state.hoverMoved;
+  if (al) {
+    W.fT.fill(0.0); W.rimT.fill(0);
+    for (let k = W.N; k < W.S; k++) W.fT[k] = 0.2;
+    for (const i of al) if (i >= 0 && i < W.N) { W.fT[i] = 0.85; W.rimT[i] = 1; }
+  } else if (sel >= 0) {
     W.fT.fill(0.0); W.rimT.fill(0);
     for (let k = W.N; k < W.S; k++) W.fT[k] = 0.2;
     const shown = focusSeams.targets || new Set();
@@ -631,7 +649,7 @@ function updateStateTex(dt) {
   R.uploadState();
 }
 function updateHover(now) {
-  if (state.ambient || state.mouse[0] < 0 || cameraMoving() || !$('#search').hidden || overChrome()) { state.hoverCand = -1; if (state.hover >= 0 && !state.ambient) setHover(-1); return; }
+  if (state.ambient || alone() || state.mouse[0] < 0 || cameraMoving() || !$('#search').hidden || overChrome()) { state.hoverCand = -1; if (state.hover >= 0 && !state.ambient) setHover(-1); return; }
   const s = pickAt(state.mouse[0], state.mouse[1]);
   if (s !== state.hoverCand) { state.hoverCand = s; state.hoverSince = now; state.hoverDim = false; }
   const zf = fitZoom ? state.zoom / fitZoom : 1;
@@ -657,10 +675,10 @@ function setHover(s) {
 function select(i, fly) {
   state.selected = i;
   if (rest.open) rest.lockedTarget = reqTarget();
-  buildFocusSeams(i); applyFocus(); openDetail(i); renderRecord();
+  buildFocusSeams(i); applyFocus(); if (!HOSTED) openDetail(i); updateTip(); renderRecord();
   if (fly) { const z = Math.max(state.zoom, Math.min(cellZoom(i, 90), fitZoom * 6)); flyTo(W.incX[i] + 160 / z, W.incY[i], z, 0.9); }
 }
-function deselect() { state.selected = -1; if (rest.open) rest.lockedTarget = reqTarget(); buildFocusSeams(state.hover); applyFocus(); closeDetail(); renderRecord(); }
+function deselect() { state.selected = -1; if (rest.open) rest.lockedTarget = reqTarget(); buildFocusSeams(alone() ? -1 : state.hover); applyFocus(); closeDetail(); updateTip(); renderRecord(); }
 
 // ------------------------------------------------------------------------------ seams: gold along the leading
 const SEAM_BASE = { bloom: 0, lot: 600, focus: 1300, lay: 1400 };
@@ -721,7 +739,7 @@ function seamGeometry(seams, base) {
     const q = id * 8;
     pd[q] = s.style; pd[q + 1] = s.metal; pd[q + 2] = s.width; pd[q + 3] = s.conf;
     pd[q + 4] = s.reveal === undefined ? 1e9 : s.reveal; pd[q + 5] = s.alpha ?? 1; pd[q + 6] = cum; pd[q + 7] = 0;
-    s.total = cum; s.id = id;
+    s.total = cum; s.id = id; s.pts = pts;
     const sr = Math.max(2.2, s.width * 0.95 + 0.8);
     if (s.studTo) { const p = pts[pts.length - 1]; studs.push(p[0], p[1], sr, s.metal, 1); s.studToAt = p; }
     if (s.studFrom) { const p = pts[0]; studs.push(p[0], p[1], sr, s.metal, 1); s.studFromAt = p; }
@@ -950,6 +968,7 @@ function placeNames(occupied, alpha, panels = []) {
     const el = nameEls[c];
     const ref = nameRef[c];
     const hub = W.motifNode[c];
+    if (pinShown.has(hub) || (state.lit && state.lit.has(hub))) { nameGoal[c] = 0; continue; }
     const [bx, by] = toScreen(W.cx[c], W.cy[c]);
     const [hx, hy] = hub >= 0 ? toScreen(W.incX[hub], W.incY[hub]) : [bx, by];
     const Rpx = W.clR[c] * state.zoom;
@@ -1042,7 +1061,7 @@ function placeInscriptions(nameAlpha, panels = []) {
   const minPx = 24 * vps;
   const moving = cameraMoving();
   const now = performance.now();
-  const hideReceding = state.selected >= 0 || (state.ambient && !!amb.pair);
+  const hideReceding = state.selected >= 0 || !!alone() || (state.ambient && !!amb.pair);
   const hoverDimming = state.selected < 0 && state.hover >= 0 && state.hoverDim && state.hoverMoved;
   // candidates: visible records by inscribed radius on screen
   const cand = [];
@@ -1156,13 +1175,40 @@ function placeInscriptions(nameAlpha, panels = []) {
       for (const [i, el] of newlyAdded) if (insShown.get(i) === el) el.classList.add('on');
     });
   }
+  placePins(keep, occupied, panels);
   return occupied;
+}
+const pinPool = []; const pinShown = new Map();
+function placePins(keep, occupied, panels) {
+  const host = $('#ins'), al = alone();
+  const list = state.link >= 0 ? [W.src[state.link], W.dst[state.link]] : state.selected >= 0 ? [state.selected, ...focusSeams.list.map((s) => s.to).slice(0, 15)] : al ? [...al].sort((a, b) => W.deg[b] - W.deg[a]).slice(0, 24) : [];
+  const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond"`, bh = Math.ceil(fs * 1.32) + 8;
+  const lim = hostFree && (state.selected >= 0 || state.link >= 0) ? [Math.max(8, hostFree.x + 8), Math.max(8, hostFree.y + 8), Math.min(state.W - 8, hostFree.x + hostFree.w - 8), Math.min(state.H - 8, hostFree.y + hostFree.h - 8)] : [FRAME.side + 8, FRAME.top + 8, state.W - FRAME.side - 8, state.H - FRAME.bottom - 8];
+  for (const i of list) {
+    if (i < 0 || i >= W.N || keep.has(i) || next.has(i)) continue;
+    const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
+    const force = state.link >= 0 || i === state.selected || (al && al.size <= 2), isFocus = state.link >= 0 || i === state.selected || !!al;
+    const title = short(cellLabel(i), 38), bw = Math.min(260, Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
+    const cands = [[sx - bw / 2, sy - off - bh], [sx - bw / 2, sy + off], [sx + off, sy - bh / 2], [sx - off - bw, sy - bh / 2], [sx + off, sy - off - bh], [sx - off - bw, sy - off - bh], [sx + off, sy + off], [sx - off - bw, sy + off]];
+    let pos = null;
+    for (const [cx, cy] of cands) { const r = [cx - 4, cy - 4, cx + bw + 4, cy + bh + 4]; if (cx >= lim[0] && cx + bw <= lim[2] && cy >= lim[1] && cy + bh <= lim[3] && !overlaps(r, occupied) && !overlaps(r, chromeRects) && !overlaps(r, panels)) { pos = [cx, cy, r]; break; } }
+    if (!pos && force) { let cx = Math.max(lim[0], Math.min(lim[2] - bw, sx - bw / 2)), cy = Math.max(lim[1], Math.min(lim[3] - bh, sy - off - bh)), r = [cx - 4, cy - 4, cx + bw + 4, cy + bh + 4]; if (overlaps(r, occupied)) { cy = Math.max(lim[1], Math.min(lim[3] - bh, sy + off)); r = [cx - 4, cy - 4, cx + bw + 4, cy + bh + 4]; } pos = [cx, cy, r]; }
+    if (!pos) continue;
+    let el = pinShown.get(i); if (!el) { el = pinPool.pop() || host.appendChild(document.createElement('div')); el.style.visibility = ''; pinShown.set(i, el); }
+    const pv = W.prov[i], cls = 'ins on pin' + (isFocus ? ' focus' : '') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book');
+    if (el.className !== cls) el.className = cls;
+    if (el._txt !== title) { el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div></div>`; el._txt = title; }
+    const fsStr = fs + 'px'; if (el._tfs !== fsStr) { el.style.setProperty('--tfs', fsStr); el._tfs = fsStr; }
+    const tr = `translate3d(${Math.round(pos[0])}px, ${Math.round(pos[1])}px, 0)`; if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
+    next.add(i); occupied.push(pos[2]);
+  }
+  for (const [i, el] of pinShown) if (!next.has(i)) { pinShown.delete(i); el.style.visibility = 'hidden'; el.classList.remove('on'); el._tr = null; pinPool.push(el); }
 }
 
 // hover tip at far and mid zoom, when the cell holds no inscription of its own
 function updateTip() {
   const el = $('#tip'); const i = state.hover;
-  if (i < 0 || state.ambient || insShown.has(i)) { el.classList.remove('on'); return; }
+  if (i < 0 || state.ambient || state.selected >= 0 || alone() || insShown.has(i)) { el.classList.remove('on'); return; }
   const nd = W.g.nodes[i]; const pv = W.prov[i];
   const yr = realYearLabel(i);
   const clName = W.g.clusters[W.cl[i]].name;
@@ -1700,6 +1746,7 @@ function swapWorld(Wx, staged = null) {
   buildBloomSeams();
   const fc = focusSeams.cell; focusSeams = { list: [], targets: new Set(), cell: -1, rest: [] }; R.setSeams('focus', new Float32Array(0), new Float32Array(0));
   if (fc >= 0) buildFocusSeams(fc);
+  if (state.link >= 0) buildLinkSeam(state.link);
   applyFocus();
   if (window.__cloisonne) window.__cloisonne.W = W;
   W.swapMs = performance.now() - t;
@@ -3011,11 +3058,12 @@ function frame(now, dt, wind) {
   const zf = state.zoom / fitZoom;
   const focusOn = focusSeams.list.length > 0 && (state.selected >= 0 || zf >= 1.65);
   const layOn = !!amb.pair && state.ambient;
-  const bloomA = (1 - smooth(1.5, 2.6, zf)) * (focusOn || layOn ? 0.0 : 1);
-  const lotA = smooth(1.5, 2.3, zf) * (1 - smooth(9, 14, zf)) * (focusOn || layOn ? 0.0 : 1);
+  const quiet = focusOn || layOn || state.link >= 0 || !!state.lit;
+  const bloomA = (1 - smooth(1.5, 2.6, zf)) * (quiet ? 0.0 : 1);
+  const lotA = smooth(1.5, 2.3, zf) * (1 - smooth(9, 14, zf)) * (quiet ? 0.0 : 1);
   if (R.sets.bloom) R.sets.bloom.alpha = bloomA;
   if (R.sets.lot) R.sets.lot.alpha = lotA;
-  if (R.sets.focus) R.sets.focus.alpha = 1;
+  if (R.sets.focus) R.sets.focus.alpha = state.link >= 0 || state.lit ? 0 : 1;
   if (R.sets.lay) R.sets.lay.alpha = 1;
   updateLotSeams(now);
   // auto-collapse conservation record to the one-line plaque after an agent finishes acting, even while the pointer rests on it
@@ -3026,7 +3074,7 @@ function frame(now, dt, wind) {
   const panels = openPanelRects();
   const nameAlpha = 1 - smooth(1.6, 2.15, zf);
   const occ = placeInscriptions(nameAlpha, panels);
-  const placedNames = placeNames(occ, state.ambient ? nameAlpha * 0.9 : nameAlpha, panels) || [];
+  const placedNames = placeNames(occ, (state.ambient ? 0.9 : state.link >= 0 || state.lit ? 0.5 : 1) * nameAlpha, panels) || [];
   positionTip();
   updateStateTex(dt);
   updateSweep(dt);
@@ -3053,7 +3101,7 @@ function isBusy() {
   if (rest.busy || rest.asking || rest.releading || rest.tourActive) return true;
   if (rest.open && rest.recordCollapseAt > 0) return true;
   const zf = fitZoom ? state.zoom / fitZoom : 1;
-  if (!state.ambient && state.mouse[0] >= 0 && $('#search').hidden) {
+  if (!state.ambient && !alone() && state.mouse[0] >= 0 && $('#search').hidden) {
     if (state.hoverCand !== state.hover && (zf < 1.65 || state.hoverMoved)) return true;
     if (state.hoverMoved && state.hover >= 0 && zf >= 1.65 && !state.hoverDim) return true;
   }
@@ -3065,6 +3113,50 @@ const sched = createRest({
   hasDecor: () => state.decor > 0.01,
   keepWind: () => state.ambient,
   onResize: () => { if (ready) resize(); },
+});
+// ------------------------------------------------------------------------------ inside the app (../../hosted.js)
+let app = null, hostFree = null, linkSeam = null;
+function buildLinkSeam(e) {
+  if (e < 0 || e >= W.E) { linkSeam = null; R.setSeams('lay', new Float32Array(0), new Float32Array(0)); return; }
+  const a = W.src[e], b = W.dst[e], route = routeFrom(W, a, [b]).get(b);
+  if (!route) { linkSeam = null; R.setSeams('lay', new Float32Array(0), new Float32Array(0)); return; }
+  const [style, width] = kindStyle(W.ek[e]), seam = { path: route, from: a, to: b, style, metal: metalOf(W.ep[e]), width: width * 1.45, conf: W.econf[e], studFrom: true, studTo: true, e, smooth: true };
+  const [segs, studs] = seamGeometry([seam], SEAM_BASE.lay); R.setSeams('lay', segs, studs); linkSeam = seam;
+}
+function pickLink(x, y) {
+  const list = state.link >= 0 ? (linkSeam ? [linkSeam] : []) : (R.sets.focus && R.sets.focus.alpha > 0.01 ? focusSeams.list : []);
+  let best = -1, bd = 49;
+  for (const s of list) {
+    const pts = s.pts; if (!pts || pts.length < 2) continue;
+    let p0 = toScreen(pts[0][0], pts[0][1]);
+    for (let k = 1; k < pts.length; k++) { const p1 = toScreen(pts[k][0], pts[k][1]), vx = p1[0] - p0[0], vy = p1[1] - p0[1], t = Math.max(0, Math.min(1, ((x - p0[0]) * vx + (y - p0[1]) * vy) / (vx * vx + vy * vy || 1e-9))), d2 = (x - p0[0] - vx * t) ** 2 + (y - p0[1] - vy * t) ** 2; if (d2 < bd) { bd = d2; best = s.e; } p0 = p1; }
+  }
+  return best;
+}
+const joinApp = () => hosted({
+  graph: W.g, sched, pickLink,
+  choose: (i) => (i >= 0 ? select(i, false) : deselect()),
+  chooseLink: (e) => { state.link = e; buildLinkSeam(e); applyFocus(); updateTip(); },
+  light: (set) => { state.lit = set; applyFocus(); updateTip(); },
+  bring(list, free) {
+    hostFree = free;
+    const pad = Math.min(60, 0.12 * Math.min(free.w, free.h)), iw = Math.max(20, free.w - 2 * pad), ih = Math.max(20, free.h - 2 * pad);
+    const ox = free.x + free.w / 2 - state.W / 2, oy = free.y + free.h / 2 - state.H / 2;
+    let mx, my, z;
+    if (list.length === 1) { const i = list[0]; mx = W.incX[i]; my = W.incY[i]; z = clampZ(Math.max(fitZoom * 2.0, Math.min(fitZoom * 3.5, cellZoom(i, 44)))); }
+    else {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const i of list) { const r = W.incR[i]; x0 = Math.min(x0, W.incX[i] - r); x1 = Math.max(x1, W.incX[i] + r); y0 = Math.min(y0, W.incY[i] - r); y1 = Math.max(y1, W.incY[i] + r); }
+      mx = (x0 + x1) / 2; my = (y0 + y1) / 2; z = clampZ(Math.min(iw / Math.max(1e-4, x1 - x0), ih / Math.max(1e-4, y1 - y0), fitZoom * 5.0));
+    }
+    flyTo(mx - ox / z, my + oy / z, z, 0.9);
+  },
+  at(i) { if (i < 0 || i >= W.N) return null; const [x, y] = toScreen(W.incX[i], W.incY[i]); return x >= 0 && x <= state.W && y >= 0 && y <= state.H ? [x, y] : null; },
+  view: () => (state.fly && state.fly.dest ? { cx: state.fly.dest[0], cy: state.fly.dest[1], zoom: state.fly.dest[2] } : { cx: state.cx, cy: state.cy, zoom: state.zoom }),
+  giveBack: (v) => { hostFree = null; flyTo(v.cx, v.cy, v.zoom, 0.9); },
+  move(dx, dy) { state.fly = null; state.anchor = null; state.vx = state.vy = 0; state.cx += dx * state.W / state.zoom; state.cy -= dy * state.H / state.zoom; clampPan(); },
+  zoom: (times) => zoomBy(Math.log(times)),
+  whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
 });
 
 // ---- parent-window postMessage bridge (unified Round 3C reply shape)

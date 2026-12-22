@@ -18,12 +18,8 @@ function bar(c, w, tone, solidTo) {
   for (let x = 0; x < len; x++) for (let y = 0; y < H; y++) if (x < solidTo * len ? true : bayer(x, y) < tone) g.fillRect(x, y, 1, 1);
 }
 
-function titleMetrics(small) {
+function titleMetrics() {
   const s = Math.min(kit.scale || 1, 1.3);
-  if (small) {
-    const size = innerWidth <= 1160 ? 32 : Math.round(38 * s);
-    return { size, cell: 2, pad: 2 };
-  }
   if (innerWidth <= 1160) return { size: 50, cell: 2, pad: 3 };
   if (innerWidth <= 1360) return { size: 62, cell: 2, pad: 4 };
   if (innerWidth <= 1680) return { size: 76, cell: 3, pad: 5 };
@@ -51,10 +47,9 @@ function ditherTitle(h1) {
   if (h1.closest('.page.memory.you')) return;
   const text = h1.dataset.text || h1.textContent; if (!text) return;
   const ep = h1.querySelector('.ep');
-  const small = !!h1.closest('.graph-bar');
   const agPage = h1.closest('.page.memory.agents');
   const mode = agPage ? (agPage.dataset.agent || 'claude') : 'bayer';
-  const { size, cell, pad } = titleMetrics(small);
+  const { size, cell, pad } = titleMetrics();
   const key = `${size}:${cell}:${mode}:${document.documentElement.dataset.light || 'day'}`;
   if (h1.dataset.ditherKey === key && h1.querySelector('canvas')) return;
   h1.dataset.ditherKey = key;
