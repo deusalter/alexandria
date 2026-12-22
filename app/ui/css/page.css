@@ -101,9 +101,8 @@ html[data-theme] .book .margin.right .note[data-no]::before { position: absolute
 .book.turned .plate img { max-height: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }
 
-/* The next chapter follows on. */
-.book.scrolled { padding-bottom: calc(var(--line) * 3); }
-.book.scrolled + .book.scrolled .text-head { padding-top: calc(var(--line) * 4); }
+/* The next chapter follows on. Its opening is as tall as when it stands alone, or it would move when the one above arrives. */
+.book.scrolled { padding-bottom: calc(var(--line) * 2); }
 
 /* The foot: where you are, and four words that leave while you read. */
 .reader-place { height: 100%; }
