@@ -548,6 +548,10 @@ const BOILERPLATE_COMPOUND_RE =
 const COMMENT_OR_CARD_ARTICLE_RE =
   /\b(?:comment|comments|comment-body|comment-content|comment-list|comment-item|reply|related|card|teaser|promo)\b/i;
 
+// Secondary non-story sibling containers (ignored only when outside a real <article> on a page that already has one)
+const UNRELATED_SIBLING_RE =
+  /^(?:about|about-us|about-site|about-author|author-bio|author-info|author-box|bio|colophon|site-info|site-description|meta-box|widget|widgets)$/i;
+
 const POSITIVE_CONTENT_RE =
   /\b(?:article|article-body|article-content|post-content|post-body|entry-content|entry-body|story-body|story-content|main-content|page-content|markdown-body|prose|reading-body|rich-text|text-body|blog-post)\b/i;
 
@@ -915,7 +919,7 @@ function containsProtectedArticle(node) {
   return false;
 }
 
-function isBoilerplateContainer(node) {
+function isBoilerplateContainer(node, { insideArticle = false, pageHasMainArticle = false } = {}) {
   if (!isElement(node)) return false;
   const t = tagName(node);
   if (NEVER_BOILERPLATE_TAGS.has(t)) return false;
@@ -944,6 +948,10 @@ function isBoilerplateContainer(node) {
       matchedChrome = true;
       break;
     }
+    if (pageHasMainArticle && !insideArticle && t !== 'section' && UNRELATED_SIBLING_RE.test(tok)) {
+      matchedChrome = true;
+      break;
+    }
   }
   if (!matchedChrome) return false;
 
@@ -953,14 +961,37 @@ function isBoilerplateContainer(node) {
   return true;
 }
 
-function computeTextStats(node, { insideArticle = false } = {}) {
+function hasRealMainArticle(root) {
+  let found = false;
+  function walk(n) {
+    if (!n || found) return;
+    if (isElement(n)) {
+      const t = tagName(n);
+      if (PRUNE_TAGS.has(t) || isHiddenElement(n)) return;
+      const sig = `${getAttr(n, 'id')} ${getAttr(n, 'class')}`;
+      if (t === 'article' && !COMMENT_OR_CARD_ARTICLE_RE.test(sig) && !/\bexcerpt\b/i.test(sig)) {
+        if (wordCount(collapseProseWhitespace(extractPlainTextSimple(n))) >= MIN_ARTICLE_WORDS) {
+          found = true;
+          return;
+        }
+      }
+    }
+    if (n.children) {
+      for (const ch of n.children) walk(ch);
+    }
+  }
+  walk(root);
+  return found;
+}
+
+function computeTextStats(node, { insideArticle = false, pageHasMainArticle = false } = {}) {
   let totalChars = 0;
   let linkChars = 0;
   let pCount = 0;
   let pChars = 0;
   let commas = 0;
 
-  function walk(n, inLink, inCode) {
+  function walk(n, inLink, inCode, inArt) {
     if (!n) return;
     if (n.type === 'text') {
       const txt = collapseProseWhitespace(n.data || '');
@@ -973,14 +1004,14 @@ function computeTextStats(node, { insideArticle = false } = {}) {
     }
     if (n.type === 'root') {
       if (n.children) {
-        for (const ch of n.children) walk(ch, inLink, inCode);
+        for (const ch of n.children) walk(ch, inLink, inCode, inArt);
       }
       return;
     }
     if (!isElement(n)) return;
     const t = tagName(n);
     if (PRUNE_TAGS.has(t) || isHiddenElement(n)) return;
-    if (!inCode && isBoilerplateContainer(n, { insideArticle })) return;
+    if (!inCode && isBoilerplateContainer(n, { insideArticle: inArt, pageHasMainArticle })) return;
     if (t === 'p') {
       const pt = collapseProseWhitespace(extractPlainTextSimple(n));
       if (pt.length >= 25) {
@@ -990,11 +1021,12 @@ function computeTextStats(node, { insideArticle = false } = {}) {
     }
     const nextInLink = inLink || t === 'a';
     const nextInCode = inCode || t === 'pre' || t === 'code';
+    const nextInArt = inArt || t === 'article' || t === 'main';
     if (n.children) {
-      for (const ch of n.children) walk(ch, nextInLink, nextInCode);
+      for (const ch of n.children) walk(ch, nextInLink, nextInCode, nextInArt);
     }
   }
-  walk(node, false, false);
+  walk(node, false, false, insideArticle);
 
   const linkDensity = totalChars > 0 ? linkChars / totalChars : 1;
   return { totalChars, linkChars, linkDensity, pCount, pChars, commas };
@@ -1002,12 +1034,13 @@ function computeTextStats(node, { insideArticle = false } = {}) {
 
 function pickBestArticleNode(doc) {
   const root = findFirstTag(doc, 'body') || findFirstTag(doc, 'html') || doc;
+  const pageHasMainArticle = hasRealMainArticle(root);
   const candidates = [];
 
-  function walk(node) {
+  function walk(node, inArt) {
     if (!node) return;
     if (node.type === 'root') {
-      const stats = computeTextStats(node);
+      const stats = computeTextStats(node, { insideArticle: false, pageHasMainArticle });
       if (stats.totalChars >= 120) {
         let score = (stats.pChars + stats.pCount * 40 + stats.commas * 12 + stats.totalChars * 0.25) * 0.85;
         if (stats.linkDensity > 0.5) score *= 0.15;
@@ -1015,17 +1048,19 @@ function pickBestArticleNode(doc) {
         candidates.push({ node, score, stats });
       }
       if (node.children) {
-        for (const ch of node.children) walk(ch);
+        for (const ch of node.children) walk(ch, inArt);
       }
       return;
     }
     if (!isElement(node)) return;
     const t = tagName(node);
-    if (PRUNE_TAGS.has(t) || isHiddenElement(node) || isBoilerplateContainer(node)) return;
+    if (PRUNE_TAGS.has(t) || isHiddenElement(node) || isBoilerplateContainer(node, { insideArticle: inArt, pageHasMainArticle })) {
+      return;
+    }
 
+    const nextInArt = inArt || t === 'article' || t === 'main' || getAttr(node, 'role').toLowerCase() === 'main';
     if (t === 'article' || t === 'main' || t === 'section' || t === 'div' || t === 'body' || t === 'html') {
-      const isArt = t === 'article' || t === 'main' || getAttr(node, 'role').toLowerCase() === 'main';
-      const stats = computeTextStats(node, { insideArticle: isArt });
+      const stats = computeTextStats(node, { insideArticle: nextInArt, pageHasMainArticle });
       if (stats.totalChars >= 120) {
         // Include a modest totalChars term so <br><br> essays without <p> tags still score cleanly
         let score = stats.pChars + stats.pCount * 40 + stats.commas * 12 + stats.totalChars * 0.25;
@@ -1036,29 +1071,21 @@ function pickBestArticleNode(doc) {
         if (POSITIVE_CONTENT_RE.test(sig)) score *= 1.25;
         if (stats.linkDensity > 0.5) score *= 0.15;
         else if (stats.linkDensity > 0.3) score *= 0.6;
-        if (t === 'body' || t === 'html') {
-          score *= containsProtectedArticle(node) ? 0.45 : 0.88;
-        } else if (
-          t !== 'article' &&
-          t !== 'main' &&
-          role !== 'main' &&
-          !POSITIVE_CONTENT_RE.test(sig) &&
-          containsProtectedArticle(node)
-        ) {
-          score *= 0.55;
-        }
+        if (t === 'body' || t === 'html') score *= 0.88;
         candidates.push({ node, score, stats });
       }
     }
     if (node.children) {
-      for (const ch of node.children) walk(ch);
+      for (const ch of node.children) walk(ch, nextInArt);
     }
   }
-  walk(root);
+  walk(root, false);
 
-  if (candidates.length === 0) return { node: root, stats: computeTextStats(root) };
+  if (candidates.length === 0) {
+    return { node: root, stats: computeTextStats(root, { pageHasMainArticle }), pageHasMainArticle };
+  }
   candidates.sort((a, b) => b.score - a.score);
-  return candidates[0];
+  return { ...candidates[0], pageHasMainArticle };
 }
 
 // ---------- Clean Fragment Serialization + Image URL Discovery ----------
@@ -1120,7 +1147,7 @@ function pickImageUrlFromElement(node, baseUrl) {
 const VOID_HTML_TAGS = new Set(['br', 'hr', 'img', 'wbr']);
 const KEPT_ATTRS = new Set(['href', 'alt', 'title', 'lang', 'dir', 'colspan', 'rowspan', 'id', 'class']);
 
-function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
+function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainArticle = false } = {}) {
   const seenImgSet = new Set();
 
   function walk(node, isRoot, insideArticle, inCode) {
@@ -1138,7 +1165,7 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
     if (!isElement(node)) return '';
     const t = tagName(node);
     if (PRUNE_TAGS.has(t) || isHiddenElement(node)) return '';
-    if (!isRoot && !inCode && isBoilerplateContainer(node, { insideArticle })) return '';
+    if (!isRoot && !inCode && isBoilerplateContainer(node, { insideArticle, pageHasMainArticle })) return '';
 
     // Unwrap top-level html/body containers cleanly so valid HTML without <body> never emits nested <html>/<body>
     if (t === 'html' || t === 'body') {
@@ -1223,7 +1250,7 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
       return `<${t}${attrs.length ? ' ' + attrs.join(' ') : ''} />`;
     }
 
-    const nextInsideArticle = insideArticle || t === 'article' || t === 'main' || isRoot;
+    const nextInsideArticle = insideArticle || t === 'article' || t === 'main';
     const nextInCode = inCode || t === 'pre' || t === 'code';
     let inner = '';
     if (node.children) {
@@ -1232,7 +1259,8 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
     return `<${t}${attrs.length ? ' ' + attrs.join(' ') : ''}>${inner}</${t}>`;
   }
 
-  let bodyInner = walk(rootNode, true, true, false);
+  const rootIsArt = isElement(rootNode) && (tagName(rootNode) === 'article' || tagName(rootNode) === 'main');
+  let bodyInner = walk(rootNode, true, rootIsArt, false);
   // Split classic <br><br> essay paragraphs outside <pre> blocks into real <p> blocks
   if (/(?:<br\s*\/>\s*){2,}/i.test(bodyInner)) {
     bodyInner = bodyInner
@@ -1394,7 +1422,9 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
   const articleNode = picked.node;
   const articleStats = picked.stats;
   const imageUrls = [];
-  const cleanedHtml = serializeCleanedArticle(articleNode, finalUrl, imageUrls);
+  const cleanedHtml = serializeCleanedArticle(articleNode, finalUrl, imageUrls, {
+    pageHasMainArticle: picked.pageHasMainArticle,
+  });
 
   // First extract text structure without images to validate readable prose count & failure gates
   // BEFORE downloading any images or touching the archive!
@@ -1433,7 +1463,10 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
   }
 
   const nonLinkChars = articleStats ? Math.max(0, articleStats.totalChars - articleStats.linkChars) : 0;
-  if (articleStats && (articleStats.linkDensity > 0.75 || (articleStats.linkDensity > 0.55 && nonLinkChars < 1200))) {
+  if (
+    articleStats &&
+    (articleStats.linkDensity > 0.75 || (articleStats.linkDensity > 0.55 && (nonLinkChars < 2800 || articleStats.pCount < 8)))
+  ) {
     throw httpError(422, 'This page looks like a list of links rather than an article.');
   }
 

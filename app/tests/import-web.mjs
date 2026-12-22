@@ -775,7 +775,8 @@ async function main() {
         ['post-newsletter', `<div class="post newsletter"><article>${repeatP(10)}<p>WRAPPER_OK_5</p></article></div>`],
         ['post-comments', `<div class="post comments"><article>${repeatP(10)}<p>WRAPPER_OK_6</p></article></div>`],
         ['id-sidebar', `<div id="sidebar"><article>${repeatP(10)}<p>WRAPPER_OK_7</p></article></div>`],
-        ['sidebar-vs-about', `<div class="container sidebar"><article>${repeatP(10)}<p>WRAPPER_OK_8</p></article></div><div class="about">${repeatP(8)}<p>WRONG_ABOUT</p></div>`],
+        ['sidebar-vs-about-8', `<div class="container sidebar"><article>${repeatP(10)}<p>WRAPPER_OK_8</p></article></div><div class="about">${repeatP(8)}<p>WRONG_ABOUT</p></div>`],
+        ['sidebar-vs-about-16', `<div class="container sidebar"><article>${repeatP(10)}<p>WRAPPER_OK_9</p></article></div><div class="about">${repeatP(16)}<p>WRONG_ABOUT</p></div>`],
       ];
       for (let i = 0; i < wrapperCases.length; i++) {
         const [slug, bodyHtml] = wrapperCases[i];
@@ -787,9 +788,28 @@ async function main() {
         const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', res.work.id, 'text', '001.json'), 'utf8'));
         const txt = ch.blocks.map((b) => b.text || '').join('\n');
         assert.ok(txt.includes(`WRAPPER_OK_${i + 1}`), `Wrapper case ${slug} dropped article content`);
-        if (slug === 'sidebar-vs-about') {
-          assert.ok(!txt.includes('WRONG_ABOUT'), 'Must save the article, not the outside about block');
+        if (slug.startsWith('sidebar-vs-about')) {
+          assert.ok(!txt.includes('WRONG_ABOUT'), `Must save the article, not the outside about block (${slug})`);
         }
+      }
+
+      // 11b. Multi-part pages with <article> + continuation, sibling <article>s, or embedded <article class="excerpt"> keep ALL text
+      const multiPartCases = [
+        ['continuation', `<div class="content-inner"><article>${repeatP(8)}<p>PART_A</p></article><div class="more-text">${repeatP(5)}<p>PART_B</p></div></div>`],
+        ['split-6-6', `<div class="content-inner"><article>${repeatP(6)}<p>PART_A</p></article><div class="more-text">${repeatP(6)}<p>PART_B</p></div></div>`],
+        ['sibling-articles', `<article>${repeatP(12)}<p>PART_A</p></article><article>${repeatP(10)}<p>PART_B</p></article>`],
+        ['embedded-excerpt', `<div id="content">${repeatP(12)}<p>PART_A</p><article class="excerpt">${repeatP(9)}<p>PART_B</p></article></div>`],
+        ['qa-thread', `<div class="thread"><article>${repeatP(9)}<p>PART_A</p></article><div class="answers"><article>${repeatP(8)}<p>PART_B</p></article></div></div>`],
+      ];
+      for (const [slug, bodyHtml] of multiPartCases) {
+        const html = `<!doctype html><html><head><title>Multi ${slug}</title></head><body>${bodyHtml}</body></html>`;
+        const res = await importWebPage(dir, `https://example.org/multi-${slug}`, {
+          _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
+          _prefetchedFinalUrl: `https://example.org/multi-${slug}`,
+        });
+        const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+        const txt = ch.blocks.map((b) => b.text || '').join('\n');
+        assert.ok(txt.includes('PART_A') && txt.includes('PART_B'), `Multi-part case ${slug} dropped part of the page`);
       }
 
       // 12. Prism-highlighted code comments inside <pre>/<code> and <div id="disclaimer"> / <ol class="legal"> survive
@@ -809,9 +829,9 @@ async function main() {
       assert.ok(txtCode.includes('DISCLAIMER_KEPT'), '<div id="disclaimer"> inside article must be preserved');
       assert.ok(txtCode.includes('LEGAL_CLAUSE_KEPT'), '<ol class="legal"> inside article must be preserved');
 
-      // 13. Long article with a large linked contributor list (high overall link density, plenty of prose) is saved
+      // 13. Long article with a large linked contributor list is saved, while a 30-item linked-headline + blurb index is refused
       const releaseHtml = `<!doctype html><html><head><title>Release 6.6</title></head><body><article>
-        ${repeatP(12)}
+        ${repeatP(20)}
         <p>${Array.from({ length: 180 }, (_, i) => `<a href="/u/${i}">ContributorName${i}</a>`).join(', ')}</p>
       </article></body></html>`;
       const rRel = await importWebPage(dir, 'https://example.org/release-notes', {
@@ -819,6 +839,17 @@ async function main() {
         _prefetchedFinalUrl: 'https://example.org/release-notes',
       });
       assert.equal(rRel.texts.length, 1);
+
+      const blurbIndexHtml = `<!doctype html><html><head><title>Headlines</title></head><body><div>
+        ${Array.from({ length: 30 }, (_, i) => `<div><h3><a href="/p/${i}">Detailed headline number ${i} about distributed engineering systems and research</a></h3><p>Brief summary note ${i} with a few extra words.</p></div>`).join('\n')}
+      </div></body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/blurb-index', {
+          _prefetchedHtmlBuffer: Buffer.from(blurbIndexHtml, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/blurb-index',
+        }),
+        /list of links|readable text/i
+      );
     });
   } finally {
     await new Promise((resolve) => mockWeb.close(resolve));
