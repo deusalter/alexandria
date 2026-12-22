@@ -847,6 +847,26 @@ function findCodeSpanEnd(line, pos) {
   return -1;
 }
 
+/**
+ * Find the index of `-->` on `line` starting at `startIdx`, skipping inline code spans
+ * and stopping if a nested `<!--` appears first.
+ * When `requireLineEnd` is true (multi-line block comments), `-->` must end the line (trailing whitespace allowed),
+ * so an ordinary arrow like `A --> B` never closes an unclosed line-start `<!--`.
+ */
+function findCommentCloseOnLine(line, startIdx) {
+  let i = startIdx;
+  while (i < line.length) {
+    if (line[i] === '`') {
+      const endCode = findCodeSpanEnd(line, i);
+      if (endCode !== -1) { i = endCode; continue; }
+    }
+    if (line.startsWith('<!--', i)) return -1;
+    if (line.startsWith('-->', i)) return i;
+    i++;
+  }
+  return -1;
+}
+
 function isInlineCommentBoundary(line) {
   const trimmed = line.trim();
   if (!trimmed) return true;
@@ -862,101 +882,50 @@ function isInlineCommentBoundary(line) {
   return false;
 }
 
-/**
- * Find the exact closing `{ endLine, endCol }` of an HTML comment opened at `(startLineIdx, startCol - 4)`.
- * Uses one shared scan so look-ahead and stripping can never disagree:
- * - Follows standard HTML/CommonMark closing (the first `-->` closes the comment) so any unclosed
- *   literal `<!--` mention inside a comment never keeps the comment open into later prose.
- * - Skips self-contained single-line `<!-- ... -->` spans inside a comment (so `<!-- outer <!-- inner --> still private -->`,
- *   `<!-- outer\n<!-- inner -->\nstill private -->`, and a stray `<!--` followed by a later `<!-- real -->`
- *   all behave cleanly).
- * - Inline (mid-line) comments stay within one paragraph (stopping at blank lines, empty `>` separators,
- *   headings, lists, fences, or scene breaks) so a stray mid-line `<!--` cannot swallow later paragraphs.
- */
-function findCloserOutsideCode(line, startPos) {
-  let scan = startPos;
-  while (scan < line.length) {
-    if (line[scan] === '`') {
-      const endCode = findCodeSpanEnd(line, scan);
-      if (endCode !== -1) {
-        scan = endCode;
-        continue;
-      }
-    }
-    if (line.startsWith('-->', scan)) return scan;
-    scan += 1;
-  }
-  return -1;
-}
-
-function findCommentClosePosition(lines, startLineIdx, startCol, isBlockComment) {
+function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
-
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
-    if (li > startLineIdx) {
-      if (!isBlockComment && isInlineCommentBoundary(line)) {
-        return null;
+    if (!isBlockComment && isInlineCommentBoundary(line)) return false;
+    const fence = isFenceLine(line, { allowQuoted: true });
+    if (fence) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fence[1][0];
+        fenceLen = fence[1].length;
+      } else if (fence[1][0] === fenceChar && fence[1].length >= fenceLen && !fence[2]) {
+        inFence = false;
       }
-      const fence = isFenceLine(line, { allowQuoted: true });
-      if (fence) {
-        if (!inFence) {
-          inFence = true;
-          fenceChar = fence[1][0];
-          fenceLen = fence[1].length;
-        } else if (fence[1][0] === fenceChar && fence[1].length >= fenceLen && !fence[2]) {
-          inFence = false;
-        }
-        continue;
-      }
-      if (inFence) continue;
+      continue;
     }
+    if (inFence) continue;
 
-    let pos = li === startLineIdx ? startCol : 0;
-    while (pos < line.length) {
-      if (line[pos] === '`') {
-        const endCode = findCodeSpanEnd(line, pos);
-        if (endCode !== -1) {
-          pos = endCode;
-          continue;
-        }
+    // Scan line using the exact same closer rule as the stripping loop.
+    if (findCommentCloseOnLine(line, 0) !== -1) return true;
+    // Abort if a nested `<!--` appears before any closer on this line.
+    let i = 0;
+    while (i < line.length) {
+      if (line[i] === '`') {
+        const endCode = findCodeSpanEnd(line, i);
+        if (endCode !== -1) { i = endCode; continue; }
       }
-      if (line.startsWith('<!--', pos)) {
-        const innerClose = findCloserOutsideCode(line, pos + 4);
-        if (innerClose !== -1) {
-          if (li === startLineIdx) {
-            // On the opening line, treat `<!-- inner -->` as nested only if another `-->` follows on this line;
-            // otherwise `<!-- use the <!-- marker -->` closes right at `innerClose`.
-            if (findCloserOutsideCode(line, innerClose + 3) !== -1) {
-              pos = innerClose + 3;
-              continue;
-            }
-            return { endLine: li, endCol: innerClose };
-          }
-          // On a subsequent line, skip a self-contained `<!-- ... -->` so nested comments keep scanning
-          // and a stray earlier `<!--` never steals a later real comment's `-->`.
-          pos = innerClose + 3;
-          continue;
-        }
-        // Unclosed literal `<!--` mention inside a comment: ignore it and let the next `-->` close normally.
-        pos += 4;
-        continue;
-      }
-      if (line.startsWith('-->', pos)) {
-        return { endLine: li, endCol: pos };
-      }
-      pos += 1;
+      if (line.startsWith('<!--', i)) return false;
+      i++;
     }
   }
-
-  return null;
+  return false;
 }
 
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`) outside fenced code blocks
- * and inline code spans, while ensuring stray `<!--` openers never swallow ordinary prose.
+ * and inline code spans.
+ * - A line-starting multi-line comment (`^\s*<!--`) closes only where `-->` ends a line
+ *   (so an unclosed `<!--` never swallows prose up to an ordinary `A --> B` arrow).
+ * - A mid-line comment closes only within the same paragraph (never across blank lines,
+ *   `>`-only quote breaks, headings, lists, or scene breaks).
+ * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
  * Set `keepScholar: true` to keep `<!-- ax-... -->` comments while stripping notes to self.
  */
 export function stripHtmlComments(text, { keepScholar = false } = {}) {
@@ -965,12 +934,13 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
-  let activeClose = null;
+  let inComment = false;
+  let inBlockComment = false;
   let keepCurrentComment = false;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
-    if (!activeClose) {
+    if (!inComment) {
       const fence = isFenceLine(line, { allowQuoted: true });
       if (fence) {
         if (!inFence) {
@@ -993,19 +963,22 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
     let res = '';
     let i = 0;
-    if (activeClose) {
-      if (lineIdx < activeClose.endLine) {
-        if (keepCurrentComment) out.push(line);
+    while (i < line.length) {
+      if (inComment) {
+        const end = findCommentCloseOnLine(line, i);
+        if (end === -1) {
+          if (keepCurrentComment) res += line.slice(i);
+          i = line.length;
+        } else {
+          if (keepCurrentComment) res += line.slice(i, end + 3);
+          inComment = false;
+          inBlockComment = false;
+          keepCurrentComment = false;
+          i = end + 3;
+        }
         continue;
       }
-      // lineIdx === activeClose.endLine
-      if (keepCurrentComment) res += line.slice(0, activeClose.endCol + 3);
-      i = activeClose.endCol + 3;
-      activeClose = null;
-      keepCurrentComment = false;
-    }
 
-    while (i < line.length) {
       if (line[i] === '\\' && i + 1 < line.length) {
         res += line[i] + line[i + 1];
         i += 2;
@@ -1027,20 +1000,21 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
       if (line.startsWith('<!--', i)) {
         const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
+        const sameLineEnd = findCommentCloseOnLine(line, i + 4);
         const isBlockStart = line.slice(0, i).trim() === '';
-        const close = findCommentClosePosition(lines, lineIdx, i + 4, isBlockStart);
-        if (!close) {
-          // Unclosed opener: leave literal text intact so prose is never swallowed.
-          res += '<!--';
-          i += 4;
-        } else if (close.endLine === lineIdx) {
-          if (isScholar) res += line.slice(i, close.endCol + 3);
-          i = close.endCol + 3;
-        } else {
-          activeClose = close;
+        if (sameLineEnd !== -1) {
+          if (isScholar) res += line.slice(i, sameLineEnd + 3);
+          i = sameLineEnd + 3;
+        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart)) {
+          inComment = true;
+          inBlockComment = isBlockStart;
           keepCurrentComment = isScholar;
           if (isScholar) res += line.slice(i);
           i = line.length;
+        } else {
+          // Unclosed opener: leave literal text intact so nothing is ever silently deleted.
+          res += '<!--';
+          i += 4;
         }
         continue;
       }
@@ -1050,7 +1024,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     }
 
     // If the entire line was inside/only a stripped comment, omit it; otherwise preserve blank lines.
-    if (res.trim() !== '' || (line.trim() === '' && !activeClose)) {
+    if (res.trim() !== '' || (line.trim() === '' && !inComment)) {
       out.push(res);
     }
   }
