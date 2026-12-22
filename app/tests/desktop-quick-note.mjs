@@ -263,13 +263,12 @@ try {
         const readOnly = () => qnPage.evaluate(() => document.getElementById('qn-body').readOnly);
         await waitFor(readOnly, 'slip held while quitting');
         await waitFor(async () => !(await readOnly()), 'slip editable once the quit is called off');
-        release();
-        await waitFor(async () => (await qnPage.locator('#qn-body').inputValue()) === '', 'slow save finished');
-        await qnPage.unroute('**/api/memory');
 
-        // 4. Write another quick note and quit the app WITHOUT pressing Esc -> quit holds until saved!
-        await qnPage.locator('#qn-body').fill('Fourth note saved cleanly while quitting.');
+        // 4. Add words and quit again while that save is still out: quit holds until all of it is saved.
+        await qnPage.locator('#qn-body').fill('Third note, slow to save.\nAdded after quitting was called off.');
         await appInst.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
+        await waitFor(readOnly, 'slip held while quitting again');
+        release();
 
         const exited = await new Promise((resolve) => {
           if (proc.exitCode !== null) return resolve(true);
@@ -282,7 +281,7 @@ try {
         assert.equal(finalFiles.length, 4, 'The last quick note must be saved before quit finishes');
         const allText = (await Promise.all(finalFiles.map((f) => fsp.readFile(path.join(yoursDir, f), 'utf8')))).join('\n');
         assert.ok(allText.includes('Third note, slow to save.'));
-        assert.ok(allText.includes('Fourth note saved cleanly while quitting.'));
+        assert.ok(allText.includes('Added after quitting was called off.'), 'words added after a called-off quit are saved');
       } finally {
         if (proc && proc.exitCode === null) await appInst.close().catch(() => {});
       }
