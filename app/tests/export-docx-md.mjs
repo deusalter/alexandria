@@ -525,15 +525,62 @@ try {
     // Two chapters without printed pages must produce distinct references in every style
     await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '001.json'), {
       id: 't-moby-dick-1',
-      n: 1,
+      n: 4,
+      label: 'Chapter 1',
       title: 'Loomings',
       blocks: [{ id: 't-moby-dick-1:1', n: 1, kind: 'paragraph', text: 'Call me Ishmael.' }],
+    });
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '002.json'), {
+      id: 't-moby-dick-2',
+      n: 5,
+      label: 'Chapter 2',
+      title: 'The Carpet-Bag',
+      blocks: [{ id: 't-moby-dick-2:2', n: 2, kind: 'paragraph', text: 'I stuffed a shirt or two into my old carpet-bag.' }],
+    });
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '026.json'), {
+      id: 't-moby-dick-26',
+      n: 29,
+      label: 'Chapter 26',
+      title: 'Knights and Squires',
+      blocks: [{ id: 't-moby-dick-26:2', n: 2, kind: 'paragraph', text: 'The chief mate of the Pequod was Starbuck.' }],
+    });
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '027.json'), {
+      id: 't-moby-dick-27',
+      n: 30,
+      label: 'Chapter 27',
+      title: 'Knights and Squires',
+      blocks: [{ id: 't-moby-dick-27:2', n: 2, kind: 'paragraph', text: 'Stubb was the second mate.' }],
+    });
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '099.json'), {
+      id: 't-moby-dick-recap',
+      n: 99,
+      label: '',
+      title: 'Recapitulation and Conclusion',
+      blocks: [{ id: 't-moby-dick-recap:1', n: 1, kind: 'paragraph', text: 'One long argument.' }],
     });
     for (const st of ['chicago-note-bibliography', 'chicago-author-date', 'mla', 'apa', 'plain']) {
       const c1 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-1', blockId: 't-moby-dick-1:1', style: st });
       const c42 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-42', blockId: 't-moby-dick-42:1', style: st });
       assert.notEqual(c1.citation, c42.citation, `Two chapters produced identical ${st} citation: ${c1.citation}`);
       assert.ok(c1.citation.includes('Loomings') && c42.citation.includes('The Whiteness of the Whale'), `Chapters missing in ${st}: ${c1.citation} vs ${c42.citation}`);
+
+      // Hyphenated chapter title with front-matter offset n=5 must cite real label Chapter 2, never ch. 5
+      const c2 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-2', blockId: 't-moby-dick-2:2', style: st });
+      assert.ok(c2.citation.includes('The Carpet-Bag'), `Missing title in ${st}: ${c2.citation}`);
+      assert.ok(!/\bch(?:s)?\.\s*5\b/i.test(c2.citation), `Used file index n=5 instead of Chapter 2 in ${st}: ${c2.citation}`);
+      assert.ok(/\b(?:ch\.|Chapter)\s*2\b/.test(c2.citation), `Expected real chapter 2 in ${st}: ${c2.citation}`);
+
+      // Two chapters sharing the title "Knights and Squires" must be separated by their real labels (26 vs 27) and never print plural `chs.`
+      const c26 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-26', blockId: 't-moby-dick-26:2', style: st });
+      const c27 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-27', blockId: 't-moby-dick-27:2', style: st });
+      assert.notEqual(c26.citation, c27.citation, `Same-title chapters 26 and 27 produced identical ${st} citation: ${c26.citation}`);
+      assert.ok(!/\bchs\./i.test(c26.citation), `Unexpected plural chs. in ${st}: ${c26.citation}`);
+
+      // Unlabeled section with "and" in title must not invent ch. 99 or print plural `chs.`
+      const recap = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-recap', blockId: 't-moby-dick-recap:1', style: st });
+      assert.ok(recap.citation.includes('Recapitulation and Conclusion'), `Missing section title in ${st}: ${recap.citation}`);
+      assert.ok(!/\b99\b/.test(recap.citation), `Invented file index 99 in ${st}: ${recap.citation}`);
+      assert.ok(!/\bchs\./i.test(recap.citation), `Unexpected plural chs. for 'and' title in ${st}: ${recap.citation}`);
     }
 
     const plain = await formatPassageCitation(tmpDir, {

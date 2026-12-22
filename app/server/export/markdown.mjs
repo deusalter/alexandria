@@ -477,7 +477,7 @@ async function resolvePassageSource(archiveDir, params) {
     year: params.year ?? null,
     yearLabel: params.yearLabel || '',
     chapter: params.chapter || '',
-    chapterNumber: params.chapterNumber ?? null,
+    chapterLabel: params.chapterLabel || '',
     locator: params.locator || '',
     quote: typeof params.quote === 'string' ? params.quote : '',
     cslRecord: null,
@@ -564,7 +564,7 @@ async function resolvePassageSource(archiveDir, params) {
           const ch = await readJsonIfExists(safeResolve(textDir, f), null);
           if (ch && ch.id === targetTextId) {
             source.textId = ch.id;
-            if (source.chapterNumber == null && ch.n != null) source.chapterNumber = ch.n;
+            if (!source.chapterLabel && ch.label) source.chapterLabel = String(ch.label).trim();
             if (!source.chapter) source.chapter = ch.title || ch.label || '';
             if (source.blockId && Array.isArray(ch.blocks)) {
               const block = ch.blocks.find((b) => b && (b.id === source.blockId || String(b.n) === String(source.blockId)));
@@ -621,35 +621,51 @@ function parsePassageLocator(rawLocator) {
   return { label: 'page', value: s };
 }
 
-function formatChapterLocatorParts(chapter, chapterNumber) {
+function formatChapterLocatorParts(chapter, chapterLabel) {
   const ch = String(chapter || '').trim();
+  const lbl = String(chapterLabel || '').trim();
+
+  // Only emit a chapter number when the book's own label or title states one (never from file index `ch.n`).
+  const lblNum = /^chapter\s+(\d+|[ivxlcdm]+)\b/i.exec(lbl);
+  if (lblNum) {
+    const chLower = ch.toLowerCase();
+    const lblLower = lbl.toLowerCase();
+    const extraTitle = ch && chLower !== lblLower && !/^chapter\s+(\d+|[ivxlcdm]+)\s*$/i.test(ch)
+      ? `, \u201C${ch}\u201D`
+      : '';
+    return { chNum: lblNum[1], extraTitle, sectionTitle: '' };
+  }
+
   if (ch) {
     const bareNum = /^chapter\s+(\d+|[ivxlcdm]+)\s*$/i.exec(ch);
-    if (bareNum) return { chVal: bareNum[1], extraTitle: '' };
+    if (bareNum) return { chNum: bareNum[1], extraTitle: '', sectionTitle: '' };
     const numbered = /^chapter\s+(\d+|[ivxlcdm]+)\s*[:.\-\u2013\u2014]\s*(.+)$/i.exec(ch);
-    if (numbered) return { chVal: numbered[1], extraTitle: `, \u201C${numbered[2].trim()}\u201D` };
-    // Avoid triggering CSL plural `chs.` when a chapter title itself contains commas, dashes, or `&`.
-    if (/[-,\u2013\u2014&]/.test(ch) && chapterNumber != null) {
-      return { chVal: String(chapterNumber), extraTitle: `, \u201C${ch}\u201D` };
-    }
-    return { chVal: `\u201C${ch}\u201D`, extraTitle: '' };
+    if (numbered) return { chNum: numbered[1], extraTitle: `, \u201C${numbered[2].trim()}\u201D`, sectionTitle: '' };
+    return { chNum: '', extraTitle: '', sectionTitle: ch };
   }
-  if (chapterNumber != null && String(chapterNumber).trim() !== '') {
-    return { chVal: String(chapterNumber).trim(), extraTitle: '' };
+
+  if (lbl) {
+    return { chNum: '', extraTitle: '', sectionTitle: lbl };
   }
   return null;
 }
 
-function buildPassageCiteItem(cslId, { chapter, chapterNumber, locator }) {
+function buildPassageCiteItem(cslId, { chapter, chapterLabel, locator }) {
   const parsed = parsePassageLocator(locator);
-  const chParts = formatChapterLocatorParts(chapter, chapterNumber);
+  const chParts = formatChapterLocatorParts(chapter, chapterLabel);
 
   if (parsed && parsed.label === 'paragraph' && chParts) {
+    if (chParts.chNum) {
+      return {
+        key: cslId,
+        label: 'chapter',
+        locator: chParts.chNum,
+        suffix: `${chParts.extraTitle}, para. ${parsed.value}`,
+      };
+    }
     return {
       key: cslId,
-      label: 'chapter',
-      locator: chParts.chVal,
-      suffix: `${chParts.extraTitle}, para. ${parsed.value}`,
+      suffix: `, \u201C${chParts.sectionTitle}\u201D, para. ${parsed.value}`,
     };
   }
   if (parsed) {
@@ -660,11 +676,17 @@ function buildPassageCiteItem(cslId, { chapter, chapterNumber, locator }) {
     };
   }
   if (chParts) {
+    if (chParts.chNum) {
+      return {
+        key: cslId,
+        label: 'chapter',
+        locator: chParts.chNum,
+        ...(chParts.extraTitle ? { suffix: chParts.extraTitle } : {}),
+      };
+    }
     return {
       key: cslId,
-      label: 'chapter',
-      locator: chParts.chVal,
-      ...(chParts.extraTitle ? { suffix: chParts.extraTitle } : {}),
+      suffix: `, \u201C${chParts.sectionTitle}\u201D`,
     };
   }
   return { key: cslId };
@@ -695,16 +717,16 @@ export async function formatPassageCitation(archiveDir, params = {}) {
   const author = String(source.author || '').trim();
   const title = String(source.title || '').trim();
   const chapter = String(source.chapter || '').trim();
-  const chapterNumber = source.chapterNumber;
+  const chapterLabel = String(source.chapterLabel || '').trim();
   const locator = String(source.locator || '').trim();
 
   const parsedLoc = parsePassageLocator(locator);
   const cleanTagPart = (v) => String(v || '').replace(/[\[\];\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
   const citeKey = source.cslRecord?.id || (source.workId ? source.workId.replace(/^w-/, '') : slugify(title || author, 'source'));
-  const tagChapter = (!locator || parsedLoc?.label === 'paragraph')
-    ? (chapter || (chapterNumber != null ? `ch. ${chapterNumber}` : ''))
-    : '';
-  const locSpec = [cleanTagPart(tagChapter), cleanTagPart(locator)].filter(Boolean).join(', ');
+  const tagChapterParts = (!locator || parsedLoc?.label === 'paragraph')
+    ? [chapterLabel && chapterLabel.toLowerCase() !== chapter.toLowerCase() ? chapterLabel : '', chapter || chapterLabel].filter(Boolean)
+    : [];
+  const locSpec = [...tagChapterParts.map(cleanTagPart), cleanTagPart(locator)].filter(Boolean).join(', ');
   const citeTag = locSpec ? `[@${citeKey}, ${locSpec}]` : `[@${citeKey}]`;
 
   let style = rawStyle === 'plain' ? 'plain' : '';
@@ -714,7 +736,7 @@ export async function formatPassageCitation(archiveDir, params = {}) {
   let isParenthetical = false;
 
   if (style === 'plain') {
-    const chLabel = chapter || (chapterNumber != null ? `Chapter ${chapterNumber}` : '');
+    const chLabel = [chapterLabel && chapterLabel.toLowerCase() !== chapter.toLowerCase() ? chapterLabel : '', chapter || chapterLabel].filter(Boolean).join(', ');
     const parts = [author, title, chLabel, locator].filter(Boolean);
     citationPlain = parts.join(', ');
     citationMd = citationPlain;
@@ -736,7 +758,7 @@ export async function formatPassageCitation(archiveDir, params = {}) {
     style = styleId;
 
     const cslRecord = source.cslRecord || buildSynthesizedCslRecord(source, citeKey);
-    const citeItem = buildPassageCiteItem(cslRecord.id, { chapter, chapterNumber, locator });
+    const citeItem = buildPassageCiteItem(cslRecord.id, { chapter, chapterLabel, locator });
     const proc = createCslProcessor({
       styleXml,
       styleId,
@@ -751,7 +773,7 @@ export async function formatPassageCitation(archiveDir, params = {}) {
       citationHtml = cslRunsToHtml(runs);
       isParenthetical = !proc.style.isNoteStyle && /^\s*\(/.test(citationPlain);
     } else {
-      const chLabel = chapter || (chapterNumber != null ? `Chapter ${chapterNumber}` : '');
+      const chLabel = [chapterLabel && chapterLabel.toLowerCase() !== chapter.toLowerCase() ? chapterLabel : '', chapter || chapterLabel].filter(Boolean).join(', ');
       const parts = [author, title, chLabel, locator].filter(Boolean);
       citationPlain = parts.join(', ');
       citationMd = citationPlain;
