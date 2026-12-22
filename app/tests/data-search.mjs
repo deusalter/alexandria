@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import { startServer } from '../server/index.mjs';
@@ -431,20 +432,40 @@ async function run() {
         await writeI18nBook('w-jp2', 'City Index', 'City', 'Author Two', 't-jp2-1', 'Places', [
           '場所、図書館、東京。',
         ]);
+        // Long chapter (> 1,500 chars before the Japanese passage) to verify library search past the 520-char excerpt
+        await writeI18nBook('w-jp3', 'Long English Preface', 'Long Preface', 'Author Four', 't-jp3-1', 'Deep Chapter', [
+          'Opening English remarks repeated to push the Japanese sentence well past the five-hundred-twenty character excerpt limit. '.repeat(14),
+          '遠い旅の途中で私は図書館を見つけました。',
+        ]);
         await createMemoryEntry(tmpI18n, { date: '2026-12-23', title: '図書館', body: '図書館' });
         await writeI18nBook('w-nfd', 'Decomposed Script', 'NFD', 'Author Three', 't-nfd-1', 'NFD', [
-          'Мой край родной, ёлка и йод.'.normalize('NFD'),
+          'Мой край родной, ёлка и йод. Ο λόγος και ἀλήθεια. がっこうの本。'.normalize('NFD'),
           'We met at the café and ordered a crème brûlée.'.normalize('NFD'),
+          "We read the morning papers before we're ready to sail.",
+        ]);
+        await writeI18nBook('w-read', 'Read Only', 'Read Only', 'Author Five', 't-read-1', 'Morning', [
+          'We read the morning papers at anchor.',
         ]);
 
-        // Exact memory hit must not hide unspaced Japanese book hit
+        // Pre-populate an older schema_version=4 index (as built by master before NFC normalization)
+        // to verify opening an existing library automatically rebuilds and finds NFD Russian, Greek, and kana.
+        await fs.mkdir(path.join(tmpI18n, '.alexandria'), { recursive: true });
+        const oldDb = new DatabaseSync(path.join(tmpI18n, '.alexandria', 'index.db'));
+        oldDb.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('schema_version', '4');");
+        oldDb.close();
+
+        // Exact memory hit must not hide unspaced Japanese book hits, including deep inside long chapters
         const libAll = await searchArchive(tmpI18n, { q: '図書館' });
         assert.ok(libAll.counts.memory >= 1, `Expected memory hit for 図書館, got ${JSON.stringify(libAll.counts)}`);
-        assert.equal(libAll.counts.passage, 2, `Expected 2 book passage hits for 図書館, got ${JSON.stringify(libAll.counts)}`);
+        assert.equal(libAll.counts.passage, 3, `Expected 3 book passage hits for 図書館 (including deep chapter), got ${JSON.stringify(libAll.counts)}`);
 
         const libPassages = await searchArchive(tmpI18n, { q: '図書館', kind: 'passage' });
-        assert.equal(libPassages.total, 2, `Expected 2 passage hits for 図書館, got ${libPassages.total}`);
+        assert.equal(libPassages.total, 3, `Expected 3 passage hits for 図書館, got ${libPassages.total}`);
         assert.ok(libPassages.hits.some((h) => h.workId === 'w-jp1'), 'Expected unspaced book hit w-jp1 for 図書館');
+        const deepHit = libPassages.hits.find((h) => h.workId === 'w-jp3');
+        assert.ok(deepHit, 'Expected unspaced Japanese hit past 520 chars in w-jp3');
+        assert.equal(deepHit.block, 't-jp3-1:2', `Expected deep block t-jp3-1:2, got ${deepHit.block}`);
+        assert.ok(deepHit.snippet.some(([s, m]) => m && s === '図書館'), 'Expected 図書館 highlighted in deep chapter');
 
         // Find-within-a-book (order=reading) for unspaced Japanese
         const libRead = await searchArchive(tmpI18n, { q: '図書館', workId: 'w-jp1', order: 'reading' });
@@ -455,11 +476,11 @@ async function run() {
         const tokyo = await searchArchive(tmpI18n, { q: '東京' });
         assert.equal(tokyo.total, 2, `Expected 2 hits for 東京, got ${tokyo.total}`);
 
-        // NFD-decomposed Russian (край, йод) and Latin (crème on block 2)
-        for (const ruWord of ['край', 'йод']) {
-          const ru = await searchArchive(tmpI18n, { q: ruWord });
-          assert.equal(ru.total, 1, `Expected 1 hit for NFD Russian ${ruWord}, got ${ru.total}`);
-          assert.ok(ru.hits[0].snippet.some(([, m]) => m), `Expected highlight for NFD Russian ${ruWord}`);
+        // NFD-decomposed Russian (край, йод), Greek (λόγος), kana (がっこう), and Latin (crème on block 2)
+        for (const nfdWord of ['край', 'йод', 'λόγος', 'がっこう']) {
+          const r = await searchArchive(tmpI18n, { q: nfdWord });
+          assert.equal(r.total, 1, `Expected 1 hit for NFD ${nfdWord} after v4->v5 upgrade, got ${r.total}`);
+          assert.ok(r.hits[0].snippet.some(([, m]) => m), `Expected highlight for NFD ${nfdWord}`);
         }
         const creme = await searchArchive(tmpI18n, { q: 'crème' });
         assert.equal(creme.total, 1, `Expected 1 hit for NFD crème, got ${creme.total}`);
@@ -468,6 +489,13 @@ async function run() {
           creme.hits[0].snippet.some(([s, m]) => m && s.normalize('NFC').toLowerCase() === 'crème'),
           `Expected crème highlighted on NFD text, got ${JSON.stringify(creme.hits[0].snippet)}`
         );
+
+        // Contraction `we're` must match only `we're` and never match or highlight "We read"
+        const wereRes = await searchArchive(tmpI18n, { q: "we're" });
+        assert.equal(wereRes.total, 1, `Expected 1 hit for we're (not "We read"), got ${wereRes.total}`);
+        assert.equal(wereRes.hits[0].workId, 'w-nfd');
+        const wereMarks = wereRes.hits[0].snippet.filter(([, m]) => m).map(([s]) => s.toLowerCase());
+        assert.deepEqual(wereMarks, ["we're"], `Expected only we're highlighted, got ${JSON.stringify(wereMarks)}`);
       } finally {
         await fs.rm(tmpI18n, { recursive: true, force: true }).catch(() => {});
       }

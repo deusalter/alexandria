@@ -206,9 +206,11 @@ export function parseSearchQuery(rawQuery) {
     const explicitPrefix = chunk.endsWith('*');
     const words = tokenizeWords(chunk);
     if (words.length > 1) {
-      // Keep contractions (don't) and hyphenated compounds (well-known) as an adjacent phrase
-      // rather than loose terms so `don't` never highlights standalone `t`.
-      const reSrc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]+');
+      // Keep contractions (don't, we're) and hyphenated compounds (well-known) as an adjacent phrase
+      // rather than loose terms so `don't` never highlights standalone `t` and `we're` never matches `We read`.
+      const isHyphenCompound = chunk.includes('-');
+      const sepPattern = isHyphenCompound ? '[^\\p{L}\\p{N}]+' : '[^\\p{L}\\p{N}\\s]+';
+      const reSrc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(sepPattern);
       const allowPrefix = explicitPrefix && words[words.length - 1].length >= 2;
       const tailBoundary = allowPrefix ? '[\\p{L}\\p{N}]*' : '(?![\\p{L}\\p{N}])';
       phrases.push({
@@ -216,6 +218,7 @@ export function parseSearchQuery(rawQuery) {
         text: words.join(' '),
         prefix: allowPrefix,
         compound: true,
+        hyphen: isHyphenCompound,
         reSrc,
         re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc}${tailBoundary})`, 'gu'),
       });
@@ -230,7 +233,7 @@ export function parseSearchQuery(rawQuery) {
     i = j;
   }
 
-  // Last unquoted word (or last piece of a trailing compound like `well-kno`) matches as a prefix when length >= 2.
+  // Last unquoted word (or last piece of a trailing hyphenated compound like `well-kno`) matches as a prefix when length >= 2.
   if (lastUnquotedKind === 'term' && terms.length > 0) {
     const last = terms[terms.length - 1];
     if (last.word.length >= 2) {
@@ -238,7 +241,7 @@ export function parseSearchQuery(rawQuery) {
     }
   } else if (lastUnquotedKind === 'compound' && phrases.length > 0) {
     const lastPh = phrases[phrases.length - 1];
-    if (lastPh.compound && lastPh.words[lastPh.words.length - 1].length >= 2 && !lastPh.prefix) {
+    if (lastPh.hyphen && lastPh.words[lastPh.words.length - 1].length >= 2 && !lastPh.prefix) {
       lastPh.prefix = true;
       lastPh.re = new RegExp(`(?<![\\p{L}\\p{N}])(${lastPh.reSrc}[\\p{L}\\p{N}]*)`, 'gu');
     }
@@ -272,6 +275,35 @@ function isWordCharAt(str, idx) {
     return (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || (c >= 65 && c <= 90);
   }
   return /[\p{L}\p{N}]/u.test(str[idx]);
+}
+
+function textMatchesAllParsed(rawText, parsed) {
+  if (!rawText) return false;
+  const norm = normalizeSimple(rawText);
+  if (!norm) return false;
+  for (const ph of parsed.phrases) {
+    if (norm.indexOf(ph.words[0]) === -1) return false;
+    ph.re.lastIndex = 0;
+    if (!ph.re.test(norm)) return false;
+  }
+  for (const t of parsed.terms) {
+    const w = t.word;
+    const isCjk = CJK_RE.test(w);
+    let pos = 0;
+    let found = false;
+    while ((pos = norm.indexOf(w, pos)) !== -1) {
+      const beforeOk = isCjk || pos === 0 || !isWordCharAt(norm, pos - 1);
+      const endPos = pos + w.length;
+      const afterOk = isCjk || t.prefix || endPos >= norm.length || !isWordCharAt(norm, endPos);
+      if (beforeOk && afterOk) {
+        found = true;
+        break;
+      }
+      pos += w.length;
+    }
+    if (!found) return false;
+  }
+  return true;
 }
 
 function findMatchRangesInText(rawText, parsed) {
@@ -1095,37 +1127,55 @@ export async function searchArchive(archiveDir, opts = {}) {
       };
     }
 
-    // For CJK/Japanese queries, always merge parameterized LIKE matches with FTS5 results so
-    // an exact hit in one kind (e.g. a memory) never hides unspaced substring hits in books.
+    // For CJK/Japanese queries, always merge substring matches across CJK-bearing documents
+    // (including full book chapters past the 520-char search_docs excerpt) so an exact hit
+    // in one kind never hides unspaced substring hits anywhere in the archive.
     if (CJK_RE.test(parsed.raw)) {
-      const cjkTokens = [
-        ...parsed.phrases.map((p) => p.text),
-        ...parsed.terms.map((t) => t.word),
-      ].filter(Boolean);
-      if (cjkTokens.length > 0) {
-        const escapeLike = (s) => s.replace(/[\\%_]/g, '\\$&');
-        const clauses = cjkTokens.map(() => "(title LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')");
-        const params = [];
-        for (const tok of cjkTokens) {
-          const pat = `%${escapeLike(tok)}%`;
-          params.push(pat, pat, pat);
-        }
-        try {
-          const likeRows = idx.db
-            .prepare(`SELECT doc_id, 0 AS rank FROM search_docs WHERE ${clauses.join(' AND ')} ORDER BY doc_id ASC`)
-            .all(...params);
-          if (likeRows.length > 0) {
-            const seen = new Set(ftsRows.map((r) => r.doc_id));
-            for (const row of likeRows) {
-              if (!seen.has(row.doc_id)) {
+      try {
+        const cjkRows = idx.db
+          .prepare('SELECT doc_id, kind, text_id, title, author, content FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC')
+          .all();
+        if (cjkRows.length > 0) {
+          const seen = new Set(ftsRows.map((r) => r.doc_id));
+          const bookCjkCandidates = [];
+          for (const row of cjkRows) {
+            if (seen.has(row.doc_id)) continue;
+            const quickText = `${row.title || ''}\n${row.author || ''}\n${row.content || ''}`;
+            if (textMatchesAllParsed(quickText, parsed)) {
+              seen.add(row.doc_id);
+              ftsRows.push({ doc_id: row.doc_id, rank: 0 });
+            } else if (row.kind === 'book' && row.text_id) {
+              bookCjkCandidates.push(row);
+            }
+          }
+          if (bookCjkCandidates.length > 0) {
+            const cjkChapterMap = await readChaptersParallel(
+              idx,
+              bookCjkCandidates.map((r) => r.text_id)
+            );
+            for (const row of bookCjkCandidates) {
+              const body = cjkChapterMap.get(row.text_id);
+              if (!body) continue;
+              const parts = [row.title || '', row.author || ''];
+              for (const b of body.blocks) {
+                const txt = blockPlainText(b);
+                if (txt) parts.push(txt);
+              }
+              for (const fn of body.footnotes) {
+                const txt = Array.isArray(fn.paragraphs)
+                  ? fn.paragraphs.join('\n')
+                  : (typeof fn.text === 'string' ? fn.text : '');
+                if (txt) parts.push(txt);
+              }
+              if (textMatchesAllParsed(parts.join('\n'), parsed)) {
                 seen.add(row.doc_id);
-                ftsRows.push(row);
+                ftsRows.push({ doc_id: row.doc_id, rank: 0 });
               }
             }
           }
-        } catch {
-          // ignore LIKE fallback failure
         }
+      } catch {
+        // ignore CJK scan failure
       }
     }
 
