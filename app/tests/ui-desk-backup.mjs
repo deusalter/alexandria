@@ -11,7 +11,7 @@ const { check, finish } = createRunner(), browser = await launchBrowser(), serve
 const zips = () => fs.readdirSync(to).filter((n) => n.endsWith('.zip')), settings = async () => (await (await fetch(server.baseUrl + '/api/backup/settings', { headers: server.headers })).json()).settings;
 try {
   const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, server); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message));
-  const open = async () => { await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#settings/archive`, { timeout: 45000 }); await p.waitForSelector('.back:not([hidden])'); }, title = () => p.textContent('.back .back-when');
+  const open = async () => { await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#settings/backup`, { timeout: 45000 }); await p.waitForSelector('.back:not([hidden])'); }, title = () => p.textContent('.back .back-when');
   await check('days, times and sizes are said plainly', () => {
     const now = new Date(2026, 2, 5, 9, 0), at = (...d) => new Date(...d).toISOString(); equal([saidOf(at(2026, 2, 5, 0, 5), now), saidOf(at(2026, 2, 4, 23, 59), now), saidOf(at(2026, 1, 3, 14, 20), now), saidOf(at(2025, 11, 31, 8, 0), now)], ['Today, 00:05', 'Yesterday, 23:59', '3 February, 14:20', '31 December 2025, 08:00'], 'when'); equal([sizeOf(300), sizeOf(5.04e6), sizeOf(4.2e7), sizeOf(2.5e9)], ['1 KB', '5.0 MB', '42 MB', '2.5 GB'], 'sizes');
   });
