@@ -54,7 +54,7 @@ When you copy a passage from the Reader, the server returns a quotation with a s
 - Always strictly one line, either at the end of the quoted line or alone on the line directly after a blockquote.
 - Only comments beginning with `<!-- ax-quote ` are treated as quotation markers; your own `<!-- ... -->` notes to self are never touched.
 - **Studio**: hide the `<!-- ax-quote ... -->` range and show a link back to `route` (`#reader/<textId>?at=<blockId>`).
-- **Export**: preserve `<!-- ax-quote ... -->` in Markdown exports, and strip them in rendered Word/EPUB/PDF exports.
+- **Export**: strip `<!-- ax-quote ... -->` in Word, EPUB, Print PDF, and default Markdown exports; keep them in Markdown exports when `preserveQuoteMarkers: true` (**Quote links: Kept** on the Export screen) is chosen for bringing a draft back in.
 
 ---
 

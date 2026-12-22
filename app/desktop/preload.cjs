@@ -8,6 +8,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const MENU_ACTION_CHANNEL = 'desktop:menu-action';
 const UPDATE_PROGRESS_CHANNEL = 'desktop:update-progress';
+const MEMORY_ADDED_CHANNEL = 'desktop:memory-added';
 const ALLOWED_MENU_ACTIONS = new Set([
   'navigate',
   'go-back',
@@ -18,6 +19,7 @@ const ALLOWED_MENU_ACTIONS = new Set([
   'open-settings',
   'new-manuscript',
   'focus-mode-changed',
+  'fullscreen-changed',
   'import-status',
   'command',
 ]);
@@ -31,6 +33,24 @@ const desktopApi = Object.freeze({
   openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),
   chooseFolder: (from) => ipcRenderer.invoke('desktop:choose-folder', String(from || '')),
   switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
+  getQuickNoteShortcut: () => ipcRenderer.invoke('desktop:get-quick-note-shortcut'),
+  setQuickNoteShortcut: (opts) => ipcRenderer.invoke('desktop:set-quick-note-shortcut', opts && typeof opts === 'object' ? { enabled: Boolean(opts.enabled), accelerator: typeof opts.accelerator === 'string' ? opts.accelerator : '' } : { enabled: false, accelerator: '' }),
+  openQuickNote: () => ipcRenderer.invoke('desktop:open-quick-note'),
+  onMemoryAdded: (listener) => {
+    if (typeof listener !== 'function') return () => {};
+    const wrapped = (_event, payload) => {
+      const id = payload && typeof payload.id === 'string' ? payload.id : '';
+      try {
+        listener(Object.freeze({ id }));
+      } catch {
+        // Isolate page listener errors.
+      }
+    };
+    ipcRenderer.on(MEMORY_ADDED_CHANNEL, wrapped);
+    return () => {
+      ipcRenderer.removeListener(MEMORY_ADDED_CHANNEL, wrapped);
+    };
+  },
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
   downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
   openDownloadedUpdate: () => ipcRenderer.invoke('desktop:open-downloaded-update'),
@@ -633,10 +653,25 @@ window.addEventListener('drop', (e) => {
 });
 
 // ---------- 5. Focus Full Screen & Menu actions ----------
+function applyMacPlatformClass() {
+  if (process.platform !== 'darwin') return;
+  const root = document.documentElement;
+  if (root) root.classList.add('desktop-mac');
+}
+applyMacPlatformClass();
+window.addEventListener('DOMContentLoaded', applyMacPlatformClass);
+
 function applyFocusModeClass(active) {
   const root = document.documentElement;
   if (!root) return;
   root.classList.toggle('desktop-focus-mode', Boolean(active));
+  window.dispatchEvent(new Event('resize'));
+}
+
+function applyFullscreenClass(active) {
+  const root = document.documentElement;
+  if (!root) return;
+  root.classList.toggle('desktop-fullscreen', Boolean(active));
   window.dispatchEvent(new Event('resize'));
 }
 
@@ -696,6 +731,10 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
     }
     case 'focus-mode-changed': {
       applyFocusModeClass(Boolean(payload.active));
+      break;
+    }
+    case 'fullscreen-changed': {
+      applyFullscreenClass(Boolean(payload.active));
       break;
     }
     case 'import-status': {

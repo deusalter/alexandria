@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 import { resolveStarterLibraryPath } from '../server/starters.mjs';
+import { buildApplicationMenuTemplate } from '../desktop/menu.mjs';
 import { createRunner } from './ui-harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -133,7 +134,46 @@ await runner.check('packaging: RELEASE.md covers unsigned warnings, signing secr
   assert.match(doc, /APPLE_ID/);
   assert.match(doc, /Check for Updates/i);
   assert.match(doc, /update-config\.json/);
+  assert.match(doc, /Privacy & Security/i);
+  assert.match(doc, /Open Anyway/i);
+  assert.match(doc, /xattr -cr/);
   assert.ok(!/C:\\Users\\[^\\]+/i.test(doc), 'RELEASE.md must never contain a personal home-folder path');
+});
+
+await runner.check('packaging: macOS menu conventions and macos-desktop.yml workflow triggers', async () => {
+  const macMenu = buildApplicationMenuTemplate({ platform: 'darwin', isPackaged: true });
+  assert.equal(macMenu[0].label, 'Alexandria');
+  assert.ok(macMenu[0].submenu.some((i) => i.label === 'Settings…' && i.accelerator === 'CmdOrCtrl+,'));
+  const fileMenu = macMenu.find((m) => m.label === 'File');
+  assert.ok(fileMenu.submenu.some((i) => i.label === 'Reveal Archive in Finder'));
+  const goMenu = macMenu.find((m) => m.label === 'Go');
+  assert.ok(goMenu.submenu.some((i) => i.label === 'Back' && i.accelerator === 'Cmd+['));
+  const viewMenu = macMenu.find((m) => m.label === 'View');
+  assert.ok(viewMenu.submenu.some((i) => i.accelerator === 'Ctrl+Command+F'));
+
+  const ghDir = path.join(REPO_ROOT, '.github');
+  if (!fs.existsSync(ghDir)) return;
+  const macWf = await fsp.readFile(path.join(ghDir, 'workflows', 'macos-desktop.yml'), 'utf8');
+  assert.match(macWf, /workflow_dispatch:/);
+  assert.match(macWf, /release\/\*\*/);
+  assert.ok(!/pull_request:/m.test(macWf), 'macOS workflow must not run on every pull request');
+  assert.match(macWf, /macos-latest/);
+  assert.match(macWf, /macos-dmg-proof\.mjs/);
+  assert.match(macWf, /macos-screenshots/);
+
+  const mainSrc = await fsp.readFile(path.join(APP_DIR, 'desktop', 'main.mjs'), 'utf8');
+  assert.ok(mainSrc.includes('html.desktop-mac #finder .fi-field'), 'macOS CSS must clear traffic lights for Search .fi-field');
+  assert.ok(mainSrc.includes('html.desktop-mac body.graph-wide #head'), 'macOS CSS must disable #head drag region in whole-window graph');
+
+  const welcomeCss = await fsp.readFile(path.join(APP_DIR, 'desktop', 'welcome', 'welcome.css'), 'utf8');
+  const welcomePreload = await fsp.readFile(path.join(APP_DIR, 'desktop', 'welcome-preload.cjs'), 'utf8');
+  assert.ok(welcomeCss.includes('html.desktop-mac .drag-strip') && welcomeCss.includes('-webkit-app-region: drag'), 'macOS setup window CSS must define a draggable top strip');
+  assert.ok(welcomePreload.includes('desktop-mac'), 'macOS setup preload must mark html.desktop-mac');
+
+  const besideSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'studio', 'beside.js'), 'utf8');
+  const agentsSeeSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', 'agents-see.js'), 'utf8');
+  assert.ok(besideSrc.includes("keyLabel('Alt B')"), 'Studio beside close tooltip must format Alt B via keyLabel');
+  assert.ok(agentsSeeSrc.includes("keyLabel('Ctrl C')"), 'Agents copy toast must format Ctrl C via keyLabel');
 });
 
 await runner.check('packaging: starters.mjs resolves starter-library in packaged resources/ when excluded from app.asar', async () => {
@@ -272,14 +312,23 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
 
       const setupPage = await appInst.firstWindow({ timeout: 45000 });
       await setupPage.locator('#path-input').waitFor({ state: 'visible', timeout: 30000 });
+      await setupPage.waitForFunction(
+        () => Boolean(document.getElementById('path-input')?.value.trim()),
+        null,
+        { timeout: 20000 }
+      );
       await setupPage.fill('#path-input', archiveDir);
       await setupPage.waitForFunction(
-        () => document.getElementById('open-btn') && !document.getElementById('open-btn').disabled,
+        () => {
+          const btn = document.getElementById('open-btn');
+          const status = document.getElementById('folder-status');
+          return Boolean(btn && !btn.disabled && status && /new archive folder/i.test(status.textContent || ''));
+        },
         null,
         { timeout: 20000 }
       );
 
-      const mainWinPromise = appInst.waitForEvent('window', { timeout: 45000 });
+      const mainWinPromise = appInst.waitForEvent('window', { timeout: 60000 });
       await setupPage.click('#open-btn');
       const mainPage = await mainWinPromise;
 

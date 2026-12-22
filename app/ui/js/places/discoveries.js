@@ -9,8 +9,9 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
-import { join, leaf, readFor, settleLeaf, wholeOf } from '../mind/join.js';
+import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
+import { pile } from '../mind/pile.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
@@ -72,7 +73,20 @@ const lookers = () => {
   const can = known.settings?.supportedAgents;
   return can ? AGENTS.filter(a => can.includes(a)) : AGENTS;
 };
+/** The agents that can answer when you contest their thought. */
+const answerers = () => {
+  const can = known.settings?.answerAgents || known.settings?.supportedAgents;
+  return can ? AGENTS.filter(a => can.includes(a)) : AGENTS;
+};
 const here = () => state.route && state.route.surface === 'discovery';
+const writingHere = () => {
+  const a = document.activeElement;
+  return Boolean(
+    document.querySelector('.th-slip:not([hidden])') ||
+    (a && a.matches && a.matches('.th-slip textarea, .ix-find')) ||
+    document.querySelector('.ix-find')?.value,
+  );
+};
 /* Your notes say nothing when you change them or what agents may read: coming back here, they are looked at again. */
 let away = false;
 on('route', () => (away ||= !here()));
@@ -84,38 +98,104 @@ function comeBack() {
 }
 const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
 on('archive:changed', () => {
-  if (known.items) load().then(() => here() && !(looking && onLook()) && redraw());
+  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw());
 });
 
+const current = d => known.items?.find(x => x.id === d.id) || d;
+let saving = Promise.resolve();
+
 async function answer(d, verdict, reason) {
+  d = current(d);
   const was = { status: d.status, response: d.response };
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   redraw();
+  const req = api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
+  saving = saving.then(() => req).catch(() => {});
   try {
-    const saved = await api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
-    if (saved && saved.discovery) Object.assign(d, saved.discovery);
+    const saved = await req;
+    if (saved && saved.discovery) {
+      Object.assign(d, saved.discovery);
+      const cur = current(d);
+      if (cur !== d) Object.assign(cur, saved.discovery);
+    }
   } catch (e) {
     Object.assign(d, was);
+    const cur = current(d);
+    if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
   if (here()) redraw();
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
-let answering = null;
+let answering = null; // { id, agent, text, ctrl }
+let answerLetGoBy = 0;
 async function hear(d) {
-  answering = d.id;
-  redraw();
-  try {
-    await lookWhenAsked();
-    const said = await api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/answer`, { agent: d.agent });
-    if (said.answer && said.discovery) Object.assign(d, said.discovery);
-    else toast(whyNot(said));
-  } catch (e) {
-    toast(e.data?.reason || e.data?.ceilingReached ? whyNot(e.data) : agentName(d.agent) + ' could not answer. Try again.');
+  d = current(d);
+  if (answering) {
+    if (answering.id !== d.id) toast(agentName(answering.agent) + ' is still answering another discovery.');
+    return;
   }
-  answering = null;
-  if (here()) redraw();
+  const onThis = () => here() && state.route.arg === d.id;
+  const ctrl = new AbortController();
+  const run = (answering = { id: d.id, agent: d.agent, text: '', ctrl });
+  if (onThis()) redraw();
+  try {
+    await saving;
+    await lookWhenAsked();
+    if (answering !== run || ctrl.signal.aborted || current(d).status !== 'contested') return;
+    await askServer(
+      `/api/discoveries/${encodeURIComponent(d.id)}/answer`,
+      { agent: d.agent },
+      {
+        ctrl,
+        otherwise: 'delta',
+        letGoBy: answerLetGoBy,
+        onEvent(kind, data) {
+          if (answering !== run) return true;
+          if (kind === 'delta') {
+            const chunk = typeof data === 'string' ? data : data?.text || '';
+            if (chunk) {
+              run.text += chunk;
+              if (onThis()) {
+                const live = document.querySelector('.th-answer-live');
+                if (live) {
+                  live.textContent = run.text;
+                  const box = live.closest('.th-talk');
+                  if (box) {
+                    box.style.setProperty('--all', box.scrollHeight + 'px');
+                    box.scrollTop = box.scrollHeight;
+                  }
+                } else redraw();
+              }
+            }
+            return false;
+          }
+          if (kind === 'done') {
+            if (data?.answer && data?.discovery) {
+              Object.assign(d, data.discovery);
+              const cur = known.items?.find(x => x.id === d.id);
+              if (cur && cur !== d) Object.assign(cur, data.discovery);
+            } else if (!data?.aborted) toast(whyNot(data || {}));
+            return true;
+          }
+          return false;
+        },
+        onFail(msg) {
+          if (answering === run) toast(msg || agentName(d.agent) + ' could not answer. Try again.');
+        },
+        unfinished() {
+          if (answering === run && !ctrl.signal.aborted) toast(agentName(d.agent) + ' stopped before finishing.');
+        },
+      },
+    );
+  } catch (e) {
+    if (!ctrl.signal.aborted) toast(agentName(d.agent) + ' could not answer. Try again.');
+  }
+  if (answering === run) {
+    answering = null;
+    if (onThis()) redraw();
+  }
 }
 const whyNot = said =>
   said.ceilingReached
@@ -320,33 +400,51 @@ function one(page, d) {
     acts = h(
       'div',
       { class: 'th-acts' },
-      answering === d.id
-        ? h('span', { class: 'th-verdict', role: 'status' }, agentName(d.agent) + ' is answering')
+      answering?.id === d.id
+        ? [
+            h('span', { class: 'th-verdict', role: 'status' }, agentName(d.agent) + ' is answering'),
+            b('Stop', () => {
+              const cur = answering;
+              answering = null;
+              answerLetGoBy = performance.now() + 5000;
+              cur?.ctrl.abort();
+              redraw();
+            }),
+          ]
         : [h('span', { class: 'th-verdict', role: 'status' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
   }
-  const said =
+  const theirs = d.answers || [];
+  const talk =
     d.response && d.response.text
       ? [
           h('p', { class: 'th-reply mk-you' }, d.response.text),
-          d.status === 'contested' && !(d.answers || []).length && lookers().includes(d.agent) && answering !== d.id
-            ? h(
-                'div',
-                { class: 'th-acts' },
-                b(`Let ${agentName(d.agent)} answer`, () => hear(d)),
-              )
-            : null,
-          ...(d.answers || []).map(a =>
+          ...theirs.map(a =>
             h(
               'div',
               { class: 'th-answer mk-agent', 'data-agent': a.agent },
               h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
             ),
           ),
+          answering?.id === d.id && answering.text
+            ? h(
+                'div',
+                { class: 'th-answer mk-agent', 'data-agent': d.agent, 'aria-live': 'polite' },
+                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, answering.text)),
+              )
+            : null,
         ]
       : null;
-  const el = join(d, { below: [said, acts].flat(), arriving });
+  const ask =
+    talk && d.status === 'contested' && !theirs.length && answerers().includes(d.agent) && answering?.id !== d.id
+      ? h(
+          'div',
+          { class: 'th-acts' },
+          b(`Let ${agentName(d.agent)} answer`, () => hear(d)),
+        )
+      : null;
+  const el = join(d, { talk, below: [ask, acts].flat(), arriving });
   page.append(
     el,
     foot(
@@ -364,16 +462,11 @@ function one(page, d) {
   );
   onKey(['ArrowLeft', '['], () => step(-1));
   onKey(['ArrowRight', ']'], () => step(1));
-  keepSettled(el, d.nodes);
+  keepLevel(el, d.nodes);
 }
 /** Keeps a join level while its pages are read, faces load and the window changes. */
-function keepSettled(el, nodes) {
-  el.settle();
-  document.fonts.ready.then(el.settle);
-  const faces = () => (el.isConnected ? el.settle() : document.fonts.removeEventListener('loadingdone', faces));
-  document.fonts.addEventListener('loadingdone', faces);
-  const watch = new ResizeObserver(() => (el.isConnected ? el.settle() : watch.disconnect()));
-  watch.observe(el);
+function keepLevel(el, nodes) {
+  keepSettled(el, el.settle);
   fetchPages(el, nodes);
 }
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
@@ -521,48 +614,60 @@ function choose(page) {
   for (const k in wanted) if (!sources.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
   const chosen = (known.settings && known.settings.agent) || store.get('lastAgent', 'claude'),
     agent = lookers().includes(chosen) ? chosen : lookers()[0];
+  const things = sources.map(w =>
+    isFolder(w.id)
+      ? { id: w.id, name: w.title }
+      : { id: w.id, name: w.short || w.title, by: w.author, cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm },
+  );
+  const canvas = threads();
+  /* What you chose is joined to the middle, as the two sides of a discovery are. */
+  const tie = () => {
+    if (!canvas.isConnected) return;
+    const all = canvas.parentElement.getBoundingClientRect(),
+      m = start.getBoundingClientRect();
+    canvas.setAttribute('width', all.width);
+    canvas.setAttribute('height', all.height);
+    canvas.replaceChildren();
+    const below = m.top > left.getBoundingClientRect().bottom, // in a narrow window
+      centre = m.left + m.width / 2;
+    for (const p of [left, right]) {
+      const r = p.chosen() && p.chosen().getBoundingClientRect(),
+        box = p.getBoundingClientRect(),
+        y = r && r.top + r.height / 2;
+      if (!r || y < box.top || y > box.bottom) continue;
+      if (below)
+        thread(
+          canvas,
+          p === left ? Math.min(r.right + 9, centre - 8) : Math.max(r.left - 9, centre + 8), // each on its own side
+          y,
+          centre,
+          m.top - 4,
+          p === left ? 'l' : 'r',
+          centre,
+        );
+      else if (p === left) thread(canvas, r.right + 9, y, m.left - 2, m.top + m.height / 2, 'l');
+      else thread(canvas, r.left - 9, y, m.right + 2, m.top + m.height / 2, 'r');
+    }
+  };
   const side = k => {
-    const el = h('article', { class: 'leaf ' + k }),
-      list = h('div', { class: 'pick', role: 'radiogroup', 'aria-label': k === 'l' ? 'On the left' : 'On the right' });
-    const draw = focus => {
-      el.style.setProperty('--cloth', clothOf(wanted[k]) || 'transparent');
-      list.replaceChildren(
-        ...[null, ...sources].map(w => {
-          const id = w && w.id,
-            on = id === wanted[k];
-          return h(
-            'button',
-            {
-              type: 'button',
-              role: 'radio',
-              'aria-checked': String(on),
-              tabindex: on ? '0' : '-1',
-              class: [on && 'on', isFolder(id) && 'mk-you'].filter(Boolean).join(' ') || null,
-              onclick: () => {
-                wanted[k] = id;
-                draw(true);
-              },
-            },
-            w ? w.short || w.title : known.folders.length ? 'Anything' : 'Any book',
-          );
-        }),
-      );
-      const on = list.querySelector('.on');
-      if (focus) on.focus({ preventScroll: true });
-      if (on.scrollIntoViewIfNeeded) on.scrollIntoViewIfNeeded(false);
-    };
-    list.addEventListener('keydown', e => {
-      const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-      if (!s) return;
-      e.preventDefault();
-      const all = [null, ...sources.map(w => w.id)];
-      wanted[k] = all[(all.indexOf(wanted[k]) + s + all.length) % all.length];
-      draw(true);
+    const el = pile({
+      side: k,
+      label: k === 'l' ? 'On the left' : 'On the right',
+      any: known.folders.length ? 'Anything' : 'Any book',
+      things,
+      on: wanted[k],
+      choose(id) {
+        wanted[k] = id;
+        canvas.replaceChildren();
+        Promise.allSettled([...el.children].flatMap(x => x.getAnimations()).map(x => x.finished)).then(tie);
+      },
     });
-    el.append(list);
-    draw();
+    el.addEventListener('scroll', tie);
     return el;
   };
+  const left = side('l'),
+    right = side('r'),
+    start = b('Look between them', () => startLook(agent), 'main big');
   const who =
     lookers().length > 1 &&
     h(
@@ -588,23 +693,22 @@ function choose(page) {
   page.append(
     h(
       'section',
-      { class: 'join choosing' },
-      side('l'),
-      h(
-        'div',
-        { class: 'thought' },
-        h('h1', { class: 'th-title' }, 'Discoveries'),
-        h(
-          'div',
-          { class: 'th-acts col' },
-          b('Look between them', () => startLook(agent), 'main big'),
-          who,
-        ),
-      ),
-      side('r'),
+      { class: 'join choosing', 'data-agent': agent },
+      left,
+      h('div', { class: 'thought' }, h('h1', { class: 'th-title' }, 'Discoveries'), h('div', { class: 'th-acts col' }, start, who)),
+      right,
+      canvas,
     ),
     foot(null),
   );
+  const settle = () => {
+    left.settle();
+    right.settle();
+    tie();
+  };
+  settle();
+  for (const p of [left, right]) if (p.chosen()) p.chosen().scrollIntoView({ block: 'nearest' });
+  keepSettled(canvas.parentElement, settle);
   if (known.items.length) onKey(['Escape'], () => go('#discovery'));
 }
 /** The looking itself is on screen, not another discovery. */

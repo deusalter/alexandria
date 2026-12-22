@@ -14,6 +14,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
+import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
@@ -29,6 +30,11 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
+import {
+  recordHistoryActivity,
+  startHistoryScheduler,
+  stopHistoryScheduler,
+} from './history/engine.mjs';
 import {
   ensureDiscoveryScheduler,
   recordArchiveActivity,
@@ -61,6 +67,8 @@ function resolveServerToken(explicitToken) {
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
+  if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
+  if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
   if (pathname === '/api/drafts' || pathname.startsWith('/api/drafts/')) return ['manuscripts'];
@@ -184,6 +192,9 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
             recordArchiveActivity(resolvedArchiveDir);
+            if (!parsedUrl.pathname.startsWith('/api/history')) {
+              recordHistoryActivity(resolvedArchiveDir);
+            }
           }
           const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
           const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
@@ -294,12 +305,25 @@ export async function startServer({
     throw err;
   }
   attachArchiveEvents(resolvedArchiveDir);
+  const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
+    isBusy: () => archiveIndex.isColdIndexing(),
+    onAutoMerged: async () => {
+      if (!archiveIndex.closed) {
+        await archiveIndex.sync({ force: true }).catch(() => {});
+      }
+    },
+  });
+  if (syncMonitor && syncMonitor.readyPromise) {
+    await syncMonitor.readyPromise.catch(() => {});
+  }
   ensureBackupScheduler(resolvedArchiveDir);
   ensureDiscoveryScheduler(resolvedArchiveDir);
+  startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     closeEventStreams(resolvedArchiveDir);
@@ -344,6 +368,7 @@ export async function startServer({
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
+          await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
           await archiveIndex.stopColdWorker().catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
         } finally {
