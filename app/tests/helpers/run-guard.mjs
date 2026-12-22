@@ -13,6 +13,25 @@ export const DEFAULT_CPU_FULL_THRESHOLD = 0.95;
 export const DEFAULT_CPU_FULL_MS = 10_000;
 export const DEFAULT_MAX_WAIT_MS = 180_000;
 
+const KNOWN_BROWSER_SUITES = new Set([
+  'data-cold-index.mjs',
+  'export-csl.mjs',
+  'export-pdf-resilience.mjs',
+  'export-pdf.mjs',
+  'export-routes.mjs',
+  'graph-real.mjs',
+  'harness.mjs',
+  'notes-overwrite.mjs',
+  'reader-set.mjs',
+  'security.mjs',
+  'speed-budget.mjs',
+  'studio-draft.mjs',
+  'studio-editor.mjs',
+]);
+
+const BROWSER_SOURCE_RE =
+  /\b(?:launchBrowser|openBare|openStudio|openReader|runGraphHosted|runGraphRest|playwright-core|_electron|exportPdf|renderPdf)\b|from\s+['"][^'"]*(?:playwright|export\/pdf)|['"]playwright['"]|format:\s*['"]pdf['"]/;
+
 export function readWindowsCommittedMemory() {
   if (process.platform !== 'win32') return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -22,12 +41,15 @@ export function readWindowsCommittedMemory() {
       ['-NoProfile', '-NonInteractive', '-Command', cmd],
       { encoding: 'utf8', timeout: 5000, windowsHide: true },
       (err, stdout) => {
-        if (err || !stdout) { resolve(null); return; }
+        if (err || !stdout) {
+          resolve({ error: err ? err.message : 'empty output' });
+          return;
+        }
         const parts = stdout.trim().split(/\s+/);
         const committed = Number(parts[0]);
         const limit = Number(parts[1]);
         if (!Number.isFinite(committed) || !Number.isFinite(limit) || committed < 0 || limit <= 0) {
-          resolve(null);
+          resolve({ error: 'unexpected output' });
           return;
         }
         resolve({ committed, limit, ratio: committed / limit });
@@ -36,13 +58,14 @@ export function readWindowsCommittedMemory() {
   });
 }
 
-export function isBrowserSuite(file) {
-  return (
-    file.startsWith('ui-') ||
-    file === 'harness.mjs' ||
-    file === 'export-pdf-resilience.mjs' ||
-    file === 'security.mjs'
-  );
+export function isBrowserSuite(file, dir = '') {
+  if (file.startsWith('ui-') || file.startsWith('desktop-') || KNOWN_BROWSER_SUITES.has(file)) return true;
+  if (!dir) return false;
+  try {
+    return BROWSER_SOURCE_RE.test(fs.readFileSync(path.join(dir, file), 'utf8'));
+  } catch {
+    return false;
+  }
 }
 
 function defaultIsAlive(pid) {
@@ -58,6 +81,7 @@ export function createSlotQueue({
   dir,
   limit,
   staleMs = 360_000,
+  heartbeatMs = Math.max(1000, Math.min(30_000, Math.floor(staleMs / 4))),
   pid = process.pid,
   label = 'suites',
   pollMs = 300,
@@ -67,34 +91,84 @@ export function createSlotQueue({
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = console.log,
 }) {
-  const held = new Set();
+  const held = new Map(); // file -> ownerTag
   let told = false;
+  let seq = 0;
+  let beat = null;
   const maxSlots = Math.max(1, Number(limit) || 1);
+
+  function parseOwnerPid(raw) {
+    return Number(String(raw || '').trim().split(':')[0]);
+  }
 
   function isFree(file) {
     try {
       const age = now() - fs.statSync(file).mtimeMs;
-      const owner = Number(fs.readFileSync(file, 'utf8').trim());
-      if (age > staleMs) return true;
+      const owner = parseOwnerPid(fs.readFileSync(file, 'utf8'));
       if (!owner) return age > 5000;
-      return !isAlive(owner);
+      if (!isAlive(owner)) return true;
+      return age > staleMs;
     } catch (e) {
       return e && e.code === 'ENOENT';
     }
   }
 
+  function refreshHeld() {
+    const t = new Date(now());
+    for (const file of held.keys()) {
+      try { fs.utimesSync(file, t, t); } catch {}
+    }
+  }
+
+  function ensureHeartbeat() {
+    if (beat || heartbeatMs <= 0) return;
+    beat = setInterval(refreshHeld, heartbeatMs);
+    if (typeof beat.unref === 'function') beat.unref();
+  }
+
+  function stopHeartbeat() {
+    if (beat && held.size === 0) {
+      clearInterval(beat);
+      beat = null;
+    }
+  }
+
+  function clearIfFree(file) {
+    const claim = `${file}.claim`;
+    try {
+      if (fs.existsSync(claim) && now() - fs.statSync(claim).mtimeMs > 5000) fs.rmSync(claim, { force: true });
+    } catch {}
+    try {
+      fs.writeFileSync(claim, String(pid), { flag: 'wx' });
+    } catch {
+      return false;
+    }
+    try {
+      if (!isFree(file)) return false;
+      fs.rmSync(file, { force: true });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      try { fs.rmSync(claim, { force: true }); } catch {}
+    }
+  }
+
   function release(file) {
     if (!file) return;
+    const tag = held.get(file);
     held.delete(file);
+    stopHeartbeat();
+    if (!tag) return;
     try {
-      if (fs.readFileSync(file, 'utf8').trim() === String(pid)) fs.rmSync(file, { force: true });
+      if (fs.readFileSync(file, 'utf8').trim() === tag) fs.rmSync(file, { force: true });
     } catch {
       /* already gone */
     }
   }
 
   function releaseAll() {
-    for (const file of [...held]) release(file);
+    for (const file of [...held.keys()]) release(file);
   }
 
   async function acquire() {
@@ -102,13 +176,15 @@ export function createSlotQueue({
     for (;;) {
       for (let i = 0; i < maxSlots; i++) {
         const file = path.join(dir, String(i));
+        const tag = `${pid}:${++seq}:${Math.random().toString(36).slice(2, 8)}`;
         try {
-          if (fs.existsSync(file) && isFree(file)) fs.rmSync(file, { force: true });
-          fs.writeFileSync(file, String(pid), { flag: 'wx' });
+          if (fs.existsSync(file) && isFree(file)) clearIfFree(file);
+          fs.writeFileSync(file, tag, { flag: 'wx' });
         } catch {
           continue;
         }
-        held.add(file);
+        held.set(file, tag);
+        ensureHeartbeat();
         return file;
       }
       if (!told) {
@@ -119,7 +195,7 @@ export function createSlotQueue({
     }
   }
 
-  return { acquire, release, releaseAll, held };
+  return { acquire, release, releaseAll, refreshHeld, held };
 }
 
 function cpuTotals(list) {
@@ -161,6 +237,7 @@ export function createResourceGuard({
   let lastCommit = null;
   let lastCommitAt = -Infinity;
   let inFlightCommit = null;
+  let commitWarned = false;
 
   async function getCommit(t) {
     if (!readCommit || !(maxCommitRatio > 0 && maxCommitRatio <= 1)) return null;
@@ -168,12 +245,20 @@ export function createResourceGuard({
     if (!inFlightCommit) {
       inFlightCommit = Promise.resolve()
         .then(() => readCommit())
-        .catch(() => null)
+        .catch((err) => ({ error: err && err.message ? err.message : 'failed' }))
         .then((val) => {
-          lastCommit = val;
+          if (val && val.error) {
+            if (!commitWarned) {
+              commitWarned = true;
+              log(`note: committed-memory check skipped (${val.error}); using RAM and CPU guards`);
+            }
+            lastCommit = null;
+          } else {
+            lastCommit = val;
+          }
           lastCommitAt = now();
           inFlightCommit = null;
-          return val;
+          return lastCommit;
         });
     }
     return inFlightCommit;

@@ -163,7 +163,7 @@ for (let round = 1; round <= repeat; round++) {
       let place = null;
       try {
         if (!process.env.CI) {
-          if (isBrowserSuite(file)) browserPlace = await browserPlaces.acquire();
+          if (isBrowserSuite(file, DIR)) browserPlace = await browserPlaces.acquire();
           place = await generalPlaces.acquire();
           await resourceGuard.waitForResources();
         }

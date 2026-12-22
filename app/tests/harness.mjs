@@ -153,13 +153,26 @@ await check('waits hold out on GitHub, and give up when told to on your computer
 await check('run-guard caps browser slots across worktrees, clears dead PIDs, waits for RAM/commit/CPU up to the cap, and skips on CI', async () => {
   assert.equal(DEFAULT_BROWSER_PLACES, 4);
   assert.equal(DEFAULT_MAX_COMMIT_RATIO, 0.85);
-  assert.equal(isBrowserSuite('ui-reader-page.mjs'), true);
-  assert.equal(isBrowserSuite('harness.mjs'), true);
-  assert.equal(isBrowserSuite('old-archive.mjs'), false);
+  for (const b of [
+    'ui-reader-page.mjs', 'data-cold-index.mjs', 'graph-real.mjs', 'notes-overwrite.mjs', 'speed-budget.mjs',
+    'desktop-archives.mjs', 'desktop-note.mjs', 'desktop-packaging.mjs', 'desktop-shell.mjs',
+    'desktop-studio.mjs', 'desktop-updates-icons.mjs', 'reader-set.mjs', 'studio-draft.mjs',
+    'studio-editor.mjs', 'export-pdf.mjs', 'export-routes.mjs', 'harness.mjs', 'security.mjs',
+  ]) {
+    assert.equal(isBrowserSuite(b, DIR), true, `${b} must count as a browser suite`);
+  }
+  assert.equal(isBrowserSuite('old-archive.mjs', DIR), false);
+  assert.equal(isBrowserSuite('router.mjs', DIR), false);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-guard-test-'));
   try {
-    // 1. Shared slot queue clears dead PIDs and makes a 3rd caller wait until one releases.
+    // 0. Source detection catches a future non-ui suite that launches a browser.
+    fs.writeFileSync(path.join(tmp, 'future-browser.mjs'), 'import { launchBrowser } from "./ui-harness.mjs";\n');
+    fs.writeFileSync(path.join(tmp, 'future-plain.mjs'), 'console.log("ok");\n');
+    assert.equal(isBrowserSuite('future-browser.mjs', tmp), true);
+    assert.equal(isBrowserSuite('future-plain.mjs', tmp), false);
+
+    // 1. Shared slot queue clears dead PIDs safely under contention and keeps a live slot past staleMs via heartbeat.
     const slotDir = path.join(tmp, 'browser-slots');
     fs.mkdirSync(slotDir, { recursive: true });
     fs.writeFileSync(path.join(slotDir, '0'), '999999'); // dead process left behind
@@ -168,8 +181,8 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
     const q1 = createSlotQueue({ dir: slotDir, limit: 2, pid: 1001, label: 'browser suites', pollMs: 10, jitterMs: 0, isAlive: (p) => livePids.has(p), log: (m) => logs.push(m) });
     const q2 = createSlotQueue({ dir: slotDir, limit: 2, pid: 1002, label: 'browser suites', pollMs: 10, jitterMs: 0, isAlive: (p) => livePids.has(p), log: (m) => logs.push(m) });
     const q3 = createSlotQueue({ dir: slotDir, limit: 2, pid: 1003, label: 'browser suites', pollMs: 10, jitterMs: 0, isAlive: (p) => livePids.has(p), log: (m) => logs.push(m) });
-    const s1 = await q1.acquire();
-    const s2 = await q2.acquire();
+    const [s1, s2] = await Promise.all([q1.acquire(), q2.acquire()]);
+    assert.notEqual(s1, s2, 'two concurrent waiters clearing a dead slot must never hold the same slot');
     let gotThird = false;
     const p3 = q3.acquire().then((f) => { gotThird = true; return f; });
     await new Promise((r) => setTimeout(r, 35));
@@ -180,6 +193,20 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
     assert.equal(gotThird, true);
     q2.release(s2);
     q3.release(s3);
+
+    // 1b. Live holder's heartbeat keeps its slot even after waiting/running longer than staleMs.
+    const hbDir = path.join(tmp, 'hb-slots');
+    const hb1 = createSlotQueue({ dir: hbDir, limit: 1, staleMs: 60, heartbeatMs: 15, pid: 2001, pollMs: 10, jitterMs: 0, isAlive: () => true, log: () => {} });
+    const hb2 = createSlotQueue({ dir: hbDir, limit: 1, staleMs: 60, heartbeatMs: 15, pid: 2002, pollMs: 10, jitterMs: 0, isAlive: () => true, log: () => {} });
+    const h1 = await hb1.acquire();
+    let stolen = false;
+    const waitHb2 = hb2.acquire().then((f) => { stolen = true; return f; });
+    await new Promise((r) => setTimeout(r, 110)); // > staleMs (60 ms)
+    assert.equal(stolen, false, 'live holder must keep its slot past staleMs while heartbeating');
+    hb1.release(h1);
+    const h2 = await waitHb2;
+    assert.equal(stolen, true);
+    hb2.release(h2);
 
     // 2. Resource guard waits while memory < 8 GB free and resumes once memory rises, logging one line.
     let clock = 0;
@@ -244,8 +271,23 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
 
     if (process.platform === 'win32') {
       const liveCommit = await readWindowsCommittedMemory();
-      assert.ok(liveCommit && liveCommit.limit > 0 && liveCommit.committed >= 0 && liveCommit.ratio >= 0, `unexpected Windows commit sample: ${JSON.stringify(liveCommit)}`);
+      assert.ok(liveCommit && !liveCommit.error && liveCommit.limit > 0 && liveCommit.committed >= 0 && liveCommit.ratio >= 0, `unexpected Windows commit sample: ${JSON.stringify(liveCommit)}`);
     }
+
+    // 2c. Failed committed-memory query warns once and does not block.
+    const warnLogs = [];
+    const warnGuard = createResourceGuard({
+      minFreeBytes: 8 * 1024 ** 3,
+      commitPollMs: 0,
+      freemem: () => 20 * 1024 ** 3,
+      readCommit: async () => ({ error: 'timeout' }),
+      cpus: () => [{ times: { user: 100, nice: 0, sys: 0, idle: 900, irq: 0 } }],
+      log: (m) => warnLogs.push(m),
+    });
+    assert.deepEqual(await warnGuard.waitForResources(), { waited: false, timedOut: false });
+    assert.deepEqual(await warnGuard.waitForResources(), { waited: false, timedOut: false });
+    assert.equal(warnLogs.length, 1);
+    assert.match(warnLogs[0], /committed-memory check skipped/);
 
     // 3. Resource guard waits when CPU has been >= 95% full for 10 s, and goes on anyway after 3 minutes.
     clock = 0;
