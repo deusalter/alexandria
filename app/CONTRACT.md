@@ -121,7 +121,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/manuscripts` | `{ title, kind: 'novel'|'essay' }` | `{ manuscript }` |
 | `PATCH /api/manuscripts/:id` | `{ title?, byline?, targetWords?, dayTarget?, targetDate?, style?, beside? }` (`targetDate`: a day like `2027-03-01`, or `null`) | `{ manuscript }` |
 | `GET /api/manuscripts/:id/draft` | | `{ manuscript, texts: { "<nn>": { text, rev } }, nextN, undo: { revs, state } or null }` |
-| `PUT /api/manuscripts/:id/draft` | `{ base: { "<nn>": rev }, order: [{ part, title } or { n, title, summary?, target? }], texts: { "<nn>": text } }` (`texts` carries only changed chapters; at most 64 MB). Optional `came: [{ how: 'pasted'\|'quoted'\|'suggested'\|'restored', words }]`: words that came in whole since the last save | `{ manuscript, revs, words, version? }`, or 409 `{ error, changed: { "<nn>": { text, rev } } }` and nothing written |
+| `PUT /api/manuscripts/:id/draft` | `{ base: { "<nn>": rev }, order: [{ part, title } or { n, title, summary?, target? }], texts: { "<nn>": text } }` (`texts` carries only changed chapters; at most 64 MB). Optional `came: [{ how: 'pasted'\|'quoted'\|'suggested'\|'restored', words, kept?: true }]`: words that came in whole since the last save, `kept` when from a version | `{ manuscript, revs, words, version? }`, or 409 `{ error, changed: { "<nn>": { text, rev } } }` and nothing written |
 | `GET /api/manuscripts/:id/days` | `?from=&to=` (days) | `{ today, words, before, days: [{ day, written, out, came?, elsewhere?, untold?, began? }], target }`, oldest first, only days with something to tell (see Writing days below) |
 | `PUT /api/manuscripts/:id/undo` | `{ revs, state }` (at most 4 MB) | `{ ok }` |
 | `GET /api/manuscripts/:id/versions` | | `[{ id, at, name, auto, words, chapters }]`, newest first |
@@ -315,13 +315,13 @@ What was written on each day, for each manuscript. A line of `days/<year>.jsonl`
 `{"id":"2026-12-22-3f9c01ab","day":"2026-12-22","written":612,"out":140,"came":{"pasted":900},"elsewhere":35,"before":11400,"from":"2026-12-22T08:02:11.000Z","at":"2026-12-22T21:40:03.000Z"}`
 
 - `written` and `out`: words you added and took away, by hand. A sitting is measured against the text as it stood when you sat down: a word typed and mended is one word, and a paragraph or phrase that only moved is none, also between chapters. A sitting ends as for versions, after 30 minutes.
-- `came`: words that came in whole. `pasted` and `restored` (a version, a chapter from the trash, an undo) count from more than 250 words at a time; smaller ones are yours. `quoted` and `suggested` (taken from an agent) count always.
+- `came`: words that came in whole. `pasted` and `restored` (a chapter from the trash, an undo) count from more than 250 words at a time; smaller ones are yours. `quoted`, `suggested` (taken from an agent) and what a version brings back count always.
 - `elsewhere`: how many words longer a chapter was than the app had left it. Another program changed it, and nobody can say whose words they are.
 - `before`: only on the first line of a manuscript, the words that stood there when the record began. An imported draft is all `before`.
 - `day` is the day where you are. Over midnight a new line begins. `from` and `at` are the first and the last save of the line; by them a version finds its day in any time zone.
 - `id` is the day and a mark of the computer. A computer writes only its own lines, so two copies of the file are joined line by line in a sync; of one line with the same `id` and `from`, the later `at` counts. Lines nobody can read are left as they are.
 - The file is written after the save has been answered. When it cannot be read or written, writing goes on and nothing is said.
-- In the answer, `began: { n, words }` holds the first words of that day and their chapter. They are read from the versions, never kept. A day no line knows is worked out from the versions too, as `untold: { added, out }`: there typing and pasting cannot be told apart.
+- In the answer, `began: { n, words }` holds the first words of that day and their chapter. They are read from the versions, never kept, and `words` is `null` on a day when words came in whole: nobody can say then that the first ones were yours. A day no line knows is worked out from the versions too, as `untold: { added, out }`: there typing and pasting cannot be told apart.
 - `target` is `null` until you set one, else `{ words, by, day, left, days, aDay }`: `days` are those left until `by` with today, and `aDay` the share of each, which stands still while you write. After `by` both are `null`.
 - Words saved through `PUT /api/manuscripts/:msId/chapters/:n` are not counted.
 

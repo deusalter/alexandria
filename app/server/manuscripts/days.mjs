@@ -72,9 +72,9 @@ const plus = (a, b) => { for (const [k, n] of Object.entries(b || {})) if (whole
 const measured = (s) => tally([...s.base.values()], [...s.now.values()]);
 function settle(s) { const t = measured(s); s.done.written += t.added; s.done.out += t.out; s.base = new Map(s.now); }
 
-/** What a caller says about words that came in whole: [{ how, words }]. Nonsense is passed over: it may never stop a save. */
+/** What a caller says about words that came in whole: [{ how, words, kept? }], kept when they are from a version. Nonsense is passed over: it may never stop a save. */
 export function readCame(raw) {
-  return (Array.isArray(raw) ? raw.slice(0, 1000) : []).filter((c) => c && CAME.includes(c.how) && Number.isInteger(c.words) && c.words > (SMALL_IS_YOURS.has(c.how) ? PAGE_WORDS : 0)).map(({ how, words }) => ({ how, words }));
+  return (Array.isArray(raw) ? raw.slice(0, 1000) : []).filter((c) => c && CAME.includes(c.how) && Number.isInteger(c.words) && c.words > (SMALL_IS_YOURS.has(c.how) && c.kept !== true ? PAGE_WORDS : 0)).map(({ how, words }) => ({ how, words }));
 }
 
 const queues = new Map();
@@ -122,7 +122,7 @@ async function note(archiveDir, msId, key, { changes = [], came = [], restored =
 // Every sitting begins with a version, so what lies between two of them was done in the sitting that began with the first.
 // They never change, so it is worked out once.
 const between = new Map(), KEPT = 5000;
-// began: when the record begins, and empty: whether the manuscript was empty then. -> { before, sittings: [{ at, added, out, began, n }] }
+// began: when the record begins, and empty: whether the manuscript was empty then. -> { before, sittings: [{ at, until, added, out, began, n }] }
 async function fromVersions(archiveDir, msId, { began, empty, current }) {
   const dir = manuscriptVersionsDir(archiveDir, msId), textDir = manuscriptVersionsTextDir(archiveDir, msId), list = [];
   for (const e of await listDirSafe(dir)) {
@@ -148,7 +148,7 @@ async function fromVersions(archiveDir, msId, { began, empty, current }) {
       const t = tally(parts.map((p) => p[1]), parts.map((p) => p[2])); told = { ...t, n: t.began ? parts.find((p) => p[2].includes(t.began))?.[0] ?? null : null };
       if (key && whole) { if (between.size >= KEPT) between.clear(); between.set(key, told); }
     }
-    if (told.added || told.out) sittings.push({ at: list[i].at, ...told });
+    if (told.added || told.out) sittings.push({ at: list[i].at, until: list[i + 1]?.at ?? null, ...told });
   }
   return { before, sittings };
 }
@@ -173,11 +173,12 @@ export async function writingDays(archiveDir, msId, draft, { from = null, to = n
     const d = at(l.day); d.written += whole(l.written); d.out += whole(l.out); if (whole(l.elsewhere)) d.elsewhere = (d.elsewhere || 0) + whole(l.elsewhere);
     const c = l.came && typeof l.came === 'object' ? plus({}, Object.fromEntries(CAME.map((k) => [k, l.came[k]]))) : {}; if (Object.keys(c).length) d.came = plus(d.came || {}, c);
   }
-  // A sitting whose beginning lies in a line is counted there; the versions add only the words it began with.
+  // A sitting some of which was noted is counted there, though it may have begun with a chapter moved or named, which is
+  // no writing and has no line. The versions add only the words it began with.
   for (const s of old.sittings) {
-    const line = lines.findLast((l) => l.from <= s.at && s.at <= l.at), d = at(line ? line.day : dayOf(Date.parse(s.at)));
+    const line = lines.find((l) => s.at <= l.at && (!s.until || l.from < s.until)), d = at(line ? line.day : dayOf(Date.parse(s.at)));
     if (!line) { d.untold ||= { added: 0, out: 0 }; d.untold.added += s.added; d.untold.out += s.out; }
-    if (s.began && !d.began && (d.written || d.untold)) d.began = { n: s.n, words: s.began };
+    if (s.began && !d.began && (d.written || d.untold)) d.began = { n: s.n, words: d.came || d.elsewhere ? null : s.began };     // where words came in whole, nobody can say these are yours
   }
   const today = dayOf(now), words = [...current.values()].reduce((n, t) => n + wordsIn(t), 0), mine = all.get(today), net = mine ? mine.written - mine.out + Object.values(mine.came || {}).reduce((a, b) => a + b, 0) + (mine.elsewhere || 0) + (mine.untold ? mine.untold.added - mine.untold.out : 0) : 0;
   const days = [...all.values()].filter((d) => (d.written || d.out || d.came || d.elsewhere || d.untold) && (!from || d.day >= from) && (!to || d.day <= to)).sort((a, b) => (a.day < b.day ? -1 : 1));
