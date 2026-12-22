@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import { startServer } from '../server/index.mjs';
@@ -365,6 +366,171 @@ async function run() {
       assert.ok(res.total >= 10, `Expected >= 10 matches for "white whale" in dev-archive, got ${res.total}`);
       assert.ok(res.hits.length > 0 && res.hits[0].block, 'Expected exact block id on dev-archive search hit');
       assert.ok(res.tookMs < searchLimit, `Search took ${res.tookMs} ms on 10 books (limit ${searchLimit} ms)`);
+    });
+
+    // 10. Non-Latin scripts (Russian, Korean, Japanese, Greek), contractions/hyphens, and pagination past 1,200 hits
+    await check('Russian, Korean, Japanese, Greek, contractions, hyphenated words, and pagination past 1,200 hits work cleanly', async () => {
+      const mRes = await authFetch(`${base}/api/memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: '2026-12-22',
+          title: 'Multilingual Entry',
+          body: "Российский ёж и майский ветер. 한국어 도서관과 바다. 日本語の図書館とがっこうの本. Ο λόγος και ἀλήθεια. We don't test well-known tides with a standalone t letter.",
+        }),
+      });
+      assert.equal(mRes.status, 201);
+
+      for (const word of ['ёж', 'майский', '한국어', '바다', '図書館', 'がっこう', 'λόγος', 'ἀλήθεια']) {
+        const res = await (await authFetch(`${base}/api/search?q=${encodeURIComponent(word)}`)).json();
+        assert.ok(res.total >= 1, `Expected search hit for ${word}, got total=${res.total}`);
+        const hit = res.hits[0];
+        assert.ok(hit.snippet.some(([, isMatch]) => isMatch), `Expected highlighted match snippet for ${word}`);
+      }
+
+      // Contraction "don't" must highlight "don't" as a phrase and never highlight standalone "t"
+      const dontRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent("don't")}`)).json();
+      assert.ok(dontRes.total >= 1, "Expected hit for don't");
+      const matchedTexts = dontRes.hits[0].snippet.filter(([, m]) => m).map(([s]) => s.toLowerCase());
+      assert.ok(matchedTexts.some((s) => s.includes("don't")), `Expected don't highlight, got ${JSON.stringify(matchedTexts)}`);
+      assert.ok(!matchedTexts.includes('t'), `Contraction must not highlight standalone 't', got ${JSON.stringify(matchedTexts)}`);
+
+      // Hyphenated word "well-known" matches as a compound phrase, and partial "well-kno" matches as a prefix
+      const hyphRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('well-known')}`)).json();
+      assert.ok(hyphRes.total >= 1, 'Expected hit for well-known');
+      assert.ok(
+        hyphRes.hits[0].snippet.some(([s, m]) => m && s.toLowerCase().includes('well-known')),
+        'Expected well-known highlighted as one match'
+      );
+      const hyphPartRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('well-kno')}`)).json();
+      assert.ok(hyphPartRes.total >= 1, 'Expected hit for partial hyphenated well-kno');
+      assert.ok(
+        hyphPartRes.hits[0].snippet.some(([s, m]) => m && s.toLowerCase().includes('well-known')),
+        'Expected well-known highlighted for partial query well-kno'
+      );
+
+      // Japanese unspaced book hits alongside exact memory hits, sentence-start CJK prefix,
+      // find-within-a-book for Japanese, and NFD-decomposed Russian and Latin text
+      const tmpI18n = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-search-i18n-'));
+      try {
+        await ensureArchiveLayout(tmpI18n);
+        const writeI18nBook = async (id, title, short, author, chId, chTitle, blocks) => {
+          const dir = path.join(tmpI18n, 'books', id);
+          await atomicWriteJson(path.join(dir, 'meta.json'), { id, title, short, author, year: 2020 });
+          await atomicWriteJson(path.join(dir, 'text', '001.json'), {
+            id: chId,
+            n: 1,
+            title: chTitle,
+            blocks: blocks.map((text, bi) => ({ id: `${chId}:${bi + 1}`, n: bi + 1, text })),
+            footnotes: [],
+          });
+        };
+
+        await writeI18nBook('w-jp1', 'Tokyo Notes', 'Tokyo', 'Author One', 't-jp1-1', 'Opening', [
+          '東京は大きいです。私は図書館で本を読みます。',
+        ]);
+        await writeI18nBook('w-jp2', 'City Index', 'City', 'Author Two', 't-jp2-1', 'Places', [
+          '場所、図書館、東京。',
+        ]);
+        // Long chapter (> 1,500 chars before the Japanese passage) to verify library search past the 520-char excerpt
+        await writeI18nBook('w-jp3', 'Long English Preface', 'Long Preface', 'Author Four', 't-jp3-1', 'Deep Chapter', [
+          'Opening English remarks repeated to push the Japanese sentence well past the five-hundred-twenty character excerpt limit. '.repeat(14),
+          '遠い旅の途中で私は図書館を見つけました。',
+        ]);
+        await createMemoryEntry(tmpI18n, { date: '2026-12-23', title: '図書館', body: '図書館' });
+        await writeI18nBook('w-nfd', 'Decomposed Script', 'NFD', 'Author Three', 't-nfd-1', 'NFD', [
+          'Мой край родной, ёлка и йод. Ο λόγος και ἀλήθεια. がっこうの本。'.normalize('NFD'),
+          'We met at the café and ordered a crème brûlée.'.normalize('NFD'),
+          "We read the morning papers before we're ready to sail.",
+        ]);
+        await writeI18nBook('w-read', 'Read Only', 'Read Only', 'Author Five', 't-read-1', 'Morning', [
+          'We read the morning papers at anchor.',
+        ]);
+
+        // Pre-populate an older schema_version=4 index (as built by master before NFC normalization)
+        // to verify opening an existing library automatically rebuilds and finds NFD Russian, Greek, and kana.
+        await fs.mkdir(path.join(tmpI18n, '.alexandria'), { recursive: true });
+        const oldDb = new DatabaseSync(path.join(tmpI18n, '.alexandria', 'index.db'));
+        oldDb.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('schema_version', '4');");
+        oldDb.close();
+
+        // Exact memory hit must not hide unspaced Japanese book hits, including deep inside long chapters
+        const libAll = await searchArchive(tmpI18n, { q: '図書館' });
+        assert.ok(libAll.counts.memory >= 1, `Expected memory hit for 図書館, got ${JSON.stringify(libAll.counts)}`);
+        assert.equal(libAll.counts.passage, 3, `Expected 3 book passage hits for 図書館 (including deep chapter), got ${JSON.stringify(libAll.counts)}`);
+
+        const libPassages = await searchArchive(tmpI18n, { q: '図書館', kind: 'passage' });
+        assert.equal(libPassages.total, 3, `Expected 3 passage hits for 図書館, got ${libPassages.total}`);
+        assert.ok(libPassages.hits.some((h) => h.workId === 'w-jp1'), 'Expected unspaced book hit w-jp1 for 図書館');
+        const deepHit = libPassages.hits.find((h) => h.workId === 'w-jp3');
+        assert.ok(deepHit, 'Expected unspaced Japanese hit past 520 chars in w-jp3');
+        assert.equal(deepHit.block, 't-jp3-1:2', `Expected deep block t-jp3-1:2, got ${deepHit.block}`);
+        assert.ok(deepHit.snippet.some(([s, m]) => m && s === '図書館'), 'Expected 図書館 highlighted in deep chapter');
+
+        // Find-within-a-book (order=reading) for unspaced Japanese
+        const libRead = await searchArchive(tmpI18n, { q: '図書館', workId: 'w-jp1', order: 'reading' });
+        assert.equal(libRead.total, 1, `Expected 1 reading-order hit for 図書館 in w-jp1, got ${libRead.total}`);
+        assert.ok(libRead.hits[0].snippet.some(([s, m]) => m && s === '図書館'), 'Expected 図書館 highlighted in reading order');
+
+        // Sentence-start CJK prefix + punctuation-delimited CJK both match
+        const tokyo = await searchArchive(tmpI18n, { q: '東京' });
+        assert.equal(tokyo.total, 2, `Expected 2 hits for 東京, got ${tokyo.total}`);
+
+        // NFD-decomposed Russian (край, йод), Greek (λόγος), kana (がっこう), and Latin (crème on block 2)
+        for (const nfdWord of ['край', 'йод', 'λόγος', 'がっこう']) {
+          const r = await searchArchive(tmpI18n, { q: nfdWord });
+          assert.equal(r.total, 1, `Expected 1 hit for NFD ${nfdWord} after v4->v5 upgrade, got ${r.total}`);
+          assert.ok(r.hits[0].snippet.some(([, m]) => m), `Expected highlight for NFD ${nfdWord}`);
+        }
+        const creme = await searchArchive(tmpI18n, { q: 'crème' });
+        assert.equal(creme.total, 1, `Expected 1 hit for NFD crème, got ${creme.total}`);
+        assert.equal(creme.hits[0].block, 't-nfd-1:2', `Expected block t-nfd-1:2 for crème, got ${creme.hits[0].block}`);
+        assert.ok(
+          creme.hits[0].snippet.some(([s, m]) => m && s.normalize('NFC').toLowerCase() === 'crème'),
+          `Expected crème highlighted on NFD text, got ${JSON.stringify(creme.hits[0].snippet)}`
+        );
+
+        // Contraction `we're` must match only `we're` and never match or highlight "We read"
+        const wereRes = await searchArchive(tmpI18n, { q: "we're" });
+        assert.equal(wereRes.total, 1, `Expected 1 hit for we're (not "We read"), got ${wereRes.total}`);
+        assert.equal(wereRes.hits[0].workId, 'w-nfd');
+        const wereMarks = wereRes.hits[0].snippet.filter(([, m]) => m).map(([s]) => s.toLowerCase());
+        assert.deepEqual(wereMarks, ["we're"], `Expected only we're highlighted, got ${JSON.stringify(wereMarks)}`);
+      } finally {
+        await fs.rm(tmpI18n, { recursive: true, force: true }).catch(() => {});
+      }
+
+      // Pagination across and past DIVERSITY_WINDOW (1,200) must not repeat or skip any hit
+      const tmpPag = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-search-pag-'));
+      try {
+        await fs.mkdir(path.join(tmpPag, 'notes'), { recursive: true });
+        const lines = [];
+        for (let i = 1; i <= 1250; i++) {
+          lines.push(JSON.stringify({
+            id: `a-pag-${String(i).padStart(4, '0')}`,
+            workId: `w-p${(i % 5) + 1}`,
+            target: `t-p${(i % 5) + 1}-1:1`,
+            date: '2026-01-01',
+            kind: 'note',
+            quote: `pagtoken item ${i}`,
+            note: `pagtoken unique note ${i}`,
+          }));
+        }
+        await fs.writeFile(path.join(tmpPag, 'notes', 'w-pag.jsonl'), lines.join('\n') + '\n', 'utf8');
+
+        const seen = new Set();
+        for (let off = 1160; off < 1250; off += 30) {
+          const page = await searchArchive(tmpPag, { q: 'pagtoken', offset: off, limit: 30 });
+          assert.equal(page.total, 1250, `Expected total=1250 at offset ${off}, got ${page.total}`);
+          for (const h of page.hits) {
+            assert.ok(!seen.has(h.id), `Duplicate hit ${h.id} across 1,200-hit boundary (offset ${off})`);
+            seen.add(h.id);
+          }
+        }
+        assert.equal(seen.size, 90, `Expected 90 unique hits across offsets 1160..1249, got ${seen.size}`);
+      } finally {
+        await fs.rm(tmpPag, { recursive: true, force: true }).catch(() => {});
+      }
     });
   } finally {
     if (srv) await srv.close().catch(() => {});

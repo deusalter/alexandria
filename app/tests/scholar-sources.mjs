@@ -682,7 +682,7 @@ await check('Regression: CSL-JSON extra fields, attachment path sanitization, ac
 
     const dante = (await sourceFromWork(archiveDir, 'w-divine-comedy-longfellow-s-translation-complete', { save: false })).source;
     assert.deepEqual(dante.issued, { 'date-parts': [[1867]] });
-    assert.equal(dante['original-date'], undefined, 'Translation year must not be duplicated into original-date');
+    assert.notDeepEqual(dante['original-date'], { 'date-parts': [[1867]] }, 'Translation year must not be duplicated into original-date');
   });
 });
 

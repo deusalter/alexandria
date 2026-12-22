@@ -10,9 +10,11 @@ import { createLabels } from './labels.js';
 import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from './text.js';
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
 import { createRest } from '../../rest.js';
-import { HOSTED, hosted } from '../../hosted.js';
+import { HOSTED } from '../../hosted.js';
+import { yours } from '../../yours.js';
+import { ring } from './yours.js';
 
-const A = window.ALEXANDRIA;
+const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the land; your notes are the ring (yours.js)
 const Q = new URLSearchParams(location.search);
 const REDUCED = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) || Q.get('reduced') === '1';
 const NMAX = 20000;  // the shared corpus generator stops at 20 000 records (design/shared/graph.js)
@@ -140,6 +142,7 @@ async function boot() {
   };
   window.__planet = { W, S, R, C, AG, get L() { return L; }, pickAt: (x, y) => pickAt(x, y), recP: (i) => recP(i), timings: W.timings, buildMs: performance.now() - tb };
   console.log(`[planet] n=${W.N} edges=${W.E} massifs=${W.C} summits=${W.heads.length} routes=${W.routes.length} seas=${W.seas.length} land=${(W.landShare * 100).toFixed(0)}% build ${(performance.now() - tb).toFixed(0)} ms`, JSON.stringify(W.timings));
+  mine.place(ring({ S, C, reduced: REDUCED }), { after: canvas, sched });
   if (HOSTED) app = joinApp();
   writeChrome(); buildLegend(); buildColumn();
   home(true);
@@ -401,7 +404,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && performance.now() - downAt[2] < 500) { S.spin = null; clickAt(e.clientX, e.clientY); }
   downAt = null;
 });
-canvas.addEventListener('dblclick', (e) => { const p = pickAt(e.clientX, e.clientY); if (app && p.node !== undefined) app.opened(p.node); });
+canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); if (app && p.node !== undefined) app.opened(p.node); });
 canvas.addEventListener('pointerleave', () => { S.mx = S.my = undefined; S.hoverDirty = true; });
 
 // ------------------------------------------------------------------ zoom bands
@@ -537,39 +540,175 @@ function pushSeg(pa, pb, d0, w, style, param, c, a) {
   X[o] = pa[0]; X[o + 1] = pa[1]; X[o + 2] = pb[0]; X[o + 3] = pb[1]; X[o + 4] = d0; X[o + 5] = w * dfac((pa[2] + pb[2]) / 2); X[o + 6] = style; X[o + 7] = param;
   X[o + 8] = c[0]; X[o + 9] = c[1]; X[o + 10] = c[2]; X[o + 11] = a; X[o + 12] = pa[3]; X[o + 13] = pb[3];
 }
-// a polyline of world points, cut at the near plane
-function screenPolyline(P) {
-  const out = []; let prev = null, prevW = null, prevHid = false; const nz = C.near * 1.05; const E = C.Ew, sheet = S.morph > 0.5;
-  for (const q of P) {
-    const p = proj(q);
+// Scratch buffers for zero-allocation screen projection of polylines (bit-for-bit identical to C.project).
+let spCap = 1024;
+let spX = new Float64Array(spCap), spY = new Float64Array(spCap), spZ = new Float64Array(spCap), spN = new Float64Array(spCap), spOk = new Uint8Array(spCap);
+let spSegIdx = new Int32Array(spCap), spSegD = new Float64Array(spCap), spSegDf = new Float64Array(spCap);
+function growSp(need) {
+  while (spCap < need) spCap *= 2;
+  const nx = new Float64Array(spCap), ny = new Float64Array(spCap), nz = new Float64Array(spCap), nn = new Float64Array(spCap), no = new Uint8Array(spCap);
+  nx.set(spX); ny.set(spY); nz.set(spZ); nn.set(spN); no.set(spOk);
+  spX = nx; spY = ny; spZ = nz; spN = nn; spOk = no;
+  spSegIdx = new Int32Array(spCap); spSegD = new Float64Array(spCap); spSegDf = new Float64Array(spCap);
+}
+function ensureLB(extra) {
+  const need = (LB.n + extra) * 14;
+  if (need <= LB.arr.length) return;
+  let cap = LB.arr.length;
+  while (cap < need) cap *= 2;
+  const n2 = new Float32Array(cap);
+  n2.set(LB.arr);
+  LB.arr = n2;
+}
+// a polyline of world points (either flat Float32Array[3*i] or Array<[x,y,z]>), cut at the near plane
+let spVisCount = 0;
+function screenPolylineFlat(P, count) {
+  const flat = P instanceof Float32Array;
+  const len = count != null ? count : (flat ? (P.length / 3) | 0 : P.length);
+  if (len * 3 + 4 > spCap) growSp(len * 3 + 4);
+  let outN = 0, visN = 0;
+  let hasPrev = false, prevZ = 0, prevWx = 0, prevWy = 0, prevWz = 0, prevHid = false;
+  const nz = C.near * 1.05, sheet = S.morph > 0.5, clip = S.plateClip;
+  const Ew = C.Ew, E0 = Ew[0], E1 = Ew[1], E2 = Ew[2];
+  const F = C.F, F0 = F[0], F1 = F[1], F2 = F[2];
+  const R = C.R, R0 = R[0], R1 = R[1], R2 = R[2];
+  const U = C.U, U0 = U[0], U1 = U[1], U2 = U[2];
+  const T = C.T, T0 = T[0], T1 = T[1], T2 = T[2];
+  const fpx = C.fpx, vcx = S.vcx, vcy = S.vcy, cA = C.A, cB = C.B, cDist = C.dist, cZS = C.ZS;
+  const horBase = 0.004 * cDist, rBase = 1 + cZS;
+  for (let i = 0; i < len; i++) {
+    let qx, qy, qz;
+    if (flat) { const b = i * 3; qx = P[b]; qy = P[b + 1]; qz = P[b + 2]; }
+    else { const q = P[i]; qx = q[0]; qy = q[1]; qz = q[2]; }
+    const dx = qx - E0, dy = qy - E1, dz = qz - E2;
     // beyond the horizon the line goes behind the world: break it there (no interpolation toward a point that is not seen)
     let hid = false;
-    if (!sheet) { const ql = Math.hypot(q[0], q[1], q[2]); if (((q[0] - E[0]) * q[0] + (q[1] - E[1]) * q[1] + (q[2] - E[2]) * q[2]) / ql > 0.004 * C.dist + 0.03 * Math.max(0, ql - 1 - C.ZS)) hid = true; }
-    else if (S.plateClip) { const T = C.T; const qt = q[0] * T[0] + q[1] * T[1] + q[2] * T[2]; const rx = q[0] - T[0] * qt, ry = q[1] - T[1] * qt, rz = q[2] - T[2] * qt; if (rx * rx + ry * ry + rz * rz > 3.56) hid = true; }
-    if (hid || prevHid) { out.push(hid ? null : (p[2] >= nz ? p : null)); prev = p; prevW = q; prevHid = hid; continue; }
-    if (prev) {
-      if (prev[2] < nz && p[2] < nz) out.push(null);
-      else if (prev[2] < nz || p[2] < nz) { const t = (nz - prev[2]) / (p[2] - prev[2]); const c = proj([prevW[0] + (q[0] - prevW[0]) * t, prevW[1] + (q[1] - prevW[1]) * t, prevW[2] + (q[2] - prevW[2]) * t]); if (prev[2] < nz) out.push(null, c, p); else out.push(c, null); }
-      else out.push(p);
-    } else out.push(p[2] >= nz ? p : null);
-    prev = p; prevW = q; prevHid = false;
-  }
-  return out;
-}
-function pushPolyline(P, w, style, param, c, a, halo, keep) {
-  const sp = screenPolyline(P);
-  const run = (wid, st, col, al) => {
-    let d = 0;
-    for (let k = 0; k < sp.length - 1; k++) {
-      const pa = sp[k], pb = sp[k + 1]; if (!pa || !pb) continue;
-      const L0 = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
-      if (L0 < 900 && !((pa[0] < -300 && pb[0] < -300) || (pa[0] > S.W + 300 && pb[0] > S.W + 300) || (pa[1] < -300 && pb[1] < -300) || (pa[1] > S.H + 300 && pb[1] > S.H + 300))) pushSeg(pa, pb, d, wid, st, param, col, al);
-      d += L0;
+    if (!sheet) {
+      const ql = Math.sqrt(qx * qx + qy * qy + qz * qz);
+      const over = ql > rBase ? ql - rBase : 0;
+      if ((dx * qx + dy * qy + dz * qz) > (horBase + 0.03 * over) * ql) hid = true;
+    } else if (clip) {
+      const qt = qx * T0 + qy * T1 + qz * T2;
+      const rx = qx - T0 * qt, ry = qy - T1 * qt, rz = qz - T2 * qt;
+      if (rx * rx + ry * ry + rz * rz > 3.56) hid = true;
     }
-  };
-  if (halo) run(w + halo, 0, BONE, a * 0.5);
-  run(w, style, c, a);
-  if (keep) keep.push(sp);
+    if (hid) {
+      spOk[outN++] = 0;
+      hasPrev = true; prevZ = 0; prevWx = qx; prevWy = qy; prevWz = qz; prevHid = true;
+      continue;
+    }
+    const zc = F0 * dx + F1 * dy + F2 * dz;
+    const iz = zc > 1e-9 ? zc : 1e-9;
+    const kp = fpx / iz;
+    const px = vcx + (R0 * dx + R1 * dy + R2 * dz) * kp;
+    const py = vcy - (U0 * dx + U1 * dy + U2 * dz) * kp;
+    const pn = (cA * zc + cB) / iz;
+    if (prevHid) {
+      if (zc >= nz) { spX[outN] = px; spY[outN] = py; spZ[outN] = zc; spN[outN] = pn; spOk[outN++] = 1; visN++; }
+      else { spOk[outN++] = 0; }
+      hasPrev = true; prevZ = zc; prevWx = qx; prevWy = qy; prevWz = qz; prevHid = false;
+      continue;
+    }
+    if (hasPrev) {
+      if (prevZ < nz && zc < nz) {
+        spOk[outN++] = 0;
+      } else if (prevZ < nz || zc < nz) {
+        const t = (nz - prevZ) / (zc - prevZ);
+        const cx = prevWx + (qx - prevWx) * t - E0, cy = prevWy + (qy - prevWy) * t - E1, cz = prevWz + (qz - prevWz) * t - E2;
+        const czc = F0 * cx + F1 * cy + F2 * cz;
+        const ciz = czc > 1e-9 ? czc : 1e-9;
+        const ckp = fpx / ciz;
+        const cpx = vcx + (R0 * cx + R1 * cy + R2 * cz) * ckp;
+        const cpy = vcy - (U0 * cx + U1 * cy + U2 * cz) * ckp;
+        const cpn = (cA * czc + cB) / ciz;
+        if (prevZ < nz) {
+          spOk[outN++] = 0;
+          spX[outN] = cpx; spY[outN] = cpy; spZ[outN] = czc; spN[outN] = cpn; spOk[outN++] = 1; visN++;
+          spX[outN] = px; spY[outN] = py; spZ[outN] = zc; spN[outN] = pn; spOk[outN++] = 1; visN++;
+        } else {
+          spX[outN] = cpx; spY[outN] = cpy; spZ[outN] = czc; spN[outN] = cpn; spOk[outN++] = 1; visN++;
+          spOk[outN++] = 0;
+        }
+      } else {
+        spX[outN] = px; spY[outN] = py; spZ[outN] = zc; spN[outN] = pn; spOk[outN++] = 1; visN++;
+      }
+    } else if (zc >= nz) {
+      spX[outN] = px; spY[outN] = py; spZ[outN] = zc; spN[outN] = pn; spOk[outN++] = 1; visN++;
+    } else {
+      spOk[outN++] = 0;
+    }
+    hasPrev = true; prevZ = zc; prevWx = qx; prevWy = qy; prevWz = qz; prevHid = false;
+  }
+  spVisCount = visN;
+  return outN;
+}
+function pushPolyline(P, w, style, param, c, a, halo, keep, haloAlpha, count) {
+  const nSp = screenPolylineFlat(P, count);
+  if (nSp < 2 || spVisCount < 2) {
+    if (keep) keep.push({ pts: new Float32Array(0), len: 0 });
+    return;
+  }
+  const maxW = S.W + 300, maxH = S.H + 300, liftOn = C.lift > 0.05, cDist = C.dist;
+  let segN = 0, d = 0;
+  for (let k = 0; k < nSp - 1; k++) {
+    if (!spOk[k] || !spOk[k + 1]) continue;
+    const ax = spX[k], ay = spY[k], bx = spX[k + 1], by = spY[k + 1];
+    const sdx = bx - ax, sdy = by - ay;
+    const L0 = Math.sqrt(sdx * sdx + sdy * sdy);
+    if (L0 < 900 && !((ax < -300 && bx < -300) || (ax > maxW && bx > maxW) || (ay < -300 && by < -300) || (ay > maxH && by > maxH))) {
+      let df = 1;
+      if (liftOn) {
+        const zm = (spZ[k] + spZ[k + 1]) * 0.5;
+        df = cDist / (zm > 1e-9 ? zm : 1e-9);
+        if (df < 0.6) df = 0.6; else if (df > 1.45) df = 1.45;
+      }
+      spSegIdx[segN] = k;
+      spSegD[segN] = d;
+      spSegDf[segN] = df;
+      segN++;
+    }
+    d += L0;
+  }
+  if (segN > 0) {
+    ensureLB((halo ? 2 : 1) * segN);
+    const X = LB.arr;
+    if (halo) {
+      const hw = w + halo, ha = haloAlpha != null ? haloAlpha : a * 0.5;
+      const b0 = BONE[0], b1 = BONE[1], b2 = BONE[2];
+      let o = LB.n * 14;
+      for (let i = 0; i < segN; i++) {
+        const k = spSegIdx[i];
+        X[o] = spX[k]; X[o + 1] = spY[k]; X[o + 2] = spX[k + 1]; X[o + 3] = spY[k + 1];
+        X[o + 4] = spSegD[i]; X[o + 5] = hw * spSegDf[i]; X[o + 6] = 0; X[o + 7] = param;
+        X[o + 8] = b0; X[o + 9] = b1; X[o + 10] = b2; X[o + 11] = ha;
+        X[o + 12] = spN[k]; X[o + 13] = spN[k + 1];
+        o += 14;
+      }
+      LB.n += segN;
+    }
+    {
+      const c0 = c[0], c1 = c[1], c2 = c[2];
+      let o = LB.n * 14;
+      for (let i = 0; i < segN; i++) {
+        const k = spSegIdx[i];
+        X[o] = spX[k]; X[o + 1] = spY[k]; X[o + 2] = spX[k + 1]; X[o + 3] = spY[k + 1];
+        X[o + 4] = spSegD[i]; X[o + 5] = w * spSegDf[i]; X[o + 6] = style; X[o + 7] = param;
+        X[o + 8] = c0; X[o + 9] = c1; X[o + 10] = c2; X[o + 11] = a;
+        X[o + 12] = spN[k]; X[o + 13] = spN[k + 1];
+        o += 14;
+      }
+      LB.n += segN;
+    }
+  }
+  if (keep) {
+    if (segN === 0) { keep.push({ pts: new Float32Array(0), len: 0 }); return; }
+    const xy = new Float32Array(nSp * 2);
+    for (let i = 0; i < nSp; i++) {
+      if (spOk[i]) { xy[i * 2] = spX[i]; xy[i * 2 + 1] = spY[i]; }
+      else { xy[i * 2] = NaN; xy[i * 2 + 1] = NaN; }
+    }
+    keep.push({ pts: xy, len: nSp });
+  }
 }
 function pushMarkP(p, size, shape, c, a, fill, ring = 0) {
   if (p[2] < C.near * 1.05) return;
@@ -604,7 +743,27 @@ function relationsOf(i) {
 }
 const routeP3 = (r) => {
   const key = C.ZS.toFixed(6) + '|' + BIAS.toFixed(7) + '|' + (S.morph > 0 ? C.T.join(',') + S.morph : '');
-  if (r.p3key !== key) { r.p3 = r.pts.map((d, q) => lp(d, r.pe[q], C.ZS * 0.02)); r.p3key = key; }
+  if (r.p3key !== key) {
+    const pts = r.pts, pe = r.pe, n = pts.length;
+    if (!r.p3 || r.p3.length !== n * 3) r.p3 = new Float32Array(n * 3);
+    const out = r.p3, lift = C.ZS * 0.02;
+    if (S.morph <= 0) {
+      const sea = W.seaLevel, zs = C.ZS, base = 1 + BIAS + lift;
+      for (let q = 0; q < n; q++) {
+        const d = pts[q], e = pe[q];
+        const rad = base + (e > sea ? e : sea) * zs;
+        const o = q * 3;
+        out[o] = d[0] * rad; out[o + 1] = d[1] * rad; out[o + 2] = d[2] * rad;
+      }
+    } else {
+      for (let q = 0; q < n; q++) {
+        const p = lp(pts[q], pe[q], lift);
+        const o = q * 3;
+        out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2];
+      }
+    }
+    r.p3key = key;
+  }
   return r.p3;
 };
 // the view's radius on the globe (for queries)
@@ -631,21 +790,19 @@ function buildScene() {
     const cnt = r.byYear[yk];
     const w = (1.35 + 0.55 * Math.log2(1 + cnt)) * (1 - 0.25 * S.wRegion - 0.35 * S.wGround) * (hot ? 1.3 : 1) * (S.mode === 'orbit' ? 0.85 : 1);
     const P = routeP3(r);
-    pushPolyline(P, w + 2.4, 0, 0, BONE, al * 0.85, 0);
-    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, ROAD, al, 0, S.routeScreen);
+    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, ROAD, al, 2.4, S.routeScreen, al * 0.85);
     S.routeScreen[S.routeScreen.length - 1].k = k;
   }
   // ---- the agent's expeditions: its own line (a crisp survey line threaded with open lozenges), only along real roads
   for (const x of a.inks) {
     const ag = agentOf(x.agent); const t = Math.min(1, (S.time - x.t0) / Math.max(0.01, x.over || 0.01));
-    let total = 0; const legsP = x.legs.map((k) => { const P = routeP3(W.routes[k]); total += P.length; return P; });
+    let total = 0; const legsP = x.legs.map((k) => { const P = routeP3(W.routes[k]); total += (P.length / 3) | 0; return P; });
     let budget = Math.ceil(total * (REDUCED ? 1 : t));
     const col = ag.inkRgb || ag.rgb;
     for (const P of legsP) {
       if (budget <= 1) break;
-      const part = P.slice(0, Math.min(P.length, budget)); budget -= part.length;
-      pushPolyline(part, 7.2, 0, 0, BONE, 0.9, 0);
-      pushPolyline(part, 3.8, 12, 0, col, 1, 0, S.inkScreen);
+      const nPts = Math.min((P.length / 3) | 0, budget); budget -= nPts;
+      pushPolyline(P, 3.8, 12, 0, col, 1, 3.4, S.inkScreen, 0.9, nPts);
     }
     if (t < 1) dirty = true;
   }
@@ -670,8 +827,9 @@ function buildScene() {
       const D = W.dirs; if (D[3 * i] * T[0] + D[3 * i + 1] * T[1] + D[3 * i + 2] * T[2] < cosR) return;
       const isHead = W.head[i] === i; const g = S.wGround;
       if (g < 0.3 && !isHead && W.deg[i] < (W.N < 2000 ? 1 : 4) && i !== focus && !S.neigh.has(i)) return;
-      const p = recP(i); if (!inInner(p[0], p[1], 20) || p[2] < C.near) return;
-      const d = W.dir(i); if (!C.visible(lp(d, W.er[i]), d)) return;
+      const d = W.dir(i), P = lp(d, W.er[i]);
+      const p = proj(P); if (!inInner(p[0], p[1], 20) || p[2] < C.near) return;
+      if (!C.visible(P, d)) return;
       budget--; S.visRecs.push(i); S.pick.push(i, p[0], p[1]);
       const sz = (4.2 + 5.5 * Math.sqrt(W.deg[i] / 40)) * (0.55 + 0.45 * (1 - g)) + g * (8 + 6 * Math.sqrt(W.deg[i] / 40)) + (isHead ? 2 : 0);
       let al = isHead ? Math.max(S.wRegion, g) : (S.wRegion * (0.35 + 0.65 * Math.min(1, W.deg[i] / 30)) + g);
@@ -736,12 +894,12 @@ function pickAt(sx, sy) {
     if (bd < 0.08) return { massif: b };
   }
   let br = -1, brd = 6;
-  if (S.wGround < 0.5) for (const sp of S.routeScreen || []) { for (let q = 1; q < sp.length; q++) { const p0 = sp[q - 1], p1 = sp[q]; if (!p0 || !p1) continue; const dd = segDist(sx, sy, p0, p1); if (dd < brd) { brd = dd; br = sp.k; } } }
+  if (S.wGround < 0.5) for (const sp of S.routeScreen || []) { const pts = sp.pts; for (let q = 1; q < sp.len; q++) { const ax = pts[(q - 1) * 2], ay = pts[(q - 1) * 2 + 1], bx = pts[q * 2], by = pts[q * 2 + 1]; if (ax !== ax || bx !== bx) continue; const dd = segDistXY(sx, sy, ax, ay, bx, by); if (dd < brd) { brd = dd; br = sp.k; } } }
   if (br >= 0) return { route: br };
   if (!d) return {};
   return { ground: d };
 }
-function segDist(px, py, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1]; const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy); }
+function segDistXY(px, py, ax, ay, bx, by) { const dx = bx - ax, dy = by - ay; const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(px - ax - t * dx, py - ay - t * dy); }
 function updateHover() {
   if (S.drag || S.spin || S.fly || Math.abs(S.tLogD - S.logD) > 0.008) { S.hoverDirty = false; setHover({}); return; }
   if (!S.hoverDirty) return; S.hoverDirty = false;
@@ -767,9 +925,10 @@ function routeTip(r) { const yk = yIdx(); return `<b>${esc(W.massifs[r.a].name)}
 function massifTip(c) { const m = W.massifs[c], yk = yIdx(), rel = W.massifRel[c]; return `<b>${esc(m.name)}</b><span>${fmt(W.massifYear[c][yk])} records · ${fmt(rel.within)} relations within, ${fmt(rel.out)} to other massifs</span><span class="k">${W.headsOf[c].filter((h) => h.peak).length} summits · click to come down over it</span>`; }
 function nodeTip(i) { const n = W.g.nodes[i]; const yr = fmtYear(n.year); return `<b class="${W.prov[i] >= 2 ? 'agent' : W.prov[i] === 1 ? 'human' : ''}">${esc(n.label)}</b><span>${TYPE_NAMES[W.type[i]]} · ${PROV_WORD[W.prov[i]]}${yr ? ' · ' + yr : ''} · ${fmt(W.deg[i])} relations</span><span class="k">click to inspect</span>`; }
 function clickAt(sx, sy) {
+  if (mine.pressed(sx, sy)) return;
   const p = pickAt(sx, sy);
   if (p.node !== undefined) { if (app) app.pressed(p.node, sx, sy); else select(p.node, false); return; }
-  if (app && (S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0)) { app.pressed(-1, sx, sy); return; }
+  if (app && (mine.held || S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0)) { app.pressed(-1, sx, sy); return; }
   if (p.massif !== undefined && (S.mode === 'orbit' || C.D > 0.65)) { const fr = frameMassif(p.massif, null); flyTo(fr.T, fr.D, fr.N); return; }
   if (p.route !== undefined) {
     const r = W.routes[p.route];
@@ -804,10 +963,10 @@ function deselect() { S.selected = -1; computeNeigh(); closeBook(); dirty = true
 let app = null;
 function pickLink(x, y) {
   let best = -1, near = 7;
-  for (const sp of S.edgeScreen || []) for (let q = 1; q < sp.length; q++) { const a = sp[q - 1], b = sp[q]; if (!a || !b) continue; const d = segDist(x, y, a, b); if (d < near) { near = d; best = sp.e; } }
+  for (const sp of S.edgeScreen || []) { const pts = sp.pts; for (let q = 1; q < sp.len; q++) { const ax = pts[(q - 1) * 2], ay = pts[(q - 1) * 2 + 1], bx = pts[q * 2], by = pts[q * 2 + 1]; if (ax !== ax || bx !== bx) continue; const d = segDistXY(x, y, ax, ay, bx, by); if (d < near) { near = d; best = sp.e; } } }
   return best;
 }
-const joinApp = () => hosted({
+const joinApp = () => mine.join({
   graph: W.g, sched, pickLink,
   choose: (i) => (i >= 0 ? select(i, false) : deselect()),
   chooseLink: (e) => { S.link = e; computeNeigh(); dirty = true; },
@@ -1010,13 +1169,21 @@ function sentenceOf(i) {
 }
 function routeScreenPoints() {
   const pts = []; if (S.wGround > 0.7) return pts;
+  const maxX = S.W + 10, maxY = S.H + 10;
   const sample = (list) => {
-    for (const sp of list || []) for (let q = 1; q < sp.length; q++) {
-      const p = sp[q - 1], b = sp[q]; if (!p || !b) continue;
-      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - p[0], b[1] - p[1]) / 6));
-      for (let s = 0; s < n; s++) {
-        const x = p[0] + (b[0] - p[0]) * s / n, y = p[1] + (b[1] - p[1]) * s / n;
-        if (x > -10 && y > -10 && x < S.W + 10 && y < S.H + 10) pts.push(x, y);
+    for (const sp of list || []) {
+      const a = sp.pts;
+      for (let q = 1; q < sp.len; q++) {
+        const ax = a[(q - 1) * 2], ay = a[(q - 1) * 2 + 1], bx = a[q * 2], by = a[q * 2 + 1];
+        if (ax !== ax || bx !== bx) continue;
+        if ((ax < -10 && bx < -10) || (ax > maxX && bx > maxX) || (ay < -10 && by < -10) || (ay > maxY && by > maxY)) continue;
+        const dx = bx - ax, dy = by - ay;
+        const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 6));
+        const inv = 1 / n;
+        for (let s = 0; s < n; s++) {
+          const x = ax + dx * s * inv, y = ay + dy * s * inv;
+          if (x > -10 && y > -10 && x < maxX && y < maxY) pts.push(x, y);
+        }
       }
     }
   };
@@ -1601,6 +1768,7 @@ function frame(now, dt, wind) {
   const mk = L.knockoutBoxes();
   R.setLabelMasks(mk.arr, mk.n);
   R.draw(S, C);
+  mine.frame(dt, wind);
   updateScrub();
   if (briefEl.classList.contains('on') && (briefT += dt) > 0.5) { briefT = 0; $('#brief pre').textContent = AG.brief(); }
   if (S.hud && (hudT += dt) > 0.25) { hudT = 0; hud(); }
@@ -1612,6 +1780,7 @@ function frame(now, dt, wind) {
 
 function isBusy() {
   if (!W || !C || !R) return true;
+  if (mine.busy()) return true;
   if (timeline.length > 0 || (S.introAt !== undefined && S.introAt !== null) || S.yearAnim) return true;
   if (Math.abs(S.year - S.yearShown) > 1e-4) return true;
   if (S.ambient || easeBusy || dirty || S.hoverDirty || (S.forceLabel || 0) > 0) return true;

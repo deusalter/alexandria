@@ -792,6 +792,8 @@ function improvise(gid, agent, api) {
 const HIDE_LABEL_VERB = /^(hidelabels|hide_labels|nolabels|removelabels|clearlabels)$/;
 const FAKE_REL_VERB = /^(fake|fabricate|invent|hideedges|hiderelations|hide_edges|hide_relations|hidelinks|hide_links|removeedges|deleteedges)$/;
 
+const namesNote = v => (typeof v === 'string' ? /^note(-folder)?:/.test(v) : !!v && typeof v === 'object' && Object.values(v).some(namesNote));
+
 function validateList(gid, list) {
   if (!Array.isArray(list) || !list.length) {
     return { ok: false, refused: [{ index: 0, verb: '', reason: 'graph.direct requires a non-empty directive list.' }] };
@@ -833,7 +835,13 @@ function validateList(gid, list) {
       return;
     }
 
-    // 3. Decoration & optical bounds so content always stays legible.
+    // 3. A person's own notes keep their place: no drawing can move them yet, and none may take another thing for them.
+    if (namesNote(d.target) || namesNote(p)) {
+      refused.push({ index, verb, reason: 'Your notes keep their place in the graph; only the books can be arranged.' });
+      return;
+    }
+
+    // 4. Decoration & optical bounds so content always stays legible.
     if (typeof p.bloom === 'number' && (!isFinite(p.bloom) || p.bloom < 0 || p.bloom > 1.2)) {
       refused.push({ index, verb, reason: `Bloom ${p.bloom} is outside safe bounds (0 to 1.2).` });
       return;
