@@ -39,6 +39,7 @@ Engine and threshold were committed in `be201ecb`; then `while-writing-blind-40-
 
 What these numbers don't say:
 
+- One run differs from the next by a few. dev-96 gave 29 of 32 at the freeze and 25 of 32 later the same day, with the same prompts and search; this set gave 14 of 16 and then 16. There was no false alarm in any of them.
 - They hold for the agent path, with Claude Opus 5.6 as the CLI's own default model. Another model may do better or worse. Without an agent the engine found nothing in any development set.
 - The ten books are famous and the agent remembers them, which helps it name what to search for. The invented notes are the fairer test for private writing, but they were a development set.
 - 5 of the 16 targets are also targets in the first set, with other paragraphs. Of the 11 that aren't, 10 were found.

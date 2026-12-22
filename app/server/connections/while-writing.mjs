@@ -611,15 +611,16 @@ function toItem(passage, quote, relation, extra = {}) {
   };
 }
 
-// The sentence of the raw paragraph that holds `words`; the longest one when that can't be told.
+// The sentence of the raw paragraph that holds `words`, or null when that can't be told: a guess would
+// underline words it has nothing to do with. The words were read without the paragraph's Markdown.
 function sentenceHolding(rawParagraph, words) {
+  if (!words) return null;
   const sentences = splitSentencesWithOffsets(rawParagraph);
-  const span = (s) => ({ start: s.start, end: s.end });
-  const hit = words ? locateVerbatimQuote(rawParagraph, words) : null;
-  const holding = hit && sentences.find((s) => hit.start < s.end && hit.end > s.start);
-  if (holding) return span(holding);
-  const longest = [...sentences].sort((a, b) => (b.end - b.start) - (a.end - a.start))[0];
-  return longest ? span(longest) : { start: 0, end: rawParagraph.length };
+  const hit = locateVerbatimQuote(rawParagraph, words);
+  const holding = hit
+    ? sentences.find((s) => hit.start < s.end && hit.end > s.start)
+    : sentences.find((s) => locateVerbatimQuote(parseDraftParagraph(rawParagraph.slice(s.start, s.end)).clean, words));
+  return holding ? { start: holding.start, end: holding.end } : null;
 }
 
 // ---------- 1. The free local check: nearly the same words, said before ----------

@@ -145,7 +145,7 @@ const A_DAY = [20, 40, 60, 100, 200];
 export function writing(host) {
   const draw = (now, held) => {
     const answer = choice('While you write', [['no', 'No'], ['yes', 'Yes']], now.allowed === null ? '' : now.allowed ? 'yes' : 'no', id => { if (now.allowed !== (id === 'yes')) set({ allowed: id === 'yes' }); });
-    if (now.allowed === null) answer.firstChild.tabIndex = 0;
+    if (now.allowed === null) { answer.firstChild.tabIndex = 0; answer.classList.add('open'); }
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
     host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, ASKS), answer),
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));

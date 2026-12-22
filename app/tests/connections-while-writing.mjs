@@ -571,6 +571,17 @@ async function run() {
       assert.equal(await usedToday(), 2);
     });
 
+    await check('the sentence is counted in the raw paragraph, and is null when it can\'t be told', async () => {
+      const raw = 'Keeping a notebook[^1] has made my mind\nsharper. <!-- check. --> What *I* have put on paper [@plato] stays with me for years afterwards.  ';
+      const { sentence } = (await ask(agentThat(), { paragraph: raw })).items[0];
+      const said = raw.slice(sentence.start, sentence.end);
+      assert.ok(said.endsWith('What *I* have put on paper [@plato] stays with me for years afterwards.'), said);
+      assert.equal(said, said.trim());
+      for (const lost of ['Words that stand nowhere in it', null]) {
+        assert.equal((await ask(agentThat({ sentence: lost }))).items[0].sentence, null);
+      }
+    });
+
     await check('a plain sentence of common words is still a thought', async () => {
       const a = agentThat();
       await ask(a, { paragraph: 'We only really love the people we are afraid of losing, and nobody else at all.' });
