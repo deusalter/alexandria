@@ -1,0 +1,36 @@
+/* Two versions of a page (js/places/versions.js), and the tab that says there are two (js/versions.js). */
+#two, .page.two { --tw-line: color-mix(in srgb, var(--ground-ink) 26%, transparent); }
+#two { position: fixed; z-index: 29; top: calc(var(--bar-h) - 1px); right: var(--edge); margin: 0; padding: var(--s-2) var(--s-3); font: var(--t-2)/1 var(--f-label); color: var(--ground-ink); background: var(--ground); border: 1px solid var(--tw-line); border-top: 2px solid var(--accent); text-decoration: none; }
+a#two:hover { background: color-mix(in srgb, var(--ground-ink) 7%, var(--ground)); }
+p#two { color: var(--ground-soft); border-top-color: var(--tw-line); }
+
+.page.two { height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr); padding: var(--s-5) 0 0; color: var(--ground-ink); --ink: var(--ground-ink); --ink-soft: var(--ground-soft); }
+.page.two > .mind-empty { grid-area: 1 / 1 / -1 / -1; }
+.tw-head, .tw-tops, .tw-text { width: min(100% - 2 * var(--edge), calc(1080 * var(--u))); margin-inline: auto; }
+.tw { grid-row: 3; overflow: auto; }
+.tw-head { display: flex; align-items: baseline; gap: var(--s-2); }
+.tw-head h1 { flex: 1; font: var(--title-weight, 400) var(--t-6)/1.15 var(--f-display); font-style: var(--title-style); overflow-wrap: anywhere; }
+.tw-head .mbt:last-child:not(.main) { margin-right: calc(-1 * var(--s-3)); }
+.page.two.taking .tw-go { background: var(--ground-ink); color: var(--ground); padding: 0 var(--s-4); margin-right: 0 !important; }
+.tw-tops { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--s-6); margin-top: var(--s-4); padding-block: var(--s-3); border-block: 1px solid var(--tw-line); }
+.tw-tops > div { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.tw-keep { border: 1px solid currentColor !important; }
+.tw-who b { display: block; font: var(--t-3)/1.3 var(--f-text); }
+.tw-who span { font: var(--t-2)/1.3 var(--f-label); color: var(--ground-soft); }
+.tw-text { padding: var(--s-5) 0 var(--s-7); font: var(--t-4)/1.55 var(--f-you); overflow-wrap: anywhere; }
+/* where they agree it is one text, down the middle, and quiet */
+.tw-same { width: min(100%, 34em); margin: 0 auto; color: var(--ground-soft); white-space: pre-wrap; }
+.tw-same p { margin: 0 0 .7em; outline: none; }
+.tw-more { display: block; margin: 0 auto .7em; padding: 0 var(--s-5); min-height: var(--control-h); color: var(--ground-soft); font: inherit; }
+.tw-more:hover { color: var(--ground-ink); background: var(--wash-1); }
+/* where they part */
+.tw-fork { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--s-6); margin: var(--s-3) 0 calc(var(--s-3) + .7em); }
+.tw-side { display: grid; align-content: start; text-align: left; font: inherit; color: var(--ground-ink); white-space: pre-wrap; padding: var(--s-3) var(--s-4); box-shadow: inset calc(3 * var(--u)) 0 0 var(--tw-line); min-height: var(--control-h); }
+.tw-side:hover { background: var(--wash-1); }
+.tw-side mark { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: calc(2 * var(--u)); text-underline-offset: .22em; }
+.tw-side[aria-pressed=true] { box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); background: var(--wash-1); }
+.tw-fork.chosen .tw-side[aria-pressed=false] { color: var(--ground-soft); }
+.tw-fork.chosen .tw-side[aria-pressed=false] mark { text-decoration-color: var(--tw-line); }
+.tw-none { display: block; margin-top: .75em; width: calc(28 * var(--u)); border-top: 1px solid var(--ground-soft); }
+.tw-hand { display: block; width: min(100%, 34em); margin: 0 auto; border: 0; background: none; resize: none; overflow: hidden; font: inherit; color: var(--ground-ink); caret-color: var(--accent); }
+.tw-hand:focus-visible { outline: none !important; box-shadow: none !important; }
