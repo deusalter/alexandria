@@ -25,9 +25,13 @@ await t.together([
     await p.setViewportSize({ width: 1000, height: 700 }); await settle(p); equal((await at(p)).block, was.block, 'after window');
     await p.evaluate(() => AX.userSetTheme('glossa')); await settle(p); await p.evaluate(() => document.fonts.ready); await settle(p); equal((await at(p)).block, was.block, 'after theme');
   }),
+  () => check('in Lucubration chapters that follow each other lie on one leaf', async () => {
+    const p = await t.page(M + '41'); await p.waitForSelector('.book[data-text="t-moby-dick-42"] .blk'); await p.evaluate(() => AX.userSetTheme('lucubration')); await p.waitForFunction(() => document.querySelectorAll('.luc-well').length > 1); await settle(p);
+    const [a, b] = await p.evaluate(() => ['41', '42'].map((n) => { const r = document.querySelector(`.book[data-text="t-moby-dick-${n}"] .luc-well`).getBoundingClientRect(); return [r.top, r.bottom, r.left, r.width]; }));
+    ok(b[0] <= a[1] && a[1] - b[0] < 3, 'no sky between them: ' + [a[1], b[0]]); equal([b[2], b[3]].join(), [a[2], a[3]].join(), 'one width'); await p.close();
+  }),
   () => check('pages turn, two at a time in a wide window, and no line is cut', async () => {
     const p = await t.page(M + '42', { w: 1920, h: 1080 }); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); await settle(p);
-    // A wide stand-in for the face of the book leaves room for one page only, until the face itself has come.
     await p.waitForFunction(() => AX.state.page.page.classList.contains('spread')).catch(() => { throw new Error('two pages'); }); await settle(p); const a = await at(p); equal(a.sheet, 1, 'first'); await press(p, 'ArrowRight', 'ArrowRight'); equal((await at(p)).sheet, 3, 'third');
     const cut = await p.evaluate(() => { const c = AX.state.page.col.getBoundingClientRect(); return [...AX.state.page.col.querySelectorAll('.blk')].flatMap((b) => [...b.getClientRects()]).filter((r) => r.left >= c.left - 1 && r.left < c.right && r.bottom > c.bottom + 2).length; }); equal(cut, 0, 'lines past the foot');
     for (let i = a.sheets; i > 2; i--) await press(p, 'PageDown'); await active(p, 't-moby-dick-43'); equal((await at(p)).sheet, 1, 'next chapter begins at its first page'); await press(p, 'ArrowLeft'); await active(p, 't-moby-dick-42'); const e = await at(p); equal(e.sheet, e.sheets, 'and back is its last');
@@ -47,7 +51,8 @@ await t.together([
   () => check('an address that names a passage stays while its chapter is on its way and until you read on', async () => {
     const p = await t.page(M + '5'), asked = '#reader/t-moby-dick-70?at=t-moby-dick-70:3', hash = () => p.evaluate(() => location.hash); let answer; const held = new Promise((r) => { answer = r; });
     await p.route('**/api/texts/t-moby-dick-70', async (r) => { await held; await r.continue(); }); await p.evaluate((to) => { location.hash = to; }, asked);
-    await p.mouse.move(600, 400); await p.mouse.wheel(0, 300); await p.setViewportSize({ width: 1200, height: 780 }); await p.waitForTimeout(500); equal(await hash(), asked, 'on its way');
+    // The wheel turn must reach the page before the chapter does: one that comes later is you reading on, and the address goes.
+    await p.evaluate(() => addEventListener('wheel', () => { window.wheeled = true; }, { capture: true, passive: true })); await p.mouse.move(600, 400); await p.mouse.wheel(0, 300); await p.waitForFunction(() => window.wheeled); await p.setViewportSize({ width: 1200, height: 780 }); await p.waitForTimeout(500); equal(await hash(), asked, 'on its way');
     answer(); await active(p, 't-moby-dick-70'); await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash'); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
     await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
   }),
