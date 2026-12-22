@@ -1,0 +1,98 @@
+// The sources, beside the page: those this piece cites, then the rest. One line finds them, and takes a DOI, an ISBN, or
+// references pasted from another program. The one chosen opens into its own printed entry, and is mended there.
+import { h } from '../js/dom.js';
+import { pick } from '../js/pieces.js';
+import { match, rowsFrom } from './find-source.js';
+import { KINDS, kindOf, makeEntry, missingIn } from './entry.js';
+
+const DOI = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/\S+)$/i, ISBN = /^(?:isbn[:\s-]*)?((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dxX])$/i;
+const REFS = /^\s*(?:@\w+\s*\{|TY {2}-|\[\s*\{|\{\s*")/, STORE = '/api/scholar/sources';
+const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+
+// o: { host, A, api, width(), style(), styles(), restyle(id), works() -> [{ id }], missing() -> [key], uses(key) -> [{ from, to }], see(place), cite(key), read(workId), changed(), say(text, act), onClose(from) }
+export function makeSources(o) {
+  let open = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false;
+  const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find or add a source', placeholder: 'Find, or paste a DOI or ISBN', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'src-list' });
+  const styled = h('div', { class: 'src-style' }), top = h('div', { class: 'pp-top' }, field, styled), rows = h('div', { class: 'pp-list', id: 'src-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Sources' });
+  const file = h('input', { type: 'file', multiple: true, hidden: true, accept: '.bib,.ris,.json,.zip,.csl,.txt', onchange: () => { bring([...file.files]); file.value = ''; } });
+  const act = (word, fn) => h('button', { type: 'button', onclick: fn }, word), foot = h('div', { class: 'pp-foot' }, act('New', () => fresh()), act('Import', () => file.click()), h('a', { href: '/api/scholar/export?format=bibtex&download=1', download: '', class: 'src-out' }, 'Export'), file);
+  const el = h('aside', { class: 'page-panel even desk-panel src-panel', 'aria-label': 'Sources', hidden: true }, top, rows, foot); o.host.append(el);
+
+  const load = async () => { list = (await o.api('GET', STORE)).sources; };
+  const row = (s) => ({ s, key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: s.issued?.['date-parts']?.[0]?.[0] ?? s.issued?.literal ?? '', title: s.title || '', workId: s['x-alexandria']?.workId || null });
+  const who = (a) => { const l = a.split(', ').filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+
+  // Only the list moves: scrollIntoView would move the page beside it too.
+  const near = (x) => { const a = x.getBoundingClientRect(), b = rows.getBoundingClientRect(); if (a.top < b.top || a.height > b.height) rows.scrollTop += a.top - b.top; else if (a.bottom > b.bottom) rows.scrollTop += a.bottom - b.bottom; };
+
+  // ---- the list ----
+  function draw(keep) {
+    if (dead || !open) return; const q = field.value.trim(), all = list.map(row), cited = new Map(o.works().map((w, i) => [w.id, i])); entry = null; shown = []; const out = [];
+    styled.replaceChildren(pick('Style', [...o.styles().map((s) => [s.id, s.name]), ['+', 'Add a style…']], o.style(), (id) => { if (id === '+') { file.click(); return; } o.restyle(id); draw(chosen); }));
+    const put = (it, cls, ...kids) => { it.el = h('div', { class: 'pp-row src ' + cls, role: 'option', id: 'src-' + shown.length, 'aria-selected': 'false', onclick: (e) => { if (!e.target.closest('.src-entry, button, a')) { select(shown.indexOf(it)); it.go(); } } }, ...kids); shown.push(it); out.push(it.el); };
+    const doi = DOI.exec(q), isbn = !doi && ISBN.exec(q);
+    if (doi || isbn) { const service = doi ? 'Crossref' : 'Open Library'; put({ go: () => ask(doi ? { doi: doi[1] } : { isbn: isbn[1] }, service) }, 'ask', h('span', { class: 'pp-t' }, 'Ask ' + service)); }
+    else {
+      if (!q) for (const key of o.missing()) put({ id: 'missing ' + key, go: () => fresh({ id: key }) }, 'lost', h('span', { class: 'pp-t' }, '@' + key), h('span', { class: 'src-gaps' }, 'not among your sources'));
+      const byKey = new Map(all.map((r) => [r.s.id, r])), found = q ? match(rowsFrom(all).map((r, i) => ({ ...r, own: all[i] })), q).map((r) => r.own) : all;
+      const mine = found.filter((r) => cited.has(r.s.id)).sort((a, b) => cited.get(a.s.id) - cited.get(b.s.id)), others = found.filter((r) => !cited.has(r.s.id)).sort((a, b) => a.author.localeCompare(b.author) || String(a.year).localeCompare(String(b.year)));
+      const group = (rs) => rs.forEach((r) => { const gaps = missingIn(r.s), n = o.uses(r.key).length; put({ id: r.s.id, r, go: () => expand(r.s.id) }, 'one', h('span', { class: 'src-who' }, who(r.author) || (gaps.includes('author') ? '' : r.title)), h('span', { class: 'src-when' }, String(r.year)), h('span', { class: 'src-what' }, r.title), gaps.length ? h('span', { class: 'src-gaps' }, 'no ' + gaps.join(', ')) : null, n > 1 ? h('span', { class: 'src-n', title: count(n, 'citation', 'citations') }, String(n)) : null); });
+      group(mine); if (mine.length && others.length) out.push(h('div', { class: 'src-rest', role: 'presentation' })); group(others);
+      if (q && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
+    }
+    rows.replaceChildren(...out); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }
+    if (!shown.length) rows.append(h('p', { class: 'pp-none' }, 'No sources yet'));
+  }
+  function select(i) { shown[on]?.el.setAttribute('aria-selected', 'false'); on = i; const x = shown[on]; if (!x) { field.removeAttribute('aria-activedescendant'); return; } x.el.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', x.el.id); near(x.el); }
+
+  // ---- one of them, open ----
+  function expand(id, focus = true) {
+    if (chosen === id && entry && focus) { entry.open(); return; } for (const x of shown) if (x.el.classList.contains('open')) { x.el.classList.remove('open'); x.el.querySelector('.src-open')?.remove(); }
+    const it = shown.find((x) => x.id === id && x.r); if (!it) return; chosen = id; const s = it.r.s, uses = o.uses(it.r.key), work = it.r.workId; let at = -1;
+    entry = makeEntry(s, { change: (f, v) => mend(s, { [f]: v }), done: () => field.focus({ preventScroll: true }) });
+    const acts = h('div', { class: 'src-acts' }, act('Cite', () => { close(); o.cite(it.r.key); }), uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), (type) => mend(s, { type }))), act('Remove', () => remove(s)));
+    it.el.classList.add('open'); it.el.append(h('div', { class: 'src-open' }, entry.el, acts)); near(it.el); if (focus && missingIn(s).length) entry.open();
+  }
+  async function mend(s, what) {
+    const next = rows.contains(document.activeElement) && document.activeElement.dataset?.field; let r; try { r = await o.api('PATCH', STORE + '/' + encodeURIComponent(s.id), what); } catch (e) { return o.say('It could not be changed. ' + e.message); }
+    list = list.map((x) => x.id === s.id ? r.source : x); if (dead) return; await o.changed(); const now = rows.contains(document.activeElement) && document.activeElement.dataset?.field, typed = now && document.activeElement.textContent; draw(s.id);
+    if ((now || next) && entry) { const x = entry.el.querySelector(`[data-field="${now || next}"]`); if (x) { x.focus({ preventScroll: true }); if (typed && typed !== x.textContent) x.textContent = typed; getSelection().selectAllChildren(x); getSelection().collapseToEnd(); } }
+  }
+  async function add(what) { try { const { source } = await o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true }); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } }
+  const fresh = (what = {}) => add({ title: '', ...what });
+  async function remove(s) {
+    try { await o.api('DELETE', STORE + '/' + encodeURIComponent(s.id)); } catch (e) { return o.say('It could not be removed. ' + e.message); }
+    list = list.filter((x) => x.id !== s.id); chosen = null; await o.changed(); draw(); field.focus({ preventScroll: true });
+    o.say('Removed.', { word: 'Undo', fn: async () => { await o.api('POST', STORE, s).catch(() => o.say('It could not be put back.')); await load(); await o.changed(); draw(s.id); } });
+  }
+
+  // ---- bringing them in ----
+  async function ask(what, service) {
+    const it = shown[on]; it?.el.classList.add('working'); try { const r = await o.api('POST', '/api/scholar/lookup', { ...what, confirm: true, save: true, onDuplicate: 'skip' }), s = r.saved?.source || r.saved || r.source; await load(); field.value = ''; await o.changed(); draw(s?.id); }
+    catch (e) { it?.el.classList.remove('working'); it?.el.querySelector('.pp-t')?.replaceChildren(e.status === 404 ? `${service} does not have it.` : e.message); }
+  }
+  const told = (r) => { const n = r.imported?.length ?? 0, had = r.skipped?.length ?? 0, bad = r.errors?.length ?? 0; o.say([n || !had ? count(n, 'source', 'sources') + ' added' : '', had ? count(had, 'was', 'were') + ' here already' : '', bad ? count(bad, 'could not be read', 'could not be read') : ''].filter(Boolean).join(', ') + '.'); };
+  async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'skip' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
+  async function bring(files) {
+    for (const f of files) try {
+      if (/\.csl$/i.test(f.name)) { const { style } = await o.api('POST', '/api/scholar/styles', { xml: await f.text(), filename: f.name }); await o.restyled(style.id); draw(chosen); }
+      else if (/\.zip$/i.test(f.name)) { const r = await o.api('POST', '/api/scholar/import?onDuplicate=skip', f, { raw: true, headers: { 'Content-Type': 'application/zip' } }); await load(); await o.changed(); draw(); told(r); }
+      else await paste(await f.text(), f.name);
+    } catch (e) { o.say(`${f.name} could not be read. ${e.message}`); }
+  }
+  field.addEventListener('paste', (e) => { const t = e.clipboardData.getData('text/plain'); if (REFS.test(t)) { e.preventDefault(); paste(t).catch((x) => o.say(x.message)); } });
+  el.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); el.classList.add('over'); } }); el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('over'); });
+  el.addEventListener('drop', (e) => { el.classList.remove('over'); if (e.dataTransfer.files.length) { e.preventDefault(); bring([...e.dataTransfer.files]); } });
+
+  // ---- by keyboard ----
+  field.addEventListener('input', () => { chosen = null; draw(); });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (e.target === field && field.value) { field.value = ''; draw(); } else if (e.target !== field) field.focus({ preventScroll: true }); else close(); return; }
+    if (e.target !== field) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
+    if (d) { e.preventDefault(); e.stopPropagation(); if (shown.length) select(Math.max(0, Math.min(shown.length - 1, on + d))); } else if (e.key === 'Enter' && shown[on]) { e.preventDefault(); e.stopPropagation(); shown[on].go(); }
+  });
+  function resize() { if (open) el.style.width = o.width() + 'px'; }
+  async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; draw(id); if (id) entry?.open(); }
+  function close() { if (!open) return; if (el.contains(document.activeElement)) document.activeElement.blur(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
+  return { el, show, close, resize, draw: () => open && !el.contains(document.activeElement) && draw(chosen), get open() { return open; }, destroy() { dead = true; el.remove(); } };
+}

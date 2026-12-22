@@ -1,0 +1,56 @@
+// Citing while writing, in the running app: a few letters and Enter, the note beside the line, the works at the end, the
+// style of the whole piece, and a source mended where it is listed. Every check has its own archive.
+import fs from 'node:fs';
+import { openStudio, equal, ok } from './helpers/studio.mjs';
+
+const t = await openStudio(), { check } = t.runner;
+const y = (n) => ({ 'date-parts': [[n]] });
+const PLATO = { id: 'plato-phaedrus', type: 'book', title: 'Phaedrus', author: [{ literal: 'Plato' }], publisher: 'Clarendon Press', 'publisher-place': 'Oxford', issued: y(1892) };
+const MELVILLE = { id: 'melville-moby-dick', type: 'book', title: 'Moby-Dick', author: [{ family: 'Melville', given: 'Herman' }], publisher: 'Harper & Brothers', 'publisher-place': 'New York', issued: y(1851) };
+const YATES = { id: 'yates-1966', type: 'book', title: 'The Art of Memory', author: [{ family: 'Yates', given: 'Frances A.' }], issued: y(1966) };
+const TEXT = 'Writing brings forgetting [@plato-phaedrus, 275a]. So they say[^1].\n\nThe palace came later [@yates-1966, 129].\n\n[^1]: As I do.';
+const essay = (text) => ({ title: 'On Shelves', kind: 'essay', chapters: [{ n: 1, title: 'On Shelves', text }] });
+async function open(text = TEXT, sources = [PLATO, MELVILLE, YATES]) {
+  const a = await t.archive(essay(text)), at = a.dir + '/scholar/sources'; fs.mkdirSync(at, { recursive: true }); for (const s of sources) fs.writeFileSync(`${at}/${s.id}.json`, JSON.stringify(s));
+  const p = t.watch(await (await t.context()).newPage()); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready);
+  return { a, p, file: () => a.files()['01'], source: async (id) => (await a.api('GET', '/api/scholar/sources')).sources.find((s) => s.id === id) };
+}
+const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + text.length; v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, text);
+const within = async (what, name) => { for (let i = 0; i < 200; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+const beside = (p) => p.evaluate(() => [...document.querySelectorAll('.writing-page .margin.right .fnote')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((x) => x.textContent.trim()));
+const works = (p) => p.evaluate(() => [...document.querySelectorAll('.works .work')].map((x) => x.textContent.trim()));
+
+const checks = [
+  () => check('three letters and Enter put a citation in the line, and it is kept', async () => {
+    const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea'); await p.keyboard.type(' @mel, 42', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter');
+    await within(() => file() === 'Ishmael went to sea [@melville-moby-dick, 42].', 'the words in the file'); await p.keyboard.press('End'); await within(async () => /Melville, Moby-Dick.*42/.test((await beside(p)).join()), 'the note beside it'); equal(await p.evaluate(() => document.querySelector('.cite-offer')?.hidden), true, 'the offer has gone');
+  }),
+  () => check('an @ that is not a citation is left alone, and Esc closes the offer without losing a letter', async () => {
+    const { p, file } = await open('Write to me.', [PLATO, MELVILLE]); await put(p, 'to me'); await p.keyboard.type('@home and @pla', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Escape'); await p.waitForSelector('.cite-offer', { state: 'hidden' });
+    await p.keyboard.press('Enter'); await within(() => /^Write to me@home and @pla\n+\.$/.test(file()), 'exactly what was typed');
+  }),
+  () => check('notes and footnotes are numbered in one run, and the works are listed after the words', async () => {
+    const { p } = await open(); await within(async () => (await beside(p)).length === 3, 'three notes'); const n = await beside(p); equal(n.map((x) => x[0]), ['1', '2', '3'], 'numbers'); ok(/Plato/.test(n[0]) && /As I do/.test(n[1]) && /Yates/.test(n[2]), 'in the order they are read: ' + n.join(' | '));
+    await within(async () => (await works(p)).length === 2, 'two works');
+  }),
+  () => check('another style changes every citation at once and is kept; the words in the file are not touched', async () => {
+    const { a, p, file } = await open(); await within(async () => (await beside(p)).length === 3, 'notes'); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.one'); await within(() => p.evaluate(() => /Chicago/.test(document.querySelector('.src-style button').textContent)), 'the style it has'); await p.click('.src-style button'); await p.click('.src-style [role=option]:has-text("MLA")');
+    await within(() => p.evaluate(() => [...document.querySelectorAll('.ed-cite')].some((x) => /\(Plato/.test(x.textContent))), 'in the line'); await within(async () => (await beside(p)).length === 1, 'only the footnote beside it'); await within(() => a.meta().style === 'mla', 'kept'); equal(file(), TEXT, 'the file');
+  }),
+  () => check('a source that lacks something says what, and is mended where it is listed', async () => {
+    const { p, source } = await open(); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-gaps'); equal(await p.textContent('.src-gaps'), 'no place, publisher', 'what is missing'); await p.click('.src.one:has-text("Art of Memory")');
+    await p.keyboard.type('London'); await p.keyboard.press('Tab'); await within(async () => (await source('yates-1966'))['publisher-place'] === 'London', 'the place kept'); await within(() => p.evaluate(() => document.activeElement.dataset.field === 'publisher'), 'on to the next'); await p.keyboard.type('Routledge'); await p.keyboard.press('Enter');
+    await within(async () => (await source('yates-1966')).publisher === 'Routledge', 'the publisher kept'); await within(async () => (await works(p)).join().includes('London: Routledge, 1966'), 'printed so'); equal(await p.evaluate(() => document.querySelector('.src-gaps')), null, 'nothing missing');
+    await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForSelector('.src-panel', { state: 'hidden' });
+  }),
+  () => check('a citation of something that is not among the sources says so, and removing a source can be undone', async () => {
+    const { p, source } = await open('It was said [@nobody-1900].', [PLATO]); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.lost'); ok((await p.textContent('.src.lost')).includes('@nobody-1900'), 'named'); await p.click('.src.one'); await p.click('.src-acts button:has-text("Remove")');
+    await within(async () => !(await source('plato-phaedrus')), 'removed'); await p.click('.read-foot button:has-text("Undo")'); await within(async () => (await source('plato-phaedrus'))?.publisher === 'Clarendon Press', 'as it was');
+  }),
+  () => check('references pasted from another program are added, and nothing asks the network', async () => {
+    const { p } = await open('Words.', []); const out = []; p.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1')) out.push(r.url()); }); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-panel .pp-none'); await p.evaluate(() => navigator.clipboard.writeText('@book{ong1982, author={Ong, Walter J.}, title={Orality and Literacy}, year={1982}, publisher={Methuen}, address={London}}')); await p.focus('.src-panel .pp-find'); await p.keyboard.press('Control+v');
+    await p.waitForSelector('.src.open:has-text("Orality and Literacy")'); equal(out.filter((u) => !/^(data|blob):/.test(u)), [], 'the network');
+  }),
+];
+await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
+await t.finish();

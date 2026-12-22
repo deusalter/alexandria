@@ -8,39 +8,44 @@ import { bodyOf, indexAt, places, section, sectionOf } from './text.js';
 import { lines, pieces } from './setting.js';
 
 const REF = /\[\^([^\]\s]+)\](?!:)/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
-// The footnotes of one chapter: { no: id -> number in order of reading, defs: id -> { from, to, text } }. Kept until the text changes.
+// The footnotes of one chapter: { no: id -> number in order of reading, cites: position -> number, defs: id -> { from, to, text } }.
+// Citations that print as notes are counted with them. Kept until the text changes, or how the citations print.
 const known = new WeakMap();
-export function footnotes(state, s) {
-  let all = known.get(state.doc); if (!all) known.set(state.doc, all = new Map()); if (all.has(s.n)) return all.get(s.n);
-  const no = new Map(), defs = new Map(), text = state.doc.sliceString(s.body, s.end, '\n'); let at = s.body;
-  if (text.includes('[^')) for (const line of text.split('\n')) { const d = DEF.exec(line); if (d) { if (!defs.has(d[1])) defs.set(d[1], { from: at, to: at + line.length, start: at + line.length - d[2].length, text: d[2] }); } else if (line.includes('[^')) for (const m of line.matchAll(REF)) if (!no.has(m[1])) no.set(m[1], no.size + 1); at += line.length + 1; }
-  const out = { no, defs }; all.set(s.n, out); return out;
+export function footnotes(state, s, printed) {
+  const key = printed?.all?.(state) || state.doc; let all = known.get(key); if (!all) known.set(key, all = new Map()); if (all.has(s.n)) return all.get(s.n);
+  const no = new Map(), cites = new Map(), defs = new Map(), notes = (printed?.notes?.(state) || []).filter((c) => c.from >= s.body && c.to <= s.end); let count = 0, next = 0;
+  const upTo = (pos) => { while (next < notes.length && notes[next].from < pos) cites.set(notes[next++].from, ++count); }; const text = state.doc.sliceString(s.body, s.end, '\n'); let at = s.body;
+  if (text.includes('[^')) for (const line of text.split('\n')) { const d = DEF.exec(line); if (d) { if (!defs.has(d[1])) defs.set(d[1], { from: at, to: at + line.length, start: at + line.length - d[2].length, text: d[2] }); } else if (line.includes('[^')) for (const m of line.matchAll(REF)) if (!no.has(m[1])) { upTo(at + m.index); no.set(m[1], ++count); } at += line.length + 1; }
+  upTo(Infinity); const out = { no, cites, defs }; all.set(s.n, out); return out;
 }
-export const numberOf = (id, pos, state) => { const s = section(state, indexAt(state, pos)); return s && footnotes(state, s).no.get(id); };
+export const numberOf = (id, pos, state, printed) => { const s = section(state, indexAt(state, pos)); return s && footnotes(state, s, printed).no.get(id); };
 const oneLine = (t) => t.replace(/\s*\n\s*/g, ' ').replace(/\u00A0/g, ' ');
 
-// o: { view, page, narrow(), dock, remarks() -> [{ id, agent, n, quote, el }], furniture(P), title() }
+// printed(pos) -> { no, html, missing } for a citation that begins there and prints as a note, or in a note; press(pos) goes into it.
+// o: { view, page, narrow(), printed, press, dock, remarks() -> [{ id, agent, n, quote, el }], furniture(P), title() }
 export function makeSides(o) {
   const { view } = o, SVG = 'http://www.w3.org/2000/svg';
   const left = h('div', { class: 'margin left' }), col = h('div', { class: 'column', 'aria-hidden': 'true' }), right = h('div', { class: 'margin right' }), tethers = document.createElementNS(SVG, 'svg'); tethers.setAttribute('class', 'tethers'); tethers.setAttribute('aria-hidden', 'true');
   const body = h('div', { class: 'reading-body desk-sides' }, tethers, left, col, right), furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }); o.page.prepend(furniture); view.scrollDOM.append(body);
   const P = { view, page: o.page, furniture, body, col, left, right, tethers, items: { left: [], right: [] }, progress: 0, title: '' };
-  let mine = [], said = [], frame = 0, dead = false;
+  let mine = [], said = [], frame = 0, dead = false, dressed = null;
   const at = (it) => ({ nodeType: 1, isConnected: true, getClientRects() { const r = view.coordsAtPos(Math.min(it.from, view.state.doc.length), 1); return r ? [new DOMRect(r.left, r.top, 1, r.bottom - r.top)] : []; } });
 
   // ---- yours ----
   function collect() {
     const st = view.state, out = [], seen = new Set();
     for (const { from, to } of view.visibleRanges) for (const x of lines(st, from, to)) {
-      if (x.hidden || x.e || x.kind === 'blank' || !/<!--|\[\^/.test(x.line.text)) continue;
+      if (x.hidden || x.e || x.kind === 'blank' || !/<!--|\[\^|@/.test(x.line.text)) continue;
       for (const p of pieces(x.line.text, x.line.from)) {
-        if (p.kind === 'note') { if (!p.text.startsWith('ax-')) out.push({ kind: 'note', key: 'n' + p.from, from: p.from, to: p.to, text: p.text }); }
-        else if (p.kind === 'ref') { const s = section(st, indexAt(st, p.from)), key = 'f' + s.n + ':' + p.id, f = footnotes(st, s), d = f.defs.get(p.id); if (!seen.has(key)) { seen.add(key); out.push({ kind: 'foot', key, id: p.id, n: s.n, no: f.no.get(p.id), from: p.from, to: p.to, text: d?.text ?? '', def: d }); } }
+        if (p.kind === 'cite') { const c = o.printed?.(p.from), key = 'c' + p.from; if (c?.note && !seen.has(key)) { seen.add(key); const s = section(st, indexAt(st, p.from)); out.push({ kind: 'cite', key, from: p.from, to: p.to, text: c.html, no: footnotes(st, s, o.printed).cites.get(p.from), missing: c.missing }); } }
+        else if (p.kind === 'note') { if (!p.text.startsWith('ax-')) out.push({ kind: 'note', key: 'n' + p.from, from: p.from, to: p.to, text: p.text }); }
+        else if (p.kind === 'ref') { const s = section(st, indexAt(st, p.from)), key = 'f' + s.n + ':' + p.id, f = footnotes(st, s, o.printed), d = f.defs.get(p.id); if (!seen.has(key)) { seen.add(key); out.push({ kind: 'foot', key, id: p.id, n: s.n, no: f.no.get(p.id), from: p.from, to: p.to, text: d?.text ?? '', def: d }); } }
       }
     }
     return out;
   }
   function make(x) {
+    if (x.kind === 'cite') { const words = h('div', { class: 'nt' }), el = h('div', { class: 'fnote cited', role: 'button', onclick: () => o.press?.(it.from) }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words), it = { ...x, el, words, block: x.key, kind: 'book', what: 'cite', order: 1 }; it.anchor = at(it); show(it, true); return it; }
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'true', 'aria-label': x.kind === 'note' ? 'Note to self' : 'Footnote' });
     const el = x.kind === 'note' ? h('div', { class: 'note mk-you k-note' }, words) : h('div', { class: 'fnote' }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words);
     const it = { ...x, el, words, block: x.key, anchor: null, kind: x.kind === 'note' ? 'yours' : 'book', what: x.kind, order: 1 }; it.anchor = at(it);
@@ -55,15 +60,16 @@ export function makeSides(o) {
   }
   // Set as it will print, and as it is written while you write it.
   function show(it, force) {
+    if (it.what === 'cite') { it.words.innerHTML = it.text; it.el.firstChild.textContent = it.no + ' '; it.el.classList.toggle('missing', !!it.missing); return; }
     const now = document.activeElement === it.words; if (now && !force) { if (it.words.textContent !== it.text) it.words.textContent = it.text; return; }
     if (now) { it.words.textContent = it.text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); return; }
-    const out = []; let i = 0; const signs = pieces(it.text); for (const p of signs) { if (p.from < i || !p.a) continue; out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
+    const out = []; let i = 0; const signs = pieces(it.text); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'cite') { const c = it.def && o.printed?.(it.def.start + p.from); if (!c) continue; const s = h('span'); s.innerHTML = c.html; out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
     if (it.what === 'foot') it.el.firstChild.textContent = (it.no ?? '') + ' ';
   }
   function write(it) {
     const typed = oneLine(it.words.textContent), text = it.what === 'note' ? typed.replaceAll('-->', '→') : typed, st = view.state; if (typed !== it.words.textContent) { it.words.textContent = text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); }
     if (it.what === 'note') { const insert = `<!-- ${text} -->`; it.text = text; view.dispatch({ changes: { from: it.from, to: it.to, insert }, userEvent: 'input.note' }); it.to = it.from + insert.length; it.key = 'n' + it.from; return; }
-    const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s).defs.get(it.id); it.text = text; if (!s) return;
+    const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s, o.printed).defs.get(it.id); it.text = text; if (!s) return;
     if (d) view.dispatch({ changes: { from: d.start, to: d.to, insert: text }, userEvent: 'input.note' }); else view.dispatch({ changes: { from: s.end, insert: defLine(st, s, it.id, text) }, userEvent: 'input.note' });
   }
   // Footnotes are kept together at the end of their chapter, one to a line.
@@ -74,7 +80,7 @@ export function makeSides(o) {
   }
   function remove(it) {
     it.gone = true; const st = view.state, changes = [{ from: it.from, to: it.to }];
-    if (it.what === 'foot') { const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s).defs.get(it.id); if (d) changes.push({ from: Math.max(s.body, d.from - 1), to: d.to }); }
+    if (it.what === 'foot') { const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s, o.printed).defs.get(it.id); if (d) changes.push({ from: Math.max(s.body, d.from - 1), to: d.to }); }
     if (st.doc.sliceString(it.from, it.to).startsWith(it.what === 'note' ? '<!--' : '[^')) view.dispatch({ changes, userEvent: 'delete.note' });
   }
   const mark = (it, yes) => { const e = [...view.contentDOM.querySelectorAll('.ed-mark, .ed-ref')].find((x) => view.posAtDOM(x) === it.from); e?.classList.toggle('lit', yes); };
@@ -90,10 +96,14 @@ export function makeSides(o) {
     const others = P.items.left.filter((it) => !said.includes(it) && it.el?.isConnected); for (const it of others) if (it.from == null) { it.from = P.asked ?? st.selection.main.head; it.anchor = at(it); } P.items.left = [...others, ...said.filter((it) => it.on)]; P.items.right = mine.filter((it) => it.el.parentNode === right);
     if (narrow) tethers.replaceChildren(); else { layoutMargins(P); body.style.minHeight = ''; }
     P.title = o.title?.() || ''; const sc = view.scrollDOM; P.progress = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight);
+    // What a theme draws at the notes goes where they go.
+    if (dressed != null && dressed !== tops()) dress();
   }
+  const tops = () => P.items.right.map((it) => Math.round(it._top ?? -1)).join();
+  function dress() { dressed = tops(); furniture.replaceChildren(); o.furniture?.(P); }
   const soon = () => { frame ||= requestAnimationFrame(place); };
   function update(u) {
-    if (u.docChanged) { for (const it of new Set([...mine, ...said, ...P.items.left])) { if (it.from == null) continue; it.from = u.changes.mapPos(it.from, it.what ? 1 : -1); if (it.to != null) it.to = Math.max(it.from, u.changes.mapPos(it.to, -1)); if (it.what === 'note') it.key = 'n' + it.from; } }
+    if (u.docChanged) { for (const it of new Set([...mine, ...said, ...P.items.left])) { if (it.from == null) continue; it.from = u.changes.mapPos(it.from, it.what ? 1 : -1); if (it.to != null) it.to = Math.max(it.from, u.changes.mapPos(it.to, -1)); if (it.what === 'note') it.key = 'n' + it.from; if (it.what === 'cite') it.key = 'c' + it.from; } }
     if (u.docChanged || u.viewportChanged || u.geometryChanged) soon();
   }
   // What agents said, each beside the words it was about, wherever those are now.
@@ -110,11 +120,11 @@ export function makeSides(o) {
   }
   function foot() {
     const st = view.state, s = section(st, indexAt(st, st.selection.main.to)), pos = st.selection.main.to; if (!s || s.kind !== 'chapter' || pos < s.body) return;
-    const f = footnotes(st, s); let id = 1; while (f.defs.has(String(id)) || f.no.has(String(id))) id++; const ref = `[^${id}]`;
+    const f = footnotes(st, s, o.printed); let id = 1; while (f.defs.has(String(id)) || f.no.has(String(id))) id++; const ref = `[^${id}]`;
     view.dispatch({ changes: [{ from: pos, insert: ref }, { from: s.end, insert: defLine(st, s, id, '') }], selection: { anchor: pos + ref.length }, userEvent: 'input.note', scrollIntoView: true }); place(); const it = mine.find((x) => x.what === 'foot' && x.from === pos); if (it) focus(it);
   }
   // Pressing a mark in the text goes to its words.
   view.contentDOM.addEventListener('mousedown', (e) => { const m = e.target.closest?.('.ed-mark, .ed-ref'); if (!m) return; const pos = view.posAtDOM(m), it = mine.find((x) => x.from === pos) || mine.find((x) => x.id === m.dataset.id && x.what === 'foot'); if (it) { e.preventDefault(); focus(it); } });
   remarks();
-  return { P, place, soon, update, remarks, note, foot, get open() { return mine.some((x) => x.open); }, dress() { P.furniture.replaceChildren(); o.furniture?.(P); }, destroy() { dead = true; cancelAnimationFrame(frame); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
+  return { P, place, soon, update, remarks, note, foot, get open() { return mine.some((x) => x.open); }, dress, destroy() { dead = true; cancelAnimationFrame(frame); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
 }

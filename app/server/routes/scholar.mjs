@@ -343,6 +343,7 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
           from: c.start,
           to: c.end,
           text: c.label,
+          html: c.html,
         };
         if (styleClass === 'note' && c.noteText) {
           entry.note = c.noteText;
