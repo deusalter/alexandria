@@ -31,7 +31,7 @@ import { isLinkedNoteRef } from './linked-notes.mjs';
 import { findShortlist, readChoice, readSearchAnswer, safeTag, sentText } from './bearing.mjs';
 import { firstOf, ftsAnyOf, getIndexCache, isBookDoc, isOwnDoc, loadPassages, lruGet, lruSet, privacyEntryFor, searchDocs, toItem } from './passages.mjs';
 import { getDiscoverySettings, releaseUsageSlot, reserveUsageSlot, WHILE_WRITING } from './store.mjs';
-import { forgetAsked, printOf, recallAsked, rememberAsked } from './while-writing-asked.mjs';
+import { forgetAsked, printOf, recallAsked, rememberAsked, sameSentence } from './while-writing-asked.mjs';
 import {
   countWords,
   createYieldBudget,
@@ -345,6 +345,7 @@ async function askAgent(archiveDir, ctx, prompt, items) {
   const stopIfNotAllowed = async () => {
     if (entry.off || (await getDiscoverySettings(archiveDir, { date })).whileWriting.allowed !== true) throw new Stopped('off');
     if (entry.ac.signal.aborted) throw new Stopped('aborted');
+    if (!(await checkRefsPrivacy(archiveDir, ctx.draftEntries)).allowed) throw new Stopped('excluded');
   };
   const slot = await reserveUsageSlot(archiveDir, { agent, purpose: WHILE_WRITING, pairKey: ctx.draftRef, date });
   if (!slot.allowed) throw new Stopped('ceiling');
@@ -390,7 +391,7 @@ export async function forgetWhileWritingAnswers(archiveDir) {
 }
 
 /** What the agent chose before, read again from the archive as it is now: gone, private, dismissed or changed is silence. */
-async function itemAgain(archiveDir, idx, found, rawParagraph, keep, maybeYield) {
+async function itemAgain(archiveDir, idx, found, draft, rawParagraph, keep, maybeYield) {
   const cache = getIndexCache(idx);
   const holds = found.kind === 'book'
     ? (d) => d.kind === 'book' && d.text_id === found.textId
@@ -401,7 +402,9 @@ async function itemAgain(archiveDir, idx, found, rawParagraph, keep, maybeYield)
     const item = toItem(p, found.quote, found.relation, { judged: true, agent: found.agent, fit: found.fit });
     if (!item) continue;
     if (!(await checkRefsPrivacy(archiveDir, [privacyEntryFor(p)])).allowed) return null;
-    return { ...item, sentence: sentenceHolding(rawParagraph, found.sentence) };
+    const sentences = splitSentencesWithOffsets(rawParagraph);
+    const at = sentences[sameSentence(draft, found.sentence, sentences.map((s) => parseDraftParagraph(rawParagraph.slice(s.start, s.end)).clean))];
+    return { ...item, sentence: at ? { start: at.start, end: at.end } : null };
   }
   return null;
 }
@@ -473,7 +476,7 @@ export async function findWhileWriting(archiveDir, opts = {}) {
   const print = printOf(manuscriptId, clean);
   const before = may.allowed && !opts.measuring ? await recallAsked(archiveDir, print) : null;
   if (before) {
-    return answer(before.found && await withIndex((idx) => itemAgain(archiveDir, idx, before.found, rawParagraph, keep, maybeYield)), { judged: true });
+    return answer(before.found && await withIndex((idx) => itemAgain(archiveDir, idx, before.found, manuscriptId, rawParagraph, keep, maybeYield)), { judged: true });
   }
 
   if (!opts.runner && !(await isInstalled(agent))) return answer(echo, { agentSkippedReason: 'not-installed' });
@@ -491,10 +494,13 @@ export async function findWhileWriting(archiveDir, opts = {}) {
   if (!activeAgentCalls.has(root)) activeAgentCalls.set(root, new Set());
   activeAgentCalls.get(root).add(entry);
 
-  const ctx = { agent, date, draftRef, entry, runner: opts.runner || null, timeoutMs: opts.timeoutMs || AGENT_TIMEOUT_MS };
+  const ctx = { agent, date, draftRef, draftEntries, entry, runner: opts.runner || null, timeoutMs: opts.timeoutMs || AGENT_TIMEOUT_MS };
   const draftItem = { ref: draftRef, kind: 'manuscript-paragraph', title: 'Current draft paragraph', text: clean };
-  const said = async (item, sentence = null) => {
+  const said = async (item) => {
     if (!opts.measuring) {
+      // Of the draft only hashes are kept: which sentence it was, too.
+      const at = item?.sentence;
+      const sentence = at ? printOf(manuscriptId, parseDraftParagraph(rawParagraph.slice(at.start, at.end)).clean).words : null;
       await rememberAsked(archiveDir, print, item && {
         ref: item.ref, kind: item.kind, textId: item.textId, quote: item.quote, relation: item.relation, fit: item.fit, agent, sentence,
       });
@@ -528,10 +534,10 @@ export async function findWhileWriting(archiveDir, opts = {}) {
       })),
     ]);
     const choice = readChoice(raw, shortlist, agent);
-    if (choice) choice.item.sentence = sentenceHolding(rawParagraph, choice.words);
-    await said(choice?.item || null, choice?.words || null);
+    const item = choice && { ...choice.item, sentence: sentenceHolding(rawParagraph, choice.words) };
+    await said(item || null);
     if (choice === undefined) return answer(echo, { agentSkippedReason: 'malformed' });
-    return answer(choice?.item || null, { judged: true });
+    return answer(item, { judged: true });
   } catch (err) {
     if (err instanceof Stopped) return answer(echo, { agentSkippedReason: err.reason });
     throw err;

@@ -69,7 +69,8 @@ try {
     const kept = async () => (await getDiscoverySettings(dir)).whileWriting, line = page.locator('.set-line').filter({ has: page.locator('.see-writing') });
     await start(); await line.waitFor(); ok(/the paragraph you write and up to 40 short passages .* Not from private ones\./.test(await line.innerText()), 'it does not say what goes out');
     equal(await line.locator('[aria-checked=true]').count(), 0, 'Answered for you'); equal(await line.locator('.see-day').count(), 0, 'A number before a yes');
-    await line.getByRole('radio', { name: 'No' }).focus(); await page.keyboard.press('ArrowRight');
+    await line.getByRole('radio', { name: 'No' }).focus(); await page.keyboard.press('ArrowDown'); await waitForCondition(() => page.evaluate(() => document.activeElement.textContent === 'Yes'), 'the arrow does not move along it');
+    await page.waitForTimeout(200); equal((await kept()).allowed, null, 'An arrow answered'); await page.keyboard.press('Enter');
     await line.locator('.see-day', { hasText: '0 today' }).waitFor(); equal((await kept()).allowed, true, 'Kept');
     await waitForCondition(() => page.evaluate(() => document.activeElement.textContent === 'Yes'), 'the keyboard is gone from it');
     await reserveUsageSlot(dir, { agent: 'claude', purpose: 'while-writing' });
