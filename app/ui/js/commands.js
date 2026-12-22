@@ -31,6 +31,6 @@ export function keyName(e) {
   const letter = code || /^[a-z]$/i.test(e.key), key = code ? code[1] : NAMES[e.key] || (letter ? e.key.toUpperCase() : e.key);
   return [!sign && (e.ctrlKey || e.metaKey) && 'Ctrl', !sign && e.altKey && 'Alt', e.shiftKey && (letter || e.key.length > 1) && 'Shift', key].filter(Boolean).join(' ');
 }
-const mac = /mac/i.test(navigator.platform);
+const mac = /mac/i.test(navigator.platform) || (typeof window !== 'undefined' && window.alexandriaDesktop?.platform === 'darwin');
 /** The same, as it is written on this computer's keyboard. */
-export const keyLabel = key => (mac ? key.replace('Ctrl ', '⌘ ').replace('Alt ', '⌥ ').replace('Shift ', '⇧ ') : key);
+export const keyLabel = key => (mac ? String(key).replace(/\bCtrl /g, '⌘ ').replace(/\bAlt /g, '⌥ ').replace(/\bShift /g, '⇧ ') : key);
