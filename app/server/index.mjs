@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { serveStatic } from './static.mjs';
 import {
+  cancelDeferredTempCleanup,
   ensureArchiveLayout,
   retainArchiveIndex,
   releaseArchiveIndex,
@@ -334,6 +335,7 @@ export async function startServer({
 
   const close = () =>
     new Promise((resolve, reject) => {
+      cancelDeferredTempCleanup(resolvedArchiveDir);
       closeEventStreams(resolvedArchiveDir);
       server.close(async (err) => {
         try {

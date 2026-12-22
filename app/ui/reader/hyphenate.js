@@ -6,7 +6,7 @@ const LOAD = { en: () => import('../vendor/hyphen/en-us.js') };
 const ready = new Map();
 
 const WORD = /[\p{L}\p{M}](?:[\p{L}\p{M}'’]*[\p{L}\p{M}])?/gu;   // without the quotation marks around it
-const MIN_WORD = 6, MIN_START = 2, MIN_END = 3;
+const MIN_WORD = 6, MIN_START = 2, MIN_END = 3, LONG = 9, INSIDE = 4;
 
 // Liang's algorithm over a trie whose nodes are {letter: next}, a level index, or [next, level index].
 function breaksIn(word, [levels, trie, exceptions]) {
@@ -37,12 +37,12 @@ export function makeHyphenator(patterns) {
     if (!b) { b = breaksIn(word.toLowerCase().replaceAll('’', "'"), patterns); seen.set(word, b); }
     return b;
   };
-  // Capitalised words are left whole: most are names. A text that carries its own soft hyphens is left alone,
-  // or they could not be told apart from ours.
+  // A capitalised word is most often a name: it is left whole unless it is long, and then broken well inside it.
+  // A text that carries its own soft hyphens is left alone, or they could not be told apart from ours.
   // The last word is left whole too: half a word is a poor last line.
   const soften = (text) => text.includes(SHY) ? text : text.replace(WORD, (w, at) => {
-    if (w.length < MIN_WORD || w[0] !== w[0].toLowerCase() || text.length - at - w.length < 3) return w;
-    const b = breaks(w); if (!b.length) return w;
+    const name = w[0] !== w[0].toLowerCase(); if (w.length < (name ? LONG : MIN_WORD) || text.length - at - w.length < 3) return w;
+    let b = breaks(w); if (name) b = b.filter((i) => i >= INSIDE && w.length - i >= INSIDE); if (!b.length) return w;
     let out = '', last = 0;
     for (const i of b) { out += w.slice(last, i) + SHY; last = i; }
     return out + w.slice(last);

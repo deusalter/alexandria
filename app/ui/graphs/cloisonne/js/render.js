@@ -288,6 +288,7 @@ void main(){
         vec3 moonOpal = mix(vec3(0.70, 0.82, 0.98), vec3(0.92, 0.96, 1.04), m);
         opal = mix(opal, moonOpal, uCraft.y * 0.92);
       }
+      opal *= mix(vec3(1.0), base / max(max(base.r, max(base.g, base.b)), 1e-3), 0.62) * 1.22;   // a breath of its folder's colour in the milk
       T = mix(T, opal * (0.72 + 0.28 * hgt), 0.94);
       // keep opal glass purely luminous white under every light an agent sets (sunset, dawn mist, nightlamp, kiln)
       float lLum = dot(L, vec3(0.3, 0.55, 0.15));
