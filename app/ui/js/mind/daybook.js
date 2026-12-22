@@ -428,16 +428,15 @@ function writeToday(P, has) {
     box.style.height = box.scrollHeight + 'px';
   };
   const names = offer('day', {
-    start: !made && !box.value,
+    start: !made && !box.value && !f.cleared, // what you took out stays out
     empty: () => !box.value.trim(),
     vars: () => ({ date: today }),
     give: (text, at, own) => {
       f.given = box.value = text;
       fit();
       names.sync();
-      if (own) return;
-      box.focus({ preventScroll: true });
       box.setSelectionRange(at, at);
+      if (!own) box.focus({ preventScroll: true });
     },
     back: () => box.focus(),
   });
@@ -452,7 +451,7 @@ function writeToday(P, has) {
   box.addEventListener('input', () => {
     fit();
     names.sync();
-    if (!box.value) f.given = null;
+    if (!box.value) (f.cleared = true), (f.given = null);
     if (!f.id && box.value === f.given) return void (f.text = '');
     f.text = box.value;
     if (kept.has(f.id)) return write(f.id, f.text);

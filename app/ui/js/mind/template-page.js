@@ -87,7 +87,13 @@ async function one(P, path, naming) {
         return;
       }
       // Changed or gone somewhere else: what you wrote becomes a template of its own beside it.
-      await api('POST', '/api/templates', { name: `${t.name} (yours)`, kind: t.kind, content: page });
+      for (let k = 1; ; k++)
+        try {
+          await api('POST', '/api/templates', { name: `${t.name} (yours${k > 1 ? ' ' + k : ''})`, kind: t.kind, content: page });
+          break;
+        } catch (x) {
+          if (x.status !== 409 || k > 20) throw x;
+        }
       saved = page;
       toast('This template changed somewhere else. What you wrote is beside it.', 8000);
       if (nowOpen() === P) go(TEMPLATES, { replace: true });
