@@ -26,8 +26,8 @@ function busy() {
   const sel = getSelection();
   return !!(sel && !sel.isCollapsed)
     || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
-    // Your days keep your words when the page is drawn again (mind/daybook.js), and an empty box there holds none.
-    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write') && !t.value) : !t.matches('.days .db-write, .days .md-edit')));
+    // Your days keep your words when the page is drawn again (mind/daybook.js), and a box there you have not written in holds none.
+    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) : !t.matches('.days .db-write, .days .md-edit')));
 }
 /** Notes is open at your days, and not at a note or a folder. */
 const days = () => document.querySelector('#main .page.days');

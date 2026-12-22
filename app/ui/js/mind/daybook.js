@@ -90,7 +90,7 @@ async function begin() {
   clearTimeout(f.timer);
   if (f.making || f.id || !f.text.trim()) return;
   f.making = true;
-  const text = f.text;
+  const text = (f.sent = f.text);
   try {
     const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
     kept.set(entry.id, { id: entry.id, was: text, text });
@@ -181,8 +181,11 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   const writing = !book && only !== 'notes',
     own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)) && (!mine || m.id === mine.id));
   if (writing) add({ date: today, id: 'today' }, writeToday(P, own), 1);
+  // Your words on their way: what the server may already have of them is not set beside them.
+  const paragraphs = s => s.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean).join('\n\n'),
+    coming = m => mine && !mine.id && mine.making && m?.date === today && paragraphs((m.text || []).join('\n\n')) === paragraphs(mine.sent);
   for (const x of days) {
-    if (own && x.id === own.id) continue;
+    if ((own && x.id === own.id) || coming(x.m)) continue;
     if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), (x.m.text || []).join(' ').length);
     else add(x, inBook(x.a, book), (x.a.note || x.a.quote || '').length);
   }
@@ -221,7 +224,8 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // Redraw when an entry is added outside this page (for instance from the quick-note slip),
   // without interrupting anything currently being typed here.
   let stale = false;
-  const emptyBox = () => (document.activeElement?.matches('.db-write') && !document.activeElement.value ? document.activeElement : null);
+  // Empty, and never written in since it was drawn: a box you emptied still has your words to undo.
+  const emptyBox = () => (document.activeElement?.matches('.db-write:not([data-typed])') && !document.activeElement.value ? document.activeElement : null);
   const editingHere = () =>
     Boolean(
       P.leaf.contains(document.activeElement) &&
@@ -416,6 +420,7 @@ function writeToday(P, has) {
     box.style.height = box.scrollHeight + 'px';
   };
   box.addEventListener('input', () => {
+    box.dataset.typed = '';
     fit();
     f.text = box.value;
     if (kept.has(f.id)) return write(f.id, f.text);

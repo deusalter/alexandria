@@ -92,6 +92,29 @@ try {
     for (const f of made()) fs.rmSync(path.join(dir, f));
   });
 
+  await check('a box you emptied keeps your undo, and a slow first save is shown once', async () => {
+    const dir = path.join(srv.archiveDir, 'memory', 'yours'), before = new Set(fs.readdirSync(dir)), made = () => fs.readdirSync(dir).filter(f => !before.has(f));
+    const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const title = `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'long' })} ${d.getFullYear()}`, quick = body => send('POST', '/api/memory', { date, title, body });
+    await start('#human-memory');
+    const today = page.locator('.today .db-write');
+    await today.click(); await page.keyboard.type('Second thoughts'); await page.keyboard.press('Control+a'); await page.keyboard.press('Delete');
+    await elsewhere(() => quick('Slipped in over an emptied box.'));
+    await page.keyboard.press('Control+z');
+    equal(await today.inputValue(), 'Second thoughts', 'Your words, undone back');
+    let answer; const held = new Promise(done => { answer = done; });
+    await page.route('**/api/memory', async r => { if (r.request().method() === 'POST') { const got = await r.fetch(); await held; await r.fulfill({ response: got }); } else await r.fallback(); });
+    await page.evaluate(() => document.activeElement.blur());
+    await onPage('Slipped in over an emptied box.');
+    const times = () => page.evaluate(() => { const db = document.querySelector('.db'); return [db.innerText, ...[...db.querySelectorAll('textarea')].map(t => t.value)].join('\n').split('Second thoughts').length - 1; });
+    equal(await times(), 1, 'Times your words are shown while they are on their way');
+    const answered = page.waitForResponse(r => r.url().endsWith('/api/memory') && r.request().method() === 'POST');
+    answer(); await answered; await page.unroute('**/api/memory');
+    await waitForCondition(() => made().some(f => fs.readFileSync(path.join(dir, f), 'utf8').includes('Second thoughts')), 'Your words are saved');
+    await start('#library');
+    for (const f of made()) fs.rmSync(path.join(dir, f));
+  });
+
   await check('what you write today is left alone, and what came meanwhile is there after it, with your words', async () => {
     await start('#human-memory');
     const today = page.locator('.today .db-write');
