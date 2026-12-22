@@ -338,8 +338,12 @@ try {
     const draftText = 'A careful objection I spent a while writing';
     await page.fill('.th-slip textarea', draftText);
 
-    // Release all streaming chunks AND completion (which also broadcasts archive:changed)
+    // Release all streaming chunks AND also trigger an archive refresh while the objection box is open
     releaseChunks();
+    const reloadDone = page.waitForResponse((r) => r.url().includes('/api/discoveries?limit=') && r.status() === 200);
+    await page.evaluate(() => window.AX?.live?.refreshCorpus?.());
+    await reloadDone;
+
     // Wait until the background reply is saved on disk
     const deadline = Date.now() + 6000;
     while (Date.now() < deadline) {
@@ -350,13 +354,14 @@ try {
     await page.waitForTimeout(250);
 
     // The objection box on dDraft must still be open with every character intact!
-    must(await page.locator('.th-slip textarea').isVisible(), 'objection box closed while another discovery streamed');
+    must(await page.locator('.th-slip textarea').isVisible(), 'objection box closed while another discovery streamed or archive refreshed');
     must((await page.inputValue('.th-slip textarea')) === draftText, 'draft objection text was wiped');
 
-    // Submit dDraft, then verify Find on #discovery/contested also keeps typed text during a live reply on dDraft
+    // Submit dDraft after the background reload: must show Contested and verbatim reply immediately, never snap back to New
     await page.click('.th-slip .th-acts >> text=Contest');
     await page.waitForSelector('.th-reply.mk-you');
     must((await page.textContent('.th-reply.mk-you')) === draftText, 'submitted draft did not save verbatim');
+    must((await page.textContent('.th-verdict'))?.trim() === 'Contested', 'verdict snapped back after background archive reload');
 
     let releaseFindChunks;
     const findGate = new Promise((r) => { releaseFindChunks = r; });

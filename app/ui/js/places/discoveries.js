@@ -100,16 +100,25 @@ on('archive:changed', () => {
   if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw());
 });
 
+const current = d => known.items?.find(x => x.id === d.id) || d;
+
 async function answer(d, verdict, reason) {
+  d = current(d);
   const was = { status: d.status, response: d.response };
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   redraw();
   try {
     const saved = await api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
-    if (saved && saved.discovery) Object.assign(d, saved.discovery);
+    if (saved && saved.discovery) {
+      Object.assign(d, saved.discovery);
+      const cur = current(d);
+      if (cur !== d) Object.assign(cur, saved.discovery);
+    }
   } catch (e) {
     Object.assign(d, was);
+    const cur = current(d);
+    if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
   if (here()) redraw();
@@ -118,6 +127,7 @@ async function answer(d, verdict, reason) {
 let answering = null; // { id, agent, text, ctrl }
 let answerLetGoBy = 0;
 async function hear(d) {
+  d = current(d);
   if (answering) {
     if (answering.id !== d.id) toast(agentName(answering.agent) + ' is still answering another discovery.');
     return;
