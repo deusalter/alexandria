@@ -502,7 +502,7 @@ function lineNumberAtOffset(text, offset) {
  */
 function getSearchMetaCache(idx) {
   const rev = idx.getRevision();
-  if (idx._searchMetaCache && idx._searchMetaCache.revision === rev) {
+  if (idx._searchMetaCache && idx._searchMetaCache.db === idx.db && idx._searchMetaCache.revision === rev) {
     return idx._searchMetaCache;
   }
 
@@ -569,6 +569,7 @@ function getSearchMetaCache(idx) {
   }
 
   const cache = {
+    db: idx.db,
     revision: rev,
     dense,
     maxDocId,
@@ -740,7 +741,7 @@ function hydrateHit(row, parsed, chapterMap) {
   return hit;
 }
 
-async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, limit, offset }) {
+async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowedKindCodes, authorFilter, limit, offset }) {
   const targetWorkId = manuscriptId || workId;
   const msRow = idx.db
     .prepare('SELECT id, title, dir_name FROM manuscripts WHERE id = ? ORDER BY dir_name ASC LIMIT 1')
@@ -749,7 +750,8 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, limit, 
   const allHits = [];
 
   if (isManuscript) {
-    if (msRow) {
+    const allowMs = !allowedKindCodes || allowedKindCodes.has(DB_KIND_TO_CODE.manuscript);
+    if (msRow && allowMs && !authorFilter) {
       let matchedTextIds;
       try {
         matchedTextIds = new Set(
@@ -811,7 +813,9 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, limit, 
   const wRow = idx.db
     .prepare('SELECT id, dir_name, short, author FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1')
     .get(targetWorkId);
-  if (wRow) {
+  const allowBook = !allowedKindCodes || allowedKindCodes.has(DB_KIND_TO_CODE.book);
+  const authorOk = !authorFilter || (wRow && normalizeSimple(wRow.author || '').includes(authorFilter));
+  if (wRow && allowBook && authorOk) {
     let matchedTextIds;
     try {
       matchedTextIds = new Set(
@@ -943,7 +947,14 @@ export async function searchArchive(archiveDir, opts = {}) {
     await idx.sync();
 
     if (order === 'reading' && (workId || manuscriptId)) {
-      const res = await searchInReadingOrder(idx, parsed, { workId, manuscriptId, limit, offset });
+      const res = await searchInReadingOrder(idx, parsed, {
+        workId,
+        manuscriptId,
+        allowedKindCodes,
+        authorFilter,
+        limit,
+        offset,
+      });
       return {
         query: parsed.raw,
         total: res.total,

@@ -1417,15 +1417,27 @@ export class ArchiveIndex extends EventEmitter {
           'state.json',
         ]),
       });
-      // Reconcile read-only books and large linked-note folders in the background.
-      this._warmReconciling = true;
-      this.sync({ force: true })
-        .catch((err) => {
-          if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
-        })
-        .finally(() => {
-          this._warmReconciling = false;
-        });
+      // Reconcile read-only book chapter files and large linked-note folders quietly after startup
+      // so initial Library open, first chapter read, and first search never contend with a full stat walk.
+      if (this._warmBgTimer) {
+        clearTimeout(this._warmBgTimer);
+        this._warmBgTimer = null;
+      }
+      this._warmBgTimer = setTimeout(() => {
+        this._warmBgTimer = null;
+        if (this.closed) return;
+        this._warmReconciling = true;
+        this.sync({ force: true })
+          .catch((err) => {
+            if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
+          })
+          .finally(() => {
+            this._warmReconciling = false;
+          });
+      }, 1500);
+      if (typeof this._warmBgTimer.unref === 'function') {
+        this._warmBgTimer.unref();
+      }
       return { warm: true, revision: this.getRevision() };
     }
     const res = await this.sync({ force: true });
@@ -4495,6 +4507,10 @@ export class ArchiveIndex extends EventEmitter {
   close() {
     if (this.closed) return;
     this.closed = true;
+    if (this._warmBgTimer) {
+      clearTimeout(this._warmBgTimer);
+      this._warmBgTimer = null;
+    }
     this.stopWatching();
     if (this.db) {
       try {

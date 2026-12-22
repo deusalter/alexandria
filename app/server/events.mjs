@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import {
   retainArchiveIndex,
@@ -28,6 +29,7 @@ class ArchiveEventHub {
   constructor(archiveDir) {
     this.archiveDir = path.resolve(archiveDir);
     this.clients = new Set();
+    this.epoch = crypto.randomBytes(6).toString('hex');
     this.seq = 0;
     this.history = [];
     this.idx = null;
@@ -94,6 +96,7 @@ class ArchiveEventHub {
 
     this.seq += 1;
     const payload = {
+      epoch: this.epoch,
       seq: this.seq,
       revision: typeof result.revision === 'number' ? result.revision : (this.idx && !this.idx.closed ? this.idx.getRevision() : 0),
       timestamp: new Date().toISOString(),
@@ -103,7 +106,7 @@ class ArchiveEventHub {
       payload.clientId = result.clientId;
     }
 
-    const frame = `event: change\nid: ${this.seq}\ndata: ${JSON.stringify(payload)}\n\n`;
+    const frame = `event: change\nid: ${this.epoch}:${this.seq}\ndata: ${JSON.stringify(payload)}\n\n`;
     this.history.push({ seq: this.seq, frame });
     if (this.history.length > MAX_HISTORY) {
       this.history.splice(0, this.history.length - MAX_HISTORY);
@@ -138,35 +141,63 @@ class ArchiveEventHub {
     res.on('error', cleanup);
 
     const readyPayload = {
+      epoch: this.epoch,
       seq: this.seq,
       revision,
       watching: Boolean(idx && idx.watching),
     };
-    this._writeToClient(client, `event: ready\nid: ${this.seq}\ndata: ${JSON.stringify(readyPayload)}\n\n`);
+    this._writeToClient(client, `event: ready\nid: ${this.epoch}:${this.seq}\ndata: ${JSON.stringify(readyPayload)}\n\n`);
 
-    if (lastEventId !== null && Number.isSafeInteger(lastEventId) && lastEventId >= 0) {
-      if (lastEventId > this.seq) {
+    let parsedEpoch = null;
+    let parsedSeq = null;
+    if (typeof lastEventId === 'number' && Number.isSafeInteger(lastEventId) && lastEventId >= 0) {
+      parsedSeq = lastEventId;
+    } else if (typeof lastEventId === 'string' && lastEventId.trim()) {
+      const trimmed = lastEventId.trim();
+      const colon = trimmed.indexOf(':');
+      if (colon > 0) {
+        parsedEpoch = trimmed.slice(0, colon);
+        const n = Number(trimmed.slice(colon + 1));
+        if (Number.isSafeInteger(n) && n >= 0) parsedSeq = n;
+      } else {
+        const n = Number(trimmed);
+        if (Number.isSafeInteger(n) && n >= 0) parsedSeq = n;
+      }
+    }
+
+    if (parsedEpoch !== null && parsedEpoch !== this.epoch) {
+      const resetPayload = {
+        epoch: this.epoch,
+        seq: this.seq,
+        revision,
+        reason: 'server-restart',
+      };
+      this._writeToClient(client, `event: reset\nid: ${this.epoch}:${this.seq}\ndata: ${JSON.stringify(resetPayload)}\n\n`);
+    } else if (parsedSeq !== null) {
+      if (parsedSeq > this.seq) {
         const resetPayload = {
+          epoch: this.epoch,
           seq: this.seq,
           revision,
           reason: 'sequence-reset',
         };
-        this._writeToClient(client, `event: reset\nid: ${this.seq}\ndata: ${JSON.stringify(resetPayload)}\n\n`);
-      } else if (lastEventId < this.seq) {
+        this._writeToClient(client, `event: reset\nid: ${this.epoch}:${this.seq}\ndata: ${JSON.stringify(resetPayload)}\n\n`);
+      } else if (parsedSeq < this.seq) {
         const oldestSeq = this.history.length > 0 ? this.history[0].seq : this.seq + 1;
-        if (lastEventId >= oldestSeq - 1) {
+        if (parsedSeq >= oldestSeq - 1) {
           for (const item of this.history) {
-            if (item.seq > lastEventId) {
+            if (item.seq > parsedSeq) {
               if (!this._writeToClient(client, item.frame)) break;
             }
           }
         } else {
           const resetPayload = {
+            epoch: this.epoch,
             seq: this.seq,
             revision,
             reason: 'history-overflow',
           };
-          this._writeToClient(client, `event: reset\nid: ${this.seq}\ndata: ${JSON.stringify(resetPayload)}\n\n`);
+          this._writeToClient(client, `event: reset\nid: ${this.epoch}:${this.seq}\ndata: ${JSON.stringify(resetPayload)}\n\n`);
         }
       }
     }
