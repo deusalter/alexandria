@@ -1,20 +1,20 @@
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
-import { A, agentName, date, defaultChapter, defaultText, firstChapterOf } from './archive.js';
+import { A, agentName, canOpen, date, defaultChapter, defaultText, firstChapterOf, isChapter, known } from './archive.js';
 import { emit } from './bus.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
 export const PLACES = [
-  { id: 'library',      key: '1', name: 'Library',         line: 'Every book on your shelves, and your manuscripts. Choose one; Open reads it.' },
-  { id: 'reader',       key: '2', name: 'Reader',          line: 'The book open. Your notes stand on the right, the agents on the left.' },
-  { id: 'studio',       key: '3', name: 'Studio',          line: 'Your manuscripts, editable. The agents answer in the left margin.' },
-  { id: 'human-memory', key: '4', name: 'Your memory',     line: 'Your own words: journals, letters, conversations. Never rewritten by a machine.' },
-  { id: 'agent-memory', key: '5', name: 'Agents’ memory',  line: 'What each agent believes about you and your work. Its reading, fallible and revisable.' },
-  { id: 'discovery',    key: '6', name: 'Discoveries',     line: 'Connections the agents found unasked. Keep, contest or dismiss them.' },
-  { id: 'graph',        key: '7', name: 'Graph',           line: 'Everything at once.' },
+  { id: 'library', key: '1', name: 'Library' },
+  { id: 'reader', key: '2', name: 'Reader' },
+  { id: 'studio', key: '3', name: 'Studio' },
+  { id: 'human-memory', key: '4', name: 'Notes' },
+  { id: 'agent-memory', key: '5', name: 'Agents’ memory' },
+  { id: 'discovery', key: '6', name: 'Discoveries' },
+  { id: 'graph', key: '7', name: 'Graph' },
 ];
 
 /** '#reader/t-emma-3?at=x' in parts: { surface, arg, query, hash, state }. */
@@ -28,15 +28,15 @@ export const currentSurface = () => (state.route && state.route.surface) || 'lib
 
 // ---------- names ----------
 export function bookName(id) {
-  const t = id && A.get(id);
+  const t = known(id);
   if (!t) return '';
   const w = (t.workId && A.get(t.workId)) || t;
   return w.short || w.title || '';
 }
-/** What an address is called: "Reader · Emma", "Your memory · 3 Mar 2026". The book, never a place in it. */
+/** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
-  if (!p) return 'Library';
+  if (!p) return r.surface === 'settings' ? 'Settings' : 'Library';
   let what = '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
@@ -126,7 +126,7 @@ export function startRouter({ fresh = false } = {}) {
   if (!fresh && location.hash.length < 2 && typeof last === 'string' && last.startsWith('#')) {
     const r = parse(last);
     const lists = ['human-memory', 'agent-memory', 'discovery'];
-    if (!r.arg || A.get(r.arg) || lists.includes(r.surface)) { history.replaceState(null, '', last); finer = store.get('lastPlaceState', null); }
+    if (!r.arg || canOpen(r.arg) || lists.includes(r.surface)) { history.replaceState(null, '', last); finer = store.get('lastPlaceState', null); }
   }
   const here = location.hash.length > 1 ? location.hash : '#library';
   let saved = null;
@@ -143,7 +143,7 @@ export function startRouter({ fresh = false } = {}) {
 // ---------- the text last open, and where you were in it ----------
 export function lastText(surface) {
   const saved = store.get('last.' + surface, null);
-  if (saved && A.get(saved)) return saved;
+  if (canOpen(saved)) return saved;
   return surface === 'studio' ? defaultChapter() : defaultText();
 }
 export function savedScroll(r) {
@@ -163,8 +163,8 @@ export function openTarget(id) {
 export function openLabel(w) {
   if (!w) return 'Open';
   if (w.id.startsWith('ms-')) return 'Open in the Studio';
-  const texts = w.anchorTexts || [], passages = w.passages || [];
-  if (texts.length > 1) return 'Read (' + texts.length + ' chapters)';
+  const texts = w.anchorTexts || [], passages = w.passages || [], count = w.chapterCount || texts.length;
+  if (count > 1) return 'Read (' + count + ' chapters)';
   if (texts.length) { const t = A.get(texts[0]); return 'Read ' + ((t && (t.label || t.title)) || w.short || w.title); }
   if (passages.length) return 'Open your ' + passages.length + ' passage' + (passages.length > 1 ? 's' : '') + ' and notes';
   return 'Open record';
@@ -183,6 +183,6 @@ export function hrefFor(id) {
     case 'discovery': return '#discovery/' + id;
     case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return '#agent-memory/' + x.agent + '/' + id;
     case 'summons': return x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
-    default: return null;
+    default: return isChapter(id) ? '#reader/' + id : null;
   }
 }

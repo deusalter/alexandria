@@ -24,9 +24,12 @@ import {
   setFoldersAgentAccess,
 } from '../notes/privacy.mjs';
 import {
+  validateObsidianVaultPath,
+  validateFolderChoices,
   dryRunObsidianVault,
+  importObsidianVault,
   listObsidianReports,
-} from '../notes/obsidian-scan.mjs';
+} from '../notes/obsidian.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
 function parseBoolParam(val, fallback) {
@@ -329,7 +332,7 @@ export const routes = [
     },
   },
 
-  // Obsidian vault read-only dry-run preview and saved import reports
+  // Obsidian vault read-only dry-run, importer (JSON or SSE), and saved import reports
   {
     method: 'POST',
     path: '/api/notes/import/obsidian/dry-run',
@@ -340,6 +343,63 @@ export const routes = [
       }
       const result = await dryRunObsidianVault(archiveDir, { vaultPath: body.vaultPath });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/notes/import/obsidian/run',
+    async handler(req, res, { archiveDir, query, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.vaultPath !== 'string' || !body.vaultPath.trim()) {
+        throw httpError(400, 'Vault path is required.');
+      }
+      const folders = body.folders ?? [];
+      await validateObsidianVaultPath(archiveDir, body.vaultPath);
+      validateFolderChoices(folders);
+
+      const accept = String(req.headers.accept || '').toLowerCase();
+      const wantsStream = accept.includes('text/event-stream') || parseBoolParam(query.get('stream'), false);
+
+      if (!wantsStream) {
+        const report = await importObsidianVault(archiveDir, {
+          vaultPath: body.vaultPath,
+          folders,
+        });
+        sendJson(res, 200, { report });
+        return;
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      if (typeof res.flushHeaders === 'function') {
+        res.flushHeaders();
+      }
+
+      const sendSse = (eventName, payload) => {
+        if (res.writableEnded || res.destroyed) return;
+        try {
+          res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+        } catch {
+          // Client disconnected mid-stream
+        }
+      };
+
+      try {
+        const report = await importObsidianVault(archiveDir, {
+          vaultPath: body.vaultPath,
+          folders,
+          onProgress: (progress) => sendSse('progress', progress),
+        });
+        sendSse('done', { report });
+      } catch (err) {
+        sendSse('error', { message: err?.message || 'Obsidian import failed.' });
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
     },
   },
   {
