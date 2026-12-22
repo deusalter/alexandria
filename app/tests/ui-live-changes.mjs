@@ -195,9 +195,9 @@ try {
     await start('#agent-memory');
     await page.waitForSelector('#main .page');
     await page.keyboard.press('@');
-    await page.locator('.ask-input').first().fill('What do you make of me');
+    await page.locator('.dl-line').fill('What do you make of me');
     await elsewhere(() => send('POST', '/api/agent-memory', { agent: 'claude', kind: 'hypothesis', title: 'Low water', body: 'You read the tide tables first.', claim: 'You read the tide tables first.', confidence: 0.6 }));
-    equal((await page.locator('.ask-input').first().inputValue()).endsWith('What do you make of me'), true, 'The question is still there'); // after the agent's name
+    equal(await page.locator('.dl-line').inputValue(), 'What do you make of me', 'The question is still there');
     await page.keyboard.press('Escape');
     await onPage('tide tables');
   });

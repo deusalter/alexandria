@@ -196,6 +196,7 @@ export function mount(main, r, app) {
   }
 
   const hold = () => {
+    state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
     if (!index.hidden) markIndex();
     strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? null : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
   };

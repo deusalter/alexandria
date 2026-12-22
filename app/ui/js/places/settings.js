@@ -81,7 +81,7 @@ function agents(host) {
 // ---------- archive ----------
 function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span');
-  host.append(lines(line('Folder', where), line('Holds', holds)));
+  host.append(lines(line('Folder', where), line('Holds', holds), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
     where.textContent = x.archive;
