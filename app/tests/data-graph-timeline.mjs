@@ -68,8 +68,8 @@ await put('manuscripts/ms-one/manuscript.json', {
 await put('manuscripts/ms-one/01-a.md', 'Words.\n');
 await put('manuscripts/ms-one/02-b.md', 'More words.\n');
 await put('memory/agents/claude/understanding.jsonl', lines(
-  { id: 'cl-u-01', kind: 'understanding', title: 'Dated', text: 'x', updated: '2025-04-20' },
-  { id: 'cl-u-02', kind: 'understanding', title: 'Undated', text: 'x' }
+  { id: 'cl-u-01', kind: 'understanding', title: 'Dated', text: 'x', created: '2025-04-20', date: '2025-04-20', updated: '2025-04-20' },
+  { id: 'cl-u-02', kind: 'understanding', title: 'Undated', text: 'x', updated: '2025-04-21' }
 ));
 await put('summons/s-dated.json', { id: 's-dated', date: '2025-04-11', agent: 'claude', anchor: { ref: 't-w-undated-1:1' }, prompt: 'Why?' });
 await put('summons/s-undated.json', { id: 's-undated', agent: 'claude', anchor: { ref: 't-w-dated-1:1' }, prompt: 'Why not?' });
@@ -118,9 +118,9 @@ try {
   await check('without a date of its own, a thing has the day of the first daily copy that holds it', () => {
     assert.equal(node('note:Seen.md').day, '2025-02-14');
     assert.equal(node('w-copied').day, '2025-02-14');
-    assert.equal(node('m-one-1').day, '2025-02-14', 'The first copy comes before the last edit');
+    assert.equal(node('m-one-1').day, '2025-02-14', 'Not the day it was last written');
     assert.equal(node('note:Old.md').day, null, 'What the oldest copy holds was there before it');
-    assert.equal(node('m-one-2').day, '2025-03-01', 'It was there at the latest when it was last written');
+    assert.equal(node('m-one-2').day, null, 'The day it was last written is not the day it came');
   });
 
   await check('a tie has the day of the record that made it, or the later day of its two ends', () => {
@@ -168,6 +168,49 @@ try {
     } while (Date.now() < until);
     assert.equal(next.nodes.find((n) => n.id === 'h-loose').day, '2025-05-05');
     assert.equal(next.nodes.find((n) => n.id === 'note:Plain.md').day, '2025-02-16');
+  });
+
+  await check('answering an agent and writing in a chapter change no day', async () => {
+    const send = (method, url, body) => fetch(`http://127.0.0.1:${srv.port}${url}`, {
+      method,
+      headers: { 'X-Alexandria-Token': srv.token, Origin: `http://127.0.0.1:${srv.port}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const reply = await send('POST', '/api/agent-memory/cl-u-01/reply', { stance: 'not-so', text: 'No.' });
+    assert.ok(reply.ok, `reply: ${reply.status}`);
+    const saved = await send('PUT', '/api/manuscripts/ms-one/chapters/2', { text: 'More words, and more.\n' });
+    assert.ok(saved.ok, `save: ${saved.status}`);
+    const next = await (await get('/api/graph/timeline')).json();
+    assert.equal(next.nodes.find((n) => n.id === 'cl-u-01').day, '2025-04-20');
+    const chapter = next.nodes.find((n) => n.type === 'scene' && n.label === node('m-one-2').label);
+    assert.ok(chapter, `Expected the chapter by its name, got: ${next.nodes.filter((n) => n.type === 'scene').map((n) => `${n.id} ${n.label}`)}`);
+    assert.equal(chapter.day, null);
+  });
+
+  await check('an entry from Obsidian without a date does not pass off its file time as one', async () => {
+    const vault = path.join(dir, '..', `${path.basename(dir)}-vault`);
+    try {
+      await fs.mkdir(path.join(vault, 'Daily'), { recursive: true });
+      await fs.writeFile(path.join(vault, 'Daily', 'a stroll.md'), 'I went for a stroll.\n');
+      await fs.utimes(path.join(vault, 'Daily', 'a stroll.md'), new Date('2023-05-05T12:00:00Z'), new Date('2023-05-05T12:00:00Z'));
+      await fs.writeFile(path.join(vault, 'Daily', 'dated.md'), '---\ndate: 2023-06-06\n---\n\nThis one says when.\n');
+      const res = await fetch(`http://127.0.0.1:${srv.port}/api/notes/import/obsidian/run`, {
+        method: 'POST',
+        headers: { 'X-Alexandria-Token': srv.token, Origin: `http://127.0.0.1:${srv.port}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vaultPath: vault, folders: [{ path: 'Daily', action: 'daybook' }] }),
+      });
+      assert.ok(res.ok, `import: ${res.status}`);
+      const until = Date.now() + 10000;
+      let found = [];
+      while (Date.now() < until && found.length < 2) {
+        const next = await (await get('/api/graph/timeline')).json();
+        found = next.nodes.filter((n) => n.type === 'memory' && /^(a stroll|dated)$/i.test(n.label));
+        if (found.length < 2) await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.deepEqual(Object.fromEntries(found.map((n) => [n.label.toLowerCase(), n.day])), { 'a stroll': null, dated: '2023-06-06' });
+    } finally {
+      await fs.rm(vault, { recursive: true, force: true });
+    }
   });
 
   await check('only real days count', () => {

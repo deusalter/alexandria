@@ -10,12 +10,14 @@ import { withArchiveIndex } from './archive.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { getCachedGraph } from './graph-cache.mjs';
 import { naturalSort } from './index-db.mjs';
+import { readManifest } from './notes/obsidian-scan.mjs';
 
+// Never `updated`: a reply or a change makes that today.
 const AGENT_BUCKET_DATES = {
-  understanding: ['updated', 'date'],
-  interpretations: ['date'],
+  understanding: ['created', 'date'],
+  interpretations: ['created', 'date'],
   hypotheses: ['created', 'date'],
-  research: ['date'],
+  research: ['created', 'date'],
 };
 const READ_AT_ONCE = 16;
 
@@ -133,6 +135,19 @@ async function firstDaysInHistory(archiveDir, wanted) {
   return first;
 }
 
+/** Entries from Obsidian that had no date, so the import gave them their file's: path -> that date. */
+async function datesTakenFromFiles(archiveDir) {
+  const taken = new Map();
+  const manifest = await readManifest(archiveDir).catch(() => null);
+  for (const vault of Object.values((manifest && manifest.vaults) || {})) {
+    for (const f of Object.values((vault && vault.files) || {})) {
+      if (f && f.dateFromFile) taken.set(f.destRelPath, f.dateFromFile);
+      if (f && f.copyDateFromFile) taken.set(f.lastConflictCopy, f.copyDateFromFile);
+    }
+  }
+  return taken;
+}
+
 async function historyKey(archiveDir) {
   const dir = path.join(archiveDir, 'history', 'days');
   try {
@@ -200,10 +215,12 @@ async function loadKnownDays(archiveDir, idx) {
       set(id, firstDay(raw && raw.date));
     });
 
+  const fileTimes = await datesTakenFromFiles(archiveDir);
   const undatedNames = [];
   for (const r of db.prepare('SELECT id, rel_path, file_name, date FROM memories').all()) {
     own.add(r.id);
-    if (realDay(r.file_name)) set(r.id, firstDay(r.date, r.file_name));
+    if (fileTimes.get(r.rel_path) === r.date) set(r.id, null, r.rel_path);
+    else if (realDay(r.file_name)) set(r.id, firstDay(r.date, r.file_name));
     else undatedNames.push(r);
   }
   const entryDates = await readDates(archiveDir, idx, memo, undatedNames.map((r) => r.rel_path), (text) => {
@@ -219,22 +236,17 @@ async function loadKnownDays(archiveDir, idx) {
     drafts.map((r) => `manuscripts/${r.dir_name}/manuscript.json`),
     (text) => {
       const m = parse(text) || {};
-      const edited = {};
-      for (const c of Array.isArray(m.chapters) ? m.chapters : []) if (c && c.id) edited[c.id] = c.lastEdited;
-      return { started: m.started, edited };
+      return typeof m.started === 'string' ? m.started : null;
     }
   );
   const chaptersOf = db.prepare('SELECT id, file_name FROM manuscript_chapters WHERE dir_name = ?');
-  const lastEdited = new Map();
   for (const r of drafts) {
     const rel = `manuscripts/${r.dir_name}/manuscript.json`;
-    const raw = draftDates.get(rel) || { edited: {} };
-    const started = firstDay(raw.started);
+    const started = firstDay(draftDates.get(rel));
     set(r.id, started, rel);
     for (const c of (parse(r.data_json) || {}).characters || []) if (c) set(c.id, started, rel);
     for (const c of chaptersOf.all(r.dir_name)) {
-      // Nothing says when a chapter was begun: the first copy that has it, else the day it was last written.
-      lastEdited.set(c.id, firstDay(raw.edited[c.id]));
+      // Nothing in a draft says when a chapter was begun, only when it was last written: go by the copies.
       set(c.id, null, c.file_name ? `manuscripts/${r.dir_name}/${c.file_name}` : rel);
     }
   }
@@ -245,7 +257,7 @@ async function loadKnownDays(archiveDir, idx) {
     const byId = {};
     for (const line of text.split('\n')) {
       const e = line.trim() ? parse(line) : null;
-      if (e && typeof e.id === 'string') byId[e.id.trim()] = { date: e.date, updated: e.updated, created: e.created };
+      if (e && typeof e.id === 'string') byId[e.id.trim()] = { date: e.date, created: e.created };
     }
     return byId;
   });
@@ -285,7 +297,6 @@ async function loadKnownDays(archiveDir, idx) {
     const day = memo.history.first.get(rel);
     if (day) for (const id of ids) days.set(id, day);
   }
-  for (const [id, day] of lastEdited) if (day && (!days.has(id) || day < days.get(id))) days.set(id, day);
 
   const workOfText = new Map();
   for (const r of db.prepare('SELECT id, work_id FROM texts').all()) workOfText.set(r.id, r.work_id);
