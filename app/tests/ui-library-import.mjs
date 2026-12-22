@@ -34,11 +34,10 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint`, { waitUntil: 'load' });
     await page.waitForSelector('[data-empty]', { timeout: 6000 });
     const txt = await page.locator('#main').innerText();
-    if (/Moby-Dick|Ines Varley|The Unlit Coast/i.test(txt)) {
+    if (/Ines Varley|The Unlit Coast/i.test(txt) || await page.evaluate(() => ALEXANDRIA.works.length)) {
       throw new Error('Sample content leaked into empty real archive');
     }
-    if (!/No books yet/i.test(txt)) throw new Error('Expected empty library line, got: ' + txt.slice(0, 120));
-    if (await page.locator('.lib-hand').count()) throw new Error('Nothing can be in hand while the archive is empty');
+    if (!/Add your own/.test(txt)) throw new Error('Expected a way to add your own, got: ' + txt.slice(0, 120));
   });
 
   // 2. Empty states on other places do not throw
@@ -57,7 +56,7 @@ try {
     await page.waitForSelector('.lib-picker', { state: 'attached', timeout: 6000 });
     await page.evaluate(() => { window.__noReloadSentinel = 'alive'; });
     await page.locator('.lib-picker').setInputFiles(epub1);
-    await page.waitForSelector('.lib-title', { timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('.lib-start') && document.querySelector('.lib-title'), undefined, { timeout: 10000 });
     const title = await page.locator('.lib-title').innerText();
     if (!title.includes('Northern Soundings')) throw new Error('Expected Northern Soundings, got: ' + title);
     const sentinel = await page.evaluate(() => window.__noReloadSentinel);

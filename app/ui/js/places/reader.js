@@ -703,7 +703,7 @@ let arrivedAt = null; // the arrival whose ?at= has been shown: drawing the plac
 export function mount(main, r, ctx) {
   const open = whatToOpen(r.arg);
   if (!open) {
-    const empty = emptyState('No book open.', { label: 'Import EPUB', onclick: chooseBook });
+    const empty = emptyState('No book open.', { label: 'Choose books', onclick: chooseBook });
     main.append(h('div', { class: 'scroller' }, h('div', { class: 'page reading reader live-reader-empty' }, empty)));
     return { focus: () => empty.querySelector('button') };
   }

@@ -9,6 +9,7 @@ import { chapterCount, openLabel, openTarget, redraw, replace } from '../router.
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { slot } from '../themes.js';
+import { mountClassics } from './classics.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
 const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
@@ -58,23 +59,29 @@ function setImporting(on) {
 }
 const importButton = (label, cls) => h('button', { type: 'button', class: 'lib-import ' + cls, 'data-label': label, disabled: importing, onclick: chooseBook }, importing ? 'Adding…' : label);
 
-const picker = h('input', { type: 'file', accept: '.epub,application/epub+zip', class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', onchange: () => { if (picker.files[0]) importBook(picker.files[0]); picker.value = ''; } });
+const picker = h('input', { type: 'file', multiple: true, accept: '.epub,application/epub+zip', class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', onchange: () => { importBooks([...picker.files]); picker.value = ''; } });
 document.body.append(picker);
-/** Asks for a file, then adds it to the shelf. */
+/** Asks for books, then adds them to the shelf. */
 export const chooseBook = () => { if (!importing) picker.click(); };
-async function importBook(file) {
-  if (importing) return;
+async function importBooks(files) {
+  if (importing || !files.length) return;
   setImporting(true);
-  try {
-    const { work } = await api('POST', '/api/import', await file.arrayBuffer(), {
+  const added = [], failed = [];
+  for (const file of files) try {
+    added.push((await api('POST', '/api/import', await file.arrayBuffer(), {
       raw: true, headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file.name.replace(/[^\x20-\x7e]/g, '_') },
-    });
-    await refresh();
-    store.set('libSel', work.id); store.set('libShow', 'all');
-    if (state.route.surface === 'library' && state.route.arg) replace('#library/' + work.id);
-    if (['library', 'reader'].includes(state.route.surface)) redraw(); // a Reader with no book opens it
-    if (state.route.surface !== 'library') toast('Added “' + (work.title || file.name) + '”.');
+    })).work);
+  } catch (e) { failed.push([file.name, e.message]); }
+  try {
+    if (added.length) {
+      await refresh();
+      store.set('libSel', added[0].id); store.set('libShow', 'all');
+      if (state.route.surface === 'library' && state.route.arg) replace('#library/' + added[0].id);
+      if (['library', 'reader'].includes(state.route.surface)) redraw(); // a Reader with no book opens it
+      if (state.route.surface !== 'library') toast(added.length > 1 ? `${added.length} added to your books.` : `Added “${added[0].title}”.`);
+    }
   } catch (e) { toast(e.message); } finally { setImporting(false); }
+  if (failed.length) toast(files.length === 1 ? failed[0][1] : `${failed.length} not added. ${failed[0][0]}: ${failed[0][1]}`, 8000);
 }
 /** Dropping a book anywhere on the place adds it. */
 function takeDrops(page) {
@@ -86,8 +93,8 @@ function takeDrops(page) {
   page.addEventListener('dragleave', files(() => { depth = Math.max(0, depth - 1); if (!depth) over(false); }));
   page.addEventListener('drop', files(e => {
     depth = 0; over(false);
-    const all = [...e.dataTransfer.files], file = all.find(f => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip') || all[0];
-    if (file) importBook(file);
+    const all = [...e.dataTransfer.files], books = all.filter(f => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip');
+    importBooks(books.length ? books : all);
   }));
 }
 
@@ -118,11 +125,7 @@ export function mount(main, r, app) {
   const page = h('div', { class: 'page library even' });
   main.append(page);
   takeDrops(page);
-  if (!everything().length) {
-    page.append(h('div', { class: 'lib-first', 'data-empty': '' }, h('h1', null, 'No books yet'), h('div', null, importButton('Choose a book', 'primary'), h('a', { class: 'word', href: '#studio' }, 'Start writing'))));
-    app.onKey(['Enter'], chooseBook);
-    return { focus: () => page.querySelector('.primary') };
-  }
+  if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, chooseBook);
 
   // ----- what stands on the shelf -----
   const { libraryOrder, libraryPull } = hand.layout; // how an agent set the shelf, if one did
@@ -144,7 +147,7 @@ export function mount(main, r, app) {
   const choose = (key, was) => id => { unname(); store.set(key, id); if (was) hand.userSuperseded(was); redraw({ keepScroll: false }); };
   const lead = h('div', { class: 'lib-lead' },
     h('h1', null, pick('Which books', shows, show[0], choose('libShow')), ' ', pick('Order', Object.entries(ORDERS).map(([id, [name]]) => [id, name]), sort, choose('libSort', 'library.order'))),
-    h('div', { class: 'lib-do' }, importButton('Add a book', 'word')));
+    h('div', { class: 'lib-do' }, importButton('Add books', 'word')));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand', 'aria-live': 'polite' });
   page.append(lead, shelf, strip);
 

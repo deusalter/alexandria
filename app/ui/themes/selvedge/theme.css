@@ -636,6 +636,8 @@ html[data-theme=selvedge] .page.library .shelf {
   html[data-theme=selvedge] .page.library .shelf { margin-top: 2px; }
 }
 
+html[data-theme=selvedge] .ten b { font-family: var(--f-label); font-weight: 600; } /* blackletter is not for small sizes */
+
 /* ── Shelf slot: Multi-rod room of dyed-silk Canvas 2D hanks ─────────────── */
 html[data-theme=selvedge] .sv-room {
   position: absolute;
