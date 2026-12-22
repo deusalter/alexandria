@@ -150,7 +150,7 @@ const failed = () =>
     b('Try again', () => redraw(), 'main big'),
   );
 
-function foot(kind, middle) {
+function foot(kind, middle, offered = false) {
   const s = known.settings || {};
   const mode =
     s.mode &&
@@ -185,6 +185,8 @@ function foot(kind, middle) {
                   class: k === kind ? 'on' : null,
                   'aria-current': k === kind ? 'true' : null,
                   href: k === 'new' ? '#discovery' : '#discovery/' + k,
+                  // Choosing for yourself ends what an agent chose.
+                  onclick: () => arranged().group && arranged().group !== k && hand.userSuperseded('list.arrange', 'discovery'),
                 },
                 KINDS[k],
                 ' ',
@@ -198,7 +200,9 @@ function foot(kind, middle) {
       'div',
       { class: 'fd-look' },
       mode || null,
-      state.route.arg === 'look' || !known.items.length ? null : b(looking ? 'Looking' : 'Look now', () => go('#discovery/look')),
+      offered || state.route.arg === 'look' || !known.items.length
+        ? null
+        : b(looking ? 'Looking' : 'Look now', () => go('#discovery/look')),
     ),
   );
 }
@@ -313,7 +317,7 @@ function none(page) {
       h('h1', null, 'Nothing new'),
       b('Look now', () => go('#discovery/look'), 'main big'),
     ),
-    foot('new'),
+    foot('new', null, true),
   );
 }
 
@@ -430,6 +434,7 @@ function choose(page) {
     );
     return;
   }
+  for (const k in wanted) if (!books.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
   const agent = (known.settings && known.settings.agent) || store.get('lastAgent', 'claude');
   const side = k => {
     const el = h('article', { class: 'leaf ' + k }),

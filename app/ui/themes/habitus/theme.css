@@ -1034,8 +1034,8 @@ html[data-theme=habitus] .mk-agent:not(.margin > *) {
 }
 html[data-theme=habitus] .gloss.mk-agent,
 html[data-theme=habitus] .summon.mk-agent,
-html[data-theme=habitus] .thesis.mk-agent,
-html[data-theme=habitus] .explain.mk-agent,
+html[data-theme=habitus] .th-say.mk-agent,
+html[data-theme=habitus] .th-answer.mk-agent,
 html[data-theme=habitus] .turn.mk-agent {
   padding: 20px 16px 13px 24px;
 }
@@ -1048,10 +1048,10 @@ html[data-theme=habitus] .gloss.mk-agent::before,
 html[data-theme=habitus] .gloss.mk-agent::after,
 html[data-theme=habitus] .summon.mk-agent::before,
 html[data-theme=habitus] .summon.mk-agent::after,
-html[data-theme=habitus] .thesis.mk-agent::before,
-html[data-theme=habitus] .thesis.mk-agent::after,
-html[data-theme=habitus] .explain.mk-agent::before,
-html[data-theme=habitus] .explain.mk-agent::after,
+html[data-theme=habitus] .th-say.mk-agent::before,
+html[data-theme=habitus] .th-say.mk-agent::after,
+html[data-theme=habitus] .th-answer.mk-agent::before,
+html[data-theme=habitus] .th-answer.mk-agent::after,
 html[data-theme=habitus] .turn.mk-agent::before,
 html[data-theme=habitus] .turn.mk-agent::after,
 html[data-theme=habitus] .node blockquote.mk-agent::before,
@@ -1127,8 +1127,8 @@ html[data-theme=habitus] .mk-agent[data-agent=codex] {
 }
 html[data-theme=habitus] .gloss.mk-agent[data-agent=codex],
 html[data-theme=habitus] .summon.mk-agent[data-agent=codex],
-html[data-theme=habitus] .thesis.mk-agent[data-agent=codex],
-html[data-theme=habitus] .explain.mk-agent[data-agent=codex],
+html[data-theme=habitus] .th-say.mk-agent[data-agent=codex],
+html[data-theme=habitus] .th-answer.mk-agent[data-agent=codex],
 html[data-theme=habitus] .turn.mk-agent[data-agent=codex] {
   padding-top: 23px;
 }
@@ -1176,13 +1176,13 @@ html[data-theme=habitus] .mk-agent[data-agent=antigravity].mk-inferred .who {
 }
 html[data-theme=habitus] .mk-agent.mk-inferred .gx,
 html[data-theme=habitus] .mk-agent.mk-inferred .ans-body,
-html[data-theme=habitus] .thesis.mk-agent.mk-inferred p {
+html[data-theme=habitus] .th-say.mk-agent.mk-inferred p {
   padding-left: 10px;
   border-left: 1.5px dotted color-mix(in srgb, var(--p-claude) 65%, transparent);
 }
 html[data-theme=habitus] .mk-agent[data-agent=antigravity].mk-inferred .gx,
 html[data-theme=habitus] .mk-agent[data-agent=antigravity].mk-inferred .ans-body,
-html[data-theme=habitus] .thesis.mk-agent[data-agent=antigravity].mk-inferred p {
+html[data-theme=habitus] .th-say.mk-agent[data-agent=antigravity].mk-inferred p {
   border-left-color: rgba(233, 238, 252, 0.6);
 }
 html[data-theme=habitus] .summon.answer .asked-q {
@@ -1719,11 +1719,6 @@ html[data-theme=habitus] .disc-title {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--ink);
   margin-bottom: 24px;
-}
-html[data-theme=habitus] .thesis.mk-agent {
-  font-size: 16.5px;
-  line-height: 1.5;
-  margin-bottom: 26px;
 }
 html[data-theme=habitus] .node {
   border-top: 1.5px dotted var(--p-claude);
