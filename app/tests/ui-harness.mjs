@@ -174,15 +174,37 @@ export function createSampleEpub({
   return makeZip(entries);
 }
 
-export async function checkHealth(baseUrl) {
+export async function checkHealth(baseUrl, token) {
   try {
-    const res = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(1500) });
+    const headers = token ? { 'X-Alexandria-Token': token } : {};
+    const res = await fetch(`${baseUrl}/api/health`, { headers, signal: AbortSignal.timeout(1500) });
     if (!res.ok) return null;
     return await res.json();
   } catch {
     return null;
   }
 }
+
+export async function authenticateContext(ctx, srv) {
+  if (!srv || !srv.token) return;
+  const payload = { token: srv.token, origin: srv.baseUrl };
+  await ctx.addInitScript(({ token, origin }) => {
+    if (window.location.origin === origin) {
+      window.localStorage.setItem('alexandria.token', token);
+    }
+  }, payload);
+  for (const p of ctx.pages()) {
+    try {
+      await p.evaluate(({ token, origin }) => {
+        if (window.location.origin === origin) {
+          window.localStorage.setItem('alexandria.token', token);
+        }
+      }, payload);
+    } catch {}
+  }
+}
+
+const serverTokensByBaseUrl = new Map();
 
 export async function startRealServer({ archiveDir, port = 0, keepArchive = false } = {}) {
   if (!fs.existsSync(SERVER_ENTRY)) {
@@ -201,20 +223,35 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   let stdout = '';
   const bound = new Promise((resolve) => proc.stdout.on('data', (d) => {
     stdout += d.toString();
-    const m = stdout.match(/http:\/\/127\.0\.0\.1:(\d+)/);
-    if (m) resolve(Number(m[1]));
+    const m = stdout.match(/http:\/\/127\.0\.0\.1:(\d+)\/\?token=([A-Za-z0-9_-]+)/);
+    if (m) resolve({ port: Number(m[1]), token: m[2] });
   }));
-  chosenPort = await Promise.race([bound, new Promise((r) => setTimeout(() => r(0), patient(8000)).unref()), new Promise((r) => proc.once('exit', () => r(0)))]);
-  if (!chosenPort) { proc.kill(); throw new Error(`Server did not start: ${stderr}`); }
+  const started = await Promise.race([
+    bound,
+    new Promise((r) => setTimeout(() => r(null), patient(8000)).unref()),
+    new Promise((r) => proc.once('exit', () => r(null))),
+  ]);
+  if (!started || !started.port || !started.token) {
+    proc.kill();
+    throw new Error(`Server did not start: ${stderr}`);
+  }
+  chosenPort = started.port;
+  const token = started.token;
   const baseUrl = `http://127.0.0.1:${chosenPort}`;
+  serverTokensByBaseUrl.set(baseUrl, token);
+  const authUrl = `${baseUrl}/?token=${encodeURIComponent(token)}`;
+  const headers = { 'X-Alexandria-Token': token };
   const deadline = Date.now() + patient(8000);
   while (Date.now() < deadline) {
     if (proc.exitCode != null) throw new Error(`Server exited early (${proc.exitCode}): ${stderr}`);
-    const h = await checkHealth(baseUrl);
+    const h = await checkHealth(baseUrl, token);
     if (h && h.ok) {
       return {
         baseUrl,
+        authUrl,
         port: chosenPort,
+        token,
+        headers,
         archiveDir: dir,
         async stop(removeArchive = ownsArchive) {
           if (proc.exitCode === null) {
@@ -346,10 +383,12 @@ export function makeSse(events) {
     .join('\n') + '\n';
 }
 
-export async function importEpubApi(baseUrl, epubBuf, filename = 'book.epub') {
+export async function importEpubApi(baseUrl, epubBuf, filename = 'book.epub', token = serverTokensByBaseUrl.get(baseUrl)) {
+  const headers = { 'Content-Type': 'application/epub+zip', 'x-filename': filename };
+  if (token) headers['X-Alexandria-Token'] = token;
   const res = await fetch(`${baseUrl}/api/import`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': filename },
+    headers,
     body: epubBuf,
   });
   if (!res.ok) throw new Error(`Import ${filename} failed (${res.status}): ${await res.text()}`);
