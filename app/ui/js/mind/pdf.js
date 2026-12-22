@@ -15,8 +15,8 @@ const pdfjs = () =>
     },
   ));
 
-/** The pages of the PDF at `url`, for the page P. Fails when it cannot be read. */
-export async function pages(P, url) {
+/** The pages of the PDF at `url`, for the page P, in what scrolls them. Fails when it cannot be read. */
+export async function pages(P, url, scroller) {
   const got = await fetch(url);
   if (!got.ok) throw new Error('This file could not be read.');
   const [lib, data] = await Promise.all([pdfjs(), got.arrayBuffer()]);
@@ -30,18 +30,26 @@ export async function pages(P, url) {
   const stop = () => task.destroy().catch(() => {});
   if (!P.page.isConnected) return void stop();
   P.stop.push(stop);
-  const doc = await task.promise,
-    one = (await doc.getPage(1)).getViewport({ scale: 1 }),
-    el = h('div', { class: 'ns-pdf' });
+  let doc, one;
+  try {
+    doc = await task.promise;
+    one = (await doc.getPage(1)).getViewport({ scale: 1 });
+  } catch (e) {
+    stop();
+    throw e;
+  }
+  if (!P.page.isConnected) return; // you went on meanwhile
+  const el = h('div', { class: 'ns-pdf' });
   const paint = async (box, n) => {
-    const page = await doc.getPage(n),
+    const mine = (box.turn = (box.turn || 0) + 1),
+      page = await doc.getPage(n),
       size = page.getViewport({ scale: 1 }),
       sharp = Math.min(devicePixelRatio || 1, 2),
       viewport = page.getViewport({ scale: (box.clientWidth / size.width) * sharp }),
       canvas = h('canvas', { width: Math.floor(viewport.width), height: Math.floor(viewport.height), 'aria-hidden': 'true' });
     box.style.aspectRatio = `${size.width} / ${size.height}`;
     await page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport }).promise;
-    if (box.isConnected && box.near) box.replaceChildren(canvas);
+    if (box.isConnected && box.near && mine === box.turn) box.replaceChildren(canvas);
   };
   // A page far from view gives its picture back, so a long book stays light.
   const near = new IntersectionObserver(
@@ -53,9 +61,20 @@ export async function pages(P, url) {
         else target.replaceChildren();
       }
     },
-    { root: P.leaf, rootMargin: '100% 0px' },
+    { root: scroller, rootMargin: '100% 0px' },
   );
-  P.stop.push(() => near.disconnect());
+  // Another width, another picture: what is in sight is drawn again, sharp.
+  let wide = 0,
+    soon = 0;
+  const grown = new ResizeObserver(() => {
+    if (el.clientWidth === wide) return;
+    const first = !wide;
+    wide = el.clientWidth;
+    clearTimeout(soon);
+    if (!first) soon = setTimeout(() => [...el.children].filter(x => x.near).forEach(x => paint(x, Number(x.dataset.page)).catch(() => {})), 200);
+  });
+  grown.observe(el);
+  P.stop.push(() => (near.disconnect(), grown.disconnect(), clearTimeout(soon)));
   for (let n = 1; n <= doc.numPages; n++) {
     const box = h('div', {
       class: 'ns-page',

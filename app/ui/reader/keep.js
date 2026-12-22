@@ -1,19 +1,24 @@
 // The words of a note that the archive does not have yet. They are kept on this computer from the first letter until
 // the archive has them, so that closing the window, or a save that fails, loses nothing.
-const KEY = 'alexandria.unsaved-notes', QUIET = 8000, ARRIVES = 2500;
+const KEY = 'alexandria.unsaved-notes', QUIET = 8000, ARRIVES = 2500, held = (id) => KEY + ' ' + id;
 const sending = new Set();   // saves on their way, also those of a book you have just left
 const known = new Set();     // what this page itself has kept: it knows whether it was sent
+const me = Math.random().toString(36).slice(2);   // this window, until it is closed or loaded again
+let locked = false, last = Promise.resolve();
+// It holds a lock with its name for as long as it is there.
+function lock() { if (locked) return; locked = true; navigator.locks?.request(held(me), () => new Promise(() => {})).catch(() => {}); }
+// Tells whether the window that kept some words is gone. Without locks: when it has been still for a while.
+async function gone() { try { const open = new Set((await navigator.locks.query()).held.map((l) => l.name)); return (w) => !open.has(held(w.from)); } catch { return (w) => Date.now() - w.at >= QUIET; } }
 
 export function makeKeep(ctx) {
-  const { local, session } = ctx;
+  const { local } = ctx;
   const read = () => { try { return JSON.parse(local.getItem(KEY)) || {}; } catch { return {}; } };
-  const write = (all) => { try { if (Object.keys(all).length) local.setItem(KEY, JSON.stringify(all)); else local.removeItem(KEY); } catch { /* no room: the page still has the words */ } };
-  let me = 'w'; try { me = session.getItem(KEY) || Math.random().toString(36).slice(2); session.setItem(KEY, me); } catch { /* no storage */ }
-  const name = (id) => me + ' ' + id, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const write = (all) => { try { if (Object.keys(all).length) local.setItem(KEY, JSON.stringify(all)); else local.removeItem(KEY); } catch { /* no room: the page still has the words */ } ctx.unsaved?.(); };
+  lock(); const mine = (id) => me + ' ' + id, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function put(id, words, replaceKey) {
-    if (!local) return name(id);
-    const all = read(), k = name(id);
+    if (!local) return mine(id);
+    const all = read(), k = mine(id);
     if (replaceKey && replaceKey !== k) delete all[replaceKey];
     known.add(k);
     all[k] = { ...words, id, from: me, at: Date.now() };
@@ -22,37 +27,36 @@ export function makeKeep(ctx) {
   }
   function drop(id, extraKey) {
     if (!local) return;
-    const all = read(), k = name(id);
+    const all = read(), k = mine(id);
     let changed = false;
     if (k in all) { delete all[k]; changed = true; }
     if (extraKey && extraKey in all) { delete all[extraKey]; changed = true; }
     if (changed) write(all);
   }
-  // Finds a kept entry for an existing note: prefers this window's entry, then any unresolved conflict (or quiet orphan) from another window.
+  // Finds a kept entry for an existing note: prefers this window's entry, then any unresolved conflict.
   function find(id, currentRev) {
     if (!local) return null;
-    const all = read(), own = name(id);
+    const all = read(), own = mine(id);
     if (own in all) return { key: own, entry: all[own] };
-    let fallback = null;
     for (const [key, w] of Object.entries(all)) {
       if (!w || w.id !== id) continue;
       if (w.conflict || (w.rev && currentRev && w.rev !== currentRev)) return { key, entry: w };
-      if (!fallback && Date.now() - w.at >= QUIET) fallback = { key, entry: w };
     }
-    return fallback;
+    return null;
   }
   function during(job) { sending.add(job); job.finally(() => sending.delete(job)).catch(() => {}); return job; }
 
-  // Puts into the archive what was left behind here, or in a window that is no longer open. Gives the notes back.
-  async function recover() {
-    const left = local ? Object.entries(read()) : [], done = []; if (!left.length) return done;
-    await Promise.allSettled([...sending]); let there = ctx.A.annotations;
+  // Puts into the archive what was left behind here, or in a window that is no longer open. Gives the notes back, and
+  // how many the archive would not take. One after the other: a book opened meanwhile must not send the same words again.
+  function recover() { const left = local ? Object.entries(read()) : []; return left.length ? last = last.catch(() => {}).then(() => bring(left)) : Promise.resolve({ done: [], refused: 0 }); }
+  async function bring(left) {
+    const done = []; let refused = 0; await Promise.allSettled([...sending]); let there = ctx.A.annotations;
     // A page that was closed may have sent its last words without hearing back. Look again before sending them twice.
-    const late = left.filter(([k, w]) => !known.has(k) && w.from === me && !w.conflict); if (late.length) { await wait(Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now()))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return done; } }
+    const late = left.filter(([k, w]) => !known.has(k) && !w.conflict); if (late.length) { await wait(Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now()))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused }; } }
+    const away = await gone(); left = left.filter(([, w]) => w.from === me || away(w));
     for (const [key, w] of left) {
       const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
       if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
-      if (w.from !== me && !w.conflict && Date.now() - w.at < QUIET) continue;
       const was = same(there);
       try {
         let a = was;
@@ -69,11 +73,12 @@ export function makeKeep(ctx) {
           const all = read();
           if (all[key]?.at === w.at && !all[key].conflict) { all[key] = { ...all[key], conflict: true }; write(all); }
           done.push({ conflict: true, key, id: was?.id || w.id, textId: w.textId, note: w.note, rev: w.rev || null, current: e.data.annotation });
+        } else {
+          refused++; /* still kept; tried again when a book is opened */
         }
-        /* still kept; tried again when a book is opened or resolved */
       }
     }
-    return done;
+    return { done, refused };
   }
-  return { put, drop, find, during, recover, name };
+  return { put, drop, find, during, recover, name: mine };
 }

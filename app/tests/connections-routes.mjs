@@ -4,12 +4,16 @@
 // ephemeral free port (port: 0) with a temporary archive.
 
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
 
 import { startServer } from '../server/index.mjs';
-import { ensureArchiveLayout } from '../server/archive.mjs';
+import { closeArchiveIndex, ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
+import { withArchiveIndex } from '../server/index-db.mjs';
 import { buildCorpusData } from '../server/corpus.mjs';
 import { buildRealGraph } from '../server/graph-real.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
@@ -702,6 +706,101 @@ async function run() {
         resetConnectionsTestHooks();
         if (regSrv) await regSrv.close().catch(() => {});
         await fs.rm(regDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    // 5. Event-loop responsiveness: HTTP /api/health answers continuously without multi-second stalls
+    //    while cold candidate generation runs across all 10 starter books.
+    await check('server keeps answering /api/health without multi-second stalls during candidate generation on the ten starter books', async () => {
+      const devDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
+      const copyDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-yield-resp-'));
+      let yieldSrv = null;
+      let pinger = null;
+      try {
+        await fs.cp(devDir, copyDir, {
+          recursive: true,
+          filter: (src) => !src.includes(`${path.sep}.alexandria`),
+        });
+        await ensureArchiveLayout(copyDir);
+        // Pre-sync the archive's SQLite index before starting the server so cold candidate embeddings
+        // run immediately against all 10 starter books without waiting on background cold indexing.
+        await loadArchive(copyDir);
+        await closeArchiveIndex(copyDir);
+        yieldSrv = await startServer({ archiveDir: copyDir, port: 0 });
+        const base = `http://${yieldSrv.host}:${yieldSrv.port}`;
+
+        // Complete the server's one-time startup index reconcile so delayed fs.cp watcher
+        // events do not confound /api/health latency while cold candidate embeddings run.
+        await withArchiveIndex(copyDir, (idx) => idx.sync({ force: true }));
+        const primeHealth = await authedFetch(yieldSrv, `${base}/api/health`);
+        assert.equal(primeHealth.status, 200);
+
+        const loopDelay = monitorEventLoopDelay({ resolution: 10 });
+        loopDelay.enable();
+
+        // Poll /api/health from a separate process so any event-loop freeze on the server is measured directly
+        const pingerScript = `
+          const url = process.argv[1];
+          const token = process.argv[2];
+          const latencies = [];
+          let stop = false;
+          process.stdin.on('data', () => { stop = true; });
+          process.stdin.on('end', () => { stop = true; });
+          (async () => {
+            while (!stop) {
+              const t0 = performance.now();
+              try {
+                const r = await fetch(url, { headers: { 'X-Alexandria-Token': token } });
+                if (r.status === 200) {
+                  await r.text();
+                  latencies.push(Math.round((performance.now() - t0) * 10) / 10);
+                }
+              } catch {
+                break;
+              }
+              await new Promise((resolve) => setTimeout(resolve, 15));
+            }
+            process.stdout.write(JSON.stringify(latencies));
+          })();
+        `;
+        pinger = spawn(process.execPath, ['-e', pingerScript, `${base}/api/health`, yieldSrv.token], {
+          stdio: ['pipe', 'pipe', 'inherit'],
+        });
+        let pingerOut = '';
+        pinger.stdout.on('data', (chunk) => { pingerOut += chunk.toString('utf8'); });
+        await new Promise((r) => setTimeout(r, 40));
+
+        const candResp = await authedFetch(yieldSrv, `${base}/api/discoveries/candidates?limit=40`);
+        assert.equal(candResp.status, 200);
+        const candBody = await candResp.json();
+
+        pinger.stdin.end('stop\n');
+        await new Promise((resolve) => pinger.once('close', resolve));
+        pinger = null;
+        loopDelay.disable();
+
+        const latencies = JSON.parse(pingerOut || '[]');
+        const sorted = [...latencies].sort((a, b) => a - b);
+        const maxHealthMs = sorted.length ? sorted[sorted.length - 1] : Infinity;
+        const p95HealthMs = sorted.length ? sorted[Math.floor(sorted.length * 0.95)] : Infinity;
+        const loopMaxMs = Math.round(loopDelay.max / 1e6);
+
+        assert.ok((candBody.candidates?.length || 0) >= 20, `Expected >= 20 candidates on starter books, got ${candBody.candidates?.length}`);
+        assert.ok(latencies.length >= 10, `Expected >= 10 /api/health responses during candidate run, got ${latencies.length}`);
+        assert.ok(
+          maxHealthMs < 800,
+          `Expected /api/health max latency < 800ms during candidate run, got ${maxHealthMs}ms (p95=${p95HealthMs}ms, loopMax=${loopMaxMs}ms, pings=${latencies.length})`
+        );
+        assert.ok(
+          loopMaxMs < 600,
+          `Expected server event-loop max stall < 600ms during candidate run, got ${loopMaxMs}ms`
+        );
+      } finally {
+        if (pinger) {
+          try { pinger.kill(); } catch {}
+        }
+        if (yieldSrv) await yieldSrv.close().catch(() => {});
+        await fs.rm(copyDir, { recursive: true, force: true }).catch(() => {});
       }
     });
   } finally {

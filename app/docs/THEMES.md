@@ -100,7 +100,7 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 |---|---|---|
 | `shelf(el, ctx)` — the library's picture | Almost always `kit.stand(el, ctx, how)` or `kit.grid(el, ctx, how)`, below. `ctx.all` (books and manuscripts, in order), `ctx.groups` (`[{ name, ids }]`), `ctx.selected`, `ctx.matches` (a Set or null: what an agent pulled forward), `ctx.select(id)`, `ctx.open(id)`, `ctx.room()` → `{ row, case }` (the height there is above a full strip and above a low one), `ctx.onMode('faces' \| 'row' \| 'case')` (which of them it uses), `ctx.index(scrolls)` → the width the letters beside it take, `ctx.first` (bring the chosen one to the top) | Show everything in `ctx.all`, with its title in full; mark the chosen one unmistakably and keep it in sight; dim what is not in `ctx.matches`; set `el._update(ctx)`, and `el._beside(id, by)` for the keys up and down. A manuscript's id begins with `ms-`. A work that is `offered` is not in the library yet: draw it in outline. |
 | `ornament(el, ctx)` — a fixed layer behind everything | `ctx.surface`, `ctx.light` | `pointer-events: none`; never behind the reading column. |
-| `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. |
+| `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. Where there is no room for margins they are still there, without width, close to the text. |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
 A slot that throws, or is missing, falls back to the skeleton's plain version.
@@ -124,7 +124,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 - **Focus.** `:focus-visible` belongs to the skeleton; a theme may set `--focus`, `--focus-head` and `--focus-halo`.
 - **Controls are at least 28 px tall.** Readable text is never dimmed with opacity, and nothing you wrote and no title is cut with an ellipsis.
 - **The graph frame** (`#graph-host`) lives outside the page and is not a theme's to style. What stands over it is: the line at its foot (`.gfoot`) and the card of what you chose (`.gc`), both on `--leaf`.
-- **Reading progress.** Set `ctx.page.onProgress = p => …` in the furniture slot instead of listening to the scroll.
+- **Reading progress.** Set `ctx.page.onProgress = p => …` in the furniture slot instead of listening to the scroll. In the Studio the whole manuscript runs under the furniture: what you draw at a note goes into `ctx.page.layer`, which runs with the text, from `ctx.page.onNotes = () => …`, called whenever `ctx.page.notes()` have moved.
 
 ## 5. What a theme may not change
 
@@ -147,6 +147,9 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 | `library.order`, `library.pull` | `{ by: acquired \| author \| marked }`; `{ query }` or `{ clear: true }` | The pulled books are lit on the shelf the way Find lights them. |
 | `list.arrange` | `target: { surface }`: `human-memory`, `agent-memory` or `discovery`; which list or group is open, and in what order | |
 | `graph.direct` | `params: { list }` forwarded to the embedded graph (`{type:'graph.direct', list}`) | The graph applies its own rules and answers `{type:'graph.directed', ok, refused}`; its refusals go into the shell's log in its own words. Step back, Revert and hold-U reach the graph through `{type:'graph.control', op:'revert'\|'untouched'}`. |
+| `passages.gather` | `params: { title, passages: [{ ref, quote? }] }`: two to six passages side by side, each on its own leaf (`#gathered`) | Every `ref` opens something in a book, in a chapter the person wrote or on a page of their daybook (not yet a note in a folder). The leaves are the books'; the title and the signature are the agent's. |
+| `thread.follow` | `params: { title, stops: [{ ref, why }] }`: three to twenty-four pages in order, along the foot of the page you are on, with why you are on each | Every `ref` as for `passages.gather`. `]` and `[` go along it, and the arrows do where they do not turn pages. The page is the book's; the reasons are the agent's, in its hand. |
+| `library.group` | `params: { title, groups: [{ name, ids }] }`: two to eight named shelves; what is on none of them stands under *The rest* | Real books only, each on one shelf. Choosing another order ends it. |
 | `view.keep` | `params: { name }` | Keeps the arrangement in force as a named view. |
 | `view.revert` | `params: { to: 'last' \| 'all' }` | |
 

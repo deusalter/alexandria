@@ -5,12 +5,16 @@
    logged. window.alexandria is the same thing from outside. */
 import { agentName } from './archive.js';
 import { on } from './bus.js';
+import { command } from './commands.js';
 import { h } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
+import { LAID } from './mind/laid.js';
+import { walk } from './mind/path.js';
+import { travel } from './mind/travel.js';
 import { toast } from './pieces.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
-import { redraw } from './router.js';
+import { backTo, go, redraw } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { themeOrder, themes, userSetTheme, wear } from './themes.js';
@@ -56,6 +60,7 @@ function untouchedState(theme, light) {
     libraryOrder: null,
     libraryPull: null,
     lists: { 'human-memory': null, 'agent-memory': null, discovery: null },
+    laid: {}, // what an agent laid out for you, by its name in mind/laid.js
     by: {},
   };
 }
@@ -66,7 +71,7 @@ export const hand = {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null, libraryPull: null,
     lists: { 'human-memory': null, 'agent-memory': null, discovery: null },
-    tune: {}, by: {},
+    laid: {}, tune: {}, by: {},
   },
   base: null,   // { theme, light } before any agent touched anything
   views: [],
@@ -159,7 +164,11 @@ function check(d) {
     }
     case 'view.keep': if (!p.name) return refuse(d, 'A kept view needs a name.'); return { ok: true };
     case 'view.revert': return { ok: true };
-    default: return refuse(d, `“${d.verb}” is not in the vocabulary. Verbs: theme.switch, tokens.tune, layout.arrange, library.order, library.pull, list.arrange, graph.direct, view.keep, view.revert.`);
+    default: {
+      if (!LAID[d.verb]) return refuse(d, `“${d.verb}” is not in the vocabulary. Verbs: theme.switch, tokens.tune, layout.arrange, library.order, library.pull, list.arrange, ${Object.keys(LAID).join(', ')}, graph.direct, view.keep, view.revert.`);
+      const why = LAID[d.verb].check(p);
+      return why ? refuse(d, why) : { ok: true };
+    }
   }
 }
 
@@ -201,6 +210,7 @@ function derive(upto) {
     if (d.verb === 'theme.switch') { st.theme = p.theme; if (p.light) st.light = p.light; else if (!themes[p.theme].conditions.includes(st.light)) st.light = themes[p.theme].conditions[0]; st.by.theme = a; }
     if (d.verb === 'tokens.tune') { Object.assign(st.tune, p); st.by.page = a; }
     if (d.verb === 'layout.arrange') { const reg = t.region; const v = p.place || p.state || p.graph; st[reg] = v; st.by[reg] = a; }
+    if (LAID[d.verb]) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
     if (d.verb === 'library.order') { st.libraryOrder = p.by; st.by.libraryOrder = a; }
     if (d.verb === 'library.pull') {
       if (p.clear) { st.libraryPull = null; delete st.by.libraryPull; }
@@ -237,6 +247,7 @@ function apply(st, opts = {}) {
     libraryOrder: st.libraryOrder || null,
     libraryPull: st.libraryPull || null,
     lists,
+    laid: st.laid,
     tune: st.tune || {},
     by: st.by || {},
   };
@@ -255,6 +266,7 @@ hand.applyLayout = function () {
   const col = document.querySelector('.reading-body');
   const pageAgent = by.page || by.notes || by.glosses || by.chapters;
   if (col && pageAgent && !hand.holding) col.dataset.arrangedBy = agentName(pageAgent); else if (col) delete col.dataset.arrangedBy;
+  walk(hand.layout.laid.path);
   drawStamp();
 };
 
@@ -318,7 +330,7 @@ function sentence(d) {
       return `${a} arranged ${gName}: ${vs.join(', ')}`;
     }
     case 'view.revert': return `${a} reverted ${p.to === 'last' ? 'its last change' : 'everything'}`;
-    default: return `${a} asked for “${d.verb}”`;
+    default: return LAID[d.verb] && !LAID[d.verb].check(p) ? `${a} ${LAID[d.verb].said(p)}` : `${a} asked for “${d.verb}”`;
   }
 }
 hand.sentence = sentence;
@@ -366,7 +378,12 @@ hand.direct = function (list) {
     results.push({ n: e.n, batch: batchId, status: e.status, said: sentence(d), why: e.why, shellRefused: e.shellRefused || null });
     if (!c.ok) console.info('[alexandria] refused:', sentence(d), '—', c.why);
   }
-  apply(derive());
+  // What was laid out is shown: you are taken there, and Step back takes you back.
+  const laid = hand.log.filter(x => x.batch === batchId && x.status === 'applied' && LAID[x.d.verb]).pop();
+  const to = laid && LAID[laid.d.verb].goes(laid.d.params);
+  if (to) laid.from = state.route.hash;
+  apply(derive(), { noRender: !!to });
+  if (to) go(to);
   return results;
 };
 
@@ -375,7 +392,9 @@ function stepBackEntries(entries) {
     e.status = 'stepped-back';
     if (e.d.verb === 'graph.direct') stepGraphBack(e);
   });
-  apply(derive());
+  const from = entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).pop();
+  apply(derive(), { noRender: !!from });
+  if (from) backTo(from);
   const last = entries[entries.length - 1];
   toast('Stepped back: ' + sentence(last.d));
 }
@@ -407,6 +426,20 @@ hand.revertAll = function () {
   const hp = document.getElementById('hand'); if (hp) hp.scrollTop = 0; /* the panel opens on its heading again */
   toast('Reverted: as it was before any agent touched it.');
 };
+
+/** Keeps what the agents have done, under its own name: Search offers it from then on. */
+hand.keep = function () {
+  const act = effectiveActive(), last = act.at(-1);
+  if (!last) return;
+  const { title, lookName } = last.d.params, name = title || lookName || brief(last.d), by = AGENT_ALIAS[last.d.agent];
+  hand.views = hand.views.filter(x => x.name !== name).concat({ name, by, directives: act.map(x => x.d) });
+  store.set('views', hand.views);
+  offerViews();
+  drawStamp();
+  toast('Kept as “' + name + '”.');
+};
+const isKept = act => hand.views.some(v => v.directives.length === act.length && JSON.stringify(v.directives) === JSON.stringify(act.map(x => x.d)));
+const offerViews = () => hand.views.forEach(v => command({ id: 'view.' + v.name, name: v.name, group: 'Kept', run: () => travel(() => hand.applyView(v.name)) }));
 
 hand.anyActive = () => effectiveActive().length > 0 || graphActive().length > 0;
 
@@ -512,12 +545,26 @@ hand.describe = function () {
     `library: order=${st.libraryOrder || 'default'} pull=${st.libraryPull ? st.libraryPull.label : 'none'}`,
     `lists: ${JSON.stringify(st.lists)}`,
     `never: edit the person's words; hide provenance; move their notes to the agents' side; hide glosses or chapters; text < 17 px; contrast < 7:1; move navigation; change keys`,
+    `laid out: ${Object.keys(st.laid).join(', ') || 'nothing'}`,
     `log: ${hand.log.length} directives, ${effectiveActive().length} in force; views: ${hand.views.map(v => v.name).join('; ') || 'none'}`,
   ];
   return lines.join('\n');
 };
 
 // ---------- drawing ----------
+/** What was done, beside the signature and under an answer: at most six words. */
+function brief({ verb, target: t, params: p }) {
+  t = t || {}; p = p || {};
+  if (LAID[verb]) return LAID[verb].short(p);
+  const page = { notes: 'your notes moved', glosses: 'glosses folded', chapters: 'chapters folded', chrome: 'a quieter bar', graph: 'another drawing' };
+  const what = {
+    'theme.switch': () => (themes[p.theme] || {}).name, 'tokens.tune': () => 'the page retuned', 'layout.arrange': () => page[t.region],
+    'library.order': () => ({ acquired: 'as they came', author: 'by author', marked: 'most marked first' })[p.by],
+    'library.pull': () => (p.clear ? 'the shelf as it was' : p._pull && p._pull.label), 'graph.direct': () => p.lookName || 'the graph arranged',
+  }[verb];
+  return (what && what()) || 'the list rearranged';
+}
+hand.brief = brief;
 function drawStamp() {
   const s = document.getElementById('stamp');
   const act = effectiveActive();
@@ -530,8 +577,9 @@ function drawStamp() {
   const pull = state.route.surface === 'library' && hand.layout.libraryPull;
   s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
-    h('span', { class: 'st-what' }, pull && pull.label ? pull.label : act.length + ' change' + (act.length > 1 ? 's' : '')),
-    h('button', { type: 'button', class: 'st-back', onclick: () => hand.stepBack() }, 'Step back'));
+    h('span', { class: 'st-what', title: sentence(act.at(-1).d) }, pull && pull.label ? pull.label : brief(act.at(-1).d)),
+    h('button', { type: 'button', class: 'st-back', onclick: () => travel(hand.stepBack) }, 'Step back'),
+    isKept(act) ? null : h('button', { type: 'button', class: 'st-keep', onclick: hand.keep }, 'Keep'));
 }
 const STATUS = {
   superseded: 'Superseded by your choice.',
@@ -561,8 +609,8 @@ function draw() {
   });
   el.append(h('div', { class: 'label lh' }, 'What was done'), log,
     h('div', { class: 'hand-ctl' },
-      h('button', { onclick: hand.stepBack }, 'Step back one'),
-      h('button', { onclick: hand.revertAll }, 'Revert all'),
+      h('button', { onclick: () => travel(hand.stepBack) }, 'Step back one'),
+      h('button', { onclick: () => travel(hand.revertAll) }, 'Revert all'),
       holdBtn('Hold: as it was (U)')));
   if (hand.views.length) el.append(h('div', { class: 'label lh vh' }, 'Kept views'), h('div', { class: 'views' }, hand.views.map(v => h('button', { class: 'view', 'data-agent': v.by, onclick: () => hand.applyView(v.name) }, v.name, h('span', { class: 'label' }, ` · ${v.directives.length} changes`)))));
   el.append(h('details', { class: 'given' }, h('summary', { class: 'label', title: 'What an agent is given, and the log as JSON' }, 'Data'),
@@ -580,6 +628,7 @@ hand.toggle = function (show) {
 /** Once, when the app starts: the views you kept, and the way in from outside. */
 hand.start = function () {
   hand.views = store.get('views', []);
+  offerViews();
   document.body.classList.toggle('hand-slim', store.get('hand.slim', false));
   on('theme', ({ id, chosen }) => { if (chosen) hand.userChangedTheme(id); });
   window.alexandria = {

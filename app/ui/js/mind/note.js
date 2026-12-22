@@ -427,13 +427,14 @@ function file(P, n) {
     }
   };
   const only = () => h('div', { class: 'mind-empty' }, h('p', null, name), b('Save a copy', save, 'main big'));
+  let turns = P.leaf; // what the margin moves with
   if (/\.pdf$/i.test(name)) {
-    const leaf = h('div', { class: 'ns scroller', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.pdf$/i, '')), b('Save a copy', save)));
+    const leaf = turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.pdf$/i, '')), b('Save a copy', save)));
     P.leaf.append(leaf);
-    pages(P, raw(P.path)).then(
+    pages(P, raw(P.path), leaf).then(
       el => el && leaf.append(el),
       () => P.page.isConnected && leaf.replaceWith(only()),
     );
   } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
-  margin(P, n, P.leaf, null);
+  margin(P, n, turns, null);
 }
