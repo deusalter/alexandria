@@ -1638,6 +1638,57 @@ async function run() {
 
       closeNoteIndex(stArchive);
       closeArchiveIndex(stArchive);
+
+      // 5. Stopping before manuscript chapters finish reading leaves NO empty manuscript folder,
+      // queued second import is also stopped, and a failed run clears stale lastReport in /progress
+      const msStopArchive = path.join(tmpRoot, 'ms-stop-archive');
+      const msStopVault = path.join(tmpRoot, 'ms-stop-vault');
+      await fsp.mkdir(msStopArchive, { recursive: true });
+      await fsp.mkdir(msStopVault, { recursive: true });
+      await writeFixture(msStopVault, 'Novel/01 First.md', '# First\n\n```dataview\nLIST\n```\nBody.\n');
+      await writeFixture(msStopVault, 'Novel/02 Second.md', '# Second\n\nBody.\n');
+
+      // Stop right on initial progress before manuscript starts -> zero empty manuscripts/ms-novel dir
+      const pFirst = importObsidianVault(msStopArchive, {
+        vaultPath: msStopVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+        onProgress: (p) => {
+          if (p.done === 0) stopObsidianImport(msStopArchive);
+        },
+      });
+      // Queue a second import behind the first; stopObsidianImport should stop it too
+      const pQueued = importObsidianVault(msStopArchive, {
+        vaultPath: msStopVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const [repFirst, repQueued] = await Promise.all([pFirst, pQueued]);
+      assert.equal(repFirst.stopped, true);
+      assert.equal(repFirst.notUnderstood.length, 0, 'Stopped report must not list notUnderstood from skipped chapters');
+      assert.equal(repQueued.stopped, true, 'Queued import must also honor stopObsidianImport');
+
+      // Next real import must allocate ms-novel (NOT ms-novel-2!)
+      const repClean = await importObsidianVault(msStopArchive, {
+        vaultPath: msStopVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      assert.equal(repClean.manuscripts.length, 1);
+      assert.equal(repClean.manuscripts[0].id, 'ms-novel', 'Must not allocate ms-novel-2 after stopped import');
+
+      // A subsequent failed run (damaged manifest) must clear stale lastReport and expose lastError
+      await fsp.writeFile(path.join(msStopArchive, 'imports', 'obsidian.json'), '{broken json', 'utf8');
+      await assert.rejects(() =>
+        importObsidianVault(msStopArchive, {
+          vaultPath: msStopVault,
+          folders: [{ path: 'Novel', action: 'manuscript' }],
+        })
+      );
+      const errProg = getObsidianImportProgress(msStopArchive);
+      assert.equal(errProg.running, false);
+      assert.equal(errProg.lastReport, undefined, 'Failed run must clear stale lastReport');
+      assert.ok(typeof errProg.lastError === 'string' && errProg.lastError.length > 0, 'Failed run must record lastError');
+
+      closeNoteIndex(msStopArchive);
+      closeArchiveIndex(msStopArchive);
     });
   } finally {
     if (srv) await srv.close().catch(() => {});
