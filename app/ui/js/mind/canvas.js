@@ -851,10 +851,10 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
   const toolbar = h(
     'div',
     { class: 'cv-tools', role: 'toolbar', 'aria-label': 'Canvas controls' },
-    b('−', () => zoomAt(1 / 1.2), null),
+    b('−', () => zoomAt(1 / 1.2)),
     zoomLabel,
-    b('+', () => zoomAt(1.2), null),
-    b('Fit', fitView, null),
+    b('+', () => zoomAt(1.2)),
+    b('Fit', fitView),
   );
   toolbar.children[0].setAttribute('aria-label', 'Zoom out');
   toolbar.children[2].setAttribute('aria-label', 'Zoom in');

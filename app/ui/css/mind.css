@@ -251,6 +251,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ns.is-canvas > .ns-head { max-width: none; width: 100%; display: flex; align-items: center; gap: var(--s-3); flex-shrink: 0; padding: 0 var(--s-5); margin-bottom: var(--s-3); box-sizing: border-box; }
 .ns.is-canvas > .ns-head .ns-title { margin-right: auto; }
 .cv-tools { display: flex; align-items: center; gap: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ink-soft); }
+.cv-tools button[aria-label^="Zoom"] { font-family: var(--f-text); color: var(--ink); }
 .cv-zoom-read { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }
 .cv { position: relative; flex: 1; min-height: 360px; overflow: hidden; cursor: grab; user-select: none; border-top: 1px solid color-mix(in srgb, var(--ink) 13%, transparent); background: var(--leaf); }
 .cv.is-panning { cursor: grabbing; }

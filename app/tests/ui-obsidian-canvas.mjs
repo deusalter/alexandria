@@ -156,7 +156,8 @@ try {
       const badLink = document.querySelector('.cv-node[data-kind="link"][data-node-id="n-badlink"]');
       const edge = document.querySelector('.cv-edge[data-edge-id="e1"]');
       const edgeLabel = document.querySelector('.cv-edge-labels .cv-edge-label');
-      const sidebarItem = document.querySelector('.nc-note.file[data-id="Board.canvas"]');
+      const sidebarItem = document.querySelector('.nc-note:not(.file)[data-id="Board.canvas"]');
+      const zoomBtnClass = document.querySelector('.cv-tools button[aria-label="Zoom in"]')?.className || '';
       return {
         grpColor: grp?.dataset.color,
         grpLabel: grp?.querySelector('.cv-group-label')?.textContent,
@@ -175,6 +176,7 @@ try {
         edgePath: edge?.querySelector('path')?.getAttribute('d') || '',
         edgeLabel: edgeLabel?.textContent || '',
         sidebarLabel: sidebarItem?.textContent || '',
+        zoomBtnClass,
       };
     });
     must(state.grpColor === '2' && state.grpLabel === 'Field Notes', 'group node mismatch: ' + JSON.stringify(state));
@@ -185,7 +187,8 @@ try {
     must(state.safeHref === 'https://example.org/survey', 'safe link href mismatch: ' + state.safeHref);
     must(state.badLinkAnchors === 0, 'javascript: link must never render as <a>');
     must(state.edgeColor === '4' && state.edgePath.startsWith('M ') && state.edgeLabel === 'cites', 'edge mismatch: ' + JSON.stringify(state));
-    must(state.sidebarLabel === 'Board', 'sidebar should omit .canvas suffix, got: ' + state.sidebarLabel);
+    must(state.sidebarLabel === 'Board', 'sidebar should omit .canvas suffix and .file class, got: ' + state.sidebarLabel);
+    must(!state.zoomBtnClass.includes('null'), 'zoom button class contained null: ' + state.zoomBtnClass);
 
     // Backlink appears in canvas menu as "Linked from"
     await page.locator('.ns.is-canvas .nc-more').click();

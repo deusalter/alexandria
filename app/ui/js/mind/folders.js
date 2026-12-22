@@ -205,7 +205,11 @@ export function column(P) {
         ...at.files.map(f =>
           h(
             'a',
-            { class: 'nc-note file' + (P.path === f.path ? ' on' : ''), href: toNote(f.path), 'data-id': f.path },
+            {
+              class: 'nc-note' + (/\.canvas$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : ''),
+              href: toNote(f.path),
+              'data-id': f.path,
+            },
             f.name.replace(/\.canvas$/i, ''),
           ),
         ),
