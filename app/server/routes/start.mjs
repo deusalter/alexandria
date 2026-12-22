@@ -2,10 +2,13 @@ import { getState } from '../writes.mjs';
 import { wrapState } from '../http.mjs';
 
 // What the page needs before its first paint: the state as you left it, and your theme put on, so that
-// a night theme does not open with a flash of day.
+// a night theme does not open with a flash of day. With no light chosen for it, a theme's own first one shows.
 const script = state => `{
   const state = window.ALEXANDRIA_STATE = ${JSON.stringify(state)}, page = document.documentElement.dataset;
-  if (typeof state.theme === 'string') { page.theme = state.theme; page.light = state['light.' + state.theme] || page.light; }
+  if (typeof state.theme === 'string') {
+    page.theme = state.theme;
+    if (state['light.' + state.theme]) page.light = state['light.' + state.theme]; else delete page.light;
+  }
 }
 `;
 

@@ -118,6 +118,14 @@ function onBrowserMove() {
   arrive();
 }
 
+/** An address you come back to: where you had read to, not the note or passage you first came for. */
+function whereYouWere(hash) {
+  const r = parse(hash);
+  if (!r.query.has('at') || store.get('scroll.' + r.arg, null) == null) return hash;
+  r.query.delete('at');
+  return '#' + r.surface + '/' + r.arg + (r.query.size ? '?' + r.query : '');
+}
+
 /** The first arrival: the address in the bar, or where you left off. */
 export function startRouter({ fresh = false } = {}) {
   if (fresh) try { sessionStorage.removeItem('alexandria.trail'); } catch (e) {}
@@ -126,13 +134,17 @@ export function startRouter({ fresh = false } = {}) {
   if (!fresh && location.hash.length < 2 && typeof last === 'string' && last.startsWith('#')) {
     const r = parse(last);
     const lists = ['human-memory', 'agent-memory', 'discovery'];
-    if (!r.arg || A.get(r.arg) || lists.includes(r.surface)) { history.replaceState(null, '', last); finer = store.get('lastPlaceState', null); }
+    if (!r.arg || A.get(r.arg) || lists.includes(r.surface)) { history.replaceState(null, '', whereYouWere(last)); finer = store.get('lastPlaceState', null); }
   }
   const here = location.hash.length > 1 ? location.hash : '#library';
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem('alexandria.trail') || 'null'); } catch (e) {}
   const st = history.state;
-  if (saved && st && typeof st.ax === 'number' && saved.entries[st.ax] && saved.entries[st.ax].hash === here) { trail.entries = saved.entries; trail.at = st.ax; }
+  if (saved && st && typeof st.ax === 'number' && saved.entries[st.ax] && saved.entries[st.ax].hash === here) {
+    trail.entries = saved.entries; trail.at = st.ax; // a reload
+    trail.entries[trail.at].hash = whereYouWere(here);
+    history.replaceState(st, '', trail.entries[trail.at].hash);
+  }
   else { trail.entries = [{ hash: here, scroll: 0, state: finer }]; trail.at = 0; history.replaceState({ ax: 0 }, '', here); }
   saveTrail();
   addEventListener('popstate', onBrowserMove);

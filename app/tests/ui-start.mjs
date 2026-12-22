@@ -81,6 +81,55 @@ try {
     await page.context().close();
   });
 
+  await runner.check('a passage you came for does not pull you back once you have read on', async () => {
+    const id = (await stateOf(srv))['last.reader'], away = '#reader/' + id + '?at=' + id + ':3';
+    let page = await visit('/ui/index.html' + away);
+    await page.waitForFunction(() => document.querySelector('.page.reader .flash'));
+    const at = () => page.locator('#main .scroller').evaluate(s => Math.round(s.scrollTop));
+    await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 1200; });
+    await until('the server has the new position', async () => (await stateOf(srv))['scroll.' + id] === 1200);
+    const back = async how => { await page.waitForSelector('.page.reader'); await page.waitForTimeout(700); expect(await at(), 1200, how); };
+    await page.reload(); await back('the position after a reload');
+    await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: away }) });
+    await page.context().close();
+    await until('the last place names the passage', async () => (await stateOf(srv)).lastPlace === away);
+    page = await visit(); await back('the position at the next start');
+    await page.context().close();
+  });
+
+  await runner.check('every theme opens in its own first light when you have chosen none', async () => {
+    const page = await visit('/ui/index.html');
+    await page.waitForSelector('#main .page');
+    const wrong = await page.evaluate(async () => {
+      const { themes } = await import('/ui/js/themes.js'), html = document.documentElement, out = [];
+      const look = () => { const s = getComputedStyle(html), b = getComputedStyle(document.body); return [s.getPropertyValue('--ground'), s.getPropertyValue('--ink'), s.backgroundColor, b.backgroundColor, s.colorScheme].join('|'); };
+      for (const id of Object.keys(themes)) {
+        html.dataset.theme = id;
+        html.dataset.light = themes[id].conditions[0]; const own = look();
+        delete html.dataset.light; const bare = look();
+        if (own !== bare) out.push(id + ': ' + bare + ' instead of ' + own);
+      }
+      return out;
+    });
+    if (wrong.length) throw new Error(wrong.join('; '));
+    await page.context().close();
+  });
+
+  await runner.check('the first paint of a night theme is night', async () => {
+    const put = (key, value) => fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, value }) });
+    await put('theme', 'lucubration');
+    let release;
+    const held = new Promise(r => { release = r; });
+    const page = await visit('/', p => p.route('**/js/main.js', async r => { await held; await r.continue(); }));
+    await page.waitForSelector('#head', { state: 'attached' });
+    const ground = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ground').trim());
+    const first = await ground();
+    release();
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
+    expect(first, await ground(), 'the ground of the first paint');
+    await page.context().close();
+  });
+
   await runner.check('a book that is gone, or a state that cannot be read, opens the Library', async () => {
     await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#reader/t-gone-1' }) });
     let page = await visit();
