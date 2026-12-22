@@ -1010,24 +1010,40 @@ try {
     const scTableText = scTableCh.blocks.map((b) => b.text).join('\n');
     assert.ok(scTableText.includes('Parser 0 WSJ only 90.7'), `Table row split across false columns: ${scTableText}`);
 
-    // 10g. 2-column-wide table on left beside a 3rd column on right (IRS p17 p.11 / p501 p.5 pattern)
+    // 10g. 2-column-wide table on left (with trailing short wrap line) beside a 3rd column above 3-column prose
     const twoBesideOneOps = [];
     for (let i = 0; i < 6; i++) {
       twoBesideOneOps.push({ text: `TableRow ${i} spanning columns one and two cleanly across gutter one`, x: 50, yTop: 100 + i * 16, size: 8 });
       twoBesideOneOps.push({ text: `RightSide prose line ${i} alpha beta`, x: 402, yTop: 102 + i * 16, size: 8 });
     }
+    // Interleaved right-column line + trailing short wrap-up line of the table on the left
+    twoBesideOneOps.push({ text: 'RightSide prose line 6 gamma delta', x: 402, yTop: 196, size: 8 });
+    twoBesideOneOps.push({ text: 'TableWrapEnd.', x: 50, yTop: 201, size: 8 });
+    // Gap, then 3 independent columns below (including missing middle-column lines to guard against chaining!)
     for (let i = 0; i < 10; i++) {
-      twoBesideOneOps.push({ text: `BottomCol1 line ${i} alpha beta`, x: 42, yTop: 360 + i * 14, size: 8 });
-      twoBesideOneOps.push({ text: `BottomCol2 line ${i} gamma delta`, x: 222, yTop: 362 + i * 14, size: 8 });
-      twoBesideOneOps.push({ text: `BottomCol3 line ${i} epsilon zeta`, x: 402, yTop: 360 + i * 14, size: 8 });
+      twoBesideOneOps.push({ text: `BottomCol1 line ${i} alpha beta`, x: 42, yTop: 250 + i * 14, size: 8 });
+      if (i >= 2) {
+        twoBesideOneOps.push({ text: `BottomCol2 line ${i} gamma delta`, x: 222, yTop: 252 + i * 14, size: 8 });
+      }
+      twoBesideOneOps.push({ text: `BottomCol3 line ${i} epsilon zeta`, x: 402, yTop: 250 + i * 14, size: 8 });
     }
     const tboPdf = buildPdf({ info: { title: 'Two Beside One' }, pages: [{ ops: twoBesideOneOps }] });
     const tboRes = await importPdfBuffer(tmpDir, tboPdf, 'two-beside-one.pdf');
     const tboCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', tboRes.work.id, 'text', '001.json'), 'utf8'));
     const tboText = tboCh.blocks.map((b) => b.text).join('\n');
     const trEnd = tboText.indexOf('TableRow 5');
+    const twEnd = tboText.indexOf('TableWrapEnd.');
     const rsStart = tboText.indexOf('RightSide prose line 0');
-    assert.ok(trEnd > 0 && rsStart > trEnd, `2-col table interleaved with 3rd column: ${tboText}`);
+    const b1Start = tboText.indexOf('BottomCol1 line 0');
+    const b1End = tboText.indexOf('BottomCol1 line 9');
+    const b2Start = tboText.indexOf('BottomCol2 line 2');
+    const b2End = tboText.indexOf('BottomCol2 line 9');
+    const b3Start = tboText.indexOf('BottomCol3 line 0');
+    assert.ok(trEnd > 0 && twEnd > trEnd && rsStart > twEnd, `2-col table or trailing wrap line split by 3rd column: ${tboText}`);
+    assert.ok(
+      b1Start > rsStart && b1End > b1Start && b2Start > b1End && b2End > b2Start && b3Start > b2End,
+      `3-column prose below 2-col table was interleaved by chaining: ${tboText}`
+    );
   });
 } finally {
   closeArchiveIndex(tmpDir);

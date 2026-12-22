@@ -878,12 +878,11 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
     return 'multi';
   };
 
-  const rawKinds = bands.map(classifyBand);
+  const baseKinds = bands.map(classifyBand);
+  const rawKinds = baseKinds.slice();
 
-  // Smooth isolated non-crossing short lines inside or at the tail of a spanning table/box (multi2R/multi2L):
-  // 1) A band between two multi2R bands stays in multi2R.
-  // 2) Trailing short wrap-up lines immediately after multi2R that have NO segment in the middle column (col 1)
-  //    stay in multi2R so the right column never cuts in before the table's final sentence ends!
+  // Smooth isolated non-crossing short lines inside or immediately trailing a spanning table/box (multi2R/multi2L):
+  // Always inspect `baseKinds` (genuine gutter-crossing bands) so trailing lines never chain down the page.
   if (gutters.length === 2) {
     const hasMiddleColSeg = (band) =>
       band.segments.some((seg) => {
@@ -895,26 +894,68 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
     const hasRightColSeg = (band) =>
       band.segments.some((seg) => (seg.x0 + seg.x1) / 2 >= gutters[1]);
 
-    for (let i = 0; i < rawKinds.length; i++) {
-      if (rawKinds[i] !== 'multi') continue;
+    const yGaps = [];
+    for (let k = 1; k < bands.length; k++) {
+      const dy = bands[k].y - bands[k - 1].y;
+      if (dy > 2 && dy < 40) yGaps.push(dy);
+    }
+    const medianStep = yGaps.length ? median(yGaps) : 12;
+    const maxWrapGap = Math.max(medianStep * 1.7, 16);
+
+    for (let i = 0; i < baseKinds.length; i++) {
+      if (baseKinds[i] !== 'multi') continue;
       let prevSpan = null;
+      let prevSpanIdx = -1;
       for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
-        if (rawKinds[j] === 'multi2R' || rawKinds[j] === 'multi2L') { prevSpan = rawKinds[j]; break; }
-        if (rawKinds[j] === 'full') break;
+        if (baseKinds[j] === 'multi2R' || baseKinds[j] === 'multi2L') {
+          prevSpan = baseKinds[j];
+          prevSpanIdx = j;
+          break;
+        }
+        if (baseKinds[j] === 'full') break;
       }
       if (!prevSpan) continue;
       let nextSpan = null;
-      for (let j = i + 1; j <= Math.min(rawKinds.length - 1, i + 3); j++) {
-        if (rawKinds[j] === 'multi2R' || rawKinds[j] === 'multi2L') { nextSpan = rawKinds[j]; break; }
-        if (rawKinds[j] === 'full') break;
+      for (let j = i + 1; j <= Math.min(baseKinds.length - 1, i + 3); j++) {
+        if (baseKinds[j] === 'multi2R' || baseKinds[j] === 'multi2L') { nextSpan = baseKinds[j]; break; }
+        if (baseKinds[j] === 'full') break;
       }
       if (nextSpan === prevSpan) {
+        // Interior short line bracketed on both sides by genuine crossing bands of the same spanning table/box
         rawKinds[i] = prevSpan;
-      } else if (prevSpan === 'multi2R' && !hasMiddleColSeg(bands[i]) && (hasLeftColSeg(bands[i]) || hasRightColSeg(bands[i]))) {
-        // Keep trailing left-table wrap lines (and parallel col-3 lines) inside multi2R until real col-1 text resumes
-        rawKinds[i] = 'multi2R';
-      } else if (prevSpan === 'multi2L' && !hasMiddleColSeg(bands[i]) && (hasLeftColSeg(bands[i]) || hasRightColSeg(bands[i]))) {
-        rawKinds[i] = 'multi2L';
+      } else if (i - prevSpanIdx <= 2) {
+        // At most 2 tightly-spaced trailing wrap-up lines directly below a genuine multi-line spanning table
+        let tightlySpaced = true;
+        for (let k = prevSpanIdx + 1; k <= i; k++) {
+          if (bands[k].y - bands[k - 1].y > maxWrapGap) {
+            tightlySpaced = false;
+            break;
+          }
+        }
+        if (!tightlySpaced) continue;
+        let spanSupport = 0;
+        for (let k = Math.max(0, prevSpanIdx - 5); k <= prevSpanIdx; k++) {
+          if (baseKinds[k] === prevSpan) spanSupport++;
+        }
+        if (spanSupport < 2) continue;
+
+        if (prevSpan === 'multi2R' && hasLeftColSeg(bands[i]) && !hasMiddleColSeg(bands[i])) {
+          let cleanGap = true;
+          for (let k = prevSpanIdx + 1; k < i; k++) {
+            if (hasMiddleColSeg(bands[k])) { cleanGap = false; break; }
+          }
+          if (cleanGap) {
+            for (let k = prevSpanIdx + 1; k <= i; k++) rawKinds[k] = 'multi2R';
+          }
+        } else if (prevSpan === 'multi2L' && hasMiddleColSeg(bands[i]) && !hasRightColSeg(bands[i])) {
+          let cleanGap = true;
+          for (let k = prevSpanIdx + 1; k < i; k++) {
+            if (hasLeftColSeg(bands[k]) && hasRightColSeg(bands[k])) { cleanGap = false; break; }
+          }
+          if (cleanGap) {
+            for (let k = prevSpanIdx + 1; k <= i; k++) rawKinds[k] = 'multi2L';
+          }
+        }
       }
     }
   }
@@ -1641,7 +1682,9 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const prevWidthRatio = (prev.x1 - prevMargin.left) / Math.max(1, prevMargin.width);
       const fontSizeJump = Math.abs(line.height - prev.height) > bodyFontSize * 0.14;
       const zoneChangedToFull = prev.col >= 0 && line.col === -1;
-      if (fontSizeJump || zoneChangedToFull) {
+      const backwardSamePageCol =
+        line.page === prev.page && prev.col > line.col && line.y >= prev.y - bodyFontSize;
+      if (fontSizeJump || zoneChangedToFull || backwardSamePageCol) {
         startNewParagraph = true;
       } else if (prevEndedHyphen || !prevEndedTerminal || startsLower) {
         startNewParagraph = false;
