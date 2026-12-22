@@ -33,3 +33,8 @@
 @media (max-width: 1099px) { .page.settings { grid-template-columns: calc(148 * var(--u)) minmax(0, 1fr); gap: var(--s-5); } .set-line { grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr); } }
 .set-line[hidden] { display: none; } .set-removed { flex: 1; } .set-removed > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: var(--row-h); }
 .set-removed .set-soft { font-size: var(--t-2); white-space: pre-wrap; }
+/* What the archive's check found stands above the rest: the file, what is wrong, one thing to do. */
+.set-wrong[hidden] { display: none; } .set-wrong { margin-bottom: var(--s-5); border-bottom: 1px solid var(--rule); }
+.set-wrong .set-line { padding: var(--s-2) 0; } .set-wrong .set-name { color: var(--ground-ink); min-width: 0; overflow-wrap: anywhere; }
+.set-wrong a.set-name { margin: 0; padding: 0; justify-self: start; height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; }
+.set-wrong .set-what { justify-content: space-between; min-width: 0; } .set-wrong-said { display: flex; flex-direction: column; min-width: 0; } .set-wrong .set-what > .word { flex: none; margin-right: 0; }

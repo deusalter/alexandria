@@ -58,6 +58,7 @@ await check('what cannot be read is listed, in plain words, what may be lost fir
   const dir = await archive('broken', {
     'state.json': '',
     'notes/w-one.jsonl': '{"id":"a"}\n{"id":\n',
+    'books/w-one/meta.json': '{"title":"One Book"}',
     'manuscripts/m/01-door.md': Buffer.concat([Buffer.from('Words'), Buffer.alloc(64)]),
     'manuscripts/m/02-sea.md': Buffer.from([0x63, 0x61, 0x66, 0xe9]),
     'summons/s.json': '{"half',
@@ -74,6 +75,7 @@ await check('what cannot be read is listed, in plain words, what may be lost fir
     'unreadable summons/s.json',
   ]);
   assert.equal(items[0].name, '03-lost');
+  assert.equal(items[3].name, 'Marks in One Book');
   assert.equal(items[1].href, '#studio/m/01');
   for (const item of items) {
     assert.doesNotMatch(item.problem, /json|tmp|index|marker|utf/i);
@@ -141,10 +143,10 @@ await check('a file only in the cloud is not fetched, and a small file on Window
 });
 
 await check('bring it back and keep both write over nothing, can be taken back, and refuse what has changed', async () => {
-  const dir = await archive('resolve', { 'manuscripts/m/01-door.md': 'saved words' });
+  const dir = await archive('resolve', { 'notes/w.jsonl': '{"id":"a"}' });
   const lost = await put(dir, `manuscripts/m/${tmp('02-sea.md', 1)}`, 'the only copy', DAY);
-  const other = await put(dir, `manuscripts/m/${tmp('01-door.md', 2)}`, 'other words!', DAY);
-  const taken = await put(dir, 'manuscripts/m/01-door (unfinished).md', 'an earlier one');
+  const other = await put(dir, `notes/${tmp('w.jsonl', 2)}`, '{"id":"other"}', DAY);
+  const taken = await put(dir, 'notes/w (unfinished).jsonl', '{}');
   await runCheck(dir, { retryMs: 0, synced: false });
   const [alone, differs] = (await getCheck(dir)).items;
   assert.equal(alone.stamp, undefined);
@@ -157,14 +159,45 @@ await check('bring it back and keep both write over nothing, can be taken back, 
   assert.equal(await fs.readFile(lost, 'utf8'), 'the only copy');
 
   await resolveCheck(dir, { id: differs.id });
-  assert.equal(await fs.readFile(path.join(dir, 'manuscripts/m/01-door (unfinished 2).md'), 'utf8'), 'other words!');
-  assert.equal(await fs.readFile(taken, 'utf8'), 'an earlier one');
+  assert.equal(await fs.readFile(path.join(dir, 'notes/w (unfinished 2).jsonl'), 'utf8'), '{"id":"other"}');
+  assert.equal(await fs.readFile(taken, 'utf8'), '{}');
   assert.ok(!(await there(other)));
 
   const meanwhile = await put(dir, 'manuscripts/m/02-sea.md', 'written meanwhile');
   await assert.rejects(resolveCheck(dir, { id: alone.id }), (e) => e.statusCode === 409 && Array.isArray(e.items), 'there is a file there now');
   assert.equal(await fs.readFile(meanwhile, 'utf8'), 'written meanwhile');
   assert.equal(await fs.readFile(lost, 'utf8'), 'the only copy');
+});
+
+await check('a page and its unfinished save are read side by side, and settled like any two versions', async () => {
+  const dir = await archive('both', { 'memory/notes/a.md': 'Saved words.\n', 'memory/notes/b.md': 'B.\n' });
+  await put(dir, `memory/notes/${tmp('a.md', 1)}`, 'Saved words.\nAnd more that never landed.\n', DAY);
+  const data = await put(dir, `notes/${tmp('w.jsonl', 2)}`, '{"id":"x"}\n', DAY);
+  await put(dir, 'notes/w.jsonl', '{"id":"a"}\n');
+  const srv = await startServer({ archiveDir: dir, port: 0 });
+  try {
+    const call = async (method, url, body) => {
+      const res = await fetch(`http://127.0.0.1:${srv.port}${url}`, { method, headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+      return [res.status, await res.json()];
+    };
+    const [, { items }] = await call('POST', '/api/archive/check', {});
+    const page = items.find((i) => i.target === 'memory/notes/a.md');
+    assert.deepEqual(page.fix, { kind: 'open', label: 'See both', href: '#versions/' + page.id });
+    assert.equal(items.find((i) => i.target === 'notes/w.jsonl').fix.kind, 'keep');
+    assert.ok(await there(data));
+    const [, { conflict }] = await call('GET', `/api/sync/conflicts/${page.id}`);
+    assert.equal(conflict.current.by, 'Saved file');
+    assert.equal(conflict.other.by, 'Unfinished save');
+    assert.equal(conflict.other.text, 'Saved words.\nAnd more that never landed.\n');
+    const [status] = await call('POST', `/api/sync/conflicts/${page.id}/resolve`, { choice: 'keep-both', rev: conflict.rev });
+    assert.equal(status, 200);
+    assert.equal(await fs.readFile(path.join(dir, 'memory/notes/a.md'), 'utf8'), 'Saved words.\n');
+    assert.equal(await fs.readFile(path.join(dir, 'memory/notes/a-other.md'), 'utf8'), 'Saved words.\nAnd more that never landed.\n');
+    assert.equal((await call('GET', `/api/sync/conflicts/${page.id}`))[0], 404);
+    assert.ok(!(await call('GET', '/api/archive/check'))[1].items.some((i) => i.id === page.id));
+  } finally {
+    await srv.close();
+  }
 });
 
 await check('a broken cache is set aside, built again, and only then let go', async () => {

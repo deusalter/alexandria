@@ -104,7 +104,7 @@ export async function getCheck(archiveDir) {
   return { items: items.map(shown), checkedAt: state.checkedAt ? new Date(state.checkedAt).toISOString() : null, checking: a.running > 0 };
 }
 
-const shown = ({ stamp, target, ...item }) => item;
+const shown = ({ stamp, ...item }) => item;
 
 /** Move a file without ever writing over another. */
 async function moveBeside(from, to) {

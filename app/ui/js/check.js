@@ -1,0 +1,28 @@
+/* When the archive's check finds something new, it is said once, and never while you are writing. The list itself is
+   in Settings, Archive (places/check-list.js). */
+import { api } from './archive.js';
+import { on } from './bus.js';
+import { toast } from './pieces.js';
+import { go } from './router.js';
+import { state } from './state.js';
+
+const SEEN = 'check.seen';
+const LATER = 30_000;
+let timer = null;
+
+const seen = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN)) || []); } catch { return new Set(); } };
+const writing = () => state.route?.surface === 'studio' || !!document.activeElement?.closest?.('textarea, input, [contenteditable]');
+
+export async function announce() {
+  clearTimeout(timer);
+  let items;
+  try { ({ items } = await api('GET', '/api/archive/check')); } catch { return; }
+  const known = seen(), fresh = items.filter(i => !known.has(i.id));
+  if (!fresh.length) return;
+  if (writing()) { timer = setTimeout(announce, LATER); return; }
+  try { localStorage.setItem(SEEN, JSON.stringify(items.map(i => i.id))); } catch { /* said again next time */ }
+  if (state.route?.hash?.startsWith('#settings/archive')) return; // it is in front of you
+  toast(fresh.length === 1 ? 'One file needs a look.' : `${fresh.length.toLocaleString()} files need a look.`, 8000, { label: 'See it', run: () => go('#settings/archive') });
+}
+
+on('check', announce);

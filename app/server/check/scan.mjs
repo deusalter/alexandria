@@ -55,6 +55,16 @@ export async function readState(archiveDir) {
 
 export const writeState = (archiveDir, state) => atomicWriteFile(path.join(archiveDir, ...STATE_REL), JSON.stringify(state) + '\n');
 
+/** A page and its unfinished save, to be read side by side. Null once the unfinished save has changed or gone. */
+export async function unfinishedPair(archiveDir, id) {
+  const base = path.resolve(archiveDir);
+  const item = (await readState(base)).items.find((i) => i.id === id && i.code === 'differs' && i.fix.kind === 'open');
+  if (!item) return null;
+  const [saved, other] = await Promise.all([statOrNull(path.join(base, item.target)), statOrNull(path.join(base, item.file))]);
+  if (!saved || !other || other.size !== item.stamp[0] || other.mtimeMs !== item.stamp[1]) return null;
+  return { item, saved, other };
+}
+
 /** What is wrong with these bytes: a code of KINDS, or nothing. Your own notes may be in any lettering. */
 export function faultOf(rel, buf) {
   const ext = path.posix.extname(rel).toLowerCase();
@@ -163,7 +173,10 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
           if (it?.kind === 'spare' && processIsGone(it.pid)) await moveToTrash(base, abs);
           else if (it?.kind === 'alone' || it?.kind === 'differs') {
             const target = prefix ? `${prefix}/${unfinished[1]}` : unfinished[1];
-            found.push(makeItem(it.kind, rel, { target, stamp: [it.stat.size, it.stat.mtimeMs] }));
+            const item = makeItem(it.kind, rel, { target, stamp: [it.stat.size, it.stat.mtimeMs] });
+            // A page of words can be read side by side (the two-versions page); anything else is kept beside its file.
+            if (it.kind === 'differs' && TEXT.has(path.extname(target).toLowerCase())) item.fix = { kind: 'open', label: 'See both', href: '#versions/' + item.id };
+            found.push(item);
           }
           continue;
         }
@@ -198,6 +211,16 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   }
 
   if (restoring) found.push(makeItem('restore', RESTORE_MARKER.join('/'), { name: 'Your archive', href: '#settings/backup' }));
+
+  // A book's files are known by its title, not by their names.
+  await Promise.all(found.map(async (item) => {
+    const of = /^(notes|books)\/([^/]+?)(?:\.jsonl$|\/)/.exec(item.target || item.file);
+    if (!of) return;
+    try {
+      const { title } = JSON.parse(await fs.readFile(path.join(base, 'books', of[2], 'meta.json'), 'utf8'));
+      if (title) item.name = of[1] === 'notes' ? `Marks in ${title}` : title;
+    } catch { /* the file's own name stays */ }
+  }));
 
   const since = new Map(before.items.map((i) => [i.id, i.since]));
   const items = found.map((i) => ({ ...i, since: since.get(i.id) || new Date(now).toISOString() })).sort(byRisk);
