@@ -22,13 +22,16 @@ function left() {
 const isOpen = x => { const { surface, arg } = state.route || {}; return x.notes ? surface === 'reader' : surface === 'studio' && String(arg || '').split('/')[0] === x.id; };
 
 /** The word in the bar: only where the place itself does not say it, and only once sending has failed. */
-export function drawUnsent() {
+function draw() {
   const el = document.getElementById('unsent'), x = left().find(y => ['no', 'refused'].includes(tried.get(y.key)?.how) && !isOpen(y));
   if (both && isOpen({ id: both })) both = null;
   el.hidden = !x && !both; if (el.hidden) return;
   el.textContent = x ? 'Not saved' : 'Both texts kept'; el.href = x ? x.to : '#studio/' + both;
   el.title = x ? (x.name ? x.name + ': ' : '') + 'words that are kept in this window' : 'A chapter was changed somewhere else. Both texts are kept.';
 }
+
+/** You have come to a place: what the one you left could not send is sent from here. */
+export function drawUnsent() { draw(); if (!timer && left().some(x => !isOpen(x) && !tried.has(x.key))) timer = setTimeout(send, 1500); }
 
 async function one(x) {
   if (!x.notes) return (await import('../studio/unsent.js')).sendLeft(x.id, { api, local, onKept: told });
@@ -38,7 +41,7 @@ async function one(x) {
   return { how: local.getItem(NOTES) === null ? 'sent' : 'no' };
 }
 async function send() {
-  clearTimeout(timer); timer = 0; if (sending) return; sending = true; let again = false, sent = false;
+  clearTimeout(timer); timer = 0; if (sending) { timer = setTimeout(send, 1500); return; } sending = true; let again = false, sent = false;
   try {
     for (const x of left()) {
       const was = tried.get(x.key); if (was && was.raw === x.raw && ['refused', 'gone'].includes(was.how)) continue; // asking again would not help
@@ -47,13 +50,13 @@ async function send() {
       if (r.both) both = x.id; sent ||= r.how === 'sent' && !x.notes; again ||= r.how === 'no';
     }
   } finally { sending = false; }
-  drawUnsent(); if (sent) refresh();
-  if (again) timer = setTimeout(send, AGAIN[Math.min(tries++, AGAIN.length - 1)]); else tries = 0;
+  draw(); if (sent) refresh();
+  if (again) timer ||= setTimeout(send, AGAIN[Math.min(tries++, AGAIN.length - 1)]); else tries = 0;
 }
 
 /** Looks for such words now, and whenever some are kept, the connection is back or you come back to the window. */
 export function startUnsent() {
   timer = setTimeout(send, 1500); // the place that opens first sends its own
-  addEventListener('ax:unsaved', () => { drawUnsent(); timer ||= setTimeout(send, 1500); });
+  addEventListener('ax:unsaved', () => { draw(); timer ||= setTimeout(send, 1500); });
   for (const back of ['online', 'focus']) addEventListener(back, () => { if (left().length) send(); });
 }
