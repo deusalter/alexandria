@@ -92,9 +92,10 @@ export function mount(main, route, shell) {
   const it = now;
   return {
     get page() { return it.page; },
+    get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     // An answer that came from elsewhere stands beside its words, and a mark in the book beside the manuscript.
     follow() {
-      it.studio.beside?.reader?.follow?.();
+      it.studio.book?.reader?.follow?.();
       const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },

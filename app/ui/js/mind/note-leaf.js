@@ -2,7 +2,7 @@
    here the file is read and cut into its paragraphs. Nothing in it is changed: marks are drawn, not shown. */
 import { api } from '../archive.js';
 import { on } from '../bus.js';
-import { h } from '../dom.js';
+import { h, lead } from '../dom.js';
 import { blocksOf, inline } from './markdown.js';
 
 const read = new Map(), // what has been read: its ref → { title, folder, content }
@@ -63,6 +63,27 @@ export const noteTitle = n =>
   pathOf(n.ref)
     .replace(/^.*\//, '')
     .replace(/\.\w+$/, '');
+
+/** The first words of a note that say something, as its file has them: { start, end, quote }. Empty until it has been read. */
+export function opening(ref) {
+  const src = read.get(ref)?.content || '',
+    title = noteTitle({ ref });
+  const told = b =>
+    src.slice(b.start, b.end).trim() &&
+    !(
+      b.kind === 'head' &&
+      src
+        .slice(b.start, b.end)
+        .replace(/^\s*#+\s*/, '')
+        .trim() === title
+    );
+  const all = blocksOf(src).filter(b => !BESIDE.includes(b.kind) && told(b)),
+    b = all.find(b => b.kind !== 'head') || all[0];
+  if (!b) return { start: 0, end: 0, quote: '' };
+  const quote = lead(src.slice(b.start, b.end), 34).lead,
+    start = src.indexOf(quote, b.start);
+  return { start, end: start + quote.length, quote };
+}
 
 /** The page n's words stand on, for join.js. If they are gone from the note, they stand alone. */
 export function noteAsPage(n) {
