@@ -2,7 +2,7 @@
 import { A, agentName, api, date } from '../archive.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
-import { choice, markChoice, pick, toast } from '../pieces.js';
+import { choice, markChoice, pick, roam, toast } from '../pieces.js';
 import { hrefFor } from '../router.js';
 import { keyLabel } from '../commands.js';
 import { ASKS, setWhileWriting, whileWriting } from '../while-writing.js';
@@ -144,8 +144,10 @@ export function mayRead(host) {
 const A_DAY = [20, 40, 60, 100, 200];
 export function writing(host) {
   const draw = (now, held) => {
-    const answer = choice('While you write', [['no', 'No'], ['yes', 'Yes']], now.allowed === null ? '' : now.allowed ? 'yes' : 'no', id => { if (now.allowed !== (id === 'yes')) set({ allowed: id === 'yes' }); });
-    if (now.allowed === null) { answer.firstChild.tabIndex = 0; answer.classList.add('open'); }
+    // Arrows only move along it: a yes that sends your words is pressed, never passed over.
+    const answer = h('div', { class: 'choice' + (now.allowed === null ? ' open' : ''), role: 'radiogroup', 'aria-label': 'While you write' }, [[false, 'No'], [true, 'Yes']].map(([may, label]) =>
+      h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (now.allowed !== may) set({ allowed: may }); } }, label)));
+    roam(answer, () => {});
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
     host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, ASKS), answer),
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));

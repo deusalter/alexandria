@@ -42,6 +42,7 @@ import {
   resetConnectionsTestHooks,
   setConnectionsTestHooks,
 } from '../server/routes/connections.mjs';
+import { printOf, recallAsked, rememberAsked } from '../server/connections/while-writing-asked.mjs';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 
 let failed = 0;
@@ -628,7 +629,7 @@ async function run() {
       assert.equal((await again(a)).items[0].ref, first.ref, 'What was answered is shown when the day is used up');
       await updateDiscoverySettings(tmpArch, { whileWriting: { ceiling: 200 } });
       const cache = await fs.readFile(path.join(tmpArch, '.alexandria', 'while-writing.json'), 'utf8');
-      assert.ok(!/notebook|sharper|slacker/.test(cache), 'The cache holds none of the draft\'s words');
+      assert.ok(!/notebook|sharper|slacker|What I have put/.test(cache), 'The cache holds none of the draft\'s words');
 
       assert.equal((await again(a, { dismissedRefs: [first.ref] })).silent, true, 'Not this: nothing else comes in its place');
       await setExclusion(tmpArch, 'w-phaedrus', true, { label: 'Phaedrus' });
@@ -639,12 +640,50 @@ async function run() {
 
       await again(a, { paragraph: IDEA.replace('has made', 'has not made') });
       assert.equal(a.prompts.length, 4, 'A not turns it round');
+      await again(a, { paragraph: IDEA.replace('sharper, not slacker', 'slower, not steadier') });
+      assert.equal(a.prompts.length, 6, 'Other words in their place can turn it round');
       await again(a, { paragraph: `${IDEA} My father kept none, and by sixty he had lost whole summers, the names of two dogs and the house where he was born.` });
-      assert.equal(a.prompts.length, 6, 'More was said');
+      assert.equal(a.prompts.length, 8, 'More was said');
       const none = agentThat({ search: '{"idea": false}' });
       await ask(none);
       assert.equal((await again(none)).silent, true);
       assert.equal(none.prompts.length, 1, 'Silence is remembered too');
+    });
+
+    await check('two paragraphs in any script are two paragraphs', async () => {
+      for (const [one, two, mended] of [
+        ['Я много лет веду записную книжку, и думаю, что она сделала мой ум острее, а не ленивее.', 'Осенью море становится серым и тяжёлым, и старые рыбаки молча чинят свои сети у самой воды.', 'Я много лет веду записную книжку, и думаю, что она сделала мой ум гораздо острее, а не ленивее.'],
+        ['Κρατώ σημειωματάριο εδώ και χρόνια και πιστεύω ότι έκανε το μυαλό μου πιο κοφτερό.', 'Το φθινόπωρο η θάλασσα γίνεται γκρίζα και οι ψαράδες μπαλώνουν σιωπηλά τα δίχτυα τους.', null],
+      ]) {
+        const a = agentThat();
+        await ask(a, { paragraph: one });
+        const { length } = a.prompts;
+        assert.ok(length > 0);
+        await again(a, { paragraph: one });
+        if (mended) await again(a, { paragraph: mended });
+        assert.equal(a.prompts.length, length, 'The same one is known again');
+        await again(a, { paragraph: two });
+        assert.ok(a.prompts.length > length, 'The other one is not taken for it');
+      }
+      const known = async (text) => Boolean(await recallAsked(tmpArch, printOf('ms-x', text)));
+      await forgetWhileWritingAnswers(tmpArch);
+      await rememberAsked(tmpArch, printOf('ms-x', '秋になると海は灰色になり、年老いた漁師たちは黙って網を繕う。'), null);
+      await rememberAsked(tmpArch, printOf('ms-x', '...'), null);
+      assert.equal(await known('長年ノートをつけてきたおかげで、私の頭は鋭くなったと思う。'), false);
+      assert.equal(await known('秋になると海は灰色になり、年老いた漁師たちは黙って網を繕う。'), true);
+      assert.equal(await known('!!!'), false);
+    });
+
+    await check('a draft made private while its question is under way is not sent again', async () => {
+      const a = agentThat();
+      const res = await ask({ runner: async (call) => {
+        const raw = await a.runner(call);
+        await setExclusion(tmpArch, 'ms-essay', true, { label: 'Working Essay' });
+        return raw;
+      } });
+      assert.deepEqual([a.prompts.length, res.silent, res.agentSkippedReason], [1, true, 'excluded']);
+      await setExclusion(tmpArch, 'ms-essay', false);
+      await setAllowance(tmpArch, 'ms-essay', true);
     });
 
     await check('one question at a time, and nothing waits', async () => {
