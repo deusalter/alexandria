@@ -18,6 +18,7 @@ await runner.check('one row while it holds everything, and the chosen book faces
 await runner.check('on the first shelf, choosing a book moves nothing', () => { const a = lay(10, { chosen: 'w1', still: true }), b = lay(10, { chosen: 'w8', still: true }); ok(JSON.stringify(a) === JSON.stringify(b), 'the books moved'); });
 await runner.check('a case fits the window while it can, then scrolls', () => {
   const mid = lay(70), many = lay(500); ok(mid.mode === 'case' && mid.rows.length <= 4 && mid.rows.length * mid.rowH + mid.over <= 560, `${mid.rows.length} rows of ${mid.rowH}`);
+  for (const H of [390, 410, 458, 490, 590]) { const p = lay(500, { H, caseH: H + 90 }), tall = Math.max(...all(p).map((b) => b.h)); ok(tall >= 118, `books only ${tall.toFixed()} high in a window of ${H + 90}`); }
   ok(many.scrolls && many.rows.length > many.shown, `${many.rows.length} rows, ${many.shown} shown`);
 });
 await runner.check('a shelf or a grid that scrolls has whole rows in its window, wherever a book brings it', () => {

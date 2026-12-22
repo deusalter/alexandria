@@ -110,7 +110,8 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
   }
   if (best) return { ...best.p, over };
   const whole = Math.max(1, Math.floor((caseH - over) / (158 * u))); // as many rows as go whole into the window
-  p = lay('case', caseH / whole, 26 * u + over / whole, 30 * u);
+  const rowH = caseH / whole, base = 30 * u; // in a low window the air above the books gives way before the books do
+  p = lay('case', rowH, Math.max(16 * u, Math.min(26 * u + over / whole, rowH - base - 120 * u)), base);
   return { ...p, over: 0, scrolls: p.rows.length > whole, shown: whole };
 }
 
