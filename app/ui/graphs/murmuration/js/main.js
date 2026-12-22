@@ -8,6 +8,7 @@
 import { program, texture, target, bindTex } from './gl.js';
 import * as SH from './shaders.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
+import { createRest } from '../../rest.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -477,6 +478,7 @@ gl.bindVertexArray(null);
 
 let W = 0, H = 0, DPR = 1, uiScale = 1, vpScale = 1, absT = null, skyT = null, initDone = false;
 function resize() {
+  if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
   const prevFit = fitZoom;
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
@@ -492,7 +494,7 @@ function resize() {
     if (!cam.fly && prevFit > 0 && Math.abs(cam.zoom - prevFit) / prevFit < 0.04) {
       cam.x = FIT_X; cam.y = FIT_Y; cam.zoom = fitZoom; cam.logZ = cam.targetLogZ = Math.log(fitZoom);
     }
-    lw.fill(0); lh.fill(0);
+    lw.fill(0); lh.fill(0); lwDom.fill(0);
     for (const f of fst) { f.cw = 0; f.gen = -1; }
   }
   chromeDirty = true;
@@ -519,13 +521,12 @@ function computeFit() {
   FIT_X = (x0 + x1) / 2; FIT_Y = (y0 + y1) / 2 + (top - bot) / (2 * fitZoom);
 }
 resize();
-window.addEventListener('resize', () => { resize(); });
 
 // ------------------------------------------------------------------------------------------------
 // State
 const cam = { x: 0, y: 0, zoom: fitZoom, logZ: Math.log(fitZoom), targetLogZ: Math.log(fitZoom), vx: 0, vy: 0, anchor: null, dragging: false, fly: null, keys: new Set() };
 const ui = { deco: DECOQ, flat: DECOQ ? 0 : 1, hold: false, hud: false, legend: false, ambient: false, chrome: HUDQ, hoverC: -1, hoverCcand: -1, hoverCt: 0, hoverCleave: 0, hoverN: -1, sel: -1, search: false, page: -1 };
-let simTime = 0, wallTime = 0, arrivalOn = true, ambClock = HOURQ * 60;
+let simTime = 0, wallTime = 0, decoTime = 0, arrivalOn = true, ambClock = HOURQ * 60;
 let sunBase = qn('sun', -2.2);
 const SUN0 = qn('sun', -2.2), sunAz = qn('az', 16), EXPQ = qn('exp', 1);
 // the weather: an agent may change it; the untouched sky is a layered twilight stratus over calm water
@@ -622,6 +623,7 @@ function settleTargets() {
     k.Starget = t;
   }
 }
+let settleBusy = false;
 function updateSettle(dt) {
   if (searchFocusT > 0) { searchFocusT -= dt; if (searchFocusT <= 0) searchFocusC = -1; }
   settleTargets();
@@ -630,15 +632,19 @@ function updateSettle(dt) {
   // when zooming in briskly, land crisply so roost labels appear promptly
   const liftT = rz < 1.55 ? 0.36 : rz < 2.1 ? 0.65 : LIFT_T;
   const landT = searchFocusC >= 0 ? 1.05 : rz > 2.4 ? 1.25 : LAND_T;
+  let busy = searchFocusT > 0;
   for (const k of cl) {
     if (REDUCED) k.S = k.Starget;
-    else if (k.S < k.Starget) k.S = Math.min(k.Starget, k.S + dt / landT);
-    else if (k.S > k.Starget) k.S = Math.max(k.Starget, k.S - dt / liftT);
+    else if (k.S < k.Starget) { k.S = Math.min(k.Starget, k.S + dt / landT); busy = true; }
+    else if (k.S > k.Starget) { k.S = Math.max(k.Starget, k.S - dt / liftT); busy = true; }
     k.Se = k.S;
     const ft = (k.c === ui.hoverC || k.c === ambSettleC || k.c === searchFocusC || (ui.sel >= 0 && T.nodeCluster[ui.sel] === k.c)) ? 1 : 0;
-    k.feat = REDUCED ? ft : k.feat + (ft - k.feat) * (1 - Math.exp(-dt / 0.6));
-    if (arrivalOn && !REDUCED) k.arr = smooth(k.arr0, k.arr0 + 2.1, simTime); else k.arr = 1;
+    if (REDUCED || Math.abs(ft - k.feat) < 0.005) k.feat = ft;
+    else { k.feat += (ft - k.feat) * (1 - Math.exp(-dt / 0.6)); busy = true; }
+    if (arrivalOn && !REDUCED) { k.arr = smooth(k.arr0, k.arr0 + 2.1, simTime); if (k.arr < 0.999) busy = true; }
+    else k.arr = 1;
   }
+  settleBusy = busy;
 }
 function uploadClusters() {
   if (!C) return;
@@ -662,7 +668,7 @@ if (C > 0) {
 const SIM_DT = 1 / 120;
 const TEMPO = { v: 1 };                       // the arrangement's tempo: how fast the flocks' figures unfold
 let simAcc = 0;
-function simStep(carry = 0) {
+function simStep(carry = 0, stepDt = SIM_DT) {
   if (!P) return;
   gl.bindFramebuffer(gl.FRAMEBUFFER, st[1].fbo);
   gl.viewport(0, 0, TEXW, TEXW);
@@ -671,7 +677,7 @@ function simStep(carry = 0) {
   bindCommon(pSim, st[0].tex);
   gl.uniform1i(pSim.u.uP, P);
   gl.uniform1f(pSim.u.uTime, simTime);
-  gl.uniform1f(pSim.u.uDt, SIM_DT);
+  gl.uniform1f(pSim.u.uDt, stepDt);
   gl.uniform1f(pSim.u.uDeco, ui.deco ? 1 : 0);
   gl.uniform1f(pSim.u.uCarry, carry);
   gl.uniform1f(pSim.u.uWind, ui.deco ? WX.wind : 0);
@@ -679,7 +685,8 @@ function simStep(carry = 0) {
   gl.bindVertexArray(triVAO);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   st = [st[1], st[0]];
-  simTime += SIM_DT * TEMPO.v;
+  simTime += stepDt * TEMPO.v;
+  rbDirty = true;
 }
 function bindCommon(pg, stateTex) {
   if (pg.u.uState) bindTex(gl, 0, stateTex, pg.u.uState);
@@ -784,7 +791,7 @@ function render() {
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.useProgram(pComp.p);
   bindTex(gl, 7, skyT.tex, pComp.u.uSky); bindTex(gl, 8, absT.tex, pComp.u.uAbs);
-  gl.uniform1f(pComp.u.uTime, REDUCED ? 7.0 : wallTime); gl.uniform1f(pComp.u.uGrain, ui.deco ? 1 : 0); gl.uniform1f(pComp.u.uFlat, ui.flat);
+  gl.uniform1f(pComp.u.uTime, REDUCED ? 7.0 : decoTime); gl.uniform1f(pComp.u.uGrain, ui.deco ? 1 : 0); gl.uniform1f(pComp.u.uFlat, ui.flat);
   gl.uniform1f(pComp.u.uNight, night);
   gl.uniform1f(pComp.u.uCloud, ui.deco ? WX.cloud : 0); gl.uniform1f(pComp.u.uHaze, WX.haze); gl.uniform1f(pComp.u.uWind, WX.wind);
   gl.uniform1f(pComp.u.uWater, 1);
@@ -927,7 +934,9 @@ function updateCamera(dt) {
     return;
   }
   const k = REDUCED ? 1 : 1 - Math.exp(-dt / 0.11);
-  cam.logZ += (cam.targetLogZ - cam.logZ) * k; cam.zoom = Math.exp(cam.logZ);
+  if (Math.abs(cam.targetLogZ - cam.logZ) < 1e-4 || REDUCED) cam.logZ = cam.targetLogZ;
+  else cam.logZ += (cam.targetLogZ - cam.logZ) * k;
+  cam.zoom = Math.exp(cam.logZ);
   if (cam.anchor) {
     cam.x = cam.anchor.w[0] - (cam.anchor.sx - W / 2) / cam.zoom;
     cam.y = cam.anchor.w[1] + (cam.anchor.sy - H / 2) / cam.zoom;
@@ -941,7 +950,10 @@ function updateCamera(dt) {
   if (kx || ky) { const sp = 700 / cam.zoom; cam.vx += (kx * sp - cam.vx) * (1 - Math.exp(-dt / 0.12)); cam.vy += (ky * sp - cam.vy) * (1 - Math.exp(-dt / 0.12)); }
   if (!cam.dragging) {
     cam.x += cam.vx * dt; cam.y += cam.vy * dt;
-    if (!(kx || ky)) { const decay = Math.exp(-dt / 0.24); cam.vx *= decay; cam.vy *= decay; }
+    if (!(kx || ky)) {
+      const decay = Math.exp(-dt / 0.24); cam.vx *= decay; cam.vy *= decay;
+      if (Math.abs(cam.vx) + Math.abs(cam.vy) < 0.8 / cam.zoom) { cam.vx = 0; cam.vy = 0; }
+    }
   }
   clampCamera(dt);
 }
@@ -1031,10 +1043,11 @@ const RB_ROWS = Math.max(1, Math.ceil(N / TEXW));
 const rbBuf = gl.createBuffer();
 gl.bindBuffer(gl.PIXEL_PACK_BUFFER, rbBuf); gl.bufferData(gl.PIXEL_PACK_BUFFER, TEXW * RB_ROWS * 16, gl.STREAM_READ); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
 const rbData = new Float32Array(TEXW * RB_ROWS * 4);
-let rbSync = null, rbReady = false, rbClock = 0, rbSeen = -1;
+let rbSync = null, rbReady = false, rbDirty = true, rbClock = 0, rbSeen = -1;
 const fst = cl.map(() => ({ mx: 0, my: 0, sx: 1, sy: 1, capx: 0, capy: 0, init: false, cand: 0, cw: 0 }));
 function rbKick() {
   if (!N || rbSync) return;
+  rbDirty = false;
   gl.bindFramebuffer(gl.FRAMEBUFFER, st[0].fbo);
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, rbBuf);
   gl.bufferData(gl.PIXEL_PACK_BUFFER, TEXW * RB_ROWS * 16, gl.STREAM_READ);   // fresh store each time
@@ -1071,6 +1084,7 @@ function rbPoll() {
     const e = c * 4;
     f.box = [Math.max(ext6[e], f.mx - 2.1 * f.sx), Math.max(ext6[e + 1], f.my - 2.1 * f.sy), Math.min(ext6[e + 2], f.mx + 2.1 * f.sx), Math.min(ext6[e + 3], f.my + 2.1 * f.sy)];
   }
+  if (sched) sched.nudge();
 }
 function pickFlock(px, py) {
   if (!N || !rbReady) return -1;
@@ -1129,6 +1143,7 @@ function labelFont(i) {
   return `400 ${((hub ? 15 : 13.5) * sc).toFixed(1)}px "Spectral"`;
 }
 const lh = new Float32Array(N);
+const lwDom = new Uint8Array(N);
 function labelWidth(i) {
   if (!lw[i]) {
     meas.font = labelFont(i);
@@ -1146,6 +1161,7 @@ function evictLabel(i) {
   if (!el) return;
   el.classList.remove('on', 'foc');
   el.style.display = 'none';
+  el._tr = '';
   shown.delete(i);
   labelFlip.delete(i);
   pool.push(el);
@@ -1161,10 +1177,14 @@ function labelPass() {
   const max = 90;
   const blocked = chromeRects.concat(capRects);
   const PAD_X = 10, PAD_Y = 7;
-  // refresh cached DOM widths/heights from live rendered labels so collision boxes are exact
+  // refresh cached DOM widths/heights once per shown label so collision boxes are exact without per-pass reflow
   for (const [i, el] of shown) {
-    if (el.offsetWidth > 0) lw[i] = Math.max(lw[i], el.offsetWidth + 4);
-    if (el.offsetHeight > 0) lh[i] = Math.max(lh[i], el.offsetHeight);
+    if (!lwDom[i]) {
+      const ow = el.offsetWidth, oh = el.offsetHeight;
+      if (ow > 0) lw[i] = Math.max(lw[i], ow + 4);
+      if (oh > 0) lh[i] = Math.max(lh[i], oh);
+      if (ow > 0 || oh > 0) lwDom[i] = 1;
+    }
   }
   const reserve = (x0, y0, x1, y1, tag) => {
     if (hitsAny(blocked, x0, y0, x1, y1)) return false;
@@ -1230,6 +1250,7 @@ function labelPass() {
   }
   const keep = new Set(acc.filter((a) => a[0] >= 0).map((a) => a[0]));
   for (const i of [...shown.keys()]) if (!keep.has(i)) evictLabel(i);
+  const newlyAdded = [];
   for (const a of acc) {
     const i = a[0]; if (i < 0) continue;
     let el = shown.get(i);
@@ -1242,11 +1263,18 @@ function labelPass() {
       const r = nodeR(i, rz) * Math.pow(vpScale, 0.55), side = labelFlip.get(i) || 0, w = labelWidth(i), h = labelHeight(i);
       const px = side === 0 ? x + r + 5 : side === 1 ? x - r - 5 - w : x - w / 2;
       const py = side === 2 ? y - r - 4 - h : side === 3 ? y + r + 4 : y - h / 2;
-      el.style.transform = `translate3d(${Math.round(px)}px,${Math.round(py)}px,0)`;
+      const tr = `translate3d(${Math.round(px)}px,${Math.round(py)}px,0)`;
+      el.style.transform = tr;
+      el._tr = tr;
       shown.set(i, el);
-      requestAnimationFrame(() => { if (shown.get(i) === el && nodeLanded(i)) el.classList.add('on'); });
+      newlyAdded.push([i, el]);
     }
     el.classList.toggle('foc', i === focusNode);
+  }
+  if (newlyAdded.length) {
+    requestAnimationFrame(() => {
+      for (const [i, el] of newlyAdded) if (shown.get(i) === el && nodeLanded(i)) el.classList.add('on');
+    });
   }
   // bundle numbers
   for (let k = 0; k < Math.max(bl.length, bunLabs.length); k++) {
@@ -1268,14 +1296,16 @@ function placeLabels() {
     const w = labelWidth(i), h = labelHeight(i);
     const px = side === 0 ? x + r + 5 : side === 1 ? x - r - 5 - w : x - w / 2;
     const py = side === 2 ? y - r - 4 - h : side === 3 ? y + r + 4 : y - h / 2;
-    el.style.transform = moving ? `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0)` : `translate3d(${Math.round(px)}px,${Math.round(py)}px,0)`;
+    const tr = moving ? `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0)` : `translate3d(${Math.round(px)}px,${Math.round(py)}px,0)`;
+    if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
   }
   const bunOk = rz > 1.5 && rz < 4;
   for (const el of bunLabs) if (el.classList.contains('on')) {
     const b = flockBundles[+el.dataset.k];
     if (!bunOk || !b || cl[b.ca].S < 0.999 || cl[b.cb].S < 0.999) { el.classList.remove('on'); continue; }
     const [x, y] = toScreen((b.ax + b.bx) / 2 + (b.by - b.ay) * 0.05, (b.ay + b.by) / 2 - (b.bx - b.ax) * 0.05);
-    el.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
+    const tr = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
+    if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
   }
 }
 // flock captions: at rest, flock name only; count line surfaces on hover or selection, and placed marks when arranged
@@ -1315,7 +1345,9 @@ function isDarkAt(y) {
   if (sunEl < -4.0) return y < HORIZON_Y * 0.48;
   return false;
 }
+let captionsFading = false;
 function placeCaptions(dt) {
+  captionsFading = false;
   const rz = relZ();
   const vis = 1 - smooth(2.5, 3.4, rz);
   const gwo = Math.ceil(W / OCC) + 1, gho = Math.ceil(H / OCC) + 1;
@@ -1406,9 +1438,15 @@ function placeCaptions(dt) {
           f.offs.push([(dx * t - wf / 2) / cam.zoom, (dy * t - hf / 2) / cam.zoom, t]);
         }
       }
-      if (!f.sc) f.sc = [f.mx, f.my]; else { f.sc[0] += (f.mx - f.sc[0]) * ke; f.sc[1] += (f.my - f.sc[1]) * ke; }
+      if (!f.sc) f.sc = [f.mx, f.my]; else {
+        if (Math.abs(f.mx - f.sc[0]) < 0.1 && Math.abs(f.my - f.sc[1]) < 0.1) { f.sc[0] = f.mx; f.sc[1] = f.my; }
+        else { f.sc[0] += (f.mx - f.sc[0]) * ke; f.sc[1] += (f.my - f.sc[1]) * ke; captionsFading = true; }
+      }
       const [ccx, ccy] = toScreen(f.sc[0], f.sc[1]);
-      if (!f.so || f.so.length !== f.offs.length) f.so = f.offs.map((o) => o.slice()); else f.so.forEach((o, j) => { o[0] += (f.offs[j][0] - o[0]) * ke; o[1] += (f.offs[j][1] - o[1]) * ke; });
+      if (!f.so || f.so.length !== f.offs.length) f.so = f.offs.map((o) => o.slice()); else f.so.forEach((o, j) => {
+        if (Math.abs(f.offs[j][0] - o[0]) < 0.1 && Math.abs(f.offs[j][1] - o[1]) < 0.1) { o[0] = f.offs[j][0]; o[1] = f.offs[j][1]; }
+        else { o[0] += (f.offs[j][0] - o[0]) * ke; o[1] += (f.offs[j][1] - o[1]) * ke; }
+      });
       const A = f.so.map((o) => [ccx + o[0] * cam.zoom, ccy + o[1] * cam.zoom]);
       // prefer below, then the sides, then above (the order a reader looks for a caption); outer ring slightly lower priority
       const PREF = [2, 3, 1, 0, 1, 3, 2, 4, 4, 4, 4, 4, 5, 5, 6, 6];
@@ -1455,6 +1493,7 @@ function placeCaptions(dt) {
     const inT = wallTime < 2.8 ? 0.05 : 0.09;
     const step = (a, w) => (REDUCED ? w : (w > a ? Math.min(w, a + dt / inT) : Math.max(w, a - dt / 0.08)));
     f.aN = step(f.aN, wantN); f.aL = step(f.aL, Math.min(wantL, f.aN));
+    if (f.aN !== wantN || f.aL !== Math.min(wantL, f.aN) || f.pend >= 0) captionsFading = true;
     if (R && f.gen === rbGen && f.nearGen !== rbGen) {
       f.nearGen = rbGen;
       let bd = Infinity, bx = 0, by = 0;
@@ -1474,21 +1513,27 @@ function placeCaptions(dt) {
       const L = d - 5;
       if (L > 12) {
         const ux = dx / d, uy = dy / d;
-        lead.style.width = Math.min(L - 2, 130).toFixed(1) + 'px';
-        lead.style.transform = `translate3d(${(qx + ux * 3).toFixed(1)}px,${(qy + uy * 3).toFixed(1)}px,0) rotate(${Math.atan2(dy, dx).toFixed(4)}rad)`;
-        lead.style.opacity = (vis * f.aN * 0.7).toFixed(3);
-      } else lead.style.opacity = '0';
-    } else lead.style.opacity = '0';
+        const lwStr = Math.min(L - 2, 130).toFixed(1) + 'px';
+        const ltrStr = `translate3d(${(qx + ux * 3).toFixed(1)}px,${(qy + uy * 3).toFixed(1)}px,0) rotate(${Math.atan2(dy, dx).toFixed(4)}rad)`;
+        const lopStr = (vis * f.aN * 0.7).toFixed(3);
+        if (lead._w !== lwStr) { lead.style.width = lwStr; lead._w = lwStr; }
+        if (lead._tr !== ltrStr) { lead.style.transform = ltrStr; lead._tr = ltrStr; }
+        if (lead._op !== lopStr) { lead.style.opacity = lopStr; lead._op = lopStr; }
+      } else if (lead._op !== '0') { lead.style.opacity = '0'; lead._op = '0'; }
+    } else if (lead._op !== '0') { lead.style.opacity = '0'; lead._op = '0'; }
     if (R) {
       if (f.aN > 0.005) { placed.push(R.name); now[c].push(R.name); }
       if (f.aL > 0.005) { placed.push(R.line); now[c].push(R.line); }
-      el.style.transform = `translate3d(${R.x.toFixed(1)}px,${R.y.toFixed(1)}px,0)`;
-      el.classList.toggle('on-dark', isDarkAt(R.y + f.hn * 0.5));
+      const tr = `translate3d(${R.x.toFixed(1)}px,${R.y.toFixed(1)}px,0)`;
+      if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
+      const dk = isDarkAt(R.y + f.hn * 0.5);
+      if (el._dk !== dk) { el.classList.toggle('on-dark', dk); el._dk = dk; }
     }
     const hv = k.c === ui.hoverC ? 1 : (choreo.isFolded(c) ? 0.72 : 0.96);
-    el.style.opacity = '1';
-    el.firstChild.style.opacity = (vis * f.aN * hv).toFixed(3);
-    el.lastChild.style.opacity = (vis * f.aL * hv).toFixed(3);
+    if (el._op !== '1') { el.style.opacity = '1'; el._op = '1'; }
+    const op1 = (vis * f.aN * hv).toFixed(3), op2 = (vis * f.aL * hv).toFixed(3);
+    if (el._op1 !== op1) { el.firstChild.style.opacity = op1; el._op1 = op1; }
+    if (el._op2 !== op2) { el.lastChild.style.opacity = op2; el._op2 = op2; }
   });
   for (let c = 0; c < C; c++) { capPrev[c] = now[c]; for (const q of now[c]) capRects.push(q); }
 }
@@ -1546,11 +1591,15 @@ if (C > 0) {
 }
 let rulerKey = '';
 const rulerNote = document.createElement('div'); rulerNote.id = 'rulernote';
+let yearsFading = false;
 function placeYears(dt) {
   const target = C > 0 && ui.page < 0 && relZ() < 1.9 ? 1 : 0;
-  yearsVisible = REDUCED ? target : yearsVisible + (target - yearsVisible) * (1 - Math.exp(-dt / 0.3));
-  yearsHost.style.opacity = yearsVisible.toFixed(3);
-  yearsHost.style.top = Math.min(HORIZON_Y + 12, H - (EMBEDQ ? 58 : 76)).toFixed(0) + 'px'; yearsHost.style.bottom = 'auto';
+  if (REDUCED || Math.abs(target - yearsVisible) < 0.005) { yearsVisible = target; yearsFading = false; }
+  else { yearsVisible += (target - yearsVisible) * (1 - Math.exp(-dt / 0.3)); yearsFading = true; }
+  const opStr = yearsVisible.toFixed(3);
+  if (yearsHost._op !== opStr) { yearsHost.style.opacity = opStr; yearsHost._op = opStr; }
+  const topStr = Math.min(HORIZON_Y + 12, H - (EMBEDQ ? 58 : 76)).toFixed(0) + 'px';
+  if (yearsHost._top !== topStr) { yearsHost.style.top = topStr; yearsHost.style.bottom = 'auto'; yearsHost._top = topStr; }
   if (yearsVisible < 0.01) return;
   // when an agent takes the flocks off the years, the shore says so, folding any moved-aside count into one line
   const off = ui.deco ? choreo.offAxis() : null;
@@ -1571,8 +1620,9 @@ function placeYears(dt) {
     else if (k === yearTicks.length - 1 && lastIdx > 0) { keep[lastIdx] = false; keep[k] = true; lastIdx = k; }
   }
   yearTicks.forEach(([, el], k) => {
-    el.style.display = keep[k] ? '' : 'none';
-    if (keep[k]) el.style.transform = `translate3d(${xs[k].toFixed(1)}px,0,0) translate(-50%,0)`;
+    const disp = keep[k] ? '' : 'none', tr = `translate3d(${xs[k].toFixed(1)}px,0,0) translate(-50%,0)`;
+    if (el._disp !== disp) { el.style.display = disp; el._disp = disp; }
+    if (keep[k] && el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
   });
 }
 
@@ -2173,7 +2223,7 @@ function initialView() {
   if (fromI >= 0) {
     // we come from its page: the page is there at first, then folds back into the bird, and the camera pulls back
     ui.page = fromI; pageEl.innerHTML = pageHTML(fromI); pageEl.classList.add('on'); document.body.classList.add('paged');
-    setTimeout(() => closePage(() => flyToFlock(T.nodeCluster[fromI])), 900);
+    setTimeout(() => { closePage(() => flyToFlock(T.nodeCluster[fromI])); if (sched) sched.wake(); }, 900);
   }
 }
 // ------------------------------------------------------------------------------------------------
@@ -2335,7 +2385,7 @@ scoreEl.addEventListener('click', (e) => {
   const a = e.target.closest('[data-v]'); if (a) { choreo.recall(+a.dataset.v); return; }
   if (scoreEl.classList.contains('collapsed')) { scoreCollapsed = false; scorePinned = true; scoreLastActAt = performance.now(); scoreDirty = true; chromeDirty = true; }
 });
-setInterval(() => { if (ui.brief) scoreDirty = true; }, 1000);
+let briefClock = 0;
 // the summons: one typeset line, "@claude gather"
 // Lock the target flock when the prompt opens so it always acts on what the person chose.
 const cInput = $('#conduct input'), cList = $('#conduct ol');
@@ -2401,32 +2451,34 @@ if (HOSTEDQ) document.body.classList.add('hosted');
 }
 $('#count').textContent = N === 0 ? 'empty archive' : `${plural(N, 'bird')} in ${plural(C, 'flock')}, ${plural(R_N, 'roost')} · ${plural(E, 'relation')}`;
 drawLegend();
-document.fonts.ready.then(() => { lw.fill(0); lh.fill(0); for (const f of fst) f.cw = 0; drawLegend(); chromeDirty = true; });
+document.fonts.ready.then(() => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) f.cw = 0; drawLegend(); chromeDirty = true; if (sched) sched.nudge(); });
 {
   const sr = streamRate < 1 ? `one bird for about every ${Math.round(1 / streamRate)} relations` : SKEIN > 1 ? `${SKEIN} birds for each relation` : 'one bird for each relation';
   const el = $('#streamrate'); if (el) el.textContent = sr;
 }
 
 // ------------------------------------------------------------------------------------------------
-let last = performance.now(), rmSig = NaN, grabReq = null;
+let last = performance.now(), rmSig = NaN, grabReq = null, sched = null;
+let lastNightCls = null, lastDarkTopCls = null, lastCloseCls = null;
 // for the reduced-motion probe: the share of pixels that change by more than 8 levels over ms of idle
-const grab = () => new Promise((res) => { grabReq = res; });
+const grab = () => new Promise((res) => { grabReq = res; if (sched) sched.nudge(); });
 async function motionOver(ms = 1000) {
   const a = await grab(); await new Promise((r) => setTimeout(r, ms)); const b = await grab();
   let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 8) n++;
   return +(100 * n / (a.length / 4)).toFixed(2);
 }
-function frame(now) {
-  const dt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
-  last = now; lastDt = dt; wallTime += dt;
+function frame(now, dt, wind) {
+  last = now; lastDt = dt; wallTime += dt; decoTime += dt * wind;
   const c0 = performance.now();
   if (ui.ambient) updateAmbient(dt); else updateCamera(dt);
   updateHover(dt);
-  focusOn = REDUCED ? (focusNode >= 0 ? 1 : 0) : focusOn + ((focusNode >= 0 ? 1 : 0) - focusOn) * (1 - Math.exp(-dt / 0.12));
+  const focusGoal = focusNode >= 0 ? 1 : 0;
+  focusOn = REDUCED || Math.abs(focusGoal - focusOn) < 0.01 ? focusGoal : focusOn + (focusGoal - focusOn) * (1 - Math.exp(-dt / 0.12));
   if (focusNode < 0 && focusOn < 0.02) focusOn = 0;
   updateFocus(dt);
   updateSettle(dt);
-  ui.flat = REDUCED ? (ui.deco ? 0 : 1) : ui.flat + ((ui.deco ? 0 : 1) - ui.flat) * (1 - Math.exp(-dt / 0.45));
+  const flatGoal = ui.deco ? 0 : 1;
+  ui.flat = REDUCED || Math.abs(flatGoal - ui.flat) < 0.005 ? flatGoal : ui.flat + (flatGoal - ui.flat) * (1 - Math.exp(-dt / 0.45));
   // the light: fixed dusk, or the ambient hour
   if (ui.ambient && !REDUCED) ambClock += dt;
   sunBase = ui.ambient || HOURQ ? sunForHour(ambClock) : SUN0;
@@ -2446,10 +2498,24 @@ function frame(now) {
       simTime = t0;
     }
   } else {
-    simAcc += dt;
-    let steps = 0;
-    while (simAcc >= SIM_DT && steps < 8) { simStep(steps === 0 ? 1 : 0); simAcc -= SIM_DT; steps++; }
-    if (steps === 8) simAcc = 0;
+    const simScale = (settleBusy || choreo.busy() || ui.ambient) ? 1 : wind;
+    if (simScale >= 0.999) {
+      simAcc += dt;
+      let steps = 0;
+      while (simAcc >= SIM_DT && steps < 8) { simStep(steps === 0 ? 1 : 0, SIM_DT); simAcc -= SIM_DT; steps++; }
+      if (steps === 8) simAcc = 0;
+    } else if (simScale > 0) {
+      let rem = dt * simScale;
+      let steps = 0;
+      while (rem > 1e-5 && steps < 4) {
+        const sDt = Math.min(SIM_DT, rem);
+        simStep(steps === 0 ? 1 : 0, sDt);
+        rem -= sDt; steps++;
+      }
+      simAcc = 0;
+    } else {
+      simAcc = 0;
+    }
   }
   render();
   if (grabReq) { const g = grabReq; grabReq = null; const px = new Uint8Array(canvas.width * canvas.height * 4); gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px); g(px); }
@@ -2462,30 +2528,65 @@ function frame(now) {
   if (!HOSTEDQ && !ui.ambient && (choreo.log.length || choreo.kept.length) && !scoreCollapsed && !scoreHover && !scorePinned && !ui.json && !ui.brief) {
     if (performance.now() - scoreLastActAt >= 3500) { scoreCollapsed = true; scoreDirty = true; chromeDirty = true; }
   }
+  if (ui.brief && (briefClock += dt) > 1.0) { briefClock = 0; scoreDirty = true; }
   renderScore();
   if ((labelClock += dt) > 0.12) { labelClock = 0; labelPass(); }
   placeLabels();
   placeYears(dt);
-  rbPoll(); if ((rbClock += dt) > 0.12) { rbClock = 0; rbKick(); }
+  rbPoll();
+  if ((!rbReady || rbDirty) && (rbClock += dt) > 0.12) { rbClock = 0; rbKick(); }
   if (toastT > 0 && (toastT -= dt) <= 0) $('#toast').classList.remove('on');
-  document.body.classList.toggle('night', sunEl < -5.5 && ui.deco);           // full night: all sky chrome turns to lamplight
-  document.body.classList.toggle('dark-top', sunEl < -4.0 && ui.deco);        // blue-hour squall: top zenith dark, horizon still luminous
-  document.body.classList.toggle('close', relZ() > 2.2);
+  const nightCls = sunEl < -5.5 && ui.deco;
+  const darkTopCls = sunEl < -4.0 && ui.deco;
+  const closeCls = relZ() > 2.2;
+  if (nightCls !== lastNightCls) { lastNightCls = nightCls; document.body.classList.toggle('night', nightCls); }
+  if (darkTopCls !== lastDarkTopCls) { lastDarkTopCls = darkTopCls; document.body.classList.toggle('dark-top', darkTopCls); }
+  if (closeCls !== lastCloseCls) { lastCloseCls = closeCls; document.body.classList.toggle('close', closeCls); }
   cpuMs = cpuMs * 0.9 + (performance.now() - c0) * 0.1;
   hudUpdate(dt);
   frameCount++;
-  requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+
+function isBusy() {
+  if (ui.ambient || cam.fly || cam.dragging || cam.keys.size > 0 || cam.anchor) return true;
+  if (Math.abs(cam.targetLogZ - cam.logZ) > 1e-4) return true;
+  if (Math.abs(cam.vx) + Math.abs(cam.vy) > 0.8 / cam.zoom) return true;
+  if (focusDirty || focusOn !== (focusNode >= 0 ? 1 : 0)) return true;
+  if (settleBusy || ui.flat !== (ui.deco ? 0 : 1)) return true;
+  if (choreo.busy() || captionsFading || yearsFading || scoreDirty || chromeDirty || toastT > 0 || grabReq) return true;
+  if (N > 0 && (!rbReady || rbSync !== null || rbDirty)) return true;
+  if (pointer.in && ui.hoverCcand >= 0 && ui.hoverCcand !== ui.hoverC) return true;
+  if (ui.hoverC >= 0 && (!pointer.in || ui.hoverCcand !== ui.hoverC)) return true;
+  if (!HOSTEDQ && !ui.ambient && (choreo.log.length || choreo.kept.length) && !scoreCollapsed && !scoreHover && !scorePinned && !ui.json && !ui.brief) return true;
+  return false;
+}
+
+sched = createRest({
+  busy: isBusy,
+  hasDecor: () => ui.deco && !REDUCED,
+  keepWind: () => ui.ambient,
+  onResize: resize,
+  onShow: () => { skyDirty = true; chromeDirty = true; },
+});
+sched.loop(frame);
 
 // for the capture tool / tour
 yearsHost.appendChild(rulerNote);
 // the executor, for a model (or a person at the console): window.graph.direct([...directives])
 window.graph = {
-  direct: (list, opt) => choreo.direct(list, opt), describe: () => choreo.describe(), compose: (agent, req, flock) => choreo.compose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)),
-  request: (agent, req, flock) => request(agent, req, flock == null ? targetFlock() : choreo.byName(flock)), requests: () => choreo.REQUESTS.map((r) => r.id),
-  verbs: VERBS, untouched: (on) => choreo.toggleUntouched(on), revert: () => choreo.revertAll(), step: (n) => choreo.setCursor(n), stepBack: () => choreo.stepBack(), stepForward: () => choreo.stepForward(), json: () => choreo.json(),
-  propose: (agent, req, flock) => choreo.propose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)), keep: () => choreo.keepProposal(), dismiss: () => choreo.dismissProposal(),
+  direct: (list, opt) => { sched.wake(); return choreo.direct(list, opt); },
+  describe: () => choreo.describe(), compose: (agent, req, flock) => choreo.compose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)),
+  request: (agent, req, flock) => { sched.wake(); return request(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },
+  requests: () => choreo.REQUESTS.map((r) => r.id),
+  verbs: VERBS, untouched: (on) => { sched.wake(); return choreo.toggleUntouched(on); },
+  revert: () => { sched.wake(); return choreo.revertAll(); },
+  step: (n) => { sched.wake(); return choreo.setCursor(n); },
+  stepBack: () => { sched.wake(); return choreo.stepBack(); },
+  stepForward: () => { sched.wake(); return choreo.stepForward(); },
+  json: () => choreo.json(),
+  propose: (agent, req, flock) => { sched.wake(); return choreo.propose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },
+  keep: () => { sched.wake(); return choreo.keepProposal(); },
+  dismiss: () => { sched.wake(); return choreo.dismissProposal(); },
   get log() { return choreo.log; },
 };
 // embed bridge: accept { type: 'graph.direct', list: [...] } strictly from window.parent (when embedded, or self when top-level),
@@ -2497,6 +2598,7 @@ window.addEventListener('message', (ev) => {
   if (!msg || typeof msg !== 'object' || msg.type !== 'graph.direct' || !Array.isArray(msg.list)) return;
   const origin = ev.origin && ev.origin !== 'null' ? ev.origin : '*';
   const instant = choreo.revertedRecently(1000);
+  sched.wake();
   choreo.direct(msg.list, { instant }).then((res) => {
     const refused = res && Array.isArray(res.refused)
       ? res.refused.map((r) => ({ index: r.index, verb: String(r.verb || ''), reason: String(r.reason || '') }))
@@ -2510,7 +2612,7 @@ window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedS
   find: (ref) => G.nodes.findIndex((n) => n.ref === ref), findNode, screenOf: (i) => toScreen(homeX[i], homeY[i]), relZ, simTime: () => simTime,
   focusInfo: () => focusInfo && { drawn: focusInfo.drawn.size, total: focusInfo.total }, sun: () => sunEl, isReal, capAudit, capFading: () => caps.filter((el) => { const o = parseFloat(el.firstChild.style.opacity || 0); return o > 0.06 && o < 0.8; }).length, fit: () => [FIT_X, FIT_Y, fitZoom], label: (i) => (G.nodes[i] ? G.nodes[i].label : '') };
 
-// shell control bridge: { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend', on } from the
+// shell control bridge: { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }.
 window.addEventListener('message', (e) => {
   const m = e.data;
@@ -2519,13 +2621,15 @@ window.addEventListener('message', (e) => {
   try {
     if (m.op === 'revert') { window.graph.revert(); ok = true; }
     else if (m.op === 'untouched') { window.graph.untouched(!!m.on); ok = true; }
-    else if (m.op === 'stepBack') { ok = choreo.stepBack(); }
+    else if (m.op === 'stepBack') { ok = choreo.stepBack(); sched.wake(); }
     else if (m.op === 'legend') {
       ui.legend = m.on === undefined ? !ui.legend : !!m.on;
       $('#legend').classList.toggle('on', ui.legend);
       chromeDirty = true;
+      sched.wake();
       ok = true;
     }
+    else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
   } catch (_) { ok = false; }
   const origin = e.origin && e.origin !== 'null' ? e.origin : '*';
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, origin); } catch (_) {}
