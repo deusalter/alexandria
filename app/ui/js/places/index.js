@@ -15,6 +15,7 @@ import * as sources from './sources.js';
 import * as questions from './questions.js';
 import * as versions from './versions.js';
 import * as errands from './errands.js';
+import * as two from './two.js';
 import * as days from './days.js';
 
 export const places = {
@@ -33,6 +34,7 @@ export const places = {
   sources,
   questions,
   errands, // what agents were sent to read: marked in the bar as Discoveries
+  two, // two agents on one question
   versions, // two versions of one page: no place of its own in the bar
   days, // one page on an earlier day: no place of its own in the bar
 };

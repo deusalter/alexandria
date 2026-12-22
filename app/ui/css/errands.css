@@ -32,10 +32,10 @@ html .errands .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-4); line-hei
 .leaf.blank::before { display: none; }
 .mind .eo-nothing { font-size: var(--t-5); line-height: 1.32; text-wrap: pretty; margin: 0 0 var(--s-5); }
 .eo-nothing:not(.voice) { font-family: var(--f-you); color: var(--ground-ink); }
-.eo-book > .pick { width: 100%; margin-bottom: 0; padding: var(--s-6) calc(48 * var(--u)) 0; }
-.eo-book > .pick a { flex: 0 1 calc(var(--thick, 27) * 1.9 * var(--u)); padding-block: 0; font-size: var(--t-3); }
-.eo-book > .pick a > span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
-.eo-book > .pick a[data-by]::after { flex: 0 99 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-inline-start: var(--s-3); font-size: var(--t-2); }
+:is(.eo-book, .du-book) > .pick { width: 100%; margin-bottom: 0; padding: var(--s-6) calc(48 * var(--u)) 0; }
+:is(.eo-book, .du-book) > .pick a { flex: 0 1 calc(var(--thick, 27) * 1.9 * var(--u)); padding-block: 0; font-size: var(--t-3); }
+:is(.eo-book, .du-book) > .pick a > span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+:is(.eo-book, .du-book) > .pick a[data-by]::after { flex: 0 99 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-inline-start: var(--s-3); font-size: var(--t-2); }
 .eo-rest { display: grid; gap: var(--s-2); margin-top: var(--s-5); padding-top: var(--s-4); border-top: 1px solid var(--rule); font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); }
 .eo-on { display: flex; align-items: center; gap: var(--s-3); color: var(--ground-ink); margin-top: var(--s-2); }
 .errands .fd-foot > .mbt { justify-self: start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
