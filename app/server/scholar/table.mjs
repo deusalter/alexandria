@@ -13,7 +13,7 @@ import {
   getProject,
   getResearchNote,
   listResearchNotes,
-  updateProject,
+  mutateProject,
   updateResearchNote,
 } from './notes.mjs';
 import { loadSourceBlock } from './quotations.mjs';
@@ -489,13 +489,15 @@ export async function addTableSource(archiveDir, projectId, { sourceId = null, w
     throw httpError(400, 'Provide sourceId or workId to add a row to the reading table.');
   }
 
-  const current = Array.isArray(project.tableSources) ? [...project.tableSources] : [];
-  if (!current.includes(resolvedKey)) current.push(resolvedKey);
-  await updateProject(archiveDir, projectId, { tableSources: current });
+  const updated = await mutateProject(archiveDir, projectId, (existing) => {
+    const current = Array.isArray(existing.tableSources) ? [...existing.tableSources] : [];
+    if (!current.includes(resolvedKey)) current.push(resolvedKey);
+    return { tableSources: current };
+  });
 
   const table = await getReadingTable(archiveDir, projectId);
   const row = table.rows.find((r) => r.rowKey === resolvedKey) || null;
-  return { row, tableSources: current };
+  return { row, tableSources: updated.tableSources || [] };
 }
 
 /**
@@ -504,40 +506,34 @@ export async function addTableSource(archiveDir, projectId, { sourceId = null, w
 export async function removeTableSource(archiveDir, projectId, rowKey) {
   assertSafeId(projectId, 'projectId');
   assertSafeId(rowKey, 'rowKey');
-  const project = await getProject(archiveDir, projectId);
-  if (!project) throw httpError(404, `Research project "${projectId}" not found.`);
-
-  const current = Array.isArray(project.tableSources) ? project.tableSources : [];
   const src = await getSource(archiveDir, rowKey).catch(() => null);
   const dropSet = new Set([rowKey]);
   if (src?.['x-alexandria']?.workId) dropSet.add(src['x-alexandria'].workId);
-  const next = current.filter((k) => !dropSet.has(k));
-  await updateProject(archiveDir, projectId, { tableSources: next });
-  return { ok: true, rowKey, tableSources: next };
+
+  const updated = await mutateProject(archiveDir, projectId, (existing) => {
+    const current = Array.isArray(existing.tableSources) ? existing.tableSources : [];
+    return { tableSources: current.filter((k) => !dropSet.has(k)) };
+  });
+  return { ok: true, rowKey, tableSources: updated.tableSources || [] };
 }
 
 export async function clearTableCheck(archiveDir, projectId, { rowKey, questionId }) {
   assertSafeId(projectId, 'projectId');
   assertSafeId(rowKey, 'rowKey');
   assertSafeId(questionId, 'questionId');
-  const project = await getProject(archiveDir, projectId);
-  if (!project) throw httpError(404, `Research project "${projectId}" not found.`);
   await clearNotFoundCheck(archiveDir, projectId, rowKey, questionId);
   return { ok: true, rowKey, questionId };
 }
 
 async function clearNotFoundCheck(archiveDir, projectId, rowKey, questionId) {
-  const project = await getProject(archiveDir, projectId);
-  if (!project || !Array.isArray(project.tableChecks) || project.tableChecks.length === 0) return;
-  const next = project.tableChecks.filter((c) => !(c.rowKey === rowKey && c.questionId === questionId));
-  if (next.length !== project.tableChecks.length) {
-    await updateProject(archiveDir, projectId, { tableChecks: next });
-  }
+  await mutateProject(archiveDir, projectId, (existing) => {
+    if (!Array.isArray(existing.tableChecks) || existing.tableChecks.length === 0) return null;
+    const next = existing.tableChecks.filter((c) => !(c.rowKey === rowKey && c.questionId === questionId));
+    return next.length !== existing.tableChecks.length ? { tableChecks: next } : null;
+  });
 }
 
 async function recordNotFoundCheck(archiveDir, projectId, { rowKey, questionId, agent, reason }) {
-  const project = await getProject(archiveDir, projectId);
-  if (!project) return null;
   const entry = {
     rowKey,
     questionId,
@@ -545,10 +541,12 @@ async function recordNotFoundCheck(archiveDir, projectId, { rowKey, questionId, 
     reason: String(reason || 'Nothing relevant found in this book.').trim(),
     checkedAt: new Date().toISOString(),
   };
-  const existing = Array.isArray(project.tableChecks) ? project.tableChecks : [];
-  const filtered = existing.filter((c) => !(c.rowKey === rowKey && c.questionId === questionId));
-  filtered.push(entry);
-  await updateProject(archiveDir, projectId, { tableChecks: filtered });
+  await mutateProject(archiveDir, projectId, (existing) => {
+    const list = Array.isArray(existing.tableChecks) ? existing.tableChecks : [];
+    const filtered = list.filter((c) => !(c.rowKey === rowKey && c.questionId === questionId));
+    filtered.push(entry);
+    return { tableChecks: filtered };
+  });
   return {
     ...entry,
     agentName: AGENT_DISPLAY_NAME[agent] || agent,
@@ -663,7 +661,11 @@ export async function fillTableCell(archiveDir, projectId, input) {
   const row = await resolveRowDescriptor(archiveDir, rawRow, sourcesById, sourcesByWorkId);
   if (!row) throw httpError(404, `Source or book "${rawRow}" not found.`);
 
-  const workId = input.workId ? assertSafeId(String(input.workId).trim(), 'workId') : row.workId;
+  const explicitWorkId = input.workId ? assertSafeId(String(input.workId).trim(), 'workId') : null;
+  if (explicitWorkId && row.workId && explicitWorkId !== row.workId) {
+    throw httpError(400, `workId "${explicitWorkId}" does not match row "${row.rowKey}" (${row.workId}).`);
+  }
+  const workId = explicitWorkId || row.workId;
   const textId = input.textId ? assertSafeId(String(input.textId).trim(), 'textId') : null;
   const blockId = input.blockId ? String(input.blockId).trim() : null;
   let quote = typeof input.quote === 'string' ? input.quote.trim() : '';
@@ -803,7 +805,7 @@ async function loadBookBlock(archiveDir, { workId, textId, blockId }) {
   return { ...base, block };
 }
 
-async function selectRelevantExcerptsForBook(archiveDir, workId, queryText) {
+async function selectRelevantExcerptsForBook(archiveDir, workId, queryText, { exclusions = null, archiveMap = null } = {}) {
   const workDir = safeResolve(archiveDir, 'books', workId);
   const textDir = safeResolve(workDir, 'text');
   let entries = [];
@@ -813,11 +815,12 @@ async function selectRelevantExcerptsForBook(archiveDir, workId, queryText) {
       .map((d) => d.name)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   } catch {
-    return [];
+    return { excerpts: [], skippedExclusions: [] };
   }
 
   const keywords = extractKeywords(queryText);
   const candidates = [];
+  const skippedExclusions = [];
   const slugPart = workId.replace(/^w-/, '');
 
   for (let fi = 0; fi < entries.length; fi++) {
@@ -827,9 +830,35 @@ async function selectRelevantExcerptsForBook(archiveDir, workId, queryText) {
     const chNum = ch.n != null ? ch.n : fi + 1;
     const textId = ch.id || `t-${slugPart}-${chNum}`;
     const chTitle = ch.title || textId;
+
+    if (exclusions && matchExclusion(exclusions, textId, { workId, textId }, archiveMap)) {
+      skippedExclusions.push({
+        ref: textId,
+        kind: 'chapter',
+        id: textId,
+        title: chTitle,
+        reason: `"${chTitle}" is marked never to be sent to agents.`,
+      });
+      continue;
+    }
+
     for (let i = 0; i < ch.blocks.length; i++) {
       const b = ch.blocks[i];
       if (!b) continue;
+      const bNum = b.n != null ? b.n : i + 1;
+      const blockId = b.id || `${textId}:${bNum}`;
+
+      if (exclusions && matchExclusion(exclusions, blockId, { workId, textId, blockId }, archiveMap)) {
+        skippedExclusions.push({
+          ref: blockId,
+          kind: 'passage',
+          id: blockId,
+          title: `${chTitle} (${blockId})`,
+          reason: `Passage "${blockId}" is marked never to be sent to agents.`,
+        });
+        continue;
+      }
+
       const rawText = Array.isArray(b.lines)
         ? b.lines.map((l) => (typeof l === 'string' ? l : String(l.text || ''))).join('\n')
         : (typeof b.text === 'string' ? b.text : '');
@@ -840,11 +869,10 @@ async function selectRelevantExcerptsForBook(archiveDir, workId, queryText) {
       for (const kw of keywords) {
         if (lower.includes(kw)) score += 1;
       }
-      const bNum = b.n != null ? b.n : i + 1;
       candidates.push({
         textId,
         chapterTitle: chTitle,
-        blockId: b.id || `${textId}:${bNum}`,
+        blockId,
         page: pageLabelOfBlock(b, 0),
         text: text.length > MAX_BLOCK_SNIPPET_CHARS ? text.slice(0, MAX_BLOCK_SNIPPET_CHARS) : text,
         score,
@@ -853,7 +881,7 @@ async function selectRelevantExcerptsForBook(archiveDir, workId, queryText) {
     }
   }
 
-  if (!candidates.length) return [];
+  if (!candidates.length) return { excerpts: [], skippedExclusions };
   const scored = candidates.filter((c) => c.score > 0);
   const pool = scored.length > 0
     ? scored.sort((a, b) => b.score - a.score || a.order - b.order)
@@ -867,7 +895,7 @@ async function selectRelevantExcerptsForBook(archiveDir, workId, queryText) {
     chosen.push(c);
     usedChars += c.text.length;
   }
-  return chosen.sort((a, b) => a.order - b.order);
+  return { excerpts: chosen.sort((a, b) => a.order - b.order), skippedExclusions };
 }
 
 function buildCellProposalPrompt({ sourceTitle, sourceAuthor, questionTitle, claimTitles, excerpts }) {
@@ -996,7 +1024,8 @@ async function prepareProposalPlan(archiveDir, projectId, { agent: rawAgent, cel
     const exclHit = matchExclusion(exclusions, row.workId, { workId: row.workId }, archiveMap);
     if (exclHit) {
       const reason = `"${row.title}" is marked never to be sent to agents.`;
-      excluded.push({ kind: 'book', id: row.workId, title: row.title, reason });
+      const exRec = { ref: row.workId, kind: 'book', id: row.workId, title: row.title, reason };
+      excluded.push(exRec);
       planCells.push({
         rowKey: row.rowKey,
         questionId,
@@ -1010,6 +1039,7 @@ async function prepareProposalPlan(archiveDir, projectId, { agent: rawAgent, cel
         excerptCount: 0,
         promptChars: 0,
         willSend: [],
+        excluded: [exRec],
         prompt: null,
         excerpts: [],
       });
@@ -1018,7 +1048,36 @@ async function prepareProposalPlan(archiveDir, projectId, { agent: rawAgent, cel
 
     const claimTitles = col.claims.map((c) => c.title);
     const queryText = [col.title, ...claimTitles].join(' ');
-    const excerpts = await selectRelevantExcerptsForBook(archiveDir, row.workId, queryText);
+    const { excerpts, skippedExclusions } = await selectRelevantExcerptsForBook(archiveDir, row.workId, queryText, {
+      exclusions,
+      archiveMap,
+    });
+    for (const sk of skippedExclusions) {
+      if (!excluded.some((e) => e.ref === sk.ref)) excluded.push(sk);
+    }
+
+    if (excerpts.length === 0 && skippedExclusions.length > 0) {
+      const reason = `All candidate passages in "${row.title}" are marked never to be sent to agents.`;
+      planCells.push({
+        rowKey: row.rowKey,
+        questionId,
+        sourceId: row.sourceId,
+        workId: row.workId,
+        sourceTitle: row.title,
+        sourceAuthor: row.author,
+        questionTitle: col.title,
+        allowed: false,
+        blockedReason: reason,
+        excerptCount: 0,
+        promptChars: 0,
+        willSend: [],
+        excluded: skippedExclusions,
+        prompt: null,
+        excerpts: [],
+      });
+      continue;
+    }
+
     const prompt = buildCellProposalPrompt({
       sourceTitle: row.title,
       sourceAuthor: row.author,
@@ -1026,8 +1085,35 @@ async function prepareProposalPlan(archiveDir, projectId, { agent: rawAgent, cel
       claimTitles,
       excerpts,
     });
-    const bookChars = excerpts.reduce((sum, e) => sum + e.text.length, 0);
     totalChars += prompt.length;
+
+    const willSend = [
+      ...excerpts.map((ex) => ({
+        ref: ex.blockId,
+        workId: row.workId,
+        kind: 'passage',
+        id: ex.blockId,
+        title: `${row.title}${ex.page ? ` (${ex.page})` : ` (${ex.blockId})`}`,
+        text: ex.text,
+        chars: ex.text.length,
+      })),
+      {
+        ref: questionId,
+        kind: 'question',
+        id: questionId,
+        title: col.title,
+        text: col.title,
+        chars: col.title.length,
+      },
+      ...col.claims.map((c) => ({
+        ref: c.id,
+        kind: 'claim',
+        id: c.id,
+        title: c.title,
+        text: c.title,
+        chars: c.title.length,
+      })),
+    ];
 
     planCells.push({
       rowKey: row.rowKey,
@@ -1041,21 +1127,8 @@ async function prepareProposalPlan(archiveDir, projectId, { agent: rawAgent, cel
       blockedReason: null,
       excerptCount: excerpts.length,
       promptChars: prompt.length,
-      willSend: [
-        {
-          kind: 'book',
-          id: row.workId,
-          title: row.title,
-          chars: bookChars,
-          excerpts: excerpts.length,
-        },
-        {
-          kind: 'question',
-          id: questionId,
-          title: col.title,
-          chars: col.title.length,
-        },
-      ],
+      willSend,
+      excluded: skippedExclusions,
       prompt,
       excerpts,
     });
@@ -1210,7 +1283,7 @@ export async function runTableProposals(
         purpose: 'reading-table',
         place: 'questions',
         items: cell.willSend,
-        excluded: plan.excluded,
+        excluded: cell.excluded || plan.excluded,
         promptChars: cell.promptChars,
       });
 
@@ -1227,16 +1300,17 @@ export async function runTableProposals(
           });
         } else {
           const out = await streamAgentReply({
-            agentId: plan.agent,
+            agent: plan.agent,
             prompt: cell.prompt,
             archiveDir,
             signal: controller.signal,
+            useMcp: false,
             timeoutMs: PROPOSE_TIMEOUT_MS,
           });
-          replyText = out?.text || '';
+          replyText = typeof out === 'string' ? out : (out?.text || '');
         }
       } catch (err) {
-        if (controller.signal.aborted || err?.name === 'AbortError' || err?.code === 'ABORTED') {
+        if (controller.signal.aborted || err?.name === 'AbortError' || err?.code === 'ABORTED' || err?.errorCode === 'stopped') {
           summary.stopped = true;
           break;
         }
@@ -1310,8 +1384,9 @@ export async function runTableProposals(
       const rawRel = typeof parsed.relation === 'string' ? parsed.relation.trim().toLowerCase() : 'answers';
       const relation = allowedRelations.has(rawRel) ? rawRel : 'answers';
 
+      const allowedBlockIds = new Set(cell.excerpts.map((ex) => `${ex.textId}::${ex.blockId}`));
       let loadedBlock = null;
-      if (proposedTextId && proposedBlockId && proposedQuote) {
+      if (proposedTextId && proposedBlockId && proposedQuote.length >= 6 && allowedBlockIds.has(`${proposedTextId}::${proposedBlockId}`)) {
         try {
           loadedBlock = await loadBookBlock(archiveDir, {
             workId: cell.workId,
@@ -1327,7 +1402,7 @@ export async function runTableProposals(
         ? locateVerbatimQuote(loadedBlock.text, proposedQuote)
         : null;
 
-      if (!located || loadedBlock.workId !== cell.workId) {
+      if (!located || located.quote.trim().length < 6 || loadedBlock.workId !== cell.workId) {
         const resObj = {
           runId,
           rowKey: cell.rowKey,
@@ -1556,8 +1631,8 @@ function buildTableStylesXml() {
     <w:name w:val="Bibliography Entry"/>
     <w:basedOn w:val="Normal"/>
     <w:pPr>
-      <w:ind w:left="720" w:hanging="720"/>
       <w:spacing w:before="0" w:after="80" w:line="276" w:lineRule="auto"/>
+      <w:ind w:left="720" w:hanging="720"/>
     </w:pPr>
     <w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>
   </w:style>
@@ -1702,15 +1777,15 @@ export async function exportReadingTableDocx(
   const tableXml = `<w:tbl>
   <w:tblPr>
     <w:tblW w:w="${contentWidth}" w:type="dxa"/>
-    <w:tblLayout w:type="fixed"/>
     <w:tblBorders>
       <w:top w:val="single" w:sz="8" w:space="0" w:color="4A433D"/>
+      <w:left w:val="none"/>
       <w:bottom w:val="single" w:sz="8" w:space="0" w:color="4A433D"/>
+      <w:right w:val="none"/>
       <w:insideH w:val="single" w:sz="4" w:space="0" w:color="D6CFC4"/>
       <w:insideV w:val="single" w:sz="4" w:space="0" w:color="D6CFC4"/>
-      <w:left w:val="none"/>
-      <w:right w:val="none"/>
     </w:tblBorders>
+    <w:tblLayout w:type="fixed"/>
     <w:tblCellMar>
       <w:top w:w="90" w:type="dxa"/>
       <w:bottom w:w="90" w:type="dxa"/>
@@ -1772,7 +1847,7 @@ export async function exportReadingTableDocx(
   <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
 </Relationships>`;
 
-  const settingsXml = `${XML_HEADER}<w:settings xmlns:w="${W_NS}"><w:defaultTabStop w:val="720"/><w:updateFields w:val="true"/></w:settings>`;
+  const settingsXml = `${XML_HEADER}<w:settings xmlns:w="${W_NS}"><w:defaultTabStop w:val="720"/></w:settings>`;
 
   const nowIso = new Date().toISOString();
   const coreXml = `${XML_HEADER}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">

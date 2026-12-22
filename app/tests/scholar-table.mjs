@@ -6,6 +6,7 @@ import http from 'node:http';
 import zlib from 'node:zlib';
 
 import { startServer as startAppServer } from '../server/index.mjs';
+import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { createSource } from '../server/scholar/sources.mjs';
 import { createProject, createResearchNote, listResearchNotes } from '../server/scholar/notes.mjs';
 import {
@@ -75,6 +76,7 @@ async function withTempArchive(fn) {
     return await fn(dir);
   } finally {
     resetTableProposalRunner();
+    resetConversationRunner();
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
@@ -254,7 +256,7 @@ await check('Agent proposal preview, privacy exclusions, verbatim verification, 
       assert.equal(prev.json.cellCount, 3);
       assert.ok(prev.json.totalChars > 100);
       assert.ok(prev.json.estimatedTokens > 20);
-      assert.ok(prev.json.cells[0].willSend.some((w) => w.kind === 'book' && w.id === 'w-phaedrus'));
+      assert.ok(prev.json.cells[0].willSend.some((w) => w.kind === 'passage' && w.workId === 'w-phaedrus' && w.text.length > 20));
 
       // Refuses propose without confirm: true
       const noConfirm = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, {
@@ -536,6 +538,135 @@ await check('Word (.docx) export is landscape, readable at 5 questions wide, rep
 
       const csvProp = await exportReadingTableCsv(archiveDir, proj.id, { includeProposed: true });
       assert.ok(csvProp.buffer.toString('utf8').includes('Proposed by Claude'));
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+await check('Regression: real streamAgentReply path (useMcp=false), chapter & block exclusions, claim disclosure & outbound hashes, concurrent pins, short-quote & mismatched-work rejection', async () => {
+  await withTempArchive(async (archiveDir) => {
+    const srv = await startServer(archiveDir);
+    try {
+      const proj = await createProject(archiveDir, { title: 'Deep Audit' });
+      const q1 = await createResearchNote(archiveDir, proj.id, { kind: 'question', title: 'Does writing harm memory?' });
+      const c1 = await createResearchNote(archiveDir, proj.id, { kind: 'claim', parentId: q1.id, title: 'DISCLOSED_CLAIM_TOKEN' });
+
+      // 1. Preview discloses claim titles AND real streamAgentReply (via setConversationRunner, NOT table override) works with useMcp: false
+      const prev = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose/preview`, {
+        agent: 'claude',
+        cells: [{ rowKey: 'w-phaedrus', questionId: q1.id }],
+      });
+      assert.equal(prev.status, 200);
+      assert.ok(prev.json.cells[0].willSend.some((w) => w.kind === 'claim' && w.ref === c1.id && w.text === 'DISCLOSED_CLAIM_TOKEN'));
+
+      let seenOpts = null;
+      resetTableProposalRunner();
+      setConversationRunner(async (opts) => {
+        seenOpts = opts;
+        return JSON.stringify({
+          found: true,
+          textId: 't-phaedrus-1',
+          blockId: 't-phaedrus-1:1',
+          quote: 'an elixir not of memory, but of reminding',
+          relation: 'supports',
+          note: 'Via streamAgentReply',
+        });
+      });
+
+      const realRun = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, {
+        agent: 'claude',
+        confirm: true,
+        cells: [{ rowKey: 'w-phaedrus', questionId: q1.id }],
+      });
+      assert.equal(realRun.status, 200);
+      assert.equal(realRun.json.proposed, 1, 'Real streamAgentReply path succeeds');
+      assert.equal(seenOpts.agent, 'claude');
+      assert.equal(seenOpts.useMcp, false, 'Bounded ask disables archive MCP tools');
+
+      // Outbound log records real non-empty ref, text, and non-empty sha256
+      const outboundLines = (await fs.readFile(path.join(archiveDir, 'privacy', 'outbound.jsonl'), 'utf8')).trim().split('\n');
+      const lastOut = JSON.parse(outboundLines[outboundLines.length - 1]);
+      assert.ok(lastOut.items.length >= 3, 'Passages, question, and claim logged');
+      const emptySha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+      for (const it of lastOut.items) {
+        assert.ok(it.ref, 'Outbound item has ref');
+        assert.ok(it.text.length > 0, 'Outbound item has non-empty text');
+        assert.notEqual(it.sha256, emptySha, 'Outbound item has real content sha256');
+      }
+
+      // 2. Rejects 1-character agent quote
+      setConversationRunner(async () => JSON.stringify({
+        found: true,
+        textId: 't-phaedrus-1',
+        blockId: 't-phaedrus-1:1',
+        quote: 'a',
+        relation: 'supports',
+      }));
+      const tinyRun = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, {
+        agent: 'claude',
+        confirm: true,
+        cells: [{ rowKey: 'w-phaedrus', questionId: q1.id }],
+      });
+      assert.equal(tinyRun.json.rejected, 1, 'One-character quote is rejected');
+
+      // 3. Block-level and chapter-level exclusions are stripped from preview and prompt
+      await srv.reqJson('POST', '/api/privacy/exclusions', { ref: 't-charts-1:1', kind: 'passage', label: 'Secret block' });
+      let seenPrompt = '';
+      setConversationRunner(async (opts) => { seenPrompt = opts.prompt; return '{"found":false,"reason":"None"}'; });
+      const blockPrev = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose/preview`, {
+        agent: 'claude',
+        cells: [{ rowKey: 'w-charts', questionId: q1.id }],
+      });
+      assert.equal(blockPrev.json.allowed, true);
+      assert.ok(blockPrev.json.excluded.some((e) => e.ref === 't-charts-1:1'), 'Excluded block reported in preview');
+      assert.ok(!blockPrev.json.cells[0].willSend.some((w) => w.ref === 't-charts-1:1'), 'Excluded block omitted from willSend');
+      await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, {
+        agent: 'claude',
+        confirm: true,
+        cells: [{ rowKey: 'w-charts', questionId: q1.id }],
+      });
+      assert.ok(!seenPrompt.includes('Copperplates were corrected'), 'Excluded block text never reaches prompt');
+
+      // Chapter-level exclusion blocks entire chapter (and whole cell when it is the only chapter)
+      await srv.reqJson('POST', '/api/privacy/exclusions', { ref: 't-phaedrus-1', kind: 'chapter', label: 'Secret chapter' });
+      let calledForChap = false;
+      setConversationRunner(async () => { calledForChap = true; return '{"found":false}'; });
+      const chapPrev = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose/preview`, {
+        agent: 'claude',
+        cells: [{ rowKey: 'w-phaedrus', questionId: q1.id }],
+      });
+      assert.equal(chapPrev.json.allowed, false, 'Excluded chapter blocks cell when no other chapters remain');
+      assert.ok(chapPrev.json.excluded.some((e) => e.ref === 't-phaedrus-1'));
+      await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, {
+        agent: 'claude',
+        confirm: true,
+        cells: [{ rowKey: 'w-phaedrus', questionId: q1.id }],
+      });
+      assert.equal(calledForChap, false, 'Agent never called when all chapters are excluded');
+
+      // 4. Mismatched rowKey + workId returns 400
+      const mismatch = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells`, {
+        rowKey: 'w-charts',
+        workId: 'w-phaedrus',
+        questionId: q1.id,
+        quote: 'Mismatch test',
+      });
+      assert.equal(mismatch.status, 400);
+
+      // 5. Six concurrent addTableSource calls keep all six pinned sources (atomic mutateProject)
+      const createdIds = [];
+      for (let i = 0; i < 6; i++) {
+        const s = await createSource(archiveDir, { id: `src-conc-${i}`, type: 'book', title: `Concurrent ${i}` });
+        createdIds.push(s.id);
+      }
+      await Promise.all(
+        createdIds.map((sourceId) => srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/sources`, { sourceId }))
+      );
+      const afterConc = await srv.reqJson('GET', `/api/scholar/projects/${proj.id}/table`);
+      for (const id of createdIds) {
+        assert.ok(afterConc.json.rows.some((r) => r.rowKey === id), `Concurrent pin "${id}" survived`);
+      }
     } finally {
       await srv.close();
     }

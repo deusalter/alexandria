@@ -10,7 +10,7 @@ export const FORMATS = [
   { id: 'pdf', name: 'Book', asks: [['trimSize', 'Size', size], ['font', 'Face', faces], ['fontSizePt', 'Text', [['', 'Regular'], ['small', 'Small'], ['large', 'Large']]]] },
   { id: 'epub', name: 'E-book', asks: [['coverStyle', 'Cover', [['classic', 'Cloth'], ['paper', 'Paper'], ['night', 'Slate']]], ['includeTocPage', 'Contents', [[true, 'Shown'], [false, 'Left out']]]] },
   { id: 'docx', name: 'Word', asks: [['preset', 'Layout', [['manuscript', 'Manuscript'], ['essay', 'Essay']]], ['paperSize', 'Paper', [['letter', 'Letter'], ['a4', 'A4']]], ['font', 'Face', [['auto'], ['Times New Roman', 'Times'], ['Courier Prime', 'Courier'], ['Georgia', 'Georgia'], ['Garamond', 'Garamond']]]] },
-  { id: 'markdown', name: 'Markdown', asks: [['layout', 'Files', [['single', 'One'], ['chapters', 'By chapter']]], ['frontMatter', 'Details', [[true, 'At the top'], [false, 'Left out']]]] },
+  { id: 'markdown', name: 'Markdown', asks: [['layout', 'Files', [['single', 'One'], ['chapters', 'By chapter']]], ['frontMatter', 'Details', [[true, 'At the top'], [false, 'Left out']]], ['preserveQuoteMarkers', 'Quote links', [[false, 'Left out'], [true, 'Kept']]]] },
 ];
 // The reading table of a piece, when it has one.
 const tableForm = (waiting) => ({ id: 'table', name: 'Reading table', asks: [['file', 'File', [['docx', 'Word'], ['csv', 'CSV']]], ...(waiting ? [['waiting', 'Suggestions', [[false, 'Left out'], [true, 'Included']]]] : [])] });

@@ -559,6 +559,28 @@ export async function updateProject(archiveDir, projectId, patch) {
   });
 }
 
+/**
+ * Atomically read-modify-write a project's project.json inside the archive lock.
+ */
+export async function mutateProject(archiveDir, projectId, mutator) {
+  assertSafeId(projectId, 'projectId');
+  return withLock(archiveDir, async () => {
+    const metaPath = safeResolve(projectsRoot(archiveDir), projectId, 'project.json');
+    const existing = await readJsonIfExists(metaPath, null);
+    if (!existing) throw httpError(404, `Research project "${projectId}" not found.`);
+    const patch = await mutator(existing);
+    if (!patch || typeof patch !== 'object') return existing;
+    const updated = {
+      ...existing,
+      ...patch,
+      id: projectId,
+      updated: new Date().toISOString(),
+    };
+    await atomicWriteJson(metaPath, updated);
+    return updated;
+  });
+}
+
 export async function deleteProject(archiveDir, projectId) {
   assertSafeId(projectId, 'projectId');
   return withLock(archiveDir, async () => {
