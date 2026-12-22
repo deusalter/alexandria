@@ -242,6 +242,13 @@ function parseDraftQueryOptions(query) {
   return opts;
 }
 
+function encodeExportWarningsHeader(warnings) {
+  if (!Array.isArray(warnings) || warnings.length === 0) return null;
+  return JSON.stringify(warnings).replace(/[^\x20-\x7E]/g, (ch) =>
+    `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+
 function cleanExportOptions(body) {
   const opts = { ...body };
   delete opts.format;
@@ -297,6 +304,10 @@ export const routes = [
       if (typeof result.chapterCount === 'number') {
         extraHeaders['X-Export-Chapter-Count'] = String(result.chapterCount);
       }
+      const encodedWarnings = encodeExportWarningsHeader(result.warnings);
+      if (encodedWarnings) {
+        extraHeaders['X-Export-Warnings'] = encodedWarnings;
+      }
       sendBinary(res, 200, result.buffer, {
         contentType: result.contentType,
         filename: result.filename,
@@ -324,9 +335,12 @@ export const routes = [
         sendJson(res, err.statusCode, { error: err.message }, { 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'self'" });
         return;
       }
-      const { html, policy } = page;
+      const { html, policy, warnings } = page;
       const body = Buffer.from(html, 'utf8');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': policy, 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' });
+      const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': policy, 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' };
+      const encodedWarnings = encodeExportWarningsHeader(warnings);
+      if (encodedWarnings) headers['X-Export-Warnings'] = encodedWarnings;
+      res.writeHead(200, headers);
       res.end(body);
     },
   },
