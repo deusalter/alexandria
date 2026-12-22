@@ -2,7 +2,7 @@
  * What an export will look like, page by page, before it is saved. The pages are made from the export itself: the print
  * book's own HTML and its own paginator, the chapters inside the EPUB, the paragraphs and styles inside the Word file,
  * the text of the Markdown. The result is one HTML page for a frame, which answers through window.stage:
- *   ready            -> { count, single, starts: [{ title, page }], over }
+ *   ready            -> { count, single, starts: [{ title, page }], over, warnings }
  *   show(page, how)  shows the opening that page is in; how: { turn: ms }
  *   near(yes, x, y)  close enough to read, around that point; pan(dx, dy)
  */
@@ -57,7 +57,7 @@ window.stage = (() => {
     old.forEach((x) => x.remove());
   }
   addEventListener('resize', fit);
-  const ready = (async () => { await document.fonts.ready; book = await lay(); fit(); return { count: book.count, single: !!book.single, starts: book.starts || [], over: book.over || 0, folios: book.folios || null }; })();
+  const ready = (async () => { await document.fonts.ready; book = await lay(); fit(); return { count: book.count, single: !!book.single, starts: book.starts || [], over: book.over || 0, folios: book.folios || null, warnings: window.__ALEX_WARNINGS__ || [] }; })();
   return { ready, show, pair, get at() { return at; }, near(yes, x = .5, y = .3) { near = yes ? { x, y } : null; fit(); }, pan(dx, dy) { if (!near) return; near.x += dx / (book.w * (book.single ? 1 : 2) * scale); near.y += dy / (book.h * scale); fit(); } };
 })();
 `;
@@ -68,27 +68,34 @@ const LAY_SHEETS = (after = '') => `async function lay() {
   return { count: all.length, w, h, folios, over: r.overflowSheets, starts: r.chapterStarts.map((s) => ({ title: s.title, page: s.physicalPage })), sheet: (n) => all[n - 1] };
 }`;
 
-function page({ title, css, body, script, bound, night, lang = 'en' }) {
+function page({ title, css, body, script, bound, night, lang = 'en', warnings = [] }) {
   const nonce = crypto.randomBytes(16).toString('base64');
+  const cleanWarnings = Array.isArray(warnings) ? warnings : [];
+  const safeWarnings = JSON.stringify(cleanWarnings)
+    .replace(/</g, '\\u003c')
+    .replace(/-->/g, '--\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
   return {
     nonce,
-    html: `<!DOCTYPE html><html lang="${esc(lang)}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}\n:root{--paper:${night ? '#e8e2d5' : '#fffdf7'}}${STAGE_CSS}</style></head><body class="${bound ? 'bound' : ''}">${body}<div id="stage"><div id="open"></div></div><script nonce="${nonce}">${script}\n${STAGE}</script></body></html>`,
+    warnings: cleanWarnings,
+    html: `<!DOCTYPE html><html lang="${esc(lang)}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}\n:root{--paper:${night ? '#e8e2d5' : '#fffdf7'}}${STAGE_CSS}</style></head><body class="${bound ? 'bound' : ''}">${body}<div id="stage"><div id="open"></div></div><script nonce="${nonce}">window.__ALEX_WARNINGS__=${safeWarnings};\n${script}\n${STAGE}</script></body></html>`,
   };
 }
 
 // ---- the print book ----
 async function book(archiveDir, msId, options, night) {
-  const { html, ms } = await buildBook(archiveDir, msId, options);
+  const { html, ms, warnings } = await buildBook(archiveDir, msId, options);
   const part = (re) => re.exec(html)?.[1] || '';
   // The fonts it names on this disk are the ones this server hands out.
   const css = part(/<style>([\s\S]*?)<\/style>/).replace(/url\("file:[^"]*?\/ui\/fonts\/([^"]*)"\)/g, (_, f) => `url("${FACES}${f}")`);
   const body = part(/<body>([\s\S]*)<script>/), script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
-  return page({ title: ms.title, css, body, script: script + LAY_SHEETS(), bound: true, night, lang: ms.language });
+  return page({ title: ms.title, css, body, script: script + LAY_SHEETS(), bound: true, night, lang: ms.language, warnings });
 }
 
 // ---- the e-book: the chapters in the file, as a reading device sets them ----
 async function ebook(archiveDir, msId, options, night) {
-  const { buffer } = await exportManuscriptEpub(archiveDir, msId, options), zip = new AdmZip(buffer), read = (f) => zip.readAsText('OEBPS/' + f);
+  const { buffer, warnings } = await exportManuscriptEpub(archiveDir, msId, options), zip = new AdmZip(buffer), read = (f) => zip.readAsText('OEBPS/' + f);
   const opf = read('content.opf'), hrefs = new Map([...opf.matchAll(/<item id="([^"]+)" href="([^"]+)"/g)].map((m) => [m[1], m[2]]));
   const spine = [...opf.matchAll(/<itemref idref="([^"]+)"([^>]*)\/>/g)].filter((m) => !/linear="no"/.test(m[2])).map((m) => m[1]);
   const cover = `data:image/svg+xml;base64,${Buffer.from(read('images/cover.svg')).toString('base64')}`;
@@ -103,7 +110,7 @@ ${read('styles/book.css').replace(/(^|\n)(html|body)(?=[\s.{])/g, '$1.none')}
   return { count: pages.length, w: 480, h: 720, starts, sheet(n) { const [d, i] = pages[n - 1], s = document.createElement('div'); s.className = 'screen'; if (d.dataset.kind === 'cover') s.append(d.firstElementChild.cloneNode()); else { const c = d.cloneNode(true); c.style.left = 48 - i * 424 + 'px'; c.style.clipPath = 'inset(0 ' + -i * 424 + 'px 0 ' + i * 424 + 'px)'; s.append(c); } return s; } };
 }`;
   const title = /<dc:title>([\s\S]*?)<\/dc:title>/.exec(opf)?.[1] || '';
-  return page({ title, css, body: `<div id="hold">${docs.join('')}</div>`, script, night });
+  return page({ title, css, body: `<div id="hold">${docs.join('')}</div>`, script, night, warnings });
 }
 
 // ---- Word: its own paragraphs, styles, header and notes ----
@@ -126,7 +133,7 @@ const runCss = (r) => [r.font && `font-family:"${r.font.replace(/["\\;{}<>]/g, '
 const paraCss = (p) => `margin:${p.before || 0}pt ${p.right || 0}pt ${p.after || 0}pt ${p.left || 0}pt;text-indent:${p.first || 0}pt;line-height:${p.line || 1.15};text-align:${{ both: 'justify', center: 'center', right: 'right', end: 'right' }[p.align] || 'left'}${p.rule ? ';border-bottom:.5pt solid #bbb;padding-bottom:6pt' : ''}`;
 
 async function word(archiveDir, msId, options, night) {
-  const { buffer } = await exportManuscriptDocx(archiveDir, msId, options), zip = new AdmZip(buffer), read = (f) => readXml(zip.readAsText('word/' + f)).kids.find((k) => k.name);
+  const { buffer, warnings } = await exportManuscriptDocx(archiveDir, msId, options), zip = new AdmZip(buffer), read = (f) => readXml(zip.readAsText('word/' + f)).kids.find((k) => k.name);
   const sheet = read('styles.xml'), defaults = kid(sheet, 'w:docDefaults'), base = { p: paraOf(kid(kid(defaults, 'w:pPrDefault'), 'w:pPr')), r: runOf(kid(kid(defaults, 'w:rPrDefault'), 'w:rPr')) };
   const styles = new Map(kids(sheet, 'w:style').map((s) => [s.at['w:styleId'], s])), known = new Map();
   const style = (id) => { if (known.has(id)) return known.get(id); const s = styles.get(id), up = s && val(s, 'w:basedOn'), from = up ? style(up) : base; const own = s ? { p: { ...from.p, ...paraOf(kid(s, 'w:pPr')) }, r: { ...(s.at['w:type'] === 'character' ? {} : from.r), ...runOf(kid(s, 'w:rPr')) } } : base; known.set(id, own); return own; };
@@ -167,23 +174,23 @@ ${[...looks].map(([c, n]) => `.${n}{${c}}`).join('\n')}
 p.cont-para { text-indent: 0; margin-top: 0; } p.split-para { margin-bottom: 0; }`;
   const said = (s) => JSON.stringify(s).replace(/</g, '\\u003c');
   const after = `all.forEach((s, i) => { const no = i + 1 - ${plain}; if (no < 1 || (no === 1 && ${titled})) return; for (const [cls, html] of [['word-head', ${said(head)}], ['word-foot', ${said(foot)}]]) { if (!html) continue; const d = document.createElement('div'); d.className = cls; d.innerHTML = html; d.querySelectorAll('.page-no').forEach((x) => { x.textContent = no; }); s.append(d); } });`;
-  return page({ title: title[0] || '', css, body: `<div id="book-source">${all.join('')}</div><div id="book-pages"></div>`, script: buildPaginatorScript({ rectoChapters: false, bookRunningHead: '', includeHalfTitle: false }) + LAY_SHEETS(after), night });
+  return page({ title: title[0] || '', css, body: `<div id="book-source">${all.join('')}</div><div id="book-pages"></div>`, script: buildPaginatorScript({ rectoChapters: false, bookRunningHead: '', includeHalfTitle: false }) + LAY_SHEETS(after), night, warnings });
 }
 
 // ---- Markdown: the text as it is in the file ----
 async function markdown(archiveDir, msId, options, night) {
-  const { content } = await exportManuscriptMarkdown(archiveDir, msId, { ...options, layout: 'single' }), title = /^title:\s*"?(.*?)"?\s*$/m.exec(content)?.[1] || '';
+  const { content, warnings } = await exportManuscriptMarkdown(archiveDir, msId, { ...options, layout: 'single' }), title = /^title:\s*"?(.*?)"?\s*$/m.exec(content)?.[1] || '';
   const css = `${face('Commit Mono', 'commit-mono/commit-mono-latin-400-normal.woff2', 'normal', '400')} .doc { width: 620px; height: 780px; columns: 620px; column-gap: 40px; column-fill: auto; font: 13px/20px "Commit Mono", monospace; color: #1d1a16; white-space: pre-wrap; overflow-wrap: anywhere; } .doc b { font-weight: 400; color: #8b5a2b; }
 .screen { position: relative; width: 740px; height: 900px; overflow: hidden; } .screen > .doc { position: absolute; left: 60px; top: 60px; }`;
   const set = esc(content).replace(/^(#{1,6} .*|---|\[\^[^\]]+\]:)/gm, '<b>$1</b>');
   const script = `async function lay() { const d = document.querySelector('#hold .doc'), n = Math.max(1, Math.round((d.scrollWidth + 40) / 660)); document.getElementById('hold').remove(); return { single: true, count: n, w: 740, h: 900, starts: [], sheet(k) { const s = document.createElement('div'), c = d.cloneNode(true); s.className = 'screen'; c.style.left = 60 - (k - 1) * 660 + 'px'; c.style.clipPath = 'inset(0 ' + -(k - 1) * 660 + 'px 0 ' + (k - 1) * 660 + 'px)'; s.append(c); return s; } }; }`;
-  return page({ title, css, body: `<div id="hold"><div class="doc">${set}</div></div>`, script, night });
+  return page({ title, css, body: `<div id="hold"><div class="doc">${set}</div></div>`, script, night, warnings });
 }
 
 const KINDS = { pdf: book, epub: ebook, docx: word, markdown };
 export const canPreview = (format) => Object.hasOwn(KINDS, format);
 export async function previewExport(archiveDir, msId, format, options = {}, { night = false } = {}) {
-  const { html, nonce } = await KINDS[format](archiveDir, msId, options, night);
+  const { html, nonce, warnings } = await KINDS[format](archiveDir, msId, options, night);
   // Nothing in a manuscript can run here or reach out: only the script made above.
-  return { html, policy: `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'` };
+  return { html, warnings, policy: `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'` };
 }
