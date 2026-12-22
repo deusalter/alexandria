@@ -1,10 +1,23 @@
-import { getState } from '../writes.mjs';
-import { wrapState } from '../http.mjs';
+import { getStateWithMeta } from '../writes.mjs';
 
 // What the page needs before its first paint: the state as you left it, and your theme put on, so that
 // a night theme does not open with a flash of day. With no light chosen for it, a theme's own first one shows.
-const script = state => `{
-  const state = window.ALEXANDRIA_STATE = ${JSON.stringify(state)}, page = document.documentElement.dataset;
+const script = (state, meta) => `{
+  const state = window.ALEXANDRIA_STATE = ${JSON.stringify(state)}, meta = window.ALEXANDRIA_STATE_META = ${JSON.stringify(meta)}, page = document.documentElement.dataset;
+  if (!/[?&]fresh(?:=|&|$)/.test(location.search)) {
+    try {
+      const raw = localStorage.getItem('alexandria:state-pending:' + meta.archive);
+      const pending = raw ? JSON.parse(raw) : null;
+      if (pending && typeof pending === 'object' && !Array.isArray(pending)) {
+        for (const [k, e] of Object.entries(pending)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === '_rev') continue;
+          if (e && typeof e.s === 'number' && e.s > ((meta.keys && meta.keys[k]) || 0)) {
+            if ('v' in e) state[k] = e.v; else delete state[k];
+          }
+        }
+      }
+    } catch {}
+  }
   if (typeof state.theme === 'string') page.theme = state.theme; // else the first one, which the page names itself
   const light = state['light.computer'] === true ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day') : state['light.' + page.theme];
   if (typeof light === 'string') page.light = light; else delete page.light;
@@ -16,8 +29,8 @@ export const routes = [
     method: 'GET',
     path: '/api/start.js',
     async handler(_req, res, { archiveDir }) {
-      const { state } = wrapState(await getState(archiveDir));
-      const body = Buffer.from(script(state), 'utf8');
+      const { state, meta } = await getStateWithMeta(archiveDir);
+      const body = Buffer.from(script(state, meta), 'utf8');
       res.writeHead(200, {
         'Content-Type': 'application/javascript; charset=utf-8',
         'Content-Length': String(body.length),

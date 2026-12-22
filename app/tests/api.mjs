@@ -472,7 +472,7 @@ async function run() {
     });
 
     // 12. PUT /api/state and GET /api/state
-    await check('PUT /api/state and GET /api/state persist key/value and reject forbidden keys', async () => {
+    await check('PUT /api/state and GET /api/state persist key/value, reject forbidden keys, and ignore stale seq writes', async () => {
       const p1 = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'mordant' });
       assert.equal(p1.status, 200, `PUT theme failed: ${p1.status}`);
       const p2 = await apiJson(srv, 'PUT', '/api/state', { key: 'lastPlace', value: '#library' });
@@ -482,9 +482,43 @@ async function run() {
       assert.equal(g.status, 200, `GET state failed: ${g.status}`);
       assert.equal(g.json?.state?.theme, 'mordant');
       assert.equal(g.json?.state?.lastPlace, '#library');
+      assert.equal('_rev' in (g.json?.state || {}), false, 'GET /api/state must omit _rev metadata');
 
       const bad = await apiJson(srv, 'PUT', '/api/state', { key: '__proto__', value: 'nope' });
       assert.equal(bad.status, 400, `Expected 400 for __proto__ key, got ${bad.status}`);
+      const badRev = await apiJson(srv, 'PUT', '/api/state', { key: '_rev', value: {} });
+      assert.equal(badRev.status, 400, `Expected 400 for _rev key, got ${badRev.status}`);
+      const badSeq = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'proof', seq: 0 });
+      assert.equal(badSeq.status, 400, `Expected 400 for seq: 0, got ${badSeq.status}`);
+
+      // Newer seq wins and a late lower seq never overwrites it.
+      const newer = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'tacet', seq: 10 });
+      assert.equal(newer.status, 200);
+      assert.equal(newer.json?.state?.theme, 'tacet');
+      const stale = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'proof', seq: 9 });
+      assert.equal(stale.status, 200);
+      assert.equal(stale.json?.state?.theme, 'tacet', 'Stale seq must not overwrite newer theme');
+
+      // Deleting a key records a tombstone in state.json._rev and blocks stale resurrection.
+      const cleared = await apiJson(srv, 'PUT', '/api/state', { key: 'tempFlag', value: 'yes', seq: 11 });
+      assert.equal(cleared.status, 200);
+      const removed = await apiJson(srv, 'PUT', '/api/state', { key: 'tempFlag', seq: 12 });
+      assert.equal(removed.status, 200);
+      assert.equal('tempFlag' in (removed.json?.state || {}), false, 'Deleted key should be absent from state');
+      const resurrect = await apiJson(srv, 'PUT', '/api/state', { key: 'tempFlag', value: 'old', seq: 11 });
+      assert.equal(resurrect.status, 200);
+      assert.equal('tempFlag' in (resurrect.json?.state || {}), false, 'Stale seq must not resurrect deleted key');
+
+      const rawState = JSON.parse(await fs.readFile(path.join(tmpArchive, 'state.json'), 'utf8'));
+      assert.equal(rawState._rev?.theme?.seq, 10);
+      assert.equal(typeof rawState._rev?.theme?.at, 'number');
+      assert.equal(rawState._rev?.tempFlag?.seq, 12);
+      assert.equal(rawState._rev?.tempFlag?.deleted, true);
+
+      // Restore theme back to mordant for subsequent checks.
+      const restore = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'mordant' });
+      assert.equal(restore.status, 200);
+      assert.equal(restore.json?.state?.theme, 'mordant');
     });
 
     // 13. GET /api/agents

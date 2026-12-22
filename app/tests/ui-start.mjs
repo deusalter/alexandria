@@ -168,6 +168,99 @@ try {
     await page.context().close();
   });
 
+  await runner.check('a quick reload or reopen keeps what you changed even when PUT /api/state is 1.5 s late, and a late older PUT never overwrites a newer one', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+    await authenticateContext(ctx, srv);
+    let delayMs = 1500;
+    let blockPut = false;
+    const delayedReleases = [];
+    await ctx.route('**/api/state', async r => {
+      if (r.request().method() === 'PUT') {
+        if (blockPut) { await r.abort('failed'); return; }
+        const body = r.request().postDataJSON?.() || {};
+        if (body.key === 'theme' && body.value === 'proof') {
+          await new Promise(resolve => {
+            const t = setTimeout(resolve, delayMs);
+            delayedReleases.push(() => { clearTimeout(t); resolve(); });
+          });
+        } else if (delayMs > 0) {
+          await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
+      }
+      await r.continue().catch(() => {});
+    });
+
+    try {
+      const page = await ctx.newPage();
+      page.on('pageerror', e => errors.push(e.message));
+      await page.goto(srv.baseUrl + '/ui/index.html#library', { waitUntil: 'load' });
+      await page.waitForSelector('.page.library');
+
+      // Change theme and state keys while PUT /api/state is delayed by 1.5 s, then reload immediately.
+      await page.evaluate(() => {
+        AX.userSetTheme('proof');
+        AX.store.set('lastAnswer', { id: 's-late-1', quote: 'stone mark' });
+        AX.store.set('press.pdf', { trim: '5x8' });
+      });
+
+      // Reload immediately (well before 1.5 s PUT can land) and check first paint + restored values.
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('.page.library');
+      expect((await worn(page)).theme, 'proof', 'theme immediately after quick reload');
+      const restored = await page.evaluate(() => ({
+        lastAnswer: AX.store.get('lastAnswer', null),
+        pressPdf: AX.store.get('press.pdf', null),
+      }));
+      expect(restored.lastAnswer?.id, 's-late-1', 'lastAnswer immediately after quick reload');
+      expect(restored.pressPdf?.trim, '5x8', 'press.pdf immediately after quick reload');
+
+      // Now switch to a newer theme (habitus) and let that PUT land FAST while the earlier proof PUT is still delayed.
+      delayMs = 0;
+      await page.evaluate(() => AX.userSetTheme('habitus'));
+      await until('the server has habitus', async () => (await stateOf(srv)).theme === 'habitus');
+
+      // Release any held older proof PUTs and give them a moment to reach the server.
+      while (delayedReleases.length) delayedReleases.shift()();
+      await page.waitForTimeout(300);
+
+      // The older late PUT (proof) must never overwrite the newer write (habitus), and the other keys must reach disk.
+      const diskAfter = await stateOf(srv);
+      expect(diskAfter.theme, 'habitus', 'newer theme survives late older PUT');
+      await until('the server has lastAnswer and press.pdf', async () => {
+        const s = await stateOf(srv);
+        return s.lastAnswer?.id === 's-late-1' && s['press.pdf']?.trim === '5x8';
+      });
+
+      // Close and reopen quickly when PUT /api/state fails on close (including a 25,000-char CJK value over the keepalive byte limit).
+      blockPut = true;
+      const cjk = '\u6f22'.repeat(25000);
+      await page.evaluate(val => {
+        AX.store.set('quickCloseNote', 'kept-across-close');
+        AX.store.set('largeCjkState', val);
+      }, cjk);
+      await page.close();
+
+      blockPut = false;
+      const reopened = await ctx.newPage();
+      reopened.on('pageerror', e => errors.push(e.message));
+      await reopened.goto(srv.baseUrl + '/ui/index.html#library', { waitUntil: 'load' });
+      await reopened.waitForSelector('.page.library');
+      const afterReopen = await reopened.evaluate(() => ({
+        quickCloseNote: AX.store.get('quickCloseNote', null),
+        cjkLen: (AX.store.get('largeCjkState', '') || '').length,
+      }));
+      expect(afterReopen.quickCloseNote, 'kept-across-close', 'key recovered after close and reopen');
+      expect(afterReopen.cjkLen, 25000, '25,000-char CJK value recovered after close and reopen');
+      await until('reopened page flushed both recovered keys to server', async () => {
+        const s = await stateOf(srv);
+        return s.quickCloseNote === 'kept-across-close' && typeof s.largeCjkState === 'string' && s.largeCjkState.length === 25000;
+      });
+    } finally {
+      while (delayedReleases.length) delayedReleases.shift()();
+      await ctx.close();
+    }
+  });
+
   await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
 } finally {
   if (browser) await browser.close();
