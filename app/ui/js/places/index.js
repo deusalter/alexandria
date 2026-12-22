@@ -1,5 +1,6 @@
 /* Every place, by the first word of its address. To replace one, change its line here. */
 import * as library from './library.js';
+import * as morning from './morning.js';
 import * as reader from './reader.js';
 import * as studio from './studio.js';
 import * as yourMemory from './your-memory.js';
@@ -15,6 +16,7 @@ import * as questions from './questions.js';
 import * as versions from './versions.js';
 
 export const places = {
+  morning,
   library,
   reader,
   studio,
