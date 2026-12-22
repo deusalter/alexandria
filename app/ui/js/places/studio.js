@@ -11,6 +11,7 @@ import { go } from '../router.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { voice } from '../aloud.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
@@ -49,7 +50,7 @@ const remarks = id => answersFor(to => {
 
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, local: window.localStorage, api, remarks, go,
+  A, store, local: window.localStorage, api, voice, remarks, go,
   // The Reader beside the manuscript: the same book, the same marks.
   reader: { A, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale, empty() {} },
   scale: () => scale,
