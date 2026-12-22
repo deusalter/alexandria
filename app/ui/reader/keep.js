@@ -8,7 +8,7 @@ let locked = false, last = Promise.resolve();
 // It holds a lock with its name for as long as it is there.
 function lock() { if (locked) return; locked = true; navigator.locks?.request(held(me), () => new Promise(() => {})).catch(() => {}); }
 // Tells whether the window that kept some words is gone. Without locks: when it has been still for a while.
-async function gone() { try { const open = new Set((await navigator.locks.query()).held.map((l) => l.name)); return (w) => !open.has(held(w.from)); } catch { return (w) => Date.now() - w.at >= QUIET; } }
+async function gone() { try { const open = new Set((await navigator.locks.query()).held.map((l) => l.name)); return (w) => !open.has(held(w.from)); } catch { return (w) => Math.abs(Date.now() - w.at) >= QUIET; /* the clock may have been set back */ } }
 
 export function makeKeep(ctx) {
   const { local } = ctx;
@@ -26,7 +26,7 @@ export function makeKeep(ctx) {
   async function bring(left) {
     const done = []; let refused = 0; await Promise.allSettled([...sending]); let there = ctx.A.annotations;
     // A page that was closed may have sent its last words without hearing back. Look again before sending them twice.
-    const late = left.filter(([k]) => !known.has(k)); if (late.length) { await wait(Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now()))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused }; } }
+    const late = left.filter(([k]) => !known.has(k)); if (late.length) { await wait(Math.min(ARRIVES, Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now())))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused }; } }
     const away = await gone(); left = left.filter(([, w]) => w.from === me || away(w));
     for (const [key, w] of left) {
       const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));

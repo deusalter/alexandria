@@ -53,15 +53,18 @@ async function load(id, o, free) {
   const sent = (state) => structure(state, more), revs = () => Object.fromEntries([...had].map(([k, v]) => [k, v.rev]));
   const settled = (state) => !dirty(state).length && JSON.stringify(sent(state)) === order;
   function journal(withUndo) {
-    clearTimeout(keeping); keeping = 0; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
+    clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
     if (clean && !withUndo) { try { if (o.local.getItem(KEY) !== null) { o.local.removeItem(KEY); o.onKept?.(); } } catch { /* nothing to keep */ } return; }
     const it = { at: new Date().toISOString(), base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(clean && { clean }) }, u = withUndo && packUndo(st);
     for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { o.local.setItem(KEY, JSON.stringify(x)); o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
+    nowhere = !clean;
   }
 
   // ---- saving ----
+  let nowhere = false;                               // the archive has not taken the words, and this browser has no room for them
   let denied = false, elsewhere = false, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
+  const stay = () => nowhere ? 'Keep this window open.' : 'Your words are kept in this window.';
   function changed(u) {
     st = u.state; if (!u.docChanged) return;
     u.changes.iterChangedRanges((_a, _b, from, to) => { const l = st.field(places); for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos <= to; i++) if (l[i].kind === 'chapter') touched.add(l[i].n); });
@@ -83,7 +86,7 @@ async function load(id, o, free) {
       return true;
     } catch (e) {
       journal(); if (e.status === 409 && e.data?.changed) try { await outside(e.data.changed); again = true; return true; } catch { /* the other text could not be kept yet, so yours waits */ }
-      say(e.status === 404 ? 'This manuscript is no longer in the archive. Your words are kept in this window.' : 'Not saved. Your words are kept in this window.');
+      say(e.status === 404 ? 'This manuscript is no longer in the archive. ' + stay() : e.status === 507 ? 'Not saved: the disk is full. ' + stay() : 'Not saved. ' + stay());
       const refused = e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status);   // asking again would not help; what you write next is sent
       denied = refused; if (!dead && (!refused || st.doc !== state.doc)) timer = setTimeout(save, AGAIN[Math.min(tries++, AGAIN.length - 1)]); return false;
     }
@@ -121,6 +124,7 @@ async function load(id, o, free) {
 
   // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive next time.
   const leave = () => { journal(true); if (st && !settled(st)) save(); }, back = () => { if (document.visibilityState === 'hidden') { journal(true); if (st && settled(st)) keepUndo(); else save().then((ok) => ok && keepUndo()); } else check(); };
+  const ask = (e) => { if (nowhere && !settled(st)) e.preventDefault(); }; addEventListener('beforeunload', ask);
   addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
@@ -133,6 +137,6 @@ async function load(id, o, free) {
     // The window is about to close: the words, and the undo history with them.
     async last() { const other = await Promise.allSettled([...patching]), ok = await save() && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
     async keep(name) { if (!await save()) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', name ? { name } : {})).version; },
-    async close() { journal(true); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
+    async close() { journal(true); removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
   };
 }

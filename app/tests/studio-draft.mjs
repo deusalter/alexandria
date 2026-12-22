@@ -30,6 +30,11 @@ await Promise.all([
     p = await open(a, c); ok((await p.evaluate(() => texts()[1])).startsWith('More. Kept. The'), 'there again'); await saved(p); ok(a.files()['01'].startsWith('More. Kept. The'), 'saved'); equal(await p.evaluate(() => other.length), 0, 'nothing to settle');
     await p.evaluate(() => { K.undo(v); K.undo(v); }); await saved(p); ok(a.files()['01'].startsWith('The lorries'), 'and undone after it');
   }),
+  t.runner.check('it says why, and when this browser has no room for the words either', async () => {
+    const a = await t.archive(), p = await open(a); await p.route('**/draft', (r) => r.fulfill({ status: 507, contentType: 'application/json', body: '{"error":"Disk is full."}' })); await p.evaluate(() => type(1, 'Kept. ')); await p.waitForFunction(() => /disk is full. Your words are kept in this window/.test(said.at(-1)));
+    await p.evaluate(() => { const put = Storage.prototype.setItem; window.room = () => { Storage.prototype.setItem = put; }; Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; type(1, 'More. '); }); await p.waitForFunction(() => /disk is full. Keep this window open/.test(said.at(-1)));
+    equal(await p.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true }))), true, 'closing asks first'); await p.unroute('**/draft'); await p.evaluate(() => { room(); return draft.save(); }); await saved(p); ok(a.files()['01'].startsWith('More. Kept. The'), 'saved'); equal(await p.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true }))), true, 'and then it does not');
+  }),
   t.runner.check('a chapter changed elsewhere: taken when you had not touched it, both kept when you had', async () => {
     const a = await t.archive(), p = await open(a); fs.writeFileSync(a.file(1), 'Changed by another program.'); await p.evaluate(() => type(2, 'Mine. ')); await saved(p);
     await p.waitForFunction(() => texts()[1] === 'Changed by another program.'); equal(await p.evaluate(() => other.length), 0, 'no question'); await p.evaluate(() => K.undo(v)); equal(await p.evaluate(() => texts()[1]), 'Changed by another program.', 'undo is about your words only');
