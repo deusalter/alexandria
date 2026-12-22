@@ -469,10 +469,12 @@ export const routes = [
       assertJsonOrEmptyContentType(req, httpError);
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const includeTrash = Boolean(body.includeTrash);
+      const hasExplicitHistory = Object.prototype.hasOwnProperty.call(body, 'includeHistory');
       const saveToDisk = Boolean(body.save || (typeof body.destDir === 'string' && body.destDir.trim()));
 
       if (saveToDisk) {
         const settings = await getBackupSettings(archiveDir);
+        const includeHistory = hasExplicitHistory ? body.includeHistory !== false : settings.includeHistory !== false;
         const targetDir =
           typeof body.destDir === 'string' && body.destDir.trim()
             ? body.destDir.trim()
@@ -484,6 +486,7 @@ export const routes = [
         const created = await createArchiveBackup(archiveDir, {
           destDir: targetDir,
           includeTrash,
+          includeHistory,
           returnBuffer: false,
           timestamped: Boolean(body.timestamped),
         });
@@ -520,9 +523,12 @@ export const routes = [
         fs.rm(tmpZip, { force: true }).catch(() => {});
       };
       try {
+        const settings = hasExplicitHistory ? null : await getBackupSettings(archiveDir);
+        const includeHistory = hasExplicitHistory ? body.includeHistory !== false : settings.includeHistory !== false;
         const created = await createArchiveBackup(archiveDir, {
           destPath: tmpZip,
           includeTrash,
+          includeHistory,
           returnBuffer: false,
         });
         const filename = `alexandria-backup-${dateStr}.zip`;
@@ -605,7 +611,16 @@ export const routes = [
       const found = folder && (await listBackups(folder, { archiveDir })).find((b) => b.filename === file);
       if (!found) throw httpError(404, 'That backup is not in the folder any more.');
       const { manifest } = await inspectBackup(found.path);
-      sendJson(res, 200, { counts: manifest.counts, createdAt: manifest.createdAt });
+      const includeHistory =
+        typeof manifest.includeHistory === 'boolean'
+          ? manifest.includeHistory
+          : Array.isArray(manifest.files) &&
+            manifest.files.some((f) => f && typeof f.path === 'string' && f.path.startsWith('history/'));
+      sendJson(res, 200, {
+        counts: manifest.counts,
+        createdAt: manifest.createdAt,
+        includeHistory,
+      });
     },
   },
   {

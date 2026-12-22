@@ -868,7 +868,7 @@ export async function reconcileSyncArchive(
     peers,
     conflictsCount: conflicts.length,
     placeholders,
-    incomplete,
+    incomplete: incomplete.map(x => ({ ...x, openRoute: classifyArchiveFile(x.relPath).openRoute })),
     nameIssues,
     autoMerged,
     cacheCleaned,

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, ensureDir, readJsonIfExists } from '../server/fs-atomic.mjs';
+import { DEFAULT_QUICK_NOTE_ACCELERATOR, normalizeQuickNoteConfig } from './quick-note.mjs';
 
 const CONFIG_FILENAME = 'desktop-config.json';
 const MAX_RECENT_FILES = 10;
@@ -18,6 +19,10 @@ export function defaultDesktopConfig() {
     },
     updates: {
       feedUrl: null,
+    },
+    quickNote: {
+      enabled: true,
+      accelerator: DEFAULT_QUICK_NOTE_ACCELERATOR,
     },
   };
 }
@@ -64,6 +69,8 @@ export function normalizeDesktopConfig(raw) {
     feedUrl: typeof rawUpdates.feedUrl === 'string' && rawUpdates.feedUrl.trim() ? rawUpdates.feedUrl.trim() : null,
   };
 
+  const quickNote = normalizeQuickNoteConfig(raw.quickNote);
+
   return {
     version: 1,
     activeArchive,
@@ -71,6 +78,7 @@ export function normalizeDesktopConfig(raw) {
     recentFiles: dedupePaths(recentFiles).slice(0, MAX_RECENT_FILES),
     spellcheck,
     updates,
+    quickNote,
   };
 }
 
