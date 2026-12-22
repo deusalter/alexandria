@@ -1,8 +1,8 @@
 name: ci
+# What lands was tested on its own branch a moment before (scripts/land.mjs), so master is not tested again.
 on:
   pull_request:
-  push:
-    branches: [master]
+  workflow_dispatch:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -12,6 +12,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: app
@@ -31,3 +35,5 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
       - run: npm run check
       - run: npm test
+        env:
+          ALEX_TEST_PART: ${{ matrix.part }}/4
