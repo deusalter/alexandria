@@ -117,14 +117,15 @@ export const routes = [
       const srv = await startServer({ archiveDir: tmpArchive, routesDir: customRoutesDir, port: 0 });
       try {
         const base = `http://127.0.0.1:${srv.port}`;
+        const h = { 'X-Alexandria-Token': srv.token };
 
         // Static wins over parameterized
-        const rStatic = await fetch(`${base}/api/items/special`);
+        const rStatic = await fetch(`${base}/api/items/special`, { headers: h });
         assert.equal(rStatic.status, 200);
         assert.deepEqual(await rStatic.json(), { kind: 'static' });
 
         // Parameterized + query string
-        const rParam = await fetch(`${base}/api/items/book-42?q=whale`);
+        const rParam = await fetch(`${base}/api/items/book-42?q=whale`, { headers: h });
         assert.equal(rParam.status, 200);
         assert.deepEqual(await rParam.json(), {
           kind: 'param',
@@ -134,31 +135,31 @@ export const routes = [
         });
 
         // Wrong method on /api/items/book-42 -> 405 with Allow
-        const r405 = await fetch(`${base}/api/items/book-42`, { method: 'POST' });
+        const r405 = await fetch(`${base}/api/items/book-42`, { method: 'POST', headers: h });
         assert.equal(r405.status, 405);
         assert.equal(r405.headers.get('allow'), 'GET, DELETE');
 
         // Empty trailing segment does not match :id -> 404
-        const rEmpty = await fetch(`${base}/api/items/`);
+        const rEmpty = await fetch(`${base}/api/items/`, { headers: h });
         assert.equal(rEmpty.status, 404);
 
         // Path traversal / slash in encoded param -> 400
-        const rBadParam = await fetch(`${base}/api/items/a%2Fb`);
+        const rBadParam = await fetch(`${base}/api/items/a%2Fb`, { headers: h });
         assert.equal(rBadParam.status, 400);
         const badBody = await rBadParam.json();
         assert.match(badBody.error, /item id/i);
 
         // RegExp route with GET and HEAD
-        const rRegex = await fetch(`${base}/api/regex/books/a/b/c`);
+        const rRegex = await fetch(`${base}/api/regex/books/a/b/c`, { headers: h });
         assert.equal(rRegex.status, 200);
         assert.deepEqual(await rRegex.json(), { slug: 'books', tail: 'a/b/c' });
 
-        const rHead = await fetch(`${base}/api/regex/books/a/b`, { method: 'HEAD' });
+        const rHead = await fetch(`${base}/api/regex/books/a/b`, { method: 'HEAD', headers: h });
         assert.equal(rHead.status, 200);
         assert.equal(rHead.headers.get('x-matched'), 'books');
 
         // Unknown endpoint -> 404
-        const r404 = await fetch(`${base}/api/does-not-exist`);
+        const r404 = await fetch(`${base}/api/does-not-exist`, { headers: h });
         assert.equal(r404.status, 404);
       } finally {
         await srv.close();
@@ -192,6 +193,15 @@ export const routes = [
       await assert.rejects(() => loadRoutes(badDir), /must export a routes array/);
     });
 
+    // 4b. Syntax error in route module includes the filename
+    await check('loadRoutes names the offending file on syntax error', async () => {
+      const synDir = path.join(tmpRoot, 'routes-syntax');
+      await fs.mkdir(synDir, { recursive: true });
+      await fs.writeFile(path.join(synDir, 'bad-syntax.mjs'), 'export const routes = [\n', 'utf8');
+
+      await assert.rejects(() => loadRoutes(synDir), /bad-syntax\.mjs/);
+    });
+
     // 5. compileRoute rejects invalid patterns and flags
     await check('compileRoute rejects non-/api paths, duplicate params, and stateful regexes', async () => {
       assert.throws(() => compileRoute({ method: 'GET', path: '/other', handler() {} }, 't.mjs'), /must start with \/api/);
@@ -205,7 +215,9 @@ export const routes = [
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
       try {
         const { port } = server.address();
-        const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+        const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
+          headers: { 'X-Alexandria-Token': server.alexandriaToken },
+        });
         assert.equal(res.status, 200);
         const body = await res.json();
         assert.equal(body.ok, true);
@@ -219,16 +231,17 @@ export const routes = [
       const srv = await startServer({ archiveDir: tmpArchive, port: 0 });
       try {
         const base = `http://127.0.0.1:${srv.port}`;
+        const h = { 'X-Alexandria-Token': srv.token };
 
-        const rHealth = await fetch(`${base}/api/health`, { method: 'POST' });
+        const rHealth = await fetch(`${base}/api/health`, { method: 'POST', headers: h });
         assert.equal(rHealth.status, 405);
         assert.equal(rHealth.headers.get('allow'), 'GET');
 
-        const rState = await fetch(`${base}/api/state`, { method: 'DELETE' });
+        const rState = await fetch(`${base}/api/state`, { method: 'DELETE', headers: h });
         assert.equal(rState.status, 405);
         assert.equal(rState.headers.get('allow'), 'GET, PUT');
 
-        const rAnn = await fetch(`${base}/api/annotations/a-001`, { method: 'GET' });
+        const rAnn = await fetch(`${base}/api/annotations/a-001`, { method: 'GET', headers: h });
         assert.equal(rAnn.status, 405);
         assert.equal(rAnn.headers.get('allow'), 'PATCH, DELETE');
       } finally {
