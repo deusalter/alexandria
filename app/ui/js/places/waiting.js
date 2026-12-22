@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { fold } from '../match.js';
 import { openMenu } from '../menu.js';
 import { count, toast } from '../pieces.js';
-import { behind, back, go, openTarget, redraw } from '../router.js';
+import { behind, back, go, openTarget } from '../router.js';
 import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 
@@ -20,11 +20,12 @@ export function howMany(told) {
   return last ? last.total : 0;
 }
 
-/** Your books that this one could be, the likeliest first: those that share words of the title or the author. */
+/** How many words of title and author two books share. */
+const words = b => new Set(fold(`${b.title} ${b.author}`).split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 3));
+const like = (a, b) => { const theirs = words(a); return [...words(b)].filter(x => theirs.has(x)).length; };
+/** Your books, those this one could be first. */
 function likely(b) {
-  const words = s => new Set(fold(s).split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 3)), mine = words(`${b.title} ${b.author}`);
-  const like = w => [...words(`${w.title} ${w.author}`)].filter(x => mine.has(x)).length;
-  return A.works.map(w => [like(w), w]).sort((x, y) => y[0] - x[0] || String(x[1].title).localeCompare(String(y[1].title))).map(x => x[1]);
+  return A.works.map(w => [like(w, b), w]).sort((x, y) => y[0] - x[0] || String(x[1].title).localeCompare(String(y[1].title))).map(x => x[1]);
 }
 
 /** For a theme that cannot draw a book in outline: their names. */
@@ -35,7 +36,7 @@ function names(el, ctx) {
 }
 
 export function mountWaiting(page, app) {
-  let books = [], ctx = null, gone = false;
+  let books = [], ctx = null, gone = false, looking = null; const order = [];
   const close = () => { const from = behind(); if (from && /^#library(\/|$)/.test(from.hash) && from.hash !== '#library/waiting') back(); else go('#library', { replace: true }); };
   const line = addingLine(), shelf = h('div', { class: 'shelf', role: 'listbox', 'aria-label': 'Books your highlights wait for', tabindex: '0' });
   const head = h('header', { class: 'wait-head' }), list = h('div', { class: 'wait-list scroller' }), words = h('section', { class: 'wait-words', 'aria-live': 'polite' }, head, list);
@@ -43,17 +44,20 @@ export function mountWaiting(page, app) {
   page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Waiting for their book'), h('div', { class: 'lib-do' }, line.el, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Close'))),
     h('div', { class: 'wait-body' }, shelf, words));
 
-  const inHand = () => books.find(b => b.id === ctx.selected), here = b => b.matchedWorkId && A.get(b.matchedWorkId);
+  const inHand = () => books.find(b => b.id === ctx.selected), here = b => { const w = b.matchedWorkId && A.get(b.matchedWorkId); return w && like(w, b) ? w : null; };
 
   /** The one in hand is one of yours after all. */
   async function match(b, w) {
+    if (looking) return;
+    looking = b.key; drawWords();
     try {
       const { placed } = await api('POST', '/api/import/highlights/reconcile', { key: b.key, workId: w.id });
-      if (placed) await refresh();
+      looking = null; if (placed) await refresh();
       const title = w.short || w.title;
       toast(placed ? `${count(placed, 'highlight')} placed in ${title}.` : `None of these words are in ${title}.`, 6000, placed ? { label: 'Open', run: () => app.go(openTarget(w.id)) } : null);
-      if (placed < b.items.length || books.length > 1) redraw(); else { store.set('libSel', w.id); go('#library', { replace: true }); }
-    } catch (e) { toast(e.message, 6000); }
+      if (gone) return;
+      if (placed && books.length === 1 && placed === b.items.length) { store.set('libSel', w.id); go('#library', { replace: true }); } else await load();
+    } catch (e) { looking = null; toast(e.message, 6000); if (!gone) draw(); }
   }
   async function leave(item) {
     try {
@@ -63,14 +67,18 @@ export function mountWaiting(page, app) {
   }
 
   function drawWords() {
-    const b = inHand(), w = here(b), mine = likely(b);
-    const which = mine.length ? h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', onclick: () => openMenu(which, mine.slice(0, 12).map(x => ({ label: x.short || x.title, act: () => match(b, x) })), { within: words, label: 'It is this book of yours' }) }, w ? 'Another of yours' : 'One of yours') : null;
+    const b = inHand(), w = here(b), mine = likely(b), busy = looking === b.key, held = head.contains(document.activeElement) && document.activeElement.className;
+    const which = mine.length ? h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-disabled': busy ? 'true' : null, onclick: () => looking || openMenu(which, mine.slice(0, 12).map(x => ({ label: x.short || x.title, act: () => match(b, x) })), { within: words, label: 'Match a book' }) }, busy ? 'Looking…' : w ? 'Match another book' : 'Match a book') : null;
     head.replaceChildren(
       h('div', null, h('p', { class: 'lib-by' }, b.author || ''), h('h2', { class: 'lib-title' + (b.title.length > 44 ? ' long' : '') }, b.title),
         h('p', { class: 'lib-of' }, `${count(b.items.length, 'highlight')} from ${FROM[b.source] || b.source}` + (w ? ', not found in your edition' : ''))),
       h('div', { class: 'lib-go' }, w ? h('button', { type: 'button', class: 'primary', onclick: () => app.go(openTarget(w.id)) }, 'Read') : h('button', { type: 'button', class: 'primary lib-import', onclick: chooseFiles }, 'Add the book'), which));
+    if (held) [...head.querySelectorAll('button')].find(x => x.className === held)?.focus({ preventScroll: true });
+    // What was put back stands where it stood.
+    for (const i of b.items) if (!order.includes(i.id)) order.push(i.id);
+    const items = [...b.items].sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
     const at = list.contains(document.activeElement) ? [...list.querySelectorAll('.wait-out')].indexOf(document.activeElement) : -1;
-    list.replaceChildren(...b.items.map(i => h('article', { class: 'wait-one' },
+    list.replaceChildren(...items.map(i => h('article', { class: 'wait-one' },
       h('p', { class: 'mk-book', dir: 'auto' }, i.quote),
       i.note ? h('p', { class: 'mk-you', dir: 'auto' }, i.note) : null,
       h('p', { class: 'wait-at' }, h('span', null, [i.location, i.date && date(i.date)].filter(Boolean).join(' · ')), h('button', { type: 'button', class: 'word wait-out', onclick: () => leave(i) }, 'Leave out')))));

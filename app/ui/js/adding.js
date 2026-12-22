@@ -3,7 +3,7 @@
 import { api, refresh } from './archive.js';
 import { h } from './dom.js';
 import { count, toast } from './pieces.js';
-import { redraw, replace } from './router.js';
+import { go, redraw, replace } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { hearServer } from './stream.js';
@@ -91,11 +91,11 @@ function settle() {
     if (events) { events.abort(); events = null; }
     await show();
     const n = added.length, left = asked().length;
-    const hlNote = highlightsLine(hlSummary);
+    const hlNote = highlightsLine(hlSummary), wait = hlSummary.waiting;
     added = []; shown = 0;
     hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
     const msg = [(!line && n) ? `${count(n, 'book')} added.` : '', hlNote, (!line && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
-    if (msg) toast(msg, 6000);
+    if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : null);
     tell();
   }, 200);
 }

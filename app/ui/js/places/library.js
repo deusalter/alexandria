@@ -90,8 +90,8 @@ export function mount(main, r, app) {
   const page = h('div', { class: 'page library even' });
   main.append(page);
   takeDrops(page);
-  if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, fitTitle);
   if (r.arg === 'waiting') return mountWaiting(page, app);
+  if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) return mountDetails(page, app, A.get(about));
 

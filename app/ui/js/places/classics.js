@@ -8,6 +8,7 @@ import { openTarget, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
+import { howMany } from './waiting.js';
 
 const adding = new Set(); // their names; what is being added goes on when you leave
 const added = new Map();  // name → the book it became, for a page drawn while they were being added
@@ -45,8 +46,9 @@ export function mountClassics(page, app, fitTitle) {
   const shelf = h('div', { class: 'shelf', role: 'listbox', 'aria-label': 'Ten classics', tabindex: '0' });
   const strip = h('section', { class: 'lib-hand lib-start', 'aria-live': 'polite' });
   const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
+  const wait = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => app.go('#library/waiting') }, 'Waiting for their book'); howMany(n => { wait.hidden = !n; });
   const line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el);
-  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, lead), shelf, strip);
+  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, wait, lead), shelf, strip);
   page.dataset.empty = '';
 
   const chosen = () => books.find(b => b.id === ctx.selected), here = b => b.workId && A.get(b.workId);
