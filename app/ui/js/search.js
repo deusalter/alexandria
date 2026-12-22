@@ -54,6 +54,7 @@ async function chapters(words, signal) {
 }
 function cancelAsking() {
   clearTimeout(asking); asking = 0;
+  wanted = false;
   if (inflight) { inflight.abort(); inflight = null; }
   if (inflightMore) { inflightMore.abort(); inflightMore = null; }
   for (const [k, v] of asked) if (!v) asked.delete(k);
@@ -101,7 +102,7 @@ async function further() {
     if (inflightMore === ctrl) inflightMore = null;
     got.on = false;
   }
-  if (!ctrl.signal.aborted && searching() && typed === words) { const upTo = shown; look(false); more(upTo, false); }
+  if (!ctrl.signal.aborted && searching() && typed === words) { const upTo = shown; look(false); more(upTo + 60, false); }
 }
 
 /** Every hit, group by group: { books: […], do: […], … }. */
@@ -223,7 +224,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
     if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
     else look();
   });
-  list.addEventListener('scroll', () => { if (shown < rows.length && list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
+  list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
   let rest = 0;
   list.addEventListener('pointermove', e => { clearTimeout(rest); const hit = e.target.closest('.fi-hit'); if (hit && Number(hit.dataset.i) !== chosen) rest = setTimeout(() => { if (hit.isConnected) { chosen = Number(hit.dataset.i); mark(false); } }, 80); });

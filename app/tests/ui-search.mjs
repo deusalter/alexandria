@@ -101,22 +101,26 @@ try {
       const initial = limits.filter((r) => r.offset === 0);
       ok(initial.length > 0 && initial.every((r) => r.limit === 60), `expected initial limit=60, got ${JSON.stringify(initial)}`);
 
-      // A query with >60 hits must not eagerly fetch offset=60 before scrolling.
+      // A query with >60 hits must not eagerly fetch offset=60 before scrolling, and scrolling to the bottom must load more.
       limits.length = 0;
       await input.fill('above the quay');
       await page.waitForSelector('.fi-list[aria-busy=false]');
       await page.waitForTimeout(80);
       ok(limits.length === 1 && limits[0].offset === 0 && limits[0].limit === 60, `expected single initial fetch, got ${JSON.stringify(limits)}`);
+      await page.locator('#finder .fi-list').evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')); });
+      await waitForCondition(async () => (await page.locator('#finder .fi-hit').count()) > 60, 'scrolling did not load passages past 60');
 
-      // Closing Search before the debounced request starts, then reopening with the same words, must still fetch and display hits.
+      // Pressing Enter before results arrive, then closing and reopening Search, must not auto-open a passage.
       await input.evaluate((el) => {
         el.value = 'conscientious';
         el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
         el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
       await page.waitForSelector('#finder', { state: 'hidden' });
       await page.keyboard.press('Control+k');
       await page.waitForSelector('.fi-list[aria-busy=false]');
+      ok(await page.locator('#finder').isVisible(), 'reopened search auto-opened a passage');
       ok(/hydrographer/.test(await page.locator('.fi-hit').first().innerText()), 'reopened search stayed blank');
 
       // An archive refresh arriving while a search request is in flight must still fill in results cleanly.
