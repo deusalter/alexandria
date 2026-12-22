@@ -185,7 +185,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet li { margin: .15em 0; }
 .sheet li::marker { color: var(--ink-soft); }
 .md-task { list-style: none; margin-left: -1.4em !important; }
-.md-box { width: .95em; height: .95em; border: 1px solid var(--ink-soft); vertical-align: -.1em; margin-right: .5em; }
+.md-box { display: inline-block; width: .95em; height: .95em; border: 1px solid var(--ink-soft); vertical-align: -.1em; margin-right: .5em; }
 .md-task.done > .md-box { background: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--leaf); }
 .md-task.done > span { color: var(--ink-soft); }
 .sheet blockquote { margin: 0; padding-left: var(--s-4); border-left: 1px solid var(--ink-soft); }
@@ -555,6 +555,9 @@ html .dl-out .dl-side .summon.mk-agent[data-agent] { font-size: var(--t-4); line
 .ev-of[href]:hover .ev-words { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 /* With nothing against it the claim stands nearer the middle of what is there. */
 .claim.unopposed { grid-template-columns: minmax(0, 1fr) calc(440 * var(--u)) minmax(0, .3fr); }
+/* A note as Search shows it. */
+.fi-note { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); max-width: 62ch; font: 400 var(--t-4)/1.56 var(--f-you); }
+
 /* The room at its sides is for the edge of the label, which lies outside it. */
 .cm-mid { z-index: 2; min-width: 0; max-height: 100%; overflow-y: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-5)); padding: var(--s-5); }
 
