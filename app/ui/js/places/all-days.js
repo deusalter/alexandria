@@ -29,6 +29,7 @@ function named(f) {
   if (/^book/.test(f.domain)) return [A.get(parts[1])?.title || parts[1], ''];
   return [stem, ''];
 }
+const many = (list, one, more, rest, rests = rest) => (list.length ? `${list.length} ${list.length === 1 ? one + ' ' + rest : more + ' ' + rests}.` : null);
 /** Pages of words can be read as they were; lists and settings of the app cannot. */
 const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
 
@@ -60,12 +61,13 @@ export function mount(main, route, ctx) {
     busy = true; button.disabled = true; page.setAttribute('aria-busy', 'true');
     const slow = setTimeout(() => { button.textContent = 'Bringing it back…'; }, 400);
     try {
-      const { checkpointId } = await restore(v.id), day = longDate(dayOf(v));
-      toast(day + ' is back.', 20000, checkpointId ? { label: 'Undo', run: async () => {
+      const { checkpointId, madePrivate = [], changedMeanwhile = [], booksNotBroughtBack = [] } = await restore(v.id), day = longDate(dayOf(v));
+      const but = [many(madePrivate, 'note stays', 'notes stay', 'closed to agents'), many(changedMeanwhile, 'page has', 'pages have', 'newer words and stays as it is', 'newer words and stay as they are'), many(booksNotBroughtBack, 'book stays', 'books stay', 'in the trash')].filter(Boolean);
+      toast([day + ' is back.', ...but].join(' '), 20000, checkpointId ? { label: 'Undo', run: async () => {
         try { toast('Going back…', 60000); await restore(checkpointId); toast('As it was.'); }
         catch (e) { console.error(e); toast('It could not be undone. Try again from that day.', 6000); }
       } } : null);
-    } catch (e) { console.error(e); toast('It could not be brought back. Everything is as it was.', 6000); if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } }
+    } catch (e) { console.error(e); toast(e.status === 409 ? 'Another day is being brought back. Try again when that is done.' : 'It could not be brought back. Everything is as it was.', 6000); if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } }
     clearTimeout(slow); busy = false; page.removeAttribute('aria-busy');
   }
 

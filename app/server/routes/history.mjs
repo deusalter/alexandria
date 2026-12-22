@@ -176,8 +176,9 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/history/recover',
-    async handler(_req, res, { archiveDir, sendJson }) {
-      const result = await recoverInterruptedHistoryRestore(archiveDir);
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await recoverInterruptedHistoryRestore(archiveDir, { here: body?.here === true });
       sendJson(res, 200, result);
     },
   },

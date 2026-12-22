@@ -623,7 +623,7 @@ function countChangedPages(files, dayStr, manifests) {
   return changed + then.size;
 }
 
-async function readAllSnapshotManifests(archiveDir) {
+export async function readAllSnapshotManifests(archiveDir) {
   const daysDir = historyDaysDir(archiveDir);
   const entries = await safeReadDir(daysDir);
   const manifests = [];
@@ -1089,12 +1089,17 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
         keptFiles.push(f);
         if (f.obj) stillReferenced.add(f.obj);
       }
-      // A checkpoint made before a restore also names the files that restore brought back.
-      const added = Array.isArray(m.addedByRestore) ? m.addedByRestore : null;
-      const keptAdded = added && added.filter((x) => x && !snapTargetKeys.has(normKey(x.path)));
-      if (keptFiles.length !== beforeLen || (added && keptAdded.length !== added.length)) {
+      // A checkpoint made before a restore also names the files that restore brought back or made private.
+      const named = {};
+      let unnamed = false;
+      for (const key of ['addedByRestore', 'madePrivateByRestore']) {
+        if (!Array.isArray(m[key])) continue;
+        named[key] = m[key].filter((x) => x && !snapTargetKeys.has(normKey(x.path ?? x)));
+        if (named[key].length !== m[key].length) unnamed = true;
+      }
+      if (keptFiles.length !== beforeLen || unnamed) {
         const { counts, totalBytes } = computeSnapshotCounts(keptFiles);
-        const updated = { ...m, counts, totalBytes, ...(added ? { addedByRestore: keptAdded } : {}), files: keptFiles };
+        const updated = { ...m, counts, totalBytes, ...named, files: keptFiles };
         const fname = m._fileName || `${m.id}.json`;
         await atomicWriteJson(safeResolve(daysDir, fname), updated);
         updatedSnapshots += 1;
