@@ -85,6 +85,7 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
       }
       pen.imageSmoothingEnabled = true; pen.globalAlpha = 1;
     },
+    written: (k) => unit * view.z * 1.5 >= 13 && seen[k] > 0,
     bring(list, free, books) { bring(list.map((k) => [X[k], Y[k]]), free, books, unit); },
     view: () => null, giveBack() {},
   };

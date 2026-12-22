@@ -1,6 +1,7 @@
 // What ui-graph-hosted-a and -b check: inside the app the five graphs behave alike (ui/graphs/hosted.js): choosing, following a link to both of
-// its ends, going back to exactly where you were, letting some stand out, and the keys.
+// its ends, going back to exactly where you were, letting some stand out, and the keys. With your own notes as with the books.
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from '../ui-harness.mjs';
+import { seedNotesGraphFixture } from './notes-graph-fixture.mjs';
 
 const PATIENCE = 100000; // a machine without a graphics card, or a busy one, draws slowly: the wait ends when the thing is there
 // Without a graphics card each frame of a flight takes a good part of a second, so there the camera arrives at once.
@@ -95,8 +96,9 @@ async function behaves(name) {
 
     // Choosing: it comes into the part the app leaves free, and says what it is tied to.
     const id = await page.evaluate(() => {
-      const g = G;
-      const e = g.edges.find(e => e.why) || g.edges[0];
+      const g = G,
+        books = g.edges.filter(e => ![e.source, e.target].some(i => g.nodes[i].id.startsWith('note:')));
+      const e = books.find(e => e.why) || books[0];
       return g.nodes[e.source].id;
     });
     must(await ask({ op: 'go', id }), 'go was refused');
@@ -162,6 +164,39 @@ async function behaves(name) {
 
     must(await ask({ op: 'light', ids: [id] }), 'light was refused');
     must(await ask({ op: 'light', ids: null }), 'light could not be undone');
+
+    // Your notes: chosen, followed and opened like the books, by name and by hand.
+    await ask({ op: 'clear', back: false });
+    await ask({ op: 'whole' });
+    await still();
+    const whole = await view();
+    await ask({ op: 'find', text: 'soundings' });
+    const mine = await page.evaluate(() => last('graph.found').nodes[0]);
+    must(mine?.id === 'note:Navigation/Soundings.md' && mine.by === 'human', `your note is not found: ${JSON.stringify(mine)}`);
+    await ask({ op: 'find', text: '' });
+    must(await ask({ op: 'go', id: mine.id }), 'your note was refused');
+    const own = await page.evaluate(() => last('graph.select').node);
+    must(own.ties.some(t => t.kind === 'links' && t.to.id === 'note:Navigation/Currents.md'), `its links: ${JSON.stringify(own.ties)}`);
+    await still();
+    must((await inFree([mine.id]))[0], 'your note is not in the free part of the window');
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-note.png` });
+    const between = own.ties.find(t => t.kind === 'links');
+    must(await ask({ op: 'link', id: between.id }), 'a link between two notes was refused');
+    await still();
+    must((await inFree([mine.id, between.to.id])).every(Boolean), 'both notes of a link should be in sight');
+    await ask({ op: 'clear', back: true });
+    await still();
+    must(near(await view(), whole), 'not back where you were before you went to your notes');
+    await ask({ op: 'go', id: mine.id });
+    await ask({ op: 'clear', back: false });
+    await still();
+    const spot = await page.evaluate(id => graph().graph.at(G.nodes.findIndex(n => n.id === id)), mine.id);
+    await page.evaluate(() => (heard.length = 0));
+    await page.mouse.click(...spot);
+    await until(id => last('graph.select')?.node?.id === id, mine.id);
+    await page.evaluate(() => graph().focus());
+    await page.keyboard.press('Enter');
+    await until(id => last('graph.open')?.id === id, mine.id);
     must(!errors.length, errors.join(' | '));
   } finally {
     await context.close();
@@ -171,6 +206,7 @@ async function behaves(name) {
 export async function hostedSuite(graphs) {
   try {
     srv = await startRealServer();
+    await seedNotesGraphFixture(srv.archiveDir);
     const second = {
       title: 'Letters from the Salt Marsh',
       author: 'Thomas Aldridge',

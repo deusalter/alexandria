@@ -24,7 +24,7 @@ export const ring = ({ S, C, reduced }) => (notes) => {
     });
     from += span + GAP;
   });
-  let turn = 0, goal = 0, drift = 0, shown = 1, last = '';
+  let turn = 0, goal = 0, drift = 0, shown = 1, last = '', after = null;   // after: what to bring, while the globe comes to rest
   let cx = 0, cy = 0, cz = 3, cc = 9;
   const e1 = [Math.cos(ROLL), Math.sin(ROLL), 0], e2 = [-Math.sin(ROLL) * TILT, Math.cos(ROLL) * TILT, Math.sqrt(1 - TILT * TILT)];
   // a place on the ring in the window: [x, y, how large, seen]
@@ -38,6 +38,20 @@ export const ring = ({ S, C, reduced }) => (notes) => {
   };
   const p = [0, 0, 1, 1], size = Math.max(0.9, Math.min(3.1, 13 / Math.pow(count, 0.36)));
   const back = (a) => Math.sin(a + turn + drift) > 0;
+  // the turn that has the most of these notes in the free part of the window, nearest to its middle
+  function aim({ list, free }) {
+    const now = turn + drift; let best = -Infinity, to = now;
+    for (let q = 0; q < 120; q++) {
+      const t = TAU * q / 120; let score = 0;
+      for (const k of list) {
+        place(angle[k] + t - now, laneR(lane[k]), p);
+        const dx = Math.abs(p[0] - free.x - free.w / 2) / free.w, dy = Math.abs(p[1] - free.y - free.h / 2) / free.h;
+        score += (p[3] ? 1 : 0) + (p[3] && dx < 0.44 && dy < 0.46 ? 2 : 0) + p[2] - dx * 0.8;
+      }
+      if (score > best) { best = score; to = t; }
+    }
+    goal = turn + turnBetween(now, to);
+  }
   function line(pen, R, a0, a1) {
     const steps = Math.max(6, Math.ceil((a1 - a0) / 0.03)); let on = false;
     for (let k = 0; k <= steps; k++) { place(a0 + (a1 - a0) * k / steps, R, p); if (!p[3]) { on = false; continue; } if (on) pen.lineTo(p[0], p[1]); else pen.moveTo(p[0], p[1]); on = true; }
@@ -45,8 +59,9 @@ export const ring = ({ S, C, reduced }) => (notes) => {
   return {
     ink: '#fffaf0', halo: 'rgba(14, 12, 20, .82)', thread: '#fff6df', titleSize: 20,
     font: (px) => `400 ${px}px "La Belle Aurore", "EB Garamond", cursive`,
-    moving: () => Math.abs(goal - turn) > 1e-3,
+    moving: () => !!after || Math.abs(goal - turn) > 1e-3,
     step(dt, wind) {
+      if (after) { aim(after); if ((after.left -= dt) < 0) after = null; }
       if (Math.abs(goal - turn) > 1e-3 && !reduced) turn += (goal - turn) * (1 - Math.exp(-dt / 0.28)); else turn = goal;
       if (!reduced) drift += dt * wind * 0.006;
       const E = C.Ew, d = (v) => -(v[0] * E[0] + v[1] * E[1] + v[2] * E[2]);
@@ -101,11 +116,8 @@ export const ring = ({ S, C, reduced }) => (notes) => {
       });
       pen.globalAlpha = 1;
     },
-    bring(list) {
-      const c = list.reduce((s, k) => [s[0] + Math.cos(angle[k]), s[1] + Math.sin(angle[k])], [0, 0]);
-      goal = turn + turnBetween(turn + drift, FRONT - Math.atan2(c[1], c[0]));
-    },
+    bring(list, free) { after = { list, free, left: 1.2 }; },
     view: () => goal,
-    giveBack: (v) => { if (v !== null) goal = v; },
+    giveBack: (v) => { after = null; if (v !== null) goal = v; },
   };
 };

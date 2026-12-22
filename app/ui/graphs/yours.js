@@ -20,6 +20,7 @@
                             free; world: the notes lie in the books' own world (otherwise all of that is brought into view)
      view(), giveBack(v)    where that is, and back to it
      near(k, x, y)          how far a point is from note k, where a note is not round
+     written(k)             note k is its own name, large enough to be read: it is not written again
      font(px), ink, halo, thread   how you write here */
 import { hosted } from './hosted.js';
 
@@ -288,7 +289,7 @@ export function yours(archive) {
     pen.lineJoin = 'round';
     let written = 0;
     for (const k of new Set(list)) {
-      if (written >= TITLES + 1 || notes.seen[k] < 0.3) continue;
+      if (written >= TITLES + 1 || notes.seen[k] < 0.3 || painter.written?.(k)) continue;
       const first = k === hover || k === mineChosen,
         text = notes.title(k),
         wide = pen.measureText(text).width,
