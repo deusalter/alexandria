@@ -298,35 +298,19 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 
 /* ---------- graph ---------- */
 .page.graph { display: flex; flex-direction: column; height: 100%; }
-.graph-switch { position: relative; }
-.graph-btn { font: 15px var(--f-label); color: var(--ground-ink); padding: 4px 2px; border-bottom: 1px solid currentColor; }
-.graph-switch .menu { left: 0; right: auto; top: 34px; width: 300px; }
-.graph-opt { grid-template-columns: 1fr; }
 .graph-stage { position: relative; flex: 1; min-height: 0; border-top: var(--rule-w) var(--rule-style) var(--rule); }
 /* Selection card for hosted graphs that report clicks (hidden at rest; never always-on text). */
-.graph-sel { position: absolute; left: 24px; bottom: 24px; z-index: 12; pointer-events: auto; width: min(360px, calc(100% - 48px)); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); border: var(--rule-w) solid var(--ink); padding: 14px 16px; box-shadow: 0 10px 28px rgba(0, 0, 0, .24); }
-.graph-sel[hidden] { display: none; }
-.graph-sel .gs-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-.graph-sel .gs-meta { line-height: 1.35; }
-.graph-sel .gs-close { min-width: 28px; min-height: 28px; margin: -4px -6px 0 0; font: 18px/1 var(--f-label); color: var(--ink-soft); }
-.graph-sel .gs-close:hover { color: var(--ink); }
-.graph-sel .gs-title { font-family: var(--f-display); font-size: 24px; line-height: 1.15; margin: 4px 0 4px; color: var(--ink); }
-.graph-sel .gs-sub { margin-top: 2px; }
-.graph-sel .gs-act { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.graph-sel .gs-open { min-height: 30px; padding: 5px 12px; background: var(--accent); color: var(--leaf); font: 600 13px var(--f-label); }
-.graph-sel .gs-alt { min-height: 30px; padding: 5px 10px; border: 1px solid var(--ink); color: var(--ink); font: 13px var(--f-label); }
 /* the one graph frame: outside #main, so it lives on between visits */
 #graph-host { position: fixed; z-index: 0; visibility: hidden; pointer-events: none; background: var(--ground); overflow: hidden; }
 #graph-host.on { visibility: visible; pointer-events: auto; }
-#graph-host .graph-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; opacity: 0; transition: opacity .9s ease; }
+#graph-host .graph-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; opacity: 0; transition: opacity .5s ease; }
 #graph-host[data-state=ready] .graph-frame { opacity: 1; }
 #graph-host .graph-frame[hidden] { display: block; visibility: hidden; }
 /* With the hand open, the graph gives it room instead of lying under it. */
 html[data-surface=graph] body.hand-open .graph-stage { margin-right: 380px; }
 html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 272px; }
-/* The hand's stamp, in the Graph's head row. */
 .legend-btn { text-decoration: underline; text-underline-offset: 3px; }
-.graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .9s ease; }
+.graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .5s ease; }
 #graph-host[data-state=ready] .graph-veil { opacity: 0; }
 .gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; animation: gv-breathe 3.2s ease-in-out infinite; }
 @keyframes gv-breathe { 50% { opacity: .14; } }
@@ -471,7 +455,7 @@ html[data-sub=book] #head .place .sub .sl { display: none !important; }
 #head :focus-visible { outline-color: var(--focus-head, var(--focus, var(--accent))) !important; box-shadow: 0 0 0 4px var(--head-bg) !important; }
 
 /* targets: every control at least 28 px tall */
-#head .tool, .sort, #hand button, .ask-a, .selbar button, .graph-btn, .graph-opt, .open-btn, .ms-link, .theme-opt, .disc-list button, .am-index button { min-height: 28px; }
+#head .tool, .sort, #hand button, .ask-a, .selbar button, .open-btn, .ms-link, .theme-opt, .disc-list button, .am-index button { min-height: 28px; }
 :where(#head) .wordmark { display: inline-flex; align-items: center; min-height: 28px; }
 .sort { padding: 5px 0; }
 
@@ -499,18 +483,10 @@ html[data-sub=book] #head .place .sub .sl { display: none !important; }
 /* the shelf is one Tab stop; arrows choose a book, Enter opens it */
 .shelf:focus-visible { outline-offset: -4px !important; }
 /* the graph chooser: two groups */
-#graph-menu { max-height: calc(100vh - 160px); overflow-y: auto; width: 340px; }
-#graph-menu .gm-h { padding: 10px 16px 4px; color: var(--ink-soft); }
-#graph-menu .gm-h + .graph-opt { margin-top: 0; }
-#graph-menu .graph-opt { padding: 7px 16px; }
-#graph-menu .tn { font-size: 14px; }
-#graph-menu .arr { color: var(--accent); font-size: 10px; vertical-align: 2px; }
-#graph-menu small.of { color: var(--ink-soft); font-weight: 400; }
 /* Prevent older per-theme opacity workarounds from stacking on top of --ink-soft / --ground-soft. */
 html[data-theme] #head .tool .lbl,
 html[data-theme] #theme-menu .theme-opt .tn small,
 html[data-theme] #theme-menu .light-opt small,
-html[data-theme] #graph-menu small.of,
 html[data-theme] .page.memory .modes a,
 html[data-theme] .page.memory .agent-switch a { opacity: 1; }
 /* the key numbers live in Help and in each place's tooltip, not before every name */

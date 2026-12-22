@@ -1485,13 +1485,6 @@ html[data-theme=lucubration] .verdicts .vb {
 }
 
 /* ---------- Graph bar ---------- */
-html[data-theme=lucubration] .graph-btn {
-  font-family: var(--f-label);
-  font-variant-caps: all-small-caps;
-  letter-spacing: .09em;
-  color: var(--ground-ink);
-  border-bottom-color: var(--accent);
-}
 
 /* ---------- Menus, Help, Hand, Stamp, Toast ---------- */
 html[data-theme=lucubration] .menu,
@@ -1688,11 +1681,8 @@ html[data-theme=lucubration] #toast {
   html[data-theme=lucubration] .your-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .verdicts .vb { font-size: calc(14px * var(--ax-scale, 1)); padding: calc(8px * var(--ax-scale, 1)) calc(14px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .xref { font-size: calc(12.5px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .graph-bar .place-title { font-size: calc(36px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .graph-btn { font-size: calc(15px * var(--ax-scale, 1)); }
 }
 
 /* the menus' small words (a graph's theme, "default", the condition names) stay at 4.5:1 or better */
-html[data-theme=lucubration] #graph-menu small,
 html[data-theme=lucubration] #theme-menu small,
 html[data-theme=lucubration] #theme-menu .light-opt small { opacity: 1; color: var(--ink-soft); }

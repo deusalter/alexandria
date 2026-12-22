@@ -241,9 +241,7 @@ html[data-theme=glossa] .find-results {
   box-shadow: none;
 }
 html[data-theme=glossa] #theme-menu .tn small,
-html[data-theme=glossa] #theme-menu .light-opt small,
-html[data-theme=glossa] #graph-menu .tn small,
-html[data-theme=glossa] #graph-menu small.of {
+html[data-theme=glossa] #theme-menu .light-opt small {
   opacity: 1;
   color: var(--gl-pale);
 }
@@ -1266,8 +1264,7 @@ html[data-theme=glossa] [data-conf-band="5"], html[data-theme=glossa] .am-title[
 
 /* ---------- SHARED MEMORY & DISCOVERY BASE ---------- */
 html[data-theme=glossa] .page.memory > .where,
-html[data-theme=glossa] .page.discovery > .where,
-html[data-theme=glossa] .page.graph .graph-bar {
+html[data-theme=glossa] .page.discovery > .where {
   zoom: var(--ax-scale, 1);
 }
 html[data-theme=glossa] .modes,
@@ -2129,12 +2126,6 @@ html[data-theme=glossa] .verdicts .vb {
 }
 
 /* ---------- GRAPH ---------- */
-html[data-theme=glossa] .graph-btn {
-  font-family: var(--f-text);
-  font-variant-caps: all-small-caps;
-  letter-spacing: .12em;
-  border-bottom: 1px solid var(--ink-soft);
-}
 html[data-theme=glossa] .graph-stage {
   border-top: 1px solid var(--ink-soft);
 }

@@ -289,8 +289,8 @@ async function run() {
         page.on('pageerror', (e) => errs.push(e.message));
 
         await page.goto(`http://127.0.0.1:${srvOne.port}/ui/index.html?theme=mordant&nohint&fresh#graph`, { waitUntil: 'load' });
-        await page.waitForSelector('.graph-btn', { timeout: 8000 });
-        await page.locator('.graph-btn').click();
+        await page.waitForSelector('.gfoot-which', { timeout: 8000 });
+        await page.locator('.gfoot-which').click();
         await page.waitForSelector('.mind-menu', { timeout: 4000 });
 
         const menuInfo = await page.evaluate(async () => {

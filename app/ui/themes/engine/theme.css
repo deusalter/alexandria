@@ -346,8 +346,7 @@ html[data-theme=engine] .verdicts .vb {
   padding: calc(8px * var(--ax-scale, 1)) calc(14px * var(--ax-scale, 1));
 }
 html[data-theme=engine] .theme-opt .tn small,
-html[data-theme=engine] #theme-menu .light-opt small,
-html[data-theme=engine] #graph-menu small.of {
+html[data-theme=engine] #theme-menu .light-opt small {
   opacity: 1;
   color: var(--ink-soft);
 }
@@ -1795,21 +1794,8 @@ html[data-theme=engine] .your-verdict .label {
 }
 
 /* ---------- Graph — The Planisphere ---------- */
-html[data-theme=engine] .graph-bar {
-  background: var(--ground);
-}
-html[data-theme=engine] .graph-bar .place-title {
-  font-size: calc(34px * var(--ax-scale, 1));
-}
 html[data-theme=engine] .graph-stage {
   border-top: 1px solid var(--ink);
-}
-html[data-theme=engine] .graph-btn {
-  font-family: var(--f-label);
-  font-variant-caps: all-small-caps;
-  font-size: calc(15px * var(--ax-scale, 1));
-  letter-spacing: .12em;
-  border-bottom: 1px solid var(--ink);
 }
 
 /* ---------- Agent-Arranged Stamp & Banner ---------- */

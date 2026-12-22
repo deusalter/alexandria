@@ -247,15 +247,13 @@ html[data-theme=selvedge] .tool .lbl {
   color: var(--ink-soft);
 }
 html[data-theme=selvedge] .theme-opt .tn small,
-html[data-theme=selvedge] #theme-menu .light-opt small,
-html[data-theme=selvedge] #graph-menu small.of {
+html[data-theme=selvedge] #theme-menu .light-opt small {
   opacity: 1;
   color: var(--ink-soft);
 }
 html[data-theme=selvedge] .fnref,
 html[data-theme=selvedge] .fnmark,
 html[data-theme=selvedge] .he .hw,
-html[data-theme=selvedge] #graph-menu .arr,
 html[data-theme=selvedge] .cat-row.on,
 html[data-theme=selvedge] .err {
   color: var(--accent-ink);
@@ -1733,17 +1731,6 @@ html[data-theme=selvedge] .your-verdict {
 }
 
 /* ── Graph place ─────────────────────────────────────────────────────────── */
-html[data-theme=selvedge] .graph-bar .place-title {
-  font-size: calc(36px * var(--ax-scale, 1));
-}
-html[data-theme=selvedge] .graph-btn {
-  font-family: var(--f-label);
-  font-weight: 600;
-  font-size: calc(13px * var(--ax-scale, 1));
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  border-bottom: 1.5px dashed var(--ink);
-}
 html[data-theme=selvedge] .graph-stage {
   border-top: 1.5px dashed color-mix(in srgb, var(--ink) 40%, transparent);
 }

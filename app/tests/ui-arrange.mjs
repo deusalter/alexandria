@@ -338,7 +338,7 @@ try {
 
     try {
       await page.goto(graphUrl, { waitUntil: 'load' });
-      await page.click('.graph-btn');
+      await page.click('.gfoot-which');
       await page.click('.mind-menu >> text=Uranographia');
 
       await page.waitForFunction(

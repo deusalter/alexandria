@@ -86,7 +86,7 @@ try {
   // 1. Graph opens and draws its default graph
   await runner.check('Graph: opens and draws default graph iframe', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#graph`, { waitUntil: 'load' });
-    await page.waitForSelector('.page.graph .graph-btn', { timeout: 6000 });
+    await page.waitForSelector('.page.graph .gfoot-which', { timeout: 6000 });
     await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 15000 });
     const defaultId = await page.evaluate(() => document.getElementById('graph-host')?.dataset.graph);
     if (!defaultId) throw new Error('Default graph id not set on #graph-host');
@@ -95,7 +95,7 @@ try {
 
   // 2. Chooser switches among all five graphs and each draws
   await runner.check('Graph: chooser switches among all five graphs and each draws', async () => {
-    await page.locator('.graph-btn').click();
+    await page.locator('.gfoot-which').click();
     await page.waitForSelector('.mind-menu button', { timeout: 4000 });
     const names = (await page.locator('.mind-menu button').allTextContents()).join(', ');
     for (const g of FIVE_GRAPHS) {
@@ -108,7 +108,7 @@ try {
     // Visit all five graphs, ending on celestial for the open & arrange checks
     const order = ['cloisonne', 'murmuration', 'pixelfield', 'planet', 'celestial'];
     for (const id of order) {
-      await page.locator('.graph-btn').click();
+      await page.locator('.gfoot-which').click();
       await page.locator('.mind-menu button', { hasText: FIVE_GRAPHS.find(g => g.id === id).name }).click();
       await waitForActiveGraphDrawn(page, id);
     }

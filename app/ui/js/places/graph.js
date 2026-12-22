@@ -89,20 +89,16 @@ function load(gid) {
   hand.redraw();
 }
 function wire(f) {
-  let doc, win;
-  try { doc = f.contentDocument; win = f.contentWindow; } catch (e) { markReady(f); return; }
-  if (!doc || !win) { markReady(f); return; }
-  forwardKeys(win);
-  // Ready when the graph has put up its interface (standalone graphs build for a few seconds after load).
-  const t0 = performance.now();
-  const poll = () => {
-    if (!f.isConnected) return;
-    let ok = false;
-    try { ok = !!(win.graph && typeof win.graph.direct === 'function'); } catch (e) { ok = true; }
-    if (ok || performance.now() - t0 > 15000) setTimeout(() => markReady(f), 350);
-    else setTimeout(poll, 120);
+  forwardKeys(f.contentWindow);
+  // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
+  const cannot = () => [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length);
+  const look = () => {
+    const gid = f.contentWindow && G.gidOf(f.contentWindow);
+    if (!gid || G.frames[gid].ready) return;
+    if (cannot()) markReady(gid);
+    else setTimeout(look, 500);
   };
-  poll();
+  look();
 }
 // ---------- what the drawing says ----------
 let card = null,
@@ -120,7 +116,8 @@ const room = gid => G.post({ type: 'graph.control', op: 'room', right: card ? 24
 window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type === 'graph.ready') {
-    room(G.gidOf(ev.source));
+    const gid = G.gidOf(ev.source);
+    if (gid) markReady(gid);
     return;
   }
   if (!G.shown || !card || ev.source !== G.win()) return;
@@ -134,10 +131,10 @@ window.addEventListener('message', ev => {
     if (hash) go(hash);
   }
 });
-function markReady(f) {
-  const id = Object.keys(G.frames).find(k => G.frames[k].frame === f); if (!id) return;
-  G.frames[id].ready = true;
-  if (G.frame !== f) return;
+function markReady(gid) {
+  G.frames[gid].ready = true;
+  room(gid);
+  if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
 }
 
@@ -246,7 +243,7 @@ export function mount(main) {
   const gid = GRAPHS[arranged] ? arranged : currentGraph();
   const which = h(
     'button',
-    { type: 'button', class: 'mbt graph-btn', onclick: e => openMenu(e.currentTarget, drawings()) },
+    { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
     h('span', { class: 'gn' }, GRAPHS[gid].name),
     h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
   );

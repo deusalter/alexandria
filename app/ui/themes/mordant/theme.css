@@ -323,7 +323,6 @@ html[data-theme=mordant] .page.discovery .explain { font-size: calc(15px * var(-
 html[data-theme=mordant] .page.discovery .your-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.discovery .verdicts .vb { font-size: calc(14px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.graph { --title-size: calc(64px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.graph .graph-btn { font-size: calc(15px * var(--ax-scale, 1)); }
 
 /* the bed */
 .m-bed { position: absolute; inset: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
@@ -356,6 +355,6 @@ html[data-light=night] .m-ground { background: var(--ink-soft); }
 /* the vine climbs in the bitten edge of the plate, so it stands above the plate rather than behind it (at night the plate is opaque) */
 html[data-theme=mordant] .furniture { z-index: 2; pointer-events: none; }
 /* the menus' small words (a graph's theme, "default", the condition names) stay at 4.5:1 or better */
-html[data-theme=mordant] #graph-menu small, html[data-theme=mordant] #theme-menu small { opacity: .85; }
+html[data-theme=mordant] #theme-menu small { opacity: .85; }
 /* by day the madder of your note dates is bitten a shade deeper, so the small capitals read at 4.5:1 */
 html[data-theme=mordant]:not([data-light=night]) .note .nd, html[data-theme=mordant]:not([data-light=night]) #keys th { color: #A93E19; }

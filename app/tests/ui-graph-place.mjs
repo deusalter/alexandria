@@ -42,7 +42,7 @@ try {
   });
   if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
   await at('graph');
-  await page.click('.graph-btn');
+  await page.click('.gfoot-which');
   await page.click('.mind-menu >> text=Uranographia');
   await ready();
   const book = await page.evaluate(() => {

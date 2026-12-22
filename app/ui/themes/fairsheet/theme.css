@@ -1557,8 +1557,7 @@ html[data-theme=fairsheet] #keys {
   font-family: var(--f-label);
 }
 html[data-theme=fairsheet] .theme-opt .tn small,
-html[data-theme=fairsheet] #theme-menu .light-opt small,
-html[data-theme=fairsheet] #graph-menu small.of {
+html[data-theme=fairsheet] #theme-menu .light-opt small {
   opacity: 1;
   color: var(--ink-soft);
 }
@@ -1587,14 +1586,3 @@ html[data-theme=fairsheet] #toast {
 }
 
 /* ── Graph bar ───────────────────────────────────────────────────────────── */
-html[data-theme=fairsheet] .graph-bar {
-  background: var(--ground);
-  border-bottom: 1px solid var(--ink);
-  padding-right: calc(32px * var(--ax-scale, 1));
-}
-html[data-theme=fairsheet] .graph-btn {
-  font-family: var(--f-label);
-  font-style: italic;
-  font-size: calc(15px * var(--ax-scale, 1));
-  color: var(--ink);
-}
