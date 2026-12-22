@@ -1,6 +1,8 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import AdmZip from 'adm-zip';
 import { parseDocument } from 'htmlparser2';
 import {
@@ -21,9 +23,12 @@ import { setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
+  STREAM_THRESHOLD_BYTES,
+  NON_FILE_HASH_SENTINEL,
   SOURCE_DOC_EXTS,
   ANY_DATE_IN_NAME_RE,
   sha256,
+  sha256FileStream,
   decodeStrictUtf8,
   isValidIsoDate,
   parseIsoDateCandidate,
@@ -85,6 +90,34 @@ function safeNotifyArchive(archiveDir) {
     Promise.resolve(notifyArchiveChanged(archiveDir, null)).catch(() => {});
   } catch {
     // Non-fatal if unified archive index is not active
+  }
+}
+
+async function atomicCopyFileStream(srcAbs, destAbs) {
+  const dir = path.dirname(destAbs);
+  await ensureDir(dir);
+  const tmpName = `.${path.basename(destAbs)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const tmpPath = path.join(dir, tmpName);
+  try {
+    await pipeline(fs.createReadStream(srcAbs), fs.createWriteStream(tmpPath));
+    let lastErr = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        await fsp.rename(tmpPath, destAbs);
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+          await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr;
+  } catch (err) {
+    try { await fsp.unlink(tmpPath); } catch {}
+    throw err;
   }
 }
 
@@ -552,19 +585,38 @@ export async function importObsidianVault(
       try {
         recordNotesFolderPrivacy(file.folder, allowAgents);
 
-        const buf = await fsp.readFile(file.absPath);
-        const srcHash = sha256(buf);
-        const decoded = (file.isMarkdown || file.ext === '.txt') ? decodeStrictUtf8(buf) : null;
-        const parsed = file.isMarkdown && decoded?.ok
-          ? parseMarkdown(decoded.text, { fallbackTitle: file.stem || file.name })
-          : null;
-        const fileWords = parsed ? parsed.words : (file.ext === '.txt' && decoded?.ok ? wordCount(decoded.text) : 0);
+        const useStream = !file.isNote || file.size > STREAM_THRESHOLD_BYTES;
+        let buf = null;
+        let srcHash;
+        let decoded = null;
+        let parsed = null;
+        let fileWords = 0;
+
+        if (useStream) {
+          srcHash = await sha256FileStream(file.absPath);
+        } else {
+          buf = await fsp.readFile(file.absPath);
+          srcHash = sha256(buf);
+          decoded = (file.isMarkdown || file.ext === '.txt') ? decodeStrictUtf8(buf) : null;
+          parsed = file.isMarkdown && decoded?.ok
+            ? parseMarkdown(decoded.text, { fallbackTitle: file.stem || file.name })
+            : null;
+          fileWords = parsed ? parsed.words : (file.ext === '.txt' && decoded?.ok ? wordCount(decoded.text) : 0);
+        }
 
         collectNotUnderstood(file, buf, decoded, parsed, notUnderstood);
 
         const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'notes');
         const destAbs = safeResolve(notesRoot, ...file.relPath.split('/'));
         const destRel = `memory/notes/${file.relPath}`;
+
+        const writeDest = async (targetAbs) => {
+          if (useStream) {
+            await atomicCopyFileStream(file.absPath, targetAbs);
+          } else {
+            await atomicWriteFile(targetAbs, buf);
+          }
+        };
 
         if (cls.status === 'same') {
           unchanged += 1;
@@ -580,7 +632,7 @@ export async function importObsidianVault(
           if (file.isMarkdown) importedNotePathsForLinks.add(file.relPath);
         } else if (cls.status === 'conflict') {
           const siblingAbs = await pickConflictSiblingPath(destAbs, today);
-          await atomicWriteFile(siblingAbs, buf);
+          await writeDest(siblingAbs);
           const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
           conflicts.push({
             path: file.relPath,
@@ -600,7 +652,7 @@ export async function importObsidianVault(
               action: 'notes',
               sourceSha256: srcHash,
               destRelPath: destRel,
-              destSha256: existingHash,
+              destSha256: existingHash === NON_FILE_HASH_SENTINEL ? null : existingHash,
               lastConflictCopy: keptRel,
               importedAt: new Date().toISOString(),
             };
@@ -619,7 +671,7 @@ export async function importObsidianVault(
           }
         } else {
           // `new` or `changed`
-          await atomicWriteFile(destAbs, buf);
+          await writeDest(destAbs);
           if (cls.status === 'changed') updated += 1;
           else copied += 1;
 

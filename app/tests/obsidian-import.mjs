@@ -750,6 +750,51 @@ async function run() {
       assert.equal(byPath.get('Manuscript/Salt')?.suggest, 'manuscript', 'Numbered chapters with created: front matter must suggest manuscript');
       assert.equal(byPath.get('Manuscript/Salt')?.chapters?.length, 3);
     });
+
+    await check('hardening: ..x inside archive refused, EISDIR destination handled as conflict, damaged manifest gives 400, non-UTF-8 reported in dry run', async () => {
+      const hArchive = path.join(tmpRoot, 'hardening-archive');
+      const hVault = path.join(tmpRoot, 'hardening-vault');
+      await fsp.mkdir(hArchive, { recursive: true });
+      await fsp.mkdir(hVault, { recursive: true });
+
+      // 1. `<archive>/..x` must be rejected with 400
+      const dotDotChild = path.join(hArchive, '..x');
+      await fsp.mkdir(dotDotChild, { recursive: true });
+      const dotErr = await dryRunObsidianVault(hArchive, { vaultPath: dotDotChild }).then(() => null, (e) => e);
+      assert.equal(dotErr?.statusCode, 400);
+
+      // 2. Destination directory collision at memory/notes/Home.md/ -> conflict, not EISDIR
+      await writeFixture(hVault, 'Home.md', '# Home\n\nContent.\n');
+      await writeFixture(hVault, 'BadUtf8.md', Buffer.from([0xff, 0xfe, 0x00, 0x01]));
+      await fsp.mkdir(path.join(hArchive, 'memory', 'notes', 'Home.md'), { recursive: true });
+
+      const dry = await dryRunObsidianVault(hArchive, { vaultPath: hVault });
+      const rootFolder = dry.folders.find((f) => f.path === '');
+      assert.equal(rootFolder?.conflict, 1, 'Directory at destination path must classify as conflict');
+      assert.ok(
+        dry.notUnderstood?.some((x) => x.path === 'BadUtf8.md' && x.kind === 'non-utf8'),
+        'Non-UTF-8 markdown file reported in dry run notUnderstood'
+      );
+
+      const rep = await importObsidianVault(hArchive, {
+        vaultPath: hVault,
+        folders: [{ path: '', action: 'notes', allowAgents: false }],
+      });
+      assertAccounting(rep, 'hardening import');
+      assert.equal(rep.conflicts.length, 1);
+      assert.equal(rep.conflicts[0].reason, 'destination-is-directory');
+      assert.ok(rep.conflicts[0].kept.startsWith('memory/notes/Home (from Obsidian '));
+      assert.equal(rep.errors.length, 0);
+
+      // 3. Damaged imports/obsidian.json gives clean 400 plain sentence
+      await writeFixture(hArchive, 'imports/obsidian.json', '{bad json');
+      const dmgErr = await dryRunObsidianVault(hArchive, { vaultPath: hVault }).then(() => null, (e) => e);
+      assert.equal(dmgErr?.statusCode, 400);
+      assert.match(dmgErr?.message || '', /damaged/i);
+
+      closeNoteIndex(hArchive);
+      closeArchiveIndex(hArchive);
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(archiveDir);
