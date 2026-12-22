@@ -105,6 +105,7 @@ try {
   await runner.check('a day of the daybook has earlier days too, without what stands above it in its file', async () => {
     await goTo('#human-memory');
     await page.locator('.db-day[data-id="h-2026-12-10"] .db-then').press('Enter');
+    await page.getByRole('menuitem', { name: 'Earlier days' }).press('Enter');
     await page.waitForSelector('.tw-fork');
     must((await page.textContent('.tw-head h1')) === '10 December 2026', await page.textContent('.tw-head h1'));
     must((await page.locator('.tw-side').allTextContents()).join('|') === 'Nine boats went out.|Seven boats went out.', (await page.locator('.tw-side').allTextContents()).join('|'));

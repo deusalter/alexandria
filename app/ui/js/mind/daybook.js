@@ -10,6 +10,8 @@ import { keeps } from './keeping.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
+import { openMenu } from '../menu.js';
+import { offer, useAsTemplate } from './templates.js';
 import { twoOfDay, versionHref } from '../versions.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -170,7 +172,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     );
     last = x.date;
     const yoursId = x.id === 'today' ? own?.id : x.m && isYours(x.m) && x.id;
-    if (yoursId) row.firstChild.append(h('a', { class: 'db-then', href: daysHref(yoursId), 'aria-label': 'Earlier days' }, 'Earlier'));
+    if (yoursId) row.firstChild.append(dayMenu(yoursId));
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
@@ -387,6 +389,20 @@ function inBook(a, alone) {
   return row;
 }
 
+/** What can be done with a day of yours, where its weekday stands. */
+function dayMenu(id) {
+  const copy = () =>
+    opened(id).then(
+      k => useAsTemplate('day', { name: '', content: k.text }), // its title is its date, which names no template
+      e => toast(e.message),
+    );
+  const items = [
+    { label: 'Earlier days', act: () => go(daysHref(id)) },
+    { label: 'Use as a template', act: copy },
+  ];
+  return h('button', { type: 'button', class: 'db-then', 'aria-label': 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, '▾');
+}
+
 /** Today is always open to be written on. Its file is made with the first words. */
 function writeToday(P, has) {
   const today = iso();
@@ -397,14 +413,39 @@ function writeToday(P, has) {
   if (made) fresh = { date: today, text: '', id: made.id }; // everything in it was taken out again
   fresh ||= { date: today, text: '' };
   const f = fresh;
-  const box = h('textarea', { class: 'mk-you db-write', rows: 3, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
-  box.value = f.text;
+  const box = h('textarea', { class: 'mk-you db-write', rows: 1, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
+  box.value = f.text || f.given || ''; // given: what a template wrote, kept in a file once you write on it
   const fit = () => {
     box.style.height = 'auto';
     box.style.height = box.scrollHeight + 'px';
   };
+  const names = offer('day', {
+    start: !made && !box.value,
+    empty: () => !box.value.trim(),
+    vars: () => ({ date: today }),
+    give: (text, at, own) => {
+      f.given = box.value = text;
+      fit();
+      names.sync();
+      if (own) return;
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(at, at);
+    },
+    back: () => box.focus(),
+  });
+  box.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && box.value && box.value === f.given) {
+      e.preventDefault();
+      box.value = '';
+      box.dispatchEvent(new Event('input'));
+    }
+  });
   box.addEventListener('input', () => {
     fit();
+    names.sync();
+    if (!box.value) f.given = null;
+    if (!f.id && box.value === f.given) return void (f.text = '');
     f.text = box.value;
     if (kept.has(f.id)) return write(f.id, f.text);
     if (f.id)
@@ -418,7 +459,7 @@ function writeToday(P, has) {
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, 700);
   });
-  return box;
+  return h('div', { class: 'db-new' }, box, names);
 }
 /** Puts the cursor where today is written. */
 export function toToday(P) {

@@ -1,0 +1,180 @@
+/* Your templates (#human-memory/templates), and one of them as the page it is, written like any other. */
+import { api } from '../archive.js';
+import { h } from '../dom.js';
+import { openMenu } from '../menu.js';
+import { toast } from '../pieces.js';
+import { go, replace } from '../router.js';
+import { plain } from './daybook.js';
+import { keeps } from './keeping.js';
+import { opening, nowOpen } from './folders.js';
+import { sheet } from './sheet.js';
+import { KINDS, TEMPLATES, toTemplate } from './templates.js';
+import { failed, sayUndo } from './undo.js';
+
+const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
+const beginning = t => opening(t.page.replace(/^---[\s\S]*?\n(---|\.\.\.)\s*/, '').replace(/\{\{[^}]*\}\}/g, '').replace(/\s+/g, ' ').trim().slice(0, 140));
+
+export async function templates(P, path, naming) {
+  if (path) return one(P, path, naming);
+  let all;
+  try {
+    all = (await api('GET', '/api/templates')).templates;
+  } catch (e) {
+    return failed(e);
+  }
+  if (!P.page.isConnected) return;
+  const row = (t, every) =>
+    h(
+      'a',
+      { class: 'fp-row', href: toTemplate(t.id) },
+      h('span', { class: 'fp-when' }),
+      h(
+        'span',
+        null,
+        h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null),
+        h('span', { class: 'fp-opening' }, beginning(t)),
+      ),
+    );
+  P.leaf.append(
+    h(
+      'div',
+      { class: 'fp scroller' },
+      h('h1', { class: 'ns-title' }, all.length ? 'Templates' : 'No templates yet'),
+      KINDS.map(([kind, name, every]) => {
+        const some = all.filter(t => t.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
+        return some.length ? [h('h2', { class: 'tp-kind' }, name), some.map(t => row(t, every))] : null;
+      }),
+    ),
+  );
+}
+
+async function one(P, path, naming) {
+  let t;
+  try {
+    t = (await api('GET', file(path))).template;
+  } catch (e) {
+    if (!P.page.isConnected) return;
+    P.leaf.append(
+      h('div', { class: 'mind-empty' }, h('p', null, e.status === 404 ? 'This template is not here any more.' : 'This template could not be read.'), h('a', { class: 'mbt main big', href: TEMPLATES }, 'Templates')),
+    );
+    return;
+  }
+  if (!P.page.isConnected) return;
+  const every = KINDS.find(k => k[0] === t.kind)[2];
+  let saved = t.page,
+    timer = null,
+    turn = Promise.resolve();
+  const title = h('textarea', { class: 'ns-title', rows: 1, 'aria-label': 'Name of the template', placeholder: t.name, 'data-kept': 'yes' });
+  title.value = t.name;
+  const fit = () => {
+    title.style.height = '0';
+    title.style.height = title.scrollHeight + 'px';
+  };
+  const body = sheet({ text: t.page, ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, 700))) });
+  const inTurn = act => (turn = turn.then(act).catch(failed));
+  const save = () => (clearTimeout(timer), inTurn(write));
+  const put = more => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }).then(r => (t = r.template));
+  async function write() {
+    const page = body.text();
+    if (page === saved) return;
+    try {
+      await put({ page });
+      saved = page;
+    } catch (e) {
+      if (e.status !== 409 && e.status !== 404) {
+        toast('Not saved yet. Trying again.');
+        timer = setTimeout(save, 4000);
+        return;
+      }
+      // Changed or gone somewhere else: what you wrote becomes a template of its own beside it.
+      await api('POST', '/api/templates', { name: `${t.name} (yours)`, kind: t.kind, content: page });
+      saved = page;
+      toast('This template changed somewhere else. What you wrote is beside it.', 8000);
+      if (nowOpen() === P) go(TEMPLATES, { replace: true });
+    }
+  }
+  const rename = () =>
+    inTurn(async () => {
+      const name = title.value.trim();
+      if (!name || name === t.name) return void ((title.value = t.name), fit());
+      const was = t.id;
+      try {
+        await put({ name });
+      } catch (e) {
+        toast(e.status === 409 ? `There is already a template called ${name}.` : e.message);
+      }
+      title.value = t.name;
+      fit();
+      if (t.id !== was && nowOpen() === P) replace(toTemplate(t.id));
+    });
+  title.addEventListener('input', fit);
+  title.addEventListener('blur', rename);
+  title.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
+      e.preventDefault();
+      body.start();
+    } else if (e.key === 'Escape') {
+      title.value = t.name;
+      title.blur();
+    }
+  });
+  const trash = async () => {
+    await save();
+    try {
+      const gone = await api('DELETE', file(t.id));
+      if (nowOpen() === P) go(TEMPLATES, { replace: true });
+      sayUndo('In the trash.', async () => {
+        const back = await api('POST', '/api/templates/restore', { id: gone.trashedTo });
+        go(toTemplate(back.template.id));
+      });
+    } catch (e) {
+      failed(e);
+    }
+  };
+  const always = () =>
+    inTurn(async () => {
+      await write();
+      await put({ isDefault: !t.isDefault });
+    });
+  const more = h(
+    'button',
+    {
+      type: 'button',
+      class: 'nc-more',
+      'aria-label': 'This template',
+      onclick: e =>
+        openMenu(
+          e.currentTarget,
+          [
+            ...(every ? [{ label: `Start ${every.toLowerCase()} with this`, on: t.isDefault, act: always }] : []),
+            { label: 'Move to the trash', act: trash },
+          ],
+          { label: 'This template' },
+        ),
+    },
+    '▾',
+  );
+  const scroll = h('div', { class: 'ns scroller' }, h('header', { class: 'ns-head' }, title, more), h('div', { class: 'ns-body' }, body.el));
+  P.leaf.append(scroll);
+  fit();
+  document.fonts.ready.then(fit);
+  if (naming) {
+    title.focus({ preventScroll: true });
+    title.select();
+  }
+  const safe = () => body.text() === saved;
+  const done = keeps(() => save().then(safe));
+  const leaving = e => {
+    if (safe()) return;
+    save();
+    e.preventDefault();
+  };
+  addEventListener('beforeunload', leaving);
+  P.stop.push(async () => {
+    body.close();
+    body.destroy();
+    await save();
+    done();
+    removeEventListener('beforeunload', leaving);
+  });
+}

@@ -11,7 +11,7 @@ let toastTimer = null;
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
 export function toast(msg, ms = 2600, action = null) {
   const t = document.getElementById('toast'), hide = () => { t.hidden = true; };
-  t.replaceChildren(msg, ...(action ? [h('button', { type: 'button', onclick: () => { hide(); action.run(); } }, action.label)] : [])); t.hidden = false;
+  t.replaceChildren(msg, ...[].concat(action || []).map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false;
   const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.matches(':hover, :focus-within') ? wait() : hide()), ms); };
   wait();
 }

@@ -13,6 +13,7 @@ import { openMenu } from '../menu.js';
 import { renderEmbed } from './embed.js';
 import { pages } from './pdf.js';
 import { sheet } from './sheet.js';
+import { KINDS, offer, useAsTemplate } from './templates.js';
 import { failed } from './undo.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
@@ -55,6 +56,7 @@ export async function note(P, at) {
     saved = n.content,
     busy = null,
     timer = null,
+    given = null, // what a template wrote into a new note: there is no file until you write
     untitled = !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
   const web = s => /^(https?|mailto):/i.test(s);
   const plain = s => {
@@ -130,6 +132,7 @@ export async function note(P, at) {
         baseCtx: ctx,
       }),
     up: () => title.focus(),
+    down: () => names.first(),
   };
   const title = h('textarea', {
     class: 'ns-title',
@@ -148,6 +151,7 @@ export async function note(P, at) {
     text: n.content,
     ctx,
     onChange: () => {
+      names.sync();
       clearTimeout(timer);
       timer = setTimeout(save, 700);
     },
@@ -165,6 +169,20 @@ export async function note(P, at) {
         }));
     },
   });
+
+  const names = offer('note', {
+    start: !P.path,
+    empty: () => !body.text().trim(),
+    vars: () => ({ title: title.value.trim(), folder: P.folder, date: iso() }),
+    give: (text, at, own) => {
+      if (!P.path) given = text;
+      body.fill(text, own && title.value ? null : at); // a name being typed is left alone
+      names.sync();
+    },
+    back: () => body.start(),
+  });
+  /** Nothing of yours is on the page. */
+  const blank = text => !text.trim() || text === given;
 
   // One thing at a time: a save waits for a rename that is under way, and the other way round.
   let under = 0, // how many are under way
@@ -248,7 +266,7 @@ export async function note(P, at) {
   /** The first words of a new note make its file. */
   async function make(text) {
     const name = fileName(title.value);
-    if (!text.trim() && !name) return;
+    if (blank(text) && !name) return;
     const post = title => api('POST', '/api/notes/file', { folder: P.folder, title, content: text });
     let made;
     try {
@@ -289,7 +307,7 @@ export async function note(P, at) {
         body
           .text()
           .split('\n')
-          .find(l => l.trim() && !l.startsWith('---')) || ''
+          .find(l => l.trim() && !l.startsWith('---') && !given?.split(/\r?\n/).includes(l)) || ''
       )
         .replace(/[#*_>[\]`]/g, '')
         .trim()
@@ -353,23 +371,33 @@ export async function note(P, at) {
           type: 'button',
           class: 'nc-more',
           'aria-label': 'This note',
-          onclick: e =>
-            openMenu(e.currentTarget, [
+          onclick: e => {
+            const button = e.currentTarget,
+              asTemplate = kind => P.save().then(() => {
+                const own = P.path && !/^Untitled( \d+)?$/.test(stem(P.path)) ? stem(P.path) : '';
+                return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
+              });
+            openMenu(button, [
               {
                 label: 'Move',
                 act: () => P.save().then(() => P.path && startMoving(P.path)),
               },
               ...(P.path ? [{ label: 'Earlier days', act: () => P.save().then(() => go(daysHref('memory/notes/' + P.path))) }] : []),
               {
+                label: 'Use as a template',
+                act: () => openMenu(button, KINDS.map(([kind, label]) => ({ label, act: () => asTemplate(kind) })), { label: 'Use as a template' }),
+              },
+              {
                 label: 'Move to the trash',
                 act: () => P.save().then(() => (P.path ? throwAway(P.path, toFolder(P.folder)) : go(toFolder(P.folder)))),
               },
-            ], { label: 'This note' }),
+            ], { label: 'This note' });
+          },
         },
         '▾',
       ),
     ),
-    h('div', { class: 'ns-body' }, body.el),
+    h('div', { class: 'ns-body' }, body.el, names),
   );
   P.leaf.append(scroll);
   fit();
@@ -389,7 +417,7 @@ export async function note(P, at) {
     left = true;
     if (safe()) finish(); // or it goes on trying, and the window waits for it
   });
-  const safe = () => (P.path ? body.text() === saved : !body.text().trim() && !fileName(title.value));
+  const safe = () => (P.path ? body.text() === saved : blank(body.text()) && !fileName(title.value));
   const done = keeps(() => inTurn(rename).then(named => named !== false && safe()));
   /* The window closes: the last words go with it, or it waits for them. */
   const leaving = e => {

@@ -1,0 +1,131 @@
+#!/usr/bin/env node
+// UI test: templates. Made from an ordinary page, used from the names under an empty one, with the files as the judge.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+let srv = null,
+  browser = null;
+
+try {
+  srv = await startRealServer();
+  const notes = path.join(srv.archiveDir, 'memory', 'notes'), days = path.join(srv.archiveDir, 'memory', 'yours'), tpl = path.join(srv.archiveDir, 'templates');
+  fs.mkdirSync(notes, { recursive: true });
+  fs.writeFileSync(path.join(notes, 'Field walk.md'), '---\nid: n-1\ntags: [field]\n---\n\n## Seen\n\n\n## Heard\n ^abc\n');
+  const list = dir => { try { return fs.readdirSync(dir).filter(x => !x.startsWith('.')).sort(); } catch { return []; } };
+  const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
+  const until = (fn, what) => waitForCondition(async () => fn(), what).catch(e => { throw new Error(e.message + ' | notes ' + list(notes).map(f => f + '=' + JSON.stringify(read(notes, f))).join() + ' | days ' + list(days).map(f => JSON.stringify(read(days, f))).join() + ' | tpl/day ' + list(path.join(tpl, 'day')).map(f => f + '=' + JSON.stringify(read(tpl, 'day', f))).join()); });
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`).then(() => page.reload());
+  const name = n => page.getByRole('navigation', { name: 'Templates' }).getByRole('button', { name: n });
+  const item = n => page.locator('.menu-list button', { hasText: n }).first();
+  const focused = () => page.evaluate(() => document.activeElement.textContent || document.activeElement.value);
+
+  await runner.check('an ordinary note becomes a template by two presses of Enter, without what names that note', async () => {
+    await at('/n/Field%20walk.md');
+    await page.locator('.ns-head .nc-more').press('Enter');
+    await item('Use as a template').press('Enter');
+    must((await focused()) === 'Notes', 'the focus is not on Notes: ' + await focused());
+    await page.keyboard.press('Enter');
+    await until(() => read(tpl, 'note', 'Field walk.md') === '---\ntags: [field]\n---\n\n## Seen\n\n\n## Heard\n', 'the template is not the page without its id');
+    must((await page.textContent('#toast')).includes('Field walk is a template'), await page.textContent('#toast'));
+    must(read(notes, 'Field walk.md').includes('id: n-1'), 'the note itself was changed');
+  });
+
+  await runner.check('its name lies under a new note; choosing it fills the page and makes no file until you write', async () => {
+    await at('/new');
+    await name('Field walk').waitFor();
+    await page.locator('.ns-title').press('Enter'); // into the page
+    await page.keyboard.press('ArrowDown');
+    must((await focused()) === 'Field walk', 'Down did not reach the names: ' + await focused());
+    await page.keyboard.press('ArrowUp');
+    await page.locator('.ns-body .md-edit').waitFor();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.locator('.ns-body h3', { hasText: 'Heard' }).or(page.locator('.ns-body .md-edit')).first().waitFor();
+    must(!(await name('Field walk').isVisible()), 'the names stayed over a filled page');
+    must(list(notes).join() === 'Field walk.md', 'a file was made before you wrote: ' + list(notes));
+    // Ctrl+Z takes it back, and the names return
+    await page.keyboard.press('Control+z');
+    await name('Field walk').waitFor();
+    await name('Field walk').click();
+    await page.keyboard.type(' the tide');
+    await until(() => list(notes).length === 2, 'writing on it made no file');
+    const made = list(notes).find(f => f !== 'Field walk.md');
+    await until(() => read(notes, made).includes('the tide') && read(notes, made).includes('## Heard'), 'the words are not in the file');
+  });
+
+  await runner.check('today takes a day template, and is kept only once you write on it', async () => {
+    fs.mkdirSync(path.join(tpl, 'day'), { recursive: true });
+    fs.writeFileSync(path.join(tpl, 'day', 'Morning.md'), 'Weather: {{cursor}}\nRead:\n');
+    await at('');
+    await name('Morning').click();
+    const box = page.locator('.db-write');
+    await page.waitForFunction(() => document.querySelector('.db-write').value === 'Weather: \nRead:\n');
+    must(!list(days).length, 'a day was written before you wrote: ' + list(days));
+    await page.keyboard.press('Control+z');
+    must((await box.inputValue()) === '', 'Ctrl+Z did not take it back');
+    await name('Morning').click();
+    await page.keyboard.type('fog');
+    await until(() => list(days).length === 1 && read(days, list(days)[0]).includes('Weather: fog\nRead:'), 'the day was not kept');
+  });
+
+  await runner.check('a day becomes a template that opens with its name ready to type', async () => {
+    await at('');
+    await page.locator('.db-day.today .db-then').press('Enter');
+    await item('Use as a template').press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/templates/day/'));
+    await page.locator('textarea.ns-title').waitFor();
+    await page.waitForFunction(() => document.activeElement.matches('textarea.ns-title') && document.activeElement.selectionEnd > 0);
+    await page.keyboard.type('Log');
+    await page.keyboard.press('Enter');
+    await until(() => list(path.join(tpl, 'day')).join() === 'Log.md,Morning.md', 'not renamed: ' + list(path.join(tpl, 'day')));
+    must(read(tpl, 'day', 'Log.md').includes('Weather: fog'), 'the words did not come');
+    await page.goBack();
+    await page.waitForSelector('.db-day.today');
+  });
+
+  await runner.check('one template starts every note; the Templates page marks it', async () => {
+    await at('/templates');
+    must((await page.locator('.tp-kind').allTextContents()).join() === 'Notes,Days', 'kinds: ' + await page.locator('.tp-kind').allTextContents());
+    await page.locator('a.fp-row', { hasText: 'Field walk' }).click();
+    await page.locator('.ns-head .nc-more').press('Enter');
+    await item('Start every note with this').press('Enter');
+    await until(() => read(tpl, 'note', 'Field walk.md').includes('default: true'), 'not chosen');
+    await at('/templates');
+    await page.getByRole('img', { name: 'Every note' }).waitFor();
+    const before = list(notes).length;
+    await at('/new');
+    await page.locator('.ns-body', { hasText: 'Seen' }).or(page.locator('.ns-body .md-edit')).first().waitFor();
+    await page.waitForFunction(() => /Heard/.test(document.querySelector('.ns-body')?.innerText || document.querySelector('.md-edit')?.value || ''));
+    await at('');
+    must(list(notes).length === before, 'a note was kept that nobody wrote');
+  });
+
+  await runner.check('a template goes to the trash and comes back to its own kind', async () => {
+    await at('/templates/day/Log.md');
+    await page.locator('.ns-head .nc-more').press('Enter');
+    await item('Move to the trash').press('Enter');
+    await until(() => list(path.join(tpl, 'day')).join() === 'Morning.md', 'still there');
+    await at('/trash');
+    await page.locator('.tr-row', { hasText: 'Log' }).getByRole('button', { name: 'Put back' }).click();
+    await until(() => list(path.join(tpl, 'day')).join() === 'Log.md,Morning.md', 'not put back');
+  });
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

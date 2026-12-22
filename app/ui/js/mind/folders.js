@@ -126,7 +126,7 @@ export function column(P) {
         P.find,
         b('New', () => newNote(P), '', { title: 'New note (N)' }),
       );
-  P.col.append(top, list, h('div', { class: 'nc-foot' }, h('a', { class: 'mbt', href: HOME + '/movein' }, 'Move in'), h('a', { class: 'mbt', href: HOME + '/trash' }, 'Trash')));
+  P.col.append(top, list, h('div', { class: 'nc-foot' }, h('a', { class: 'mbt', href: HOME + '/movein' }, 'Move in'), h('a', { class: 'mbt', href: HOME + '/templates' }, 'Templates'), h('a', { class: 'mbt', href: HOME + '/trash' }, 'Trash')));
   const entry = n =>
     h(
       'a',
@@ -505,9 +505,12 @@ export async function contents(P) {
 
 // ---------- the trash ----------
 export async function trash(P) {
-  const got = await api('GET', '/api/notes/trash').catch(() => ({ items: [] }));
+  const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
   if (!P.page.isConnected) return;
-  const { items } = got;
+  const items = [
+    ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
+    ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
+  ].sort((a, b) => b.at - a.at);
   P.leaf.append(
     h(
       'div',
@@ -517,11 +520,11 @@ export async function trash(P) {
         h(
           'div',
           { class: 'tr-row' },
-          h('span', null, stem(t.originalPath)),
-          h('i', null, parent(t.originalPath)),
+          h('span', null, t.name),
+          h('i', null, t.from),
           b('Put back', async () => {
             try {
-              await api('POST', '/api/notes/trash/restore', { id: t.id });
+              await api('POST', t.back, { id: t.id });
               forget();
               redraw();
             } catch (e) {
