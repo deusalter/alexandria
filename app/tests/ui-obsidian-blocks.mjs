@@ -28,7 +28,7 @@ const showcaseMd = [
   'related: "[[Companion]]"',
   'summary: >',
   '  First folded line',
-  '  second folded line',
+  '  second folded line, long enough to go on into another line of the page however wide the page is, and then some more',
   'meta:',
   '  author: Linnea',
   '  edition: 2',
@@ -111,7 +111,7 @@ try {
     must((await foldBtn.getAttribute('aria-expanded')) === 'true', 'aria-expanded should become true');
     must((await page.locator('.md-edit').count()) === 0, 'toggling a callout must not open raw editor');
 
-    const expanded = page.locator('.md-call[data-callout="tip"][data-callout-raw="hint"]');
+    const expanded = page.locator('.md-call[data-callout="tip"][data-callout-raw="hint"][data-tone="good"]');
     must((await expanded.count()) === 1, 'hint alias did not normalize to tip');
     must(await expanded.locator('.md-call-body').isVisible(), '+ callout should start visible');
     await expanded.locator('.md-call-toggle').click();
@@ -119,6 +119,12 @@ try {
 
     // File on disk must be 100% untouched by folding/unfolding
     must(fs.readFileSync(noteFile, 'utf8') === before, 'toggling callouts rewrote the file');
+  });
+
+  await runner.check('the name of a property stays on one line when its value does not', async () => {
+    const [key, value] = await page.locator('.md-prop').filter({ hasText: 'second folded line' }).evaluate(el => [el.querySelector('.md-prop-key'), el].map(x => x.getBoundingClientRect().height));
+    must(value > key * 1.5, 'the value does not wrap: ' + value);
+    must(key < 30, 'the name is broken into lines: ' + key);
   });
 
   await runner.check('nested callouts render inside outer callout and ticking a nested task changes only that character', async () => {

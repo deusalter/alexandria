@@ -182,7 +182,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .sheet > :is(h2, h3, .n1, .n2):not(:first-child) { margin-top: var(--s-5); }
 .mind .sheet > :is(h2, h3, h4, .md-edit.is-head) + * { margin-top: var(--s-2); }
 .wl { color: inherit; text-decoration: underline; text-decoration-color: var(--p-you); text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.wl.new { text-decoration-style: dotted; }
+.wl.new, .md-embed[data-kind="missing"] > .wl { text-decoration-style: dotted; }
 .wl:hover { text-decoration-thickness: 2px; }
 .sheet a:not(.wl) { color: inherit; text-decoration-color: var(--ink-soft); text-underline-offset: 3px; }
 .sheet ul, .sheet ol { margin: 0; padding-left: 1.4em; }
@@ -209,10 +209,10 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet blockquote.md-call[data-tone="care"] { border-left-style: dashed; }
 .sheet blockquote.md-call[data-tone="bad"] { border-left-width: 6px; padding-left: calc(var(--s-4) - 5px); }
 .sheet blockquote.md-call[data-tone="quote"] { border-left-color: transparent; }
-.md-call[data-tone="quote"] > .md-call-body { font-style: italic; }
+.md-call[data-tone="quote"] > .md-call-body { font-style: italic; } .md-call-body .md-call:not([data-tone="quote"]) { font-style: normal; }
 .md-call:is([data-tone="good"], [data-tone="care"], [data-tone="bad"]) > :is(.md-call-name, .md-call-head) { color: var(--tone); }
 .md-call-head { display: flex; align-items: center; }
-.md-call-toggle { display: inline-flex; align-items: center; gap: var(--s-2); padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
+.md-call-toggle { display: inline-flex; align-items: center; min-height: calc(28 * var(--u)); gap: var(--s-2); padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
 .md-call-chev { font-size: .85em; color: var(--ink-soft); }
 .md-call-toggle[aria-expanded="false"] .md-call-chev::after { content: '▸'; }
 .md-call-toggle[aria-expanded="true"] .md-call-chev::after { content: '▾'; }
@@ -225,9 +225,10 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet mark { background: color-mix(in srgb, var(--p-you) 18%, transparent); color: inherit; }
 .sheet img { max-width: 100%; height: auto; display: block; }
 .md-embed[data-kind="note"], .md-embed[data-kind="heading"], .md-embed[data-kind="block"], .md-embed[data-kind="pdf"] { display: block; margin: var(--s-3) 0; padding: var(--s-3) 0; border-block: 1px solid color-mix(in srgb, var(--ink) 24%, transparent); }
-.sheet .md-embed-from { display: inline-block; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); color: inherit; text-decoration: none; border: 0; margin-bottom: var(--s-2); }
+.sheet .md-embed:where([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) > .md-embed-from { display: inline-block; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); color: inherit; text-decoration: none; border: 0; margin-bottom: var(--s-2); }
 .md-embed-from:hover { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .2em; }
 .md-embed-body > * + * { margin-top: .5em; }
+.md-embed-body .md-embed:is([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) { margin-left: var(--s-4); }
 .md-embed[data-kind="pdf"] > .md-embed-body { max-height: 520px; overflow-y: auto; }
 .md-embed[data-kind="image"] { display: inline-block; max-width: 100%; }
 .md-table { overflow-x: auto; }
@@ -236,7 +237,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-table th { font: var(--t-2)/1.5 var(--f-label); color: var(--ink-soft); }
 .md-front { font: var(--t-2)/1.5 var(--f-label); color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin-bottom: var(--s-4); }
 .md-front[hidden], .md-props:empty { display: none; }
-.md-prop { display: inline-flex; gap: var(--s-2); align-items: baseline; }
+.md-prop { display: inline-flex; gap: var(--s-2); align-items: baseline; } .md-prop-key { flex: none; max-width: 14em; }
 .md-front i { font-style: normal; }
 .md-front span { color: var(--ink); }
 .md-front span i { color: var(--ink-soft); }
