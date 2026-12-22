@@ -12,7 +12,21 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATH = path.resolve(HERE, 'client-runtime.js');
 
 let cachedRuntimeSource = null;
-const graphScriptCache = new Map(); // archiveDir -> { rev, script }
+const GRAPH_SCRIPT_TTL_MS = 30000;
+let graphScriptCache = null; // { dir, sig, script, timer }
+
+function setGraphScriptCache(dir, sig, script) {
+  if (graphScriptCache && graphScriptCache.timer) {
+    clearTimeout(graphScriptCache.timer);
+  }
+  const timer = setTimeout(() => {
+    if (graphScriptCache && graphScriptCache.dir === dir && graphScriptCache.sig === sig) {
+      graphScriptCache = null;
+    }
+  }, GRAPH_SCRIPT_TTL_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  graphScriptCache = { dir, sig, script, timer };
+}
 
 function getRuntimeSource() {
   if (cachedRuntimeSource === null) {
@@ -311,9 +325,8 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
       ? crypto.createHash('sha1').update(discPayload).digest('hex').slice(0, 12)
       : '';
     const cacheSig = `${currentRev}:${discHash}`;
-    const memHit = graphScriptCache.get(resolvedDir);
-    if (memHit && memHit.sig === cacheSig) {
-      return memHit.script;
+    if (graphScriptCache && graphScriptCache.dir === resolvedDir && graphScriptCache.sig === cacheSig) {
+      return graphScriptCache.script;
     }
     const data = await buildCorpusData(archiveDir, { includeBlocks: false, includeTexts: false });
     const runtime = getRuntimeSource();
@@ -342,11 +355,7 @@ ${graphSource}
   if (typeof module !== 'undefined' && module.exports) module.exports = A;
 })(typeof window !== 'undefined' ? window : globalThis);
 `;
-    if (graphScriptCache.size >= 4) {
-      const oldestKey = graphScriptCache.keys().next().value;
-      if (oldestKey !== undefined) graphScriptCache.delete(oldestKey);
-    }
-    graphScriptCache.set(resolvedDir, { sig: cacheSig, script });
+    setGraphScriptCache(resolvedDir, cacheSig, script);
     return script;
   }
 
