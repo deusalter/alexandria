@@ -13,7 +13,8 @@ const xmlParser = new XMLParser({
   attributeNamePrefix: '@_',
   trimValues: false,
   parseTagValue: false,
-  processEntities: { enabled: true, maxTotalExpansions: 1000 },
+  htmlEntities: true,
+  processEntities: { enabled: true, maxTotalExpansions: 10000 },
 });
 
 const STYLE_CACHE = new Map();
@@ -295,6 +296,18 @@ export function compileCslStyle(xmlString, fallbackId = 'custom') {
 
   assertNoMacroCycles(macros);
 
+  function treeHas(node, pred) {
+    if (!node) return false;
+    if (pred(node)) return true;
+    for (const c of node.children || []) {
+      if (treeHas(c, pred)) return true;
+    }
+    return false;
+  }
+  const allTrees = [citation, bibliography, ...[...macros.values()].flat()];
+  const hasExplicitYearSuffix = allTrees.some((n) => treeHas(n, (x) => x.tag === 'text' && x.attrs?.variable === 'year-suffix'));
+  const hasDisambiguateCondition = allTrees.some((n) => treeHas(n, (x) => (x.tag === 'if' || x.tag === 'else-if') && x.attrs?.disambiguate === 'true'));
+
   const compiled = {
     id,
     title,
@@ -305,6 +318,8 @@ export function compileCslStyle(xmlString, fallbackId = 'custom') {
     citation,
     bibliography,
     styleLocale,
+    hasExplicitYearSuffix,
+    hasDisambiguateCondition,
   };
 
   if (STYLE_CACHE.size >= MAX_STYLE_CACHE) {
@@ -379,42 +394,176 @@ function applyFormatToRuns(runs, attrs) {
   });
 }
 
-function applyTextCase(str, textCase) {
-  if (!textCase || !str) return str;
-  const s = String(str);
-  if (textCase === 'lowercase') return s.toLowerCase();
-  if (textCase === 'uppercase') return s.toUpperCase();
-  if (textCase === 'capitalize-first') {
-    return s.replace(/^(\s*["“‘(\[]*)([a-z\u00e0-\u00ff])/, (m, pre, ch) => pre + ch.toUpperCase());
-  }
-  if (textCase === 'capitalize-all') {
-    return s.replace(/\b([a-z\u00e0-\u00ff])/g, (ch) => ch.toUpperCase());
-  }
-  if (textCase === 'title') {
-    const minor = new Set(['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'nor', 'of', 'on', 'or', 'per', 'so', 'the', 'to', 'up', 'yet']);
-    return s.replace(/\b([A-Za-z\u00c0-\u00ff']+)\b/g, (word, _w, offset) => {
-      if (offset > 0 && minor.has(word.toLowerCase())) return word.toLowerCase();
-      return word[0].toUpperCase() + word.slice(1);
-    });
-  }
-  if (textCase === 'sentence') {
-    return s.charAt(0).toUpperCase() + s.slice(1);
-  }
-  return s;
+const TITLE_CASE_MINOR = new Set([
+  'a', 'an', 'and', 'as', 'at', 'but', 'by', 'down', 'for', 'from', 'in', 'into',
+  'nor', 'of', 'on', 'onto', 'or', 'over', 'per', 'so', 'the', 'till', 'to', 'up', 'via', 'with', 'yet',
+]);
+const NAME_PARTICLES = new Set(['von', 'van', 'de', 'du', 'la', 'le', 'der', 'den', 'ten', 'ter', 'zu', 'd']);
+
+function isEnglishItem(item) {
+  if (!item || !item.language) return true;
+  const lang = String(item.language).trim();
+  if (!lang) return true;
+  return /^(?:en(?:[-_]|$)|eng(?:[-_]|$)|english(?:\b|$))/i.test(lang);
 }
 
-function applyCaseToRuns(runs, textCase) {
-  if (!textCase || !runs.length) return runs;
+function splitNocaseSegments(str) {
+  const s = String(str || '');
+  if (!s.includes('<span')) return [{ text: s, nocase: false }];
+  const out = [];
+  const re = /<span\s+class=["']nocase["']>([\s\S]*?)<\/span>/gi;
+  let last = 0;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (m.index > last) out.push({ text: s.slice(last, m.index), nocase: false });
+    out.push({ text: m[1], nocase: true });
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) out.push({ text: s.slice(last), nocase: false });
+  return out;
+}
+
+const CASE_WORD_RE = /[\p{L}\p{N}]+(?:[’'`][\p{L}\p{N}]+)*/gu;
+
+function hasInternalOrAllCaps(word) {
+  if (word.length > 1 && word === word.toUpperCase() && /\p{Lu}/u.test(word)) return true;
+  if (/\p{Lu}/u.test(word.slice(1))) return true;
+  return false;
+}
+
+function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
+  const s = String(str || '');
+  const tokens = [...s.matchAll(CASE_WORD_RE)];
+  if (!tokens.length) return s;
+
+  let out = '';
+  let lastIdx = 0;
+  for (let ti = 0; ti < tokens.length; ti++) {
+    const tok = tokens[ti];
+    const word = tok[0];
+    const start = tok.index;
+    const end = start + word.length;
+    out += s.slice(lastIdx, start);
+    lastIdx = end;
+
+    const afterChar = s[end] || '';
+    const beforeChar = start > 0 ? s[start - 1] : '';
+    if (word.length === 1 && (afterChar === '.' || beforeChar === '.')) {
+      out += word;
+      continue;
+    }
+    if (hasInternalOrAllCaps(word)) {
+      out += word;
+      continue;
+    }
+    if (beforeChar === '-' && start >= 2 && /\d/.test(s[start - 2])) {
+      out += word;
+      continue;
+    }
+
+    const beforeText = s.slice(0, start);
+    const isFirst = isStart && ti === 0;
+    const isLast = isEnd && ti === tokens.length - 1;
+    const afterStopPunct = /(?:[:?!.]|—)\s*["“‘'(\[]*$/.test(beforeText);
+    const lower = word.toLowerCase();
+
+    const nextTok = tokens[ti + 1]?.[0] || '';
+    if (!isFirst && !afterStopPunct && NAME_PARTICLES.has(lower) && word === lower && /^\p{Lu}/u.test(nextTok)) {
+      out += word;
+      continue;
+    }
+
+    if (!isFirst && !isLast && !afterStopPunct && TITLE_CASE_MINOR.has(lower)) {
+      out += lower;
+    } else if (/^\p{Script=Latin}/u.test(word)) {
+      out += word[0].toUpperCase() + word.slice(1);
+    } else {
+      out += word;
+    }
+  }
+  out += s.slice(lastIdx);
+  return out;
+}
+
+function sentenceCasePlain(str) {
+  const s = String(str || '');
+  let out = '';
+  let lastIdx = 0;
+  const tokens = [...s.matchAll(CASE_WORD_RE)];
+  for (let ti = 0; ti < tokens.length; ti++) {
+    const tok = tokens[ti];
+    const word = tok[0];
+    const start = tok.index;
+    const end = start + word.length;
+    out += s.slice(lastIdx, start);
+    lastIdx = end;
+
+    const beforeText = s.slice(0, start);
+    const isFirst = ti === 0;
+    const afterStopPunct = /[:?!.]\s*["“‘'(\[]*$/.test(beforeText);
+    if (isFirst || afterStopPunct) {
+      out += hasInternalOrAllCaps(word) ? word : (word[0].toUpperCase() + word.slice(1).toLowerCase());
+    } else if (hasInternalOrAllCaps(word)) {
+      out += word;
+    } else {
+      out += word.toLowerCase();
+    }
+  }
+  out += s.slice(lastIdx);
+  return out;
+}
+
+function applyTextCase(str, textCase, item = null) {
+  if (!str) return str;
+  const segments = splitNocaseSegments(str);
+  if (!textCase) return segments.map((seg) => seg.text).join('');
+  if (textCase === 'title' && !isEnglishItem(item)) {
+    return segments.map((seg) => seg.text).join('');
+  }
+  if (textCase === 'capitalize-first') {
+    let done = false;
+    return segments
+      .map((seg) => {
+        if (seg.nocase || done) return seg.text;
+        const next = seg.text.replace(/^(\s*["“‘'(\[]*)(\p{Ll})/u, (m, pre, ch) => pre + ch.toUpperCase());
+        if (next !== seg.text || /\p{L}/u.test(seg.text)) done = true;
+        return next;
+      })
+      .join('');
+  }
+  return segments
+    .map((seg, idx) => {
+      if (seg.nocase) return seg.text;
+      const s = seg.text;
+      if (textCase === 'lowercase') return s.toLowerCase();
+      if (textCase === 'uppercase') return s.toUpperCase();
+      if (textCase === 'capitalize-all') {
+        return s.replace(CASE_WORD_RE, (w) => w[0].toUpperCase() + w.slice(1));
+      }
+      if (textCase === 'title') {
+        return titleCasePlain(s, { isStart: idx === 0, isEnd: idx === segments.length - 1 });
+      }
+      if (textCase === 'sentence') return sentenceCasePlain(s);
+      return s;
+    })
+    .join('');
+}
+
+function applyCaseToRuns(runs, textCase, item = null) {
+  if (!runs.length) return runs;
+  if (!textCase) {
+    return runs.map((r) => (r.text.includes('<span') ? { ...r, text: splitNocaseSegments(r.text).map((s) => s.text).join('') } : r));
+  }
   if (textCase === 'capitalize-first') {
     let done = false;
     return runs.map((r) => {
       if (done || !r.text) return r;
-      const nextText = applyTextCase(r.text, 'capitalize-first');
-      if (nextText !== r.text || /[A-Za-z\u00c0-\u00ff]/.test(r.text)) done = true;
+      const nextText = applyTextCase(r.text, 'capitalize-first', item);
+      if (nextText !== r.text || /\p{L}/u.test(r.text)) done = true;
       return { ...r, text: nextText };
     });
   }
-  return runs.map((r) => ({ ...r, text: applyTextCase(r.text, textCase) }));
+  return runs.map((r) => ({ ...r, text: applyTextCase(r.text, textCase, item) }));
 }
 
 function stripPeriodsFromRuns(runs) {
@@ -514,15 +663,13 @@ function appendSmartRun(runs, run, punctuationInQuote) {
   runs.push({ ...run, text });
 }
 
-function wrapAffixes(runs, attrs, locale) {
+function wrapAffixes(runs, attrs, locale, item = null) {
   if (!runs.length) return [];
   let res = runs;
   if (attrs['strip-periods'] === 'true') {
     res = stripPeriodsFromRuns(res);
   }
-  if (attrs['text-case']) {
-    res = applyCaseToRuns(res, attrs['text-case']);
-  }
+  res = applyCaseToRuns(res, attrs['text-case'], item);
   res = applyFormatToRuns(res, attrs);
 
   if (attrs.quotes === 'true') {
@@ -583,7 +730,7 @@ function buildInheritedNameOptions(styleRootAttrs, sectionAttrs, nameElAttrs) {
 
 function formatInitials(given, initializeWith) {
   if (!given) return '';
-  const parts = String(given).trim().split(/[\s-]+/).filter(Boolean);
+  const parts = String(given).trim().split(/[\s.-]+/).filter(Boolean);
   return parts
     .map((p) => {
       const ch = p[0];
@@ -645,30 +792,53 @@ function formatNameListNode(names, nameEl, labelEl, etAlEl, ctx) {
     attrs['et-al-min'] ||
     0
   );
-  const etAlUseFirst = Number(
-    (isSubsequent && attrs['et-al-subsequent-use-first']) ||
-    attrs['et-al-use-first'] ||
-    1
-  );
+  const rawUseFirst =
+    (isSubsequent && attrs['et-al-subsequent-use-first'] !== undefined)
+      ? Number(attrs['et-al-subsequent-use-first'])
+      : (attrs['et-al-use-first'] !== undefined ? Number(attrs['et-al-use-first']) : 1);
+  const etAlUseFirst = rawUseFirst + (ctx.extraEtAlUseFirst || 0);
 
-  const delimiter = attrs.delimiter ?? ', ';
-  const andAttr = attrs.and;
+  const effectiveAttrs = ctx.expandGivenNames && attrs.form === 'short'
+    ? {
+        ...attrs,
+        form: 'long',
+        ...(ctx.expandGivenNames === 'initials' && attrs['initialize-with'] === undefined
+          ? { 'initialize-with': '. ' }
+          : (ctx.expandGivenNames === 'full' ? { initialize: 'false' } : {})),
+      }
+    : attrs;
+
+  const delimiter = effectiveAttrs.delimiter ?? ', ';
+  const andAttr = effectiveAttrs.and;
   const andWord = andAttr === 'symbol'
     ? (lookupTerm(ctx.locale, 'and', 'symbol') || '&')
     : (andAttr === 'text' ? (lookupTerm(ctx.locale, 'and', 'long') || 'and') : '');
 
   let truncated = false;
+  let useLastEllipsis = false;
   let visible = list;
-  if (etAlMin > 0 && list.length >= etAlMin) {
-    visible = list.slice(0, Math.max(1, etAlUseFirst));
-    truncated = true;
+  if (etAlMin > 0 && list.length >= etAlMin && etAlUseFirst < list.length) {
+    if (etAlUseFirst <= 0) {
+      return [];
+    }
+    if (effectiveAttrs['et-al-use-last'] === 'true' && list.length >= etAlUseFirst + 2) {
+      visible = [...list.slice(0, etAlUseFirst), list[list.length - 1]];
+      useLastEllipsis = true;
+    } else {
+      visible = list.slice(0, etAlUseFirst);
+      truncated = true;
+    }
   }
 
-  const formatted = visible.map((n, idx) => formatSingleName(n, attrs, idx === 0)).filter(Boolean);
+  const formatted = visible.map((n, idx) => formatSingleName(n, effectiveAttrs, idx === 0)).filter(Boolean);
   if (!formatted.length) return [];
 
   let nameRuns = [];
-  if (truncated) {
+  if (useLastEllipsis && formatted.length >= 2) {
+    const head = formatted.slice(0, -1).join(delimiter);
+    const tail = formatted[formatted.length - 1];
+    nameRuns = makeRun(`${head}${delimiter}… ${tail}`);
+  } else if (truncated) {
     const etAlTerm = lookupTerm(ctx.locale, etAlEl?.attrs?.term || 'et-al') || 'et al.';
     const dpe = attrs['delimiter-precedes-et-al'] || 'contextual';
     const sep = dpe === 'always' || (dpe === 'contextual' && formatted.length >= 2) ? delimiter : ' ';
@@ -789,7 +959,7 @@ function buildLocalizedDateParts(form, datePartsAttr, overrideParts) {
   return { seq, localizedForm: 'text' };
 }
 
-function formatDateTuple(tuple, parts, dateElAttrs, locale) {
+function formatDateTuple(tuple, parts, dateElAttrs, locale, yearSuffix = '') {
   const [year, month, day] = tuple;
   const form = dateElAttrs.form || '';
 
@@ -804,7 +974,7 @@ function formatDateTuple(tuple, parts, dateElAttrs, locale) {
       const dp = entry.attrs;
       let val = '';
       if (dp.name === 'year' && year != null) {
-        val = dp.form === 'short' && year >= 1000 ? String(year).slice(-2) : formatYearNumber(year);
+        val = (dp.form === 'short' && year >= 1000 ? String(year).slice(-2) : formatYearNumber(year)) + yearSuffix;
       } else if (dp.name === 'month' && month != null) {
         if (dp.form === 'numeric') val = String(month);
         else if (dp.form === 'numeric-leading-zeros') val = String(month).padStart(2, '0');
@@ -841,9 +1011,9 @@ function formatDateTuple(tuple, parts, dateElAttrs, locale) {
     const name = dp.attrs.name;
     let val = '';
     if (name === 'year' && year != null) {
-      val = dp.attrs.form === 'short' && year >= 1000
+      val = (dp.attrs.form === 'short' && year >= 1000
         ? String(year).slice(-2)
-        : formatYearNumber(year);
+        : formatYearNumber(year)) + yearSuffix;
     } else if (name === 'month' && month != null) {
       const mKey = `month-${String(month).padStart(2, '0')}`;
       if (dp.attrs.form === 'numeric') val = String(month);
@@ -941,13 +1111,17 @@ function evaluateCondition(attrs, item, ctx) {
   }
   if (attrs.position) {
     const positions = attrs.position.trim().split(/\s+/);
-    const cur = ctx.position || 'first';
-    results.push(...positions.map((p) => {
-      if (p === cur) return true;
-      if (p === 'subsequent' && (cur === 'ibid' || cur === 'ibid-with-locator' || cur === 'near-note')) return true;
-      if (p === 'ibid' && cur === 'ibid-with-locator') return true;
-      return false;
-    }));
+    const cur = ctx.position;
+    if (!cur) {
+      results.push(...positions.map(() => false));
+    } else {
+      results.push(...positions.map((p) => {
+        if (p === cur) return true;
+        if (p === 'subsequent' && (cur === 'ibid' || cur === 'ibid-with-locator' || cur === 'near-note')) return true;
+        if (p === 'ibid' && cur === 'ibid-with-locator') return true;
+        return false;
+      }));
+    }
   }
   if (attrs.locator) {
     const locs = attrs.locator.trim().split(/\s+/);
@@ -1012,7 +1186,7 @@ function renderNode(el, item, ctx) {
       ctx.macroDepth += 1;
       try {
         const inner = renderSequence(macroNodes, item, ctx, '');
-        const runs = wrapAffixes(inner.runs, attrs, ctx.locale);
+        const runs = wrapAffixes(inner.runs, attrs, ctx.locale, item);
         return { runs, varsAttempted: inner.varsAttempted, varsRendered: inner.varsRendered };
       } finally {
         ctx.macroDepth -= 1;
@@ -1028,11 +1202,13 @@ function renderNode(el, item, ctx) {
       ctx.textForm = prevForm;
       const str = typeof val === 'string' ? val.trim() : '';
       if (!str) {
-        return { runs: [], varsAttempted: 1, varsRendered: 0 };
+        // Per CSL 1.0.2, an empty year-suffix never triggers <group> suppression (e.g. <group><text term="no date"/><text variable="year-suffix"/></group>)
+        const attempted = attrs.variable === 'year-suffix' ? 0 : 1;
+        return { runs: [], varsAttempted: attempted, varsRendered: 0 };
       }
       if (ctx.substituteCapture) ctx.substituteCapture.add(attrs.variable);
       return {
-        runs: wrapAffixes(makeRun(str), attrs, ctx.locale),
+        runs: wrapAffixes(makeRun(str), attrs, ctx.locale, item),
         varsAttempted: 1,
         varsRendered: 1,
       };
@@ -1042,14 +1218,14 @@ function renderNode(el, item, ctx) {
       const termStr = lookupTerm(ctx.locale, attrs.term, attrs.form || 'long', plural);
       if (!termStr) return { runs: [], varsAttempted: 0, varsRendered: 0 };
       return {
-        runs: wrapAffixes(makeRun(termStr), attrs, ctx.locale),
+        runs: wrapAffixes(makeRun(termStr), attrs, ctx.locale, item),
         varsAttempted: 0,
         varsRendered: 0,
       };
     }
     if (attrs.value !== undefined) {
       return {
-        runs: wrapAffixes(makeRun(attrs.value), attrs, ctx.locale),
+        runs: wrapAffixes(makeRun(attrs.value), attrs, ctx.locale, item),
         varsAttempted: 0,
         varsRendered: 0,
       };
@@ -1083,10 +1259,50 @@ function renderNode(el, item, ctx) {
     let varsAttempted = 0;
     let varsRendered = 0;
 
+    // Combine identical editor + translator lists into a single editortranslator render (CSL 1.0.2)
+    const sameEdTrans =
+      vars.includes('editor') &&
+      vars.includes('translator') &&
+      !ctx.suppressedVars.has('editor') &&
+      !ctx.suppressedVars.has('translator') &&
+      Array.isArray(item.editor) &&
+      Array.isArray(item.translator) &&
+      item.editor.length > 0 &&
+      item.editor.length === item.translator.length &&
+      item.editor.every((e, idx) => {
+        const t = item.translator[idx];
+        return (
+          (e?.family || '') === (t?.family || '') &&
+          (e?.given || '') === (t?.given || '') &&
+          (e?.literal || '') === (t?.literal || '')
+        );
+      });
+
+    let combinedDone = false;
     for (const v of vars) {
       varsAttempted += 1;
       if (ctx.suppressedVars.has(v)) continue;
       if (ctx.suppressAuthor && v === 'author') continue;
+      if (sameEdTrans && (v === 'editor' || v === 'translator')) {
+        if (combinedDone) continue;
+        combinedDone = true;
+        const prevVar = ctx.currentNamesVar;
+        const prevOrder = ctx.labelBeforeName;
+        ctx.currentNamesVar = 'editortranslator';
+        ctx.labelBeforeName = labelBeforeName;
+        const formatted = formatNameListNode(item.editor, nameEl, labelEl, etAlEl, ctx);
+        ctx.currentNamesVar = prevVar;
+        ctx.labelBeforeName = prevOrder;
+        if (formatted.length) {
+          if (ctx.substituteCapture) {
+            ctx.substituteCapture.add('editor');
+            ctx.substituteCapture.add('translator');
+          }
+          groups.push(formatted);
+          varsRendered += 1;
+        }
+        continue;
+      }
       const val = item[v];
       if (Array.isArray(val) && val.length) {
         const prevVar = ctx.currentNamesVar;
@@ -1160,24 +1376,30 @@ function renderNode(el, item, ctx) {
       return { runs: [], varsAttempted: 1, varsRendered: 0 };
     }
     const parts = children.filter((c) => c.tag === 'date-part');
+    const implicitSuffix =
+      varName === 'issued' && ctx.yearSuffix && !ctx.style.hasExplicitYearSuffix && !ctx.yearSuffixApplied
+        ? ctx.yearSuffix
+        : '';
     let runs = [];
     if (Array.isArray(dateVal['date-parts']) && dateVal['date-parts'].length) {
       if (dateVal['date-parts'].length >= 2) {
-        const startRuns = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale);
-        const endRuns = formatDateTuple(dateVal['date-parts'][1], parts, attrs, ctx.locale);
+        const startRuns = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale, '');
+        const endRuns = formatDateTuple(dateVal['date-parts'][1], parts, attrs, ctx.locale, implicitSuffix);
         runs = joinRunGroups([startRuns, endRuns], '–', ctx.locale.punctuationInQuote);
       } else {
-        runs = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale);
+        runs = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale, implicitSuffix);
       }
+      if (implicitSuffix) ctx.yearSuffixApplied = true;
     } else if (typeof dateVal.literal === 'string' && dateVal.literal.trim()) {
-      runs = makeRun(dateVal.literal.trim());
+      runs = makeRun(dateVal.literal.trim() + implicitSuffix);
+      if (implicitSuffix) ctx.yearSuffixApplied = true;
     }
 
     if (!runs.length) {
       return { runs: [], varsAttempted: 1, varsRendered: 0 };
     }
     return {
-      runs: wrapAffixes(runs, attrs, ctx.locale),
+      runs: wrapAffixes(runs, attrs, ctx.locale, item),
       varsAttempted: 1,
       varsRendered: 1,
     };
@@ -1237,7 +1459,7 @@ function renderNode(el, item, ctx) {
       return { runs: [], varsAttempted: res.varsAttempted, varsRendered: 0 };
     }
     return {
-      runs: wrapAffixes(res.runs, attrs, ctx.locale),
+      runs: wrapAffixes(res.runs, attrs, ctx.locale, item),
       varsAttempted: res.varsAttempted,
       varsRendered: res.varsRendered,
     };
@@ -1246,9 +1468,9 @@ function renderNode(el, item, ctx) {
   return { runs: [], varsAttempted: 0, varsRendered: 0 };
 }
 
-function renderSequence(nodes, item, ctx, delimiter = '') {
+function renderSequence(nodes, item, ctx, delimiter = '', { secondFieldAlign = false } = {}) {
   const expanded = expandTransparentNodes(nodes, item, ctx);
-  const groups = [];
+  const renderedParts = [];
   let varsAttempted = 0;
   let varsRendered = 0;
 
@@ -1257,12 +1479,40 @@ function renderSequence(nodes, item, ctx, delimiter = '') {
     varsAttempted += res.varsAttempted;
     varsRendered += res.varsRendered;
     if (res.runs.length) {
-      groups.push(res.runs);
+      renderedParts.push({ runs: res.runs, display: child.attrs?.display || '' });
     }
   }
 
+  const out = [];
+  let prevDisplay = '';
+  for (let pi = 0; pi < renderedParts.length; pi++) {
+    const part = renderedParts[pi];
+    if (out.length) {
+      if (delimiter) {
+        appendSmartText(out, delimiter, ctx.locale.punctuationInQuote);
+      } else if (
+        (secondFieldAlign && pi === 1) ||
+        prevDisplay === 'left-margin' ||
+        part.display === 'right-inline' ||
+        prevDisplay === 'block' ||
+        part.display === 'block' ||
+        part.display === 'indent'
+      ) {
+        const [, pLast] = getLastTwoChars(out);
+        const nFirst = part.runs[0]?.text?.[0] || '';
+        if (pLast && !/\s/.test(pLast) && nFirst && !/\s/.test(nFirst)) {
+          appendSmartText(out, ' ', ctx.locale.punctuationInQuote);
+        }
+      }
+    }
+    for (const run of part.runs) {
+      appendSmartRun(out, run, ctx.locale.punctuationInQuote);
+    }
+    prevDisplay = part.display;
+  }
+
   return {
-    runs: joinRunGroups(groups, delimiter, ctx.locale.punctuationInQuote),
+    runs: out,
     varsAttempted,
     varsRendered,
   };
@@ -1362,42 +1612,157 @@ export function createCslProcessor({
     ? [...new Set([...citedIds].map((k) => resolveSource(k)?.id).filter(Boolean))]
     : [...canonicalById.keys()];
 
-  // 1. Year-suffix disambiguation (same author + same year among cited works)
+  const citeLayoutEl = style.citation?.children.find((c) => c.tag === 'layout') || null;
+  const citeSectionAttrs = style.citation?.attrs || {};
+
   const yearSuffixMap = new Map();
-  if (style.citation?.attrs?.['disambiguate-add-year-suffix'] === 'true') {
-    const groups = new Map();
-    for (const id of disambigScopeIds) {
-      const item = canonicalById.get(id);
-      const aKey = authorGroupKey(item);
-      const year = item.issued?.['date-parts']?.[0]?.[0];
-      if (!aKey || year == null) continue;
-      const gk = `${aKey}::${year}`;
-      if (!groups.has(gk)) groups.set(gk, []);
-      groups.get(gk).push(id);
-    }
-    for (const ids of groups.values()) {
-      if (ids.length < 2) continue;
-      ids.sort((a, b) => (canonicalById.get(a)?.title || '').localeCompare(canonicalById.get(b)?.title || ''));
-      ids.forEach((id, idx) => {
-        yearSuffixMap.set(id, String.fromCharCode(97 + (idx % 26)));
-      });
-    }
+  const disambiguateIds = new Set();
+  const extraEtAlMap = new Map();
+  const expandGivenMap = new Map();
+
+  function previewCiteText(id, overrides = {}) {
+    const item = canonicalById.get(id);
+    if (!item || !citeLayoutEl) return '';
+    const ctx = {
+      style,
+      locale,
+      sectionAttrs: citeSectionAttrs,
+      citeItem: { key: id, sourceId: id, locator: '', label: 'page' },
+      position: 'first',
+      suppressAuthor: false,
+      citationNumber: null,
+      firstReferenceNoteNumber: null,
+      yearSuffix: overrides.yearSuffix ?? (yearSuffixMap.get(id) || ''),
+      yearSuffixApplied: false,
+      extraEtAlUseFirst: overrides.extraEtAlUseFirst ?? (extraEtAlMap.get(id) || 0),
+      expandGivenNames: overrides.expandGivenNames ?? (expandGivenMap.get(id) || null),
+      suppressedVars: new Set(),
+      textForm: 'long',
+      currentNamesVar: '',
+      labelBeforeName: false,
+      disambiguate: overrides.disambiguate ?? disambiguateIds.has(id),
+      macroDepth: 0,
+      substituteCapture: null,
+      inheritedNamesKids: null,
+    };
+    return runsToText(renderSequence(citeLayoutEl.children, item, ctx, '').runs).trim();
   }
 
-  // 2. Title disambiguation (e.g. MLA: same author across >= 2 cited works)
-  const disambiguateIds = new Set();
-  if (style.citation?.attrs?.['disambiguate-add-title'] === 'true') {
-    const byAuthor = new Map();
-    for (const id of disambigScopeIds) {
-      const item = canonicalById.get(id);
-      const aKey = authorGroupKey(item);
-      if (!aKey) continue;
-      if (!byAuthor.has(aKey)) byAuthor.set(aKey, []);
-      byAuthor.get(aKey).push(id);
+  function findCollisionGroups(ids) {
+    const buckets = new Map();
+    for (const id of ids) {
+      const txt = previewCiteText(id);
+      if (!txt) continue;
+      if (!buckets.has(txt)) buckets.set(txt, []);
+      buckets.get(txt).push(id);
     }
-    for (const ids of byAuthor.values()) {
-      if (ids.length >= 2) {
-        for (const id of ids) disambiguateIds.add(id);
+    return [...buckets.values()].filter((g) => g.length >= 2);
+  }
+
+  const wantsAddNames = citeSectionAttrs['disambiguate-add-names'] === 'true';
+  const wantsAddGiven = citeSectionAttrs['disambiguate-add-givenname'] === 'true';
+  const wantsAddYearSuffix = citeSectionAttrs['disambiguate-add-year-suffix'] === 'true';
+  const wantsDisambigCond =
+    citeSectionAttrs['disambiguate-add-title'] === 'true' || style.hasDisambiguateCondition;
+
+  if (disambigScopeIds.length >= 2 && (wantsAddNames || wantsAddGiven || wantsAddYearSuffix || wantsDisambigCond)) {
+    // Step 1: disambiguate-add-names (expand et al. counts for colliding multi-author works,
+    // rolling back any item whose added names fail to reduce its collision group)
+    if (wantsAddNames) {
+      function bucketSizes(ids) {
+        const counts = new Map();
+        const textById = new Map();
+        for (const id of ids) {
+          const txt = previewCiteText(id);
+          textById.set(id, txt);
+          if (txt) counts.set(txt, (counts.get(txt) || 0) + 1);
+        }
+        const sizes = new Map();
+        for (const id of ids) {
+          const txt = textById.get(id);
+          sizes.set(id, txt ? counts.get(txt) : 1);
+        }
+        return sizes;
+      }
+
+      const bestExtra = new Map();
+      const bestGroupSize = bucketSizes(disambigScopeIds);
+      let maxAuthors = 0;
+      for (const id of disambigScopeIds) {
+        bestExtra.set(id, 0);
+        const item = canonicalById.get(id);
+        const n = (item?.author || item?.editor || []).length;
+        if (n > maxAuthors) maxAuthors = n;
+      }
+      const maxSteps = Math.min(Math.max(maxAuthors, 1), 32);
+
+      for (let step = 1; step <= maxSteps; step++) {
+        const cols = findCollisionGroups(disambigScopeIds);
+        if (!cols.length) break;
+        const expandedIds = [];
+        for (const group of cols) {
+          for (const id of group) {
+            const item = canonicalById.get(id);
+            const authorCount = (item?.author || item?.editor || []).length;
+            if (authorCount > 1 && (extraEtAlMap.get(id) || 0) < authorCount) {
+              extraEtAlMap.set(id, step);
+              expandedIds.push(id);
+            }
+          }
+        }
+        if (!expandedIds.length) break;
+        const nextSizes = bucketSizes(disambigScopeIds);
+        for (const id of expandedIds) {
+          const sz = nextSizes.get(id) ?? 1;
+          if (sz < (bestGroupSize.get(id) ?? Infinity)) {
+            bestGroupSize.set(id, sz);
+            bestExtra.set(id, step);
+          }
+        }
+      }
+
+      // Restore the smallest extraEtAl count that actually reduced each item's collision group
+      extraEtAlMap.clear();
+      for (const [id, extra] of bestExtra.entries()) {
+        if (extra > 0) extraEtAlMap.set(id, extra);
+      }
+    }
+
+    // Step 2: disambiguate-add-givenname (expand initials / full given name for colliding authors)
+    if (wantsAddGiven) {
+      const cols = findCollisionGroups(disambigScopeIds);
+      for (const group of cols) {
+        const distinctGivens = new Set(
+          group.map((id) => canonicalById.get(id)?.author?.[0]?.given || '').filter(Boolean)
+        );
+        if (distinctGivens.size >= 2) {
+          for (const id of group) expandGivenMap.set(id, 'initials');
+          const stillColliding = findCollisionGroups(group);
+          if (stillColliding.length) {
+            for (const id of group) expandGivenMap.set(id, 'full');
+          }
+        }
+      }
+    }
+
+    // Step 3: <if disambiguate="true"> / disambiguate-add-title (e.g. MLA short titles)
+    if (wantsDisambigCond) {
+      const cols = findCollisionGroups(disambigScopeIds);
+      for (const group of cols) {
+        for (const id of group) disambiguateIds.add(id);
+      }
+    }
+
+    // Step 4: disambiguate-add-year-suffix (same rendered citation, e.g. same author + same year)
+    if (wantsAddYearSuffix) {
+      const cols = findCollisionGroups(disambigScopeIds);
+      for (const group of cols) {
+        const sorted = [...group].sort((a, b) =>
+          (canonicalById.get(a)?.title || '').localeCompare(canonicalById.get(b)?.title || '')
+        );
+        sorted.forEach((id, idx) => {
+          yearSuffixMap.set(id, String.fromCharCode(97 + (idx % 26)));
+        });
       }
     }
   }
@@ -1492,6 +1857,9 @@ export function createCslProcessor({
         citationNumber: citationNumberMap.get(item.id),
         firstReferenceNoteNumber: firstNoteNumberMap.get(item.id) ?? null,
         yearSuffix: yearSuffixMap.get(item.id) || '',
+        yearSuffixApplied: false,
+        extraEtAlUseFirst: extraEtAlMap.get(item.id) || 0,
+        expandGivenNames: expandGivenMap.get(item.id) || null,
         suppressedVars: new Set(),
         textForm: 'long',
         currentNamesVar: '',
@@ -1502,9 +1870,16 @@ export function createCslProcessor({
         inheritedNamesKids: null,
       };
 
-      const itemBody = layoutEl
+      let itemBody = layoutEl
         ? renderSequence(layoutEl.children, item, ctx, '').runs
         : makeRun(item.title || item.id);
+
+      // In note styles, a note beginning with lowercase "ibid" capitalizes its opening word
+      if (style.isNoteStyle && renderedItems.length === 0 && !citeItem.prefix && itemBody.length) {
+        if (/^ibid\b/.test(itemBody[0].text)) {
+          itemBody = [{ ...itemBody[0], text: itemBody[0].text[0].toUpperCase() + itemBody[0].text.slice(1) }, ...itemBody.slice(1)];
+        }
+      }
 
       const pieces = [];
       if (citeItem.prefix) pieces.push(makeRun(citeItem.prefix + ' '));
@@ -1533,7 +1908,41 @@ export function createCslProcessor({
     }
 
     const delimiter = layoutEl?.attrs?.delimiter ?? '; ';
-    let innerRuns = joinRunGroups(renderedItems, delimiter, locale.punctuationInQuote);
+    let innerRuns;
+    if (
+      sectionAttrs.collapse === 'citation-number' &&
+      renderedItems.length >= 3 &&
+      clusterItems.every((ci) => !ci.prefix && !ci.suffix && !ci.locator && resolveSource(ci.key))
+    ) {
+      // Collapse consecutive runs of >= 3 citation numbers (e.g. [4], [2], [1], [3] -> [1]–[4])
+      const numbered = renderedItems.map((runs, idx) => ({
+        num: citationNumberMap.get(resolveSource(clusterItems[idx].key).id),
+        runs,
+      }));
+      const citeSortEl = style.citation?.children.find((c) => c.tag === 'sort');
+      if (citeSortEl) {
+        numbered.sort((a, b) => a.num - b.num);
+      }
+      const collapsedGroups = [];
+      let i = 0;
+      while (i < numbered.length) {
+        let j = i;
+        while (j + 1 < numbered.length && numbered[j + 1].num === numbered[j].num + 1) {
+          j += 1;
+        }
+        if (j - i >= 2) {
+          collapsedGroups.push(
+            joinRunGroups([numbered[i].runs, numbered[j].runs], '–', locale.punctuationInQuote)
+          );
+        } else {
+          for (let k = i; k <= j; k++) collapsedGroups.push(numbered[k].runs);
+        }
+        i = j + 1;
+      }
+      innerRuns = joinRunGroups(collapsedGroups, delimiter, locale.punctuationInQuote);
+    } else {
+      innerRuns = joinRunGroups(renderedItems, delimiter, locale.punctuationInQuote);
+    }
     if (layoutEl) {
       innerRuns = wrapAffixes(innerRuns, layoutEl.attrs, locale);
     }
@@ -1596,10 +2005,13 @@ export function createCslProcessor({
       locale,
       sectionAttrs,
       citeItem: null,
-      position: 'first',
+      position: null,
       suppressAuthor: false,
       citationNumber: null,
       yearSuffix: '',
+      yearSuffixApplied: false,
+      extraEtAlUseFirst: 0,
+      expandGivenNames: null,
       suppressedVars: new Set(),
       textForm: 'long',
       currentNamesVar: '',
@@ -1622,14 +2034,17 @@ export function createCslProcessor({
         ...baseCtx,
         citationNumber: citationNumberMap.get(item.id) || null,
         yearSuffix: yearSuffixMap.get(item.id) || '',
+        yearSuffixApplied: false,
         suppressedVars: new Set(),
         macroDepth: 0,
       };
       let runs = layoutEl
-        ? renderSequence(layoutEl.children, item, ctx, '').runs
+        ? renderSequence(layoutEl.children, item, ctx, '', {
+            secondFieldAlign: Boolean(sectionAttrs['second-field-align']),
+          }).runs
         : makeRun(item.title || item.id);
       if (layoutEl) {
-        runs = wrapAffixes(runs, layoutEl.attrs, locale);
+        runs = wrapAffixes(runs, layoutEl.attrs, locale, item);
       }
       runs = coalesceRuns(runs);
       return {
