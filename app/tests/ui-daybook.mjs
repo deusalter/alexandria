@@ -176,6 +176,16 @@ try {
     await page.fill('.today .db-write', 'Once more.');
     await file(name, t => t.endsWith('Once more.'));
     must(newest().length === 1, 'today was given a second file');
+    // Another program adds to it while you go on in the same box: both are kept.
+    const both = read(name) + ' From elsewhere.';
+    fs.writeFileSync(path.join(yours, name), both);
+    await page.locator('.today .db-write').press('End');
+    await page.keyboard.type(' And more.');
+    for (let i = 0; i < 80 && newest().length < 2; i++) await new Promise(r => setTimeout(r, 100));
+    must(read(name) === both, 'the other version was written over');
+    const other = newest().find(n => n !== name);
+    must(other && read(other).endsWith('Once more. And more.'), 'your words are gone');
+    fs.unlinkSync(path.join(yours, other));
   });
 
   await runner.check('an older day opens where you press it, and only what you type changes', async () => {
@@ -241,6 +251,15 @@ try {
     });
     await page.waitForFunction(() => document.querySelectorAll('.db-day')[1]?.dataset.id === 'h-2025-01-02');
     must((await page.locator('.db-note').count()) === 0, 'notes in books are shown among the entries');
+  });
+
+  await runner.check('the last words before the window closes are kept even if the file is gone', async () => {
+    put('2024-03-02-gone.md', '---\nid: h-2024-03-02\ndate: 2024-03-02\ntitle: Gone\n---\n\nOne.\n');
+    for (let i = 0; i < 80 && (await call('GET', '/api/memory/h-2024-03-02')).status !== 200; i++) await new Promise(r => setTimeout(r, 100));
+    fs.unlinkSync(path.join(yours, '2024-03-02-gone.md'));
+    must((await call('PUT', '/api/memory/h-2024-03-02', { body: 'One. Two.\n', was: 'One.\n', beside: '2024-03-02' })).status === 200, 'refused');
+    const again = fs.readdirSync(yours).filter(n => n.startsWith('2024-03-02'));
+    must(again.length === 1 && read(again[0]).includes('One. Two.'), 'your words went with the file');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

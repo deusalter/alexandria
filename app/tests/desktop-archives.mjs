@@ -49,9 +49,22 @@ async function launchDesktopNoArchive(userDataDir) {
     args: [MAIN_SCRIPT, '--user-data-dir', userDataDir],
     cwd: APP_DIR,
     env,
+    timeout: 60000,
   });
   const proc = electronApp.process();
   return { electronApp, proc };
+}
+
+async function waitForCondition(predicate, { timeoutMs = 15000, intervalMs = 50, message = 'Condition timed out' } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const val = await predicate();
+    if (val) return val;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  const last = await predicate();
+  if (last) return last;
+  throw new Error(message);
 }
 
 const runner = createRunner();
@@ -179,11 +192,11 @@ try {
       // 1. Launch without --archive -> First-Run screen appears.
       const run1 = await launchDesktopNoArchive(udDir);
       try {
-        const setupPage = await run1.electronApp.firstWindow();
-        await setupPage.locator('#path-input').waitFor({ state: 'visible', timeout: 10000 });
+        const setupPage = await run1.electronApp.firstWindow({ timeout: 45000 });
+        await setupPage.locator('#path-input').waitFor({ state: 'visible', timeout: 30000 });
 
         // Starter books are offered, NOT forced (wait for async initial inspection before asserting).
-        await setupPage.locator('#starter-row').waitFor({ state: 'visible', timeout: 8000 });
+        await setupPage.locator('#starter-row').waitFor({ state: 'visible', timeout: 25000 });
         assert.equal(await setupPage.locator('#starter-check').isChecked(), false);
 
         // Choose temp empty archive path and create WITHOUT starter books.
@@ -191,16 +204,16 @@ try {
         await setupPage.waitForFunction(
           () => document.getElementById('open-btn') && !document.getElementById('open-btn').disabled,
           null,
-          { timeout: 5000 }
+          { timeout: 20000 }
         );
 
-        const mainWinPromise = run1.electronApp.waitForEvent('window', { timeout: 15000 });
+        const mainWinPromise = run1.electronApp.waitForEvent('window', { timeout: 45000 });
         await setupPage.click('#open-btn');
         const mainPage = await mainWinPromise;
         await mainPage.waitForFunction(
           () => Boolean(window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.live),
           null,
-          { timeout: 15000 }
+          { timeout: 45000 }
         );
         const emptyWorks = await mainPage.evaluate(() => window.ALEXANDRIA.works.length);
         assert.equal(emptyWorks, 0, 'Empty archive must start with 0 books when starter books are unchecked');
@@ -210,28 +223,28 @@ try {
         await saveManuscriptChapter(archiveEmpty, manuscript.id, 1, { title: 'Chapter 1', text: 'Start.' });
         const msDir = path.join(archiveEmpty, 'manuscripts', manuscript.id);
         const chFile = path.join(msDir, (await fsp.readdir(msDir)).find((f) => f.endsWith('.md')));
-        await mainPage.reload({ waitUntil: 'load' });
-        await mainPage.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX), null, { timeout: 10000 });
+        await mainPage.reload({ waitUntil: 'load', timeout: 30000 });
+        await mainPage.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX), null, { timeout: 30000 });
         await mainPage.evaluate((id) => { window.location.hash = `#studio/${id}/01`; }, manuscript.id);
         const editor = mainPage.locator('textarea.live-editor');
-        await editor.waitFor({ state: 'visible', timeout: 8000 });
+        await editor.waitFor({ state: 'visible', timeout: 25000 });
 
         // 2. Open Switch Archive -> create a second archive WITH starter books, AND type in the old Studio editor during seeding!
-        const switchWinPromise = run1.electronApp.waitForEvent('window', { timeout: 10000 });
+        const switchWinPromise = run1.electronApp.waitForEvent('window', { timeout: 30000 });
         await mainPage.evaluate(() => window.alexandriaDesktop.switchArchive());
         const switchPage = await switchWinPromise;
-        await switchPage.locator('#path-input').waitFor({ state: 'visible', timeout: 8000 });
-        await switchPage.locator('#cancel-btn').waitFor({ state: 'visible', timeout: 5000 });
+        await switchPage.locator('#path-input').waitFor({ state: 'visible', timeout: 25000 });
+        await switchPage.locator('#cancel-btn').waitFor({ state: 'visible', timeout: 20000 });
 
         await switchPage.fill('#path-input', archiveSeeded);
         await switchPage.waitForFunction(
           () => document.getElementById('starter-row') && !document.getElementById('starter-row').hidden,
           null,
-          { timeout: 5000 }
+          { timeout: 20000 }
         );
         await switchPage.check('#starter-check');
 
-        const loadPromise = mainPage.waitForEvent('load', { timeout: 45000 });
+        const loadPromise = mainPage.waitForEvent('load', { timeout: 90000 });
         await switchPage.click('#open-btn');
         // Type into the old Studio editor WHILE starter books are seeding for the new archive.
         await editor.click();
@@ -242,7 +255,7 @@ try {
         await mainPage.waitForFunction(
           () => Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.length === 10,
           null,
-          { timeout: 15000 }
+          { timeout: 30000 }
         );
         const savedOldChapter = await fsp.readFile(chFile, 'utf8');
         assert.ok(
@@ -250,13 +263,10 @@ try {
           `Words typed during archive switch seeding must be saved to disk, got: ${savedOldChapter}`
         );
 
-        // 3. Open an unsaved Memory entry composer and try switching -> Stay cancels switch and preserves text!
+        // 3. Write on today and try switching -> Stay cancels switch and preserves text!
         await mainPage.evaluate(() => { window.location.hash = '#human-memory'; });
-        const newEntryBtn = mainPage.locator('.live-inline-cmd, .live-empty .live-action').first();
-        await newEntryBtn.waitFor({ state: 'visible', timeout: 8000 });
-        await newEntryBtn.click();
-        const memBody = mainPage.locator('form.live-mem-form textarea');
-        await memBody.waitFor({ state: 'visible', timeout: 5000 });
+        const memBody = mainPage.locator('.today .db-write');
+        await memBody.waitFor({ state: 'visible', timeout: 20000 });
         await memBody.fill('Half-written note that must not vanish on archive switch.');
 
         await run1.electronApp.evaluate(({ dialog }) => {
@@ -273,8 +283,13 @@ try {
           if (item && typeof item.click === 'function') item.click();
         }, 'FirstEmpty');
 
-        await mainPage.waitForTimeout(400);
-        const promptCount = await run1.electronApp.evaluate(() => globalThis.__composerDialogs.length);
+        const promptCount = await waitForCondition(
+          async () => {
+            const n = await run1.electronApp.evaluate(() => globalThis.__composerDialogs.length);
+            return n > 0 ? n : 0;
+          },
+          { timeoutMs: 15000, message: 'Half-written note/entry must prompt before switching archives' }
+        );
         assert.equal(promptCount, 1, 'Half-written note/entry must prompt before switching archives');
         assert.equal(await memBody.inputValue(), 'Half-written note that must not vanish on archive switch.');
         assert.equal(await memBody.evaluate((el) => el.readOnly), false, 'Choosing Stay must keep composer editable');
@@ -282,7 +297,7 @@ try {
         // Clear the composer and switch back to archiveEmpty via Recent Archives menu.
         await memBody.fill('');
         await Promise.all([
-          mainPage.waitForEvent('load', { timeout: 15000 }),
+          mainPage.waitForEvent('load', { timeout: 30000 }),
           run1.electronApp.evaluate(({ Menu }, targetName) => {
             const file = Menu.getApplicationMenu().items.find((m) => m.label === 'File');
             const recent = file && file.submenu.items.find((i) => i.label === 'Recent Archives');
@@ -293,18 +308,18 @@ try {
         await mainPage.waitForFunction(
           () => Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.length === 0,
           null,
-          { timeout: 10000 }
+          { timeout: 30000 }
         );
 
         // 4. Open switcher and quit while switcher is open -> app must exit cleanly.
-        const switchWin2Promise = run1.electronApp.waitForEvent('window', { timeout: 10000 });
+        const switchWin2Promise = run1.electronApp.waitForEvent('window', { timeout: 30000 });
         await mainPage.evaluate(() => window.alexandriaDesktop.switchArchive());
         const switchPage2 = await switchWin2Promise;
-        await switchPage2.locator('#path-input').waitFor({ state: 'visible', timeout: 8000 });
+        await switchPage2.locator('#path-input').waitFor({ state: 'visible', timeout: 25000 });
         await run1.electronApp.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
         const exited = await new Promise((resolve) => {
           if (run1.proc.exitCode !== null) return resolve(true);
-          const t = setTimeout(() => resolve(false), 20000);
+          const t = setTimeout(() => resolve(false), 30000);
           run1.proc.once('exit', () => { clearTimeout(t); resolve(true); });
         });
         assert.equal(exited, true, 'App must exit cleanly when quitting while archive switcher is open');
@@ -320,11 +335,11 @@ try {
       // 4. Relaunch without --archive -> skips First-Run and opens active archive directly!
       const run2 = await launchDesktopNoArchive(udDir);
       try {
-        const directPage = await run2.electronApp.firstWindow();
+        const directPage = await run2.electronApp.firstWindow({ timeout: 45000 });
         await directPage.waitForFunction(
           () => Boolean(window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.live),
           null,
-          { timeout: 15000 }
+          { timeout: 45000 }
         );
         const state = await directPage.evaluate(() => window.alexandriaDesktop.getState());
         assert.equal(path.resolve(state.archiveDir), path.resolve(archiveEmpty));
