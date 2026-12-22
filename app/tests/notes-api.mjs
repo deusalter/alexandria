@@ -18,8 +18,13 @@ async function check(name, fn) {
   }
 }
 
+let activeToken = '';
+
 async function apiJson(baseUrl, method, reqPath, body, headers = {}) {
-  const init = { method, headers: { ...headers } };
+  const init = {
+    method,
+    headers: { ...(activeToken ? { 'X-Alexandria-Token': activeToken } : {}), ...headers },
+  };
   if (body !== undefined) {
     init.headers['Content-Type'] = init.headers['Content-Type'] || 'application/json';
     init.body = JSON.stringify(body);
@@ -37,6 +42,7 @@ async function run() {
 
   try {
     srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
+    activeToken = srv.token || '';
     const base = `http://127.0.0.1:${srv.port}`;
 
     // 1. Empty archive endpoints
@@ -209,12 +215,14 @@ async function run() {
       const svgBody = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
       const up = await fetch(`${base}/api/notes/attachment?path=${encodeURIComponent('Media/chart.svg')}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'image/svg+xml' },
+        headers: { 'Content-Type': 'image/svg+xml', 'X-Alexandria-Token': activeToken },
         body: svgBody,
       });
       assert.equal(up.status, 201);
 
-      const raw = await fetch(`${base}/api/notes/raw?path=${encodeURIComponent('Media/chart.svg')}`);
+      const raw = await fetch(`${base}/api/notes/raw?path=${encodeURIComponent('Media/chart.svg')}`, {
+        headers: { 'X-Alexandria-Token': activeToken },
+      });
       assert.equal(raw.status, 200);
       assert.equal(raw.headers.get('x-content-type-options'), 'nosniff');
       assert.match(raw.headers.get('content-security-policy') || '', /sandbox/i);
@@ -264,6 +272,7 @@ async function run() {
       await srv.close();
       closeNoteIndex(tmpArchive);
       srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
+      activeToken = srv.token || '';
       const newBase = `http://127.0.0.1:${srv.port}`;
 
       // First GET triggers background sync; immediately create notes concurrently during the walk

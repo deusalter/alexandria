@@ -270,7 +270,10 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
 
   const headMeta = extractHeadMetadata(html);
   const extractedAssets = [];
-  const resolveImage = createSyncLocalImageResolver(options._sourceDir || null, extractedAssets);
+  const resolveImage = createSyncLocalImageResolver(
+    options._sourceDir || options.sourceDir || null,
+    extractedAssets
+  );
 
   const docData = extractHtmlDocument(html, {
     sourcePath: filename || 'document.html',

@@ -1,33 +1,64 @@
-/* Library: every book, and your manuscripts. The theme draws the shelf. */
+/* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
+   in what order, the strip below it holds the book you chose. */
 import { A, agentName, api, defaultWork, refresh } from '../archive.js';
+import { on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
-import { toast, where } from '../pieces.js';
-import { openLabel, openTarget, redraw, replace } from '../router.js';
+import { pick, toast } from '../pieces.js';
+import { chapterCount, openLabel, openTarget, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { currentTheme, slot } from '../themes.js';
+import { slot } from '../themes.js';
 
-const byTitle = (a, b) => String(a.title).localeCompare(String(b.title));
-const author = w => w.authorSort || w.author || w.title || '';
-const ORDERS = {
-  acquired: ['when acquired', (a, b) => String(a.acquired || '').localeCompare(String(b.acquired || '')) || byTitle(a, b)],
-  author: ['author', (a, b) => author(a).localeCompare(author(b)) || byTitle(a, b)],
-  marked: ['most marked', (a, b) => (b.annotationCount || 0) - (a.annotationCount || 0) || byTitle(a, b)],
-};
 const isManuscript = w => w.id.startsWith('ms-');
 const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
 const joined = parts => parts.map(x => String(x == null ? '' : x).trim()).filter(Boolean).join(' · ');
+
+// ---------- which books, in what order ----------
+const filed = w => String(w.title || '').replace(/^(the|an?)\s+(?=\S)/i, ''); // "The Tempest" stands under T for tempest
+const byTitle = (a, b) => filed(a).localeCompare(filed(b));
+const letter = s => (/\p{L}/u.exec(s.normalize('NFD')) || ['–'])[0].toUpperCase();
+const author = w => (isManuscript(w) ? '' : w.authorSort || w.author || '');
+const last = (w, known) => (isManuscript(w) ? 2 : known ? 0 : 1); // those without an author or a year, then yours
+const came = w => String(w.acquired || w.started || '');
+const century = y => (y < 0 ? 'Before our era' : y < 500 ? 'Antiquity' : y < 1500 ? 'Middle ages' : y < 1700 ? Math.floor(y / 100) + '00s' : Math.floor(y / 20) * 20 + '');
+/** name, how two compare, and the name of the group one belongs to. */
+const ORDERS = {
+  acquired: ['as they came', (a, b) => came(a).localeCompare(came(b)) || byTitle(a, b), w => came(w).slice(0, 4)],
+  author: ['by author', (a, b) => last(a, author(a)) - last(b, author(b)) || author(a).localeCompare(author(b)) || byTitle(a, b), w => (author(w) ? letter(author(w)) : isManuscript(w) ? 'Yours' : 'No author')],
+  title: ['by title', byTitle, w => letter(filed(w))],
+  year: ['by year', (a, b) => last(a, Number.isFinite(a.year)) - last(b, Number.isFinite(b.year)) || (Number.isFinite(a.year) && !isManuscript(a) ? a.year - b.year : 0) || byTitle(a, b), w => (isManuscript(w) ? 'Yours' : Number.isFinite(w.year) ? century(w.year) : 'No year')],
+  marked: ['most marked first', (a, b) => (b.annotationCount || 0) - (a.annotationCount || 0) || byTitle(a, b), () => ''],
+};
+const everything = () => [...A.works, ...A.manuscripts];
+/** What the shelf can be narrowed to. Only what would show something is offered. */
+function narrowings() {
+  const named = [...new Set(A.works.flatMap(w => w.collections || []))].sort((a, b) => a.localeCompare(b));
+  return [
+    ['all', 'All books', () => true],
+    ['reading', 'Being read', w => /reading/i.test(w.status || '')],
+    ['marked', 'Marked', w => w.annotationCount > 0],
+    ['unread', 'Not opened yet', w => !isManuscript(w) && !w.lastOpened && !/read/i.test(String(w.status || '').replace('unread', ''))],
+    ['mine', 'Manuscripts', isManuscript],
+    ...named.map(name => ['in:' + name, name, w => (w.collections || []).includes(name)]),
+  ].filter(([id, , has], i) => i === 0 || (A.works.length && everything().some(has) && !everything().every(has)));
+}
+/** Neighbours of the same group, in order: [{ name, ids }]. */
+function groupsOf(list, nameOf) {
+  const out = [];
+  for (const w of list) { const name = nameOf(w); if (!out.length || out.at(-1).name !== name) out.push({ name, ids: [] }); out.at(-1).ids.push(w.id); }
+  return out;
+}
 
 // ---------- adding a book ----------
 let importing = false;
 function setImporting(on) {
   importing = on;
-  document.querySelectorAll('.live-import-btn').forEach(b => { b.disabled = on; b.textContent = on ? 'Importing…' : 'Import EPUB'; b.setAttribute('aria-busy', String(on)); });
+  document.querySelectorAll('.lib-import').forEach(b => { b.disabled = on; b.textContent = on ? 'Adding…' : b.dataset.label; b.setAttribute('aria-busy', String(on)); });
 }
-const importButton = (cls = '') => h('button', { type: 'button', class: ('live-import-btn ' + cls).trim(), disabled: importing, 'aria-busy': String(importing), onclick: chooseBook }, importing ? 'Importing…' : 'Import EPUB');
+const importButton = (label, cls) => h('button', { type: 'button', class: 'lib-import ' + cls, 'data-label': label, disabled: importing, onclick: chooseBook }, importing ? 'Adding…' : label);
 
-const picker = h('input', { type: 'file', accept: '.epub,application/epub+zip', class: 'live-import-input', tabindex: '-1', 'aria-hidden': 'true', onchange: () => { if (picker.files[0]) importBook(picker.files[0]); picker.value = ''; } });
+const picker = h('input', { type: 'file', accept: '.epub,application/epub+zip', class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', onchange: () => { if (picker.files[0]) importBook(picker.files[0]); picker.value = ''; } });
 document.body.append(picker);
 /** Asks for a file, then adds it to the shelf. */
 export const chooseBook = () => { if (!importing) picker.click(); };
@@ -39,13 +70,13 @@ async function importBook(file) {
       raw: true, headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file.name.replace(/[^\x20-\x7e]/g, '_') },
     });
     await refresh();
-    store.set('libSel', work.id);
+    store.set('libSel', work.id); store.set('libShow', 'all');
     if (state.route.surface === 'library' && state.route.arg) replace('#library/' + work.id);
-    if (['library', 'reader'].includes(state.route.surface)) redraw();
-    toast('Imported “' + (work.title || file.name) + '”.');
+    if (['library', 'reader'].includes(state.route.surface)) redraw(); // a Reader with no book opens it
+    if (state.route.surface !== 'library') toast('Added “' + (work.title || file.name) + '”.');
   } catch (e) { toast(e.message); } finally { setImporting(false); }
 }
-/** Dropping an EPUB anywhere on the place adds it. */
+/** Dropping a book anywhere on the place adds it. */
 function takeDrops(page) {
   let depth = 0;
   const over = on => page.classList.toggle('is-drop-target', on);
@@ -60,150 +91,135 @@ function takeDrops(page) {
   }));
 }
 
-// ---------- plain shelves ----------
-/** Rows to choose from, for a theme with no shelf of its own. */
+// ---------- the shelf, for a theme with none of its own ----------
 function plainShelf(el, ctx) {
-  const list = h('div', { class: 'catalogue' });
-  el._update = () => list.replaceChildren(...ctx.works.map(w => h('button', {
-    type: 'button', class: 'cat-row' + (w.id === ctx.selected ? ' on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
-    onclick: () => ctx.select(w.id), ondblclick: () => ctx.open(w.id),
-  }, w.title || w.id, w.author ? h('span', { class: 'label' }, ' ' + w.author) : null)));
+  const list = h('div', { class: 'plain-shelf' });
+  el._update = () => list.replaceChildren(...ctx.all.map(w => h('button', {
+    type: 'button', class: (w.id === ctx.selected ? 'on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
+    onclick: () => ctx.select(w.id), ondblclick: () => ctx.open(w.id) }, w.title || w.id)));
   el._update();
   el.append(list);
 }
-/** Your manuscripts, while there is no book yet. */
-function manuscriptShelf(el, ctx) {
-  const list = h('div', { class: 'live-ms-list' });
-  el._update = () => list.replaceChildren(...A.manuscripts.map(m => h('button', {
-    type: 'button', class: 'live-ms-row' + (m.id === ctx.selected ? ' on' : '') + (ctx.matches && !ctx.matches.has(m.id) ? ' dim' : ''),
-    onclick: () => ctx.select(m.id), ondblclick: () => ctx.open(m.id),
-  }, h('span', { class: 'live-ms-title' }, m.title || m.id), h('span', { class: 'label' }, joined([m.kind || 'manuscript', m.chapters.length ? count(m.chapters.length, 'chapter') : ''])))));
-  el._update();
-  el.append(h('div', { class: 'live-ms-shelf' }, h('div', { class: 'label live-ms-head' }, 'Manuscripts'), list,
-    h('div', { class: 'live-ms-shelf-foot' }, h('span', { class: 'label' }, 'No books on the shelf yet.'), importButton('live-import-quiet'))));
-}
 
-// ---------- the chosen book ----------
-function detailOf(w, ctx, ownShelf) {
-  const ms = isManuscript(w), words = ms ? w.premise || w.synopsis : w.note;
-  const length = typeof w.words === 'number' ? (w.targetWords > 0 ? w.words.toLocaleString() + ' of ' + w.targetWords.toLocaleString() + ' words' : count(w.words, 'word')) : '';
-  const by = ms ? joined(['Your manuscript', w.kind]) : joined([w.author, w.translator && 'tr. ' + w.translator]);
-  const meta = ms ? joined([length, w.chapters && count(w.chapters.length, 'chapter'), w.status]) : joined([w.yearLabel || w.year || '', w.kind, w.edition]);
-  const shelfOfYours = A.manuscripts.length
-    ? A.manuscripts.map(m => h('button', { type: 'button', class: 'ms-link' + (m === w ? ' on' : ''), onclick: () => ctx.select(m.id), ondblclick: () => ctx.open(m.id) }, h('span', { class: 'mt' }, m.title || m.id)))
-    : [h('a', { class: 'ms-link live-ms-new', href: '#studio' }, '+ New manuscript')];
+// ---------- the book in hand ----------
+function inHand(w, open) {
+  const mine = isManuscript(w), said = mine ? w.premise || w.synopsis : w.note, title = w.title || w.id;
+  const by = mine ? joined(['Your manuscript', w.kind]) : (w.author || '') + (w.translator ? ', translated by ' + w.translator : '');
+  const of = mine ? joined([w.words ? count(w.words, 'word') : '', w.chapters.length ? count(w.chapters.length, 'chapter') : ''])
+    : joined([w.yearLabel || w.year, chapterCount(w) > 1 ? count(chapterCount(w), 'chapter') : '']);
   return [
-    h('div', { class: 'ld-book' }, by ? h('div', { class: 'ld-by label' }, by) : null, h('h2', { class: 'ld-title' }, w.title || w.id), meta ? h('div', { class: 'ld-meta label' }, meta) : null),
-    h('div', { class: 'ld-note' }, words ? [h('div', { class: 'label' }, ms ? 'What it is' : 'Your note on the book'), h('p', { class: 'mk-you', html: md(words) })] : null,
-      !ms && w.status ? h('div', { class: 'ld-stats label' }, w.status) : null),
-    h('div', { class: 'ld-open' }, h('button', { type: 'button', class: 'open-btn', onclick: () => ctx.open(w.id) }, openLabel(w)),
-      ownShelf ? null : [h('div', { class: 'label' }, 'Manuscripts'), ...shelfOfYours]),
+    h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, by), h('h2', { class: 'lib-title' }, title), of ? h('p', { class: 'lib-of' }, of) : null),
+    said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
+    h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(w.id) }, openLabel(w))),
   ];
 }
 
-// ---------- find ----------
-/** Books and manuscripts whose title, author, subjects or motifs hold the words. */
-function findBooks(q) {
-  const motifs = A.motifs.filter(m => m.name.toLowerCase().includes(q)).map(m => m.id);
-  const holds = w => [w.title, w.author, ...(w.subjects || [])].join(' ').toLowerCase().includes(q) || (w.motifs || []).some(m => motifs.includes(m));
-  return [...A.manuscripts.filter(m => String(m.title).toLowerCase().includes(q)), ...A.works.filter(holds)];
-}
-
 export function mount(main, r, app) {
-  const { libraryOrder, libraryPull } = hand.layout; // how an agent set the shelf, if one did
-  const sort = [libraryOrder, store.get('libSort', null)].find(k => ORDERS[k]) || 'acquired';
-  const works = A.works.slice().sort(ORDERS[sort][1]);
-  const pull = libraryPull && libraryPull.ids && libraryPull.ids.length ? libraryPull : null;
-  const pulled = pull && new Set(pull.ids);
-  const own = !!currentTheme().manuscriptsOnShelf;
-
-  const named = A.get(r.arg) && r.arg;
-  let selected = named || [store.get('libSel', null), defaultWork(), (works[0] || A.manuscripts[0] || {}).id].find(id => id && A.get(id)) || null;
-  if (pulled && !named && !pulled.has(selected)) selected = pull.ids.find(id => A.get(id)) || selected;
-
-  // ----- the top -----
-  const find = h('input', { class: 'find', type: 'search', placeholder: 'Find', 'aria-label': 'Find in the library' });
-  const results = h('div', { class: 'find-results', hidden: true });
-  const page = h('div', { class: 'page library' },
-    h('div', { class: 'lib-top' }, where('library'),
-      h('div', { class: 'lib-tools' }, h('div', { class: 'find-wrap' }, find, results),
-        h('div', { class: 'sorts', role: 'group', 'aria-label': 'Sort' }, Object.keys(ORDERS).map(k => h('button', {
-          type: 'button', class: 'sort' + (k === sort ? ' on' : ''), 'aria-pressed': String(k === sort),
-          onclick: () => { store.set('libSort', k); hand.userSuperseded('library.order'); redraw({ keepScroll: false }); },
-        }, ORDERS[k][0]))),
-        importButton())),
-    pull ? h('div', { class: 'lib-pull', 'data-agent': pull.by || null },
-      h('span', { class: 'lp-name' }, pull.label || pull.ids.length + ' pulled forward'), pull.by ? h('span', { class: 'lp-by' }, 'by ' + agentName(pull.by)) : null,
-      h('div', { class: 'lp-act' }, h('button', { type: 'button', onclick: () => hand.stepBack() }, 'Step back'),
-        h('button', { type: 'button', onclick: () => { hand.userSuperseded('library.pull'); hand.layout.libraryPull = null; redraw({ keepScroll: false }); } }, 'Clear'))) : null);
-
-  // ----- the shelf and the chosen book -----
-  const shelf = h('div', { class: 'shelf' }), detail = h('div', { class: 'lib-detail' });
-  const ctx = {
-    works, sort, selected, matches: pulled,
-    select(id) { if (!A.get(id)) return; ctx.selected = id; store.set('libSel', id); draw(); },
-    open(id) { const to = openTarget(id); if (to) app.go(to); },
-  };
-  const drawDetail = () => { const w = A.get(ctx.selected); detail.hidden = !w; detail.replaceChildren(...(w ? detailOf(w, ctx, own) : [])); };
-  const drawShelf = () => { if (shelf._update) shelf._update(ctx); };
-  const draw = () => { drawDetail(); drawShelf(); };
-
-  page.append(shelf, detail, h('div', { class: 'live-drop-overlay', 'aria-hidden': 'true' }, h('span', { class: 'live-drop-msg' }, 'Drop EPUB to add to the shelf')));
-  main.append(h('div', { class: 'scroller' }, page)); // a theme measures its shelf, so it is on screen before it is drawn
+  const page = h('div', { class: 'page library even' });
+  main.append(page);
   takeDrops(page);
-  drawDetail();
-  if (works.length) slot('shelf', shelf, ctx, plainShelf);
-  else if (A.manuscripts.length) manuscriptShelf(shelf, ctx);
-  else {
-    page.classList.add('is-empty');
-    shelf.append(h('div', { class: 'live-empty live-lib-empty' }, h('p', { class: 'live-lib-empty-line' }, 'No books on the shelf yet.'),
-      h('div', { class: 'live-empty-actions' }, importButton(), h('a', { class: 'live-empty-link', href: '#studio' }, 'Start a manuscript'))));
+  if (!everything().length) {
+    page.append(h('div', { class: 'lib-first', 'data-empty': '' }, h('h1', null, 'No books yet'), h('div', null, importButton('Choose a book', 'primary'), h('a', { class: 'word', href: '#studio' }, 'Start writing'))));
+    app.onKey(['Enter'], chooseBook);
+    return { focus: () => page.querySelector('.primary') };
   }
 
-  // One Tab stop for the shelf, however many spines a theme draws, and one for each button that turns it:
+  // ----- what stands on the shelf -----
+  const { libraryOrder, libraryPull } = hand.layout; // how an agent set the shelf, if one did
+  const sort = [libraryOrder, store.get('libSort', null)].find(k => ORDERS[k]) || 'acquired', [, compare, groupOf] = ORDERS[sort];
+  const shows = narrowings(), named = A.get(r.arg) && r.arg;
+  let show = shows.find(s => s[0] === store.get('libShow', 'all')) || shows[0];
+  if (named && !show[2](A.get(named))) { show = shows[0]; store.set('libShow', 'all'); } // you asked for this book: it is not kept from you
+  const pulled = libraryPull && libraryPull.ids && libraryPull.ids.length ? new Set(libraryPull.ids) : null;
+  const all = everything().filter(show[2]).sort(compare);
+  const groups = pulled
+    ? [{ name: libraryPull.label || 'Pulled forward', ids: all.filter(w => pulled.has(w.id)).map(w => w.id) }, { name: 'The rest', ids: all.filter(w => !pulled.has(w.id)).map(w => w.id) }].filter(g => g.ids.length)
+    : groupsOf(all, groupOf);
+  const first = groups[0].ids[0];
+  let selected = [named, pulled ? first : null, store.get('libSel', null), defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
+
+  // ----- the line above -----
+  const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
+  const choose = (key, was) => id => { unname(); store.set(key, id); if (was) hand.userSuperseded(was); redraw({ keepScroll: false }); };
+  const lead = h('div', { class: 'lib-lead' },
+    h('h1', null, pick('Which books', shows, show[0], choose('libShow')), ' ', pick('Order', Object.entries(ORDERS).map(([id, [name]]) => [id, name]), sort, choose('libSort', 'library.order'))),
+    h('div', { class: 'lib-do' }, importButton('Add a book', 'word')));
+  const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand', 'aria-live': 'polite' });
+  page.append(lead, shelf, strip);
+
+  // ----- the shelf -----
+  const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+  const ctx = {
+    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, matches: pulled,
+    select(id) { if (!A.get(id)) return; if (id !== named) unname(); ctx.selected = id; store.set('libSel', id); draw(); },
+    open(id) { const to = openTarget(id); if (to) app.go(to); },
+    // The height there is for one row of books, and for a case of several, which leaves the book in hand a single line.
+    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: free - 92 * U() }; },
+    onMode(mode) { page.dataset.shelf = mode; hold(); },
+    index(on) { return showIndex(on && groups.length > 2); },
+  };
+
+  // ----- the letters or years beside a shelf that scrolls -----
+  const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
+  page.append(index);
+  const groupAt = id => groups.findIndex(g => g.ids.includes(id));
+  const jump = i => { ctx.first = true; ctx.select(groups[(i + groups.length) % groups.length].ids[0]); ctx.first = false; };
+  function showIndex(on) {
+    index.hidden = !on;
+    if (!on) return 0;
+    Object.assign(index.style, { top: shelf.offsetTop + 'px', height: ctx.room().case + 'px' });
+    const every = Math.ceil(groups.length * 19 * U() / index.clientHeight); // as many as there is room to read
+    index.replaceChildren(...groups.map((g, i) => [g, i]).filter(([, i]) => i % every === 0).map(([g, i]) => h('button', { type: 'button', tabindex: '-1', 'data-from': i, onclick: () => jump(i) }, g.name)));
+    markIndex();
+    return index.offsetWidth;
+  }
+  function markIndex() {
+    const at = groupAt(ctx.selected), marks = [...index.children], here = marks.filter(b => Number(b.dataset.from) <= at).at(-1);
+    marks.forEach(b => b.classList.toggle('on', b === here));
+  }
+
+  const hold = () => {
+    if (!index.hidden) markIndex();
+    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open).filter(Boolean));
+    // The title on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut.
+    const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight);
+    for (const size of ['', 'long', 'longer']) {
+      title.className = 'lib-title ' + size;
+      if (page.dataset.shelf === 'case' ? book.scrollWidth <= book.clientWidth : Math.round(lines()) <= (size ? 2 : 1)) break;
+    }
+  };
+  const draw = () => { hold(); if (shelf._update) shelf._update(ctx); };
+  slot('shelf', shelf, ctx, plainShelf);
+  hold();
+
+  // One Tab stop for the shelf, however many books a theme draws, and one for each button that turns it:
   // arrows choose, Enter opens.
-  const PAGERS = '.m-more, .luc-more, .gl-pg-btn, .hb-pg, .p-pg, .sv-edge-turn, .sv-bay-btn';
+  const PAGERS = '.luc-more, .gl-pg-btn, .hb-pg, .p-pg, .sv-edge-turn, .sv-bay-btn';
   shelf.tabIndex = 0;
-  shelf.setAttribute('role', 'group');
-  shelf.setAttribute('aria-label', 'Shelf: arrows choose a book, Enter opens it');
-  const tame = () => shelf.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])').forEach(el => {
-    if (!el.closest('.live-lib-empty, .live-ms-shelf-foot') && !el.matches(PAGERS)) el.tabIndex = -1;
-  });
+  shelf.setAttribute('role', 'listbox');
+  shelf.setAttribute('aria-label', 'Your books');
+  const tame = () => shelf.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])').forEach(el => { if (!el.matches(PAGERS)) el.tabIndex = -1; });
   tame();
   const watch = new MutationObserver(tame);
   watch.observe(shelf, { childList: true, subtree: true });
 
-  // ----- find -----
-  find.addEventListener('input', () => {
-    const q = find.value.trim().toLowerCase();
-    results.hidden = !q;
-    const hits = q ? findBooks(q) : [];
-    ctx.matches = q ? new Set(hits.map(w => w.id)) : pulled;
-    const none = text => h('div', { class: 'fr none' }, text);
-    results.replaceChildren(...hits.slice(0, 9).map(w => h('button', { type: 'button', class: 'fr', onclick: () => { ctx.select(w.id); results.hidden = true; } },
-      h('span', { class: 'frt' }, w.title || w.id), h('span', { class: 'label' }, ' ' + (isManuscript(w) ? 'yours' : w.author || '')))),
-    ...(!hits.length ? [none('Nothing on the shelf matches “' + find.value + '”.')] : hits.length > 9 ? [none('and ' + (hits.length - 9) + ' more, lit on the shelf')] : []));
-    drawShelf();
-  });
-  find.addEventListener('keydown', e => {
-    if (e.key !== 'Enter') return;
-    const first = results.querySelector('button');
-    if (first) first.click();
-    find.blur();
-  });
+  const unhear = on('archive:named', hold); // the chapter you left off at has its name now
 
   // ----- keys -----
-  const step = by => {
-    const ids = [...(own || !works.length ? A.manuscripts : []), ...works].map(w => w.id), lit = ids.filter(id => ctx.matches && ctx.matches.has(id));
-    const among = lit.length ? lit : ids, i = among.indexOf(ctx.selected);
-    if (among.length) ctx.select(among[i < 0 ? (by > 0 ? 0 : among.length - 1) : (i + by + among.length) % among.length]);
-  };
+  const order = groups.flatMap(g => g.ids);
+  const step = by => ctx.select(order[(order.indexOf(ctx.selected) + by + order.length) % order.length]);
+  const across = by => { const id = shelf._beside && shelf._beside(ctx.selected, by); if (id) ctx.select(id); };
   app.onKey(['ArrowRight', ']'], () => step(1));
   app.onKey(['ArrowLeft', '['], () => step(-1));
-  app.onKey(['Enter'], () => { if (ctx.selected) ctx.open(ctx.selected); });
-  app.onKey(['/'], () => find.focus());
+  app.onKey(['ArrowDown'], () => across(1));
+  app.onKey(['ArrowUp'], () => across(-1));
+  app.onKey(['PageDown'], () => jump(groupAt(ctx.selected) + 1));
+  app.onKey(['PageUp'], () => jump(groupAt(ctx.selected) - (ctx.selected === groups[groupAt(ctx.selected)].ids[0] ? 1 : 0)));
+  app.onKey(['Home'], () => ctx.select(order[0]));
+  app.onKey(['End'], () => ctx.select(order.at(-1)));
+  app.onKey(['Enter'], () => ctx.open(ctx.selected));
   return {
-    destroy: () => watch.disconnect(),
-    focus: () => detail.querySelector('.open-btn') || shelf.querySelector('.live-import-btn'),
+    destroy: () => { watch.disconnect(); unhear(); },
+    focus: () => strip.querySelector('.primary'),
   };
 }

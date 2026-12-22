@@ -929,7 +929,10 @@ export async function importMarkdownBuffer(archiveDir, buffer, filename = 'docum
   const { bodyWithoutDefs, footnoteDefs } = extractFootnoteDefinitions(body);
 
   const extractedAssets = [];
-  const resolveLocalImage = await createSafeLocalImageResolver(options._sourceDir || null, extractedAssets);
+  const resolveLocalImage = await createSafeLocalImageResolver(
+    options._sourceDir || options.sourceDir || null,
+    extractedAssets
+  );
   const items = await parseMarkdownBlocks(bodyWithoutDefs, footnoteDefs, resolveLocalImage);
 
   if (items.length === 0) {

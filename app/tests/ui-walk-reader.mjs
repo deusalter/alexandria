@@ -12,6 +12,7 @@ import {
   selectSubstringInBlock,
   pressShortcut,
   waitForCondition,
+  authenticateContext,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -70,14 +71,15 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 
   // 1. Open from Library
   await runner.check('Reader: open book from Library', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
-    await page.waitForSelector('.open-btn', { timeout: 6000 });
-    await page.locator('.open-btn').click();
+    await page.waitForSelector('.lib-go .primary', { timeout: 6000 });
+    await page.locator('.lib-go .primary').click();
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     const colText = await page.locator('.page.reader .column').innerText();
     if (!colText.includes('mark cut into stone')) throw new Error('Chapter 1 text missing in Reader');
@@ -248,7 +250,7 @@ try {
 
     // Wait for the server to have this very position: an earlier check left one of its own there
     await waitForCondition(async () => {
-      const res = await fetch(`${srv.baseUrl}/api/state`);
+      const res = await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers });
       if (!res.ok) return false;
       const data = await res.json();
       const st = data.state || data;

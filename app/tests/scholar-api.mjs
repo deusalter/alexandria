@@ -7,6 +7,16 @@ import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
 
 let failed = 0;
+let activeToken = '';
+
+const rawFetch = globalThis.fetch;
+const fetch = (url, init = {}) => {
+  const headers = new Headers(init.headers || {});
+  if (activeToken && !headers.has('X-Alexandria-Token')) {
+    headers.set('X-Alexandria-Token', activeToken);
+  }
+  return rawFetch(url, { ...init, headers });
+};
 
 async function check(name, fn) {
   try {
@@ -23,9 +33,12 @@ async function withServer(fn) {
   const archiveDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-scholar-api-'));
   const srv = await startServer({ archiveDir, port: 0, host: '127.0.0.1' });
   const baseUrl = srv.url || `http://127.0.0.1:${srv.port}`;
+  const prevToken = activeToken;
+  activeToken = srv.token || '';
   try {
     await fn({ archiveDir, baseUrl, port: srv.port });
   } finally {
+    activeToken = prevToken;
     await srv.close();
     await fs.rm(archiveDir, { recursive: true, force: true });
   }
@@ -72,7 +85,8 @@ async function seedLibraryBook(archiveDir) {
 
 function rawHttpGet(port, rawPath) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: rawPath }, (res) => {
+    const headers = activeToken ? { 'X-Alexandria-Token': activeToken } : {};
+    const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: rawPath, headers }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -429,6 +443,46 @@ await check('Live citation rendering, multi-chapter note continuity, and custom 
       body: JSON.stringify({ texts: { '02': 'Three [@beta, 9].\n' } }),
     })).json();
     assert.ok(fnBetaRes.chapters['02'][0].note.includes('Ibid.'), `Expected Ibid. for beta, got: ${fnBetaRes.chapters['02'][0].note}`);
+
+    // Issue #37: hard-wrapped unindented continuation lines & 1-3 space indented footnote definitions match citations.mjs
+    await fs.writeFile(
+      path.join(fnMsDir, '01-one.md'),
+      'One.[^a] Two [@beta, 2].\n\n  [^a]: Note text wrapped\n1851. See [@alpha, 1].\n',
+      'utf8'
+    );
+    const wrappedAlpha = await (await fetch(`${baseUrl}/api/manuscripts/ms-fn-order/citations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts: { '02': 'Three [@alpha, 9].\n' } }),
+    })).json();
+    assert.ok(!wrappedAlpha.chapters['02'][0].note.includes('Ibid.'), `Expected short note for alpha after wrapped footnote, got: ${wrappedAlpha.chapters['02'][0].note}`);
+    const wrappedBeta = await (await fetch(`${baseUrl}/api/manuscripts/ms-fn-order/citations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts: { '02': 'Three [@beta, 9].\n' } }),
+    })).json();
+    assert.ok(wrappedBeta.chapters['02'][0].note.includes('Ibid.'), `Expected Ibid. for beta after wrapped footnote, got: ${wrappedBeta.chapters['02'][0].note}`);
+
+    // Issue #37: custom style copied from a built-in style reports its saved custom style id
+    const mlaCopyXml = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>MLA Copy</title><id>http://www.zotero.org/styles/mla</id></info>
+  <citation><layout prefix="(" suffix=")"><text variable="title"/></layout></citation>
+  <bibliography><layout><text variable="title"/></layout></bibliography>
+</style>`;
+    const upMine = await fetch(`${baseUrl}/api/scholar/styles?id=mine`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/xml' },
+      body: mlaCopyXml,
+    });
+    assert.equal(upMine.status, 201);
+    const mineRender = await (await fetch(`${baseUrl}/api/scholar/citations/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ markdown: 'See [@plato-phaedrus].', style: 'mine' }),
+    })).json();
+    assert.equal(mineRender.style.id, 'mine');
+    await fetch(`${baseUrl}/api/scholar/styles/mine`, { method: 'DELETE' });
 
     assert.equal((await fetch(`${baseUrl}/api/scholar/styles/apa`, { method: 'DELETE' })).status, 400);
     const delStyle = await fetch(`${baseUrl}/api/scholar/styles/mini-test`, { method: 'DELETE' });
