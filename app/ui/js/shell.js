@@ -114,7 +114,7 @@ function wireHead() {
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.
   document.fonts.addEventListener('loadingdone', fitHead);
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
-  new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'] });
+  new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
   let lastTypingPing = 0;
   const noteTyping = () => {

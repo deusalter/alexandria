@@ -19,7 +19,9 @@ function left() {
   }
   return out;
 }
-const isOpen = x => { const { surface, arg } = state.route || {}; return x.notes ? surface === 'reader' : surface === 'studio' && String(arg || '').split('/')[0] === x.id; };
+// A book on the page, in the Reader or beside a draft, sends the notes that are left itself, and says so when it cannot.
+const reading = () => state.route?.surface === 'reader' || (state.route?.surface === 'studio' && !!document.querySelector('.desk-beside:not([hidden]) .book'));
+const isOpen = x => { const { surface, arg } = state.route || {}; return x.notes ? reading() : surface === 'studio' && String(arg || '').split('/')[0] === x.id; };
 
 /** The word in the bar: only where the place itself does not say it, and only once sending has failed. */
 function draw() {
@@ -35,11 +37,11 @@ export function drawUnsent() { draw(); if (!timer && left().some(x => !isOpen(x)
 
 async function one(x) {
   if (!x.notes) return (await import('../studio/unsent.js')).sendLeft(x.id, { api, local, onKept: told });
-  if (['reader', 'studio'].includes(state.route.surface)) return { how: 'open' }; // the page they stand on sends them
+  if (reading()) return { how: 'open' };
   const { makeKeep } = await import('../reader/keep.js');
   await makeKeep({ A, api, local, remember: (action, a) => putNote(a.id, action === 'remove' ? null : a), unsaved: told }).recover();
   // A note that was changed somewhere else too waits for you, in the book: both texts are shown there.
-  const rest = Object.values(JSON.parse(local.getItem(NOTES)) || {}); return { how: !rest.length ? 'sent' : rest.every(w => w.conflict) ? 'refused' : 'no' };
+  const raw = local.getItem(NOTES), rest = Object.values(JSON.parse(raw) || {}); return { raw, how: !rest.length ? 'sent' : rest.every(w => w.conflict) ? 'refused' : 'no' };
 }
 async function send() {
   clearTimeout(timer); timer = 0; if (sending) { timer = setTimeout(send, 1500); return; } sending = true; let again = false, sent = false;
@@ -47,7 +49,7 @@ async function send() {
     for (const x of left()) {
       const was = tried.get(x.key); if (was && was.raw === x.raw && ['refused', 'gone'].includes(was.how)) continue; // asking again would not help
       let r; try { r = await one(x); } catch (e) { console.error(e); r = { how: 'no' }; }
-      if (r.how === 'sent' || r.how === 'open') tried.delete(x.key); else tried.set(x.key, { how: r.how, raw: x.raw });
+      if (r.how === 'sent' || r.how === 'open') tried.delete(x.key); else tried.set(x.key, { how: r.how, raw: r.raw ?? x.raw });
       if (r.both) both = x.id; sent ||= r.how === 'sent' && !x.notes; again ||= r.how === 'no';
     }
   } finally { sending = false; }

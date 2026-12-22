@@ -32,6 +32,12 @@ const checks = [
     let sent = 0; const q = t.watch(await c.newPage()); q.on('request', (r) => { if (/\/draft$/.test(r.url())) sent++; }); await q.goto(`${a.base}/ui/index.html?theme=mordant&nohint#library`); await q.waitForSelector('.page.library'); await q.waitForTimeout(2500); equal(sent, 0, 'the other window sends nothing'); await q.close();
     await leave(p); await says(p); let tries = 0; p.on('request', (r) => { if (/\/draft$/.test(r.url()) && r.method() === 'PUT') tries++; }); await p.waitForTimeout(3500); equal(tries, 0, 'not again'); equal(await says(p), 'Not saved', 'and it still says so');
   }),
+  () => check('while the archive goes on refusing, each attempt sends the words once, and what was changed elsewhere becomes one version', async () => {
+    const a = await t.archive(), p = await open(a, await t.context(), `studio/${t.MS}/01`); await studio(p); await refuse(p); await type(p, 'Nobody spoke.', ' Mine.'); await p.waitForFunction(() => /Not saved/.test(document.querySelector('.read-status').textContent)); await leave(p); await says(p); fs.writeFileSync(a.file(1), 'Theirs.');
+    const asked = []; p.on('request', (r) => { if (/\/draft$/.test(r.url())) asked.push(r.method()); }); for (let i = 1; i <= 3; i++) { await p.evaluate(() => dispatchEvent(new Event('online'))); await within(() => asked.filter((x) => x === 'PUT').length >= i, 'attempt ' + i); await p.waitForTimeout(300); }
+    ok(asked.filter((x) => x === 'PUT').length <= asked.filter((x) => x === 'GET').length, 'one PUT each time: ' + asked); equal((await a.api('GET', `/api/manuscripts/${t.MS}/versions`)).filter((x) => x.name === 'Changed elsewhere').length, 1, 'one version');
+    await p.unroute(DRAFT); await p.evaluate(() => dispatchEvent(new Event('online'))); await within(() => a.files()['01'].endsWith('Mine.'), 'and yours arrives'); await p.waitForFunction(() => document.getElementById('unsent').textContent === 'Both texts kept');
+  }),
 ];
 const lane = async () => { for (let c; (c = checks.shift());) await c(); };
 await Promise.all([lane(), lane(), lane()]); await t.finish();
