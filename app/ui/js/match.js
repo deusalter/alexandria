@@ -13,23 +13,24 @@ export function termsOf(typed) {
   }
   return out;
 }
-/** Where a term next stands in folded text, or -1. */
-export function seek(text, { s, whole }, from = 0) {
-  if (s.includes(' ')) { const rx = new RegExp(`(?<![\\p{L}\\p{N}])${s.split(/[^\p{L}\p{N}]+/u).join('[^\\p{L}\\p{N}]+')}${whole ? '(?![\\p{L}\\p{N}])' : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m ? m.index : -1; }
+/** Where a term next stands in folded text: [from, to], or null. */
+function span(text, { s, whole }, from = 0) {
+  if (s.includes(' ')) { const rx = new RegExp(`(?<![\\p{L}\\p{N}])${s.split(/[^\p{L}\p{N}]+/u).join('[^\\p{L}\\p{N}]+')}${whole ? '(?![\\p{L}\\p{N}])' : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; }
   for (let i = text.indexOf(s, from); i >= 0; i = text.indexOf(s, i + 1)) {
     if (i && LETTER.test(text[i - 1])) continue;
     if (whole && i + s.length < text.length && LETTER.test(text[i + s.length])) continue;
-    return i;
+    return [i, i + s.length];
   }
-  return -1;
+  return null;
 }
+export const seek = (text, term, from) => { const at = span(text, term, from); return at ? at[0] : -1; };
 export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(text, t) >= 0);
 
 /** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the first match. */
 export function marked(text, terms, most = Infinity) {
   text = String(text || ''); const folded = fold(text);
   const found = [], at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u;
-  for (const t of terms) for (let i = seek(folded, t); i >= 0; i = seek(folded, t, i + t.s.length)) found.push([i, i + t.s.length]);
+  for (const t of terms) for (let x = span(folded, t); x; x = span(folded, t, x[1])) found.push(x);
   // The whole word is marked, and words that stand side by side as one.
   for (let [a, b] of found.sort((x, y) => x[0] - y[0])) {
     while (b < text.length && LETTER.test(text[b])) b++;

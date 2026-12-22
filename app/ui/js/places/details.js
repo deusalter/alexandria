@@ -107,7 +107,7 @@ export function mountDetails(page, app, w) {
     another.disabled = true;
     try {
       const { work } = await api('PUT', `/api/works/${encodeURIComponent(w.id)}/cover`, file, { raw: true, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
-      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor }); newCover(w); await write({ binding: 'picture' });
+      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor, coverLost: false }); newCover(w); await write({ binding: 'picture' });
     } catch (e) { toast(e.message, 6000); }
     another.disabled = false; if (document.activeElement === document.body) another.focus({ preventScroll: true }); draw();
   }
