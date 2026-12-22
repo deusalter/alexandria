@@ -291,6 +291,22 @@ async function run() {
       assert.equal(parsed.txtFiles, 5);
       assert.ok(parsed.totalWords >= 10000);
       assert.ok(parsed.maxDepth >= 6);
+
+      // Refuses to overwrite a non-empty folder unless --force is explicitly passed
+      const refuseRes = spawnSync(
+        process.execPath,
+        [SCRIPT_PATH, '--out', tmpCli, '--notes', '5', '--long-notes', '0', '--txt', '1', '--target-words', '500'],
+        { cwd: APP_DIR, encoding: 'utf8' }
+      );
+      assert.notEqual(refuseRes.status, 0, 'CLI must refuse non-empty output folder without --force');
+      assert.match(refuseRes.stderr, /not empty/i);
+
+      const forceRes = spawnSync(
+        process.execPath,
+        [SCRIPT_PATH, '--out', tmpCli, '--notes', '5', '--long-notes', '0', '--txt', '1', '--target-words', '500', '--force'],
+        { cwd: APP_DIR, encoding: 'utf8' }
+      );
+      assert.equal(forceRes.status, 0, `CLI with --force should succeed: ${forceRes.stderr}`);
     });
   } finally {
     await fsp.rm(tmpA, { recursive: true, force: true });

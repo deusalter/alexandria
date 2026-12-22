@@ -18,7 +18,7 @@ export function mount(host, route, ctx) {
   const { store } = ctx, last = store.get('last.reader', null);
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
   if (!book) { ctx.empty(host); return { destroy() { host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
-  const KEY = { place: 'place.' + book.work.id, marks: 'bookmarks.' + book.work.id };
+  const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id };
   let type = fit(store.get('type', {})), at = null, trail = [], dead = false, sheetKept = 0;
 
   // ---- the parts ----
@@ -37,7 +37,7 @@ export function mount(host, route, ctx) {
     notesUnder: () => ctx.notesUnder?.(), foldLeft: () => ctx.foldLeft?.(),
     items(P) { notes.items(P); for (const g of ctx.glosses?.(P) || []) { const b = P.blocks.get(g.target); if (b) flow.add(P, 'left', { el: g.el, anchor: b.el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons }); } },
     furniture: (P) => ctx.furniture?.(P), onProgress() {},
-    onChapter(P) { P.flow = flow; ctx.opened?.(P); store.set('last.reader', P.id); if (trail.length && trail.at(-1).to !== P.id) trail = []; paint(); },
+    onChapter(P) { P.flow = flow; ctx.opened?.(P); store.set('last.reader', P.id); store.set(KEY.last, P.id); if (trail.length && trail.at(-1).to !== P.id) trail = []; paint(); },
     onPlace(p) { at = p; tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say });
@@ -162,7 +162,7 @@ export function mount(host, route, ctx) {
 
   // ---- opening it ----
   async function show(r) {
-    const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null); let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null;
+    const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null;
     if (id && q) { const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q);   // a mark made just now is not in the index yet
        p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: 0, flash: q }; }
     else if (id && st?.block) p = { textId: id, block: st.block, at: st.at || 0 };

@@ -75,10 +75,6 @@ html[data-theme=mordant] .agent-intro, html[data-theme=mordant] .am-item, html[d
 html[data-theme=mordant] .agents .am-h { font-style: italic; }
 html[data-theme=mordant] .your-reply, html[data-theme=mordant] .contest { background: var(--ground); color: var(--ink-you); }
 html[data-theme=mordant] .summon.composer { background: var(--ground); border: 0; border-left: 2px solid var(--p-you); font-family: "Alegreya"; }
-html[data-theme=mordant] .open-btn { background: #3B2416; color: #F3EDDD; font-family: "Alegreya"; font-style: italic; font-size: 18px; font-weight: 500; }
-html[data-theme=mordant][data-light=night] .open-btn { background: #E9A36B; color: #1C1512; }
-html[data-theme=mordant] .lib-detail { background: transparent; border-top: 1px solid var(--ink); }
-html[data-theme=mordant] .ld-title { font-family: "IM Fell Double Pica"; font-style: italic; font-size: 40px; }
 html[data-theme=mordant] .yr { font-family: "IM Fell Double Pica"; font-style: italic; font-weight: 400; font-size: 22px; color: var(--accent); }
 html[data-theme=mordant] .entry-title, html[data-theme=mordant] .disc-title { font-style: italic; }
 html[data-theme=mordant] .menu,
@@ -86,20 +82,6 @@ html[data-theme=mordant] #hand { background: var(--ground); }
 
 /* On a large monitor (--ax-scale up to 1.5) the library grows with the window: title, tools and the strip below. */
 html[data-theme=mordant] .page.library { --title-size: calc(64px * var(--ax-scale, 1)); --label-size: calc(13.5px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.library .lib-top { padding-right: calc(56px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.library .find { width: calc(280px * var(--ax-scale, 1)); font-size: calc(15px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.library .sorts { font-size: calc(13.5px * var(--ax-scale, 1)); gap: calc(12px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .lib-detail { height: calc(232px * var(--ax-scale, 1)); gap: calc(48px * var(--ax-scale, 1)); padding: calc(22px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) calc(24px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .lib-detail .ld-book { min-height: 0; max-height: 100%; overflow-y: auto; }
-html[data-theme=mordant] .lib-detail .ld-title { font-size: calc(36px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .lib-detail .ld-note p { font-size: calc(17px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .lib-detail .open-btn { font-size: calc(18px * var(--ax-scale, 1)); padding: calc(13px * var(--ax-scale, 1)) calc(16px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .lib-detail .ms-link .mt { font-size: calc(17px * var(--ax-scale, 1)); }
-@media (max-width: 1150px) {
-  html[data-theme=mordant] .lib-detail { gap: 28px; padding: 16px 32px 18px; }
-  html[data-theme=mordant] .lib-detail .ld-title { font-size: 30px; }
-  html[data-theme=mordant] .lib-detail .ld-note p { font-size: 16px; line-height: 1.44; }
-}
 
 /* Your memory, Agents' memory, Discoveries and Graph: contrast on muted/inactive items, clear distinction
    between your paper and the agents' baths, and proportional scaling on large monitors (--ax-scale > 1). */
@@ -316,30 +298,10 @@ html[data-theme=mordant] .page.graph { --title-size: calc(64px * var(--ax-scale,
 html[data-theme=mordant] .page.graph .graph-btn { font-size: calc(15px * var(--ax-scale, 1)); }
 
 /* the bed */
-.m-bed { position: absolute; inset: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 /* the end paddings are as wide as the cut edges, so the first and last spines can always come clear of them */
-.m-bed-row { position: relative; height: 100%; display: flex; align-items: flex-end; padding: 0 calc(100px * var(--ax-scale, 1)) calc(46px * var(--ax-scale, 1)); gap: calc(3px * var(--ax-scale, 1)); width: max-content; }
-.m-spine { position: relative; flex: none; display: flex; justify-content: center; align-items: center; color: #F3EDDD; font: calc(13px * var(--ax-scale, 1)) "Libre Caslon Text"; cursor: pointer; transition: transform var(--dur) var(--ease), opacity var(--dur); padding: 10px 0; overflow: hidden; }
 /* the title set horizontally and turned, so an apostrophe stays in the line ("Swann’s Way"); the shelf fits
    each title whole (one line, two lines, a little smaller, a taller or wider spine), never with an ellipsis */
-.m-spine span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(90deg); white-space: nowrap; line-height: 1.14; text-align: center; text-wrap: balance; hyphens: none; }
-.m-spine::after { content: ""; position: absolute; inset: 0; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.6' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='60' height='60' filter='url(%23n)'/%3E%3C/svg%3E"); mix-blend-mode: multiply; pointer-events: none; }
-.m-spine.light { color: #24201C; }
-.m-spine.on { transform: translateY(-14px); outline: 2px solid var(--accent); outline-offset: 2px; }
-.m-spine.dim { opacity: .2; }
-.m-spine svg.grow { position: absolute; }
-.m-growth { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
-.m-ground { position: absolute; left: 0; right: 0; bottom: calc(45px * var(--ax-scale, 1)); height: 1.5px; background: #3B2416; }
-.m-stem { stroke: #3B2416; }
-html[data-light=night] .m-stem { stroke: #9c7d5c; }
-.m-year { position: absolute; bottom: calc(20px * var(--ax-scale, 1)); font: italic calc(13px * var(--ax-scale, 1)) "Alegreya"; color: var(--ink-soft); transform: translateX(-50%); }
 /* the cut edges of the bed: a fade, and how many more lie beyond */
-html[data-theme=mordant] .m-more { position: absolute; top: 0; bottom: 0; width: calc(100px * var(--ax-scale, 1)); z-index: 2; border: 0; padding: 0 calc(14px * var(--ax-scale, 1)) calc(12px * var(--ax-scale, 1)); cursor: pointer; display: flex; align-items: flex-end; font: italic calc(15px * var(--ax-scale, 1)) "Alegreya"; color: var(--ink); white-space: nowrap; }
-html[data-theme=mordant] .m-more[hidden] { display: none; }
-html[data-theme=mordant] .m-more.r { right: 0; justify-content: flex-end; background: linear-gradient(to right, transparent, var(--ground) 62%); }
-html[data-theme=mordant] .m-more.l { left: 0; justify-content: flex-start; background: linear-gradient(to left, transparent, var(--ground) 62%); }
-html[data-theme=mordant] .m-more:hover { color: var(--accent); }
-html[data-light=night] .m-ground { background: var(--ink-soft); }
 
 /* furniture: the vine */
 .m-vine { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -352,3 +314,30 @@ html[data-theme=mordant]:not([data-light=night]) .note .nd { color: #A93E19; }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=mordant] { --f-sc: "Libertinus Serif", serif; --rail-r: 14; }
+/* ---------- the Library: books in painted cloth on an inked line (shelf.js) ---------- */
+html[data-theme=mordant] { --act: #3B2416; --bar-style: normal; }
+html[data-theme=mordant][data-light=night] { --act: #E9A36B; --on-act: #1C1512; }
+/* What is painted is laid on paper by multiplying (by day) or by light (at night), so the paper is on the same sheet. */
+html[data-theme=mordant] .page.library { background: var(--ground) var(--paper, none); }
+html[data-theme=mordant][data-light=day] { --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .38 0 0 0 0 .28 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.m-washes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+html[data-theme=mordant] #ornament, .page.library > .m-washes, .m-shelf canvas { mix-blend-mode: multiply; }
+html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .page.library > .m-washes, html[data-light=night] .m-shelf canvas { mix-blend-mode: lighten; }
+.page.library > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }
+.shelf.m-shelf[data-mode=row], .shelf.m-shelf[data-mode=faces] { overflow: hidden; }
+.m-shelf { padding: 0 var(--edge); } .m-stage, .m-row { position: relative; }
+.m-shelf canvas { position: absolute; pointer-events: none; } .m-line, .m-paint { left: 0; top: 0; }
+.m-book { position: absolute; left: 0; top: 0; color: #F6F0E2; cursor: pointer; }
+.m-book.dark { color: #1D1814; } .m-book.bare { color: var(--ground-ink); }
+/* A layer that fades as a whole would lose its paper, so only single books move or fade, and only once all are there. */
+.m-shelf.live .m-stage > .m-book, .m-shelf.live .m-paint { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1); } .m-shelf.live .turned { animation: m-turn var(--m-3) cubic-bezier(.3, .7, .2, 1); }
+@keyframes m-turn { from { opacity: .35; } }
+.m-book::after { content: ""; position: absolute; inset: 0; transition: background-color var(--m-1); } .m-book:hover::after { background: rgba(255, 255, 255, .1); } .m-book.dark:hover::after, .m-book.bare:hover::after { background: rgba(0, 0, 0, .06); }
+.m-spine { position: absolute; inset: calc(9 * var(--u)) 0; display: grid; justify-content: start; align-content: center; writing-mode: vertical-rl; text-orientation: sideways; font-family: "Libre Caslon Text", serif; line-height: 1.12; text-wrap: balance; overflow-wrap: anywhere; overflow: hidden; }
+.m-book.face { display: flex; flex-direction: column; padding: calc(38 * var(--u)) calc(24 * var(--u)) calc(34 * var(--u)) calc(36 * var(--u)); box-sizing: border-box; }
+.m-title { position: relative; font-family: "IM Fell Double Pica", serif; font-style: italic; line-height: 1.06; letter-spacing: -.012em; text-wrap: balance; }
+.m-author { position: relative; margin-top: auto; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; }
+.m-book.face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; mix-blend-mode: multiply; } html[data-light=night] .m-book.face img { mix-blend-mode: normal; filter: brightness(.72); }
+.m-under { position: absolute; left: 0; top: 0; height: calc(3 * var(--u)); background: var(--accent); z-index: 1; } .m-under[hidden] { display: none; }
+.m-shelf.live .m-stage > .m-under { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), width var(--m-3); }
+.m-name { position: absolute; white-space: nowrap; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; color: var(--ground-soft); }
