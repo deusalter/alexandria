@@ -704,14 +704,15 @@ hand.describe = function () {
 function drawStamp() {
   const s = document.getElementById('stamp');
   const act = effectiveActive();
-  if (!act.length) { s.hidden = true; document.body.removeAttribute('data-arranged'); return; }
-  const agents = [...new Set(act.map(x => AGENT_ALIAS[x.d.agent]))];
-  document.body.dataset.arranged = agents[agents.length - 1];
-  s.hidden = false; s.dataset.agent = agents[agents.length - 1]; s.innerHTML = '';
+  if (!act.length) { s.hidden = true; s.replaceChildren(); document.body.removeAttribute('data-arranged'); return; }
+  const agents = [...new Set(act.map(x => AGENT_ALIAS[x.d.agent]).reverse())]; // the latest first: it is the one you would step back
+  document.body.dataset.arranged = agents[0];
+  s.hidden = false; s.dataset.agent = agents[0]; s.innerHTML = '';
   // In the bar, on every place: whose it is (press it for the list), what was done, and the way back.
   if (hand.holding) { s.append(h('span', { class: 'st-what' }, 'As it was')); return; }
   const pull = state.route.surface === 'library' && hand.layout.libraryPull;
-  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agents.map(agentName).join(', ')),
+  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
+    agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
     h('span', { class: 'st-what' }, pull && pull.label ? pull.label : act.length + ' change' + (act.length > 1 ? 's' : '')),
     h('button', { type: 'button', class: 'st-back', onclick: () => hand.stepBack() }, 'Step back'));
 }

@@ -37,6 +37,32 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
+  await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
+    const direct = (list) => page.evaluate((l) => window.alexandria.direct(l), list), by = (agent, verb, params, target = { surface: 'library' }) => ({ agent, verb, target, params, reason: 'Because.' });
+    const steps = [[by('claude', 'library.order', { by: 'author' })], [by('codex', 'tokens.tune', { leading: 1.7 }, {})], [by('antigravity', 'tokens.tune', { size: 21 }, {})]];
+    for (const some of steps) {
+      await direct(some);
+      for (const width of [900, 1024, 1280, 1920]) {
+        await page.setViewportSize({ width, height: 800 });
+        const wrong = await page.evaluate(async (list) => {
+          const out = [], head = document.getElementById('head'), html = document.documentElement, was = html.dataset.theme;
+          for (const t of list) {
+            html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+            const all = [...head.querySelectorAll('.place, #stamp > *, .tool')].filter((e) => e.offsetWidth), box = (e) => e.getBoundingClientRect();
+            all.forEach((e, i) => { if (i && box(e).left < box(all[i - 1]).right - 1) out.push(`${t}: ${all[i - 1].textContent} lies over ${e.textContent}`); });
+            const back = document.querySelector('.st-back'), r = back && box(back); if (!r || !back.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) out.push(t + ': Step back is covered');
+            if (head.scrollWidth > head.clientWidth || box(all.at(-1)).right > innerWidth) out.push(`${t} is ${head.scrollWidth} wide`);
+          }
+          html.dataset.theme = was; return out;
+        }, themes);
+        ok(!wrong.length, `${some[0].agent} at ${width}: ${wrong.slice(0, 6).join('; ')}`);
+      }
+    }
+    await page.setViewportSize({ width: 1024, height: 800 });
+    for (const some of steps) { await page.locator('.st-back').click(); await page.waitForTimeout(60); }
+    ok(await page.locator('#stamp').isHidden(), 'something is left'); await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await runner.check('the bar marks where you are, and only there', async () => {
     for (const [hash, name] of [['#library', 'Library'], ['#human-memory', 'Notes'], ['#settings', 'Settings']]) {
       await open(page, hash);
@@ -85,6 +111,15 @@ try {
   await runner.check('arrows move through the themes', async () => {
     await open(page, '#settings/look'); await page.locator('.look[aria-checked=true]').focus(); await page.keyboard.press('ArrowLeft');
     const now = await worn(page); ok(now.theme !== 'tacet', 'still tacet'); await page.keyboard.press('ArrowRight'); ok((await worn(page)).theme === 'tacet', 'did not come back');
+  });
+
+  await runner.check('the parts of Settings are gone through with the arrows, and the page under them wears the new theme too', async () => {
+    await open(page, '#settings/look'); await page.locator('.set-nav .on').focus();
+    for (const part of ['agents', 'archive', 'keys']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
+    ok(/Back/.test(await page.locator('.set-sheet').innerText()), 'Back is missing from the keys');
+    await open(page, '#settings/look'); await page.locator('.look[data-id="mordant"]').click(); const before = await page.locator('#ornament').innerHTML();
+    await page.locator('.look[data-id="tacet"]').click(); ok(before !== await page.locator('#ornament').innerHTML(), 'the ornament of the old theme is still there');
+    await page.locator('.look[data-id="mordant"]').click();
   });
 
   await runner.check('day, night, or as the computer is set', async () => {

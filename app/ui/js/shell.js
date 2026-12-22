@@ -19,7 +19,8 @@ import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js'
 // Whatever a theme's faces do, the bar fits: it is measured as drawn and takes the first step that holds (bar.css).
 function fitHead() {
   const html = document.documentElement, head = document.getElementById('head');
-  for (let step = 0; step <= 4; step++) { html.dataset.bar = step; if (head.scrollWidth <= head.clientWidth) return; }
+  const last = document.getElementById('to-settings'), room = el => parseFloat(getComputedStyle(el).paddingRight);
+  for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1) return; }
 }
 
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
@@ -42,6 +43,10 @@ const ctx = {
   furniture: drawFurniture,
 };
 
+function drawOrnament() {
+  const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
+  slot('ornament', ornament, { surface: state.route.surface, light: state.light });
+}
 function render({ restore = null, keepScroll = false } = {}) {
   const r = state.route, main = document.getElementById('main');
   const keep = keepScroll ? scrollTop() : null;
@@ -54,8 +59,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
   catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
   drawHead();
-  const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
-  slot('ornament', ornament, { surface: r.surface, light: state.light });
+  drawOrnament();
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
   const scroll = restore != null ? restore : keep != null ? keep : savedScroll(r);
@@ -98,6 +102,7 @@ function wireHead() {
   addEventListener('resize', () => { fitScale(); fitHead(); });
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.
   document.fonts.addEventListener('loadingdone', fitHead);
+  new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
 }
 
 /** Starts the app: what it remembers, the theme, then the place you left. */
@@ -112,6 +117,6 @@ export async function start() {
   on('route', render);
   on('route', rememberPlace);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', () => { if (state.route.surface === 'settings') fitHead(); else render({ keepScroll: true }); }); // Settings shows a theme by wearing it
+  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else render({ keepScroll: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh });
 }

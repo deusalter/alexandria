@@ -35,6 +35,9 @@ html[data-theme=tacet] {
   --t-claude-t: #7A5100;
   --t-codex-t: #1F3BB8;
   --t-ag-t: #006450;
+  --v-claude: var(--t-claude-t);
+  --v-codex: var(--t-codex-t);
+  --v-antigravity: var(--t-ag-t);
 
   --hl: transparent;
   --head-bg: var(--ground);
