@@ -13,7 +13,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveIndex } from '../archive.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
-import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
+import { getExclusions, matchExclusion } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import { AGENT_DISPLAY_NAME, resolveAgentBinary, listAgents } from '../agents/cli.mjs';
 import { getMcpServerEntrypoint } from './setup.mjs';
@@ -442,7 +442,21 @@ function plural(n, one, many = `${one}s`) {
  */
 export async function summarizeReadableArchive(archiveDir) {
   const exclusions = await getExclusions(archiveDir);
-  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
+  // Counted from the index: opening every chapter takes seconds at 500 books. What an agent may read is
+  // decided elsewhere, from the files themselves.
+  const { entries, archiveMap } = await withArchiveIndex(archiveDir, async (idx) => {
+    await idx.sync();
+    const texts = exclusions.items.length ? idx.db.prepare('SELECT id, work_id FROM texts').all() : [];
+    return {
+      entries: idx.db.prepare('SELECT id FROM memories').all(),
+      archiveMap: exclusions.items.length ? {
+        textToWork: new Map(texts.map((t) => [t.id, t.work_id])),
+        annotationToWork: new Map(),
+        footnoteToBlock: new Map(),
+        knownWorks: new Set(idx.db.prepare('SELECT id FROM works').all().map((w) => w.id)),
+      } : null,
+    };
+  });
 
   let works = 0;
   let excludedBooks = 0;
@@ -496,10 +510,6 @@ export async function summarizeReadableArchive(archiveDir) {
   // The person's own entries, as the archive reads them.
   let memories = 0;
   let excludedMemories = 0;
-  const entries = await withArchiveIndex(archiveDir, async (idx) => {
-    await idx.sync();
-    return idx.db.prepare('SELECT id FROM memories').all();
-  });
   for (const m of entries) {
     if (matchExclusion(exclusions, m.id, { kind: 'memory' }, archiveMap)) excludedMemories += 1;
     else memories += 1;
