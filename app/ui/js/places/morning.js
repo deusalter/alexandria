@@ -33,7 +33,7 @@ function plate(work) {
     const book = shelf.querySelector('[data-picture]') || shelf.querySelector('[role=option], .det-book'); if (!book) return;
     stage.style.transform = '';
     const b = book.dataset.picture == null ? book.getBoundingClientRect() : inkOf(book), s = stage.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight, k = Math.min(1.45, (W * .94) / b.width, (H * .9) / b.height), low = el.parentNode.matches('.mn-sheet');
-    const x = (W - b.width * k) / 2 - (b.left - s.left) * k, y = (low ? H * .97 - b.height * k : H * .02) - (b.top - s.top) * k;
+    const x = (W - b.width * k) / 2 - (b.left - s.left) * k, y = (low ? H * .97 - b.height * k : H * .05) - (b.top - s.top) * k;
     stage.style.transform = `translate(${x}px, ${y}px) scale(${k})`; el.classList.add('is-set');
   };
   return el;
@@ -42,25 +42,25 @@ function plate(work) {
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. */
 const DRAW = {
   writing: (t, big, w = near(t.words, t.at, big ? 90 : 34)) => [
-    t.before && w.whole && (big || t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
-    h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
+    t.before && w.whole && (big || t.before.length < 170) ? h('span', { dir: 'auto', class: 'mn-before', html: md(t.before) }) : null,
+    h('span', { dir: 'auto', class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
   ],
   reading: (t, big, on = t.said(big ? {} : { least: 14, most: 32 })) => [
     big ? null : plate(t.work),
     h('span', { class: 'mn-text' },
-      h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
-        on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before + ' '), p))),
+      h('span', { dir: 'auto', class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
+        on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { dir: 'auto', class: 'mn-before' }, on.before + ' '), p))),
       of(t.name, t.part || t.work.author)),
   ],
   found: (t, big) => [
     ...t.ends.flatMap((e, i) => [
       i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, t.thought), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
-      h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, big ? 60 : 30)), of(e.name, e.part)),
+      h('span', { class: 'mn-end' }, h('span', { dir: 'auto', class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, big ? 60 : 30)), of(e.name, e.part)),
     ]),
   ],
   question: (t, big) => [
-    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.words) }),
+    h('span', { dir: 'auto', class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.words) }),
     of(t.agent ? agentName(t.agent) : t.name, t.part),
   ],
 };
