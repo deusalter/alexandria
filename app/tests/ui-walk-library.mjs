@@ -115,9 +115,9 @@ try {
   // 5. Find
   await runner.check('Library: / finds a book by its title', async () => {
     await pressShortcut(page, '/', { waitGuard: true });
-    const input = page.locator('#goto input'); await input.waitFor({ state: 'visible', timeout: 4000 });
+    const input = page.locator('#goto input'); await input.waitFor({ state: 'visible', timeout: 15000 });
     await input.fill('Almanac');
-    await page.waitForFunction(() => document.querySelector('#goto .go-item')?.textContent.includes('Almanac of Tides'), undefined, { timeout: 4000 });
+    await page.waitForFunction(() => document.querySelector('#goto .go-item')?.textContent.includes('Almanac of Tides'), undefined, { timeout: 15000 });
     await page.keyboard.press('Escape');
   });
 
@@ -131,14 +131,14 @@ try {
         return cur && cur !== prev;
       },
       before,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
     const next = (await page.locator('.lib-title').innerText()).trim();
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(
       (expected) => document.querySelector('.lib-title')?.textContent.trim() === expected,
       before,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
     if (next === before) throw new Error('ArrowRight did not change selected book');
   });
@@ -164,14 +164,14 @@ try {
     await page.waitForFunction(
       (prev) => document.documentElement.dataset.light !== prev,
       beforeLight,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
     const toggledLight = await page.evaluate(() => document.documentElement.dataset.light);
     await pressShortcut(page, 'd', { waitGuard: true });
     await page.waitForFunction(
       (expected) => document.documentElement.dataset.light === expected,
       beforeLight,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
     if (toggledLight === beforeLight) throw new Error('Light did not toggle');
   });
@@ -193,7 +193,7 @@ try {
     await page.waitForFunction(
       () => document.querySelector('.lib-title')?.textContent.includes('Field Notes on Ice'),
       undefined,
-      { timeout: 4000 }
+      { timeout: 15000 }
     );
     await page.locator('.lib-go .primary').click();
     await page.waitForFunction(

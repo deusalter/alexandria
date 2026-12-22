@@ -43,8 +43,9 @@ document.addEventListener('keydown', e => {
   if (state.place?.key && !goToOpen() && state.place.key(e)) { e.preventDefault(); return; }
   const name = keyName(e), held = /^(Ctrl|Alt) /.test(name);
   if (typing(e) && !held) { if (name === 'Esc') e.target.blur(); return; }
-  if (!held && typingBurst(e)) return;
-  if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; }
+  const burst = !held && typingBurst(e);
+  if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
+  if (burst) return;
   if (name === 'Esc') return closeOne();
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   if (/^(Shift )?[KCX]$/.test(name) && answerVerdict(e.key.toUpperCase())) { e.preventDefault(); return; }

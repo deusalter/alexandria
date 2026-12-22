@@ -14,7 +14,7 @@ const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0]
     year: 1500 + i, spineMm: 10 + i % 40, heightMm: 170 + i % 90, annotationCount: i * 7 % 60, timesRead: i % 4, collections: i % 3 ? [] : ['Sea'] }));
   A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
 const open = async (n, size, state = {}, query = '') => {
-  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
+  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, reducedMotion: 'reduce' });
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
@@ -55,7 +55,7 @@ try {
     await page.keyboard.press('ArrowLeft'); ok(await title(page) !== last, 'the arrow did nothing'); await page.keyboard.press('Home');
     await waitForCondition(async () => !(await wrong(page)).length, 'the first book is not brought into sight');
     const at = () => page.locator('.shelf [aria-selected=true]').evaluate((e) => e.getBoundingClientRect().top), before = await at();
-    await page.keyboard.press('ArrowDown'); await page.waitForTimeout(300); ok(await at() > before + 60, 'down did not go down a row');
+    await page.keyboard.press('ArrowDown'); await waitForCondition(async () => await at() > before + 60, 'down did not go down a row');
   });
   await runner.check('a letter beside the shelf goes to its first author, and Page Down to the next', async () => {
     await page.locator('.lib-index button', { hasText: /^M$/ }).click(); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not Melville');
@@ -70,12 +70,32 @@ try {
     const q = await open(10, [1280, 800], { libShow: 'in:Sea' }); ok(await q.locator('.shelf [role=option]').count() === 3, 'not kept'); await q.close();
   });
 
+  await runner.check('a book you ask for is shown, whatever the shelf was narrowed to; and once you go on, it stays behind', async () => {
+    const p = await open(10, [1280, 800], { libShow: 'in:Sea' }), chosen = () => p.locator('.shelf [aria-selected=true]').getAttribute('id');
+    await p.keyboard.press('/'); await p.keyboard.type('Soundings 7'); await p.waitForFunction(() => /Soundings 7/.test(document.querySelector('#goto, #finder').innerText)); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => location.hash !== '#library'); await p.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library/w7'); await p.reload(); await p.waitForSelector('#book-w7[aria-selected=true]');
+    ok(await p.locator('.shelf [role=option]').count() === 10, 'the others are still away');
+    await p.locator('.shelf').focus(); await p.keyboard.press('ArrowRight'); const next = await chosen(); ok(next !== 'book-w7', 'the arrow did nothing'); ok(await p.evaluate(() => location.hash) === '#library', 'the address still names it');
+    await p.getByRole('button', { name: /^Order/ }).click(); await p.keyboard.press('ArrowRight'); ok(await chosen() === next, 'an arrow in a menu moved the shelf'); await p.getByRole('option', { name: 'by title' }).click();
+    await p.waitForFunction((id) => document.getElementById(id).getAttribute('aria-selected') === 'true', next); await p.close();
+  });
+
+  await runner.check('yours stand after the books with no author, and a menu with one choice is a word', async () => {
+    const p = await open(3, [1280, 800], { libSort: 'author' });
+    const said = await p.evaluate(async () => { const { redraw } = await import('./js/router.js'), A = ALEXANDRIA, ms = (id, title) => ({ id, title, chapters: [], characters: [] }), get = A.get;
+      A.manuscripts.push(ms('ms-a', 'Alpha'), ms('ms-z', 'Zebra')); A.get = (id) => A.manuscripts.find((m) => m.id === id) || get(id); Object.assign(A.works[1], { title: 'Middle', author: '', authorSort: '' }); redraw(); return [...document.querySelectorAll('.shelf [role=option]')].map((e) => e.id); });
+    await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 5); const ids = await p.locator('.shelf [role=option]').evaluateAll((all) => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((e) => e.id));
+    ok(ids.slice(-3).join() === 'book-w0,book-ms-a,book-ms-z', ids.join() + said); await p.close();
+    const q = await open(3, [1280, 800]); await q.evaluate(async () => { ALEXANDRIA.works.forEach((w) => Object.assign(w, { annotationCount: 0, collections: [], status: '', lastOpened: null })); (await import('./js/router.js')).redraw(); });
+    ok(await q.getByRole('button', { name: /^Which books/ }).count() === 0 && /^All books/.test(await q.locator('.lib-lead h1').innerText()), 'a menu of one'); await q.close();
+  });
+
   await runner.check('a long title and a long note stay inside the strip', async () => {
     const p = await open(10, [1280, 800]);
     await p.evaluate(() => { const w = ALEXANDRIA.get('w3'); w.title = 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery'; w.note = 'A sentence about it. '.repeat(60); });
     await p.locator('#book-w3').click(); await p.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); await waitForCondition(async () => !(await wrong(p)).length, 'something is cut').catch(async () => ok(false, (await wrong(p)).join('; '))); await p.close();
-    const q = await open(200, [1280, 800]); await q.evaluate(() => { ALEXANDRIA.get('w3').title = 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery'; }); await q.locator('#book-w3').click();
-    await q.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); ok(await q.locator('.lib-book').evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'the title is cut in the low strip'); await q.close();
+    const q = await open(200, [1280, 800]); await q.evaluate(() => { Object.assign(ALEXANDRIA.get('w3'), { title: 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); }); await q.locator('#book-w3').click();
+    await q.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); ok(await q.locator('.lib-book').evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'the title is cut in the low strip'); ok(await q.locator('.lib-title').evaluate((e) => e.getBoundingClientRect().height <= document.querySelector('.lib-hand').clientHeight), 'the title is taller than the strip'); await q.close();
   });
 
   await runner.check('a book opens again where you left it', async () => {

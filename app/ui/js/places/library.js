@@ -18,14 +18,15 @@ const filed = w => String(w.title || '').replace(/^(the|an?)\s+(?=\S)/i, ''); //
 const byTitle = (a, b) => filed(a).localeCompare(filed(b));
 const letter = s => (/\p{L}/u.exec(s.normalize('NFD')) || ['–'])[0].toUpperCase();
 const author = w => (isManuscript(w) ? '' : w.authorSort || w.author || '');
+const last = (w, known) => (isManuscript(w) ? 2 : known ? 0 : 1); // those without an author or a year, then yours
 const came = w => String(w.acquired || w.started || '');
 const century = y => (y < 0 ? 'Before our era' : y < 500 ? 'Antiquity' : y < 1500 ? 'Middle ages' : y < 1700 ? Math.floor(y / 100) + '00s' : Math.floor(y / 20) * 20 + '');
 /** name, how two compare, and the name of the group one belongs to. */
 const ORDERS = {
   acquired: ['as they came', (a, b) => came(a).localeCompare(came(b)) || byTitle(a, b), w => came(w).slice(0, 4)],
-  author: ['by author', (a, b) => author(a).localeCompare(author(b)) || byTitle(a, b), w => (author(w) ? letter(author(w)) : isManuscript(w) ? 'Yours' : 'No author')],
+  author: ['by author', (a, b) => last(a, author(a)) - last(b, author(b)) || author(a).localeCompare(author(b)) || byTitle(a, b), w => (author(w) ? letter(author(w)) : isManuscript(w) ? 'Yours' : 'No author')],
   title: ['by title', byTitle, w => letter(filed(w))],
-  year: ['by year', (a, b) => (a.year ?? 9999) - (b.year ?? 9999) || byTitle(a, b), w => (isManuscript(w) ? 'Yours' : Number.isFinite(w.year) ? century(w.year) : 'No year')],
+  year: ['by year', (a, b) => last(a, Number.isFinite(a.year)) - last(b, Number.isFinite(b.year)) || (Number.isFinite(a.year) && !isManuscript(a) ? a.year - b.year : 0) || byTitle(a, b), w => (isManuscript(w) ? 'Yours' : Number.isFinite(w.year) ? century(w.year) : 'No year')],
   marked: ['most marked first', (a, b) => (b.annotationCount || 0) - (a.annotationCount || 0) || byTitle(a, b), () => ''],
 };
 const everything = () => [...A.works, ...A.manuscripts];
@@ -125,17 +126,20 @@ export function mount(main, r, app) {
   // ----- what stands on the shelf -----
   const { libraryOrder, libraryPull } = hand.layout; // how an agent set the shelf, if one did
   const sort = [libraryOrder, store.get('libSort', null)].find(k => ORDERS[k]) || 'acquired', [, compare, groupOf] = ORDERS[sort];
-  const shows = narrowings(), show = shows.find(s => s[0] === store.get('libShow', 'all')) || shows[0];
+  const shows = narrowings(), named = A.get(r.arg) && r.arg;
+  let show = shows.find(s => s[0] === store.get('libShow', 'all')) || shows[0];
+  if (named && !show[2](A.get(named))) { show = shows[0]; store.set('libShow', 'all'); } // you asked for this book: it is not kept from you
   const pulled = libraryPull && libraryPull.ids && libraryPull.ids.length ? new Set(libraryPull.ids) : null;
   const all = everything().filter(show[2]).sort(compare);
   const groups = pulled
     ? [{ name: libraryPull.label || 'Pulled forward', ids: all.filter(w => pulled.has(w.id)).map(w => w.id) }, { name: 'The rest', ids: all.filter(w => !pulled.has(w.id)).map(w => w.id) }].filter(g => g.ids.length)
     : groupsOf(all, groupOf);
-  const named = A.get(r.arg) && r.arg, first = groups[0].ids[0];
+  const first = groups[0].ids[0];
   let selected = [named, pulled ? first : null, store.get('libSel', null), defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
 
   // ----- the line above -----
-  const choose = (key, was) => id => { store.set(key, id); if (was) hand.userSuperseded(was); redraw({ keepScroll: false }); };
+  const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
+  const choose = (key, was) => id => { unname(); store.set(key, id); if (was) hand.userSuperseded(was); redraw({ keepScroll: false }); };
   const lead = h('div', { class: 'lib-lead' },
     h('h1', null, pick('Which books', shows, show[0], choose('libShow')), ' ', pick('Order', Object.entries(ORDERS).map(([id, [name]]) => [id, name]), sort, choose('libSort', 'library.order'))),
     h('div', { class: 'lib-do' }, importButton('Add a book', 'word')));
@@ -146,7 +150,7 @@ export function mount(main, r, app) {
   const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, matches: pulled,
-    select(id) { if (!A.get(id)) return; ctx.selected = id; store.set('libSel', id); draw(); },
+    select(id) { if (!A.get(id)) return; if (id !== named) unname(); ctx.selected = id; store.set('libSel', id); draw(); },
     open(id) { const to = openTarget(id); if (to) app.go(to); },
     // The height there is for one row of books, and for a case of several, which leaves the book in hand a single line.
     room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: free - 92 * U() }; },

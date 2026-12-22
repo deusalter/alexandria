@@ -30,8 +30,12 @@ await runner.check('every book is there once, inside the shelf, touching nobody,
   }
 });
 await runner.check('a title gets the lines it needs, on a spine wide enough for them', () => {
-  ok(linesOf('Nox', 13, 100, measure) === 1 && linesOf('Species of Spaces', 13, 60, measure) === 2 && linesOf('Antidisestablishmentarianism', 13, 60, measure) === 9, 'lines');
+  ok(linesOf('Nox', 13, 100, measure) === 1 && linesOf('Species of Spaces', 13, 60, measure) === 2 && linesOf('Antidisestablishmentarianism', 13, 60, measure) === 4, 'lines');
   for (const b of all(lay(200))) ok(b.face || b.w >= b.lines * b.px * 1.12, `${b.id}: ${b.lines} lines in ${b.w}`);
+});
+await runner.check('a very long title, or one endless word, has all the room it needs', () => {
+  const books = shelf(200); books[5].title = 'An Account of the Voyages Undertaken by Order of His Majesty for Making Discoveries in the Southern Hemisphere'; books[6].title = 'Donaudampfschifffahrtselektrizitätenhauptbetriebswerk';
+  const p = plan({ books, groups: [{ name: '', ids: books.map((b) => b.id) }], W: 1176, H: 450, caseH: 560, u: 1, chosen: 'w0', measure }); for (const id of ['w5', 'w6']) { const b = all(p).find((x) => x.id === id), need = linesOf(books.find((x) => x.id === id).title, b.px, b.h - 18, measure); ok(need <= 12 && b.w >= need * b.px * 1.12, `${id}: ${need} lines in ${b.w}`); }
 });
 await runner.check('group names never run into each other', () => {
   const groups = Array.from({ length: 26 }, (_, i) => ({ name: 'A long name ' + i, ids: ['w' + i] })), p = lay(26, { groups });

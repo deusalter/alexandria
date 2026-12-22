@@ -7,13 +7,13 @@
 const FACE = .66;                                   // a cover's width for its height
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
-/** How many lines a title takes along a spine of this length; 9 when one of its words is longer than the spine. */
+/** How many lines a title takes along a spine of this length. A word longer than the spine is broken. */
 export function linesOf(title, px, length, measure) {
   const gap = measure(' ', px);
   let n = 1, x = 0;
   for (const word of title.split(/\s+/)) {
     const m = measure(word, px);
-    if (m > length) return 9;
+    if (m > length) { const parts = Math.ceil(m / (length * .92)); n += parts - (x ? 0 : 1); x = m - (parts - 1) * length * .92; continue; }
     if (x && x + gap + m > length) { n++; x = m; } else x += (x ? gap : 0) + m;
   }
   return n;
@@ -42,7 +42,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, measure
           fit();
           if (lines > 2) { h = top; fit(); }                    // a long title makes a tall book
           if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
-          lines = Math.min(3, lines);
+          lines = Math.min(12, lines);
           w = Math.max((b.thick || 20) * k * 1.02, px * (.62 + 1.12 * lines) + 3 * u);
         }
         const last = row.books.at(-1);

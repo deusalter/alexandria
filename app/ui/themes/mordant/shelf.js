@@ -250,7 +250,9 @@ export function shelf(el, ctx) {
   function bringIn(id, smooth, first) {
     const r = rowOf(id); if (!r) return;
     const top = r.i * p.rowH, foot = top + p.rowH + (p.over || 0), s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (first || top < s || foot > s + H) el.scrollTo({ top: first || top < s ? top : foot - H, behavior: smooth && !calm ? 'smooth' : 'auto' });
+    if (!first && top >= s && foot <= s + H) return;
+    const to = first || top < s ? top : foot - H; // a long way is a jump: nobody can read what flies past, and it would all be painted
+    el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
   }
 
   function draw(first) {

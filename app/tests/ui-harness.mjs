@@ -373,9 +373,10 @@ export async function pressShortcut(page, key, { waitGuard = true } = {}) {
   await page.keyboard.press(key);
 }
 
-// Wait for a condition with a clear error message on timeout.
+// Wait for a condition with a clear error message on timeout. A machine without a graphics card draws several
+// times more slowly, so there the wait is longer.
 export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs = 50) {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + timeoutMs * (process.env.CI ? 4 : 1);
   let lastErr = null;
   while (Date.now() < deadline) {
     try {

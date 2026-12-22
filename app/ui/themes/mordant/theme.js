@@ -12,12 +12,14 @@ const svg = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (
 // They keep to the margins, where nothing is written.
 const POOLS = { ochre: [.95, .72, .3], rose: [.93, .55, .45], sage: [.62, .75, .68], slate: [.65, .72, .8] };
 const EDGES = [['sage', 1.012, .2, 84], ['ochre', -.014, .56, 92], ['rose', 1.02, .93, 96], ['slate', -.012, 1.02, 84]];
+let pools = null; // painted once for a size and a light, then carried from place to place
 function washes(host) {
-  const w = host.clientWidth, H = host.clientHeight, u = kit.scale, night = kit.state.light === 'night';
+  const w = host.clientWidth, H = host.clientHeight, u = kit.scale, night = kit.state.light === 'night', key = [w, H, u, night].join();
+  if (pools && pools.key === key) { host.prepend(pools.c); return; }
   const c = kit.h('canvas', { class: 'm-washes', 'aria-hidden': 'true', width: w, height: H });
   const layers = EDGES.map(([k, x, y, r], i) => ({ color: POOLS[k], dens: night ? .5 : .36, edge: .22, gran: .5, bloom: .3, wob: 30 * u, soft: .03, seed: i * 7,
     blobs: [[x * w, y * H, r * .35 * u, r * .7 * u, r * .6 * u, .2 * i, 1], [x * w, y * H + r * .8 * u, r * .2 * u, r * .4 * u, r * .4 * u, 1, .9]] }));
-  if (Wash.paint(c.getContext('2d'), { x: 0, y: 0, w, h: H, dpr: 1, night: false, seed: 4, sheet: night ? [0, 0, 0] : [1, 1, 1], layers })) host.prepend(c);
+  if (Wash.paint(c.getContext('2d'), { x: 0, y: 0, w, h: H, dpr: 1, night, seed: 4, sheet: night ? [0, 0, 0] : [1, 1, 1], layers })) { pools = { key, c }; host.prepend(c); }
 }
 
 kit.registerTheme({
