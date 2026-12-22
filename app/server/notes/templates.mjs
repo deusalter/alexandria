@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import {
+  areSameFile,
   atomicWriteFile,
   contentRevision,
   ensureDir,
@@ -30,6 +31,61 @@ const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // `default: true|false`. A page may carry its own `for:` or `default:` property with another value.
 const FOR_LINE_RE = /^for[ \t]*:[ \t]*["']?(?:note|day|book|chapter)["']?[ \t]*$/i;
 const DEFAULT_LINE_RE = /^default[ \t]*:[ \t]*["']?(?:true|false|yes|no|1|0)["']?[ \t]*$/i;
+
+const FRONT_RE = /^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$))/;
+/** Properties that say which page this is, when it was made and where it came from. */
+const OF_ONE_PAGE = new Set([
+  'id', 'uid', 'uuid', 'created', 'updated', 'modified', 'date', 'lastmod', 'date-created', 'date-modified',
+  'source', 'origin', 'imported', 'aliases', 'alias', 'permalink',
+]);
+const eolOf = text => (text.includes('\r\n') && !/(^|[^\r])\n/.test(text) ? '\r\n' : '\n');
+
+/** A template as the page a person writes: without its own `for:` and `default:` lines. */
+function withoutControlLines(text) {
+  const m = FRONT_RE.exec(text);
+  if (!m) return text;
+  const lines = m[2].split(/\r?\n/);
+  const kept = lines.filter(l => !FOR_LINE_RE.test(l) && !DEFAULT_LINE_RE.test(l));
+  // Nothing of the template's own there: leave the text alone. A page may open with a heading
+  // between two rules, which looks like front matter and is not.
+  if (kept.length === lines.length) return text;
+  const rest = text.slice(m[0].length);
+  return kept.some(l => l.trim()) ? m[1] + kept.join(eolOf(text)) + m[3] + rest : rest.replace(/^\r?\n/, '');
+}
+
+/**
+ * A page as it is copied into a template: every word, but not what names that one page (its id, dates,
+ * where it came from) and not the `^block` marks links point at. A property holding a `{{token}}` is kept.
+ */
+export function asTemplateText(content) {
+  const bom = content.startsWith('\uFEFF') ? '\uFEFF' : '';
+  let text = content.slice(bom.length);
+  const eol = eolOf(text);
+  let front = '';
+  const m = FRONT_RE.exec(text);
+  if (m) {
+    const properties = [];
+    for (const line of m[2].split(/\r?\n/)) {
+      const key = /^([A-Za-z0-9_-]+)[ \t]*:/.exec(line);
+      if (key || !properties.length || !/^([ \t]|- )/.test(line)) properties.push({ key: key && key[1].toLowerCase(), lines: [line] });
+      else properties.at(-1).lines.push(line);
+    }
+    const kept = properties.filter(p => !OF_ONE_PAGE.has(p.key) || p.lines.some(l => l.includes('{{')));
+    text = text.slice(m[0].length);
+    if (kept.length === properties.length) front = m[0];
+    else if (kept.some(p => p.lines.some(l => l.trim()))) front = m[1] + kept.flatMap(p => p.lines).join(eol) + m[3];
+    else text = text.replace(/^\r?\n/, '');
+  }
+  let fence = null;
+  const lines = [];
+  for (const line of text.split(/(?<=\n)/)) {
+    const mark = /^[ \t]*(`{3,}|~{3,})/.exec(line);
+    if (mark && (!fence || mark[1].startsWith(fence))) fence = fence ? null : mark[1];
+    if (fence || mark) lines.push(line);
+    else if (!/^[ \t]*\^[A-Za-z0-9-]+[ \t]*\r?\n?$/.test(line)) lines.push(line.replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*(?=\r?\n?$)/, ''));
+  }
+  return bom + front + lines.join('');
+}
 
 const writeQueues = new Map();
 
@@ -179,24 +235,9 @@ function formatDatePattern(pattern, parts) {
  * front-matter properties intact, then performs single-pass token substitution and locates optional `{{cursor}}`.
  */
 export function renderTemplateText(rawContent, vars = {}, { now = new Date() } = {}) {
-  const hasBom = rawContent.startsWith('\uFEFF');
-  let body = hasBom ? rawContent.slice(1) : rawContent;
-  const eol = body.includes('\r\n') && !/(^|[^\r])\n/.test(body) ? '\r\n' : '\n';
+  let body = rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent;
 
-  // Strip the template's own front-matter lines only; keep the person's properties untouched.
-  const fmMatch = /^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$))/.exec(body);
-  if (fmMatch) {
-    const lines = fmMatch[2].split(/\r?\n/);
-    const kept = lines.filter(l => !FOR_LINE_RE.test(l) && !DEFAULT_LINE_RE.test(l));
-    // Nothing of the template's own there: leave the text alone. A page may open with a heading
-    // between two rules, which looks like front matter and is not.
-    if (kept.length !== lines.length) {
-      const rest = body.slice(fmMatch[0].length);
-      body = kept.some(l => l.trim())
-        ? fmMatch[1] + kept.join(eol) + fmMatch[3] + rest
-        : rest.replace(/^\r?\n/, '');
-    }
-  }
+  body = withoutControlLines(body);
 
   const parts = resolveDateParts(vars.date, now);
   const map = {
@@ -255,6 +296,7 @@ function buildTemplateRecord(relPath, content, stat, rev) {
     kind: meta.kind,
     isDefault: meta.isDefault,
     content,
+    page: withoutControlLines(content.replace(/^\uFEFF/, '')),
     mtimeMs: Math.round(stat.mtimeMs),
     rev,
   };
@@ -343,6 +385,13 @@ function setDefaultFrontMatter(content, isDefault) {
   return (content.startsWith('\uFEFF') ? '\uFEFF' : '') + `---${eol}default: true${eol}---${eol}${text}`;
 }
 
+function withForLine(text, kind) {
+  const m = FRONT_RE.exec(text);
+  const eol = eolOf(text);
+  if (!m) return `---${eol}for: ${kind}${eol}---${eol}${text}`;
+  return m[1] + `for: ${kind}` + eol + text.slice(m[1].length);
+}
+
 async function clearOtherDefaults(archiveDir, kind, keepRelPath) {
   const { templates } = await listTemplates(archiveDir, { kind });
   const root = templatesRoot(archiveDir);
@@ -363,7 +412,10 @@ export async function createTemplate(archiveDir, input = {}) {
   return withTemplateLock(archiveDir, () => createTemplateUnlocked(archiveDir, input || {}));
 }
 
-async function createTemplateUnlocked(archiveDir, { name, kind = 'note', content = '', isDefault = false }) {
+async function createTemplateUnlocked(
+  archiveDir,
+  { name, kind = 'note', content = '', isDefault = false, fromPage = false, replace = false },
+) {
   const normKind = normalizeKind(kind, 'note');
   const cleanName = sanitizeTemplateFileName(name);
   if (typeof content !== 'string') throw httpError(400, 'Template content must be a string.');
@@ -373,18 +425,22 @@ async function createTemplateUnlocked(archiveDir, { name, kind = 'note', content
   const abs = safeResolve(root, relPath);
   await ensureDir(path.dirname(abs));
 
+  let old = null;
   try {
-    await fs.access(abs);
-    throw httpError(409, 'A template with that name already exists.');
+    old = await getTemplate(archiveDir, relPath);
   } catch (err) {
-    if (!err || err.code !== 'ENOENT') throw err;
+    if (!err || err.status !== 404) throw err;
   }
+  if (old && !replace) throw httpError(409, 'A template with that name already exists.');
 
+  // The one it replaces goes to the trash, and hands on "start every … with this".
+  const wanted = Boolean(isDefault || old?.isDefault);
+  const replaced = old ? (await trashTemplateUnlocked(archiveDir, relPath)).trashedTo : null;
   // A page's own `default: true` must not make its copy the default.
-  const body = setDefaultFrontMatter(content, Boolean(isDefault));
+  const body = setDefaultFrontMatter(fromPage ? asTemplateText(content) : content, wanted);
   await atomicWriteFile(abs, body, 'utf8');
-  if (isDefault) await clearOtherDefaults(archiveDir, normKind, relPath);
-  return getTemplate(archiveDir, relPath);
+  if (wanted) await clearOtherDefaults(archiveDir, normKind, relPath);
+  return { ...(await getTemplate(archiveDir, relPath)), ...(replaced ? { replaced } : {}) };
 }
 
 /** Saves an existing template atomically, verifying `expectedRev` / `expectedMtimeMs` when supplied. */
@@ -395,13 +451,13 @@ export async function saveTemplate(archiveDir, id, input = {}) {
 async function saveTemplateUnlocked(
   archiveDir,
   id,
-  { content, isDefault, expectedRev = null, expectedMtimeMs = null },
+  { content, page, name, isDefault, expectedRev = null, expectedMtimeMs = null },
 ) {
-  if (content !== undefined && typeof content !== 'string') {
-    throw httpError(400, 'Template content must be a string.');
+  for (const given of [content, page, name]) {
+    if (given !== undefined && typeof given !== 'string') throw httpError(400, 'Template content must be a string.');
   }
-  const relPath = normalizeRelTemplatePath(id);
-  const abs = safeResolve(templatesRoot(archiveDir), relPath);
+  let relPath = normalizeRelTemplatePath(id);
+  let abs = safeResolve(templatesRoot(archiveDir), relPath);
   let curBuf, curStat;
   try {
     [curBuf, curStat] = await Promise.all([fs.readFile(abs), fs.stat(abs)]);
@@ -423,14 +479,35 @@ async function saveTemplateUnlocked(
     throw httpError(409, 'Template changed elsewhere.', { conflict: true, currentRev: curRev });
   }
 
-  if (content === undefined && !isUtf8(curBuf)) {
+  const writes = content !== undefined || page !== undefined || typeof isDefault === 'boolean';
+  if (writes && content === undefined && !isUtf8(curBuf)) {
     throw httpError(409, 'This template is not UTF-8 text, so it was left as it is.');
   }
-  let next = content !== undefined ? content : curBuf.toString('utf8');
+  const was = curBuf.toString('utf8');
+  let next = content !== undefined ? content : was;
+  if (content === undefined && page !== undefined) {
+    // The page as written, under the lines that were the template's own.
+    const meta = parseTemplateMeta(was, relPath);
+    next = page;
+    if (!relPath.includes('/') && meta.kind !== 'note') next = withForLine(next, meta.kind);
+    if (meta.isDefault) next = setDefaultFrontMatter(next, true);
+  }
   if (typeof isDefault === 'boolean') {
     next = setDefaultFrontMatter(next, isDefault);
   }
-  await atomicWriteFile(abs, next, 'utf8');
+
+  if (name !== undefined) {
+    const to = [...relPath.split('/').slice(0, -1), `${sanitizeTemplateFileName(name)}.md`].join('/');
+    if (to !== relPath) {
+      const toAbs = safeResolve(templatesRoot(archiveDir), to);
+      const taken = await fs.stat(toAbs).then(() => true, () => false);
+      if (taken && !(await areSameFile(abs, toAbs))) throw httpError(409, 'A template with that name already exists.');
+      await renameWithRetry(abs, toAbs);
+      abs = toAbs;
+      relPath = to;
+    }
+  }
+  if (writes) await atomicWriteFile(abs, next, 'utf8');
   const updated = await getTemplate(archiveDir, relPath);
   if (updated.isDefault) await clearOtherDefaults(archiveDir, updated.kind, relPath);
   return updated;
@@ -452,10 +529,44 @@ async function trashTemplateUnlocked(archiveDir, id) {
   }
   const trashDir = safeResolve(archiveDir, 'trash', 'templates');
   await ensureDir(trashDir);
-  const trashId = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}-${relPath.replace(/\//g, '__')}`;
+  const trashId = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}-${relPath.replace('/', '__')}`;
   const destAbs = safeResolve(trashDir, trashId);
   await renameWithRetry(abs, destAbs);
   return { ok: true, id: relPath, trashedTo: `trash/templates/${trashId}` };
+}
+
+const TRASHED_RE = /^(\d{10,})-[0-9a-f]{8}-(?:(note|day|book|chapter)__)?([^\\/]+\.md)$/i;
+
+/** What is in `trash/templates/`, the last thrown away first. */
+export async function listTrashedTemplates(archiveDir) {
+  const dir = safeResolve(archiveDir, 'trash', 'templates');
+  const items = [];
+  for (const file of await fs.readdir(dir).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)))) {
+    const m = TRASHED_RE.exec(file);
+    if (!m) continue;
+    items.push({ id: file, name: m[3].replace(/\.md$/i, ''), kind: (m[2] || 'note').toLowerCase(), trashedAt: Number(m[1]) });
+  }
+  return { items: items.sort((a, b) => b.trashedAt - a.trashedAt) };
+}
+
+/** Puts a trashed template back where it was. Never over another of the same name. */
+export async function restoreTemplate(archiveDir, id) {
+  return withTemplateLock(archiveDir, async () => {
+    const file = String(id || '').replace(/^trash\/templates\//, '');
+    const m = TRASHED_RE.exec(file);
+    if (!m) throw httpError(400, 'Invalid trash id.');
+    const relPath = normalizeRelTemplatePath(m[2] ? `${m[2]}/${m[3]}` : m[3]);
+    const from = safeResolve(archiveDir, 'trash', 'templates', file);
+    const to = safeResolve(templatesRoot(archiveDir), relPath);
+    if (!(await fs.stat(from).then(() => true, () => false))) throw httpError(404, 'Template not found.');
+    if (await fs.stat(to).then(() => true, () => false)) throw httpError(409, 'A template with that name already exists.');
+    await ensureDir(path.dirname(to));
+    await renameWithRetry(from, to);
+    const back = await getTemplate(archiveDir, relPath);
+    // Another was chosen meanwhile: it stays the one.
+    if (back.isDefault) await clearOtherDefaults(archiveDir, back.kind, relPath);
+    return back;
+  });
 }
 
 /** Renders a saved template (or default for a kind) with variables without modifying any file. */

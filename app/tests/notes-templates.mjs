@@ -9,9 +9,12 @@ import path from 'node:path';
 import { captureArchiveSnapshot, listPageHistory } from '../server/history/engine.mjs';
 import { startServer } from '../server/index.mjs';
 import {
+  asTemplateText,
   createTemplate,
   getTemplate,
   listTemplates,
+  listTrashedTemplates,
+  restoreTemplate,
   renderSavedTemplate,
   renderTemplateText,
   saveTemplate,
@@ -178,6 +181,46 @@ try {
     await captureArchiveSnapshot(dir);
     const history = await listPageHistory(dir, { relPath: 'templates/note/Kept.md' });
     assert.ok(history.versions.length >= 1, 'no earlier version of the template was kept');
+  });
+
+  await check('a copy of a page leaves out what names that page, and nothing else', async () => {
+    const page = '---\nid: h-2026-01-02\ncreated: 2026-01-02\naliases:\n  - Walk\ntags: [field]\ndate: {{date}}\n---\n\n# Walk\n\nTide out. ^abc123\n\n^solo\n```\nx ^2\n```\n';
+    assert.equal(asTemplateText(page), '---\ntags: [field]\ndate: {{date}}\n---\n\n# Walk\n\nTide out.\n\n```\nx ^2\n```\n');
+    assert.equal(asTemplateText('---\nid: 7\n---\n\nBody\n'), 'Body\n');
+    assert.equal(asTemplateText('Plain\r\nwords\r\n'), 'Plain\r\nwords\r\n');
+  });
+
+  await check('replacing keeps the old one in the trash, and it can be put back', async () => {
+    const dir = path.join(tmpDir, 'replace');
+    await createTemplate(dir, { name: 'Walk', kind: 'day', content: 'old\n', isDefault: true });
+    const made = await createTemplate(dir, { name: 'Walk', kind: 'day', content: 'new\n', replace: true });
+    assert.equal(made.page, 'new\n');
+    assert.equal(made.isDefault, true, 'the default passes to the one that replaces it');
+    const { items } = await listTrashedTemplates(dir);
+    assert.deepEqual(items.map(i => [i.name, i.kind]), [['Walk', 'day']]);
+    await assert.rejects(() => restoreTemplate(dir, made.replaced), err => err.status === 409);
+    await trashTemplate(dir, made.id);
+    const back = await restoreTemplate(dir, made.replaced);
+    assert.equal(back.id, 'day/Walk.md');
+    assert.equal(back.page, 'old\n');
+    await assert.rejects(() => restoreTemplate(dir, '../../state.json'), err => err.status === 400);
+  });
+
+  await check('a template is renamed, and its page saved without losing its own lines', async () => {
+    const dir = path.join(tmpDir, 'rename');
+    await createTemplate(dir, { name: 'First', kind: 'chapter', content: 'a\n', isDefault: true });
+    await createTemplate(dir, { name: 'Taken', kind: 'chapter', content: 'b\n' });
+    await assert.rejects(() => saveTemplate(dir, 'chapter/First.md', { name: 'Taken' }), err => err.status === 409);
+    const cased = await saveTemplate(dir, 'chapter/First.md', { name: 'first' });
+    assert.equal(cased.id, 'chapter/first.md');
+    const saved = await saveTemplate(dir, cased.id, { name: 'Scene', page: 'c\n' });
+    assert.equal(saved.id, 'chapter/Scene.md');
+    assert.equal(saved.page, 'c\n');
+    assert.equal(saved.isDefault, true);
+    await fs.writeFile(path.join(dir, 'templates', 'Flat.md'), '---\nfor: day\n---\nx\n');
+    const flat = await saveTemplate(dir, 'Flat.md', { page: 'y\n' });
+    assert.equal(flat.kind, 'day');
+    assert.equal(flat.page, 'y\n');
   });
 
   await check('path traversal and invalid kinds are rejected', async () => {
