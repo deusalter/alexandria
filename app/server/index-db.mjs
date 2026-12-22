@@ -1475,7 +1475,10 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   _upsertSearchDoc(refKey, kind, entityId, workId, textId, blockId, author, title, subtitle, date, content) {
-    const fullContent = typeof content === 'string' ? content : '';
+    const rawContent = typeof content === 'string' ? content : '';
+    const fullContent = /[^\x00-\x7f]/.test(rawContent) ? rawContent.normalize('NFC') : rawContent;
+    const ftsTitle = typeof title === 'string' && /[^\x00-\x7f]/.test(title) ? title.normalize('NFC') : title;
+    const ftsAuthor = typeof author === 'string' && /[^\x00-\x7f]/.test(author) ? author.normalize('NFC') : author;
     // Book chapters live on disk as JSON files; keep only the opening excerpt in search_docs
     // (used for graph tooltips) while feeding the full text into contentless search_fts so
     // book text is not duplicated in index.db.
@@ -1487,14 +1490,14 @@ export class ArchiveIndex extends EventEmitter {
     if (prev) {
       this._stmts.deleteSearchFtsByRowid.run(prev.doc_id);
       this._stmts.updateSearchDoc.run(
-        kind, entityId, workId, textId, blockId, author, title, subtitle, date, storedContent, prev.doc_id
+        kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, prev.doc_id
       );
-      this._stmts.insertSearchFts.run(prev.doc_id, title, author, fullContent);
+      this._stmts.insertSearchFts.run(prev.doc_id, ftsTitle, ftsAuthor, fullContent);
     } else {
       const info = this._stmts.insertSearchDoc.run(
-        refKey, kind, entityId, workId, textId, blockId, author, title, subtitle, date, storedContent
+        refKey, kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent
       );
-      this._stmts.insertSearchFts.run(info.lastInsertRowid, title, author, fullContent);
+      this._stmts.insertSearchFts.run(info.lastInsertRowid, ftsTitle, ftsAuthor, fullContent);
     }
   }
 

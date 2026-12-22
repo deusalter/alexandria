@@ -394,13 +394,83 @@ async function run() {
       assert.ok(matchedTexts.some((s) => s.includes("don't")), `Expected don't highlight, got ${JSON.stringify(matchedTexts)}`);
       assert.ok(!matchedTexts.includes('t'), `Contraction must not highlight standalone 't', got ${JSON.stringify(matchedTexts)}`);
 
-      // Hyphenated word "well-known" matches as a compound phrase
+      // Hyphenated word "well-known" matches as a compound phrase, and partial "well-kno" matches as a prefix
       const hyphRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('well-known')}`)).json();
       assert.ok(hyphRes.total >= 1, 'Expected hit for well-known');
       assert.ok(
         hyphRes.hits[0].snippet.some(([s, m]) => m && s.toLowerCase().includes('well-known')),
         'Expected well-known highlighted as one match'
       );
+      const hyphPartRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('well-kno')}`)).json();
+      assert.ok(hyphPartRes.total >= 1, 'Expected hit for partial hyphenated well-kno');
+      assert.ok(
+        hyphPartRes.hits[0].snippet.some(([s, m]) => m && s.toLowerCase().includes('well-known')),
+        'Expected well-known highlighted for partial query well-kno'
+      );
+
+      // Japanese unspaced book hits alongside exact memory hits, sentence-start CJK prefix,
+      // find-within-a-book for Japanese, and NFD-decomposed Russian and Latin text
+      const tmpI18n = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-search-i18n-'));
+      try {
+        await ensureArchiveLayout(tmpI18n);
+        const writeI18nBook = async (id, title, short, author, chId, chTitle, blocks) => {
+          const dir = path.join(tmpI18n, 'books', id);
+          await atomicWriteJson(path.join(dir, 'meta.json'), { id, title, short, author, year: 2020 });
+          await atomicWriteJson(path.join(dir, 'text', '001.json'), {
+            id: chId,
+            n: 1,
+            title: chTitle,
+            blocks: blocks.map((text, bi) => ({ id: `${chId}:${bi + 1}`, n: bi + 1, text })),
+            footnotes: [],
+          });
+        };
+
+        await writeI18nBook('w-jp1', 'Tokyo Notes', 'Tokyo', 'Author One', 't-jp1-1', 'Opening', [
+          '東京は大きいです。私は図書館で本を読みます。',
+        ]);
+        await writeI18nBook('w-jp2', 'City Index', 'City', 'Author Two', 't-jp2-1', 'Places', [
+          '場所、図書館、東京。',
+        ]);
+        await createMemoryEntry(tmpI18n, { date: '2026-12-23', title: '図書館', body: '図書館' });
+        await writeI18nBook('w-nfd', 'Decomposed Script', 'NFD', 'Author Three', 't-nfd-1', 'NFD', [
+          'Мой край родной, ёлка и йод.'.normalize('NFD'),
+          'We met at the café and ordered a crème brûlée.'.normalize('NFD'),
+        ]);
+
+        // Exact memory hit must not hide unspaced Japanese book hit
+        const libAll = await searchArchive(tmpI18n, { q: '図書館' });
+        assert.ok(libAll.counts.memory >= 1, `Expected memory hit for 図書館, got ${JSON.stringify(libAll.counts)}`);
+        assert.equal(libAll.counts.passage, 2, `Expected 2 book passage hits for 図書館, got ${JSON.stringify(libAll.counts)}`);
+
+        const libPassages = await searchArchive(tmpI18n, { q: '図書館', kind: 'passage' });
+        assert.equal(libPassages.total, 2, `Expected 2 passage hits for 図書館, got ${libPassages.total}`);
+        assert.ok(libPassages.hits.some((h) => h.workId === 'w-jp1'), 'Expected unspaced book hit w-jp1 for 図書館');
+
+        // Find-within-a-book (order=reading) for unspaced Japanese
+        const libRead = await searchArchive(tmpI18n, { q: '図書館', workId: 'w-jp1', order: 'reading' });
+        assert.equal(libRead.total, 1, `Expected 1 reading-order hit for 図書館 in w-jp1, got ${libRead.total}`);
+        assert.ok(libRead.hits[0].snippet.some(([s, m]) => m && s === '図書館'), 'Expected 図書館 highlighted in reading order');
+
+        // Sentence-start CJK prefix + punctuation-delimited CJK both match
+        const tokyo = await searchArchive(tmpI18n, { q: '東京' });
+        assert.equal(tokyo.total, 2, `Expected 2 hits for 東京, got ${tokyo.total}`);
+
+        // NFD-decomposed Russian (край, йод) and Latin (crème on block 2)
+        for (const ruWord of ['край', 'йод']) {
+          const ru = await searchArchive(tmpI18n, { q: ruWord });
+          assert.equal(ru.total, 1, `Expected 1 hit for NFD Russian ${ruWord}, got ${ru.total}`);
+          assert.ok(ru.hits[0].snippet.some(([, m]) => m), `Expected highlight for NFD Russian ${ruWord}`);
+        }
+        const creme = await searchArchive(tmpI18n, { q: 'crème' });
+        assert.equal(creme.total, 1, `Expected 1 hit for NFD crème, got ${creme.total}`);
+        assert.equal(creme.hits[0].block, 't-nfd-1:2', `Expected block t-nfd-1:2 for crème, got ${creme.hits[0].block}`);
+        assert.ok(
+          creme.hits[0].snippet.some(([s, m]) => m && s.normalize('NFC').toLowerCase() === 'crème'),
+          `Expected crème highlighted on NFD text, got ${JSON.stringify(creme.hits[0].snippet)}`
+        );
+      } finally {
+        await fs.rm(tmpI18n, { recursive: true, force: true }).catch(() => {});
+      }
 
       // Pagination across and past DIVERSITY_WINDOW (1,200) must not repeat or skip any hit
       const tmpPag = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-search-pag-'));

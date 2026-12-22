@@ -51,15 +51,16 @@ function escapeHtml(s) {
 const NON_ASCII_RE = /[^\x00-\x7f]/;
 const NEEDS_MAP_RE = /[^\x00-\x7f\u2013\u2014\u2018-\u201f]/;
 const LATIN_CHAR_RE = /\p{Script=Latin}/u;
+const COMBINING_MARK_RE = /\p{M}/u;
 const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
-function normalizeCharLower(ch) {
-  // Only strip combining diacritics on Latin letters (matching SQLite FTS5 unicode61),
-  // preserving NFC Cyrillic (й/ё), Hangul syllables (한글), Japanese kana (が/ぱ), and Greek accents (λόγος/ἀλήθεια).
-  if (LATIN_CHAR_RE.test(ch)) {
-    return ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function normalizeCharLower(cluster) {
+  // Only strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61),
+  // composing non-Latin NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が, Greek) to NFC lowercase.
+  if (LATIN_CHAR_RE.test(cluster)) {
+    return cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   }
-  return ch.normalize('NFC').toLowerCase();
+  return cluster.normalize('NFC').toLowerCase();
 }
 
 /**
@@ -85,30 +86,38 @@ function normalizeTextForMatch(str) {
   const mapEnd = [];
 
   for (let i = 0; i < raw.length; ) {
-    const code = raw.charCodeAt(i);
-    if (code < 128) {
-      norm += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : raw[i];
-      mapStart.push(i);
-      mapEnd.push(i + 1);
-      i += 1;
+    const start = i;
+    const cp = raw.codePointAt(i);
+    let end = i + (cp > 0xffff ? 2 : 1);
+    // Attach any following combining marks (NFD decomposed Latin, Cyrillic, Greek, Kana) to the base char.
+    while (end < raw.length) {
+      const ncp = raw.codePointAt(end);
+      const nStep = ncp > 0xffff ? 2 : 1;
+      const nch = raw.slice(end, end + nStep);
+      if (!COMBINING_MARK_RE.test(nch)) break;
+      end += nStep;
+    }
+
+    if (end === start + 1 && cp < 128) {
+      norm += cp >= 65 && cp <= 90 ? String.fromCharCode(cp + 32) : raw[start];
+      mapStart.push(start);
+      mapEnd.push(end);
+      i = end;
       continue;
     }
 
-    const cp = raw.codePointAt(i);
-    const step = cp > 0xffff ? 2 : 1;
-    let ch = raw.slice(i, i + step);
+    let cluster = raw.slice(start, end);
+    if (cluster === '\u2018' || cluster === '\u2019' || cluster === '\u201a' || cluster === '\u201b') cluster = "'";
+    else if (cluster === '\u201c' || cluster === '\u201d' || cluster === '\u201e' || cluster === '\u201f') cluster = '"';
+    else if (cluster === '\u2013' || cluster === '\u2014') cluster = '-';
 
-    if (ch === '\u2018' || ch === '\u2019' || ch === '\u201a' || ch === '\u201b') ch = "'";
-    else if (ch === '\u201c' || ch === '\u201d' || ch === '\u201e' || ch === '\u201f') ch = '"';
-    else if (ch === '\u2013' || ch === '\u2014') ch = '-';
-
-    const stripped = normalizeCharLower(ch);
+    const stripped = normalizeCharLower(cluster);
     for (let k = 0; k < stripped.length; k++) {
       norm += stripped[k];
-      mapStart.push(i);
-      mapEnd.push(i + step);
+      mapStart.push(start);
+      mapEnd.push(end);
     }
-    i += step;
+    i = end;
   }
 
   return { norm, ascii: false, mapStart, mapEnd };
@@ -123,8 +132,17 @@ function normalizeSimple(str) {
     .replace(/[\u2013\u2014]/g, '-')
     .normalize('NFC');
   let out = '';
-  for (const ch of mapped) {
-    out += normalizeCharLower(ch);
+  for (let i = 0; i < mapped.length; ) {
+    const cp = mapped.codePointAt(i);
+    let end = i + (cp > 0xffff ? 2 : 1);
+    while (end < mapped.length) {
+      const ncp = mapped.codePointAt(end);
+      const nStep = ncp > 0xffff ? 2 : 1;
+      if (!COMBINING_MARK_RE.test(mapped.slice(end, end + nStep))) break;
+      end += nStep;
+    }
+    out += normalizeCharLower(mapped.slice(i, end));
+    i = end;
   }
   return out;
 }
@@ -152,6 +170,7 @@ export function parseSearchQuery(rawQuery) {
 
   const phrases = [];
   const terms = [];
+  let lastUnquotedKind = null;
   let i = 0;
   const n = clipped.length;
 
@@ -171,6 +190,7 @@ export function parseSearchQuery(rawQuery) {
             text: words.join(' '),
             re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc})(?![\\p{L}\\p{N}])`, 'gu'),
           });
+          lastUnquotedKind = null;
         }
         i = close + 1;
         continue;
@@ -196,22 +216,31 @@ export function parseSearchQuery(rawQuery) {
         text: words.join(' '),
         prefix: allowPrefix,
         compound: true,
+        reSrc,
         re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc}${tailBoundary})`, 'gu'),
       });
+      lastUnquotedKind = 'compound';
     } else if (words.length === 1) {
       terms.push({
         word: words[0],
         prefix: explicitPrefix,
       });
+      lastUnquotedKind = 'term';
     }
     i = j;
   }
 
-  // Last unquoted single word matches as a prefix (when length >= 2 and not CJK) so partial words match as you type.
-  if (terms.length > 0 && !clipped.endsWith('"')) {
+  // Last unquoted word (or last piece of a trailing compound like `well-kno`) matches as a prefix when length >= 2.
+  if (lastUnquotedKind === 'term' && terms.length > 0) {
     const last = terms[terms.length - 1];
-    if (last.word.length >= 2 && !CJK_RE.test(last.word)) {
+    if (last.word.length >= 2) {
       last.prefix = true;
+    }
+  } else if (lastUnquotedKind === 'compound' && phrases.length > 0) {
+    const lastPh = phrases[phrases.length - 1];
+    if (lastPh.compound && lastPh.words[lastPh.words.length - 1].length >= 2 && !lastPh.prefix) {
+      lastPh.prefix = true;
+      lastPh.re = new RegExp(`(?<![\\p{L}\\p{N}])(${lastPh.reSrc}[\\p{L}\\p{N}]*)`, 'gu');
     }
   }
 
@@ -778,31 +807,37 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
   const isManuscript = Boolean(manuscriptId) || Boolean(msRow);
   const allHits = [];
 
+  const scanAllCjk = CJK_RE.test(parsed.raw);
+
   if (isManuscript) {
     const allowMs = !allowedKindCodes || allowedKindCodes.has(DB_KIND_TO_CODE.manuscript);
     if (msRow && allowMs && !authorFilter) {
       let matchedTextIds;
-      try {
-        matchedTextIds = new Set(
-          idx.db
-            .prepare(
-              `SELECT d.text_id FROM search_fts
-               JOIN search_docs d ON d.doc_id = search_fts.rowid
-               WHERE search_fts MATCH ? AND d.kind = 'manuscript' AND d.work_id = ? AND d.text_id IS NOT NULL`
-            )
-            .all(parsed.ftsMatch, msRow.id)
-            .map((r) => r.text_id)
-        );
-      } catch {
-        matchedTextIds = new Set();
+      if (scanAllCjk) {
+        matchedTextIds = null;
+      } else {
+        try {
+          matchedTextIds = new Set(
+            idx.db
+              .prepare(
+                `SELECT d.text_id FROM search_fts
+                 JOIN search_docs d ON d.doc_id = search_fts.rowid
+                 WHERE search_fts MATCH ? AND d.kind = 'manuscript' AND d.work_id = ? AND d.text_id IS NOT NULL`
+              )
+              .all(parsed.ftsMatch, msRow.id)
+              .map((r) => r.text_id)
+          );
+        } catch {
+          matchedTextIds = new Set();
+        }
       }
 
-      if (matchedTextIds.size > 0) {
+      if (matchedTextIds === null || matchedTextIds.size > 0) {
         const chRows = idx.db
           .prepare('SELECT id, title, raw_text, seq FROM manuscript_chapters WHERE dir_name = ? ORDER BY seq ASC')
           .all(msRow.dir_name);
         for (const ch of chRows) {
-          if (!matchedTextIds.has(ch.id)) continue;
+          if (matchedTextIds !== null && !matchedTextIds.has(ch.id)) continue;
           const paragraphs = splitParagraphs(ch.raw_text || '');
           for (let pi = 0; pi < paragraphs.length; pi++) {
             const para = paragraphs[pi];
@@ -846,26 +881,30 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
   const authorOk = !authorFilter || (wRow && normalizeSimple(wRow.author || '').includes(authorFilter));
   if (wRow && allowBook && authorOk) {
     let matchedTextIds;
-    try {
-      matchedTextIds = new Set(
-        idx.db
-          .prepare(
-            `SELECT d.text_id FROM search_fts
-             JOIN search_docs d ON d.doc_id = search_fts.rowid
-             WHERE search_fts MATCH ? AND d.kind = 'book' AND d.work_id = ? AND d.text_id IS NOT NULL`
-          )
-          .all(parsed.ftsMatch, wRow.id)
-          .map((r) => r.text_id)
-      );
-    } catch {
-      matchedTextIds = new Set();
+    if (scanAllCjk) {
+      matchedTextIds = null;
+    } else {
+      try {
+        matchedTextIds = new Set(
+          idx.db
+            .prepare(
+              `SELECT d.text_id FROM search_fts
+               JOIN search_docs d ON d.doc_id = search_fts.rowid
+               WHERE search_fts MATCH ? AND d.kind = 'book' AND d.work_id = ? AND d.text_id IS NOT NULL`
+            )
+            .all(parsed.ftsMatch, wRow.id)
+            .map((r) => r.text_id)
+        );
+      } catch {
+        matchedTextIds = new Set();
+      }
     }
 
-    if (matchedTextIds.size > 0) {
+    if (matchedTextIds === null || matchedTextIds.size > 0) {
       const chRows = idx.db
         .prepare('SELECT id, dir_name, file_name, short, title, seq FROM texts WHERE dir_name = ? ORDER BY seq ASC')
         .all(wRow.dir_name)
-        .filter((ch) => matchedTextIds.has(ch.id));
+        .filter((ch) => matchedTextIds === null || matchedTextIds.has(ch.id));
 
       const chapterMap = await readChaptersParallel(
         idx,
@@ -1056,8 +1095,9 @@ export async function searchArchive(archiveDir, opts = {}) {
       };
     }
 
-    // Fallback for unspaced CJK/Japanese queries when FTS5 unicode61 has no word breaks
-    if (ftsRows.length === 0 && CJK_RE.test(parsed.raw)) {
+    // For CJK/Japanese queries, always merge parameterized LIKE matches with FTS5 results so
+    // an exact hit in one kind (e.g. a memory) never hides unspaced substring hits in books.
+    if (CJK_RE.test(parsed.raw)) {
       const cjkTokens = [
         ...parsed.phrases.map((p) => p.text),
         ...parsed.terms.map((t) => t.word),
@@ -1071,11 +1111,20 @@ export async function searchArchive(archiveDir, opts = {}) {
           params.push(pat, pat, pat);
         }
         try {
-          ftsRows = idx.db
-            .prepare(`SELECT doc_id, 0 AS rank FROM search_docs WHERE ${clauses.join(' AND ')} ORDER BY doc_id ASC LIMIT 500`)
+          const likeRows = idx.db
+            .prepare(`SELECT doc_id, 0 AS rank FROM search_docs WHERE ${clauses.join(' AND ')} ORDER BY doc_id ASC`)
             .all(...params);
+          if (likeRows.length > 0) {
+            const seen = new Set(ftsRows.map((r) => r.doc_id));
+            for (const row of likeRows) {
+              if (!seen.has(row.doc_id)) {
+                seen.add(row.doc_id);
+                ftsRows.push(row);
+              }
+            }
+          }
         } catch {
-          ftsRows = [];
+          // ignore LIKE fallback failure
         }
       }
     }
