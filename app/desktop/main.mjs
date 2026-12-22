@@ -917,6 +917,14 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
+  // The path of a folder the person picks, to look inside. Nothing is opened or read here.
+  ipcMain.handle('desktop:choose-folder', async (event, from) => {
+    if (!isMainSender(event) || !mainWindow || mainWindow.isDestroyed()) return null;
+    const start = typeof from === 'string' && path.isAbsolute(from.trim()) ? from.trim() : undefined;
+    const res = await dialog.showOpenDialog(mainWindow, { defaultPath: start, properties: ['openDirectory'] });
+    return res.canceled || !res.filePaths.length ? null : res.filePaths[0];
+  });
+
   ipcMain.handle('desktop:open-archive-switcher', async (event) => {
     if (!isMainSender(event)) return { ok: false };
     await openSetupWindow({ canCancel: true });

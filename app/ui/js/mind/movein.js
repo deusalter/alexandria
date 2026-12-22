@@ -1,0 +1,356 @@
+/* Moving in from Obsidian: what is in the vault, where each folder goes, then a copy. The vault is only ever read. */
+import { api, refresh } from '../archive.js';
+import { emit } from '../bus.js';
+import { h } from '../dom.js';
+import { go, redraw } from '../router.js';
+import { state } from '../state.js';
+import { store } from '../store.js';
+import { askServer } from '../stream.js';
+import { enc, forget, HOME } from './folders.js';
+import { openMenu } from './menu.js';
+
+const MANY = 6; // names given for one reason
+const TO = { notes: 'Notes', daybook: 'Your days', manuscript: 'Studio', sources: 'Library', exclude: 'Leave out' };
+const num = n => Number(n || 0).toLocaleString('en');
+const count = (n, one, many) => (n ? `${num(n)} ${n === 1 ? one : many}` : null);
+const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
+const last = p => p.split(/[\\/]/).filter(Boolean).pop();
+const here = () => state.route.surface === 'human-memory' && state.route.arg === 'movein';
+
+/* path: where the vault is. Then folders, totals, skipped and odd (what is in it, what stays behind, what only Obsidian can show),
+   to (what you chose, by folder), may (whether agents may read what comes), open (folders whose folders show). Then run: { done, total, folder, ctrl }, and in the end the report. */
+let S = null;
+const again = () => here() && redraw();
+
+export function moveIn(P) {
+  S ||= { path: store.get('movein.path', '') };
+  P.page.classList.add('mv');
+  P.page.replaceChildren();
+  if (S.report) report(P.page);
+  else if (S.run) copying(P.page);
+  else if (S.folders) table(P.page);
+  else where(P.page);
+}
+/** Esc: one step back. A copy goes on until you stop it. */
+export function backOut() {
+  if (S && S.run) return;
+  if (S && S.folders && !S.report) {
+    S = { path: S.path };
+    redraw();
+  } else {
+    S = null;
+    go(HOME);
+  }
+}
+
+// ---------- where it is ----------
+const chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
+function where(page) {
+  const box = h('input', {
+    class: 'mv-where',
+    value: S.path,
+    placeholder: 'C:\\Users\\you\\Documents\\Vault',
+    'aria-label': 'Where your vault is',
+    spellcheck: 'false',
+    autocomplete: 'off',
+  });
+  const form = h(
+    'form',
+    { class: 'mind-empty' },
+    h('h1', null, 'Move in from Obsidian'),
+    box,
+    S.error ? h('p', { class: 'mv-error', role: 'alert' }, S.error) : null,
+    S.busy
+      ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading your vault')
+      : h(
+          'div',
+          { class: 'mv-acts' },
+          chooser ? b('Choose', () => chooser(box.value).then(path => path && ((box.value = path), look(box)))) : null,
+          b('Look inside', null, 'main big', { type: 'submit' }),
+        ),
+  );
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    look(box);
+  });
+  box.addEventListener('keydown', e => e.key === 'Escape' && (e.stopPropagation(), backOut()));
+  page.append(form);
+  box.disabled = !!S.busy;
+  box.focus();
+}
+async function look(box) {
+  const at = { path: box.value.trim().replace(/^"|"$/g, ''), busy: true };
+  if (!at.path) return box.focus();
+  S = at;
+  store.set('movein.path', at.path);
+  redraw();
+  try {
+    const got = await api('POST', '/api/notes/import/obsidian/dry-run', { vaultPath: at.path });
+    Object.assign(at, {
+      folders: got.folders,
+      totals: got.totals || {},
+      skipped: got.skipped || [],
+      odd: got.notUnderstood || [],
+      to: new Map(),
+      may: false,
+      open: new Set(['']),
+    });
+    for (const f of got.folders) if (f.suggest && f.suggest !== chosen(at.to, f.path, 'notes')) at.to.set(f.path, f.suggest);
+  } catch (e) {
+    at.error = e.message;
+  }
+  at.busy = false;
+  if (S === at) again();
+}
+
+// ---------- where each folder goes ----------
+const up = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : p === '' ? null : '');
+/** What you chose for a folder, or for the nearest one it is in. */
+function chosen(map, path, otherwise) {
+  for (let p = path; p != null; p = up(p)) if (map.has(p)) return map.get(p);
+  return otherwise;
+}
+const goesTo = p => chosen(S.to, p, 'notes');
+
+function table(page) {
+  const kids = new Map();
+  for (const f of S.folders) if (f.path) kids.set(up(f.path), [...(kids.get(up(f.path)) || []), f]);
+  // The counts of a folder hold those of the folders in it. This is what is in it and nowhere deeper.
+  const own = (f, k) => (kids.get(f.path) || []).reduce((n, x) => n - (x[k] || 0), f[k] || 0);
+  const shown = f => {
+    for (let p = up(f.path); p != null; p = up(p)) if (!S.open.has(p)) return false;
+    return true;
+  };
+  const set = (map, f, value) => {
+    for (const p of [...map.keys()]) if (p !== f.path && (!f.path || p.startsWith(f.path + '/'))) map.delete(p); // it goes for all of it
+    map.set(f.path, value);
+    S.touched = true;
+    draw();
+  };
+  const list = h('div', { class: 'mv-list scroller', role: 'table', 'aria-label': 'What comes' }),
+    stays = h('section', { class: 'mv-stays scroller', 'aria-label': 'What stays behind' }),
+    foot = h('footer', { class: 'mv-foot' });
+  /** What stays in Obsidian, by the reason it does; then what comes but can only be shown there. */
+  function behind() {
+    const why = new Map(),
+      add = (reason, name) => why.set(reason, [...(why.get(reason) || []), name]),
+      plain = why => (/metadata/i.test(why) ? 'System files' : why.replace(/ \(\.\w+\)$/, ''));
+    for (const f of S.folders) if (goesTo(f.path) === 'exclude' && (f.path ? goesTo(up(f.path)) !== 'exclude' : true)) add('You leave it out', f.path || last(S.path));
+    for (const x of S.skipped) add(plain(x.why), x.path);
+    const part = (title, groups) =>
+      groups.length
+        ? [h('h2', null, title), h('dl', null, groups.flatMap(([reason, names]) => [h('dt', null, reason), h('dd', null, names.slice(0, MANY).join(', ') + (names.length > MANY ? ` and ${num(names.length - MANY)} more` : ''))]))]
+        : [];
+    stays.replaceChildren(
+      ...part('Stays behind', [...why]),
+      ...part('Comes as a plain file', S.odd.length ? [['Only Obsidian can show it', S.odd.map(x => x.path.split('/').pop())]] : []),
+    );
+  }
+
+  function row(f) {
+    const to = goesTo(f.path),
+      inside = kids.has(f.path),
+      open = S.open.has(f.path),
+      name = f.path ? last(f.path) : last(S.path);
+    const where = b(
+      [TO[to], h('i', { 'aria-hidden': 'true' }, '▾')],
+      e =>
+        openMenu(
+          e.currentTarget,
+          Object.entries(TO).map(([k, label]) => ({ label, on: k === to, act: () => set(S.to, f, k) })),
+        ),
+      '',
+      {
+        'data-key': 'to|' + f.path,
+        'aria-label': `${name} goes to ${TO[to]}`,
+      },
+    );
+    const status = f.conflict
+      ? count(f.conflict, 'in both', 'in both')
+      : f.new
+        ? f.same && count(f.new, 'new', 'new')
+        : f.changed
+          ? count(f.changed, 'changed', 'changed')
+          : f.notes
+            ? 'here already'
+            : '';
+    return h(
+      'div',
+      {
+        class: 'mv-row' + (to === 'exclude' ? ' out' : ''),
+        role: 'row',
+        style: { '--d': f.path ? f.path.split('/').length : 0 },
+        'data-path': f.path,
+      },
+      h(
+        inside && f.path ? 'button' : 'span',
+        inside && f.path
+          ? {
+              type: 'button',
+              class: 'mv-name',
+              'data-key': 'name|' + f.path,
+              'aria-expanded': String(open),
+              onclick: () => (open ? S.open.delete(f.path) : S.open.add(f.path), draw()),
+            }
+          : { class: 'mv-name', role: 'cell' },
+        name,
+        inside && f.path ? h('i', { 'aria-hidden': 'true' }, open ? '−' : '+') : null,
+      ),
+      h('s', { 'aria-hidden': 'true' }),
+      h('span', { class: 'mv-n', role: 'cell' }, count(f.notes, 'note', 'notes')),
+      h('span', { class: 'mv-n', role: 'cell' }, status),
+      h('span', { role: 'cell' }, where),
+    );
+  }
+  function draw() {
+    const at = list.scrollTop,
+      key = document.activeElement?.dataset?.key;
+    list.replaceChildren(...S.folders.filter(shown).map(row));
+    list.scrollTop = at;
+    behind();
+    if (key) [...list.querySelectorAll('[data-key]')].find(x => x.dataset.key === key)?.focus({ preventScroll: true });
+    const going = S.folders.filter(f => goesTo(f.path) !== 'exclude'),
+      sum = k => going.reduce((n, f) => n + own(f, k), 0),
+      fresh = sum('new') + sum('changed') + sum('conflict'),
+      nothing = !fresh && !S.touched && !S.may,
+      all = [count(sum('notes'), 'note', 'notes'), count(sum('attachments'), 'other file', 'other files')].filter(Boolean).join(' and ');
+    foot.replaceChildren(
+      h(
+        'span',
+        null,
+        !fresh && all ? `${all}, all here already` : sum('same') ? `${all}, ${num(fresh)} new or changed` : all,
+      ),
+      h(
+        'button',
+        { type: 'button', class: 'mbt mv-may', role: 'checkbox', 'aria-checked': String(S.may), 'data-key': 'may', onclick: () => ((S.may = !S.may), draw(), foot.querySelector('.mv-may').focus()) },
+        h('i', { class: 'md-box', 'aria-hidden': 'true' }),
+        'Agents may read them',
+      ),
+      b('Cancel', backOut),
+      nothing ? b('Open them', () => ((S = null), go(HOME)), 'main big') : b('Copy them in', copy, 'main big', { disabled: !going.length }),
+    );
+  }
+  page.append(h('header', { class: 'mv-head' }, h('h1', null, last(S.path))), list, stays, foot);
+  draw();
+}
+
+// ---------- the copy ----------
+function copy() {
+  const run = (S.run = { done: 0, total: 0, folder: '', ctrl: new AbortController() }),
+    at = S;
+  const stopped = why => {
+    S = { path: at.path, error: why };
+    again();
+  };
+  redraw();
+  askServer(
+    '/api/notes/import/obsidian/run?stream=1',
+    {
+      vaultPath: S.path,
+      folders: ['', ...[...S.to.keys()].filter(Boolean)].map(path => ({ path, action: goesTo(path), allowAgents: S.may })),
+    },
+    {
+      ctrl: run.ctrl,
+      otherwise: 'progress',
+      onFail: stopped,
+      unfinished: () => stopped('It stopped before it was done. What was copied is here; look again to go on.'),
+      onEvent(kind, d) {
+        if (kind === 'progress') {
+          Object.assign(run, d);
+          fill(run);
+        }
+        if (kind !== 'done') return false;
+        at.run = null;
+        at.report = d.report || d;
+        forget();
+        emit('archive:changed', { changes: [] });
+        refresh().catch(e => console.error(e));
+        again();
+        return true;
+      },
+    },
+  );
+}
+function fill(run) {
+  const n = document.querySelector('.mv-now');
+  if (!n) return;
+  n.querySelector('b').textContent = run.total ? num(run.done) : '';
+  n.querySelector('i').textContent = run.total ? run.folder || '' : 'Reading your vault';
+  n.querySelector('.mv-bar').style.transform = `scaleX(${run.total ? run.done / run.total : 0})`;
+}
+function copying(page) {
+  page.append(
+    h(
+      'div',
+      { class: 'mind-empty mv-now', role: 'status' },
+      h('b'),
+      h('span', { class: 'mv-line' }, h('span', { class: 'mv-bar' })),
+      h('i'),
+    ),
+  );
+  fill(S.run);
+}
+
+// ---------- what came of it ----------
+const isNote = p => /^memory\/notes\/.+\.(md|txt)$/i.test(p);
+const toNote = p => `${HOME}/n/${enc(p.replace(/^memory\/notes\//, ''))}`;
+function report(page) {
+  const R = S.report,
+    came = (R.copied || 0) + (R.updated || 0);
+  const some = (one, many, list, row) =>
+    list && list.length
+      ? h(
+          'details',
+          null,
+          h('summary', null, count(list.length, one, many)),
+          h(
+            'ul',
+            null,
+            list.slice(0, 400).map(x => h('li', null, row(x))),
+            list.length > 400 ? h('li', null, `and ${num(list.length - 400)} more`) : null,
+          ),
+        )
+      : null;
+  const from = (x, why) => [h('span', null, x.path), why ? h('i', null, why) : null];
+  page.append(
+    h(
+      'div',
+      { class: 'mv-report scroller' },
+      h(
+        'h1',
+        null,
+        came
+          ? R.notesImported
+            ? `${num(R.notesImported)} ${R.notesImported === 1 ? 'note is' : 'notes are'} here`
+            : 'They are here'
+          : 'Everything was here already',
+      ),
+      h(
+        'p',
+        null,
+        [
+          count(R.daybookEntries, 'day', 'days'),
+          count((R.manuscripts || []).length, 'manuscript', 'manuscripts'),
+          count((R.sources || []).length, 'book', 'books'),
+          count(R.attachments, 'other file', 'other files'),
+          count(R.linksKept, 'link kept', 'links kept'),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      ),
+      b('Open them', () => ((S = null), go(HOME)), 'main big'),
+      some('file could not be read', 'files could not be read', R.errors, x => from(x, x.error)),
+      some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
+        isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : from(x),
+      ),
+      some('link leads nowhere', 'links lead nowhere', R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),
+      some(
+        'file is copied as it is, with parts only Obsidian can show',
+        'files are copied as they are, with parts only Obsidian can show',
+        R.notUnderstood,
+        x => from(x, x.kind),
+      ),
+      some('file was left where it is', 'files were left where they are', R.skipped, x => from(x, x.why)),
+    ),
+  );
+}
