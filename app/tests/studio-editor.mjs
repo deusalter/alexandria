@@ -73,7 +73,7 @@ await Promise.all([
     await p.evaluate(() => v.dispatch(M.joinUp(v.state, 1))); equal((await all(p))[0][2], 'One[^1]. Two[^2].\n\n[^1]: First.\n[^2]: Second.\n\nThree[^3].\n\n[^3]: Third.', 'joined'); await p.evaluate(() => K.undo(v)); equal(await all(p), was, 'one undo');
   }),
   t.runner.check('paragraphs pasted where the name stands go into the chapter, whole and in order, and one undo takes them back', async () => {
-    const P1 = 'The tide was out, and nobody had thought to say so to the men who stood along the wall with their hands in their coats, waiting.', P2 = 'Ines counted them twice.';
+    const P1 = 'The tide was out, and nobody had thought to say so to the men who stood along the wall with their hands in their coats, waiting.', P2 = 'Ada counted them twice.';
     const go = (p, text, at) => p.evaluate(([text, at]) => {
       const { v, M } = window, s = () => M.sectionOf(v.state, 'chapter', 1), seen = () => ({ title: s().title, body: M.bodyOf(v.state, s()), n: M.sections(v.state).length }), before = JSON.stringify(seen());
       if (at === 'empty') v.dispatch({ changes: { from: s().name, to: s().head }, userEvent: 'delete' }); const from = JSON.stringify(seen());
@@ -88,7 +88,7 @@ await Promise.all([
     equal((await go(p, 'Low Water\n', 'empty')).title, 'Low Water', 'a name copied with its line break');
   }),
   t.runner.check('what you put in place of a selection that begins where a name ends stands there, whole, and nothing is left behind it', async () => {
-    const TWO_P = 'The tide was out, and nobody had said so.\n\nInes counted them twice.';
+    const TWO_P = 'The tide was out, and nobody had said so.\n\nAda counted them twice.';
     const go = (p, n, a, b, text, event = 'input.paste') => p.evaluate(([n, a, b, text, event]) => {
       const s = (k, n) => M.sectionOf(v.state, k, n), was = JSON.stringify(all()), spot = { name: () => s('chapter', n).name, head: () => s('chapter', n).head, end: () => s('chapter', n).end, part: () => s('part', 1).head }, where = (x) => typeof x === 'number' ? s('chapter', n).body + x : x === 'name2' ? s('chapter', n).name + 2 : spot[x]();
       const from = where(a), to = where(b); v.dispatch({ selection: { anchor: from, head: to } }); v.dispatch(v.state.replaceSelection(text), { userEvent: event }); const c = all().find((x) => x[0] === 'c' + n), h = v.state.selection.main.head, out = { title: c[1], body: c[2], caret: v.state.sliceDoc(Math.max(0, h - 4), h), n: all().length }; K.undo(v); out.back = JSON.stringify(all()) === was; return out;

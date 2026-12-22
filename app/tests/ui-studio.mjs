@@ -25,7 +25,7 @@ const checks = [
     await p.reload(); await here(p); equal(await caret(p), 'saw it.'.padStart(8), 'the caret where it was'); equal(await p.evaluate(() => location.hash.endsWith('/01')), true, 'the address');
   }),
   () => check('paragraphs pasted into a chapter just begun with Ctrl Enter are its words, on the page and in the file', async () => {
-    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'Nobody spoke.'); const P = ['The tide was out, and nobody had thought to say so to the men who stood along the wall.', 'Ines counted them twice.', 'Then she went home.'], count = a.meta().chapters.length, n = (await words(p)).length;
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'Nobody spoke.'); const P = ['The tide was out, and nobody had thought to say so to the men who stood along the wall.', 'Ada counted them twice.', 'Then she went home.'], count = a.meta().chapters.length, n = (await words(p)).length;
     await p.keyboard.press('Control+Enter'); await p.waitForFunction((n) => AX.state.page.view.state.doc.toString().split(/\uE000[^\uE001]*\uE001/).length === n + 2, n);
     await p.evaluate((s) => { const d = new DataTransfer(); d.setData('text/plain', s); d.setData('text/html', '<p>' + s.split('\r\n\r\n').join('</p><p>') + '</p>'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, P.join('\r\n\r\n'));
     await p.keyboard.type(' She slept.'); await within(() => a.meta().chapters.length === count + 1, 'the chapter');
