@@ -17,7 +17,7 @@ const PLACE_WORDS = list(`street st road lane avenue square bridge river lake se
 const OF_WHAT = list('king queen prince princess duke duchess earl count countess baron emperor lord lady bishop cape bay gulf isle isles strait straits sea mount house church university city coast tower temple valley port land kingdom');
 const LINKS = list('de la le du des del della di da dei von van der den zu zur ten ter al el ibn bin ben y e of');
 const NOBODY = list(`i i'm i'll i've i'd he she it we they you him us them me who whom whose what which where when why how there here this that these those the a an and but or nor so if as no yes not oh o ah eh well now then my your his her its our their one two
-  god gods lord heaven heavens hell bible scripture scriptures gospel christian christians christianity sir madam ma'am amen ladyship lordship majesty highness esq copyright almighty providence dieu dios dio gott
+  god gods lord christ heaven heavens hell bible scripture scriptures gospel christian christians christianity sir madam ma'am amen ladyship lordship majesty highness esq copyright almighty providence dieu dios dio gott
   monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december christmas easter
   montag dienstag mittwoch donnerstag freitag samstag sonnabend sonntag januar februar märz mai juni juli oktober dezember weihnachten ostern ich sie ihr ihnen ihre ihrem ihren ihrer und die der das
   chapter book part volume section act scene canto letter preface note figure table page north south east west`);
