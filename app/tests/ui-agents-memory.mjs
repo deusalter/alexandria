@@ -148,6 +148,41 @@ try {
     must(/above mean high water/.test(await page.textContent('.cm-more')), 'its summary is missing');
   });
 
+  await runner.check('a long claim can be read and answered to its end', async () => {
+    const id = await add('codex', 'You keep more than you use.', 0.6, {
+      kind: 'research',
+      summary: Array(3).fill('It is said here at some length, so that it takes several lines on the page before it ends. '.repeat(3)).join('\n\n'),
+      findings: ['One thing it found.', 'Another thing it found.'],
+      evidence: Array.from({ length: 10 }, (_, i) => ({ ...first, for: true, note: String(i) })),
+    });
+    await sent('PATCH', '/api/agent-memory/' + id, { agent: 'codex', sure: 0.62, note: 'You kept three more in May.' });
+    await sent('POST', '/api/agent-memory/' + id + '/reply', { stance: 'contested', text: Array(8).fill('Not all of it.').join('\n') });
+    await at('agent-memory/codex/' + id);
+    const inSight = sel =>
+      page.evaluate(sel => {
+        const e = document.querySelector(sel);
+        e.scrollIntoView({ block: 'nearest' });
+        const r = e.getBoundingClientRect(),
+          c = document.querySelector('.claim').getBoundingClientRect();
+        return r.top >= c.top - 1 && r.bottom <= c.bottom + 1;
+      }, sel);
+    await page.click('text=6 more');
+    must((await page.locator('.cm-side.l .ev-of').count()) === 10, 'not all are shown');
+    must(await inSight('.cm-side.l .ev-of:last-child .ev-title'), 'the last passage cannot be reached');
+    must(await inSight('.cm-mid .th-by'), 'its name cannot be reached');
+    must(await inSight('.cm-mid .th-acts'), 'it cannot be answered');
+    must((await page.textContent('.cm-mid .th-acts .on')) === 'Not so', 'what you said is not shown');
+    await page.click('.cm-sure button');
+    must(await page.isVisible('.cm-why >> text=You kept three more in May.'), 'it does not say what changed its mind');
+    await page.click('.th-acts >> text=Not so');
+    await page.waitForSelector('.cm-slip textarea');
+    must(await inSight('.cm-slip .th-acts'), 'your answer cannot be saved');
+    await page.fill('.cm-slip textarea', '');
+    await page.click('text=Save');
+    await until(async id => !(await (await fetch('/api/agent-memory/' + id)).json()).item.reply, id);
+    await sent('DELETE', '/api/agent-memory/' + id);
+  });
+
   await runner.check('an agent’s arrangement is followed until you choose yourself', async () => {
     await page.evaluate(() => (location.hash = '#agent-memory'));
     await page.waitForSelector('.voices .cl');
@@ -191,7 +226,7 @@ try {
         body: frames.map(([k, d]) => `event: ${k}\ndata: ${JSON.stringify(d)}\n\n`).join(''),
       });
     });
-    await page.click('.vc[data-agent=claude] >> text=Read me again');
+    await page.click('.vc[data-agent=claude] >> text=Have it read you again');
     await page.click('text=Send them');
     await page.waitForSelector('.cl[data-id=cl-u-77]');
     must(body.agent === 'claude', 'another agent was asked');
