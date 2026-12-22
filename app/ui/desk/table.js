@@ -83,7 +83,7 @@ export async function makeTable(o) {
     }
     if (r.readable) field.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(look, 160); });
     const write = () => { if (field.value.trim()) put({ quote: field.value.trim(), page: page.value.trim() }); else field.focus(); };
-    const el = h('div', { class: 'rt-finder' }, h('div', { class: 'rt-line' }, field, page), r.readable ? list : h('div', { class: 'rt-acts' }, h('span', { class: 'rt-gap' }), act('Add', write)));
+    const el = h('div', { class: 'rt-finder' }, h('div', { class: 'rt-line' }, field, page, r.readable ? null : act('Add', write)), r.readable ? list : null);
     el.addEventListener('keydown', (e) => {
       if (e.isComposing) return; const all = [...list.querySelectorAll('button')], i = all.indexOf(document.activeElement);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const to = i + (e.key === 'ArrowDown' ? 1 : -1); (to < 0 ? field : all[to])?.focus(); }
