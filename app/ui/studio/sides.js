@@ -123,13 +123,20 @@ export function makeSides(o) {
   P.lineOf = ({ textId, quote } = {}) => { const from = where(Number(String(textId || '').split('/')[1]) || 1, quote); if (from == null) return null; P.asked = from; const n = view.domAtPos(from).node; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line') || col; };
 
   const focus = (it) => { it.open = true; place(); it.words.focus({ preventScroll: true }); if (it.el.parentNode === o.dock) it.el.scrollIntoView({ block: 'nearest' }); };
+  // A mark never stands inside a word, nor inside another mark: it goes after the one the caret is in.
+  function after(st, pos) {
+    const line = st.doc.lineAt(pos), text = line.text, x = pos - line.from; for (const m of text.matchAll(/<!--.*?-->|\[\^[^\]\s]+\]|\[[^\[\]]*@[^\[\]]+\]/g)) if (m.index < x && x < m.index + m[0].length) return line.from + m.index + m[0].length;
+    if (!/[\p{L}\p{M}\p{N}'’\-‑]/u.test(text[x - 1] || '') && !/[\uD800-\uDFFF]/.test(text[x - 1] || '')) return pos;
+    const all = new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text), word = (i) => { const w = all.containing(i); return w?.isWordLike ? w : null; }; let w = word(x), end = x; if (!w || (w.index === x && !/['’\-‑]/.test(text[x - 1]))) return pos;
+    for (;;) { end = w.index + w.segment.length; if (!/['’\-‑]/.test(text[end] || '') || !(w = word(end + 1))) return line.from + end; }
+  }
   // A note to self where you are writing, or after the words chosen; a footnote the same way.
   function note() {
-    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)); let pos = st.selection.main.to; if (!s || s.kind !== 'chapter') return; if (pos < s.body) pos = s.body;
+    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)); let pos = after(st, st.selection.main.to); if (!s || s.kind !== 'chapter') return; if (pos < s.body) pos = s.body;
     view.dispatch({ changes: { from: pos, insert: '<!--  -->' }, selection: { anchor: pos + 9 }, userEvent: 'input.note', scrollIntoView: true }); place(); const it = mine.find((x) => x.what === 'note' && x.from === pos); if (it) focus(it);
   }
   function foot() {
-    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)), pos = st.selection.main.to; if (!s || s.kind !== 'chapter' || pos < s.body) return;
+    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)), pos = after(st, st.selection.main.to); if (!s || s.kind !== 'chapter' || pos < s.body) return;
     const f = footnotes(st, s, o.printed); let id = 1; while (f.defs.has(String(id)) || f.no.has(String(id))) id++; const ref = `[^${id}]`;
     view.dispatch({ changes: [{ from: pos, insert: ref }, { from: s.end, insert: defLine(st, s, id, '') }], selection: { anchor: pos + ref.length }, userEvent: 'input.note', scrollIntoView: true }); place(); const it = mine.find((x) => x.what === 'foot' && x.from === pos); if (it) focus(it);
   }
