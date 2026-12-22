@@ -89,12 +89,7 @@ function buildTokenRedirectTarget(pathname, rawSearch, token) {
   const params = new URLSearchParams(rawSearch || '');
   params.delete('token');
   const qs = params.toString();
-  const base =
-    pathname === '/'
-      ? `${START_PATH}?${qs ? `${qs}&` : ''}nohint`
-      : qs
-        ? `${pathname}?${qs}`
-        : pathname;
+  const base = (pathname === '/' ? START_PATH : pathname) + (qs ? `?${qs}` : '');
   return `${base}#alexandria-token=${encodeURIComponent(token)}`;
 }
 
@@ -198,10 +193,9 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
 
   // Root redirect. It names no theme: a theme in the address would stand above the one the person chose.
   if (normalizedStaticPath === '/') {
-    const asked = rawSearch;
     res.writeHead(302, {
       ...STATIC_SECURITY_HEADERS,
-      Location: `${START_PATH}?${asked ? `${asked}&` : ''}nohint`,
+      Location: START_PATH + (rawSearch ? `?${rawSearch}` : ''),
       'Cache-Control': 'no-store',
     });
     res.end();
@@ -344,7 +338,8 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
     let html = rawHtml;
     if (token && isShellFetch) {
       const corpusTicket = ticketStore ? ticketStore.issue({ pathname: '/api/corpus.js', uses: 4 }) : null;
-      html = prepareShellHtml(rawHtml, corpusTicket);
+      const startTicket = ticketStore ? ticketStore.issue({ pathname: '/api/start.js', uses: 4 }) : null;
+      html = prepareShellHtml(rawHtml, corpusTicket, startTicket);
     }
     const body = Buffer.from(html, 'utf8');
     const allowBootHash = rawHtml.includes('<script>AX.boot();</script>');
