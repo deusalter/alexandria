@@ -229,6 +229,121 @@ try {
       body: 'Hello',
     });
     assert.equal(badRes.status, 400);
+
+    // Reject edited split whose chapters omit `text`
+    const missingTextRes = await fetch(`${baseUrl}/api/drafts/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Broken Split', chapters: [{ title: 'One', firstWords: 'hello' }] }),
+    });
+    assert.equal(missingTextRes.status, 400);
+  });
+
+  await check('Routes reject foreign Origin, foreign Host, cross-site Sec-Fetch-Site, text/plain CSRF, and UNC backup shares', async () => {
+    // 1. Foreign Origin on restore, backup, and draft import
+    const evilRestore = await fetch(`${baseUrl}/api/backup/restore`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/zip' },
+      body: Buffer.from('PK\x05\x06' + '\0'.repeat(18)),
+    });
+    assert.equal(evilRestore.status, 403);
+
+    const evilBackup = await fetch(`${baseUrl}/api/backup`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ destDir: backupFolder }),
+    });
+    assert.equal(evilBackup.status, 403);
+
+    const evilDraft = await fetch(`${baseUrl}/api/drafts/import`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Evil', chapters: [{ title: 'One', text: 'x' }] }),
+    });
+    assert.equal(evilDraft.status, 403);
+
+    // 2. Cross-site Sec-Fetch-Site rejected
+    const crossSite = await fetch(`${baseUrl}/api/backup`, {
+      method: 'POST',
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(crossSite.status, 403);
+
+    // 3. Simple text/plain POST rejected on backup and restore (415)
+    const plainBackup = await fetch(`${baseUrl}/api/backup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ destDir: backupFolder }),
+    });
+    assert.equal(plainBackup.status, 415);
+
+    const plainRestore = await fetch(`${baseUrl}/api/backup/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: 'not-allowed',
+    });
+    assert.equal(plainRestore.status, 415);
+
+    // 4. Foreign Host (DNS rebinding) rejected via raw http.request
+    const http = await import('node:http');
+    const rebindStatus = await new Promise((resolve, reject) => {
+      const r = http.request(
+        { host: srv.host, port: srv.port, path: '/api/backup', method: 'POST', headers: { Host: 'rebind.evil.example' } },
+        (res) => { res.resume(); resolve(res.statusCode); }
+      );
+      r.on('error', reject);
+      r.end();
+    });
+    assert.equal(rebindStatus, 403);
+
+    // 5. Windows UNC / remote share rejected on backup and settings
+    const uncBackup = await fetch(`${baseUrl}/api/backup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ destDir: '\\\\evil.example\\share\\backups' }),
+    });
+    assert.equal(uncBackup.status, 400);
+
+    const uncSettings = await fetch(`${baseUrl}/api/backup/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder: '//evil.example/share/backups' }),
+    });
+    assert.equal(uncSettings.status, 400);
+  });
+
+  await check('POST /api/backup with save + thin scopes thinning strictly to this archive in a shared folder', async () => {
+    const sharedDir = path.join(tmpRoot, 'shared-backups');
+    await fs.mkdir(sharedDir, { recursive: true });
+    // Seed 10 backups belonging to another archive series
+    const otherNames = [];
+    for (let day = 1; day <= 10; day++) {
+      const name = `alexandria-backup-otherlib-abc123-2026-01-${String(day).padStart(2, '0')}.zip`;
+      otherNames.push(name);
+      await fs.writeFile(path.join(sharedDir, name), Buffer.from('other-archive-backup'));
+    }
+
+    const putRes = await fetch(`${baseUrl}/api/backup/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder: sharedDir, keepDaily: 1, keepWeekly: 1, keepMonthly: 1 }),
+    });
+    assert.equal(putRes.status, 200);
+
+    const saveRes = await fetch(`${baseUrl}/api/backup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ save: true, thin: true }),
+    });
+    assert.equal(saveRes.status, 200);
+
+    const filesAfter = await fs.readdir(sharedDir);
+    for (const name of otherNames) {
+      assert.ok(filesAfter.includes(name), `Other archive backup was deleted by thin: ${name}`);
+    }
+    const listRes = await fetch(`${baseUrl}/api/backup/list`);
+    const listData = await listRes.json();
+    assert.equal(listData.backups.length, 1, 'GET /api/backup/list should scope to this archive only');
   });
 
   await check('Backup settings, scheduled backup, download, and live restore over HTTP work cleanly with open SQLite index.db', async () => {

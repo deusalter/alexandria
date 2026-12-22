@@ -1539,6 +1539,13 @@ async function pickUniqueBackupPath(resolvedDir, prefix, timeStr, { timestamped 
  * Waits for any running restore and refuses to back up if an interrupted restore
  * marker is present. Never modifies anything inside `archiveDir`.
  */
+function assertLocalBackupPath(rawPath, label = 'Backup path') {
+  const s = String(rawPath || '').trim();
+  if (/^(?:\\\\|\/\/)/.test(s)) {
+    throw httpError(400, `${label} must be a local folder, not a network share.`);
+  }
+}
+
 export async function createArchiveBackup(archiveDir, options = {}) {
   const base = path.resolve(archiveDir);
   const now = normalizeNow(options.now);
@@ -1556,12 +1563,14 @@ export async function createArchiveBackup(archiveDir, options = {}) {
 
     let forbiddenDestReal = null;
     if (options.destPath) {
+      assertLocalBackupPath(options.destPath, 'Backup destination');
       const resolvedDest = path.resolve(options.destPath);
       if (await isSameOrInside(resolvedDest, base)) {
         throw httpError(400, 'Backup destination cannot be inside the archive directory.');
       }
       forbiddenDestReal = await resolveRealIfPossible(resolvedDest);
     } else if (options.destDir) {
+      assertLocalBackupPath(options.destDir, 'Backup folder');
       const resolvedDir = path.resolve(options.destDir);
       if (await isSameOrInside(resolvedDir, base)) {
         throw httpError(400, 'Backup folder cannot be inside the archive directory.');
@@ -2474,6 +2483,7 @@ export async function updateBackupSettings(archiveDir, settings) {
         if (!trimmed || trimmed.includes('\0')) {
           throw httpError(400, 'Backup folder path is invalid.');
         }
+        assertLocalBackupPath(trimmed, 'Backup folder');
         const resolvedFolder = path.resolve(trimmed);
         if (await isSameOrInside(resolvedFolder, base)) {
           throw httpError(400, 'Backup folder cannot be inside the archive directory.');
@@ -2545,10 +2555,13 @@ export async function listBackups(folder, options = {}) {
   if (typeof folder !== 'string' || !folder.trim()) {
     throw httpError(400, 'Backup folder must be a non-empty path.');
   }
-  const filterArchiveId =
+  let filterArchiveId =
     options && typeof options.archiveId === 'string' && options.archiveId
       ? options.archiveId
       : null;
+  if (!filterArchiveId && options && typeof options.archiveDir === 'string' && options.archiveDir.trim()) {
+    filterArchiveId = await resolveBackupTag(path.resolve(options.archiveDir));
+  }
 
   const absFolder = path.resolve(folder);
   let dirEntries;
@@ -2681,7 +2694,7 @@ function selectKeepSetForGroup(groupBackups, { keepDaily, keepWeekly, keepMonthl
  */
 export async function thinBackups(
   folder,
-  { keepDaily = 7, keepWeekly = 4, keepMonthly = 12, now = new Date(), archiveId = undefined } = {}
+  { keepDaily = 7, keepWeekly = 4, keepMonthly = 12, now = new Date(), archiveId = undefined, archiveDir = undefined } = {}
 ) {
   validateRetentionInt(keepDaily, 'keepDaily');
   validateRetentionInt(keepWeekly, 'keepWeekly');
@@ -2689,7 +2702,12 @@ export async function thinBackups(
   const nowDate = normalizeNow(now);
   const nowDateStr = formatUtcDate(nowDate);
 
-  const backups = await listBackups(folder, archiveId ? { archiveId } : {});
+  const effectiveArchiveId =
+    typeof archiveId === 'string' && archiveId
+      ? archiveId
+      : (typeof archiveDir === 'string' && archiveDir.trim() ? await resolveBackupTag(path.resolve(archiveDir)) : null);
+
+  const backups = await listBackups(folder, effectiveArchiveId ? { archiveId: effectiveArchiveId } : {});
   if (backups.length <= 1) {
     return { kept: backups, removed: [] };
   }
