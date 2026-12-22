@@ -31,7 +31,6 @@ import {
   reserveUsageSlot,
   saveDiscovery,
   trashDiscovery,
-  updateDiscoverySettings,
 } from '../server/connections/store.mjs';
 import { buildLearningProfile } from '../server/connections/learning.mjs';
 import {
@@ -39,7 +38,9 @@ import {
   getDiscoveryGraphLinks,
   lookForDiscovery,
   respondToContestedDiscovery,
+  updateDiscoverySettings,
 } from '../server/connections/index.mjs';
+import { detectLinuxPowerFromDir } from '../server/connections/power.mjs';
 
 let failed = 0;
 
@@ -814,6 +815,144 @@ async function run() {
             `Fixture ${d.id} quote mismatch at ${n.start}..${n.end} on ${n.ref}`
           );
         }
+      }
+    });
+    // 9. Gaps cleanup: mode Off aborts in-flight contest answers, trashed contested discoveries stay blocked on between,
+    //    and Linux unknown battery status fails closed
+    await check('mode Off aborts in-flight contest answers, trashed contested pairs stay blocked, and Linux unknown battery fails closed', async () => {
+      const gapDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-gaps-cleanup-'));
+      const fakeSysfs = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-linux-power-'));
+      try {
+        await ensureArchiveLayout(gapDir);
+        await writeBook(gapDir, {
+          id: 'w-urns',
+          title: 'Urn Burial',
+          author: 'Thomas Browne',
+          year: 1658,
+          blocks: [
+            'In vain we hope to be known by open monuments, for buried clay urns outlast every marble mausoleum.',
+          ],
+        });
+        await writeBook(gapDir, {
+          id: 'w-walden',
+          title: 'Walden',
+          author: 'Henry David Thoreau',
+          year: 1854,
+          blocks: [
+            'I see young men encumbered by inherited farms and barns that outlive the purpose for which they were kept.',
+          ],
+        });
+        const gapDate = '2026-12-27';
+        await updateDiscoverySettings(gapDir, { mode: 'ask', ceiling: 5 }, { date: gapDate });
+
+        // 1) Create and contest a discovery
+        const created = await lookForDiscovery(gapDir, {
+          between: ['t-urns-1:1', 't-walden-1:1'],
+          date: gapDate,
+          runner: async () => JSON.stringify({
+            connect: true,
+            title: 'Urns And Inherited Farms',
+            kind: 'argument',
+            thesis: 'Buried urns and inherited farms both outlast why they were kept.',
+            explanation: 'Browne notes clay urns survive tombs and Thoreau notes farms burden heirs.',
+            strength: 0.84,
+            wrongIf: 'This fails if Browne praised marble over buried clay.',
+            leftQuote: 'clay urns outlast every marble mausoleum',
+            rightQuote: 'young men encumbered by inherited farms',
+          }),
+        });
+        assert.equal(created.status, 'found');
+        const discId = created.discovery.id;
+        await applyDiscoveryVerdict(gapDir, discId, {
+          verdict: 'contested',
+          reason: 'Are these really the same argument?',
+          date: gapDate,
+        });
+
+        // 2) Switching mode to 'off' while respondToContestedDiscovery is in flight aborts it immediately!
+        let signalAborted = false;
+        const inFlightAns = respondToContestedDiscovery(gapDir, discId, {
+          date: gapDate,
+          runner: async ({ signal }) => new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              signalAborted = true;
+              const err = new Error('Cancelled');
+              err.aborted = true;
+              reject(err);
+            }, { once: true });
+          }),
+        });
+        await new Promise((r) => setTimeout(r, 30));
+        await updateDiscoverySettings(gapDir, { mode: 'off' }, { date: gapDate });
+        const abortedRes = await inFlightAns;
+        assert.equal(signalAborted, true, 'Switching mode to off must abort in-flight contest answer signal');
+        assert.equal(abortedRes.modeOff, true);
+        assert.equal(abortedRes.aborted, true);
+        assert.equal((await getDiscovery(gapDir, discId)).answers.length, 0, 'Aborted contest answer must not be saved');
+
+        // 3) Trashing a contested discovery must STILL block recreating it via `between` with 0 agent calls!
+        await updateDiscoverySettings(gapDir, { mode: 'ask', ceiling: 5 }, { date: gapDate });
+        await trashDiscovery(gapDir, discId);
+        let calledAfterTrash = false;
+        const usedBeforeTrashed = (await getDiscoverySettings(gapDir, { date: gapDate })).usedToday;
+        const afterTrashRes = await lookForDiscovery(gapDir, {
+          between: ['t-urns-1:1', 't-walden-1:1'],
+          date: gapDate,
+          runner: async () => { calledAfterTrash = true; return '{"connect":false}'; },
+        });
+        assert.equal(afterTrashRes.status, 'none');
+        assert.equal(afterTrashRes.alreadyContested, true, 'Trashed contested discovery must not be recreated via between');
+        assert.equal(calledAfterTrash, false);
+        assert.equal((await getDiscoverySettings(gapDir, { date: gapDate })).usedToday, usedBeforeTrashed);
+
+        // 4) Linux sysfs power detection: battery with Unknown status and no online mains fails closed!
+        await fs.mkdir(path.join(fakeSysfs, 'BAT0'), { recursive: true });
+        await fs.writeFile(path.join(fakeSysfs, 'BAT0', 'type'), 'Battery\n', 'utf8');
+        await fs.writeFile(path.join(fakeSysfs, 'BAT0', 'status'), 'Unknown\n', 'utf8');
+        const unknownBatt = await detectLinuxPowerFromDir(fakeSysfs);
+        assert.equal(unknownBatt.onBattery, true, 'Linux battery with Unknown status must fail closed to onBattery: true');
+        assert.equal(unknownBatt.source, 'unknown');
+
+        await fs.writeFile(path.join(fakeSysfs, 'BAT0', 'status'), 'Charging\n', 'utf8');
+        const chargingBatt = await detectLinuxPowerFromDir(fakeSysfs);
+        assert.equal(chargingBatt.onBattery, false);
+        assert.equal(chargingBatt.source, 'ac');
+
+        // 5) If writing privacy/outbound.jsonl fails before invoking the agent, the daily usage slot is refunded!
+        const outFailDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-outfail-'));
+        try {
+          await ensureArchiveLayout(outFailDir);
+          await writeBook(outFailDir, {
+            id: 'w-a',
+            title: 'Book A',
+            author: 'Author A',
+            year: 1850,
+            blocks: ['Buried clay urns outlast every marble mausoleum built for forgotten princes.'],
+          });
+          await writeBook(outFailDir, {
+            id: 'w-b',
+            title: 'Book B',
+            author: 'Author B',
+            year: 1855,
+            blocks: ['Inherited farms and barns outlive the living purpose for which they were built.'],
+          });
+          await updateDiscoverySettings(outFailDir, { mode: 'ask', ceiling: 2 }, { date: gapDate });
+          // Replace privacy/outbound.jsonl with a directory so append fails deterministically
+          await fs.mkdir(path.join(outFailDir, 'privacy', 'outbound.jsonl'), { recursive: true });
+          await assert.rejects(
+            () => lookForDiscovery(outFailDir, {
+              between: ['t-a-1:1', 't-b-1:1'],
+              date: gapDate,
+              runner: async () => '{"connect":false}',
+            })
+          );
+          assert.equal((await getDiscoverySettings(outFailDir, { date: gapDate })).usedToday, 0, 'Failed outbound log write must refund daily usage slot');
+        } finally {
+          await fs.rm(outFailDir, { recursive: true, force: true }).catch(() => {});
+        }
+      } finally {
+        await fs.rm(gapDir, { recursive: true, force: true }).catch(() => {});
+        await fs.rm(fakeSysfs, { recursive: true, force: true }).catch(() => {});
       }
     });
   } finally {

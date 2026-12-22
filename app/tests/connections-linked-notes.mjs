@@ -821,6 +821,142 @@ await test('front-matter, reference, and post-comment links are blocked in bulk 
   }
 });
 
+// ============================================================================
+// Test 6: Front matter and comments (above, middle, wrapping fenced code, unclosed)
+//         never reach agent prompts; inline-code or unclosed markers never hide links
+// ============================================================================
+await test('front matter and comments (above, middle, wrapping fenced code, unclosed) never reach prompts; unclosed or inline-code markers never hide note links', async () => {
+  const dir = await makeTempArchive('ln-comments-hygiene');
+  try {
+    const secrets = [
+      'SECRET_FM_701',
+      'SECRET_HTML_ABOVE_702',
+      'SECRET_OBS_ABOVE_703',
+      'SECRET_HTML_MIDDLE_704',
+      'SECRET_OBS_MIDDLE_705',
+      'SECRET_HTML_FENCE_706',
+      'SECRET_OBS_FENCE_707',
+      'SECRET_UNCLOSED_708',
+    ];
+
+    const secretNoteRaw = [
+      '---',
+      'title: "Harbor Bearings"',
+      `private_note: "${secrets[0]}"`,
+      '---',
+      '',
+      `<!-- ${secrets[1]} -->`,
+      `%% ${secrets[2]} %%`,
+      'Weighted brass sounding leads dipped in tallow distinguish coarse shell gravel from pale winter clay along outer channel shoals.',
+      `First clause <!-- ${secrets[3]} --> continues with harbor tide measurements across northern headlands.`,
+      `Second clause %% ${secrets[4]} %% describes winter drift against submerged granite ledges.`,
+      '<!-- comment wrapping a fenced block',
+      '```js',
+      `const leaked = "${secrets[5]}";`,
+      '```',
+      'end html fence comment -->',
+      '%% obsidian comment wrapping a fenced block',
+      '```md',
+      `${secrets[6]}`,
+      '```',
+      '%%',
+      `<!-- ${secrets[7]}`,
+    ].join('\n');
+
+    const otherNoteRaw = [
+      '# Shoal Charts',
+      '',
+      'Surveyors lowering tallow-armed brass sounding leads along winter channel shoals separate shell gravel from clay.',
+      '',
+    ].join('\n');
+
+    await writeNote(dir, 'Harbor/bearings.md', secretNoteRaw);
+    await writeNote(dir, 'Harbor/charts.md', otherNoteRaw);
+
+    await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 6 });
+    const seenPrompts = [];
+    const found = await lookForDiscovery(dir, {
+      between: ['note:Harbor/bearings.md', 'note:Harbor/charts.md'],
+      agent: 'claude',
+      runner: async ({ prompt }) => {
+        seenPrompts.push(prompt);
+        return JSON.stringify({
+          connect: true,
+          title: 'Tallow Leads Map Winter Shoals',
+          kind: 'echo',
+          thesis: 'Both notes observe that tallow-armed brass sounding leads separate shell gravel from clay along winter channel shoals.',
+          explanation: 'Each note records the same sounding method for telling shell gravel from pale clay on outer channel shoals.',
+          strength: 0.86,
+          wrongIf: 'Either note described overland triangulation instead of coastal sounding leads.',
+          leftQuote: 'Weighted brass sounding leads dipped in tallow distinguish coarse shell gravel',
+          leftRole: 'Harbor bearings log',
+          rightQuote: 'tallow-armed brass sounding leads along winter channel shoals separate shell gravel',
+          rightRole: 'Shoal charts note',
+        });
+      },
+    });
+    assert.equal(found.status, 'found', `Expected found discovery, got: ${JSON.stringify(found)}`);
+
+    // Also contest and answer it to verify contest-answer prompt strips all 8 secrets too!
+    await applyDiscoveryVerdict(dir, found.discovery.id, {
+      verdict: 'contested',
+      reason: 'Are these actually different shoals?',
+      answer: true,
+      agent: 'claude',
+      runner: async ({ prompt }) => {
+        seenPrompts.push(prompt);
+        return JSON.stringify({ stance: 'defend', text: 'Both notes describe the same sounding-lead method on winter shoals.' });
+      },
+    });
+
+    assert.equal(seenPrompts.length, 2, 'Expected judge and contest-answer prompts');
+    const outbound = await listOutbound(dir, { limit: 50 });
+    const allOutbound = JSON.stringify(outbound);
+    const allPrompts = seenPrompts.join('\n---\n');
+
+    for (const secret of secrets) {
+      assert.equal(allPrompts.includes(secret), false, `Secret leaked into agent prompt: ${secret}`);
+      assert.equal(allOutbound.includes(secret), false, `Secret leaked into outbound.jsonl: ${secret}`);
+    }
+    assert.equal(allPrompts.includes('Weighted brass sounding leads'), true, 'Visible paragraph must still reach prompt');
+    const node = found.discovery.nodes.find((n) => n.ref === 'note:Harbor/bearings.md');
+    assert.equal(secretNoteRaw.slice(node.start, node.end), node.quote, 'Verified offsets must still slice raw file verbatim');
+
+    // Point A: inline-code comment markers (`<!--`, `%%`) and unclosed comment markers must NOT hide later links!
+    const shared = 'Winter Atlantic barometers drop steadily before coastal gale fronts cross the outer granite lighthouses.';
+    const linkCases = [
+      { name: 'inline-html', body: `Use \`<!--\` for HTML comments.\nSee [[target-ih]] below.\n\n${shared} Case one.\n`, target: 'target-ih' },
+      { name: 'inline-obs', body: `Use \`%%\` for Obsidian comments.\nSee [[target-io]] below.\n\n${shared} Case two.\n`, target: 'target-io' },
+      { name: 'unclosed-html', body: `An unclosed <!-- marker never closed.\nSee [[target-uh]] below.\n\n${shared} Case three.\n`, target: 'target-uh' },
+      { name: 'unclosed-obs', body: `An unclosed %% marker never closed.\nSee [[target-uo]] below.\n\n${shared} Case four.\n`, target: 'target-uo' },
+    ];
+    for (const tc of linkCases) {
+      const subDir = await makeTempArchive(`ln-pointa-${tc.name}`);
+      try {
+        await writeNote(subDir, `Src/${tc.name}.md`, tc.body);
+        await writeNote(subDir, `Dst/${tc.target}.md`, `${shared} Target ${tc.name}.\n`);
+        const archive = await loadArchive(subDir);
+        const refA = `note:Src/${tc.name}.md`;
+        const refB = `note:Dst/${tc.target}.md`;
+        const candRes = await generateCandidates(archive, { archiveDir: subDir, limit: 20 });
+        const offered = candRes.candidates.some(
+          (c) => (c.left.ref === refA && c.right.ref === refB) || (c.left.ref === refB && c.right.ref === refA)
+        );
+        assert.equal(offered, false, `Bulk scan missed link after ${tc.name}`);
+        assert.equal(areTwoNotesDirectlyLinkedSync(subDir, archive, refA, refB), true, `Direct check missed link after ${tc.name}`);
+      } finally {
+        closeAllNoteIndexes();
+        await closeAllArchiveIndexes();
+        await fsp.rm(subDir, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    closeAllNoteIndexes();
+    await closeAllArchiveIndexes();
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
 const failed = results.filter((r) => !r.ok);
 if (failed.length > 0) {
   console.error(`\n${failed.length} of ${results.length} linked-notes tests failed.`);

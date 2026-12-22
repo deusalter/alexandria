@@ -312,16 +312,30 @@ function extractRawLinksFromLine(line, outSet) {
  * Strip HTML (`<!-- ... -->`) and Obsidian (`%% ... %%`) comments from one line in strict O(N),
  * tracking multi-line comment state so links or text after a closed comment on the same line
  * are preserved while links inside comments are ignored.
+ *
+ * - Ignores `<!--` and `%%` that appear inside closed inline code spans (`` `<!--` ``, `` `%%` ``).
+ * - When `ignoreUnclosed` is true (used for link discovery), does not open a comment unless a
+ *   matching closing delimiter exists later in the document (`lastHtmlClose` / `lastObsClose`),
+ *   so an unclosed marker never hides subsequent links.
+ * - When `ignoreUnclosed` is false (used for agent prompt stripping), strips unclosed comments
+ *   through end-of-file so hidden notes never leak to an agent.
  */
-function stripCommentsFromLine(line, state) {
+function stripCommentsFromLine(line, state, {
+  lineStartOffset = 0,
+  ignoreUnclosed = false,
+  lastHtmlClose = -1,
+  lastObsClose = -1,
+} = {}) {
   if (!state.inHtmlComment && !state.inObsComment && !line.includes('<!--') && !line.includes('%%')) {
     return line;
   }
   const len = line.length;
+  const unclosedTicks = new Set();
   let out = '';
   let i = 0;
   let nextHtml = -2;
   let nextObs = -2;
+  let nextTick = -2;
   while (i < len) {
     if (state.inHtmlComment) {
       const end = line.indexOf('-->', i);
@@ -341,12 +355,19 @@ function stripCommentsFromLine(line, state) {
     }
     if (nextHtml !== -1 && nextHtml < i) nextHtml = line.indexOf('<!--', i);
     if (nextObs !== -1 && nextObs < i) nextObs = line.indexOf('%%', i);
+    if (nextTick !== -1 && nextTick < i) nextTick = line.indexOf('`', i);
+
     let nextPos = -1;
     let kind = null;
-    if (nextHtml !== -1 && (nextObs === -1 || nextHtml < nextObs)) {
+    if (nextTick !== -1) {
+      nextPos = nextTick;
+      kind = 'tick';
+    }
+    if (nextHtml !== -1 && (nextPos === -1 || nextHtml < nextPos)) {
       nextPos = nextHtml;
       kind = 'html';
-    } else if (nextObs !== -1) {
+    }
+    if (nextObs !== -1 && (nextPos === -1 || nextObs < nextPos)) {
       nextPos = nextObs;
       kind = 'obs';
     }
@@ -354,11 +375,58 @@ function stripCommentsFromLine(line, state) {
       out += line.slice(i);
       break;
     }
-    out += line.slice(i, nextPos);
+
+    if (kind === 'tick') {
+      out += line.slice(i, nextPos);
+      let tickEnd = nextPos;
+      while (tickEnd < len && line.charCodeAt(tickEnd) === 96) tickEnd++;
+      const tickCount = tickEnd - nextPos;
+      const fence = line.slice(nextPos, tickEnd);
+      if (!unclosedTicks.has(tickCount)) {
+        let search = tickEnd;
+        let found = -1;
+        while (search < len) {
+          const idx = line.indexOf(fence, search);
+          if (idx === -1) break;
+          const beforeOk = idx === 0 || line.charCodeAt(idx - 1) !== 96;
+          const afterOk = idx + tickCount >= len || line.charCodeAt(idx + tickCount) !== 96;
+          if (beforeOk && afterOk) {
+            found = idx;
+            break;
+          }
+          search = idx + 1;
+        }
+        if (found !== -1) {
+          // Copy inline code span verbatim so `<!--` or `%%` inside backticks never opens a comment
+          out += line.slice(nextPos, found + tickCount);
+          i = found + tickCount;
+          continue;
+        }
+        unclosedTicks.add(tickCount);
+      }
+      out += fence;
+      i = tickEnd;
+      continue;
+    }
+
     if (kind === 'html') {
+      const absAfterOpen = lineStartOffset + nextPos + 4;
+      if (ignoreUnclosed && lastHtmlClose < absAfterOpen) {
+        out += line.slice(i, nextPos + 4);
+        i = nextPos + 4;
+        continue;
+      }
+      out += line.slice(i, nextPos);
       state.inHtmlComment = true;
       i = nextPos + 4;
     } else {
+      const absAfterOpen = lineStartOffset + nextPos + 2;
+      if (ignoreUnclosed && lastObsClose < absAfterOpen) {
+        out += line.slice(i, nextPos + 2);
+        i = nextPos + 2;
+        continue;
+      }
+      out += line.slice(i, nextPos);
       state.inObsComment = true;
       i = nextPos + 2;
     }
@@ -488,6 +556,8 @@ export function parseLinkedNoteContent(raw, relPath, {
   let fenceChar = '';
   let fenceLen = 0;
   const commentState = { inHtmlComment: false, inObsComment: false };
+  const lastHtmlClose = isMarkdown && scanLimit > pos ? text.lastIndexOf('-->', scanLimit - 1) : -1;
+  const lastObsClose = isMarkdown && scanLimit > pos ? text.lastIndexOf('%%', scanLimit - 1) : -1;
 
   let paraStart = -1;
   let paraEnd = -1;
@@ -549,6 +619,24 @@ export function parseLinkedNoteContent(raw, relPath, {
     const nextPos = nl === -1 || nl >= scanLimit ? scanLimit : nl + 1;
 
     if (isMarkdown) {
+      // Strip HTML and Obsidian comments cleanly in O(N), keeping links/text after closed comments on the same line.
+      // Check comment state BEFORE opening fenced code so a fence inside a comment never escapes it;
+      // pass ignoreUnclosed so unclosed markers or inline-code markers never hide later links.
+      const wasInComment = commentState.inHtmlComment || commentState.inObsComment;
+      if (wasInComment) {
+        const visibleLine = stripCommentsFromLine(line, commentState, {
+          lineStartOffset: pos,
+          ignoreUnclosed: true,
+          lastHtmlClose,
+          lastObsClose,
+        });
+        const visibleTrimmed = visibleLine.trim();
+        if (visibleTrimmed) extractRawLinksFromLine(visibleLine, rawLinksSet);
+        flushParagraph();
+        pos = nextPos;
+        continue;
+      }
+
       // Handle fenced code blocks (ignore both paragraphs and fake links inside code)
       if (inFence) {
         if (
@@ -571,11 +659,14 @@ export function parseLinkedNoteContent(raw, relPath, {
         continue;
       }
 
-      // Strip HTML and Obsidian comments cleanly in O(N), keeping links/text after closed comments on the same line
-      const wasInComment = commentState.inHtmlComment || commentState.inObsComment;
-      const visibleLine = stripCommentsFromLine(line, commentState);
+      const visibleLine = stripCommentsFromLine(line, commentState, {
+        lineStartOffset: pos,
+        ignoreUnclosed: true,
+        lastHtmlClose,
+        lastObsClose,
+      });
       const visibleTrimmed = visibleLine.trim();
-      if (wasInComment || visibleLine !== line) {
+      if (visibleLine !== line) {
         if (!visibleTrimmed) {
           flushParagraph();
           pos = nextPos;
@@ -872,7 +963,11 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
     const rawLine = lines[i];
     const trimmed = rawLine.trim();
     let outLine = rawLine;
-    if (inFence) {
+    // Check active comment state BEFORE fenced code so a comment wrapping a fenced code block
+    // never leaks the block's contents into an agent prompt.
+    if (state.inHtmlComment || state.inObsComment) {
+      outLine = stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
+    } else if (inFence) {
       if (trimmed.length >= fenceLen && trimmed[0] === fenceChar && new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`).test(trimmed)) {
         inFence = false;
       }
@@ -883,7 +978,7 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
         fenceChar = fOpen[1][0];
         fenceLen = fOpen[1].length;
       } else {
-        outLine = stripCommentsFromLine(rawLine, state);
+        outLine = stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
       }
     }
     const origLineEnd = origCursor + rawLine.length;

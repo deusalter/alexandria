@@ -32,7 +32,7 @@ import {
   reserveUsageSlot,
   saveDiscovery,
   updateDiscovery,
-  updateDiscoverySettings,
+  updateDiscoverySettings as storeUpdateDiscoverySettings,
   VALID_VERDICTS,
 } from './store.mjs';
 import { canonicalPairKey } from './text-utils.mjs';
@@ -294,6 +294,14 @@ export async function lookForDiscovery(
           duplicate: true,
           existingDiscoveryId: existing.id,
           reason: `A discovery for these exact passages already exists (${existing.id}).`,
+          attempts: 0,
+        };
+      }
+      if (profile.contestedPairKeys && profile.contestedPairKeys.has(direct.key)) {
+        return {
+          status: 'none',
+          alreadyContested: true,
+          reason: 'You already contested this connection; contested discoveries are not repeated.',
           attempts: 0,
         };
       }
@@ -767,35 +775,97 @@ export async function respondToContestedDiscovery(
     };
   }
 
+  const resolvedArchiveKey = path.resolve(archiveDir);
+  const contestAc = new AbortController();
+  const contestEntry = { ac: contestAc, reason: null };
+  let activeSet = activeLookControllers.get(resolvedArchiveKey);
+  if (!activeSet) {
+    activeSet = new Set();
+    activeLookControllers.set(resolvedArchiveKey, activeSet);
+  }
+  activeSet.add(contestEntry);
+  const onParentAbort = () => {
+    try { contestAc.abort(); } catch {}
+  };
+  if (signal) {
+    if (signal.aborted) contestAc.abort();
+    else signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
   let ansRes;
   try {
-    ansRes = await answerContestedDiscovery(archiveDir, loadedArchive, existing, {
-      agent: chosenAgent,
-      objection,
-      runner,
-      signal,
-      date,
-    });
-  } catch (err) {
-    if (err?.dispatched === false) {
+    try {
+      ansRes = await answerContestedDiscovery(archiveDir, loadedArchive, existing, {
+        agent: chosenAgent,
+        objection,
+        runner,
+        signal: contestAc.signal,
+        date,
+      });
+    } catch (err) {
+      if (err?.dispatched === false) {
+        await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+      }
+      if (contestEntry.reason && err?.aborted) {
+        return {
+          ok: true,
+          blocked: false,
+          aborted: true,
+          modeOff: true,
+          discovery: existing,
+          answer: null,
+          reason: contestEntry.reason,
+        };
+      }
+      throw err;
+    }
+
+    if (contestAc.signal.aborted) {
+      return {
+        ok: true,
+        blocked: false,
+        aborted: true,
+        ...(contestEntry.reason ? { modeOff: true } : {}),
+        discovery: existing,
+        answer: null,
+        reason: contestEntry.reason || 'Answer request was cancelled.',
+      };
+    }
+
+    const postSettings = await getDiscoverySettings(archiveDir, { date });
+    if (postSettings.mode === 'off' && !allowWhenOff) {
+      return {
+        ok: true,
+        blocked: false,
+        aborted: true,
+        modeOff: true,
+        discovery: existing,
+        answer: null,
+        reason: 'Discoveries were turned off.',
+      };
+    }
+
+    if (ansRes.blocked || (!ansRes.ok && !ansRes.outboundId)) {
       await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
     }
-    throw err;
-  }
+    if (!ansRes.ok || ansRes.blocked || !ansRes.answer) {
+      return { ...ansRes, discovery: existing };
+    }
 
-  if (ansRes.blocked || (!ansRes.ok && !ansRes.outboundId)) {
-    await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
-  }
-  if (!ansRes.ok || ansRes.blocked || !ansRes.answer) {
-    return { ...ansRes, discovery: existing };
-  }
+    const saved = await updateDiscovery(archiveDir, discoveryId, (d) => {
+      d.answers = Array.isArray(d.answers) ? [...d.answers, ansRes.answer] : [ansRes.answer];
+      return d;
+    });
 
-  const saved = await updateDiscovery(archiveDir, discoveryId, (d) => {
-    d.answers = Array.isArray(d.answers) ? [...d.answers, ansRes.answer] : [ansRes.answer];
-    return d;
-  });
-
-  return { ok: true, blocked: false, discovery: saved, answer: ansRes.answer, outboundId: ansRes.outboundId };
+    return { ok: true, blocked: false, discovery: saved, answer: ansRes.answer, outboundId: ansRes.outboundId };
+  } finally {
+    if (signal) signal.removeEventListener('abort', onParentAbort);
+    const s = activeLookControllers.get(resolvedArchiveKey);
+    if (s) {
+      s.delete(contestEntry);
+      if (s.size === 0) activeLookControllers.delete(resolvedArchiveKey);
+    }
+  }
 }
 
 /**
@@ -822,10 +892,17 @@ export async function getDiscoveryGraphLinks(archiveDir) {
   return links;
 }
 
+export async function updateDiscoverySettings(archiveDir, patch = {}, opts = {}) {
+  const updated = await storeUpdateDiscoverySettings(archiveDir, patch, opts);
+  if (updated.mode === 'off') {
+    abortActiveLooks(archiveDir, 'Discoveries were turned off.');
+  }
+  return updated;
+}
+
 export {
   getDiscovery,
   getDiscoverySettings,
   listDiscoveries,
   loadAllDiscoveries,
-  updateDiscoverySettings,
 };
