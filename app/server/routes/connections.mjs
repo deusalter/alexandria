@@ -13,6 +13,7 @@
 //   DELETE /api/discoveries/:id                 (moves to trash/discoveries/, never deletes)
 
 import { loadArchive } from '../archive.mjs';
+import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates } from '../connections/candidates.mjs';
 import {
   assertIsolatedJudgeAgent,
@@ -262,6 +263,7 @@ export const routes = [
 
       // Begin SSE stream
       res.writeHead(200, {
+        ...API_SECURITY_HEADERS,
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',

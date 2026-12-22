@@ -59,6 +59,11 @@ async function writeBook(archiveDir, { id, title, author, year, blocks }) {
   });
 }
 
+function authedFetch(server, url, init = {}) {
+  const headers = { ...(init.headers || {}), 'X-Alexandria-Token': server.token };
+  return fetch(url, { ...init, headers });
+}
+
 function parseSseEvents(raw) {
   const events = [];
   for (const chunk of String(raw || '').split(/\r?\n\r?\n/)) {
@@ -173,20 +178,23 @@ async function run() {
       sched.stop();
     });
 
-    // 2. Empty archive HTTP API returns clean empty collections
+    // 2. Empty archive HTTP API returns clean empty collections & rejects unauthenticated requests
     await check('HTTP routes handle an empty archive cleanly with mode off and zero discoveries', async () => {
       await ensureArchiveLayout(tmpEmpty);
       setConnectionsTestHooks({ powerProbe: async () => ({ onBattery: false, source: 'ac' }) });
       srv = await startServer({ archiveDir: tmpEmpty, port: 0 });
       const base = `http://${srv.host}:${srv.port}`;
 
-      const listRes = await fetch(`${base}/api/discoveries`);
+      const unauth = await fetch(`${base}/api/discoveries`);
+      assert.ok(unauth.status === 401 || unauth.status === 403, `Expected unauthenticated /api/discoveries rejected, got ${unauth.status}`);
+
+      const listRes = await authedFetch(srv, `${base}/api/discoveries`);
       assert.equal(listRes.status, 200);
       const listBody = await listRes.json();
       assert.deepEqual(listBody.items, []);
       assert.deepEqual(listBody.counts, { new: 0, kept: 0, contested: 0, dismissed: 0 });
 
-      const setRes = await fetch(`${base}/api/discoveries/settings`);
+      const setRes = await authedFetch(srv, `${base}/api/discoveries/settings`);
       assert.equal(setRes.status, 200);
       const setBody = await setRes.json();
       assert.equal(setBody.mode, 'off');
@@ -267,23 +275,24 @@ async function run() {
 
       srv = await startServer({ archiveDir: tmpHttp, port: 0 });
       const base = `http://${srv.host}:${srv.port}`;
+      const apiFetch = (url, init) => authedFetch(srv, url, init);
 
       // Reject bad input on settings & look cleanly with 400
-      const badSet = await fetch(`${base}/api/discoveries/settings`, {
+      const badSet = await apiFetch(`${base}/api/discoveries/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'turbo' }),
       });
       assert.equal(badSet.status, 400);
 
-      const emptyBetween = await fetch(`${base}/api/discoveries/look`, {
+      const emptyBetween = await apiFetch(`${base}/api/discoveries/look`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ between: [] }),
       });
       assert.equal(emptyBetween.status, 400);
 
-      const sameBetween = await fetch(`${base}/api/discoveries/look`, {
+      const sameBetween = await apiFetch(`${base}/api/discoveries/look`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ between: ['w-urns', 'w-urns'] }),
@@ -291,19 +300,20 @@ async function run() {
       assert.equal(sameBetween.status, 400);
 
       // Default mode: 'off' refuses POST /api/discoveries/look honestly with modeOff: true and 0 runner calls!
-      const offLook = await fetch(`${base}/api/discoveries/look`, {
+      const offLook = await apiFetch(`${base}/api/discoveries/look`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ between: ['w-urns', 'w-walden'], agent: 'claude' }),
       });
       assert.equal(offLook.status, 200);
+      assert.equal(offLook.headers.get('x-content-type-options'), 'nosniff');
       const offEvents = parseSseEvents(await offLook.text());
       assert.equal(offEvents.at(-1).event, 'none');
       assert.equal(offEvents.at(-1).data.modeOff, true);
       assert.equal(runnerCalls, 0);
 
       // Turn mode to 'ask' via PUT /api/discoveries/settings
-      const askSet = await fetch(`${base}/api/discoveries/settings`, {
+      const askSet = await apiFetch(`${base}/api/discoveries/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'ask', ceiling: 10 }),
@@ -312,18 +322,18 @@ async function run() {
       assert.equal((await askSet.json()).mode, 'ask');
 
       // Candidates preview omits excluded book w-private
-      const candRes = await fetch(`${base}/api/discoveries/candidates`);
+      const candRes = await apiFetch(`${base}/api/discoveries/candidates`);
       assert.equal(candRes.status, 200);
       const candBody = await candRes.json();
       assert.ok(candBody.candidates.every((c) => !c.left.ref.startsWith('t-private') && !c.right.ref.startsWith('t-private')));
 
       // Activity endpoint
-      const actRes = await fetch(`${base}/api/discoveries/activity`, { method: 'POST', body: '{}' });
+      const actRes = await apiFetch(`${base}/api/discoveries/activity`, { method: 'POST', body: '{}' });
       assert.equal(actRes.status, 200);
       assert.equal((await actRes.json()).ok, true);
 
       // SSE look with two BOOK IDs (matching the Discoveries UI picker!) -> looking + found
-      const lookRes = await fetch(`${base}/api/discoveries/look`, {
+      const lookRes = await apiFetch(`${base}/api/discoveries/look`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ between: ['w-urns', 'w-walden'], agent: 'claude' }),
@@ -338,7 +348,7 @@ async function run() {
 
       // SSE look with one BOOK ID (matching UI "Any book" on one side) + honest refusal -> looking + none
       refuseMode = true;
-      const oneBookRes = await fetch(`${base}/api/discoveries/look`, {
+      const oneBookRes = await apiFetch(`${base}/api/discoveries/look`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ between: ['w-urns'], agent: 'claude', maxAttempts: 2 }),
@@ -348,7 +358,7 @@ async function run() {
       assert.equal(oneBookEvents.at(-1).event, 'none');
 
       // Direct pair honest refusal -> looking + none with exact refusal reason
-      const noneRes = await fetch(`${base}/api/discoveries/look`, {
+      const noneRes = await apiFetch(`${base}/api/discoveries/look`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ between: ['t-urns-1:2', 't-walden-1:2'], agent: 'claude' }),
@@ -360,7 +370,7 @@ async function run() {
 
       // Excluded book via single-book or two-book `between` returns blocked: true with zero runner calls
       const callsBeforePriv = runnerCalls;
-      const privLookRes = await fetch(`${base}/api/discoveries/look`, {
+      const privLookRes = await apiFetch(`${base}/api/discoveries/look`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ between: ['w-private'], agent: 'claude' }),
@@ -371,7 +381,7 @@ async function run() {
       assert.equal(runnerCalls, callsBeforePriv);
 
       // Asking to answer an uncontested discovery returns 400
-      const badAns = await fetch(`${base}/api/discoveries/${createdId}/answer`, {
+      const badAns = await apiFetch(`${base}/api/discoveries/${createdId}/answer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason: 'Not contested yet.' }),
@@ -380,7 +390,7 @@ async function run() {
 
       // Verdict: contest with exact verbatim reason + answer: true
       const exactObj = 'Thoreau discusses farms and debt, not funerary urns.';
-      const vRes = await fetch(`${base}/api/discoveries/${createdId}/verdict`, {
+      const vRes = await apiFetch(`${base}/api/discoveries/${createdId}/verdict`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ verdict: 'contested', reason: exactObj, answer: true }),
@@ -400,23 +410,23 @@ async function run() {
       assert.ok(discEdges.length >= 2, `Expected discovery edges carrying edge.discovery=${createdId}, got ${discEdges.length}`);
       assert.ok(discEdges.some((e) => e.kind === 'bridges' && e.why), 'Expected cross-work discovery bridge with why');
 
-      const cachedGraphRes = await fetch(`${base}/api/graph`);
+      const cachedGraphRes = await apiFetch(`${base}/api/graph`);
       assert.equal(cachedGraphRes.status, 200);
       const cachedGraph = await cachedGraphRes.json();
       assert.ok(cachedGraph.edges.some((e) => e.discovery === createdId), 'Cached /api/graph missing edge.discovery');
 
-      const refLinksRes = await fetch(`${base}/api/links?ref=t-urns-1:1`);
+      const refLinksRes = await apiFetch(`${base}/api/links?ref=t-urns-1:1`);
       assert.equal(refLinksRes.status, 200);
       const refLinks = await refLinksRes.json();
       assert.ok(refLinks.some((l) => l.discovery === createdId), '/api/links missing discovery id');
 
       // Dismiss discovery -> graph links, cached /api/graph, /api/links, & real graph omit dismissed discovery!
-      await fetch(`${base}/api/discoveries/${createdId}/verdict`, {
+      await apiFetch(`${base}/api/discoveries/${createdId}/verdict`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ verdict: 'dismissed' }),
       });
-      const linksBody = await (await fetch(`${base}/api/discoveries/graph-links`)).json();
+      const linksBody = await (await apiFetch(`${base}/api/discoveries/graph-links`)).json();
       assert.ok(!linksBody.links.some((l) => l.discovery === createdId), 'Dismissed discovery still in graph-links');
       const graphAfterDismiss = buildRealGraph(await buildCorpusData(tmpHttp));
       assert.equal(
@@ -424,30 +434,30 @@ async function run() {
         0,
         'Dismissed discovery still drew graph edges'
       );
-      const cachedAfterDismiss = await (await fetch(`${base}/api/graph`)).json();
+      const cachedAfterDismiss = await (await apiFetch(`${base}/api/graph`)).json();
       assert.equal(
         cachedAfterDismiss.edges.filter((e) => e.discovery === createdId).length,
         0,
         'Cached /api/graph still drew dismissed discovery edges'
       );
-      const refLinksAfterDismiss = await (await fetch(`${base}/api/links?ref=t-urns-1:1`)).json();
+      const refLinksAfterDismiss = await (await apiFetch(`${base}/api/links?ref=t-urns-1:1`)).json();
       assert.ok(!refLinksAfterDismiss.some((l) => l.discovery === createdId), '/api/links still returned dismissed discovery');
 
       // Restart server on same archive -> discovery and status persist!
       await srv.close();
       srv = await startServer({ archiveDir: tmpHttp, port: 0 });
       const base2 = `http://${srv.host}:${srv.port}`;
-      const afterRestart = await (await fetch(`${base2}/api/discoveries/${createdId}`)).json();
+      const afterRestart = await (await authedFetch(srv, `${base2}/api/discoveries/${createdId}`)).json();
       assert.equal(afterRestart.discovery.status, 'dismissed');
       assert.equal(afterRestart.discovery.response.text, exactObj);
       assert.equal(afterRestart.discovery.answers.length, 1);
 
       // DELETE moves to trash/discoveries/ instead of hard-deleting
-      const delRes = await fetch(`${base2}/api/discoveries/${createdId}`, { method: 'DELETE' });
+      const delRes = await authedFetch(srv, `${base2}/api/discoveries/${createdId}`, { method: 'DELETE' });
       assert.equal(delRes.status, 200);
       const delBody = await delRes.json();
       await fs.access(path.join(tmpHttp, delBody.trashedTo));
-      assert.equal((await fetch(`${base2}/api/discoveries/${createdId}`)).status, 404);
+      assert.equal((await authedFetch(srv, `${base2}/api/discoveries/${createdId}`)).status, 404);
 
       await srv.close();
       srv = null;
