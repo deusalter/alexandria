@@ -1,7 +1,9 @@
+import { StringDecoder } from 'node:string_decoder';
 import { API_SECURITY_HEADERS } from './security.mjs';
 
 export const MAX_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_CHAPTER_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_DRAFT_BYTES = 64 * 1024 * 1024; // 64 MB
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
 export const MAX_URL_LENGTH = 8192;
 
@@ -75,8 +77,61 @@ export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
 }
 
 export async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
-  const buf = await readRawBody(req, maxBytes);
-  const text = buf.toString('utf8').trim();
+  const rawText = await new Promise((resolve, reject) => {
+    const decoder = new StringDecoder('utf8');
+    const parts = [];
+    let total = 0;
+    let settled = false;
+    let tooLarge = false;
+
+    const contentLengthHeader = req.headers['content-length'];
+    if (contentLengthHeader !== undefined) {
+      const declared = Number(contentLengthHeader);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        tooLarge = true;
+      }
+    }
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      const chunkBytes = typeof chunk === 'string' ? Buffer.byteLength(chunk, 'utf8') : chunk.length;
+      total += chunkBytes;
+      if (tooLarge || total > maxBytes) {
+        tooLarge = true;
+        parts.length = 0;
+        return;
+      }
+      parts.push(typeof chunk === 'string' ? chunk : decoder.write(chunk));
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      if (tooLarge) {
+        reject(httpError(413, 'Request body is too large.'));
+        return;
+      }
+      const tail = decoder.end();
+      if (tail) parts.push(tail);
+      resolve(parts.join(''));
+    });
+
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      parts.length = 0;
+      reject(err);
+    });
+
+    req.on('aborted', () => {
+      if (settled) return;
+      settled = true;
+      parts.length = 0;
+      reject(httpError(400, 'Request was aborted.'));
+    });
+  });
+
+  const text = rawText.trim();
   if (!text) {
     throw httpError(400, 'Request body must be valid JSON.');
   }
