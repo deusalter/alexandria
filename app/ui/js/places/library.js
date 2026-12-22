@@ -137,6 +137,7 @@ export function mount(main, r, app) {
     : groupsOf(all, groupOf);
   const first = groups[0].ids[0];
   let selected = [named, pulled ? first : null, store.get('libSel', null), defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
+  if (selected === named) store.set('libSel', named); // and it stays in hand when you come back, or change the order
 
   // ----- the line above -----
   const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names

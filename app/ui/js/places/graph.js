@@ -8,7 +8,7 @@ import { askOpen, closeAsk, openAsk } from '../ask.js';
 import { A, AGENTS, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { goTo, goToOpen } from '../goto.js';
+import { searchFor, searching } from '../search.js';
 import { graphLooks } from '../graph-looks.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, run } from '../commands.js';
@@ -230,12 +230,12 @@ function forwardKeys(win) {
       if (closeGraphMenus()) { stop(e); return; }
       if (closeGraphSelection()) { stop(e); return; }
       if (askOpen()) { stop(e); closeAsk(); return; }
-      if (goToOpen()) { stop(e); goTo(false); return; }
+      if (searching()) { stop(e); searchFor(false); return; }
       if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
     }
     if ((e.key === 'u' || e.key === 'U') && hand.anyActive()) { stop(e); if (!e.repeat) hand.untouched(true); return; }
     if ((e.key === 'h' || e.key === 'H') && !e.altKey) { stop(e); hand.toggle(); return; }
-    if ((e.key === 'g' || e.key === 'G') && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); goTo(true); return; }
+    if ((e.key === 'g' || e.key === 'G') && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); searchFor(true); return; }
     if ((e.key === 't' || e.key === 'T') && !e.altKey) { stop(e); nextTheme(); return; }
     if ((e.key === 'd' || e.key === 'D') && !e.altKey) { stop(e); if (e.shiftKey) G.forwardD(); else toggleLight(); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
