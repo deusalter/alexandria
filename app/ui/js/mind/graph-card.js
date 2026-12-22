@@ -160,10 +160,10 @@ export function graphCard(stage, tell) {
 export function graphFind(foot, tell) {
   let q = '',
     rows = [];
-  const list = h('ul', { class: 'gf-hits', hidden: true });
+  const list = h('ul', { class: 'gfoot-hits', hidden: true });
   const box = h('input', {
     type: 'search',
-    class: 'gf-find',
+    class: 'gfoot-find',
     placeholder: 'Find',
     'aria-label': 'Find in the graph',
     autocomplete: 'off',
@@ -199,7 +199,7 @@ export function graphFind(foot, tell) {
     }
   });
   list.addEventListener('keydown', e => move(e, [...list.querySelectorAll('button')].indexOf(document.activeElement)));
-  foot.prepend(h('div', { class: 'gf-finding' }, list, box));
+  foot.prepend(h('div', { class: 'gfoot-finding' }, list, box));
   return {
     focus: () => box.focus(),
     found(m) {

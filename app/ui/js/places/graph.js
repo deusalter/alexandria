@@ -564,7 +564,7 @@ export function mount(main) {
   );
   // The hand's stamp stands at the foot while the Graph is open.
   const stamp = document.getElementById('stamp');
-  const foot = h('div', { class: 'gf even' }, which, cm),
+  const foot = h('div', { class: 'gfoot even' }, which, cm),
     stage = h('div', { class: 'graph-stage' }, foot, stamp);
   main.append(h('div', { class: 'page mind graph' }, stage));
   card = graphCard(stage, tell);

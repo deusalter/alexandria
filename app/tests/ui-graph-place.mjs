@@ -59,12 +59,12 @@ try {
   await runner.check('Find: a book by its name, chosen with Enter; the card says what it holds', async () => {
     await key('/');
     await page.keyboard.type(book.title.toUpperCase());
-    await page.waitForSelector('.gf-hits button');
+    await page.waitForSelector('.gfoot-hits button');
     await page.keyboard.press('Enter');
     await card.waitFor();
     must((await card.locator('h2').textContent()) === book.title, 'another thing was chosen');
     must((await card.locator('.gc-tie').first().textContent()) !== '', 'its ties are not named');
-    must((await page.inputValue('.gf-find')) === '', 'Find kept its words');
+    must((await page.inputValue('.gfoot-find')) === '', 'Find kept its words');
   });
 
   await runner.check('from the book to a chapter, and Open opens it', async () => {
@@ -102,7 +102,7 @@ try {
   await runner.check('the keys work inside the drawing too: Find, and F for all of the window', async () => {
     await page.evaluate(async () => (await import('/ui/js/places/graph.js')).graphHost.win().focus());
     await key('/');
-    await page.waitForFunction(() => document.activeElement?.className === 'gf-find');
+    await page.waitForFunction(() => document.activeElement?.className === 'gfoot-find');
     await page.keyboard.press('Escape');
     await key('f');
     await page.waitForFunction(() => !document.getElementById('head').getClientRects().length);

@@ -125,23 +125,23 @@ html[data-surface=discovery] #stamp { bottom: calc(56 * var(--u) + var(--s-2)); 
 /* ---------- the Graph ---------- */
 .mind.graph { overflow: visible; }
 .mind .graph-stage { height: 100%; border: 0; }
-html[data-surface=graph] #main :is(.gf, .gc, .gc-over, .mind-empty, #stamp) { pointer-events: auto; }
+html[data-surface=graph] #main :is(.gfoot, .gc, .gc-over, .mind-empty, #stamp) { pointer-events: auto; }
 body.graph-wide #head { display: none; }
 /* One line at the foot, on a slip of the theme's own paper, so it can be read over any drawing. */
-.gf { position: absolute; left: var(--s-5); bottom: var(--s-4); z-index: 3; display: flex; align-items: center; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }
-.gf .mbt, .gf-find { height: calc(40 * var(--u)); }
-.gf .graph-btn, .gf .commission-btn { border: 0; font: var(--t-2)/1 var(--f-label); }
-.gf-find { width: calc(88 * var(--u)); border: 0; background: none; color: inherit; padding: 0 var(--s-3); font: var(--t-2)/1 var(--f-label); transition: width var(--m-2); }
-.gf-find::placeholder { color: inherit; opacity: 1; }
-.gf-find:hover { background: var(--wash-1); }
-.gf .gf-find:is(:focus, :focus-visible, :not(:placeholder-shown)) { width: calc(320 * var(--u)); outline: none; box-shadow: inset 0 -2px 0 var(--accent); }
-.gf-find::-webkit-search-cancel-button { display: none; }
-.gf-hits { position: absolute; left: 0; bottom: 100%; margin: 0; padding: var(--s-1) 0; list-style: none; width: calc(420 * var(--u)); background: var(--leaf); border-bottom: 1px solid var(--rule); }
-.gf-hits[hidden] { display: none; }
-.gf-hits button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; width: 100%; text-align: left; height: var(--control-h); padding: 0 var(--s-3); color: inherit; }
-.gf-hits li.gc-kind { padding: var(--s-2) var(--s-3); }
-.gf-hits button:hover, .gc-ties button:hover, .gc-end:hover { background: var(--wash-1); }
-.gf-hits button:focus-visible, .gc-ties button:focus-visible, .gc-end:focus-visible { outline-offset: -2px; }
+.gfoot { position: absolute; left: var(--s-5); bottom: var(--s-4); z-index: 3; display: flex; align-items: center; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }
+.gfoot .mbt, .gfoot-find { height: calc(40 * var(--u)); }
+.gfoot .graph-btn, .gfoot .commission-btn { border: 0; font: var(--t-2)/1 var(--f-label); }
+.gfoot-find { width: calc(88 * var(--u)); border: 0; background: none; color: inherit; padding: 0 var(--s-3); font: var(--t-2)/1 var(--f-label); transition: width var(--m-2); }
+.gfoot-find::placeholder { color: inherit; opacity: 1; }
+.gfoot-find:hover { background: var(--wash-1); }
+.gfoot .gfoot-find:is(:focus, :focus-visible, :not(:placeholder-shown)) { width: calc(320 * var(--u)); outline: none; box-shadow: inset 0 -2px 0 var(--accent); }
+.gfoot-find::-webkit-search-cancel-button { display: none; }
+.gfoot-hits { position: absolute; left: 0; bottom: 100%; margin: 0; padding: var(--s-1) 0; list-style: none; width: calc(420 * var(--u)); background: var(--leaf); border-bottom: 1px solid var(--rule); }
+.gfoot-hits[hidden] { display: none; }
+.gfoot-hits button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; width: 100%; text-align: left; height: var(--control-h); padding: 0 var(--s-3); color: inherit; }
+.gfoot-hits li.gc-kind { padding: var(--s-2) var(--s-3); }
+.gfoot-hits button:hover, .gc-ties button:hover, .gc-end:hover { background: var(--wash-1); }
+.gfoot-hits button:focus-visible, .gc-ties button:focus-visible, .gc-end:focus-visible { outline-offset: -2px; }
 .gc-kind { font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); }
 .gc-to { font: var(--t-3)/1.35 var(--f-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-stage #commission-menu { left: 0; right: auto; top: auto; bottom: calc(100% + var(--s-1)); background: var(--leaf); }
@@ -168,4 +168,4 @@ body.graph-wide #head { display: none; }
 .gc-why[data-agent=codex] { --thread: var(--p-codex); }
 .gc-why[data-agent=antigravity] { --thread: var(--p-antigravity); }
 .gc-over { position: absolute; inset: var(--s-6) 0 calc(88 * var(--u)); z-index: 2; }
-@media (prefers-reduced-motion: reduce) { .gf-find { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .gfoot-find { transition: none; } }
