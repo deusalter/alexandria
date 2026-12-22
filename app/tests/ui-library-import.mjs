@@ -44,7 +44,7 @@ try {
   await runner.check('empty archive renders Your memory, Agents memory, Discoveries without errors', async () => {
     for (const hash of ['#human-memory', '#human-memory/notes', '#agent-memory', '#discovery']) {
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint${hash}`, { waitUntil: 'load' });
-      await page.waitForTimeout(250);
+      await page.waitForSelector('#main .page', { timeout: 6000 });
       const errEl = await page.locator('#main .err').count();
       if (errEl > 0) throw new Error(`Surface ${hash} showed error`);
     }

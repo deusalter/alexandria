@@ -105,7 +105,7 @@ try {
   // 4. Sort
   await runner.check('Library: the order is chosen in the line above the shelf, and the books follow it', async () => {
     const order = async () => (await page.locator('.shelf [role=option]').evaluateAll(all => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(b => b.getAttribute('aria-label').split(',')[0]))).join(' | ');
-    const choose = async (name) => { await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('option', { name, exact: true }).click(); await page.waitForSelector('.shelf [role=option]'); };
+    const choose = async (name) => { await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name, exact: true }).click(); await page.waitForSelector('.shelf [role=option]'); };
     for (const [name, want] of [
       ['by author', 'Almanac of Tides | The Northern Soundings | Harbour Lights'],
       ['by title', 'Almanac of Tides | Harbour Lights | The Northern Soundings'],

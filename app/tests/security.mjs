@@ -609,16 +609,16 @@ async function run() {
         await page1.evaluate((tid) => {
           window.AX.go(`#reader/${tid}`);
         }, textId);
-        await page1.waitForSelector('.blk-image img', { timeout: 8000 });
+        await page1.waitForSelector('.blk.plate img', { timeout: 8000 });
         await page1.waitForFunction(
           () => {
-            const img = document.querySelector('.blk-image img');
+            const img = document.querySelector('.blk.plate img');
             return Boolean(img && img.complete && img.naturalWidth > 0);
           },
           { timeout: 8000 }
         );
         const imgState = await page1.evaluate(() => {
-          const img = document.querySelector('.blk-image img');
+          const img = document.querySelector('.blk.plate img');
           return {
             src: img?.getAttribute('src') || '',
             naturalWidth: img?.naturalWidth || 0,

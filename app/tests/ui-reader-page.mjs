@@ -1,0 +1,89 @@
+// The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
+import { openReader, equal, ok, at, kept, select } from './helpers/reader.mjs';
+
+const t = await openReader(), check = t.runner.check, M = '#reader/t-moby-dick-';
+const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
+const active = (p, id) => p.waitForFunction((id) => window.AX.state.page?.id === id, id);
+const press = async (p, ...keys) => { for (const k of keys) { await p.keyboard.press(k); await settle(p); } };
+
+await t.together([
+  () => check('a chapter opens at its name, with nothing before the text', async () => {
+    const p = await t.page(M + '42'), r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-42"]'), c = b.querySelector('.column'); return [c.firstElementChild.className, c.querySelector('h1').textContent, c.children[1].className.includes('first'), c.querySelector('h1').getBoundingClientRect().top > 60]; });
+    equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
+  }),
+  () => check('scrolling runs on into the next chapter, and the address follows', async () => {
+    const p = await t.page(M + '37'); await press(p, 'End', ' ', ' '); await active(p, 't-moby-dick-38'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-38');
+    for (let i = 0; i < 6 && await p.evaluate(() => AX.state.page.id) !== 't-moby-dick-39'; i++) await press(p, ' '); await active(p, 't-moby-dick-39'); await p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-40"]')); equal(await p.locator('.book[data-text="t-moby-dick-36"]').count(), 0, 'a chapter far behind is let go'); await press(p, '[', '['); await active(p, 't-moby-dick-37'); await press(p, ']', ']'); await active(p, 't-moby-dick-39');
+  }),
+  () => check('the same words stay under the eye when size, width, window and theme change', async () => {
+    const p = await t.page(M + '42?at=t-moby-dick-42:9'), was = await at(p); ok(was.block, 'start');
+    await p.evaluate(() => { const f = AX.state.page.flow; f.setType({ size: 24 }); f.setType({ turned: true }); f.setType({ chars: 58 }); f.setType({ turned: false, size: 18 }); }); await settle(p); equal((await at(p)).block, was.block, 'after type');
+    await p.setViewportSize({ width: 1000, height: 700 }); await settle(p); equal((await at(p)).block, was.block, 'after window');
+    await p.evaluate(() => AX.userSetTheme('glossa')); await settle(p); await p.evaluate(() => document.fonts.ready); await settle(p); equal((await at(p)).block, was.block, 'after theme');
+  }),
+  () => check('pages turn, two at a time in a wide window, and no line is cut', async () => {
+    const p = await t.page(M + '42', { w: 1920, h: 1080 }); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); await settle(p);
+    ok(await p.evaluate(() => AX.state.page.page.classList.contains('spread')), 'two pages'); const a = await at(p); equal(a.sheet, 1, 'first'); await press(p, 'ArrowRight', 'ArrowRight'); equal((await at(p)).sheet, 3, 'third');
+    const cut = await p.evaluate(() => { const c = AX.state.page.col.getBoundingClientRect(); return [...AX.state.page.col.querySelectorAll('.blk')].flatMap((b) => [...b.getClientRects()]).filter((r) => r.left >= c.left - 1 && r.left < c.right && r.bottom > c.bottom + 2).length; }); equal(cut, 0, 'lines past the foot');
+    for (let i = a.sheets; i > 2; i--) await press(p, 'PageDown'); await active(p, 't-moby-dick-43'); equal((await at(p)).sheet, 1, 'next chapter begins at its first page'); await press(p, 'ArrowLeft'); await active(p, 't-moby-dick-42'); const e = await at(p); equal(e.sheet, e.sheets, 'and back is its last');
+  }),
+  () => check('contents: opens at this chapter, narrows, goes there, and there is a way back', async () => {
+    const p = await t.page(M + '42'); await press(p, 'c'); equal(await p.textContent('.pp-row.here .pp-t'), 'The Whiteness of the Whale', 'here'); ok(await p.evaluate(() => { const a = document.querySelector('.page-panel').getBoundingClientRect(), c = AX.state.page.col.getBoundingClientRect(); return a.right <= c.left; }), 'covers no text');
+    await p.keyboard.type('quarter-deck'); await p.waitForFunction(() => document.querySelectorAll('.pp-row.chapter').length === 1); await press(p, 'Enter'); await active(p, 't-moby-dick-36'); ok(await p.isHidden('.page-panel'), 'closes');
+    equal(await p.textContent('.way-back'), 'Back to Chapter 42', 'way back'); await press(p, 'Alt+ArrowLeft'); await active(p, 't-moby-dick-42'); equal(await p.locator('.way-back').count(), 0, 'gone');
+  }),
+  () => check('pressing a chapter or a found line goes there, and there is a way back', async () => {
+    const p = await t.page(M + '42'); await press(p, 'c'); await p.click('.pp-row.chapter >> text=The Dart'); await active(p, 't-moby-dick-62'); await p.waitForSelector('.way-back'); equal(await p.textContent('.way-back'), 'Back to Chapter 42', 'after a chapter'); await press(p, 'Alt+ArrowLeft'); await active(p, 't-moby-dick-42');
+    await press(p, 'f'); await p.keyboard.type('harpooneer is'); await p.waitForSelector('.pp-row.words'); await p.click('.pp-row.words'); await p.waitForFunction(() => AX.state.page.id !== 't-moby-dick-42'); await p.waitForSelector('.way-back'); await p.click('.way-back'); await active(p, 't-moby-dick-42');
+  }),
+  () => check('an address of the chapter you began with goes back to it', async () => {
+    const p = await t.page(M + '42'); await press(p, ']'); await active(p, 't-moby-dick-43'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-43'); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; }); await active(p, 't-moby-dick-42'); await settle(p); equal(await p.evaluate(() => location.hash), '#reader/t-moby-dick-42');
+  }),
+  () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
+    const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
+    await press(p, 'c'); await p.click('.pp-row.chapter >> text=Heads or Tails'); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); equal([(await at(p)).textId, (await at(p)).block], [was.textId, was.block], 'stays'); equal(await p.locator('.way-back').count(), 0, 'nothing to go back to');
+    await p.unroute(url); await p.click('.read-status button >> text=Try again'); await active(p, 't-moby-dick-90');
+  }),
+  () => check('a book whose first chapter cannot be brought says so, and no key breaks it', async () => {
+    const url = '**/api/texts/t-moby-dick-51', p = await t.page(M + '42'); await p.route(url, (r) => r.abort()); await p.goto('about:blank'); await p.goto(t.base + '/ui/index.html' + M + '51'); await p.waitForSelector('.live-empty >> text=Could not reach the local server.');
+    await p.evaluate(() => document.activeElement.blur()); await press(p, 'b', 'n', 'm', 'a', ']', '[', ' ', 'End', 'ArrowDown', 'y', 'Escape', 'c', 'Escape'); await p.unroute(url); await p.click('.live-empty button'); await p.waitForSelector('.book[data-text="t-moby-dick-51"] .blk'); equal(await p.locator('.live-empty').count(), 0, 'gone');
+  }),
+  () => check('finding looks through the whole book, also in chapters that were never opened', async () => {
+    const p = await t.page(M + '3'); await press(p, 'f'); await p.keyboard.type('devious-cruising Rachel'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === '1'); equal(await p.evaluate(() => AX.state.page.flow.order.filter((id) => ALEXANDRIA.isTextLoaded(id)).length < 10, null), true, 'the archive holds a few chapters only');
+  }),
+  () => check('finding: moves the page behind; Esc returns, Enter stays', async () => {
+    const p = await t.page(M + '42?at=t-moby-dick-42:9'); const was = await at(p); await press(p, 'Control+f'); await p.keyboard.type("captain's cabin"); await p.waitForFunction(() => +document.querySelector('.pp-count').textContent > 0); await press(p, 'ArrowDown'); await p.waitForFunction(() => AX.state.page.id !== 't-moby-dick-42');
+    ok(await p.evaluate(() => { const r = [...CSS.highlights.get('page-find')][0].getBoundingClientRect(); return r.top > 0 && r.top < innerHeight; }), 'the words are in view'); await press(p, 'Escape'); await active(p, 't-moby-dick-42'); equal((await at(p)).block, was.block, 'back where it was');
+    await press(p, 'f'); await p.keyboard.type('zzxq'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === 'Not in this book');
+  }),
+  () => check('a footnote stands beside its line; in a narrow window, under it', async () => {
+    const p = await t.page(M + '42?at=t-moby-dick-42:4'); const r = await p.evaluate(() => { const P = AX.state.page, a = P.col.querySelector('.fnref').getBoundingClientRect(), n = P.right.querySelector('.fnote').getBoundingClientRect(); return Math.abs(a.top - n.top); }); ok(r < 40, 'beside: ' + r);
+    await p.setViewportSize({ width: 760, height: 800 }); await settle(p); ok(await p.evaluate(() => { const n = document.querySelector('.fnote.under'); return n && n.previousElementSibling.closest('[data-block="t-moby-dick-42:4"], .under') !== null; }), 'under');
+  }),
+  () => check('the letters do nothing while you type in a field, and Esc closes one thing at a time', async () => {
+    const p = await t.page(M + '42'); await press(p, 'c'); await p.keyboard.type('byn'); await settle(p); equal([await p.inputValue('.pp-find'), await p.isHidden('.type-line'), await p.isHidden('.ribbon')], ['byn', true, true], 'typing'); await press(p, 'Escape'); ok(await p.isHidden('.page-panel'), 'closed'); ok(await p.evaluate(() => document.activeElement.classList.contains('column') || document.activeElement.closest('.reading-host')), 'focus stays in the page');
+  }),
+  () => check('copying gives the words of the book, whole', async () => {
+    const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
+  }),
+]);
+await check('an address that leads nowhere opens the book you were in; an empty archive says so', async () => {
+  for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
+  const none = await openReader([], t), p = await none.page('#reader', { ready: '.page.reader' }); ok((await p.innerText('.page.reader')).includes('No book open.'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
+});
+// What is saved is asked for one page at a time: pages open at once save over each other's state.
+await check('a bookmark is kept, listed, and taken away with undo', async () => {
+  const p = await t.page(M + '41?at=t-moby-dick-41:6'); await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept(p, '"bookmarks.w-moby-dick":[{');
+  await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back');
+});
+await check('opened from the Library, a book is where you left it, also after another', async () => {
+  const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };
+  await open(); await active(p, 't-moby-dick-55'); await settle(p); equal(await p.evaluate(() => AX.state.page.id), 't-moby-dick-55', 'Read'); await p.close();
+});
+await check('it opens where you left it, on the last screen of a chapter too', async () => {
+  const q = await t.page(M + '44'); await press(q, 'y'); await q.click('.type-line >> text=Scroll'); await press(q, 'Escape'); for (const n of [43, 45]) await q.waitForSelector(`.book[data-text="t-moby-dick-${n}"]`); const last = await q.evaluate(() => { const P = AX.state.page, end = P.page.getBoundingClientRect().bottom, b = [...P.col.querySelectorAll('.blk')].findLast((x) => end - x.getBoundingClientRect().top > 420), s = document.querySelector('.page-run'); s.scrollTop += b.getBoundingClientRect().top - s.getBoundingClientRect().top + 12; return b.dataset.block; });
+  await settle(q); await settle(q); equal((await at(q)).block, last, 'at the end'); await q.evaluate(() => AX.go('#library')); await q.waitForSelector('.page.library'); await q.evaluate(() => AX.go('#reader/w-moby-dick')); await q.waitForSelector('.book[data-text="t-moby-dick-45"]');
+  const top = await q.evaluate((id) => document.querySelector(`[data-block="${id}"]`).getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top, last); ok(top > -40 && top < 40, 'its words stand at the head of the page: ' + top); await q.close();
+  const p = await t.page(M + '42?at=t-moby-dick-42:9'), was = await at(p); await kept(p, '"block":"t-moby-dick-42:9"'); await p.goto(t.base + '/ui/index.html#library'); await p.waitForSelector('.page.library'); await p.evaluate(() => AX.go('#reader/w-moby-dick')); await p.waitForSelector('.book .blk'); await settle(p); const x = await at(p); equal([x.textId, x.block, x.at], [was.textId, was.block, was.at], 'place');
+});
+await t.finish();
