@@ -65,3 +65,21 @@ export function apartIn(a, b) {
     return all;
   }, []));
 }
+
+/** The days on which the page became another: of copies that are the same in a row only the first, and none that is today's page. */
+export function changes({ versions, currentExists }) {
+  const out = [];
+  for (const v of [...versions].reverse()) if (out.at(-1)?.sha256 !== v.sha256) out.push(v);
+  if (currentExists && out.at(-1)?.sameAsCurrent) out.pop();
+  return out.reverse();
+}
+/** The lines of both without what stands above a day of the daybook in its file. */
+export function words(diff) {
+  let a = 0, b = 0;
+  if (!diff.length || diff[0].text.trim() !== '---') return diff;
+  return diff.filter(({ type, text }) => {
+    const past = (type === 'added' || a > 1) && (type === 'removed' || b > 1);
+    if (text.trim() === '---') { if (type !== 'added') a++; if (type !== 'removed') b++; }
+    return past;
+  });
+}
