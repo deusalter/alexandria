@@ -298,16 +298,18 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
     canvas.replaceChildren();
     canvas.setAttribute('width', all.width);
     canvas.setAttribute('height', all.height);
-    const nearest = (words, onLeft) => {
-      // the end of the line that reaches furthest towards the thought
-      const lines = [...words.getClientRects()],
+    const nearest = ({ words, view }, onLeft) => {
+      // the end of the line that reaches furthest towards the thought, of those in sight
+      const every = [...words.getClientRects()],
+        seen = every.filter(l => l.bottom < rect(view).bottom + 2),
+        lines = seen.length ? seen : every,
         edge = onLeft ? Math.max(...lines.map(l => l.right)) : Math.min(...lines.map(l => l.left));
       return lines
         .filter(l => Math.abs((onLeft ? l.right : l.left) - edge) < 14)
         .reduce((x, l) => (Math.abs(l.top + l.height / 2 - level) < Math.abs(x.top + x.height / 2 - level) ? l : x));
     };
-    const a = nearest(left.words, true),
-      z = nearest(right.words, false),
+    const a = nearest(left, true),
+      z = nearest(right, false),
       ya = a.top + a.height / 2,
       yz = z.top + z.height / 2;
     if (rect(left).bottom <= b.top) {

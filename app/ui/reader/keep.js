@@ -8,7 +8,7 @@ let locked = false, last = Promise.resolve();
 // It holds a lock with its name for as long as it is there.
 function lock() { if (locked) return; locked = true; navigator.locks?.request(held(me), () => new Promise(() => {})).catch(() => {}); }
 // Tells whether the window that kept some words is gone. Without locks: when it has been still for a while.
-async function gone() { try { const open = new Set((await navigator.locks.query()).held.map((l) => l.name)); return (w) => !open.has(held(w.from)); } catch { return (w) => Date.now() - w.at >= QUIET; } }
+async function gone() { try { const open = new Set((await navigator.locks.query()).held.map((l) => l.name)); return (w) => !open.has(held(w.from)); } catch { return (w) => Math.abs(Date.now() - w.at) >= QUIET; /* the clock may have been set back */ } }
 
 export function makeKeep(ctx) {
   const { local } = ctx;
@@ -52,9 +52,11 @@ export function makeKeep(ctx) {
   async function bring(left) {
     const done = []; let refused = 0; await Promise.allSettled([...sending]); let there = ctx.A.annotations;
     // A page that was closed may have sent its last words without hearing back. Look again before sending them twice.
-    const late = left.filter(([k, w]) => !known.has(k) && !w.conflict); if (late.length) { await wait(Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now()))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused }; } }
+    const late = left.filter(([k, w]) => !known.has(k) && !w.conflict); if (late.length) { await wait(Math.min(ARRIVES, Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now())))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused }; } }
     const away = await gone(); left = left.filter(([, w]) => w.from === me || away(w));
-    for (const [key, w] of left) {
+    for (let [key, w] of left) {
+      // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
+      const held = read(), taken = held[key]?.at !== w.at && [key, mine(w.id)].find((k) => held[k]?.conflict && held[k].note === w.note); if (taken) { key = taken; w = held[taken]; }
       const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
       if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
       const was = same(there);
@@ -70,6 +72,7 @@ export function makeKeep(ctx) {
         const all = read(); if (all[key]?.at === w.at) { delete all[key]; write(all); }
       } catch (e) {
         if (e.status === 409 && e.data?.annotation) {
+          ctx.remember?.('change', e.data.annotation);   // what the archive has now is what stands beside yours
           const all = read();
           if (all[key]?.at === w.at && !all[key].conflict) { all[key] = { ...all[key], conflict: true }; write(all); }
           done.push({ conflict: true, key, id: was?.id || w.id, textId: w.textId, note: w.note, rev: w.rev || null, current: e.data.annotation });
