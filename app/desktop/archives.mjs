@@ -123,6 +123,29 @@ export function formatStartupError(err) {
   return (err && err.message) || String(err || 'Unknown startup error.');
 }
 
+// The starter books still to come, written while they are copied in. A copy cut short (the app
+// quit, the computer lost power) leaves it behind, so the rest can be offered again.
+const STARTERS_LEFT = path.join('.alexandria', 'starters-left.json');
+
+async function startersLeft(base) {
+  try {
+    const { left } = JSON.parse(await fs.readFile(path.join(base, STARTERS_LEFT), 'utf8'));
+    return Array.isArray(left) ? left.filter((n) => typeof n === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// Only the copies of bundled books that an interrupted run left behind; anything else stays.
+async function clearStarterStages(base, bundled) {
+  const inbox = path.join(base, 'inbox');
+  for (const name of await fs.readdir(inbox).catch(() => [])) {
+    if (!name.startsWith('.starter-')) continue;
+    for (const epub of bundled) await fs.unlink(path.join(inbox, name, epub)).catch(() => {});
+    await fs.rmdir(path.join(inbox, name)).catch(() => {});
+  }
+}
+
 /**
  * Inspect a candidate archive folder without creating or modifying anything on disk.
  */
@@ -223,20 +246,22 @@ export async function inspectArchiveFolder(dirPath) {
     bookCount,
     manuscriptCount,
     empty: entries.length === 0,
-    canOfferStarterBooks: bookCount === 0,
+    canOfferStarterBooks: bookCount === 0 || (await startersLeft(resolved)).length > 0,
   };
 }
 
 /**
- * Seed the ten public-domain starter books into an archive that has no books yet.
+ * Seed the ten public-domain starter books into an archive that has no books yet,
+ * or add the ones an interrupted run did not get to.
  * Never touches or overwrites books that already exist.
  */
 export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = {}) {
   const base = path.resolve(archiveDir);
   await ensureArchiveLayout(base);
 
+  const unfinished = await startersLeft(base);
   const existingBooks = await countSubdirs(path.join(base, 'books'));
-  if (existingBooks > 0) {
+  if (existingBooks > 0 && unfinished.length === 0) {
     return { seeded: 0, skipped: true };
   }
 
@@ -245,7 +270,11 @@ export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = 
   }
 
   const corrections = JSON.parse(await fs.readFile(path.join(starterDir, 'library.json'), 'utf8'));
-  const epubs = (await fs.readdir(starterDir)).filter((n) => n.toLowerCase().endsWith('.epub')).sort();
+  const bundled = (await fs.readdir(starterDir)).filter((n) => n.toLowerCase().endsWith('.epub')).sort();
+  const epubs = unfinished.length ? bundled.filter((n) => unfinished.includes(n)) : bundled;
+  await clearStarterStages(base, bundled);
+  const leftFile = path.join(base, STARTERS_LEFT);
+  await atomicWriteJson(leftFile, { left: epubs });
   const stageRelDir = path.join('inbox', `.starter-${process.pid}-${Date.now()}`);
   const stageDir = path.join(base, stageRelDir);
   await fs.mkdir(stageDir, { recursive: true });
@@ -268,10 +297,12 @@ export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = 
         const existingMeta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
         await atomicWriteJson(metaPath, { ...existingMeta, ...corr });
         seeded++;
+        await atomicWriteJson(leftFile, { left: epubs.slice(i + 1) });
       } finally {
         await fs.unlink(tempStageFile).catch(() => {});
       }
     }
+    await fs.unlink(leftFile).catch(() => {});
   } finally {
     await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
     const inboxDir = path.join(base, 'inbox');
@@ -282,6 +313,16 @@ export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = 
   }
 
   return { seeded, skipped: false };
+}
+
+/**
+ * What to say when a folder chosen from Recent Archives cannot be opened; null when it can.
+ */
+export function recentArchiveProblem(info, archivePath) {
+  if (info.valid && info.exists) return null;
+  const message = `Could not open ${path.basename(archivePath)}`;
+  if (info.error) return { title: 'Could not open archive', message, detail: `${archivePath}\n\n${info.error}` };
+  return { title: 'Archive folder not found', message, detail: `${archivePath} is no longer at that location.` };
 }
 
 export function recordActiveArchive(config, archiveDir, max = MAX_RECENT_ARCHIVES) {

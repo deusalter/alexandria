@@ -15,6 +15,7 @@ import {
   formatWindowTitle,
   inspectArchiveFolder,
   isPathWritable,
+  recentArchiveProblem,
   recordActiveArchive,
   resolveStarterLibraryDir,
   seedStarterBooks,
@@ -215,6 +216,46 @@ try {
     const res2 = await seedStarterBooks(archiveDir, { starterDir });
     assert.equal(res2.skipped, true);
     assert.equal(res2.seeded, 0);
+  });
+
+  await runner.check('archives: a starter copy cut short is offered again and adds only what is missing', async () => {
+    const starterDir = resolveStarterLibraryDir({ appDir: APP_DIR });
+    const archiveDir = path.join(tempRoot, 'CutShortArchive');
+    await assert.rejects(seedStarterBooks(archiveDir, {
+      starterDir,
+      onProgress: (p) => { if (p.current === 4) throw new Error('quit'); },
+    }), /quit/);
+    const bookDirs = () => fsp.readdir(path.join(archiveDir, 'books'));
+    const first = await bookDirs();
+    assert.equal(first.length, 3);
+    assert.equal((await inspectArchiveFolder(archiveDir)).canOfferStarterBooks, true);
+
+    // A quit leaves our own copy behind, and may strike after a book is in but before that is noted.
+    const epubs = (await fsp.readdir(starterDir)).filter((n) => n.endsWith('.epub')).sort();
+    const stage = path.join(archiveDir, 'inbox', '.starter-1-1');
+    await fsp.mkdir(stage, { recursive: true });
+    await fsp.copyFile(path.join(starterDir, epubs[3]), path.join(stage, epubs[3]));
+    const leftFile = path.join(archiveDir, '.alexandria', 'starters-left.json');
+    await fsp.writeFile(leftFile, JSON.stringify({ left: epubs.slice(2) }));
+    // A book you removed after the cut stays removed.
+    await fsp.rename(path.join(archiveDir, 'books', first[0]), path.join(tempRoot, 'removed-by-you'));
+
+    const res = await seedStarterBooks(archiveDir, { starterDir });
+    assert.equal(res.seeded, 8);
+    const after = await bookDirs();
+    assert.equal(after.length, 9, `no book twice, none brought back: ${after.join(', ')}`);
+    assert.equal(fs.existsSync(stage), false);
+    assert.equal(fs.existsSync(leftFile), false);
+    assert.equal((await inspectArchiveFolder(archiveDir)).canOfferStarterBooks, false);
+  });
+
+  await runner.check('archives: a recent archive that cannot be written is not called missing', () => {
+    const gone = path.join(tempRoot, 'Gone');
+    assert.equal(recentArchiveProblem({ valid: true, exists: false, error: null }, gone).title, 'Archive folder not found');
+    const readOnly = recentArchiveProblem({ valid: false, exists: true, error: 'Alexandria cannot write to that folder. Choose another location.' }, gone);
+    assert.match(readOnly.detail, /cannot write to that folder/);
+    assert.doesNotMatch(readOnly.detail, /no longer/);
+    assert.equal(recentArchiveProblem({ valid: true, exists: true, error: null }, gone), null);
   });
 
   await runner.check('archives: config tracks multiple recent archives and menu lists them', () => {

@@ -11,6 +11,7 @@ import {
   formatWindowTitle,
   inspectArchiveFolder,
   isPathWritable,
+  recentArchiveProblem,
   recordActiveArchive,
   resolveStarterLibraryDir,
   seedStarterBooks,
@@ -1044,13 +1045,12 @@ function rebuildMenu() {
           return;
         }
         const info = await inspectArchiveFolder(archivePath);
-        if (!info.valid || !info.exists) {
+        const problem = recentArchiveProblem(info, archivePath);
+        if (problem) {
           if (mainWindow && !mainWindow.isDestroyed()) {
             const choice = dialog.showMessageBoxSync(mainWindow, {
               type: 'warning',
-              title: 'Archive folder not found',
-              message: `Could not open ${path.basename(archivePath)}`,
-              detail: `${archivePath} is no longer at that location.`,
+              ...problem,
               buttons: ['Choose Another Folder…', 'Cancel'],
               defaultId: 0,
               cancelId: 1,

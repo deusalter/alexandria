@@ -59,6 +59,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/connections-notes-cache.json  rebuildable linked-notes paragraph & link cache (safe to delete anytime)
   .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
+  .alexandria/starters-left.json       starter books still to be added, kept while they are copied in; if a copy is cut short they are offered again (safe to delete)
 ```
 
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
