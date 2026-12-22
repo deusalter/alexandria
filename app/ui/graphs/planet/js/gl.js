@@ -920,7 +920,7 @@ export function createRenderer(canvas) {
     gl.uniform3fv(T.U.uT, C.T); gl.uniform3fv(T.U.uE1, C.E1); gl.uniform3fv(T.U.uE2, C.E2); gl.uniform1f(T.U.uMorph, S.morph);
     gl.uniform2f(T.U.uRes, w, h); gl.uniform1f(T.U.uDpr, dpr);
     gl.uniform1f(T.U.uZS, C.ZS); gl.uniform1f(T.U.uShadeZ, S.shadeZ); gl.uniform1f(T.U.uSea, W0.seaLevel); gl.uniform1f(T.U.uHref, W0.Href);
-    gl.uniform1f(T.U.uTime, S.time); gl.uniform1f(T.U.uDecor, S.decor ? 1 : 0); gl.uniform1f(T.U.uI0, S.I0); gl.uniform1f(T.U.uDim, S.dim);
+    gl.uniform1f(T.U.uTime, S.decoTime ?? S.time); gl.uniform1f(T.U.uDecor, S.decor ? 1 : 0); gl.uniform1f(T.U.uI0, S.I0); gl.uniform1f(T.U.uDim, S.dim);
     gl.uniform1f(T.U.uHach, S.hach); gl.uniform1f(T.U.uLift, C.lift); gl.uniform1f(T.U.uSigF, W0.sig[1]); gl.uniform1f(T.U.uDist, C.dist);
     gl.uniform1f(T.U.uGrat, S.grat); gl.uniform1f(T.U.uNight, S.nightLights);
     gl.uniform3fv(T.U.uSun, S.sun); gl.uniform3fv(T.U.uSunCol, S.sunCol); gl.uniform3fv(T.U.uSkyCol, S.skyCol); gl.uniform3fv(T.U.uEye, C.Ew);
@@ -945,7 +945,7 @@ export function createRenderer(canvas) {
     drawWorld(S, C, w, h, S.dpr);
     gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     if (R.lines.n) {
-      const L = P.line; gl.useProgram(L.p); gl.uniform2f(L.U.uRes, w, h); gl.uniform1f(L.U.uDpr, S.dpr); gl.uniform1f(L.U.uTime, S.time);
+      const L = P.line; gl.useProgram(L.p); gl.uniform2f(L.U.uRes, w, h); gl.uniform1f(L.U.uDpr, S.dpr); gl.uniform1f(L.U.uTime, S.decoTime ?? S.time);
       gl.uniform1i(L.U.uNMask, R.labelMaskN);
       gl.uniform4f(L.U.uVp, S.vl, S.vt, S.vr, S.vb);
       gl.uniform1f(L.U.uPortBorder, S.portolanBorder ? 1 : 0);

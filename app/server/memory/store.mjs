@@ -175,6 +175,7 @@ function normalizeEvidence(rawEvidence) {
       ...(typeof item.workId === 'string' && item.workId.trim() ? { workId: item.workId.trim() } : {}),
       ...(typeof item.textId === 'string' && item.textId.trim() ? { textId: item.textId.trim() } : {}),
       ...(typeof item.manuscriptId === 'string' && item.manuscriptId.trim() ? { manuscriptId: item.manuscriptId.trim() } : {}),
+      ...(typeof item.title === 'string' && item.title.trim() ? { title: item.title.trim() } : {}),
       quote,
       note,
       for: isFor,
@@ -312,6 +313,7 @@ function hydrateEvidenceItem(ev) {
     ...(typeof ev.workId === 'string' && ev.workId.trim() ? { workId: ev.workId.trim() } : {}),
     ...(typeof ev.textId === 'string' && ev.textId.trim() ? { textId: ev.textId.trim() } : {}),
     ...(typeof ev.manuscriptId === 'string' && ev.manuscriptId.trim() ? { manuscriptId: ev.manuscriptId.trim() } : {}),
+    ...(typeof ev.title === 'string' && ev.title.trim() ? { title: ev.title.trim() } : {}),
     quote,
     note: rawNote || quote || ref,
     for: isFor,
@@ -340,16 +342,24 @@ function hydrateHistory(rawEntry, fallbackSure) {
 }
 
 function hydrateReply(rawEntry) {
+  const humanStance = typeof rawEntry.human?.stance === 'string' && rawEntry.human.stance
+    ? rawEntry.human.stance
+    : null;
   if (rawEntry.reply && typeof rawEntry.reply === 'object' && typeof rawEntry.reply.text === 'string') {
+    const stance = typeof rawEntry.reply.stance === 'string' && rawEntry.reply.stance
+      ? rawEntry.reply.stance
+      : humanStance;
     return {
       text: rawEntry.reply.text,
       date: typeof rawEntry.reply.date === 'string' && rawEntry.reply.date ? rawEntry.reply.date : todayIso(),
+      ...(stance ? { stance } : {}),
     };
   }
   if (rawEntry.human && typeof rawEntry.human === 'object' && typeof rawEntry.human.text === 'string') {
     return {
       text: rawEntry.human.text,
       date: typeof rawEntry.human.date === 'string' && rawEntry.human.date ? rawEntry.human.date : todayIso(),
+      ...(humanStance ? { stance: humanStance } : {}),
     };
   }
   return null;
@@ -912,10 +922,15 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
  * Prior replies are preserved in `replies[]` so no words written by the person are ever lost.
  */
 export async function contestMemoryEntry(archiveDir, id, { text = '', status = 'contested', stance = null } = {}) {
-  const requested = stance || status || 'contested';
+  const rawStance = typeof stance === 'string' ? stance.trim().toLowerCase() : null;
+  const canonicalStance = rawStance === 'right'
+    ? 'confirmed'
+    : (rawStance === 'not-so' ? 'contested' : rawStance);
+  const replyStance = rawStance === 'right' || rawStance === 'not-so' ? rawStance : canonicalStance;
+  const requested = canonicalStance || status || 'contested';
   const nextNormalized = normalizeMemoryStatus(requested, null);
   if (!nextNormalized || nextNormalized === 'withdrawn') {
-    throw httpError(400, 'Status must be contested or held (or stance contested/confirmed/rejected).');
+    throw httpError(400, 'Status must be contested or held (or stance right/not-so/confirmed/contested/rejected).');
   }
   if (text !== null && text !== undefined && typeof text !== 'string') {
     throw httpError(400, 'Reply text must be a string.');
@@ -941,13 +956,20 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
 
     let reply = prevHydrated.reply;
     if (hasReplyText) {
-      reply = { text, date: today };
-      existingReplies.push({ text, date: today, at: nowIso });
+      reply = { text, date: today, ...(replyStance ? { stance: replyStance } : {}) };
+      existingReplies.push({ text, date: today, at: nowIso, ...(replyStance ? { stance: replyStance } : {}) });
+    } else if (rawStance === 'right' || rawStance === 'not-so') {
+      // Prior replies remain preserved in existingReplies[]; active reply carries the new stance cleanly.
+      reply = {
+        text: '',
+        date: today,
+        stance: rawStance,
+      };
     }
 
-    const storedStatus = stance === 'confirmed'
+    const storedStatus = canonicalStance === 'confirmed'
       ? 'confirmed-by-human'
-      : stance === 'rejected'
+      : canonicalStance === 'rejected'
         ? 'rejected-by-human'
         : nextNormalized;
 
@@ -973,8 +995,8 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
       reply,
       replies: existingReplies,
       human: reply
-        ? { date: reply.date, stance: stance || nextNormalized, text: reply.text }
-        : (raw.human || { date: today, stance: stance || nextNormalized, text: '' }),
+        ? { date: reply.date, stance: canonicalStance || nextNormalized, text: reply.text }
+        : (raw.human || { date: today, stance: canonicalStance || nextNormalized, text: '' }),
       history: [...existingHistory, historyItem],
     };
     delete next.statusBeforeWithdraw;
@@ -1013,10 +1035,62 @@ async function archiveReplyToTrash(archiveDir, entryId, agent, replyObj, allRepl
  * If `clearReply: true` is passed, the person's prior reply words are copied into
  * archive trash and retained in `replies[]` before clearing the active `reply` field.
  */
+async function restoreFromTrashUnlocked(archiveDir, id, note) {
+  const cleanId = typeof id === 'string' ? id.trim() : '';
+  if (!cleanId || /[\\/]/.test(cleanId) || cleanId.includes('..')) return null;
+
+  const trashDir = safeResolve(archiveDir, 'trash', 'agent-memory');
+  const files = await fs.readdir(trashDir).catch(() => []);
+  const suffix = `-${cleanId}.json`;
+  const matching = files.filter((f) => f.endsWith(suffix)).sort().reverse();
+  for (const fname of matching) {
+    const filePath = safeResolve(trashDir, fname);
+    const snap = await readJsonIfExists(filePath, null);
+    if (!snap || !snap.entry || snap.entry.id !== cleanId) continue;
+
+    const agentId = normalizeAgentId(snap.entry.agent);
+    if (!agentId) continue;
+    const kind = normalizeMemoryKind(snap.entry.kind) || 'understanding';
+    const bucket = bucketForKind(kind);
+    const targetFile = safeResolve(archiveDir, 'memory', 'agents', agentId, `${bucket}.jsonl`);
+    const rows = await readJsonlRows(targetFile);
+    const today = todayIso();
+    const restoredSure = typeof snap.entry.sure === 'number' ? snap.entry.sure : 0.6;
+    const existingHistory = hydrateHistory(snap.entry, restoredSure);
+    const historyItem = {
+      date: today,
+      sure: restoredSure,
+      confidence: restoredSure,
+      note: typeof note === 'string' && note.trim() ? note.trim() : 'Restored from trash by reader.',
+      action: 'restored',
+      by: 'you',
+    };
+    const next = {
+      ...snap.entry,
+      id: cleanId,
+      agent: agentId,
+      status: typeof snap.entry.rawStatus === 'string' && snap.entry.rawStatus ? snap.entry.rawStatus : snap.entry.status,
+      updated: today,
+      history: [...existingHistory, historyItem],
+    };
+    delete next.rawStatus;
+    if (Array.isArray(snap.entry.revisions) || kind !== 'hypothesis') {
+      next.revisions = next.history;
+    }
+    rows.push({ raw: JSON.stringify(next), obj: next });
+    await writeJsonlRows(targetFile, rows);
+    await fs.unlink(filePath).catch(() => {});
+    return hydrateEntry(agentId, next, bucket, cleanId);
+  }
+  return null;
+}
+
 export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, note = '' } = {}) {
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
+      const fromTrash = await restoreFromTrashUnlocked(archiveDir, id, note);
+      if (fromTrash) return fromTrash;
       throw httpError(404, `Memory entry "${id}" not found.`);
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
