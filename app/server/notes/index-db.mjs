@@ -6,7 +6,7 @@ import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 

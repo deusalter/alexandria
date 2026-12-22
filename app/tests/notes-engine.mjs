@@ -1353,6 +1353,14 @@ async function run() {
 
       const p4 = parseMarkdown('Standalone quote\n^after-quote\n\nNext para');
       assert.equal(p4.opening, 'Standalone quote');
+
+      const p5 = parseMarkdown('- ^list-id\n\nActual prose after list block id.');
+      assert.equal(p5.opening, 'Actual prose after list block id.');
+
+      const t0 = performance.now();
+      const longSpaces = parseMarkdown('a' + ' '.repeat(80000) + 'b ^long-id');
+      assert.ok(performance.now() - t0 < 500, 'stripTrailingBlockId must stay linear on long whitespace');
+      assert.ok(longSpaces.opening.startsWith('a') && !longSpaces.opening.includes('^long-id'));
     });
 
     await check('chained rename after apostrophe in single-quoted YAML updates links and preserves backlinks', async () => {

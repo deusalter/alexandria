@@ -63,8 +63,20 @@ function lineSlice(text, lineOffsets, lineNum) {
   return text.slice(start, end).replace(/\r?\n$/, '');
 }
 
-const isStandaloneBlockId = (s) => /^(?:>[ \t]*)*\^[A-Za-z0-9-]+$/.test(s);
-const stripTrailingBlockId = (s) => s.replace(/(?:^|[ \t]+)\^[A-Za-z0-9-]+$/, '').trimEnd();
+const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?)?\^[A-Za-z0-9-]+$/.test(s);
+function stripTrailingBlockId(s) {
+  let i = s.length - 1;
+  while (i >= 0) {
+    const c = s.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45) i--;
+    else break;
+  }
+  if (i === s.length - 1 || i < 0 || s.charCodeAt(i) !== 94) return s; // '^'
+  if (i === 0) return '';
+  const prev = s.charCodeAt(i - 1);
+  if (prev !== 32 && prev !== 9) return s; // ' ' or '\t'
+  return s.slice(0, i).trimEnd();
+}
 
 /**
  * Extract the first `maxChars` characters of prose after front matter and headings,
