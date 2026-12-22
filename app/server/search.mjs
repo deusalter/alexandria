@@ -1289,8 +1289,9 @@ export async function searchArchive(archiveDir, opts = {}) {
 
 // Words that say how a question is put, not what it is about.
 const ASKING = new Set(('a about after all also am an and any are as ask asked asks at be been before being but by can could did do does find for from ' +
-  'had has have he her here him his how i if in into is it its just like me more most my no not of on one or other our out over ' +
-  'passage passages quote quotes say said says she show so some such tell text than that the their them then there these they ' +
+  'he her him his she ' +
+  'had has have here how i if in into is it its just like me more most my no not of on one or other our out over ' +
+  'passage passages quote quotes say said says show so some such tell text than that the their them then there these they ' +
   'think thinks this those thought through to up us was we were what when where which who whom whose why will with would you your').split(' '));
 const CHAPTERS_READ = 24;
 const CHAPTERS_READ_IN_ONE_BOOK = 60;

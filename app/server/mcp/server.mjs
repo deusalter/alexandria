@@ -1127,7 +1127,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
             agent: canonicalAgent,
             purpose: `mcp:${name || 'unknown'}`,
             place: 'mcp',
-            ...outboundMeta(name || 'unknown'),
+            ...outboundMeta(name || 'unknown', name === 'search_archive' && args?.query ? { query: String(args.query).slice(0, 500) } : {}),
             items: [],
             excluded: [{
               ref: name || 'mcp',
