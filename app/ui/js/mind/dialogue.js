@@ -100,7 +100,13 @@ export function dialogue(act) {
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
       h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(t.by))),
       body,
-      t.status === 'done' && (t.directives || []).length ? h('div', { class: 'dl-lay' }, button(hand.brief(t.directives[0]), () => act.lay(t))) : null,
+      t.status === 'done' && (t.directives || []).length
+        ? h(
+            'div',
+            { class: 'dl-lay' },
+            button(hand.brief(t.directives[0]), () => act.lay(t)),
+          )
+        : null,
       ['failed', 'stopped'].includes(t.status)
         ? h(
             'div',
@@ -114,7 +120,7 @@ export function dialogue(act) {
     const key = x.asked ? x.asked.id : 'first';
     if (i < all.length - 1 && !unfolded.has(key))
       return button(
-        x.asked ? x.asked.text : agentName(x.answers[0].by),
+        h('span', null, x.asked ? x.asked.text : agentName(x.answers[0].by)),
         () => {
           unfolded.add(key);
           draw();
