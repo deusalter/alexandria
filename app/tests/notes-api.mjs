@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 
@@ -378,6 +380,47 @@ async function run() {
         await waitForQuery('nestedtok999', 'WatchSub/NestedDrop.md'),
         'External note inside subfolder must appear automatically'
       );
+    });
+
+    await check('another editor writing right after a save is never taken for that save, nor overwritten by the next', async () => {
+      const file = path.join(tmpArchive, 'memory', 'notes', 'Race.md'), read = () => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+      const base = `http://127.0.0.1:${srv.port}`;
+      let { note } = (await apiJson(base, 'POST', '/api/notes/file', { folder: '', title: 'Race', content: 'Start.\n' })).json, crossed = 0;
+      for (let i = 0; i < 12; i++) {
+        const mine = `Mine ${i}.\n`, theirs = `Theirs ${i}.\n`;
+        const saving = apiJson(base, 'PUT', '/api/notes/file', { path: 'Race.md', content: mine, expectedRev: note.rev });
+        let answered = false; saving.then(() => { answered = true; });
+        while (read() !== mine && !answered) await new Promise((r) => setImmediate(r));
+        crossed += answered ? 0 : 1;
+        fs.writeFileSync(file, theirs);
+        const saved = (await saving).json.note;
+        assert.equal(saved.content, mine, 'The answer is about what was sent');
+        const next = await apiJson(base, 'PUT', '/api/notes/file', { path: 'Race.md', content: 'Mine again.\n', expectedRev: saved.rev });
+        assert.equal(next.status, 409, 'The other text is a conflict');
+        assert.equal(read(), theirs, 'The other text stands');
+        note = (await apiJson(base, 'GET', '/api/notes/file?path=Race.md')).json.note;
+      }
+      assert.ok(crossed, 'The other wrote while a save was being answered');
+    });
+
+    await check('another editor writing while a save is being written out is never overwritten by it', async () => {
+      const file = path.join(tmpArchive, 'memory', 'notes', 'Race.md'), read = () => fs.readFileSync(file, 'utf8'), base = `http://127.0.0.1:${srv.port}`;
+      const { note } = (await apiJson(base, 'GET', '/api/notes/file?path=Race.md')).json;
+      // The other editor's save lands when ours stands ready beside the note and has not taken its place.
+      const during = async (act, body) => {
+        let done = false;
+        setAtomicFsHooks({ sync: async (fh) => { await fh.sync(); if (!done) { done = true; act(); } } });
+        try { return await apiJson(base, 'PUT', '/api/notes/file', { path: 'Race.md', content: 'Mine.\n', ...body }); } finally { resetAtomicFsHooks(); assert.ok(done, 'The other came in between'); }
+      };
+      for (const known of [{ expectedRev: note.rev }, { expectedMtimeMs: note.mtimeMs }]) {
+        fs.writeFileSync(file, note.content); fs.utimesSync(file, new Date(note.mtimeMs), new Date(note.mtimeMs));
+        const saved = await during(() => fs.writeFileSync(file, 'Theirs.\n'), known);
+        assert.equal(saved.status, 409, 'The other text is a conflict'); assert.equal(read(), 'Theirs.\n', 'The other text stands');
+        assert.equal(saved.json.currentContent, 'Theirs.\n', 'and the answer says what it is');
+      }
+      const gone = await during(() => fs.unlinkSync(file), { expectedRev: (await apiJson(base, 'GET', '/api/notes/file?path=Race.md')).json.note.rev });
+      assert.equal(gone.status, 404, 'A note taken away is not brought back'); assert.equal(fs.existsSync(file), false);
+      assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((n) => n.endsWith('.tmp')), [], 'Nothing is left beside it');
     });
   } finally {
     if (srv) await srv.close().catch(() => {});
