@@ -20,8 +20,10 @@ try {
   const start = async hash => { await page.goto('about:blank'); corpus = []; brought = []; await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + hash); };
   const inPage = (fn, arg) => page.evaluate(fn, arg);
   const words = text => page.waitForSelector(`.page.reader [data-block^="${text}:"]`);
-  const title = () => page.locator('.text-title').innerText();
-  const scrolled = () => inPage(() => Math.round(document.querySelector('#main .scroller').scrollTop));
+  const pressed = async key => { await page.evaluate(() => document.activeElement.blur()); await page.keyboard.press(key); };
+  // Where you are in the book, as the Reader itself says: the chapter, the paragraph, the letter.
+  const place = () => inPage(() => { const f = window.AX.state.page?.flow, p = f && f.active && f.place(); return p ? p.textId + ' ' + p.block + ' ' + p.at : null; });
+  const kept = () => waitForCondition(async () => { const s = await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json(), p = (s.state || s)['place.' + book.work.id]; return p && [p.textId, p.block, p.at].join(' ') === await place(); }, 'The server never kept the place');
   const remembered = (key, value) => waitForCondition(async () => { const s = await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json(); return (s.state || s)[key] === value; }, 'The server never kept ' + key);
   // Holds back a chapter's words until let go.
   const hold = async id => { let go; const wait = new Promise(r => { go = r; }); await page.route('**/api/texts/' + id, async r => { await wait; await r.continue(); }); return async () => { go(); await words(id); await page.unroute('**/api/texts/' + id); }; };
@@ -38,40 +40,43 @@ try {
     await start('#library');
     await page.waitForSelector('.page.library');
     await inPage(async id => (await import('/ui/js/router.js')).go('#reader/' + id), one);
-    await page.waitForSelector('.page.reader .text-title');
-    equal(await title(), 'Benchmarks', 'Title');
-    if (!(await page.locator('.running').innerText()).toLowerCase().includes('the northern soundings')) throw new Error('The book is not named');
+    await page.waitForSelector('.reader-wait >> text=Benchmarks');
+    if (!(await page.locator('.reader-wait').innerText()).includes('The Northern Soundings')) throw new Error('The book is not named');
     equal(await page.locator('.page.reader [data-block]').count(), 0, 'Paragraphs before the words came');
     await letGo();
-    equal(await page.locator('.page.reader [data-block]').count() >= 40, true, 'All forty paragraphs');
-    equal(await page.locator('.live-chap-select option').count(), 5, 'Chapters to choose from');
+    equal(await page.locator(`.page.reader [data-block^="${one}:"]`).count() >= 40, true, 'All forty paragraphs');
+    equal(await page.locator('.reader-wait').count(), 0, 'Nothing left of the waiting');
+    await pressed('c'); await page.waitForSelector('.pp-row');
+    equal(await page.locator('.pp-row.chapter').count(), 5, 'Chapters to choose from');
+    await page.keyboard.press('Escape');
   });
 
   await check('the next chapter is already here when you turn to it', async () => {
     await waitForCondition(() => inPage(id => window.ALEXANDRIA.isTextLoaded(id), two), 'The next chapter was never brought');
     brought = [];
-    await page.locator('.live-chap-btn', { hasText: 'Next' }).click();
-    await words(two);
+    await pressed(']');
+    await page.waitForFunction(id => window.AX.state.page.flow.active.id === id, two);
     equal(brought.filter(u => u.includes(two)).length, 0, 'Requests for a chapter that was here');
   });
 
   await check('you are put back where you were in a chapter that has to be brought', async () => {
-    await inPage(() => { document.querySelector('#main .scroller').scrollTop = 900; });
-    await remembered('scroll.' + two, 900);
+    await waitForCondition(async () => { if (/ t-.*:\d/.test(await place())) return true; await inPage(() => { document.querySelector('#main .page-run').scrollBy(0, 300); }); return false; }, 'Never scrolled');
+    await kept(); const was = await place();
     const letGo = await hold(two);
     await start('#reader/' + two);
-    await page.waitForSelector('.text-title');
-    await page.waitForTimeout(100);
-    equal(await scrolled(), 0, 'The title stays in the window until the words are here');
+    await page.waitForSelector('.reader-wait', { state: 'attached' });
     await letGo();
-    await waitForCondition(async () => await scrolled() === 900, 'Not put back: at ' + await scrolled());
+    await waitForCondition(async () => await place() === was, 'Not put back to ' + was);
   });
 
   await check('a mark is saved and shown without reading the archive again', async () => {
     corpus = [];
-    await selectSubstringInBlock(page, `[data-block="${two}:3"], .page.reader [data-block^="${two}:"]`, 'twelve fathoms');
-    await page.locator('.selbar button, .sel-bar button, button:has-text("Mark")').filter({ hasText: 'Mark' }).first().click();
+    const first = `.page.reader [data-block^="${two}:"]`;
+    await inPage(q => document.querySelector(q).scrollIntoView({ block: 'center' }), first);
+    await selectSubstringInBlock(page, first, 'twelve fathoms');
+    await page.locator('.selbar button', { hasText: 'Mark' }).click();
     await page.waitForSelector('mark.hl[data-a]');
+    await waitForCondition(() => inPage(() => window.ALEXANDRIA.annotations.length === 1), 'Never saved');
     equal(corpus.length, 0, 'Readings of the archive');
     const same = await inPage(async () => {
       const theirs = await (await fetch('/api/corpus.json?mode=lean')).json(), A = window.ALEXANDRIA;
@@ -108,16 +113,15 @@ try {
   });
 
   await check('changing the light while a chapter is on its way still puts you back where you were', async () => {
-    // The checks before this one leave the page at the top, or at 900 again: it starts from 900 here.
-    await waitForCondition(() => inPage(() => { const s = document.querySelector('#main .scroller'); if (Math.round(s.scrollTop) === 900) return true; s.scrollTop = 900; return false; }), 'Never scrolled');
-    await page.waitForTimeout(300); // a place is remembered 250 ms after the scrolling stops
-    await remembered('scroll.' + two, 900);
+    await inPage(() => { document.querySelector('#main .page-run').scrollBy(0, 700); });
+    await waitForCondition(async () => / t-.*:\d/.test(await place()), 'Never scrolled');
+    await kept(); const was = await place();
     const letGo = await hold(two);
     await start('#reader/' + two);
-    await page.waitForSelector('.text-title');
+    await page.waitForSelector('.reader-wait', { state: 'attached' });
     await inPage(async () => (await import('/ui/js/themes.js')).toggleLight());
     await letGo();
-    await waitForCondition(async () => await scrolled() === 900, 'Not put back');
+    await waitForCondition(async () => await place() === was, 'Not put back to ' + was);
     await inPage(async () => (await import('/ui/js/themes.js')).toggleLight());
   });
 
@@ -163,7 +167,7 @@ try {
       (await import('/ui/js/store.js')).store.set('lastAnswer', { agent: 'claude', prompt: 'Why twelve?', gloss: 'Because it was deep.', reply: 'Because it was deep.', hash: '#reader/' + id, target: block, textId: id, quote });
       (await import('/ui/js/ask.js')).showLastAnswer();
     }, { id: two, ...await inPage(() => { const a = window.ALEXANDRIA.annotations[0]; return { block: a.target, quote: a.quote }; }) });
-    await page.waitForSelector('.page.reader .text-title');
+    await page.waitForSelector('.reader-wait', { state: 'attached' });
     await letGo();
     await page.locator('.summon.answer', { hasText: 'Because it was deep.' }).waitFor({ timeout: 5000 });
   });

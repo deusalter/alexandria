@@ -13,6 +13,15 @@ import {
   matchExclusion,
   recordOutbound,
 } from '../memory/privacy.mjs';
+import { evaluateAgentAccess } from '../notes/privacy.mjs';
+import {
+  areTwoNotesDirectlyLinkedSync,
+  getLinkedNoteBodyOffset,
+  isLinkedNoteFolderRef,
+  isLinkedNoteRef,
+  isNotesAlreadyLinked,
+  prepareLinkedNotePromptText,
+} from './linked-notes.mjs';
 import { countWords, locateVerbatimQuote } from './text-utils.mjs';
 import { resolveArchiveRefText } from './units.mjs';
 
@@ -110,8 +119,8 @@ export function discoveryPrivacyCheckItems(discovery) {
  * AND still contain their stored verbatim quotes. Fails closed if a note or passage
  * was deleted, rewritten, or had its ID reused by an unrelated note.
  */
-export function verifyDiscoveryNodesInArchive(archive, discovery) {
-  if (!archive || !discovery || !Array.isArray(discovery.nodes) || discovery.nodes.length < 2) {
+export function verifyDiscoveryNodesInArchive(archive, discovery, archiveDir = null) {
+  if (!discovery || !Array.isArray(discovery.nodes) || discovery.nodes.length < 2) {
     return { valid: false, resolved: [], reason: 'Discovery passages could not be verified in the archive.' };
   }
   const resolved = [];
@@ -119,7 +128,7 @@ export function verifyDiscoveryNodesInArchive(archive, discovery) {
     if (!n || typeof n !== 'object' || typeof n.ref !== 'string' || !n.ref.trim()) {
       return { valid: false, resolved: [], reason: 'Discovery passage reference is missing.' };
     }
-    const src = resolveArchiveRefText(archive, n.ref);
+    const src = resolveArchiveRefText(archive, n.ref, archiveDir);
     if (!src || typeof src.text !== 'string') {
       return { valid: false, resolved: [], reason: 'One of the discovery passages no longer exists in the archive.' };
     }
@@ -137,32 +146,63 @@ export function verifyDiscoveryNodesInArchive(archive, discovery) {
 
 /**
  * Check whether any of the given candidate/discovery sides are marked never to be sent
- * in `<archive>/privacy/exclusions.json`. Checks both each side's ref/work/text AND,
- * for annotations, the target passage they annotate.
+ * in `<archive>/privacy/exclusions.json`. Checks:
+ *   - `note:` and `note-folder:` refs via `evaluateAgentAccess` (case-insensitive exclusions,
+ *     ancestor folders, `note-folder:.`, explicit `allow` overrides, and broad scopes)
+ *   - book/chapter/block/manuscript/memory/annotation refs and annotation targets
  */
 export async function checkRefsPrivacy(archiveDir, entries = [], { archive = null } = {}) {
   if (!archiveDir) return { allowed: true, excluded: [] };
   const exclusions = await getExclusions(archiveDir);
   if (!exclusions.items.length) return { allowed: true, excluded: [] };
-  const archiveMap = await loadArchiveExclusionMap(archiveDir);
+
+  let archiveMap = null;
+  const getArchiveMap = async () => {
+    if (!archiveMap) archiveMap = await loadArchiveExclusionMap(archiveDir);
+    return archiveMap;
+  };
 
   const excluded = [];
   for (const entry of entries) {
     if (!entry || !entry.ref) continue;
-    const resolved = archive ? resolveArchiveRefText(archive, entry.ref) : null;
+    const rawRef = String(entry.ref).trim();
+
+    // Linked notes and note folders: evaluate case-insensitively and never disclose title/folder in exclusion reason
+    if (isLinkedNoteRef(rawRef) || isLinkedNoteFolderRef(rawRef)) {
+      const isFolder = isLinkedNoteFolderRef(rawRef);
+      const rel = isFolder ? rawRef.slice('note-folder:'.length) : rawRef.slice('note:'.length);
+      let access;
+      try {
+        access = evaluateAgentAccess(exclusions, rel, { isFolder });
+      } catch {
+        access = { allowed: false, matchedRule: rawRef };
+      }
+      if (!access.allowed) {
+        excluded.push({
+          ref: rawRef,
+          matchedExclusion: access.matchedRule || rawRef,
+          title: 'Private note',
+          reason: 'Note is marked never to be sent to agents.',
+        });
+      }
+      continue;
+    }
+
+    const resolved = archive ? resolveArchiveRefText(archive, rawRef, archiveDir) : null;
     const meta = exclusionMetaFor(entry, resolved);
-    let hit = matchExclusion(exclusions, entry.ref, meta, archiveMap);
+    const map = await getArchiveMap();
+    let hit = matchExclusion(exclusions, rawRef, meta, map);
     if (!hit) {
       const targetRef = entry.targetRef || resolved?.targetRef || null;
       if (targetRef) {
-        hit = matchExclusion(exclusions, targetRef, { workId: meta.workId, textId: meta.textId }, archiveMap);
+        hit = matchExclusion(exclusions, targetRef, { workId: meta.workId, textId: meta.textId }, map);
       }
     }
     if (hit) {
       excluded.push({
-        ref: entry.ref,
+        ref: rawRef,
         matchedExclusion: hit.ref,
-        title: entry.workTitle || resolved?.workTitle || hit.label || entry.ref,
+        title: entry.workTitle || resolved?.workTitle || hit.label || rawRef,
         reason: hit.reason || `Marked never to be sent (${hit.label || hit.ref}).`,
       });
     }
@@ -277,13 +317,21 @@ function formatSourceLine(side, resolved) {
   return parts.join(' — ');
 }
 
+function preparePromptPassage(rawText, resolved, start = 0, end = 0) {
+  if (resolved?.type === 'linked-note') {
+    const cleaned = prepareLinkedNotePromptText(rawText, resolved.notePath || '', start, end);
+    return slicePassageWindow(cleaned.text, cleaned.start, cleaned.end);
+  }
+  return slicePassageWindow(rawText, start, end);
+}
+
 /**
  * Build the strict judgement prompt containing ONLY the two passages (plus optional
  * privacy-filtered taste summary). Uses per-call random delimiters to isolate untrusted text.
  */
 export function buildJudgePrompt(candidate, { leftText, rightText, leftResolved, rightResolved, tasteDigest = '', nonce = null } = {}) {
-  const sliceA = slicePassageWindow(leftText ?? candidate?.left?.text ?? '', candidate?.left?.start, candidate?.left?.end);
-  const sliceB = slicePassageWindow(rightText ?? candidate?.right?.text ?? '', candidate?.right?.start, candidate?.right?.end);
+  const sliceA = preparePromptPassage(leftText ?? candidate?.left?.text ?? '', leftResolved, candidate?.left?.start, candidate?.left?.end);
+  const sliceB = preparePromptPassage(rightText ?? candidate?.right?.text ?? '', rightResolved, candidate?.right?.start, candidate?.right?.end);
   const cleanTaste = String(tasteDigest || '').trim().slice(0, 650);
   const tag = nonce || pickSafeNonce(sliceA, sliceB, cleanTaste);
   const sourceA = formatSourceLine(candidate?.left, leftResolved);
@@ -354,8 +402,8 @@ export function buildJudgePrompt(candidate, { leftText, rightText, leftResolved,
 export function buildContestAnswerPrompt(discovery, { leftText, rightText, leftResolved, rightResolved, objection, nonce = null } = {}) {
   const n0 = discovery.nodes[0];
   const n1 = discovery.nodes[1];
-  const sliceA = slicePassageWindow(leftText, n0.start, n0.end);
-  const sliceB = slicePassageWindow(rightText, n1.start, n1.end);
+  const sliceA = preparePromptPassage(leftText, leftResolved, n0.start, n0.end);
+  const sliceB = preparePromptPassage(rightText, rightResolved, n1.start, n1.end);
   const cleanObj = String(objection || '').trim();
   const tag = nonce || pickSafeNonce(sliceA, sliceB, cleanObj);
 
@@ -489,7 +537,7 @@ function parseFiniteStrength(raw) {
 /**
  * Validate a parsed judgement JSON strictly against real archive text and contract rules.
  */
-export function validateJudgementOutput(parsed, candidate, archive, { agent, date = null } = {}) {
+export function validateJudgementOutput(parsed, candidate, archive, { agent, date = null, archiveDir = null, linkedNotePairs = null } = {}) {
   if (!isPlainObject(parsed) || typeof parsed.connect !== 'boolean') {
     return { accepted: false, malformed: true, reason: 'Agent response did not include a boolean "connect" verdict.' };
   }
@@ -563,17 +611,29 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
 
   const leftRef = candidate?.left?.ref;
   const rightRef = candidate?.right?.ref;
-  if (!leftRef || !rightRef || leftRef === rightRef) {
+  if (
+    !leftRef ||
+    !rightRef ||
+    leftRef === rightRef ||
+    (isLinkedNoteRef(leftRef) && isLinkedNoteRef(rightRef) && leftRef.toLowerCase() === rightRef.toLowerCase())
+  ) {
     return { accepted: false, malformed: true, reason: 'Discovery must connect two distinct archive blocks.' };
   }
 
-  const leftSrc = resolveArchiveRefText(archive, leftRef);
-  const rightSrc = resolveArchiveRefText(archive, rightRef);
+  const leftSrc = resolveArchiveRefText(archive, leftRef, archiveDir);
+  const rightSrc = resolveArchiveRefText(archive, rightRef, archiveDir);
   if (!leftSrc || !rightSrc) {
     return { accepted: false, malformed: true, reason: 'One or both referenced passages could not be resolved in the archive.' };
   }
   if (leftSrc.targetRef === rightRef || rightSrc.targetRef === leftRef) {
     return { accepted: false, malformed: true, reason: 'A note cannot be paired with the exact block it already annotates.' };
+  }
+  if (
+    isLinkedNoteRef(leftRef) &&
+    isLinkedNoteRef(rightRef) &&
+    (isNotesAlreadyLinked(linkedNotePairs, leftRef, rightRef) || areTwoNotesDirectlyLinkedSync(archiveDir, archive, leftRef, rightRef))
+  ) {
+    return { accepted: false, malformed: false, reason: 'These two notes already link to each other.' };
   }
 
   const sameWork = leftSrc.workId && rightSrc.workId && leftSrc.workId === rightSrc.workId
@@ -588,10 +648,23 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
   const finalKind = sameWork && isDrift ? 'character-drift' : kind;
 
   // Strictly locate both quotes verbatim at whole-word boundaries in the REAL archive text — never accept hallucinated or mid-word quotes!
+  // For linked notes, skip YAML front matter so quotes always point to body prose while preserving raw file offsets.
+  const locateInSource = (src, quoteRaw) => {
+    if (!quoteRaw) return null;
+    if (src.type === 'linked-note') {
+      const bodyOffset = getLinkedNoteBodyOffset(src.text, src.notePath || '');
+      if (bodyOffset > 0 && bodyOffset < src.text.length) {
+        const sub = locateVerbatimQuote(src.text.slice(bodyOffset), quoteRaw, { wholeWords: true });
+        if (!sub) return null;
+        return { start: bodyOffset + sub.start, end: bodyOffset + sub.end, quote: sub.quote };
+      }
+    }
+    return locateVerbatimQuote(src.text, quoteRaw, { wholeWords: true });
+  };
   const leftQuoteRaw = cleanText(parsed.leftQuote);
   const rightQuoteRaw = cleanText(parsed.rightQuote);
-  const leftLoc = leftQuoteRaw ? locateVerbatimQuote(leftSrc.text, leftQuoteRaw, { wholeWords: true }) : null;
-  const rightLoc = rightQuoteRaw ? locateVerbatimQuote(rightSrc.text, rightQuoteRaw, { wholeWords: true }) : null;
+  const leftLoc = locateInSource(leftSrc, leftQuoteRaw);
+  const rightLoc = locateInSource(rightSrc, rightQuoteRaw);
 
   if (!leftLoc || leftSrc.text.slice(leftLoc.start, leftLoc.end) !== leftLoc.quote) {
     return { accepted: false, malformed: true, reason: 'Agent leftQuote did not appear verbatim in Passage A.' };
@@ -627,6 +700,23 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
     rightSrc.textId,
   ].filter((r) => typeof r === 'string' && r.trim()))];
 
+  const leftNode = {
+    ref: leftRef,
+    start: leftLoc.start,
+    end: leftLoc.end,
+    quote: leftLoc.quote,
+    role: leftRole,
+    ...(leftSrc.type === 'linked-note' ? { title: leftSrc.workTitle, folder: leftSrc.folder } : {}),
+  };
+  const rightNode = {
+    ref: rightRef,
+    start: rightLoc.start,
+    end: rightLoc.end,
+    quote: rightLoc.quote,
+    role: rightRole,
+    ...(rightSrc.type === 'linked-note' ? { title: rightSrc.workTitle, folder: rightSrc.folder } : {}),
+  };
+
   const discovery = {
     id: null,
     date: date || todayIso(),
@@ -638,10 +728,7 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
     strength: Math.round(strength * 100) / 100,
     status: 'new',
     wrongIf,
-    nodes: [
-      { ref: leftRef, start: leftLoc.start, end: leftLoc.end, quote: leftLoc.quote, role: leftRole },
-      { ref: rightRef, start: rightLoc.start, end: rightLoc.end, quote: rightLoc.quote, role: rightRole },
-    ],
+    nodes: [leftNode, rightNode],
     motifs,
     signal: candidate.signal || null,
     pairKey: candidate.key || null,
@@ -763,8 +850,26 @@ export async function judgeCandidate(
     };
   }
 
-  const leftResolved = resolveArchiveRefText(archive, candidate.left.ref);
-  const rightResolved = resolveArchiveRefText(archive, candidate.right.ref);
+  if (
+    isLinkedNoteRef(candidate.left.ref) &&
+    isLinkedNoteRef(candidate.right.ref) &&
+    areTwoNotesDirectlyLinkedSync(archiveDir, archive, candidate.left.ref, candidate.right.ref)
+  ) {
+    return {
+      ok: true,
+      accepted: false,
+      blocked: false,
+      malformed: false,
+      alreadyLinked: true,
+      discovery: null,
+      excluded: [],
+      reason: 'These two notes already link to each other.',
+      outboundId: null,
+    };
+  }
+
+  const leftResolved = resolveArchiveRefText(archive, candidate.left.ref, archiveDir);
+  const rightResolved = resolveArchiveRefText(archive, candidate.right.ref, archiveDir);
   if (!leftResolved || !rightResolved) {
     return {
       ok: false,
@@ -788,10 +893,10 @@ export async function judgeCandidate(
       if (!entry || typeof entry.line !== 'string' || !entry.line.trim()) continue;
       const refs = Array.isArray(entry.refs) ? entry.refs.filter((r) => typeof r === 'string' && r.trim()) : [];
       if (refs.length === 0) continue;
-      if (!archive) continue;
+      if (!archive && !archiveDir) continue;
       if (Array.isArray(entry.nodes) && entry.nodes.length >= 2) {
-        if (!verifyDiscoveryNodesInArchive(archive, { nodes: entry.nodes }).valid) continue;
-      } else if (refs.some((ref) => !resolveArchiveRefText(archive, ref))) {
+        if (!verifyDiscoveryNodesInArchive(archive, { nodes: entry.nodes }, archiveDir).valid) continue;
+      } else if (refs.some((ref) => !resolveArchiveRefText(archive, ref, archiveDir))) {
         continue;
       }
       const checkItems = [
@@ -869,7 +974,7 @@ export async function judgeCandidate(
     };
   }
 
-  const validated = validateJudgementOutput(extracted.value, candidate, archive, { agent: agentId, date });
+  const validated = validateJudgementOutput(extracted.value, candidate, archive, { agent: agentId, date, archiveDir });
   return {
     ok: true,
     accepted: validated.accepted,
@@ -938,7 +1043,7 @@ export async function answerContestedDiscovery(
     };
   }
 
-  const verified = verifyDiscoveryNodesInArchive(archive, discovery);
+  const verified = verifyDiscoveryNodesInArchive(archive, discovery, archiveDir);
   if (!verified.valid) {
     return {
       ok: false,

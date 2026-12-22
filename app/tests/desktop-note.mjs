@@ -1,0 +1,43 @@
+// A note that is being written when the desktop window closes is in the archive afterwards.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright-core';
+import { createRunner } from './ui-harness.mjs';
+import { equal, ok } from './helpers/bare.mjs';
+
+const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), require = createRequire(import.meta.url), runner = createRunner();
+const binary = () => { if (process.env.ELECTRON_SKIP_BINARY_DOWNLOAD === '1' || (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY)) return null; try { const b = require('electron'); return fs.existsSync(b) ? b : null; } catch { return null; } };
+
+if (!binary()) console.log('SKIP desktop note (no Electron binary or no display)');
+else {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-desktop-note-')), archive = path.join(root, 'archive'), dir = 'w-frankenstein';
+  fs.cpSync(path.join(APP, 'dev-archive', 'books', dir), path.join(archive, 'books', dir), { recursive: true });
+  const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const start = async () => {
+    const app = await electron.launch({ executablePath: binary(), args: [path.join(APP, 'desktop', 'main.mjs'), '--archive', archive, '--user-data-dir', path.join(root, 'user')], cwd: APP, env });
+    const page = await app.firstWindow(); await page.waitForFunction(() => window.AX?.state?.route, null, { timeout: 20000 });
+    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, dir); await page.waitForSelector('.book .blk', { timeout: 15000 });
+    return { app, page, gone: new Promise((r) => app.process().once('exit', r)) };
+  };
+  const note = async (page, words) => {
+    await page.evaluate(() => { const el = [...document.querySelectorAll('.book .blk')].find((b) => b.textContent.length > 60), s = getSelection(), r = document.createRange(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); });
+    await page.keyboard.press('n'); await page.waitForFunction(() => document.activeElement?.classList.contains('nt')); await page.keyboard.type(words);
+  };
+  const close = async (t) => { await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); let timer; const left = await Promise.race([t.gone.then(() => true), new Promise((r) => { timer = setTimeout(() => r(false), 15000); })]); clearTimeout(timer); ok(left, 'the app has closed'); };
+  const saved = () => fs.readFileSync(path.join(archive, 'notes', `${dir}.jsonl`), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).note);
+  let t = null;
+  try {
+    await runner.check('a note being written when the window closes is saved, once', async () => {
+      t = await start(); await note(t.page, 'Written as the window closed'); await close(t); t = null;
+      equal(saved(), ['Written as the window closed']);
+    });
+    await runner.check('and stands on its page when the app opens again', async () => {
+      t = await start(); await t.page.waitForSelector('.book .nt >> text=Written as the window closed', { timeout: 10000 }); await close(t); t = null;
+      equal(saved().length, 1, 'still one');
+    });
+  } finally { if (t) await t.app.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+}
+process.exit(runner.finish() ? 1 : 0);
