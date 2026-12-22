@@ -5,7 +5,7 @@ import path from 'node:path';
 import { atomicWriteFile, ensureDir, readJsonIfExists, safeResolve, slugify } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { readImageDimensions } from '../import/common.mjs';
-import { FOLDER, NAME, pictureIn } from '../../ui/studio/picture.js';
+import { FOLDER, NAME, pictureIn, turned } from '../../ui/studio/picture.js';
 import { manuscriptDir, manuscriptMetaPath, withManuscriptLock } from './paths.mjs';
 
 export const MAX_PICTURE_BYTES = 40 * 1024 * 1024;
@@ -24,25 +24,17 @@ export function readPicture(buf) {
  * with every export. The picture itself is not touched. One that is to be turned keeps it, or it would lie on its side.
  */
 export function withoutCameraNotes(buf) {
-  if (buf[0] !== 0xff || buf[1] !== 0xd8) return buf;
+  if (buf[0] !== 0xff || buf[1] !== 0xd8 || turned(buf)) return buf;
   const kept = [buf.subarray(0, 2)];
   let at = 2;
   while (at + 4 <= buf.length && buf[at] === 0xff && buf[at + 1] !== 0xda) {
     const end = at + 2 + buf.readUInt16BE(at + 2), part = buf.subarray(at, end), mark = buf[at + 1];
     if (end > buf.length || end < at + 4) return buf;
     const camera = mark === 0xe1 && part.toString('latin1', 4, 8) === 'Exif';
-    if (camera && turned(part.subarray(10))) return buf;
     if (!camera && mark !== 0xed && !(mark === 0xe1 && part.toString('latin1', 4, 8) === 'http')) kept.push(part);
     at = end;
   }
   return buf[at] === 0xff ? Buffer.concat([...kept, buf.subarray(at)]) : buf;
-}
-function turned(tiff) {
-  try {
-    const little = tiff.toString('latin1', 0, 2) === 'II', u16 = (o) => little ? tiff.readUInt16LE(o) : tiff.readUInt16BE(o), at = little ? tiff.readUInt32LE(4) : tiff.readUInt32BE(4);
-    for (let i = 0, n = u16(at); i < n; i++) if (u16(at + 2 + i * 12) === 0x0112) return u16(at + 2 + i * 12 + 8) > 1;
-  } catch { /* cut short: nothing it says can be used */ }
-  return false;
 }
 
 /** Keeps a picture and answers with the address a chapter names it by. The same picture twice is kept once. */

@@ -9,3 +9,16 @@ export function pictureIn(line) {
 }
 // Its caption alone, for counting words and for reading.
 export const captioned = (text) => text.includes('](' + FOLDER) ? text.split('\n').map((l) => { const p = pictureIn(l); return p ? p.caption : l; }).join('\n') : text;
+// A photograph held sideways says so in its first bytes, and is to be turned before it is looked at.
+export function turned(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); let at = 2;
+  try {
+    if (v.getUint16(0) !== 0xffd8) return false;
+    for (; v.getUint8(at) === 0xff && v.getUint8(at + 1) !== 0xda; at += 2 + v.getUint16(at + 2)) {
+      if (v.getUint8(at + 1) !== 0xe1 || v.getUint32(at + 4) !== 0x45786966) continue;
+      const t = at + 10, little = v.getUint16(t) === 0x4949, dir = t + v.getUint32(t + 4, little);
+      for (let i = 0, n = v.getUint16(dir, little); i < n; i++) if (v.getUint16(dir + 2 + i * 12, little) === 0x0112) return v.getUint16(dir + 10 + i * 12, little) > 1;
+    }
+  } catch { /* cut short: it says nothing */ }
+  return false;
+}

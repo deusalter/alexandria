@@ -12,6 +12,12 @@
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
 .writing-page .ed-break { text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); padding-block: calc(var(--line) * .5); }
 
+/* A picture as it will stand in print, and its caption, written in place. */
+.writing-page .ed-picture { text-align: center; text-indent: 0; text-wrap: balance; font-size: .88em; line-height: 1.45; padding: var(--line) calc(6px + 1.5em); }
+.writing-page .ed-plate { display: block; margin: 0 -1.5em .7em; cursor: default; } .writing-page .ed-plate img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(var(--measure) * 1.1); margin: 0 auto; user-select: none; }
+.writing-page .ed-plate.gone { padding: calc(var(--line) * 1.5) var(--s-3); border: 1px dashed currentColor; color: var(--ink-soft); font-family: var(--f-label); font-size: var(--t-2); font-style: normal; }
+.writing-page .uncaptioned::after { content: "Caption"; color: var(--ink-soft); opacity: .6; } .desk-then .picture { font-family: var(--f-label); font-size: .85em; opacity: .75; }
+
 /* Openings: the name is written where it will stand. */
 .writing-page .ed-opening, .writing-page .ed-part { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: calc(var(--write) * 2.1); line-height: 1.18; text-wrap: balance; padding-top: calc(var(--line) * 4); padding-bottom: calc(var(--line) * 1.6); text-indent: 0; caret-color: var(--accent); }
 .writing-page .ed-part { font-size: calc(var(--write) * 2.6); text-align: center; padding-block: calc(var(--line) * 6) calc(var(--line) * 2); }

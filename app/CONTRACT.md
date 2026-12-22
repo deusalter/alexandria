@@ -28,6 +28,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
   manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
   manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
+  manuscripts/<ms-id>/pictures/<name>.png|jpg|gif  the pictures; a chapter names one on a line of its own: `![Caption](pictures/<name>.png)`
   .alexandria/undo/<ms-id>.json           undo cache (not backed up); deleting it loses only the undo history
   .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
@@ -106,6 +107,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/manuscripts/:id/versions` | `{ name? }` | `{ version }` |
 | `GET /api/manuscripts/:id/versions/:v` | | `{ version, order, texts }` |
 | `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
+| `POST /api/manuscripts/:id/pictures?name=` | the bytes of a PNG, JPEG or GIF (40 MB at most) | `201` `{ src, name, width, height }`; the same picture twice is kept once, and what a camera wrote about a photograph is left out. `415` for anything else |
+| `GET /api/manuscripts/:id/pictures/:name` | | the picture |
 | `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text, baseRevision?, expectedRevision? }` (Markdown) | `{ chapter, words, revision }` (or `409` `{ error, conflict: true, currentRevision, currentText }` on stale revision or destination collision) |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
 | `GET /api/memory/:id`, `PUT /api/memory/:id` | `{ body, was?, beside? }` | `{ id, body }`: an entry of yours exactly as its file has it. `was` is the text you started from, or several it may be; `409` when the file has changed since, `404` when it is gone, or, with `beside: <date>`, your words become an entry of the same day |

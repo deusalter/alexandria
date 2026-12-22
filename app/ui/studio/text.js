@@ -1,6 +1,7 @@
 // The manuscript as one text. Every part and chapter begins with a line of its own: a mark nobody sees, then its name.
 // The mark carries the chapter's number, which is its name in the archive and never changes, wherever the chapter goes.
 // Moving, adding and removing chapters are then ordinary changes of the text, and one undo takes any of them back.
+import { captioned } from './picture.js';
 import { Annotation, EditorSelection, EditorState, StateField, Text, Transaction } from '../vendor/codemirror/state.js';
 
 // Characters from the private area, so that no search and no reader ever meets them.
@@ -166,7 +167,7 @@ export function replace(state, order, texts) {
 export const entries = (order) => order.map((e) => e.n == null ? { kind: 'part', n: e.part, title: e.title || '' } : { kind: 'chapter', n: e.n, title: e.title || '' });
 
 // Words as a person counts them: not the notes to self, not the marks.
-export const wordsIn = (text) => (text.replace(/<!--[\s\S]*?-->|\[\^[^\]\s]+\]:?|\uE000[\uE002\uE003][\uE010-\uE019]+\uE001/g, ' ').match(/[\p{L}\p{N}]+(?:['’.,\-‑][\p{L}\p{N}]+)*/gu) || []).length;
+export const wordsIn = (text) => (captioned(text).replace(/<!--[\s\S]*?-->|\[\^[^\]\s]+\]:?|\uE000[\uE002\uE003][\uE010-\uE019]+\uE001/g, ' ').match(/[\p{L}\p{N}]+(?:['’.,\-‑][\p{L}\p{N}]+)*/gu) || []).length;
 
 // ---- scenes: what stands between two breaks inside a chapter ----
 const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/;
