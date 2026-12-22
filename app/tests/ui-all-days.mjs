@@ -69,6 +69,23 @@ try {
     must(is('One') === 'Third.\n' && is('Lost') === null && is('New') === 'Written since.\n', 'not undone: ' + is('One') + is('Lost'));
     await page.waitForFunction(() => document.querySelectorAll('.ad-text:not(.old) .ad-row').length === 3);
   });
+  await runner.check('Undo leaves what you wrote after going back, on a page that came back and on one that did not, and says so', async () => {
+    await button('Bring this day back').press('Enter'); await said('is back');
+    put('One', 'Second.\nAnd more since.\n'); put('Two', 'First.\nAlso since.\n');
+    await page.locator('#toast button').click(); await said('As it was, except');
+    must(is('One') === 'Second.\nAnd more since.\n' && is('Two') === 'First.\nAlso since.\n', 'later words are gone: ' + is('One') + is('Two'));
+    must(is('Later') === 'Last words.\n' && is('Lost') === null, 'the rest was not undone: ' + is('Later') + is('Lost'));
+    put('One', 'Third.\n'); put('Two', 'First.\n');
+  });
+  await runner.check('what did not come back with a day is said, and so is a day that cannot be brought back now', async () => {
+    const answer = (status, body) => page.route('**/api/history/days/*/restore', r => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }), { times: 1 });
+    await page.reload(); await page.waitForSelector('.ad-row');
+    await answer(200, { ok: true, checkpointId: null, madePrivate: ['a', 'b'], changedMeanwhile: ['c'], booksNotBroughtBack: [{ id: 'w-x', title: 'X' }] });
+    await button('Bring this day back').press('Enter'); await said('is back. 2 notes stay closed to agents. 1 page has newer words and stays as it is. 1 book stays in the trash.');
+    must(!(await page.locator('#toast button').count()), 'an Undo of nothing');
+    await page.waitForSelector('.page.all:not([aria-busy])'); await answer(409, { error: 'x' });
+    await button('Bring this day back').press('Enter'); await said('Another day is being brought back');
+  });
   await runner.check('many pages of one place are not all drawn at once', async () => {
     for (let i = 0; i < 45; i++) put('Many ' + i, 'Newer.\n');
     await page.reload(); await page.waitForSelector('.eg-list'); await settled();

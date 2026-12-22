@@ -49,8 +49,8 @@ export function mount(main, route, ctx) {
   };
 
   /** Back to a day. id: a day, or what stood before the last one. */
-  async function restore(id) {
-    const done = await api('POST', `/api/history/days/${encodeURIComponent(id)}/restore`, { keepNewerFiles: true });
+  async function restore(id, undo = false) {
+    const done = await api('POST', `/api/history/days/${encodeURIComponent(id)}/restore`, undo ? { undo } : { keepNewerFiles: true });
     kept.clear();
     await refresh([{ kind: 'notes' }, { kind: 'memory' }]).catch(e => console.error(e));
     if (!gone) await list().then(() => { if (!gone) { strip.set(items()); return show(strip.at() ?? days[0].id); } }).catch(e => console.error(e)); // the archive is as it should be, whatever the screen says
@@ -64,8 +64,14 @@ export function mount(main, route, ctx) {
       const { checkpointId, madePrivate = [], changedMeanwhile = [], booksNotBroughtBack = [] } = await restore(v.id), day = longDate(dayOf(v));
       const but = [many(madePrivate, 'note stays', 'notes stay', 'closed to agents'), many(changedMeanwhile, 'page has', 'pages have', 'newer words and stays as it is', 'newer words and stay as they are'), many(booksNotBroughtBack, 'book stays', 'books stay', 'in the trash')].filter(Boolean);
       toast([day + ' is back.', ...but].join(' '), 20000, checkpointId ? { label: 'Undo', run: async () => {
-        try { toast('Going back…', 60000); await restore(checkpointId); toast('As it was.'); }
-        catch (e) { console.error(e); toast('It could not be undone. Try again from that day.', 6000); }
+        if (busy) return;
+        busy = true; page.setAttribute('aria-busy', 'true');
+        try {
+          toast('Going back…', 120000);
+          const { leftFiles: left = [] } = await restore(checkpointId, true);
+          toast(left.length ? `As it was, except ${left.length === 1 ? 'a page' : left.length + ' pages'} you have changed since.` : 'As it was.', 6000);
+        } catch (e) { console.error(e); toast('It could not be undone. What was there is kept as a day of its own.', 6000); }
+        busy = false; page.removeAttribute('aria-busy');
       } } : null);
     } catch (e) { console.error(e); toast(e.status === 409 ? 'Another day is being brought back. Try again when that is done.' : 'It could not be brought back. Everything is as it was.', 6000); if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } }
     clearTimeout(slow); busy = false; page.removeAttribute('aria-busy');

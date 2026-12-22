@@ -161,6 +161,7 @@ export const routes = [
       const result = await restoreArchiveToDaySafe(archiveDir, params.id, {
         keepNewerFiles,
         createCheckpoint,
+        undo: body?.undo === true,
       });
       sendJson(res, 200, result);
     },
