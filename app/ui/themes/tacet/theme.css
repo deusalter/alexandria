@@ -1189,6 +1189,8 @@ html[data-theme=tacet] .t-orn {
   pointer-events: none;
 }
 
+/* an open list reaches as far as the numbers: they step aside for it */
+html[data-theme=tacet] .reading-host:has(> .page-panel:not([hidden])) .furniture > svg { visibility: hidden; }
 html[data-theme=tacet] .t-brace { opacity: .5; }
 html[data-theme=tacet][data-light=night] .t-brace { opacity: .4; }
 html[data-theme=tacet] .t-furn {
