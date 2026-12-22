@@ -18,7 +18,7 @@ const REST = 2400, SAMPLE = 'the whole of that afternoon was spent by the window
 const TYPE = { size: 20, leading: 1.6, chars: 64, curl: true, held: false };
 export const two = (n) => String(n).padStart(2, '0');
 
-// ctx: { A, api, local, store, go(address), replace(address), furniture(P), remarks(id), ask(), scale(), tuned(), opened(P), quiet(yes), over(e), kept(manuscript), bring: an address, exported(id): an address, asked(id): an address }
+// ctx: { A, api, local, store, go(address), replace(address), furniture(P), remarks(id), ask(), scale(), tuned(), opened(P), quiet(yes), over(e), kept(manuscript), bring: an address, ways(id): [[name, address]] }
 export function mount(host, route, ctx) {
   const { store } = ctx, wanted = String(route.arg || store.get('last.studio', '') || '').split('/'), all = ctx.A.manuscripts || [];
   const ms = all.find((m) => m.id === wanted[0]) || (route.arg ? null : all[0]);
@@ -92,8 +92,9 @@ export function mount(host, route, ctx) {
   thread.addEventListener('click', (e) => { const x = under(e); if (x) go(x.s.body); });
 
   // ---- going somewhere ----
-  // The opening of a chapter comes to the head of the page; a place inside one to its upper third.
-  function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? 0 : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
+  // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.
+  const air = () => Math.round(geo.line * 2.75);
+  function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air() : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
   const spot = () => ({ sel: st().selection, top: view.scrollDOM.scrollTop });
   function back(p) { view.dispatch({ selection: p.sel }); view.scrollDOM.scrollTop = p.top; }
   function hold() { const r = view.coordsAtPos(st().selection.main.head); if (r) view.scrollDOM.scrollTop += r.top - page.getBoundingClientRect().top - geo.H * .42; }
@@ -151,7 +152,7 @@ export function mount(host, route, ctx) {
     if (!sections(st()).some((s) => s.kind === 'chapter')) view.dispatch(add(st(), st().field(places).length - 1, 'chapter', draft.newN()));
     sides = makeSides({ printed: desk?.printed, press: desk?.press, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)); if (r.empty) { const l = st().doc.lineAt(from), t = l.text, a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node; return { el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(st().sliceDoc(from, to)), block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
-    const room = { exported: ctx.exported?.(ms.id), asked: ctx.asked?.(ms.id), host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, num, say, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
+    const room = { ways: ctx.ways?.(ms.id) || [], host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, num, say, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
     contents = makeContents({ ...room, onClose: (from) => { press(buttons.contents, false); refocus(from); } }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } }); versions = makeVersions({ ...room, onClose: (from) => { press(buttons.versions, false); refocus(from); } });
     await draft.start(st()); if (dead) return; day = store.get('day.' + ms.id, null); landing(route); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(); press(buttons.beside, true); view.focus(); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); if (draft.trouble) hush();
   }
@@ -162,7 +163,7 @@ export function mount(host, route, ctx) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');
     if (words && s) { const i = bodyOf(st(), s).indexOf(words); if (i >= 0) return go(s.body + i, { to: s.body + i + words.length }); }
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const f = sections(st()).find((x) => x.kind === 'chapter'); pos = f.title.trim() || !f.i ? (f.title.trim() ? f.body : f.name) : f.name; }
-    const inside = section(st(), indexAt(st(), pos)); go(pos, { y: inside && pos <= inside.body + 1 ? 0 : geo.H * .42 });
+    const inside = section(st(), indexAt(st(), pos)); go(pos, { y: inside && pos <= inside.body + 1 ? air() : geo.H * .42 });
   }
   const ro = new ResizeObserver(() => { if (geo && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && view) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces);
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });

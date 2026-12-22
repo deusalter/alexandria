@@ -51,7 +51,7 @@ try {
     await p.unrouteAll({ behavior: 'wait' }); await p.press('.new-supports', 'Enter'); await until(() => notes().some((f) => f.includes('Waits 300')), 'it was not kept');
   });
   await check('it is found from the page you write on', async () => {
-    await p.evaluate(() => { location.hash = '#studio'; }); await p.waitForSelector('.cm-content'); await p.keyboard.press('Alt+c'); await p.click('.desk-panel >> text=Questions'); await p.waitForSelector('.asking'); equal(await p.evaluate(() => location.hash.split('/')[0]), '#questions', 'from Contents'); await p.keyboard.press('Escape'); await p.waitForSelector('.cm-content'); await p.keyboard.press('Control+k'); await p.keyboard.type('questions'); await p.locator('[role=option]:has-text("Questions")').first().click(); await p.waitForSelector('.asking');
+    await p.evaluate(() => { location.hash = '#studio'; }); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Alt+c'); await p.click('.pp-out >> text=Questions'); await p.waitForSelector('.asking'); equal(await p.evaluate(() => location.hash.split('/')[0]), '#questions', 'from the contents'); await p.keyboard.press('Escape'); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Control+k'); await p.keyboard.type('questions'); await p.locator('[role=option]:has-text("Questions")').first().click(); await p.waitForSelector('.asking');
   });
   await check('no errors on the page', () => equal(errors, [], 'errors'));
 } finally { await browser.close(); await server.stop(false); fs.rmSync(root, { recursive: true, force: true }); }

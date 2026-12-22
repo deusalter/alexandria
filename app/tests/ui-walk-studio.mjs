@@ -21,7 +21,10 @@ const pageErrors = [];
 // Every chapter's file, as it lies in the archive.
 const files = () => { const root = path.join(srv.archiveDir, 'manuscripts'); return fs.existsSync(root) ? fs.readdirSync(root, { recursive: true }).filter(f => /\.md$/.test(f) && !/versions/.test(f)).map(f => fs.readFileSync(path.join(root, f), 'utf8')) : []; };
 const text = page => page.locator(UI_SELECTORS.editor).innerText();
-const foot = (page, words) => page.waitForFunction(w => document.querySelector('.read-place')?.innerText.replace(/\s+/g, ' ').includes(w), words, { timeout: 20000 });
+const foot = (page, words) => page.waitForFunction(w => document.querySelector('.read-place')?.innerText.replace(/\s+/g, ' ').includes(w), words, { timeout: 20000 })
+  .catch(async () => { throw new Error(`The foot does not say “${words}”: ` + await page.evaluate(() => JSON.stringify({ address: location.hash, foot: document.querySelector('.read-foot')?.outerHTML, on: document.activeElement?.className }))); });
+// The tools step back while you write, and come when the pointer moves.
+const move = async page => { await page.mouse.move(400, 300); await page.mouse.move(500, 420, { steps: 4 }); await page.waitForSelector('.desk-host:not(.away)'); };
 
 const VERBATIM_TEXT = [
   'The winter sea lay flat under grey cloud — "not a ripple", he wrote.',
@@ -78,11 +81,15 @@ try {
     await foot(page, 'Chapter 2');
     await page.keyboard.type('Chapter two opens at low water.');
     await waitForCondition(() => files().includes('Chapter two opens at low water.'), 'The second chapter never reached the disk: ' + JSON.stringify(files()));
+    await move(page);
     await page.getByRole('button', { name: 'Contents' }).click();
     await page.locator('.desk-panel .pp-row', { hasText: 'The Flat Sea' }).click();
     await foot(page, 'The Flat Sea');
     await page.keyboard.press('Escape');
-    if (!page.url().endsWith('/01')) await page.waitForFunction(() => location.hash.endsWith('/01'), undefined, { timeout: 4000 });
+    await page.waitForSelector('.desk-panel', { state: 'hidden' });
+    await page.waitForTimeout(400); // the foot and the address follow the caret a moment later
+    await foot(page, 'The Flat Sea');
+    if (!page.url().endsWith('/01')) throw new Error('A click in the contents was taken back: ' + page.url());
   });
 
   // 5. Ask in the Studio margin

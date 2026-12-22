@@ -53,7 +53,7 @@ export const unsaved = () => dispatchEvent(new Event('ax:unsaved'));
 export const asset = (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`; // a picture is written down as assets/<name>
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, api, chapter: openChapter, stuck, remember, glosses, go, original, local: window.localStorage, session: window.sessionStorage, unsaved,
+  A, store, api, chapter: openChapter, stuck, remember, glosses, go, original, local: window.localStorage, unsaved,
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',

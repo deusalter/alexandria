@@ -28,11 +28,10 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const context = shell => ({
   A, store, local: window.localStorage, api, remarks, go,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, session: window.sessionStorage, scale: () => scale, empty() {} },
+  reader: { A, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale, empty() {} },
   scale: () => scale,
   bring: '#bring-in',
-  exported: id => '#export/' + id,
-  asked: id => '#questions/' + id,
+  ways: id => [['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
