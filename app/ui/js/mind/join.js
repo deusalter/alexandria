@@ -23,7 +23,7 @@ export async function readFor(nodes) {
   if (typeof A.loadText !== 'function') return false;
   const read = id => (A.get(id)?.blocks || []).length > 0;
   const missing = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(
-    id => id.startsWith('t-') && A.get(id) && !read(id),
+    id => id.startsWith('t-') && !read(id),
   );
   await Promise.all(missing.map(id => A.loadText(id).catch(() => null)));
   return missing.some(read);

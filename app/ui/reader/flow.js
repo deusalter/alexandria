@@ -145,12 +145,13 @@ export function makeFlow(scroller, o) {
   async function open(id) {
     if (pages.has(id)) return pages.get(id);
     const job = (async () => { const c = await o.load(id); const hy = await hyphenatorFor(c.lang); return makePage(c, hy.soften); })();
-    pages.set(id, job); const P = await job; pages.set(id, P); return P;
+    pages.set(id, job); try { const P = await job; pages.set(id, P); return P; } catch (e) { pages.delete(id); throw e; }   // asked for again the next time
   }
   const near = (id, d) => order[order.indexOf(id) + d];
 
   // Scrolled: the chapter before and after stand ready, and the page under the reading line is the active one.
-  async function surround() {
+  let retry = 0; const surround = () => beside().catch(() => { clearTimeout(retry); if (!dead) retry = setTimeout(surround, 2500); });   // a neighbour that cannot be brought is tried again
+  async function beside() {
     if (type.turned || !active) return;
     const id = active.id, next = near(id, 1), prev = near(id, -1);
     if (next) { const P = await open(next); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { active.page.after(P.page); dress(P); settle(P); if (held && short > 1) shift(short); short = 0; } }
@@ -164,7 +165,7 @@ export function makeFlow(scroller, o) {
   function shift(d) { scroller.scrollTop += d; still += d; }
   function setActive(P, again) {
     if (active === P) return; active = P;
-    if (type.turned) { for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); } if (!P.page.isConnected) scroller.append(P.page); dress(P); P.sheets = count(P); [1, -1].forEach((d) => { const n = near(P.id, d); if (n) open(n); }); }
+    if (type.turned) { for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); } if (!P.page.isConnected) scroller.append(P.page); dress(P); P.sheets = count(P); [1, -1].forEach((d) => { const n = near(P.id, d); if (n) open(n).catch(() => {}); }); }
     else surround();
     if (!again) o.onChapter?.(P);
   }
@@ -212,7 +213,7 @@ export function makeFlow(scroller, o) {
     const P = active; if (!P) return; held = null;
     if (!type.turned) { scroller.scrollBy({ top: d * (geo.H - geo.line * 3), behavior: calm() ? 'auto' : 'smooth' }); return; }
     const next = sheet + d;
-    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); const Q = await open(id); if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); know(); tell(); return; }
+    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); know(); tell(); return; }
     sheet = next; slide(P, to(P, sheet));
   }
   // A chapter on or back; the start or the end of this one.

@@ -25,24 +25,24 @@ A factual record of the work a previous designer completed on this assignment be
 
 ## Where the work stopped — last 14 actions
 
-- [06:03:07] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let a=fs.readFileSync('js/agents.js','utf8'); a=rep(a,"show(a, item && A.get(item) ? item : DEF[a], { reveal: true });","show(a, item && A.get(item) ? item : DEF[a], { reveal: !!(item && A. … [+270 chars]`
+- [06:03:07] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let a=fs.readFileSync('js/agents.js','utf8'); a=rep(a,"show(a, item && A.get(item) ? item : DEF[a], { reveal: true });","show(a, item && A.get(item) ? item : DEF[a], { reveal: !!(item && A. … [+270 chars]`
   ```
   ok
   ```
 - [06:04:39] WRITE `design/directions/04-illuminated/js/discovery.js` (12349 chars)
-- [06:05:07] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"if (e.key === 'ArrowDown' || e.key === 'j') {","if (e.key === 'ArrowDown') {"); d=rep(d,"if (e.key === 'ArrowUp' || e.key === 'k')  … [+6265 chars]`
+- [06:05:07] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"if (e.key === 'ArrowDown' || e.key === 'j') {","if (e.key === 'ArrowDown') {"); d=rep(d,"if (e.key === 'ArrowUp' || e.key === 'k')  … [+6265 chars]`
   ```
   [shot] design/directions/04-illuminated/work/d1.png
   ```
 - [06:05:07] LOOKED AT `design/directions/04-illuminated/work/d1.png`
-- [06:05:41] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"uy = un.y0 + (un.y1 - un.y0) * 0.46,","uy = un.y0 + (un.y1 - un.y0) * 0.3,"); d=rep(d,"const stem = G.bez(sx, sy, sx + (rnd() - 0.5 … [+2737 chars]`
+- [06:05:41] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"uy = un.y0 + (un.y1 - un.y0) * 0.46,","uy = un.y0 + (un.y1 - un.y0) * 0.3,"); d=rep(d,"const stem = G.bez(sx, sy, sx + (rnd() - 0.5 … [+2737 chars]`
   ```
   [shot] design/directions/04-illuminated/work/d2.png
   [shot] design/directions/04-illuminated/work/d3.png
   ```
 - [06:05:41] LOOKED AT `design/directions/04-illuminated/work/d2.png`
 - [06:05:42] LOOKED AT `design/directions/04-illuminated/work/d3.png`
-- [06:06:07] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"14, 0, dead ? 0.5 : 1, ag + (dead ? '-' : '#')]);","14, 0, 1, ag + (dead ? '~' : '#')]);\n if (dead) for (let k = 0; k < 7; k++) {  … [+713 chars]` ⚠ ERROR
+- [06:06:07] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"14, 0, dead ? 0.5 : 1, ag + (dead ? '-' : '#')]);","14, 0, 1, ag + (dead ? '~' : '#')]);\n if (dead) for (let k = 0; k < 7; k++) {  … [+713 chars]` ⚠ ERROR
   ```
   The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.
   ```
@@ -52,19 +52,19 @@ A factual record of the work a previous designer completed on this assignment be
 ## Chronological action log
 
 - [05:17:13] read `design/DIRECTION-BRIEF.md`
-- [05:17:14] RUN `cd /c/Users/abhin/.t3/projects/alexandria && ls -la && ls -R design | head -100 && cat package.json && cat .gitignore`
+- [05:17:14] RUN `cd ~/.t3/projects/alexandria && ls -la && ls -R design | head -100 && cat package.json && cat .gitignore`
   ```
   total 34
-  drwxr-xr-x 1 abhin 197609    0 Dec 14 19:39 .
-  drwxr-xr-x 1 abhin 197609    0 Dec 14 19:52 ..
-  drwxr-xr-x 1 abhin 197609    0 Dec 14 21:16 .git
-  -rw-r--r-- 1 abhin 197609   40 Dec 14 19:39 .gitignore
-  -rw-r--r-- 1 abhin 197609  113 Dec 14 19:34 README.md
-  drwxr-xr-x 1 abhin 197609    0 Dec 14 19:34 assets
-  drwxr-xr-x 1 abhin 197609    0 Dec 14 21:16 design
-  drwxr-xr-x 1 abhin 197609    0 Dec 14 19:39 node_modules
-  -rw-r--r-- 1 abhin 197609 4790 Dec 14 19:39 package-lock.json
-  -rw-r--r-- 1 abhin 197609  610 Dec 14 19:39 package.json
+  drwxr-xr-x 1 owner 197609    0 Dec 14 19:39 .
+  drwxr-xr-x 1 owner 197609    0 Dec 14 19:52 ..
+  drwxr-xr-x 1 owner 197609    0 Dec 14 21:16 .git
+  -rw-r--r-- 1 owner 197609   40 Dec 14 19:39 .gitignore
+  -rw-r--r-- 1 owner 197609  113 Dec 14 19:34 README.md
+  drwxr-xr-x 1 owner 197609    0 Dec 14 19:34 assets
+  drwxr-xr-x 1 owner 197609    0 Dec 14 21:16 design
+  drwxr-xr-x 1 owner 197609    0 Dec 14 19:39 node_modules
+  -rw-r--r-- 1 owner 197609 4790 Dec 14 19:39 package-lock.json
+  -rw-r--r-- 1 owner 197609  610 Dec 14 19:39 package.json
   design:
   BRIEF.md
   DIRECTION-BRIEF.md
@@ -102,7 +102,7 @@ A factual record of the work a previous designer completed on this assignment be
 - [05:17:16] read `design/BRIEF.md`
 - [05:17:16] read `design/shared/CORPUS.md`
 - [05:17:17] read `design/shared/fonts/README.md`
-- [05:17:20] RUN `cd /c/Users/abhin/.t3/projects/alexandria && grep -n "^#" design/research/02-historical-sources.md | head -80 && echo ---- && grep -n "^#" design/research/03-additional-influences.md | head -120 && wc -l design/research/*.md && cat design/shared/vendor/README.md | head -120 && ls design/tools && ls design/studies`
+- [05:17:20] RUN `cd ~/.t3/projects/alexandria && grep -n "^#" design/research/02-historical-sources.md | head -80 && echo ---- && grep -n "^#" design/research/03-additional-influences.md | head -120 && wc -l design/research/*.md && cat design/shared/vendor/README.md | head -120 && ls design/tools && ls design/studies`
   ```
   1:# 02 — Historical Sources: A Formal-Analysis Dossier
   11:## 1. Ernst Haeckel — the plate as argument for symmetry
@@ -139,7 +139,7 @@ A factual record of the work a previous designer completed on this assignment be
 - [05:17:23] read `design/research/02-historical-sources.md`
 - [05:17:23] read `design/research/03-additional-influences.md`
 - [05:17:24] read `design/research/03-additional-influences.md`
-- [05:17:25] RUN `cd /c/Users/abhin/.t3/projects/alexandria && node design/tools/shot.mjs 2>&1 | head -80; cat design/tools/serve.mjs | head -60`
+- [05:17:25] RUN `cd ~/.t3/projects/alexandria && node design/tools/shot.mjs 2>&1 | head -80; cat design/tools/serve.mjs | head -60`
   ```
   // shot.mjs — screenshot / interaction / video / fps capture for Alexandria prototypes.
   // Spins up its own ephemeral static server on the repo root and drives GPU-accelerated headless Edge.
@@ -157,7 +157,7 @@ A factual record of the work a previous designer completed on this assignment be
   //   --selector "css"       screenshot only this element
   //   --steps '<json>'       JSON array of steps, or a path to a .json file containing … [+1830 chars]
   ```
-- [05:17:29] RUN `cd /c/Users/abhin/.t3/projects/alexandria && sed -n 30,200p design/tools/shot.mjs`
+- [05:17:29] RUN `cd ~/.t3/projects/alexandria && sed -n 30,200p design/tools/shot.mjs`
   ```
   // Exit code is non-zero if the page threw an uncaught error (pageerror), so agents notice breakage.
   import fs from 'node:fs';
@@ -181,7 +181,7 @@ A factual record of the work a previous designer completed on this assignment be
   const scale = parseFloat(flags.scale || '1');
   const wait = parseInt(flags.wait || '1 … [+5422 chars]
   ```
-- [05:17:35] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump1.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA||ctx.ALEXANDRIA; const t=A.get('t-moby-dick-42'); console.log(Object.keys(t), t.title,t.label,t.short); con … [+735 chars]`
+- [05:17:35] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump1.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA||ctx.ALEXANDRIA; const t=A.get('t-moby-dick-42'); console.log(Object.keys(t), t.title,t.label,t.short); con … [+735 chars]`
   ```
   [
     'id',         'workId',
@@ -203,7 +203,7 @@ A factual record of the work a previous designer completed on this assignment be
     "paragraphs": [
      "With reference to the Polar bear, it may possibly be urged by him who would fain go still deeper into this matter, that it is not the whiteness, separately regarded, which heightens the intolerable hideousness of that brute; for, analysed, that heightened hideousness, it might be said, o … [+10474 chars]
   ```
-- [05:17:44] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump2.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA; const c=A.get('ms-unlit/07'); console.log(Object.keys(c), c.title,c.part,c.words,c.status,c.lastEdited,c.s … [+1034 chars]`
+- [05:17:44] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump2.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA; const c=A.get('ms-unlit/07'); console.log(Object.keys(c), c.title,c.part,c.words,c.status,c.lastEdited,c.s … [+1034 chars]`
   ```
   [
     'id',           'n',
@@ -218,7 +218,7 @@ A factual record of the work a previous designer completed on this assignment be
   By the second week of July the east side of Trosay was in ink. It ran down the right of the sheet from the Rubha in the north to the two skerries off the landing place, every point fixed from the theodolite stations, every figure in the water a depth he had hi
   The rest was pencil, and wes … [+16984 chars]
   ```
-- [05:23:05] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump3.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console,performance};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA; const t=A.get('t-moby-dick-42'); for(const b of [...t.blocks,...t.footnotes]){const bl=A.backl … [+1264 chars]`
+- [05:23:05] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump3.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console,performance};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA; const t=A.get('t-moby-dick-42'); for(const b of [...t.blocks,...t.footnotes]){const bl=A.backl … [+1264 chars]`
   ```
   t-moby-dick-42:3 cx-i-01:reads
   t-moby-dick-42:4 t-moby-dick-42:fn1:host
@@ -234,7 +234,7 @@ A factual record of the work a previous designer completed on this assignment be
   cx-i-01 | The sentence of concessions | t-moby-dick-42:3 0.95 
   cx-h-09 | Her marginal objections do not chiefly target consolation: of nine annotations of kind “obj … [+11414 chars]
   ```
-- [05:25:49] RUN `cd /c/Users/abhin/.t3/projects/alexandria && grep -o 'font-family: "[^"]*"' design/shared/fonts/fonts.css | sort | uniq -c | grep -E "Caslon|Alegreya|Fell|Brygada|Commit|Bricolage|Newsreader|Spectral|Plex" ; grep -n -A8 'font-family: "Libre Caslon Text"' design/shared/fonts/fonts.css | head -40; ls design/studies/typography/shots | head -30`
+- [05:25:49] RUN `cd ~/.t3/projects/alexandria && grep -o 'font-family: "[^"]*"' design/shared/fonts/fonts.css | sort | uniq -c | grep -E "Caslon|Alegreya|Fell|Brygada|Commit|Bricolage|Newsreader|Spectral|Plex" ; grep -n -A8 'font-family: "Libre Caslon Text"' design/shared/fonts/fonts.css | head -40; ls design/studies/typography/shots | head -30`
   ```
   2 font-family: "Alegreya"
         2 font-family: "Bricolage Grotesque"
@@ -258,7 +258,7 @@ A factual record of the work a previous designer completed on this assignment be
 - [05:29:15] WRITE `design/directions/04-illuminated/js/wash.js` (14158 chars)
 - [05:30:05] WRITE `design/directions/04-illuminated/js/grow.js` (10512 chars)
 - [05:32:31] WRITE `design/directions/04-illuminated/js/app.js` (17364 chars)
-- [05:32:38] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && python - <<'EOF' 2>/dev/null || node -e " const fs=require('fs');let s=fs.readFileSync('js/app.js','utf8'); s=s.replace(\"const R = ROUTE[name] || ROUTE.reader, rname = ROUTE[name] ? name : 'reader';\",\"let R = ROUTE[name] || ROUTE.reader, rname = ROUTE[name] ? name : 'reader';\\n if (!MX.surfaces[R.s]) { R = ROUTE.reader; rname = 'reader' … [+86 chars]`
+- [05:32:38] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && python - <<'EOF' 2>/dev/null || node -e " const fs=require('fs');let s=fs.readFileSync('js/app.js','utf8'); s=s.replace(\"const R = ROUTE[name] || ROUTE.reader, rname = ROUTE[name] ? name : 'reader';\",\"let R = ROUTE[name] || ROUTE.reader, rname = ROUTE[name] ? name : 'reader';\\n if (!MX.surfaces[R.s]) { R = ROUTE.reader; rname = 'reader' … [+86 chars]`
   ```
   ok
   ```
@@ -266,24 +266,24 @@ A factual record of the work a previous designer completed on this assignment be
 - [05:33:51] WRITE `design/directions/04-illuminated/css/base.css` (5912 chars)
 - [05:37:11] WRITE `design/directions/04-illuminated/js/reader.js` (31665 chars)
 - [05:38:15] WRITE `design/directions/04-illuminated/css/plate.css` (16165 chars)
-- [05:38:20] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && mkdir -p shots work && cat > js/studio.js <<'EOF' (function(){ const MX=window.MX; MX.register('plate',{ init(root){ root.innerHTML='<div class="face face-studio"></div><div class="face face-reader"></div>'; MX.Reader.init(root.querySelector('.face-reader')); }, enter(p,info){ MX.Reader.enter(p,info); }, retheme(){ MX.Reader.retheme(); }, r … [+432 chars]`
+- [05:38:20] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && mkdir -p shots work && cat > js/studio.js <<'EOF' (function(){ const MX=window.MX; MX.register('plate',{ init(root){ root.innerHTML='<div class="face face-studio"></div><div class="face face-reader"></div>'; MX.Reader.init(root.querySelector('.face-reader')); }, enter(p,info){ MX.Reader.enter(p,info); }, retheme(){ MX.Reader.retheme(); }, r … [+432 chars]`
   ```
   [shot] design/directions/04-illuminated/work/r1.png
   ```
 - [05:38:26] LOOKED AT `design/directions/04-illuminated/work/r1.png`
-- [05:39:17] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let s=fs.readFileSync('js/wash.js','utf8'); s=s.replace("float tooth(vec2 p){ return fbm(p*.42)*.62 + vnoise(p*1.9)*.38; }", "float fbm3(vec2 p){ return (vnoise(p)*.5+vnoise(p*2.03+vec2(17.1,9.2))*.3+vnoise(p*4.1+vec2(3.3,41.7))*.2); }\n float tooth(vec2 p){ return fbm3(p*.21)*.66 + vnoise(p*.93+vec2(7 … [+601 chars]`
+- [05:39:17] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let s=fs.readFileSync('js/wash.js','utf8'); s=s.replace("float tooth(vec2 p){ return fbm(p*.42)*.62 + vnoise(p*1.9)*.38; }", "float fbm3(vec2 p){ return (vnoise(p)*.5+vnoise(p*2.03+vec2(17.1,9.2))*.3+vnoise(p*4.1+vec2(3.3,41.7))*.2); }\n float tooth(vec2 p){ return fbm3(p*.21)*.66 + vnoise(p*.93+vec2(7 … [+601 chars]`
   ```
   (Bash completed with no output)
   ```
 - [05:39:40] EDIT `design/directions/04-illuminated/js/reader.js`: ` const sx = (k, y) => stemX + 12 * Math.sin(y / (210 + k * 37) + k * 2.1) + 6 * Math.si … [+35 chars]` → ` const ph = (k, y) => y / (78 + k * 11) + k * 1.9; const sx = (k, y) => stemX + (k - 2) * 5 + 17 * Math.sin(ph(k, y)) + 7 * Math.sin( … [+218 chars]`
 - [05:39:53] EDIT `design/directions/04-illuminated/js/reader.js`: ` const cx = stemX - 86 + k * 34 + (rnd() - 0.5) * 8, cy = head.y0 + 6 + (k % 2) * 30 … [+1235 chars]` → ` const CR = [[-178, 40], [-104, -8], [-34, 34], [40, -14], [98, 30]][k] || [0, 0]; const cx = stemX + CR[0] * Math.min(1, noteW / … [+1461 chars]`
 - [05:40:12] EDIT `design/directions/04-illuminated/js/reader.js`: ` for (const cr of crowns) { const b = el('button', 'cp' + (R.only === cr.c.letter ? ' o … [+1857 chars]` → ` for (const cr of crowns) { const b = el('button', 'cp' + (R.only === cr.c.letter ? ' on' : ''), `<b style="color:var(--p${cr.c.pig})">${ … [+2051 chars]`
-- [05:40:16] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let s=fs.readFileSync('js/reader.js','utf8'); s=s.replace("col.x0 - 12, g._ay + 2, 2.2, 1.6, g.agent, { dot: true, gap: 5.2 }","col.x0 - 12, g._ay + 2, 3, 2.2, g.agent, { dot: true, gap: 6.5 }"); // shoot uses sw s=s.replace("pts.push(R.sx(k, yy), yy, (1.7 - 1.3 * ((yy - R.geo.col.y0) / span)) * (0.88  … [+429 chars]`
+- [05:40:16] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let s=fs.readFileSync('js/reader.js','utf8'); s=s.replace("col.x0 - 12, g._ay + 2, 2.2, 1.6, g.agent, { dot: true, gap: 5.2 }","col.x0 - 12, g._ay + 2, 3, 2.2, g.agent, { dot: true, gap: 6.5 }"); // shoot uses sw s=s.replace("pts.push(R.sx(k, yy), yy, (1.7 - 1.3 * ((yy - R.geo.col.y0) / span)) * (0.88  … [+429 chars]`
   ```
   [shot] design/directions/04-illuminated/work/r2.png
   ```
 - [05:40:22] LOOKED AT `design/directions/04-illuminated/work/r2.png`
-- [05:40:34] RUN `cd /c/Users/abhin/.t3/projects/alexandria && node design/tools/shot.mjs "design/directions/04-illuminated/index.html#reader" design/directions/04-illuminated/work/r3-2x.png --wait 2500 --scale 2 --steps '[{"eval":"MX.Reader.scroller.scrollTop=2050"},{"wait":900}]' 2>&1 | tail -5 && node design/tools/shot.mjs "design/directions/04-illuminated/index.html#reader" design/directions/04-illuminated/work/r3-night.png --wait … [+102 chars]`
+- [05:40:34] RUN `cd ~/.t3/projects/alexandria && node design/tools/shot.mjs "design/directions/04-illuminated/index.html#reader" design/directions/04-illuminated/work/r3-2x.png --wait 2500 --scale 2 --steps '[{"eval":"MX.Reader.scroller.scrollTop=2050"},{"wait":900}]' 2>&1 | tail -5 && node design/tools/shot.mjs "design/directions/04-illuminated/index.html#reader" design/directions/04-illuminated/work/r3-night.png --wait … [+102 chars]`
   ```
   [eval] 2050
   [shot] design/directions/04-illuminated/work/r3-2x.png
@@ -293,7 +293,7 @@ A factual record of the work a previous designer completed on this assignment be
 - [05:40:46] LOOKED AT `design/directions/04-illuminated/work/r3-2x.png`
 - [05:40:47] LOOKED AT `design/directions/04-illuminated/work/r3-night.png`
 - [05:42:53] WRITE `design/directions/04-illuminated/js/summon.js` (18020 chars)
-- [05:43:07] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let s=fs.readFileSync('js/reader.js','utf8'); s=s.replace("R.retheme = function () { if (R.model) { R.paper.repaint(); } };","R.retheme = function () { if (R.model) { R.paper.repaint(); MX.Summon.retheme(); } };"); s=s.replace(" R.key = function (e, typing) {\n if (typing) return false;"," R.key = func … [+1681 chars]`
+- [05:43:07] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let s=fs.readFileSync('js/reader.js','utf8'); s=s.replace("R.retheme = function () { if (R.model) { R.paper.repaint(); } };","R.retheme = function () { if (R.model) { R.paper.repaint(); MX.Summon.retheme(); } };"); s=s.replace(" R.key = function (e, typing) {\n if (typing) return false;"," R.key = func … [+1681 chars]`
   ```
   [shot] design/directions/04-illuminated/work/s0.png
   [shot] design/directions/04-illuminated/work/s1a.png
@@ -301,7 +301,7 @@ A factual record of the work a previous designer completed on this assignment be
   ```
 - [05:43:25] LOOKED AT `design/directions/04-illuminated/work/s1a.png`
 - [05:43:26] LOOKED AT `design/directions/04-illuminated/work/s1.png`
-- [05:44:14] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump4.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console,performance};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA; const c=A.get('ms-unlit/07'); c.text.forEach((p,i)=>console.log(i,p.length,p.slice(0,90))); co … [+668 chars]`
+- [05:44:14] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump4.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console,performance};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA; const c=A.get('ms-unlit/07'); c.text.forEach((p,i)=>console.log(i,p.length,p.slice(0,90))); co … [+668 chars]`
   ```
   0 641 The paper had come from Maidstone in a tin tube, and since Oban it had lived under the bun
   1 439 By the second week of July the east side of Trosay was in ink. It ran down the right of th
@@ -315,22 +315,22 @@ A factual record of the work a previous designer completed on this assignment be
   9 110 Garrow said nothing. The ink was nearly the right black; he tried it on the  … [+6095 chars]
   ```
 - [05:45:58] WRITE `design/directions/04-illuminated/js/studio.js` (20203 chars)
-- [05:46:12] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let s=fs.readFileSync('js/summon.js','utf8'); s=s.replace("if (sc.bite && o.onBite && !o.varnished) o.onBite(sc.bite, S);","const bite = sc.bite || (o.biteFor && o.biteFor(sc)); if (bite && o.onBite && !o.varnished) o.onBite(bite, S);"); s=s.replace("if (o.onBusy) o.onBusy(true);","if (o.onBusy) o.onBu … [+1841 chars]`
+- [05:46:12] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let s=fs.readFileSync('js/summon.js','utf8'); s=s.replace("if (sc.bite && o.onBite && !o.varnished) o.onBite(sc.bite, S);","const bite = sc.bite || (o.biteFor && o.biteFor(sc)); if (bite && o.onBite && !o.varnished) o.onBite(bite, S);"); s=s.replace("if (o.onBusy) o.onBusy(true);","if (o.onBusy) o.onBu … [+1841 chars]`
   ```
   [pageerror] Cannot read properties of undefined (reading 'find')
   [shot] design/directions/04-illuminated/work/st1.png
   ```
-- [05:46:22] RUN `cd /c/Users/abhin/.t3/projects/alexandria && node design/tools/shot.mjs "design/directions/04-illuminated/index.html#reader" - --wait 1500 --steps '[{"eval":"(()=>{try{MX.Studio.open(\"ms-unlit/07\");return \"ok\"}catch(e){return e.stack.split(\"\\n\").slice(0,4).join(\" | \")}})()"}]' 2>&1 | tail -5`
+- [05:46:22] RUN `cd ~/.t3/projects/alexandria && node design/tools/shot.mjs "design/directions/04-illuminated/index.html#reader" - --wait 1500 --steps '[{"eval":"(()=>{try{MX.Studio.open(\"ms-unlit/07\");return \"ok\"}catch(e){return e.stack.split(\"\\n\").slice(0,4).join(\" | \")}})()"}]' 2>&1 | tail -5`
   ```
   [pageerror] Cannot read properties of undefined (reading 'find')
   [eval] "TypeError: Cannot read properties of undefined (reading 'find') |     at render (http://127.0.0.1:57548/design/directions/04-illuminated/js/studio.js:20:51) |     at Object.open (http://127.0.0.1:57548/design/directions/04-illuminated/js/studio.js:168:60) |     at eval (eval at evaluate (:377:30), <anonymous>:1:21)"
   ```
-- [05:46:30] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let t=fs.readFileSync('js/studio.js','utf8'); t=t.replace("St.ch = e.item; St.ms = e.parent; St.chapterId = e.id;","St.ch = e.item; St.ms = A.get(e.item.manuscriptId); St.chapterId = e.id;"); fs.writeFileSync('js/studio.js',t); EOF cd ../../.. && node design/tools/shot.mjs "design/directions/04-illumin … [+96 chars]`
+- [05:46:30] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let t=fs.readFileSync('js/studio.js','utf8'); t=t.replace("St.ch = e.item; St.ms = e.parent; St.chapterId = e.id;","St.ch = e.item; St.ms = A.get(e.item.manuscriptId); St.chapterId = e.id;"); fs.writeFileSync('js/studio.js',t); EOF cd ../../.. && node design/tools/shot.mjs "design/directions/04-illumin … [+96 chars]`
   ```
   [shot] design/directions/04-illuminated/work/st1.png
   ```
 - [05:46:36] LOOKED AT `design/directions/04-illuminated/work/st1.png`
-- [05:46:46] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let c=fs.readFileSync('css/plate.css','utf8'); c=c.replace(".chaps { position: absolute; }",".chaps { position: absolute; right: 12px; top: 50%; width: 62px; z-index: 3; }"); c=c.replace(".chaps a { position: absolute; left: 0; height: 9px; display: block; }",".chaps a { position: absolute; right: 0; h … [+631 chars]`
+- [05:46:46] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let c=fs.readFileSync('css/plate.css','utf8'); c=c.replace(".chaps { position: absolute; }",".chaps { position: absolute; right: 12px; top: 50%; width: 62px; z-index: 3; }"); c=c.replace(".chaps a { position: absolute; left: 0; height: 9px; display: block; }",".chaps a { position: absolute; right: 0; h … [+631 chars]`
   ```
   [eval] 1500
   [shot] design/directions/04-illuminated/work/st2.png
@@ -339,7 +339,7 @@ A factual record of the work a previous designer completed on this assignment be
   ```
 - [05:47:08] LOOKED AT `design/directions/04-illuminated/work/st2.png`
 - [05:47:09] LOOKED AT `design/directions/04-illuminated/work/st3.png`
-- [05:47:49] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump5.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console,performance};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA; const W=A.works;console.log(W.length, W.reduce((s,w)=>s+w.spineMm,0), Math.max(...W.map(w=>w.h … [+782 chars]`
+- [05:47:49] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump5.cjs" <<'EOF' const fs=require('fs');const vm=require('vm'); const src=fs.readFileSync(process.argv[2],'utf8'); const ctx={window:{},console,performance};ctx.window.window=ctx.window;vm.createContext(ctx); vm.runInContext(src,ctx); const A=ctx.window.ALEXANDRIA; const W=A.works;console.log(W.length, W.reduce((s,w)=>s+w.spineMm,0), Math.max(...W.map(w=>w.h … [+782 chars]`
   ```
   89 2494 333 174 72
   Moby-Dick|225x44|rereading|4|212|2011|#e7dfcc|1|4
@@ -361,16 +361,16 @@ A factual record of the work a previous designer completed on this assignment be
   D … [+4040 chars]
   ```
 - [05:49:17] WRITE `design/directions/04-illuminated/js/library.js` (14235 chars)
-- [05:49:48] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let a=fs.readFileSync('js/app.js','utf8'); a=a.replace(" for (const [k, list] of by) {\n const m ="," for (const [k, list] of by) {\n if (k[0] === 'x' && k[1] === '#') { const c = [1, 3, 5].map((i) => Math.min(0.97, parseInt(k.slice(i + 1, i + 3), 16) / 255)); out.push({ color: c, night: c.map((v) => v … [+6703 chars]`
+- [05:49:48] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let a=fs.readFileSync('js/app.js','utf8'); a=a.replace(" for (const [k, list] of by) {\n const m ="," for (const [k, list] of by) {\n if (k[0] === 'x' && k[1] === '#') { const c = [1, 3, 5].map((i) => Math.min(0.97, parseInt(k.slice(i + 1, i + 3), 16) / 255)); out.push({ color: c, night: c.map((v) => v … [+6703 chars]`
   ```
   [shot] design/directions/04-illuminated/work/l1.png
   ```
 - [05:49:54] LOOKED AT `design/directions/04-illuminated/work/l1.png`
-- [05:51:07] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let l=fs.readFileSync('js/library.js','utf8'); l=l.replace("ground = Math.round(H * 0.655), x0 = 150;","ground = Math.round(H * 0.635), x0 = 150;"); l=l.replace("let lastKey = null;","let lastKey = null, lastYrX = -99;"); l=l.replace("const y = el('div', 'yr', key); y.style.left = x + 'px'; y.style.top … [+1548 chars]`
+- [05:51:07] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let l=fs.readFileSync('js/library.js','utf8'); l=l.replace("ground = Math.round(H * 0.655), x0 = 150;","ground = Math.round(H * 0.635), x0 = 150;"); l=l.replace("let lastKey = null;","let lastKey = null, lastYrX = -99;"); l=l.replace("const y = el('div', 'yr', key); y.style.left = x + 'px'; y.style.top … [+1548 chars]`
   ```
   (Bash completed with no output)
   ```
-- [05:52:53] RUN `cd /c/Users/abhin/.t3/projects/alexandria && wc -l design/directions/04-illuminated/js/*.js design/directions/04-illuminated/css/*.css design/directions/04-illuminated/index.html && node design/tools/shot.mjs "design/directions/04-illuminated/index.html#library" design/directions/04-illuminated/work/l2.png --wait 2500`
+- [05:52:53] RUN `cd ~/.t3/projects/alexandria && wc -l design/directions/04-illuminated/js/*.js design/directions/04-illuminated/css/*.css design/directions/04-illuminated/index.html && node design/tools/shot.mjs "design/directions/04-illuminated/index.html#library" design/directions/04-illuminated/work/l2.png --wait 2500`
   ```
   1 design/directions/04-illuminated/js/agents.js
      244 design/directions/04-illuminated/js/app.js
@@ -398,7 +398,7 @@ A factual record of the work a previous designer completed on this assignment be
 - [05:53:08] read `design/directions/04-illuminated/css/surfaces.css`
 - [05:53:08] read `design/directions/04-illuminated/css/base.css`
 - [05:53:09] read `design/directions/04-illuminated/index.html`
-- [05:53:15] RUN `cd /c/Users/abhin/.t3/projects/alexandria && ls design/shared/ && node -e " global.window=global;require('./design/shared/corpus.all.js');const A=window.ALEXANDRIA; console.log(Object.keys(A)); const h=A.memory||A.humanMemory; console.log('mem', Array.isArray(h)?h.length:Object.keys(h)); const hm=(Array.isArray(h)?h:h.entries); console.log(JSON.stringify(hm.find(x=>x.id==='h-2019-03-17'),null,1).slice(0,3000)); const … [+169 chars]` ⚠ ERROR
+- [05:53:15] RUN `cd ~/.t3/projects/alexandria && ls design/shared/ && node -e " global.window=global;require('./design/shared/corpus.all.js');const A=window.ALEXANDRIA; console.log(Object.keys(A)); const h=A.memory||A.humanMemory; console.log('mem', Array.isArray(h)?h.length:Object.keys(h)); const hm=(Array.isArray(h)?h:h.entries); console.log(JSON.stringify(hm.find(x=>x.id==='h-2019-03-17'),null,1).slice(0,3000)); const … [+169 chars]` ⚠ ERROR
   ```
   Exit code 1
   CORPUS.md
@@ -431,7 +431,7 @@ A factual record of the work a previous designer completed on this assignment be
       at evalTypeScript (node:internal/process/execution:291:3)
       at node:internal/main/eva … [+33 chars]
   ```
-- [05:53:21] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump6.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); const hm=A.memories; console.log('memories', hm.length, cut(hm.find(x=>x.id==='h-2019-03-17'),2600)); const kinds={};hm.forEach(e=>kinds[e.kind]=(kinds[e.kind]||0)+1);console.log(kinds); const cv=hm.find(x=>x.tu … [+389 chars]`
+- [05:53:21] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump6.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); const hm=A.memories; console.log('memories', hm.length, cut(hm.find(x=>x.id==='h-2019-03-17'),2600)); const kinds={};hm.forEach(e=>kinds[e.kind]=(kinds[e.kind]||0)+1);console.log(kinds); const cv=hm.find(x=>x.tu … [+389 chars]`
   ```
   memories 93 {
    "id": "h-2019-03-17",
@@ -443,7 +443,7 @@ A factual record of the work a previous designer completed on this assignment be
     "What I want to get down before it goes. On the plateau between about eleven and two there was no horizon. Snow and sky were one surface. I could not tell whether the ground in front of me went up or down until my foot found out. Kirsty walked ahead on a bearing and I watched her back, and when she got more than thirty yards off she didn’t get smaller, she just hung there, a dark mark with nothing behind it to say how far. Like a figure on a chart. A sounding. One number in the middle of the white telling you that somebody has been here and this is all they brought back.",
     "It did not feel empty. That’s the thing. It felt like too … [+2544 chars]
   ```
-- [05:53:27] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump7.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); const hm=A.memories; console.log('words', hm.map(e=>e.words).sort((a,b)=>a-b).join(' ')); console.log('voices', [...new Set(hm.map(e=>e.voice))], 'with', [...new Set(hm.map(e=>e.with))]); const c=hm.find(x=>x.ki … [+593 chars]`
+- [05:53:27] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump7.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); const hm=A.memories; console.log('words', hm.map(e=>e.words).sort((a,b)=>a-b).join(' ')); console.log('voices', [...new Set(hm.map(e=>e.voice))], 'with', [...new Set(hm.map(e=>e.with))]); const c=hm.find(x=>x.ki … [+593 chars]`
   ```
   words 12 13 17 28 31 31 32 35 35 36 39 39 41 42 44 45 45 47 48 49 49 49 50 52 53 53 53 54 55 55 56 57 57 57 58 58 59 60 61 61 61 62 63 63 64 64 65 66 66 69 70 70 70 70 71 72 72 75 76 78 83 84 84 84 84 85 85 89 91 93 94 97 100 102 105 110 110 111 117 123 127 128 134 138 151 157 175 180 196 206 214 223 238
   voices [ 'human', 'correspondent' ] with [
@@ -472,7 +472,7 @@ A factual record of the work a previous designer completed on this assignment be
      "who": "ines",
      "text": "You have had two days with fifteen years of me. Before you say anything clever: what do yo … [+9537 chars]
   ```
-- [05:53:46] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && grep -n -i "counterproof\|correspond" DESIGN.md | head -20; grep -n "^## \|^### " DESIGN.md; wc -w DESIGN.md`
+- [05:53:46] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && grep -n -i "counterproof\|correspond" DESIGN.md | head -20; grep -n "^## \|^### " DESIGN.md; wc -w DESIGN.md`
   ```
   66:| **A correspondent** | *Counterproof* — an offset from someone else's wet sheet | slate ink, paler, set off by a dotted fold | Libre Caslon italic head, roman body | pale, labelled "received" |
   137:along the foot (book in type, her chapter and her journal in relief, a letter as counterproof); their
@@ -491,7 +491,7 @@ A factual record of the work a previous designer completed on this assignment be
   187:## 10. Composition, text … [+124 chars]
   ```
 - [05:53:48] read `design/directions/04-illuminated/DESIGN.md`
-- [05:53:53] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump8.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); for (const ag of A.agents){ console.log('AGENT', ag.id, Object.keys(ag)); for (const k of Object.keys(ag)) { const v=ag[k]; if(Array.isArray(v)) console.log(' ',k,v.length, v[0]&&typeof v[0]==='object'?Object.ke … [+675 chars]` ⚠ ERROR
+- [05:53:53] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump8.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); for (const ag of A.agents){ console.log('AGENT', ag.id, Object.keys(ag)); for (const k of Object.keys(ag)) { const v=ag[k]; if(Array.isArray(v)) console.log(' ',k,v.length, v[0]&&typeof v[0]==='object'?Object.ke … [+675 chars]` ⚠ ERROR
   ```
   Exit code 1
   AGENT claude [
@@ -525,7 +525,7 @@ A factual record of the work a previous designer completed on this assignment be
     since 2025-03-02
     self I work from the text and its history. Give me a word and I will return every place it occurs, the commit in which  … [+1938 chars]
   ```
-- [05:53:58] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump8.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); const c=A.agents[0], m=c.memory; console.log('manner',cut(c.manner,600)); for (const k of Object.keys(m)) console.log(k, m[k].length, Object.keys(m[k][0]).join(',')); console.log(cut(m.hypotheses[0],3200)); cons … [+742 chars]`
+- [05:53:58] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump8.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); const c=A.agents[0], m=c.memory; console.log('manner',cut(c.manner,600)); for (const k of Object.keys(m)) console.log(k, m[k].length, Object.keys(m[k][0]).join(',')); console.log(cut(m.hypotheses[0],3200)); cons … [+742 chars]`
   ```
   manner [
    "asks what a passage is doing",
@@ -553,7 +553,7 @@ A factual record of the work a previous designer completed on this assignment be
      "ref": "ms-datum/13",
      "note": "Four attempts; commit message  … [+7423 chars]
   ```
-- [05:54:04] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump9.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); console.log(cut(A.get('cl-h-03'),2000)); console.log(cut(A.get('ag-h-04'),1400)); const d=A.discoveries; console.log('disc', d.length, [...new Set(d.flatMap(x=>Object.keys(x)))]); console.log(cut(d[0],3500)); co … [+326 chars]`
+- [05:54:04] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump9.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const cut=(o,n=1800)=>JSON.stringify(o,null,1).slice(0,n); console.log(cut(A.get('cl-h-03'),2000)); console.log(cut(A.get('ag-h-04'),1400)); const d=A.discoveries; console.log('disc', d.length, [...new Set(d.flatMap(x=>Object.keys(x)))]); console.log(cut(d[0],3500)); co … [+326 chars]`
   ```
   {
    "id": "cl-h-03",
@@ -594,7 +594,7 @@ A factual record of the work a previous designer completed on this assignment be
      "confidence": 0.15,
      "note": "Rejected by her, with a reason I accept: the timing has a … [+8164 chars]
   ```
-- [05:54:12] RUN `cd /c/Users/abhin/.t3/projects/alexandria && grep -n -i -A28 "makeGraph" design/shared/CORPUS.md | head -90; cat > "$TEMP/dump10.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const g=A.makeGraph({nodes:5000,seed:7}); console.log(Object.keys(g), g.nodes.length, g.edges.length); console.log(JSON.stringify(g.nodes.slice(0,3)), JSON.stringify(g.nodes[2500]), JSON.stringify(g.nodes[ … [+1043 chars]`
+- [05:54:12] RUN `cd ~/.t3/projects/alexandria && grep -n -i -A28 "makeGraph" design/shared/CORPUS.md | head -90; cat > "$TEMP/dump10.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; const g=A.makeGraph({nodes:5000,seed:7}); console.log(Object.keys(g), g.nodes.length, g.edges.length); console.log(JSON.stringify(g.nodes.slice(0,3)), JSON.stringify(g.nodes[2500]), JSON.stringify(g.nodes[ … [+1043 chars]`
   ```
   22:| `graph.js` | ~65 KB | `ALEXANDRIA.makeGraph()` and `ALEXANDRIA.graphToTyped()`. |
   23-| `corpus.all.js` | ~670 KB | The two above, concatenated. |
@@ -616,7 +616,7 @@ A factual record of the work a previous designer completed on this assignment be
   ```
 - [05:54:15] read `design/directions/04-illuminated/js/reader.js`
 - [05:54:16] read `design/directions/04-illuminated/css/plate.css`
-- [05:54:56] RUN `cd /c/Users/abhin/.t3/projects/alexandria && cat > "$TEMP/dump11.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; for (const id of ['h-2019-03-17','h-2026-12-14','h-2013-01-13']) { console.log(id); for (const b of A.backlinks(id)) console.log(' ', JSON.stringify(b), '|', A.typeOf(b.from), '|', A.label(b.from)); for (const l of A.get(id).links) console.log(' ->', l, A.typeOf(l), '| … [+424 chars]`
+- [05:54:56] RUN `cd ~/.t3/projects/alexandria && cat > "$TEMP/dump11.cjs" <<'EOF' global.window=global;require(process.argv[2]);const A=window.ALEXANDRIA; for (const id of ['h-2019-03-17','h-2026-12-14','h-2013-01-13']) { console.log(id); for (const b of A.backlinks(id)) console.log(' ', JSON.stringify(b), '|', A.typeOf(b.from), '|', A.label(b.from)); for (const l of A.get(id).links) console.log(' ->', l, A.typeOf(l), '| … [+424 chars]`
   ```
   h-2019-03-17
      {"from":"a-014","rel":"link"} | annotation | crossref, 19 Mar 2019 — “no shadow of tree or twig to break the fixed…”
@@ -630,17 +630,17 @@ A factual record of the work a previous designer completed on this assignment be
      {"from":"ag-h-01","rel":"eviden … [+4320 chars]
   ```
 - [05:57:02] WRITE `design/directions/04-illuminated/js/memory.js` (17567 chars)
-- [05:57:47] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let c=fs.readFileSync('css/surfaces.css','utf8'); c=c.replace("/* todo */\n",""); c=c.replace(".l-head { position: absolute; left: 150px; top: 44px; pointer-events: none; }",".l-head { position: absolute; left: 150px; top: 30px; pointer-events: none; display: grid; grid-template-columns: auto auto; col … [+7101 chars]`
+- [05:57:47] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let c=fs.readFileSync('css/surfaces.css','utf8'); c=c.replace("/* todo */\n",""); c=c.replace(".l-head { position: absolute; left: 150px; top: 44px; pointer-events: none; }",".l-head { position: absolute; left: 150px; top: 30px; pointer-events: none; display: grid; grid-template-columns: auto auto; col … [+7101 chars]`
   ```
   [shot] design/directions/04-illuminated/work/m1.png
   ```
 - [05:57:47] LOOKED AT `design/directions/04-illuminated/work/m1.png`
-- [05:58:20] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let m=fs.readFileSync('js/memory.js','utf8'); const rep=(a,b)=>{ if(!m.includes(a)) throw new Error('missing: '+a.slice(0,60)); m=m.replace(a,b); }; rep("const col = rel(M.plate.getBoundingClientRect()), bodyR","const col = rel(M.plate.getBoundingClientRect()); col.y1 = rel($('.m-foot', M.plate).getBou … [+1824 chars]`
+- [05:58:20] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let m=fs.readFileSync('js/memory.js','utf8'); const rep=(a,b)=>{ if(!m.includes(a)) throw new Error('missing: '+a.slice(0,60)); m=m.replace(a,b); }; rep("const col = rel(M.plate.getBoundingClientRect()), bodyR","const col = rel(M.plate.getBoundingClientRect()); col.y1 = rel($('.m-foot', M.plate).getBou … [+1824 chars]`
   ```
   106:    const n0 = M.nodeAt, tx = col.x1 + 58, ty = col.y0 + 6;
   138:    M.model = { width: W, height: H, seed: 9, plates: [{ x0: col.x0 - 62, y0: col.y0 - 40, x1: col.x1 + 30, y1: col.y1 + 44 }], calm: [{ x0: col.x0 - 12, y0: col.y0 - 14, x1: col.x1 + 8, y1: col.y1 + 16 }], blobs, strokes, under: ruled };
   ```
-- [05:58:25] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let m=fs.readFileSync('js/memory.js','utf8'); m=m.replace("col.y1 = rel($('.m-foot', M.plate).getBoundingClientRect()).y1;","col.y1 = rel($('.m-foot', M.plate).getBoundingClientRect()).y1; col.y0 = rel($('.m-date', M.plate).getBoundingClientRect()).y0;"); fs.writeFileSync('js/memory.js',m); EOF cd /c/U … [+339 chars]`
+- [05:58:25] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let m=fs.readFileSync('js/memory.js','utf8'); m=m.replace("col.y1 = rel($('.m-foot', M.plate).getBoundingClientRect()).y1;","col.y1 = rel($('.m-foot', M.plate).getBoundingClientRect()).y1; col.y0 = rel($('.m-date', M.plate).getBoundingClientRect()).y0;"); fs.writeFileSync('js/memory.js',m); EOF cd /c/U … [+339 chars]`
   ```
   [shot] design/directions/04-illuminated/work/m2.png
   [shot] design/directions/04-illuminated/work/m3.png
@@ -648,12 +648,12 @@ A factual record of the work a previous designer completed on this assignment be
 - [05:58:26] LOOKED AT `design/directions/04-illuminated/work/m2.png`
 - [05:58:26] LOOKED AT `design/directions/04-illuminated/work/m3.png`
 - [06:00:54] WRITE `design/directions/04-illuminated/js/agents.js` (13241 chars)
-- [06:02:07] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let a=fs.readFileSync('js/agents.js','utf8'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; a=rep(a,'data-c="${h.confidence}">','data-c="${h.confidence}" style="--c:${h.confidence}">'); a=rep(a,'<div class="wedge">${Array.from({ length … [+8878 chars]`
+- [06:02:07] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let a=fs.readFileSync('js/agents.js','utf8'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; a=rep(a,'data-c="${h.confidence}">','data-c="${h.confidence}" style="--c:${h.confidence}">'); a=rep(a,'<div class="wedge">${Array.from({ length … [+8878 chars]`
   ```
   [shot] design/directions/04-illuminated/work/a1.png
   ```
 - [06:02:08] LOOKED AT `design/directions/04-illuminated/work/a1.png`
-- [06:02:22] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let a=fs.readFileSync('js/agents.js','utf8'); a=a.replace("plates: [], calm: [], blobs, strokes, under: ruled };\n Ag.paper.set","plates: [], calm: [{ x0: p.x0 + 26, y0: p.y0 + 26, x1: p.x1 - 26, y1: p.y1 - 26 }], blobs, strokes, under: ruled };\n Ag.paper.set"); fs.writeFileSync('js/agents.js',a); EOF … [+37 chars]`
+- [06:02:22] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); let a=fs.readFileSync('js/agents.js','utf8'); a=a.replace("plates: [], calm: [], blobs, strokes, under: ruled };\n Ag.paper.set","plates: [], calm: [{ x0: p.x0 + 26, y0: p.y0 + 26, x1: p.x1 - 26, y1: p.y1 - 26 }], blobs, strokes, under: ruled };\n Ag.paper.set"); fs.writeFileSync('js/agents.js',a); EOF … [+37 chars]`
   ```
   9:     sheet:[r,g,b], plates:[{x0,y0,x1,y1,tone:[r,g,b]}], calm:[{x0,y0,x1,y1}],
   57:    float calm=0.;
@@ -667,7 +667,7 @@ A factual record of the work a previous designer completed on this assignment be
   197:    gl.uniform4fv(U.paper.uCalm, cr); gl.uniform1i(U.paper.uNC, calm.length);
   ```
 - [06:02:24] read `design/directions/04-illuminated/js/wash.js`
-- [06:02:37] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let p=fs.readFileSync('js/app.js','utf8'); p=rep(p,"const m = /^([a-z]+)([~+\\-#=]?)$/.exec(k) || [0, 'a', ''];\n const pig = m[1], st = m[2] === '#' ? '#' + pig : m[2];","const m = /^([a-z … [+1257 chars]`
+- [06:02:37] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let p=fs.readFileSync('js/app.js','utf8'); p=rep(p,"const m = /^([a-z]+)([~+\\-#=]?)$/.exec(k) || [0, 'a', ''];\n const pig = m[1], st = m[2] === '#' ? '#' + pig : m[2];","const m = /^([a-z … [+1257 chars]`
   ```
   [shot] design/directions/04-illuminated/work/a2.png
   [shot] design/directions/04-illuminated/work/a3.png
@@ -676,24 +676,24 @@ A factual record of the work a previous designer completed on this assignment be
 - [06:02:37] LOOKED AT `design/directions/04-illuminated/work/a2.png`
 - [06:02:38] LOOKED AT `design/directions/04-illuminated/work/a3.png`
 - [06:02:38] LOOKED AT `design/directions/04-illuminated/work/a4.png`
-- [06:03:07] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let a=fs.readFileSync('js/agents.js','utf8'); a=rep(a,"show(a, item && A.get(item) ? item : DEF[a], { reveal: true });","show(a, item && A.get(item) ? item : DEF[a], { reveal: !!(item && A. … [+270 chars]`
+- [06:03:07] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let a=fs.readFileSync('js/agents.js','utf8'); a=rep(a,"show(a, item && A.get(item) ? item : DEF[a], { reveal: true });","show(a, item && A.get(item) ? item : DEF[a], { reveal: !!(item && A. … [+270 chars]`
   ```
   ok
   ```
 - [06:04:39] WRITE `design/directions/04-illuminated/js/discovery.js` (12349 chars)
-- [06:05:07] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"if (e.key === 'ArrowDown' || e.key === 'j') {","if (e.key === 'ArrowDown') {"); d=rep(d,"if (e.key === 'ArrowUp' || e.key === 'k')  … [+6265 chars]`
+- [06:05:07] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"if (e.key === 'ArrowDown' || e.key === 'j') {","if (e.key === 'ArrowDown') {"); d=rep(d,"if (e.key === 'ArrowUp' || e.key === 'k')  … [+6265 chars]`
   ```
   [shot] design/directions/04-illuminated/work/d1.png
   ```
 - [06:05:07] LOOKED AT `design/directions/04-illuminated/work/d1.png`
-- [06:05:41] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"uy = un.y0 + (un.y1 - un.y0) * 0.46,","uy = un.y0 + (un.y1 - un.y0) * 0.3,"); d=rep(d,"const stem = G.bez(sx, sy, sx + (rnd() - 0.5 … [+2737 chars]`
+- [06:05:41] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"uy = un.y0 + (un.y1 - un.y0) * 0.46,","uy = un.y0 + (un.y1 - un.y0) * 0.3,"); d=rep(d,"const stem = G.bez(sx, sy, sx + (rnd() - 0.5 … [+2737 chars]`
   ```
   [shot] design/directions/04-illuminated/work/d2.png
   [shot] design/directions/04-illuminated/work/d3.png
   ```
 - [06:05:41] LOOKED AT `design/directions/04-illuminated/work/d2.png`
 - [06:05:42] LOOKED AT `design/directions/04-illuminated/work/d3.png`
-- [06:06:07] RUN `cd /c/Users/abhin/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"14, 0, dead ? 0.5 : 1, ag + (dead ? '-' : '#')]);","14, 0, 1, ag + (dead ? '~' : '#')]);\n if (dead) for (let k = 0; k < 7; k++) {  … [+713 chars]` ⚠ ERROR
+- [06:06:07] RUN `cd ~/.t3/projects/alexandria/design/directions/04-illuminated && node - <<'EOF' const fs=require('fs'); const rep=(s,a1,b)=>{ if(!s.includes(a1)) throw new Error('missing: '+a1.slice(0,60)); return s.replace(a1,b); }; let d=fs.readFileSync('js/discovery.js','utf8'); d=rep(d,"14, 0, dead ? 0.5 : 1, ag + (dead ? '-' : '#')]);","14, 0, 1, ag + (dead ? '~' : '#')]);\n if (dead) for (let k = 0; k < 7; k++) {  … [+713 chars]` ⚠ ERROR
   ```
   The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.
   ```

@@ -8,9 +8,12 @@ import { makeNotes } from './notes.js';
 import { makePanel } from './panel.js';
 import { makeTypeLine, fit } from './type.js';
 
+// What stands on the paper while the words are on their way: seen only when that takes a while.
+export const waiting = (name, whose) => h('div', { class: 'reader-wait', role: 'status' }, h('span', { class: 'wait-name' }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
+
 const REST = 2400, EDITING = 'input, textarea, select, [contenteditable]';
 
-// ctx: { A, api, store, go(address), replace(address, {state}), furniture(P), glosses(P), ask(sel), local, session, scale(), tuned(), empty(host), remember, source, opened(P), quiet(yes), over() }
+// ctx: { A, api, chapter(id), stuck(message, again), store, go(address), replace(address, {state}), furniture(P), glosses(P), ask(sel), local, session, scale(), tuned(), empty(host), remember, source, opened(P), quiet(yes), over() }
 export function mount(host, route, ctx) {
   const { store } = ctx, last = store.get('last.reader', null);
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
@@ -35,7 +38,7 @@ export function mount(host, route, ctx) {
     items(P) { notes.items(P); for (const g of ctx.glosses?.(P) || []) { const b = P.blocks.get(g.target); if (b) flow.add(P, 'left', { el: g.el, anchor: b.el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons }); } },
     furniture: (P) => ctx.furniture?.(P), onProgress() {},
     onChapter(P) { P.flow = flow; ctx.opened?.(P); store.set('last.reader', P.id); if (trail.length && trail.at(-1).to !== P.id) trail = []; paint(); },
-    onPlace(p) { at = p; tellPlace(); },
+    onPlace(p) { at = p; tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say });
 
@@ -60,9 +63,11 @@ export function mount(host, route, ctx) {
   // ---- going somewhere, and back again ----
   const spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at }; };
   function leave(to) { const p = spot(); if (p) trail.push({ ...p, to }); if (trail.length > 20) trail.shift(); }
-  async function go(p) { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3 }); }
-  async function jump(p) { leave(p.textId); await go(p); tellPlace(); }
-  async function back() { const p = trail.pop(); if (!p) return; const rest = trail; await go(p); trail = rest; tellPlace(); scroller.querySelector('.column')?.focus({ preventScroll: true }); }
+  // False when the chapter could not be brought: you stay where you are, and can try again.
+  async function go(p, again = () => go(p)) { try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3 }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } }
+  let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
+  async function jump(p) { leave(p.textId); if (await go(p, () => jump(p))) tellPlace(); else trail.pop(); }
+  async function back() { const p = trail.pop(); if (!p) return; const rest = trail; if (!await go(p, back)) { trail = [...rest, p]; return; } trail = rest; tellPlace(); scroller.querySelector('.column')?.focus({ preventScroll: true }); }
 
   // ---- the line of the book ----
   const chars = book.chapters.map((c) => c.chars || 1), all = chars.reduce((a, b) => a + b, 0), starts = []; { let n = 0; for (const c of chars) { starts.push(n / all); n += c; } }
@@ -101,8 +106,8 @@ export function mount(host, route, ctx) {
   function highlight(q) { if (!words) return; words.clear(); const re = q && q.length > 1 && pattern(q); if (!re) return; for (const b of flow.active?.blocks.values() || []) { const t = b.el._text; if (!t) continue; re.lastIndex = 0; for (let m; (m = re.exec(t));) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); if (!m[0].length) re.lastIndex++; } } }
   let looking = '';
   const panel = makePanel({ host: root, book, here: () => at,
-    width: () => { const g = flow.geo, col = flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); },
-    go: async (p) => { if (!panel.from) panel.from = spot(); await go(p); highlight(looking); }, back: async () => { const p = panel.from; panel.from = null; if (p) { await go(p); tellPlace(); } },
+    width: () => { const g = flow.geo, col = flow.active ? flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left : 0; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); },
+    go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: async () => { const p = panel.from; panel.from = null; if (p) { await go(p); tellPlace(); } },
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); tellPlace(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note }))),
@@ -157,12 +162,13 @@ export function mount(host, route, ctx) {
   async function show(r) {
     const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null); let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null;
     if (id && q) { const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q);   // a mark made just now is not in the index yet
-       p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: 0 }; }
+       p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: 0, flash: q }; }
     else if (id && st?.block) p = { textId: id, block: st.block, at: st.at || 0 };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = kept;
     p ||= { textId: id || book.chapters[0].id };
-    await go(p); if (dead) return;
-    if (p.flash) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`); x?.classList.add('flash'); }
+    let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
+    const there = await go(p, () => show(r)); coming?.remove(); if (!there || dead) return;
+    if (p.flash) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
     wake();
   }
   const ready = show(route); paint(); notes.recover();   // words that a closed window left behind

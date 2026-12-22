@@ -16,18 +16,18 @@ export function pattern(q) {
 const linesOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
 const label = (t) => { const l = (t.label || '').trim(); return l && l.toLowerCase() !== (t.title || '').trim().toLowerCase() ? l : ''; };
 
-// ctx: { A, api }. id: a chapter or a book. Null when there is no such thing.
+// ctx: { A, api, chapter(id): the words of a chapter }. id: a chapter or a book. Null when there is no such thing, or
+// when the list of its chapters is not here yet.
 export function openBook(ctx, id) {
   const { A } = ctx; const hit = id ? A.get(String(id)) : null; if (!hit) return null;
-  const work = hit.workId ? A.get(hit.workId) : hit; if (!work) return null;
+  const work = hit.workId ? A.get(hit.workId) : hit; if (!work || !A.isWorkTextsLoaded(work.id)) return null;
   const texts = (work.anchorTexts?.length ? work.anchorTexts.map((t) => A.get(t)) : A.texts.filter((t) => t.workId === work.id)).filter(Boolean);
   if (!texts.length) return null;
   const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
   async function load(textId) {
-    let t = A.get(textId);
-    if (!Array.isArray(t?.blocks)) { const got = await ctx.api('GET', '/api/texts/' + encodeURIComponent(textId)); t = got.text && got.text.blocks ? got.text : got; }
+    const t = await ctx.chapter(textId);
     const blocks = t.blocks || [], notes = t.footnotes || [];
     // Older imports leave the printed mark in the words. It is then the link itself, and still counts as text.
     const own = new Map();
@@ -51,11 +51,15 @@ export function openBook(ctx, id) {
     return out;
   }
 
-  // Every place the words stand, in reading order. A hit carries the line around it.
+  // The words of the whole book, for finding: brought once, when you first look for something, and let go with the book.
+  let whole = null, coming = null;
+  const words = () => coming ||= ctx.api('GET', `/api/works/${encodeURIComponent(work.id)}/texts?include=blocks`).then((r) => { whole = new Map(r.texts.map((t) => [t.id, t.blocks || []])); }, (e) => { coming = null; throw e; });
+
+  // Every place the words stand, in reading order. A hit carries the line around it. Null while the words are on their way.
   function find(q, most = 400) {
-    const re = pattern(q); if (!re) return [];
+    const re = pattern(q); if (!re) return []; if (!whole) return null;
     const out = [];
-    for (const t of texts) for (const b of t.blocks || []) {
+    for (const t of texts) for (const b of whole.get(t.id) || []) {
       const text = linesOf(b); re.lastIndex = 0;
       for (let m; (m = re.exec(text));) {
         const s = m.index, e = s + m[0].length; let from = Math.max(0, s - 46), to = Math.min(text.length, e + 60);
@@ -67,7 +71,7 @@ export function openBook(ctx, id) {
     }
     return out;
   }
-  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, chapter: (tid) => chapters.find((c) => c.id === tid) };
+  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
 const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el' })[String(name || '').toLowerCase()] || name || 'en';
 export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';
