@@ -1,0 +1,70 @@
+// What agents propose for a draft: kept beside the chapters and never in them, only where the words stand exactly, and
+// never against a quotation, a source or a note.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { equal, ok } from './helpers/bare.mjs';
+import { resetConversationRunner, setConversationRunner } from '../server/agents.mjs';
+import { startServer } from '../server/index.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { setExclusion } from '../server/memory/index.mjs';
+import { objectsIn, piecesOf, proposal } from '../server/manuscripts/suggestions.mjs';
+import { anchor, locate, reworded, runs } from '../ui/desk/passage.js';
+
+const MS = 'ms-the-salt-road', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-suggest-')), servers = []; let failed = 0;
+const check = async (name, fn) => { try { await fn(); console.log('PASS: ' + name); } catch (e) { failed++; console.log('FAIL: ' + name + ': ' + String(e.message).replace(/\s+/g, ' ')); } };
+async function open(...texts) {
+  const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS); await ensureArchiveLayout(dir); fs.mkdirSync(at, { recursive: true }); const chapters = texts.map((text, i) => { const file = `0${i + 1}-c${i + 1}.md`; fs.writeFileSync(path.join(at, file), text); return { id: `${MS}/0${i + 1}`, n: i + 1, title: 'C' + (i + 1), file }; });
+  fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: 'The Salt Road', kind: 'novel', chapters })); const srv = await startServer({ archiveDir: dir, port: 0 }), { port } = srv.server?.address?.() || srv.address?.() || srv; servers.push(srv);
+  const headers = { 'content-type': 'application/json', ...(srv.token ? { authorization: 'Bearer ' + srv.token } : {}) }, url = `http://127.0.0.1:${port}/api/manuscripts/${MS}/suggestions`;
+  const kept = () => JSON.parse(fs.readFileSync(path.join(at, 'suggestions.json'), 'utf8')), words = () => texts.map((_, i) => fs.readFileSync(path.join(at, `0${i + 1}-c${i + 1}.md`), 'utf8'));
+  const ask = async (body) => { const r = await fetch(url + '/ask', { method: 'POST', headers, body: JSON.stringify({ agent: 'claude', ask: 'tighten this', ...body }) }), t = await r.text(); if (!r.headers.get('content-type').includes('event-stream')) return { status: r.status, ...JSON.parse(t) }; return { status: r.status, events: t.split('\n\n').filter(Boolean).map((b) => { const [, e, d] = /^event: (.*)\ndata: (.*)$/.exec(b); return { e, ...JSON.parse(d) }; }) }; };
+  return { dir, at, kept, words, ask, list: async () => (await (await fetch(url, { headers })).json()).suggestions, settle: async (states) => { const r = await fetch(url, { method: 'PATCH', headers, body: JSON.stringify({ states }) }); return { status: r.status, ...(await r.json()) }; } };
+}
+const says = (...list) => setConversationRunner(async ({ prompt }) => (typeof list[0] === 'function' ? list[0](prompt) : list.map((x) => JSON.stringify(x)).join('\n')));
+
+await check('a passage is found again beside what stood beside it, and the same word elsewhere is not it', () => {
+  const t = 'It was late. It was cold. He said it was late, and it was done.', p = anchor(t, 26, 28); equal(p.words, 'He', 'words');
+  equal([locate(t, p), locate('Oh. ' + t, p), locate(t.replace('He said', 'She said'), p), locate(t.replace('It was cold. He', 'It was cold, and he'), p)], [26, 30, -1, -1], 'where');
+});
+await check('only the words that change are struck, and small changes near each other are one', () => {
+  const of = (a, b) => { const r = runs(a, b); equal(reworded(a, r), b, 'leads to the other'); return r.map((x) => [a.slice(x.from, x.to), x.insert]); };
+  equal(of('He was walking very slowly to the shop.', 'He walked slowly to the shop.'), [['was walking very', 'walked']], 'one'); equal(of('He goes to the shop and then he buys bread.', 'He went to the shop and then he bought bread.'), [['goes', 'went'], ['buys', 'bought']], 'two'); equal(of('the the hill', 'the hill'), [['the ', '']], 'taken out'); equal(of('one word here', 'one word, here'), [['', ',']], 'put in');
+});
+await check('objects are read as they arrive, whatever is written around them', () => {
+  const got = [], take = objectsIn((o) => got.push(o.a)); for (const c of 'Here: ```\n{"a":"x } \\" {"}\n[{"a":2},{"a":3}] {broken} {"a":4}') take(c); equal(got, ['x } " {', 2, 3, 4], 'all four');
+});
+await check('a proposal keeps to words that stand there once, in your own signs', () => {
+  const t = 'He didn’t go. She was very, very tired.\n\nHe went. He went.', p = (words, instead) => proposal({ words, instead }, t, 0, t.length);
+  equal([p("didn't go", "didn't leave")?.instead, p('He went.', 'He left.'), p('not in it', 'x'), p('tired.\n\nHe', 'tired. He'), p("didn't", 'didn’t')], ['leave', null, null, null, null], 'which'); const v = p('very, very tired', 'exhausted'); equal([v.words, v.before.endsWith('She was '), t.slice(v.at, v.at + v.words.length)], ['very, very tired', true, 'very, very tired'], 'where');
+  equal(p('was very', 'was "quite" very')?.instead.includes('“quite”'), true, 'curled like yours');
+});
+await check('quotations, sources, footnotes and notes to self are not touched', () => {
+  const t = 'He wrote “the sea is cold” [@melville, 12] and left[^1]. <!-- check this --> It is so.\n\n> A cold sea.\n\n[^1]: Or so they say.', p = (words, instead) => proposal({ words, instead }, t, 0, t.length);
+  equal([p('sea is cold', 'sea is wet'), p('[@melville, 12]', '[@melville, 13]'), p('left[^1]', 'left'), p('A cold sea', 'A wet sea'), p('check this', 'check'), p('Or so they say', 'So they say'), p('It is so', 'It is so [@plato]')], Array(7).fill(null), 'none'); equal(p('and left[^1]. ', 'and went[^1]. ')?.instead, 'went', 'the words beside them can be');
+});
+await check('a long chapter goes in pieces of whole paragraphs', () => { const par = 'word '.repeat(400).trim(), t = Array(9).fill(par).join('\n\n'), p = piecesOf(t); ok(p.length > 1 && p.every(([a, b]) => b - a <= 9000), 'pieces ' + JSON.stringify(p)); equal(p.map(([a, b]) => t.slice(a, b)).join(''), t, 'all of it'); });
+
+await check('what is proposed is kept in its own file, signed, and the chapters stay as they are', async () => {
+  const a = await open('The lorries came down very slowly.\r\n\r\nNobody spoke.\r\n', 'He goes home.'); says((q) => (q.includes('lorries') ? '{"words":"came down very slowly","instead":"crept down","kind":"Wordy","why":"One verb does it."}\n{"words":"nowhere","instead":"x"}' : '{"words":"goes","instead":"went","kind":"tense"}'));
+  const { events } = await a.ask({}); equal(events.map((x) => x.e).sort(), ['done', 'read', 'read', 'started', 'suggestion', 'suggestion'], 'told'); equal([events.at(-1).added, events.at(-1).dropped], [2, 1], 'counted'); equal(a.words(), ['The lorries came down very slowly.\r\n\r\nNobody spoke.\r\n', 'He goes home.'], 'yours');
+  const s = a.kept().find((x) => x.chapter === 1); equal([s.agent, s.asked, s.kind, s.words, s.instead, s.why, s.state], ['claude', 'tighten this', 'wordy', 'came down very slowly', 'crept down', 'One verb does it.', 'open'], 'readable'); equal((await a.list()).length, 2, 'open ones');
+  equal((await a.settle({ [s.id]: 'taken' })).settled, 1, 'settled'); equal((await a.list()).map((x) => x.words), ['goes'], 'left'); equal(a.kept().find((x) => x.id === s.id).state, 'taken', 'remembered'); await a.settle({ [s.id]: 'open' }); equal((await a.list()).length, 2, 'and back'); equal((await a.settle({ x: 'gone' })).status, 400, 'refused');
+});
+await check('asked again about the same words, the new answer stands in the old one’s place', async () => {
+  const a = await open('He was very tired. She slept.'); says({ words: 'very tired', instead: 'weary' }, { words: 'slept', instead: 'dozed' }); await a.ask({}); says({ words: 'very tired', instead: 'spent' }); const { events } = await a.ask({ agent: 'codex' }); equal(events.find((x) => x.e === 'suggestion').gone.length, 1, 'told'); equal((await a.list()).map((x) => x.instead).sort(), ['dozed', 'spent'], 'one for each'); equal(a.kept().map((x) => x.state), ['replaced', 'open', 'open'], 'nothing is lost');
+});
+await check('only the words chosen are asked about, with what is around them, and notes to self stay here', async () => {
+  const t = 'Before it all. The middle is long and slow. After it all. <!-- my secret -->\n\nElsewhere.'; const a = await open(t); let asked = ''; says((q) => { asked = q; return '{"words":"Before it all","instead":"Before"}\n{"words":"long and slow","instead":"slow"}'; });
+  const i = t.indexOf('The middle'), { events } = await a.ask({ where: [{ n: 1, part: anchor(t, i, i + 27) }] }); equal(events.filter((x) => x.e === 'suggestion').map((x) => x.suggestion.words), ['long and '], 'only there'); ok(/<draft>\nThe middle is long and slow\n<\/draft>/.test(asked) && asked.includes('Before it all.') && !asked.includes('secret') && !asked.includes('Elsewhere'), 'what was sent: ' + asked);
+  const out = fs.readFileSync(path.join(a.dir, 'privacy', 'outbound.jsonl'), 'utf8'); ok(out.includes('"purpose":"suggestions"') && out.includes('Before it all') && !out.includes('secret'), 'and it is on record'); equal((await a.ask({ where: [{ n: 1, part: { words: 'not there yet', before: '', after: '' } }] })).status, 409, 'not saved yet');
+});
+await check('a chapter marked never to be sent is not sent, and an agent that fails says so', async () => {
+  const a = await open('One secret thing.', 'Two plain things.'); await setExclusion(a.dir, MS + '/01', true); const sent = []; says((q) => { sent.push(q); return '{"none":true}'; }); const { events } = await a.ask({}); equal([sent.length, sent.join().includes('secret'), events[0].held], [1, false, 1], 'held'); equal((await a.ask({ where: [{ n: 1 }] })).status, 403, 'refused');
+  setConversationRunner(async () => { throw new Error('boom'); }); const last = (await a.ask({})).events.at(-1); equal([last.e, !!last.message], ['error', true], 'failed'); equal((await a.ask({ ask: ' ' })).status, 400, 'nothing asked'); equal((await a.ask({ agent: 'nobody' })).status, 400, 'nobody');
+});
+await check('a file somebody broke by hand is moved to the trash, not written over', async () => {
+  const a = await open('He was very tired.'); fs.writeFileSync(path.join(a.at, 'suggestions.json'), '[{ "words": "mine",'); equal(await a.list(), [], 'none'); says({ words: 'very tired', instead: 'weary' }); await a.ask({}); equal(a.kept().length, 1, 'new'); const all = fs.readdirSync(path.join(a.dir, '.trash'), { recursive: true }).map(String); ok(all.some((f) => /suggestions/.test(f)), 'kept: ' + all);
+});
+
+resetConversationRunner(); for (const s of servers) await (s.close?.() ?? s.stop?.()); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); process.exit(failed ? 1 : 0);
