@@ -35,18 +35,42 @@ const PLACE_ENTRY = {
   questions: 'js/places/questions.js',
 };
 
+// Canonical cascade order of every place and overlay stylesheet (after css/places.css).
+// Single source of truth shared with ui/js/loader.js via window.__AX_BOOT.
+const PLACE_CSS_ORDER = [
+  'css/library.css',
+  'css/notes.css',
+  'css/adding.css',
+  'css/stand.css',
+  'css/details.css',
+  'css/studio.css',
+  'css/ask.css',
+  'css/arrange.css',
+  'css/graph.css',
+  'css/page.css',
+  'css/settings.css',
+  'css/agents-see.css',
+  'css/backup.css',
+  'css/mind.css',
+  'css/search.css',
+  'css/press.css',
+  'css/bringin.css',
+  'css/sources.css',
+  'css/questions.css',
+];
+
 const PLACE_CSS_CANDIDATES = {
   library: ['css/library.css', 'css/adding.css', 'css/stand.css', 'css/details.css'],
   reader: ['css/notes.css', 'css/adding.css', 'css/page.css'],
-  studio: ['css/notes.css', 'css/studio.css', 'css/desk.css', 'css/page.css'],
+  studio: ['css/notes.css', 'css/studio.css', 'css/page.css'],
   'human-memory': ['css/notes.css', 'css/mind.css'],
   'agent-memory': ['css/mind.css'],
   discovery: ['css/mind.css'],
   graph: ['css/graph.css', 'css/mind.css'],
-  settings: ['css/settings.css', 'css/backup.css'],
+  settings: ['css/settings.css', 'css/agents-see.css', 'css/backup.css'],
   export: ['css/press.css'],
   'bring-in': ['css/bringin.css'],
-  sources: ['css/sources.css'],
+  sources: ['css/page.css', 'css/sources.css'],
   questions: ['css/questions.css'],
 };
 
@@ -165,6 +189,7 @@ function buildBootManifest() {
     themeMods,
     placeMods,
     placeCss,
+    cssOrder: PLACE_CSS_ORDER.filter((href) => fs.existsSync(path.join(UI_DIR, href))),
   };
 }
 
@@ -196,7 +221,7 @@ const script = (state) => `{
   const surface = Object.prototype.hasOwnProperty.call(B.placeCss, rawSurface) ? rawSurface : 'library';
   const themeCss = 'themes/' + theme + '/theme.css';
   const placeCss = B.placeCss[surface] || [];
-  window.__AX_BOOT = { theme, light: page.light || null, surface, themeCss, placeCss };
+  window.__AX_BOOT = { theme, light: page.light || null, surface, themeCss, placeCss, allPlaceCss: B.placeCss, cssOrder: B.cssOrder };
 
   const head = document.head;
   if (head) {

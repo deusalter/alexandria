@@ -48,7 +48,9 @@ try {
     await page.locator('.det-cover input').setInputFiles({ name: 'other.png', mimeType: 'image/png', buffer: await paint('#702020', 210, 300) }); await waitForCondition(async () => await shown() === '210×300', 'the first is still there');
     ok(await page.getByRole('radio', { name: 'As it came' }).getAttribute('aria-checked') === 'true', 'the spine’s new colour is not marked');
     await page.locator('.det-cover input').setInputFiles({ name: 'third.png', mimeType: 'image/png', buffer: await paint('#702020', 220, 300) }); await waitForCondition(async () => await shown() === '220×300', 'one of the same colour does not take its place');
-    ok((await fs.readdir(path.join(srv.archiveDir, 'trash', 'covers'))).length === 2, 'the earlier ones are not in the trash');
+    await page.locator('.det-cover input').setInputFiles({ name: 'fourth.png', mimeType: 'image/png', buffer: Buffer.concat([await paint('#702020', 220, 300), Buffer.from('another')]) }); const at = () => page.evaluate(async () => { const { A, coverOf, refresh } = await import('/ui/js/archive.js'); await refresh(); return coverOf(A.works[0]); });
+    await waitForCondition(async () => (await fs.readdir(path.join(srv.archiveDir, 'trash', 'covers'))).length === 3, 'not kept'); ok(/cover\?\d{10}/.test(await at()), 'once the books are read again, the earlier one is shown from memory');
+    ok((await fs.readdir(path.join(srv.archiveDir, 'trash', 'covers'))).length === 3, 'the earlier ones are not in the trash');
     await page.locator('.det-cover').getByRole('radio', { name: 'Cloth' }).click(); await kept('binding', 'cloth'); await waitForCondition(async () => !await page.locator('.det-body .shelf img').count(), 'the picture is still seen'); ok((await meta()).cover, 'and the picture is gone');
     await page.locator('.det-cover input').setInputFiles({ name: 'words.png', mimeType: 'image/png', buffer: Buffer.from('not a picture') }); await waitForCondition(async () => /image/.test(await page.locator('#toast').innerText()), 'it does not say why');
   });
@@ -89,6 +91,16 @@ try {
     let refuse = true; await page.route('**/api/works/*', (r) => (refuse && r.request().method() === 'PATCH' ? r.fulfill({ status: 507, json: { error: 'There is no room left on this disk.' } }) : r.fallback()));
     await page.fill('#det-language', 'fr'); await page.getByRole('button', { name: 'Remove' }).click(); await waitForCondition(async () => /Not saved/.test(await said('language')), 'it does not say so');
     await waitForCondition(() => page.getByRole('button', { name: 'Remove' }).isEnabled(), 'it cannot be tried again'); ok((await meta()).title === work.title, 'it was removed'); ok(await page.inputValue('#det-language') === 'fr', 'your words are gone'); refuse = false;
+  });
+  await runner.check('where a theme draws books in a grid, the one beside its details changes with them', async () => {
+    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=glossa&light=day&nohint#library/${work.id}/details`); await page.fill('#det-short', 'Soundings, North'); await page.press('#det-short', 'Enter');
+    await waitForCondition(async () => /Soundings,\s+North/.test(await page.locator('.det-body .shelf').innerText()), 'it keeps the old title'); await kept('short', 'Soundings, North'); await page.fill('#det-short', work.short || ''); await page.press('#det-short', 'Enter'); await kept('short', work.short || '');
+  });
+  await runner.check('a book whose picture has gone from the disk shows its title', async () => {
+    const at = path.join(srv.archiveDir, 'books', work.id, (await meta()).cover.file), put = (binding) => fetch(`${srv.baseUrl}/api/works/${work.id}`, { method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ binding }) });
+    ok((await put('picture')).ok, 'refused'); await fs.rename(at, at + '.gone');
+    for (const theme of ['mordant', 'engine']) { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#library`); await page.locator(theme === 'mordant' ? '.m-title' : '.st-title').waitFor(); ok(!await page.locator('.shelf img').count(), 'an empty picture stands there'); }
+    await fs.rename(at + '.gone', at); await put('cloth'); await open(`library/${work.id}/details`);
   });
   await runner.check('Remove takes it off the shelf, and Undo puts it back', async () => {
     await page.getByRole('button', { name: 'Remove' }).click(); await page.waitForSelector('.lib-start'); ok(!(await fs.readdir(path.join(srv.archiveDir, 'books'))).length, 'it is still in books');

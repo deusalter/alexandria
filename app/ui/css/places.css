@@ -79,3 +79,5 @@
   flex-wrap: wrap;
   margin-top: 6px;
 }
+/* Hidden file pickers appended by js/adding.js at startup, on every place. */
+.lib-picker { position: fixed; left: -99px; width: 1px; height: 1px; opacity: 0; }

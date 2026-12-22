@@ -7,10 +7,11 @@ const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
 await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
 const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
-const NAMES = ['The Tides', 'A Short History of Fog and Other Weather', 'Soundings', 'The Divine Comedy', 'Kelp', 'Bilderatlas Mnemosyne', 'The Marriage of Heaven and Hell', 'On the Origin of Species', 'Athanasius Kircher’s Theatre of the World', 'Donaudampfschifffahrtsgesellschaft'];
+const NAMES = ['The Tides', 'A Short History of Fog and Other Weather', 'Soundings', 'The Divine Comedy', 'Kelp', 'Bilderatlas Mnemosyne', 'The Marriage of Heaven and Hell', 'On the Origin of Species', 'Athanasius Kircher’s Theatre of the World', 'Donaudampfschifffahrtsgesellschaft',
+  'On the Origin of Species by Means of Natural Selection, or the Preservation of Favoured Races', 'An Account of the Voyages Undertaken by the Order of His Present Majesty for Making Discoveries in the Southern Hemisphere'];
 const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, names = ${JSON.stringify(NAMES)};
   const authors = 'Austen Borges Carson Dante Eliot Freud Goethe Homer Ibsen Joyce Kafka Lucretius Melville Nabokov Ovid Plato Quincey Rilke Sebald Tolstoy Undset Virgil Woolf Xenophon Yourcenar Zola'.split(' ');
-  const more = Array.from({ length: ${n} - 1 }, (_, i) => ({ ...one, id: 'w' + i, title: names[i % 10] + (i > 9 ? ' ' + i : ''), short: '', author: 'Abraham ' + authors[i % 26], authorSort: authors[i % 26],
+  const more = Array.from({ length: ${n} - 1 }, (_, i) => ({ ...one, id: 'w' + i, title: names[i % 12] + (i > 11 ? ' ' + i : ''), short: '', author: 'Abraham ' + authors[i % 26], authorSort: authors[i % 26],
     year: 1500 + i, spineMm: 10 + i % 40, heightMm: 170 + i % 90, annotationCount: i * 7 % 60, timesRead: i % 4 }));
   A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
 
@@ -39,7 +40,7 @@ const wrong = (page) => page.evaluate(() => {
 });
 
 try {
-  const themes = process.argv[2] ? process.argv.slice(2) : ['habitus', 'glossa', 'engine']; // Mordant's has a test of its own
+  const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof', 'habitus', 'engine', 'legenda', 'glossa', 'fairsheet', 'selvedge', 'tacet', 'lucubration']; // Mordant's has a test of its own
   for (const n of [3, 10, 80, 500]) {
     const pages = await Promise.all([[1280, 800], [1920, 1080]].map(async ([width, height]) => {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(page.context(), srv);

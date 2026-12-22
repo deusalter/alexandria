@@ -16,20 +16,22 @@ export const THEME_IDS = [
   'lucubration',
 ];
 
-// Canonical cascade order of every place and overlay stylesheet (after css/places.css).
-const PLACE_CSS_ORDER = [
+// Canonical cascade order and per-place CSS come from server/routes/start.mjs via window.__AX_BOOT
+// so the server and client lists cannot drift apart; fallbacks apply only if __AX_BOOT is absent.
+const BOOT_INFO = (typeof window !== 'undefined' && window.__AX_BOOT) || {};
+const PLACE_CSS_ORDER = BOOT_INFO.cssOrder || [
   'css/library.css',
   'css/notes.css',
   'css/adding.css',
   'css/stand.css',
   'css/details.css',
   'css/studio.css',
-  'css/desk.css',
   'css/ask.css',
   'css/arrange.css',
   'css/graph.css',
   'css/page.css',
   'css/settings.css',
+  'css/agents-see.css',
   'css/backup.css',
   'css/mind.css',
   'css/search.css',
@@ -39,20 +41,27 @@ const PLACE_CSS_ORDER = [
   'css/questions.css',
 ];
 
-const PLACE_SPECS = {
-  library: { css: ['css/library.css', 'css/adding.css', 'css/stand.css', 'css/details.css'], load: () => import('./places/library.js') },
-  reader: { css: ['css/notes.css', 'css/adding.css', 'css/page.css'], load: () => import('./places/reader.js') },
-  studio: { css: ['css/notes.css', 'css/studio.css', 'css/page.css'], load: () => import('./places/studio.js') },
-  'human-memory': { css: ['css/notes.css', 'css/mind.css'], load: () => import('./places/your-memory.js') },
-  'agent-memory': { css: ['css/mind.css'], load: () => import('./places/agents-memory.js') },
-  discovery: { css: ['css/mind.css'], load: () => import('./places/discoveries.js') },
-  graph: { css: ['css/graph.css', 'css/mind.css'], load: null },
-  settings: { css: ['css/settings.css', 'css/backup.css'], load: () => import('./places/settings.js'), allThemes: true },
-  export: { css: ['css/press.css'], load: () => import('./places/export.js') },
-  'bring-in': { css: ['css/bringin.css'], load: () => import('./places/bring-in.js') },
-  sources: { css: ['css/sources.css'], load: () => import('./places/sources.js') },
-  questions: { css: ['css/questions.css'], load: () => import('./places/questions.js') },
+const PLACE_LOADERS = {
+  library: { load: () => import('./places/library.js') },
+  reader: { load: () => import('./places/reader.js') },
+  studio: { load: () => import('./places/studio.js') },
+  'human-memory': { load: () => import('./places/your-memory.js') },
+  'agent-memory': { load: () => import('./places/agents-memory.js') },
+  discovery: { load: () => import('./places/discoveries.js') },
+  graph: { load: null },
+  settings: { load: () => import('./places/settings.js'), allThemes: true },
+  export: { load: () => import('./places/export.js') },
+  'bring-in': { load: () => import('./places/bring-in.js') },
+  sources: { load: () => import('./places/sources.js') },
+  questions: { load: () => import('./places/questions.js') },
 };
+
+const PLACE_SPECS = Object.fromEntries(
+  Object.entries(PLACE_LOADERS).map(([surface, spec]) => [
+    surface,
+    { ...spec, css: (BOOT_INFO.allPlaceCss && BOOT_INFO.allPlaceCss[surface]) || [] },
+  ])
+);
 
 const OVERLAY_CSS = {
   search: ['css/search.css'],

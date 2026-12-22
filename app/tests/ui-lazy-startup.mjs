@@ -160,6 +160,39 @@ try {
     await ctx.close();
   });
 
+  await runner.check('starting outside Library hides file pickers and loads Settings/Sources stylesheets without idle preload', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+    // Hold back idle preloading so any missing place stylesheet shows up immediately.
+    await page.addInitScript(() => { window.requestIdleCallback = () => 0; });
+
+    for (const [hash, sel, expectedCss] of [
+      ['#studio', '.page.studio', ['css/studio.css', 'css/page.css']],
+      ['#settings/agents', '.page.settings', ['css/settings.css', 'css/agents-see.css', 'css/backup.css']],
+      ['#sources', '.page.sources', ['css/page.css', 'css/sources.css']],
+    ]) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1&nohint${hash}`, { waitUntil: 'load' });
+      await page.waitForSelector(sel, { timeout: 8000 });
+      const check = await page.evaluate((need) => {
+        const pickers = [...document.querySelectorAll('.lib-picker')].map((el) => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return { left: r.left, width: r.width, opacity: cs.opacity };
+        });
+        const loaded = need.filter((href) => !!document.querySelector(`link[rel="stylesheet"][href="${href}"]`)?.sheet);
+        return { pickers, loaded };
+      }, expectedCss);
+      for (const p of check.pickers) {
+        ok(p.left < 0 && p.opacity === '0', `visible .lib-picker on ${hash}: ${JSON.stringify(p)}`);
+      }
+      ok(check.loaded.length === expectedCss.length, `missing stylesheets on ${hash}: expected ${JSON.stringify(expectedCss)}, loaded ${JSON.stringify(check.loaded)}`);
+    }
+
+    await ctx.close();
+  });
+
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
   await browser.close();
