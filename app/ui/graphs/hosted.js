@@ -29,6 +29,8 @@
      zoom(times)                about the middle of the window
      whole()                    all of it
      pickLink(x, y)             the link under the pointer, or -1 */
+import { pictureOf } from './picture.js';
+
 export const HOSTED = new URLSearchParams(location.search).get('hosted') === '1';
 const FOUND = 40;
 const TIES = 200; // more than anyone reads; the card says how many there are
@@ -177,7 +179,12 @@ export function hosted(g) {
     return true;
   };
 
-  Object.assign((window.graph ??= {}), { view: g.view, at: g.at, resting: g.sched.isResting });
+  Object.assign((window.graph ??= {}), {
+    view: g.view,
+    at: g.at,
+    resting: g.sched.isResting,
+    picture: how => pictureOf(g.sched, how),
+  });
   say({ type: 'graph.ready' });
   return {
     /** The pointer went down and up on node i, or on none: then a link under it, or nothing, which lets go. */

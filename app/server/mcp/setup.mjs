@@ -162,11 +162,12 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
  * --settings permission file (denying local file/command/URL tools and allowing only Alexandria's
  * read-only MCP server) plus a temporary workspace plugin + PreToolUse guard inside `workDir`.
  * Always call `cleanup()` in finally.
+ * mayRead: the one file inside `workDir` Antigravity may open, a picture it is asked to look at.
  */
 export async function prepareIsolatedMcpInvocation(
   rawAgent,
   archiveDir,
-  { nodeBin = process.execPath, workDir = null, useMcp = true } = {}
+  { nodeBin = process.execPath, workDir = null, useMcp = true, mayRead = null } = {}
 ) {
   const agent = normalizeAgent(rawAgent);
   const resolvedArchive = typeof archiveDir === 'string' && archiveDir.trim()
@@ -209,6 +210,13 @@ export async function prepareIsolatedMcpInvocation(
             ],
           };
 
+      const one = mayRead && workDir && path.dirname(path.resolve(mayRead)) === path.resolve(workDir) ? path.resolve(mayRead) : null;
+      if (one) {
+        // A denial of every file would win over the one that is allowed; the guard below refuses all the others.
+        permissions.deny = permissions.deny.filter((rule) => rule !== 'read_file(*)');
+        permissions.allow.push(`read_file(${one})`);
+      }
+
       await fs.writeFile(
         settingsPath,
         JSON.stringify({ permissions }),
@@ -225,6 +233,9 @@ export async function prepareIsolatedMcpInvocation(
         // and allows only Alexandria's own MCP server when MCP is enabled.
         const guardScriptPath = path.join(agentsDir, 'alexandria-guard.mjs');
         const guardScript = [
+          'import path from "node:path";',
+          `const one = ${JSON.stringify(one)};`,
+          'const same = (a, b) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;',
           'let data = "";',
           'process.stdin.setEncoding("utf8");',
           'process.stdin.on("data", (c) => { data += c; });',
@@ -238,6 +249,13 @@ export async function prepareIsolatedMcpInvocation(
           '    if (name === "finish") {',
           '      process.stdout.write(JSON.stringify({ decision: "allow" }));',
           '      return;',
+          '    }',
+          '    if (one && (name === "read_file" || name === "view_file")) {',
+          '      const asked = args.Path || args.AbsolutePath || args.path;',
+          '      if (typeof asked === "string" && same(path.resolve(path.dirname(one), asked), one)) {',
+          '        process.stdout.write(JSON.stringify({ decision: "allow" }));',
+          '        return;',
+          '      }',
           '    }',
           '    if (allowMcp && (name === "call_mcp_tool" || name === "mcp_tool") && srv === "alexandria_archive") {',
           '      process.stdout.write(JSON.stringify({ decision: "allow" }));',

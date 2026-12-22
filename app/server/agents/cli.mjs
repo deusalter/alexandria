@@ -523,7 +523,7 @@ export function buildAgentInvocation(
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = null, archiveDir = null } = {}
+  { useMcp = true, mcpArgs = null, archiveDir = null, picture = null } = {}
 ) {
   let effectiveMcpArgs = [];
   if (Array.isArray(mcpArgs)) {
@@ -550,6 +550,15 @@ export function buildAgentInvocation(
       '--restricted',
       ...(hasMcp ? effectiveMcpArgs : ['--strict-mcp-config']),
     ];
+    if (picture) {
+      // A picture goes in one message with the words.
+      args.push('--input-format', 'stream-json');
+      const content = [
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: picture.data.toString('base64') } },
+        { type: 'text', text: fullPrompt },
+      ];
+      return { executable: bin.executable, args, stdinText: JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n' };
+    }
     return { executable: bin.executable, args, stdinText: fullPrompt };
   }
 
@@ -572,6 +581,7 @@ export function buildAgentInvocation(
       '-c', 'approval_policy="never"',
       ...effectiveMcpArgs,
       '-C', workDir,
+      ...(picture ? ['-i', picture.path] : []),
       '-',
     ];
     return { executable: bin.executable, args, stdinText: fullPrompt };
@@ -585,7 +595,7 @@ export function buildAgentInvocation(
       '--disable-slash-commands',
       '--output-format', 'stream-json',
       ...effectiveMcpArgs,
-      `-p=${fullPrompt}`,
+      `-p=${picture ? `The picture is the file ${path.basename(picture.path)} in this folder: look at it first, and open nothing else.\n` : ''}${fullPrompt}`,
     ];
     return { executable: bin.executable, args, stdinText: null };
   }
@@ -707,6 +717,7 @@ export function createStreamParser(agentId, onDelta, onCliError) {
  * - Always runs inside a fresh empty temporary directory outside the archive, removed afterwards.
  * - Never passes the archive's path in cwd, CLI arguments, environment variables, or MCP flags.
  * - Disables all built-in filesystem/shell tools on Claude Code and Codex.
+ * - image: a JPEG (Buffer) the agent is shown with the prompt. It lies in that temporary directory and goes with it.
  */
 export async function streamAgentReply({
   agent,
@@ -718,6 +729,7 @@ export async function streamAgentReply({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   runner = null,
   bin = null,
+  image = null,
 }) {
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
@@ -741,6 +753,7 @@ export async function streamAgentReply({
         signal,
         onDelta: emit,
         useMcp,
+        ...(image ? { image } : {}),
       });
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
@@ -813,16 +826,20 @@ export async function streamAgentReply({
   let mcpSession = null;
 
   try {
+    const picture = image ? { path: path.join(emptyWorkDir, 'graph.jpg'), data: image } : null;
+    if (picture && agent !== 'claude') await fs.writeFile(picture.path, picture.data, { mode: 0o600 });
     if ((useMcp && resolvedArchiveDir) || agent === 'antigravity') {
       mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir, {
         workDir: emptyWorkDir,
         useMcp: Boolean(useMcp && resolvedArchiveDir),
+        mayRead: picture?.path || null,
       });
     }
 
     const invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {
       useMcp: Boolean(mcpSession?.inlineSupported),
       mcpArgs: mcpSession?.args || [],
+      picture,
     });
 
     // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.

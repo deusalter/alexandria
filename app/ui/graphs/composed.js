@@ -207,7 +207,7 @@ const kindsOf = knows =>
 const NAME = /^[A-Za-z_]\w{0,23}$/;
 
 /* What a composition holds besides its parts. */
-const BESIDES = ['graph', 'title', 'reason', 'colours', 'names', 'groups', 'agent', 'made', 'id'];
+const BESIDES = ['graph', 'title', 'reason', 'colours', 'names', 'groups', 'agent', 'made', 'id', 'wish'];
 const object = (v, where) =>
   v === undefined ? {} : v && typeof v === 'object' && !Array.isArray(v) ? v : problem(where, 'write it as { "name": … }');
 const line = (v, most) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, most) : '');
