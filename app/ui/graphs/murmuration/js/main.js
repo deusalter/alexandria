@@ -1655,7 +1655,7 @@ const HAND = { book: 'a book', human: 'your hand', claude: 'Claude', codex: 'Cod
 const LIVE_TYPE = { work: 'work', text: 'chapter', block: 'passage', footnote: 'footnote', passage: 'passage', manuscript: 'manuscript', chapter: 'manuscript chapter', character: 'character', annotation: 'note', memory: 'memory', summons: 'summons', hypothesis: 'hypothesis', discovery: 'discovery', interpretation: 'interpretation', understanding: 'understanding', research: 'research', motif: 'motif' };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const md = (s) => esc(s).replace(/\*([^*]+)\*/g, '<em>$1</em>');
-const KIND_VERB = { contains: 'contains', wrote: 'wrote', annotates: 'annotates', echoes: 'echoes', cites: 'cites', recalls: 'recalls', drafts: 'drafts', inferred: 'inferred', bridges: 'bridges' };
+const KIND_VERB = { contains: 'contains', wrote: 'wrote', annotates: 'annotates', echoes: 'echoes', cites: 'cites', recalls: 'recalls', drafts: 'drafts', inferred: 'inferred', bridges: 'bridges', links: 'links' };
 function relLine(i, it) {
   const e = it.e, jn = it.j, p = PROVS[T.edgeProvenance[e]], conf = T.edgeConfidence[e];
   const who = HAND[p] || p;

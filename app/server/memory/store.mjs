@@ -955,11 +955,18 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
       : (prevHydrated.reply ? [{ text: prevHydrated.reply.text, date: prevHydrated.reply.date }] : []);
 
     let reply = prevHydrated.reply;
+    let nextReplies = existingReplies;
     if (hasReplyText) {
       reply = { text, date: today, ...(replyStance ? { stance: replyStance } : {}) };
-      existingReplies.push({ text, date: today, at: nowIso, ...(replyStance ? { stance: replyStance } : {}) });
+      nextReplies = [...existingReplies, { text, date: today, at: nowIso, ...(replyStance ? { stance: replyStance } : {}) }];
     } else if (rawStance === 'right' || rawStance === 'not-so') {
-      // Prior replies remain preserved in existingReplies[]; active reply carries the new stance cleanly.
+      // Prior replies remain preserved verbatim on disk in replies[]; when a reader clears their
+      // reply text via empty text on `not-so`, mark prior entries cleared so agents don't receive them.
+      if (rawStance === 'not-so' && prevHydrated.reply?.text) {
+        nextReplies = existingReplies.map((r) => (
+          r && typeof r === 'object' ? { ...r, cleared: true, clearedAt: r.clearedAt || nowIso } : r
+        ));
+      }
       reply = {
         text: '',
         date: today,
@@ -993,7 +1000,7 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
       status: storedStatus,
       updated: today,
       reply,
-      replies: existingReplies,
+      replies: nextReplies,
       human: reply
         ? { date: reply.date, stance: canonicalStance || nextNormalized, text: reply.text }
         : (raw.human || { date: today, stance: canonicalStance || nextNormalized, text: '' }),
@@ -1149,6 +1156,13 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       ? 'confirmed-by-human'
       : (wasWithdrawnRejection ? 'rejected-by-human' : 'held');
 
+    const clearedAtIso = new Date().toISOString();
+    const nextReplies = clearReply
+      ? existingReplies.map((r) => (
+        r && typeof r === 'object' ? { ...r, cleared: true, clearedAt: r.clearedAt || clearedAtIso } : r
+      ))
+      : existingReplies;
+
     const next = {
       ...raw,
       id: found.id,
@@ -1158,7 +1172,7 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       confidence: restoredSure,
       updated: today,
       reply: clearReply ? null : prevHydrated.reply,
-      replies: existingReplies,
+      replies: nextReplies,
       history: [...existingHistory, historyItem],
     };
     delete next.statusBeforeWithdraw;
