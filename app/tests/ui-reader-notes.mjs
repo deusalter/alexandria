@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-reader-'));
@@ -49,7 +49,7 @@ try {
   // Import our sample EPUB via API so we start with a real 2-chapter book
   const importRes = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'northern-soundings.epub' },
+    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'northern-soundings.epub' },
     body: fs.readFileSync(epubPath),
   });
   if (!importRes.ok) throw new Error('Setup import failed: ' + await importRes.text());
@@ -57,6 +57,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 
@@ -112,6 +113,7 @@ try {
 
   await runner.check('note persists after full server restart', async () => {
     srv = await srv.restart();
+    await authenticateContext(ctx, srv);
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.margin.right .note .nt', { timeout: 6000 });
     const noteTxt = await page.locator('.margin.right .note .nt').first().innerText();

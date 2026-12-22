@@ -121,7 +121,6 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }
 .db-text .sheet > .md-block { content-visibility: visible; }
 .db-text .sheet-end { min-height: calc(12 * var(--u)); margin-top: 0; }
-.sheet-end:focus { outline: none; }
 .md-edit { display: block; width: 100%; border: 0; background: none; color: inherit; font: inherit; resize: none; padding: 0; overflow: hidden; }
 .md-edit:focus { outline: none; }
 .md-edit.is-code, .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }

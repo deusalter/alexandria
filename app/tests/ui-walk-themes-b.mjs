@@ -10,6 +10,7 @@ import {
   ALL_THEMES,
   ALL_PLACES,
   importEpubApi,
+  authenticateContext,
 } from './ui-harness.mjs';
 
 const THEMES = ALL_THEMES.slice(6);
@@ -30,7 +31,7 @@ try {
 
   await fetch(`${srv.baseUrl}/api/annotations`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...srv.headers },
     body: JSON.stringify({
       textId: ch1Id,
       block: `${ch1Id}:1`,
@@ -43,12 +44,12 @@ try {
   });
   await fetch(`${srv.baseUrl}/api/manuscripts`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...srv.headers },
     body: JSON.stringify({ title: 'Field Notes', kind: 'essay' }),
   });
   await fetch(`${srv.baseUrl}/api/memory`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...srv.headers },
     body: JSON.stringify({ title: 'First Entry', body: 'Calm morning on the pier.' }),
   });
   const claudeDir = path.join(srv.archiveDir, 'memory', 'agents', 'claude');
@@ -60,6 +61,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
 
   const PLACE_SELECTORS = {
