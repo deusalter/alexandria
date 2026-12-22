@@ -1,14 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { MAX_JSON_BYTES, MAX_UPLOAD_BYTES } from '../http.mjs';
 import {
   createSource,
   deleteSource,
-  formatSourcePickerRow,
+  getCachedSourcesMap,
   getSource,
-  importSingleSource,
+  listSourcePickerRows,
   listSources,
+  listSourcesWithPicker,
   sourceFromWork,
   updateSource,
 } from '../scholar/sources.mjs';
@@ -16,10 +18,10 @@ import { exportSources, importSourcesFromText } from '../scholar/formats.mjs';
 import { importZoteroDirectory, importZoteroZip } from '../scholar/zotero.mjs';
 import { deleteCustomStyle, getStyleXml, listStyles, saveCustomStyle } from '../scholar/styles.mjs';
 import {
-  orderClustersInReadingOrder,
-  parseCitations,
+  formatBibliographyCached,
+  parseChapterFileCached,
+  parseChapterMarkdown,
   renderManuscriptCitationsForArchive,
-  renderManuscriptCitationsSync,
 } from '../scholar/citations.mjs';
 import { createCslProcessor } from '../scholar/csl-engine.mjs';
 import {
@@ -103,12 +105,19 @@ async function readOptionalJsonBody(req, readRawBody, httpError) {
   return parsed;
 }
 
-function toPickerRow(source) {
-  const row = formatSourcePickerRow(source);
-  return {
-    ...row,
-    key: source['citation-key'] || row.key,
-  };
+const SUP_DIGITS = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+function toSuperscript(n) {
+  return String(n)
+    .split('')
+    .map((d) => SUP_DIGITS[Number(d)] ?? d)
+    .join('');
+}
+
+function formatInlineAuthorForNote(source) {
+  const person = source?.author?.[0] || source?.editor?.[0];
+  if (!person) return source?.title || source?.id || '';
+  if (person.literal) return person.literal;
+  return [person['non-dropping-particle'], person.family].filter(Boolean).join(' ') || person.given || '';
 }
 
 async function resolveManuscriptChapters(msDir, meta) {
@@ -175,26 +184,17 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
   const styleId = String(body.style || body.styleId || meta.style || 'chicago-note-bibliography').trim();
   const t0 = performance.now();
 
-  const [sourceList, styleRecord, chapterSpecs] = await Promise.all([
-    listSources(archiveDir),
+  const [cachedSources, styleRecord, chapterSpecs] = await Promise.all([
+    getCachedSourcesMap(archiveDir),
     getStyleXml(archiveDir, styleId),
     resolveManuscriptChapters(msDir, meta),
   ]);
+  const { sourceMap, version: sourcesVersion } = cachedSources;
   const styleXml = styleRecord.xml;
-
-  const sourceMap = new Map();
-  for (const s of sourceList) {
-    if (!s || !s.id) continue;
-    sourceMap.set(s.id, s);
-    if (typeof s['citation-key'] === 'string' && s['citation-key'].trim() && !sourceMap.has(s['citation-key'].trim())) {
-      sourceMap.set(s['citation-key'].trim(), s);
-    }
-  }
-  const knownKeys = new Set(sourceMap.keys());
 
   const reqKeys = textsInput ? Object.keys(textsInput) : null;
   const matchedReqKeys = new Set();
-  const chapterDocs = [];
+  const chapterJobs = [];
 
   for (const ch of chapterSpecs) {
     const padN = ch.n != null ? String(ch.n).padStart(2, '0') : null;
@@ -212,22 +212,25 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
       }
     }
 
-    let markdown = '';
+    const outKey = reqKey ?? padN ?? ch.id ?? ch.file;
     if (reqKey !== null) {
       if (typeof textsInput[reqKey] !== 'string') {
         throw httpError(400, `Chapter text for "${reqKey}" must be a string.`);
       }
-      markdown = textsInput[reqKey];
-    } else if (ch.file) {
-      try {
-        markdown = await fs.readFile(safeResolve(msDir, ch.file), 'utf8');
-      } catch {
-        markdown = '';
-      }
+      chapterJobs.push({
+        outKey,
+        includeInOutput: true,
+        markdown: textsInput[reqKey],
+        filePath: null,
+      });
+    } else {
+      chapterJobs.push({
+        outKey,
+        includeInOutput: !textsInput,
+        markdown: null,
+        filePath: ch.file ? safeResolve(msDir, ch.file) : null,
+      });
     }
-
-    const outKey = reqKey ?? padN ?? ch.id ?? ch.file;
-    chapterDocs.push({ outKey, includeInOutput: !textsInput || reqKey !== null, markdown });
   }
 
   if (reqKeys) {
@@ -238,79 +241,126 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
       if (typeof textsInput[k] !== 'string') {
         throw httpError(400, `Chapter text for "${k}" must be a string.`);
       }
-      chapterDocs.push({ outKey: k, includeInOutput: true, markdown: textsInput[k] });
-    }
-  }
-
-  // Pass 1: for multi-chapter manuscripts, collect all cited source IDs across all chapters
-  // for consistent bibliography & disambiguation (single-chapter manuscripts skip the extra parse).
-  let allManuscriptCitedIds = null;
-  if (chapterDocs.length > 1) {
-    allManuscriptCitedIds = new Set();
-    for (const doc of chapterDocs) {
-      const clusters = parseCitations(doc.markdown, { knownKeys });
-      for (const cl of clusters) {
-        for (const it of cl.items) {
-          const s = sourceMap.get(it.key);
-          if (s) allManuscriptCitedIds.add(s.id);
-        }
-      }
-    }
-  }
-
-  // Pass 2: render chapters sequentially carrying note numbers & prior citation state
-  const chaptersOut = {};
-  const missingSet = new Set();
-  const priorClusters = [];
-  let noteCounter = 1;
-  let styleClass = 'note';
-  let works = [];
-
-  for (let i = 0; i < chapterDocs.length; i++) {
-    const doc = chapterDocs[i];
-    const rendered = renderManuscriptCitationsSync(doc.markdown, {
-      sources: sourceMap,
-      styleId,
-      styleXml,
-      firstNote: noteCounter,
-      priorClusters,
-      allManuscriptCitedIds,
-    });
-    styleClass = rendered.style?.class || 'note';
-    noteCounter = rendered.nextNote;
-    if (rendered.manuscriptBibliography?.length) {
-      works = rendered.manuscriptBibliography;
-    }
-
-    for (const mKey of rendered.missing) missingSet.add(mKey);
-    const { ordered } = orderClustersInReadingOrder(doc.markdown, rendered.citations);
-    for (const { cluster: c, inFootnote } of ordered) {
-      priorClusters.push({ items: c.items, inText: c.inText, inFootnote });
-    }
-
-    if (doc.includeInOutput) {
-      chaptersOut[doc.outKey] = rendered.citations.map((c) => {
-        const hasMissing = c.items.some((it) => it.missing);
-        const entry = {
-          from: c.start,
-          to: c.end,
-          text: c.label,
-        };
-        if (styleClass === 'note' && c.noteText) {
-          entry.note = c.noteText;
-          entry.noteHtml = c.noteHtml;
-          if (c.noteNumber != null) entry.noteNumber = c.noteNumber;
-        }
-        if (hasMissing) entry.missing = true;
-        return entry;
+      chapterJobs.push({
+        outKey: k,
+        includeInOutput: true,
+        markdown: textsInput[k],
+        filePath: null,
       });
     }
   }
 
-  if (!works.length && allManuscriptCitedIds && allManuscriptCitedIds.size > 0) {
-    const bibProcessor = createCslProcessor({ styleXml, sources: sourceMap });
-    works = bibProcessor.formatBibliography([...allManuscriptCitedIds]);
+  // Parse requested chapters once and reuse stat-cached parses for unchanged chapters on disk.
+  const parsedChapters = await Promise.all(
+    chapterJobs.map(async (job) => {
+      if (job.markdown !== null) {
+        return { job, parsed: parseChapterMarkdown(job.markdown, { knownKeys: sourceMap }) };
+      }
+      if (job.filePath) {
+        return {
+          job,
+          parsed: await parseChapterFileCached(job.filePath, {
+            knownKeys: sourceMap,
+            keysVersion: sourcesVersion,
+          }),
+        };
+      }
+      return {
+        job,
+        parsed: { clusters: [], existingLabels: new Set(), ordered: [], nonFootnoteCount: 0, citedKeys: [] },
+      };
+    })
+  );
+
+  // Collect all cited canonical source IDs (in manuscript reading order) and build a compact cited-only source map.
+  const allManuscriptCitedIds = [];
+  const allCitedSet = new Set();
+  const citedSourceMap = new Map();
+  const missingSet = new Set();
+
+  for (const { parsed } of parsedChapters) {
+    for (const { cluster } of parsed.ordered) {
+      for (const it of cluster.items) {
+        const s = sourceMap.get(it.key);
+        if (!s) {
+          missingSet.add(it.key);
+          continue;
+        }
+        if (!allCitedSet.has(s.id)) {
+          allCitedSet.add(s.id);
+          allManuscriptCitedIds.push(s.id);
+        }
+        if (!citedSourceMap.has(s.id)) citedSourceMap.set(s.id, s);
+        if (it.key !== s.id && !citedSourceMap.has(it.key)) citedSourceMap.set(it.key, s);
+      }
+    }
   }
+
+  // Single CSL processor instance for the entire manuscript; replay unrequested chapters via recordClusterHistory.
+  const processor = createCslProcessor({
+    styleXml,
+    styleId,
+    sources: citedSourceMap,
+    citedIds: allManuscriptCitedIds,
+  });
+  const isNoteStyle = processor.style.isNoteStyle;
+  const styleClass = processor.style.class || 'note';
+
+  const chaptersOut = {};
+  let noteCounter = 1;
+
+  for (const { job, parsed } of parsedChapters) {
+    if (!job.includeInOutput) {
+      for (const { cluster, inFootnote } of parsed.ordered) {
+        const nNum = isNoteStyle && !inFootnote ? noteCounter++ : null;
+        processor.recordClusterHistory(cluster.items, { noteNumber: nNum });
+      }
+      continue;
+    }
+
+    const renderedByIndex = new Array(parsed.clusters.length);
+    for (const { cluster, inFootnote } of parsed.ordered) {
+      const itemsWithStatus = cluster.items.map((it) => {
+        const src = citedSourceMap.get(it.key) || null;
+        return { ...it, sourceId: src ? src.id : null, missing: !src };
+      });
+      const assignedNoteNumber = isNoteStyle && !inFootnote ? noteCounter++ : null;
+      const formatted = processor.formatCitationCluster(itemsWithStatus, {
+        inText: cluster.inText,
+        noteNumber: assignedNoteNumber,
+      });
+
+      const hasMissing = itemsWithStatus.some((it) => it.missing);
+      const entry = {
+        from: cluster.start,
+        to: cluster.end,
+        text: isNoteStyle
+          ? (inFootnote
+            ? formatted.text
+            : (cluster.inText && itemsWithStatus.length === 1 && !itemsWithStatus[0].missing
+              ? `${formatInlineAuthorForNote(citedSourceMap.get(itemsWithStatus[0].key))}${toSuperscript(assignedNoteNumber)}`
+              : String(assignedNoteNumber)))
+          : formatted.text,
+      };
+      if (isNoteStyle && formatted.text) {
+        entry.note = formatted.text;
+        entry.noteHtml = formatted.html;
+        if (assignedNoteNumber != null) entry.noteNumber = assignedNoteNumber;
+      }
+      if (hasMissing) entry.missing = true;
+      renderedByIndex[cluster.index] = entry;
+    }
+    chaptersOut[job.outKey] = renderedByIndex;
+  }
+
+  let works = [];
+  if (allManuscriptCitedIds.length > 0) {
+    const styleHash = crypto.createHash('sha1').update(styleXml).digest('hex').slice(0, 12);
+    const entryScope = `${path.resolve(archiveDir).toLowerCase()}\0${sourcesVersion}\0${styleId}\0${styleHash}`;
+    const bibKey = `${entryScope}\0${allManuscriptCitedIds.join('\u001f')}`;
+    works = formatBibliographyCached(processor, allManuscriptCitedIds, bibKey, entryScope);
+  }
+
   const ms = Math.round((performance.now() - t0) * 100) / 100;
 
   return {
@@ -335,8 +385,8 @@ export const routes = [
       if (query.get('q')) filter.q = query.get('q');
       if (query.get('type')) filter.type = query.get('type');
       if (query.get('workId')) filter.workId = query.get('workId');
-      const sources = await listSources(archiveDir, filter);
-      sendJson(res, 200, sources.map(toPickerRow));
+      const pickerRows = await listSourcePickerRows(archiveDir, filter);
+      sendJson(res, 200, pickerRows);
     },
   },
   {
@@ -385,8 +435,7 @@ export const routes = [
       if (query.get('workId')) filter.workId = query.get('workId');
       if (parseBoolParam(query.get('hasFile'))) filter.hasFile = true;
 
-      const sources = await listSources(archiveDir, filter);
-      const picker = sources.map(toPickerRow);
+      const { sources, picker } = await listSourcesWithPicker(archiveDir, filter);
       sendJson(res, 200, { sources, picker });
     },
   },

@@ -6,7 +6,7 @@ export const SHELL_HEADER = 'x-alexandria-shell';
 const AX_BOOT_HASH = `'sha256-${crypto.createHash('sha256').update('AX.boot();', 'utf8').digest('base64')}'`;
 
 // Endpoints that browser tags (<script>, EventSource) can load with a short-lived ticket.
-const TICKET_GET_ENDPOINTS = new Set(['/api/corpus.js', '/api/events']);
+const TICKET_GET_ENDPOINTS = new Set(['/api/start.js', '/api/corpus.js', '/api/events']);
 // The pages of an export are shown in a frame, which cannot send a header either: one ticket, one look.
 export const PREVIEW_ENDPOINT = '/api/export/preview';
 const ticketScope = (pathname) => pathname.startsWith(PREVIEW_ENDPOINT + '/') ? PREVIEW_ENDPOINT : TICKET_GET_ENDPOINTS.has(pathname) ? pathname : null;
@@ -360,8 +360,11 @@ export function validateApiAuth(req, parsedUrl, token, ticketStore) {
   return false;
 }
 
-export function prepareShellHtml(html, corpusTicket) {
+export function prepareShellHtml(html, corpusTicket, startTicket) {
   let out = html;
+  if (startTicket) {
+    out = out.replace('<script src="/api/start.js">', () => `<script src="/api/start.js?ticket=${startTicket}">`);
+  }
   if (corpusTicket) {
     out = out.replace(
       /<script\s+src="\/api\/corpus\.js(\?[^"]*)?"\s*><\/script>/gi,

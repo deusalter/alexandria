@@ -123,11 +123,20 @@ export function inHand(w, open, more = null) {
   ];
 }
 
+/** The title in the strip on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut. */
+function fitTitle(strip) {
+  const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case';
+  for (const size of ['', 'long', 'longer']) {
+    title.className = 'lib-title ' + size;
+    if (inCase ? book.scrollWidth <= book.clientWidth : Math.round(lines()) <= (size ? 2 : 1)) break;
+  }
+}
+
 export function mount(main, r, app) {
   const page = h('div', { class: 'page library even' });
   main.append(page);
   takeDrops(page);
-  if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, chooseBook);
+  if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, chooseBook, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) return mountDetails(page, app, A.get(about));
 
@@ -188,13 +197,7 @@ export function mount(main, r, app) {
 
   const hold = () => {
     if (!index.hidden) markIndex();
-    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? null : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean));
-    // The title on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut.
-    const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight);
-    for (const size of ['', 'long', 'longer']) {
-      title.className = 'lib-title ' + size;
-      if (page.dataset.shelf === 'case' ? book.scrollWidth <= book.clientWidth : Math.round(lines()) <= (size ? 2 : 1)) break;
-    }
+    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? null : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
   };
   const draw = () => { hold(); if (shelf._update) shelf._update(ctx); };
   slot('shelf', shelf, ctx, plainShelf);
