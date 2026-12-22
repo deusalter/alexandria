@@ -66,7 +66,7 @@ export function makePress(o) {
     } catch (e) { if (dead || mine !== coming) return; next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
   const still = () => o.still() ? 0 : 420;
-  function turn(n, turned = still()) { if (!stage) return; n = Math.max(1, Math.min(info.count, n)); at = n; stage.show(n, { turn: turned }); tell(); }
+  function turn(n, turned = still()) { if (!stage) return; n = Math.max(1, Math.min(info.count, n)); at = n; stage.show(n, { turn: turned }); tell(); if (close && !lies(side)) look(true, 1 - side); }
   const step = (d) => { if (!stage) return; const open = stage.pair(at); turn(d > 0 ? open.at(-1) + 1 <= info.count ? open.at(-1) + 1 : at : open[0] - 1 >= 1 ? open[0] - 1 : at); };
   // Close up, one page is read at a time: the arrows go from the left page to the right one, then turn.
   let side = 1; const lies = (k) => { const n = stage.pair(at)[k]; return n >= 1 && n <= info.count; };

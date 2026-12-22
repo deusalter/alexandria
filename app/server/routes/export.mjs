@@ -301,13 +301,22 @@ export const routes = [
     method: 'GET',
     path: '/api/export/preview/:msId',
     paramLabels: { msId: 'manuscript id' },
-    async handler(req, res, { archiveDir, params, query, httpError }) {
+    async handler(req, res, { archiveDir, params, query, httpError, sendJson }) {
       assertLocalOrigin(req, httpError);
       const { format = '', night, ticket: _ticket, ...given } = Object.fromEntries(query);
       if (!canPreview(format)) throw httpError(400, 'Choose what to look at: docx, epub, pdf, or markdown.');
       const said = { true: true, false: false };
       const options = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, Object.hasOwn(said, v) ? said[v] : v]));
-      const { html, policy } = await previewExport(archiveDir, params.msId, format, cleanExportOptions(options), { night: night === '1' });
+      let page;
+      try {
+        page = await previewExport(archiveDir, params.msId, format, cleanExportOptions(options), { night: night === '1' });
+      } catch (err) {
+        if (!(err?.statusCode >= 400 && err.statusCode < 500)) throw err;
+        // The app reads the reason out of the frame, so this answer may be framed too.
+        sendJson(res, err.statusCode, { error: err.message }, { 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'self'" });
+        return;
+      }
+      const { html, policy } = page;
       const body = Buffer.from(html, 'utf8');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': policy, 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' });
       res.end(body);
