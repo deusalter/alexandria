@@ -1,0 +1,133 @@
+appId: org.alexandria.desktop
+productName: Alexandria
+copyright: Copyright (c) Alexandria
+directories:
+  output: dist
+  buildResources: desktop/icons
+
+asar: true
+compression: maximum
+npmRebuild: false
+buildDependenciesFromSource: false
+afterPack: desktop/after-pack.cjs
+
+files:
+  - package.json
+  - desktop/**/*
+  - "!desktop/launch.mjs"
+  - "!desktop/installer.nsh"
+  - "!desktop/after-pack.cjs"
+  - "!desktop/icons/*.icns"
+  - "!desktop/icons/book.ico"
+  - server/**/*
+  - ui/**/*
+  - node_modules/**/*
+  - "!node_modules/hyphen/*"
+  - "!node_modules/hyphen/patterns/*"
+  - node_modules/hyphen/package.json
+  - node_modules/hyphen/*.js
+  - node_modules/hyphen/en-us/**
+  - node_modules/hyphen/en-gb/**
+  - node_modules/hyphen/fr/**
+  - node_modules/hyphen/de/**
+  - node_modules/hyphen/es/**
+  - node_modules/hyphen/it/**
+  - node_modules/hyphen/la/**
+  - node_modules/hyphen/patterns/en-us.js
+  - node_modules/hyphen/patterns/en-gb.js
+  - node_modules/hyphen/patterns/fr.js
+  - node_modules/hyphen/patterns/de.js
+  - node_modules/hyphen/patterns/es.js
+  - node_modules/hyphen/patterns/it.js
+  - node_modules/hyphen/patterns/la.js
+  - "!node_modules/pdfjs-dist/build/**"
+  - "!node_modules/pdfjs-dist/web/**"
+  - "!node_modules/pdfjs-dist/legacy/web/**"
+  - "!node_modules/pdfjs-dist/types/**"
+  - "!node_modules/pdfjs-dist/image_decoders/**"
+  - "!node_modules/pdfjs-dist/legacy/image_decoders/**"
+  - "!node_modules/pdfjs-dist/wasm/**"
+  - "!node_modules/pdfjs-dist/legacy/build/*.min.mjs"
+  - "!node_modules/pdfjs-dist/legacy/build/pdf.sandbox.*"
+  - "!node_modules/pdfjs-dist/legacy/build/pdf.renderer.*"
+  - "!**/*.map"
+  - "!**/*.ts"
+  - "!**/README*"
+  - "!**/CHANGELOG*"
+  - "!**/test/**"
+  - "!**/tests/**"
+  - "!dev-archive/**"
+  - "!docs/**"
+  - "!scripts/**"
+  - "!starter-library/**"
+  - "!tests/**"
+
+extraResources:
+  - from: starter-library
+    to: starter-library
+    filter:
+      - "**/*"
+
+win:
+  icon: desktop/icons/app.ico
+  executableName: Alexandria
+  signAndEditExecutable: true
+  extraResources:
+    - from: desktop/icons/book.ico
+      to: book.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false
+  installerIcon: desktop/icons/app.ico
+  uninstallerIcon: desktop/icons/app.ico
+  installerHeaderIcon: desktop/icons/app.ico
+  include: desktop/installer.nsh
+  artifactName: Alexandria-Setup-${version}-${arch}.${ext}
+
+portable:
+  artifactName: Alexandria-Portable-${version}-${arch}.${ext}
+
+mac:
+  category: public.app-category.productivity
+  icon: desktop/icons/app.icns
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  fileAssociations:
+    - ext: epub
+      name: EPUB Book
+      description: Electronic Publication
+      role: Viewer
+      icon: desktop/icons/book.icns
+    - ext: pdf
+      name: PDF Document
+      description: Portable Document Format
+      role: Viewer
+      icon: desktop/icons/book.icns
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+
+dmg:
+  artifactName: Alexandria-${version}-${arch}.${ext}
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications

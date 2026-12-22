@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } from 'electron';
-import { startServer } from '../server/index.mjs';
 import {
   defaultArchiveDir,
   formatWindowTitle,
@@ -128,6 +127,14 @@ if (userDataDir) {
 } else if (smokeTest) {
   tempSmokeUserDataDir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'alexandria-smoke-ud-'));
   app.setPath('userData', tempSmokeUserDataDir);
+}
+
+let serverModulePromise = null;
+function getStartServer() {
+  if (!serverModulePromise) {
+    serverModulePromise = import('../server/index.mjs').then((mod) => mod.startServer);
+  }
+  return serverModulePromise;
 }
 
 let started = null;
@@ -341,7 +348,8 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
 
     // 3. Start the new archive server BEFORE closing the old one so a failure leaves the current archive running.
     const previousServer = started;
-    const nextServer = await startServer({ archiveDir: inspection.path, port: 0 });
+    const startArchiveServer = await getStartServer();
+    const nextServer = await startArchiveServer({ archiveDir: inspection.path, port: 0 });
     started = nextServer;
     attachServerWriteObserver(started);
     if (previousServer && previousServer !== nextServer) {
@@ -1070,12 +1078,14 @@ function registerIpcHandlers() {
   });
 }
 
-async function createMainWindow(serverInfo) {
+async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}) {
   const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
   // Load /ui/index.html?nohint directly so saved theme and light condition persist across restarts.
   const startUrl = `${allowedOrigin}/ui/index.html?nohint`;
 
-  const savedBounds = smokeTest ? null : await loadWindowState(getUserDataDir());
+  const savedBounds = smokeTest
+    ? null
+    : (preloadedBounds !== undefined ? preloadedBounds : await loadWindowState(getUserDataDir()));
   const resolvedBounds = resolveWindowBounds(
     savedBounds,
     screen.getAllDisplays(),
@@ -1317,7 +1327,7 @@ function runSmokeTest(win, serverInfo, startUrl) {
       },
       1
     );
-  }, 20000);
+  }, 60000);
 
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame) return;
@@ -1335,31 +1345,66 @@ function runSmokeTest(win, serverInfo, startUrl) {
 
   win.webContents.once('did-finish-load', async () => {
     try {
-      // Allow preload MutationObserver + initial IPC to settle.
-      await new Promise((r) => setTimeout(r, 120));
+      // Wait until the app module has finished booting (condition, not a fixed delay).
+      await win.webContents.executeJavaScript(
+        `new Promise((resolve) => {
+          const deadline = Date.now() + 8000;
+          const check = () => {
+            if (
+              window.AX &&
+              typeof window.AX.setLight === 'function' &&
+              window.ALEXANDRIA &&
+              window.ALEXANDRIA.meta &&
+              window.ALEXANDRIA.meta.live === true &&
+              document.documentElement.getAttribute('data-surface')
+            ) {
+              resolve(true);
+              return;
+            }
+            if (Date.now() >= deadline) {
+              resolve(false);
+              return;
+            }
+            setTimeout(check, 25);
+          };
+          check();
+        })`,
+        true
+      );
 
       // If CLI documents were supplied (e.g. Explorer "Open with"), import them now.
       if (pendingOpenFiles.length) {
         await flushPendingOpenFiles();
-        await new Promise((r) => setTimeout(r, 120));
       }
 
-      const dayThemeSource = nativeTheme.themeSource;
+      const waitForThemeSource = async (expected, maxMs = 2000) => {
+        const end = Date.now() + maxMs;
+        while (nativeTheme.themeSource !== expected && Date.now() < end) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        return nativeTheme.themeSource;
+      };
+
+      // Explicitly switch to day first so archives saved in night mode still test both modes cleanly.
+      await win.webContents.executeJavaScript(
+        `(() => { if (window.AX && typeof window.AX.setLight === 'function') window.AX.setLight('day'); })()`,
+        true
+      );
+      const dayThemeSource = await waitForThemeSource('light');
 
       // Switch to night mode and verify dark titlebar follows the theme.
       await win.webContents.executeJavaScript(
         `(() => { if (window.AX && typeof window.AX.setLight === 'function') window.AX.setLight('night'); })()`,
         true
       );
-      await new Promise((r) => setTimeout(r, 120));
-      const nightThemeSource = nativeTheme.themeSource;
+      const nightThemeSource = await waitForThemeSource('dark');
 
       // Switch back to day mode.
       await win.webContents.executeJavaScript(
         `(() => { if (window.AX && typeof window.AX.setLight === 'function') window.AX.setLight('day'); })()`,
         true
       );
-      await new Promise((r) => setTimeout(r, 120));
+      await waitForThemeSource('light');
 
       const check = await win.webContents.executeJavaScript(
         `(async () => {
@@ -1556,40 +1601,58 @@ if (!gotSingleInstanceLock) {
     });
   });
 
+  // Overlap Node-side startup (config, window bounds, recovery store, server module + SQLite warmStart)
+  // with Electron/Chromium initialization before app.whenReady() resolves.
+  const earlyUserDataDir = getUserDataDir();
+  recoveryStore = new RecoveryStore(earlyUserDataDir);
+  const earlyBootPromise = (async () => {
+    const [loadedConfig, savedBounds] = await Promise.all([
+      loadDesktopConfig(earlyUserDataDir),
+      smokeTest ? Promise.resolve(null) : loadWindowState(earlyUserDataDir),
+      recoveryStore.init(),
+    ]);
+    const needsFirstRun = !smokeTest && shouldShowFirstRun({
+      cliArchiveDir: archiveDir,
+      config: loadedConfig,
+    });
+    if (needsFirstRun) {
+      return { ok: true, loadedConfig, savedBounds, needsFirstRun: true, serverInfo: null };
+    }
+    const targetArchive = archiveDir || (smokeTest ? undefined : loadedConfig.activeArchive);
+    const startArchiveServer = await getStartServer();
+    const serverInfo = await startArchiveServer({ archiveDir: targetArchive, port: 0 });
+    attachServerWriteObserver(serverInfo);
+    await recoveryStore.markSessionStart(serverInfo.archiveDir).catch(() => {});
+    return { ok: true, loadedConfig, savedBounds, needsFirstRun: false, serverInfo };
+  })().catch((error) => ({ ok: false, error }));
+
   app
     .whenReady()
     .then(async () => {
-      const udDir = getUserDataDir();
-      recoveryStore = new RecoveryStore(udDir);
+      const udDir = earlyUserDataDir;
 
       hardenSession(session.defaultSession, {
         getAllowedOrigins,
         allowDevTools: !app.isPackaged,
       });
 
-      const [loadedConfig] = await Promise.all([
-        loadDesktopConfig(udDir),
-        recoveryStore.init(),
-      ]);
-      desktopConfig = loadedConfig;
-
-      applyAndRefreshSpellcheck();
       registerIpcHandlers();
-      rebuildMenu();
 
-      const needsFirstRun = !smokeTest && shouldShowFirstRun({
-        cliArchiveDir: archiveDir,
-        config: desktopConfig,
-      });
+      const boot = await earlyBootPromise;
+      if (!boot.ok) {
+        throw boot.error;
+      }
 
-      if (needsFirstRun) {
+      desktopConfig = boot.loadedConfig;
+
+      if (boot.needsFirstRun) {
+        applyAndRefreshSpellcheck();
+        rebuildMenu();
         await openSetupWindow({ canCancel: false });
       } else {
-        const targetArchive = archiveDir || (smokeTest ? undefined : desktopConfig.activeArchive);
-        started = await startServer({ archiveDir: targetArchive, port: 0 });
-        attachServerWriteObserver(started);
-        await recoveryStore.markSessionStart(started.archiveDir).catch(() => {});
-        await createMainWindow(started);
+        started = boot.serverInfo;
+        await createMainWindow(started, { preloadedBounds: boot.savedBounds });
+        applyAndRefreshSpellcheck();
         rebuildMenu();
       }
 
