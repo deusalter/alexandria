@@ -29,10 +29,15 @@
 .page.library[data-shelf=case] .lib-said { display: none; }
 .page.library[data-shelf=case] .lib-go { flex-direction: row-reverse; align-items: center; gap: var(--s-5); }
 
-/* Nothing here yet. */
-.lib-first { padding: calc(var(--s-7) - var(--s-3)) var(--edge) 0; }
-.lib-first h1 { margin: 0 0 var(--s-5); font: var(--title-style) var(--title-weight) var(--t-7)/var(--l-7) var(--f-display); letter-spacing: -.02em; }
-.lib-first div { display: flex; align-items: center; gap: var(--s-5); }
+/* Nothing here yet: the ten classics, and your own beginnings at the right. */
+.lib-hand.lib-start { grid-template-columns: minmax(0, auto) auto 1fr; justify-content: start; }
+.lib-start .lib-go { align-items: flex-start; padding-top: var(--s-5); }
+.lib-own { justify-self: end; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
+.ten { display: flex; align-items: flex-end; gap: calc(12 * var(--u)); height: calc(100% - var(--s-5)); margin: 0 var(--edge); border-bottom: calc(2 * var(--u)) solid currentColor; }
+.ten button { position: relative; flex: 1; min-width: 0; height: calc(var(--tall) * min(92%, 400 * var(--u))); display: flex; flex-direction: column; justify-content: space-between; padding: var(--s-4) var(--s-1) var(--s-3) var(--s-2); text-align: left; border: 1px dashed currentColor; border-bottom: 0; color: var(--ground-soft); }
+.ten b { font: var(--title-style) var(--title-weight) var(--t-3)/1.2 var(--f-display); color: var(--ground-ink); } .ten span { font-size: var(--t-1); line-height: var(--l-1); }
+.ten .here { border-style: solid; background: var(--wash-2); } .ten button:hover { background: var(--wash-1); }
+.ten [aria-selected=true]::after { content: ""; position: absolute; left: -1px; right: -1px; bottom: calc(-6 * var(--u)); height: calc(4 * var(--u)); background: var(--accent); }
 
 .lib-picker { position: fixed; left: -99px; width: 1px; height: 1px; opacity: 0; }
 /* Files held over the page: its whole ground answers. */
