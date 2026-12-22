@@ -1566,10 +1566,9 @@ async function printWithPlaywright(htmlPath, pdfPath, statsPath) {
 }
 
 /**
- * Export a manuscript to a print-ready book PDF using Electron's Chromium
- * (with automatic Playwright Chromium fallback when Electron binary is absent, e.g. in CI).
+ * Build the self-contained print-ready HTML document for a manuscript (also usable for print previews).
  */
-export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
+export async function buildManuscriptPrintHtml(archiveDir, msId, options = {}) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
   const trimId = TRIM_SIZES[options.trimSize] ? options.trimSize : '6x9';
   const trim = TRIM_SIZES[trimId];
@@ -1710,6 +1709,16 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
     bookRunningHead,
     includeHalfTitle,
   });
+
+  return { ms, trimId, fontFamily, html, totalFootnotes };
+}
+
+/**
+ * Export a manuscript to a print-ready book PDF using Electron's Chromium
+ * (with automatic Playwright Chromium fallback when Electron binary is absent, e.g. in CI).
+ */
+export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
+  const { ms, trimId, fontFamily, html, totalFootnotes } = await buildManuscriptPrintHtml(archiveDir, msId, options);
 
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-pdf-export-'));
   const htmlPath = path.join(workDir, 'book.html');
