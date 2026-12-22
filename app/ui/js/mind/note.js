@@ -464,6 +464,15 @@ function file(P, n) {
       el => el && leaf.append(el),
       () => P.page.isConnected && leaf.replaceWith(only()),
     );
+  } else if (/\.canvas$/i.test(name)) {
+    import('./canvas.js')
+      .then(m => P.page.isConnected && m.canvasView(P, n, { saveCopy: save, raw, picture }))
+      .catch(() => {
+        if (!P.page.isConnected) return;
+        P.leaf.append(only());
+        margin(P, n, turns, null);
+      });
+    return;
   } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
   margin(P, n, turns, null);
 }

@@ -130,7 +130,27 @@ try {
     await page.waitForFunction(() => /Fog\./.test(document.querySelector('.db-day[data-id="h-2026-12-10"]')?.textContent || ''));
     must(fs.readFileSync(yours, 'utf8') === fog('Five boats went out.') + 'Fog.', fs.readFileSync(yours, 'utf8'));
   });
+  await runner.check('of two files of one day without a name of their own, neither is written in place of the other', async () => {
+    const two = ['alpha', 'beta'].map(x => path.join(path.dirname(yours), '2026-12-08-' + x + '.md'));
+    fs.writeFileSync(two[0], 'old.\n'); fs.writeFileSync(two[1], 'Beta old.\n'); await captureArchiveSnapshot(srv.archiveDir, { auto: true, day: day(3) });
+    fs.writeFileSync(two[0], 'new.\n'); fs.writeFileSync(two[1], 'Beta new.\n');
+    await goTo('#library'); await page.waitForFunction(async () => { const { A, refresh } = await import('/ui/js/archive.js'); if (!A.get('h-2026-12-08')) await refresh([{ kind: 'notes' }]); return !!A.get('h-2026-12-08'); }, null, { polling: 300 });
+    let may = 0;
+    for (const [i, x] of ['alpha', 'beta'].entries()) {
+      await goTo('#library'); await goTo('#days/memory/yours/2026-12-08-' + x + '.md'); await page.waitForSelector('.tw-fork');
+      if (!(await button('Put together').count())) continue;
+      may++; await side(1).press('Enter'); await button('Put together').press('Enter'); await button('Keep this').press('Enter');
+      for (let n = 0; n < 90 && !two.some(x => /old/.test(fs.readFileSync(x, 'utf8'))); n++) await page.waitForTimeout(100);
+      must(/old/.test(fs.readFileSync(two[i], 'utf8')) && /new/.test(fs.readFileSync(two[1 - i], 'utf8')), 'the other file was written');
+      break;
+    }
+    must(may === 1, 'one of the two can be written: ' + may);
+  });
   await runner.check('a note kept beside, or brought back from nothing, is in its folder at once', async () => {
+    await goTo('#human-memory/f/Bar'); await page.waitForFunction(() => /Late/.test(document.querySelector('#main').textContent));
+    const before = fs.readdirSync(root); await goTo('#library'); await goTo('#days/memory/notes/Bar/Late.md'); await button('Keep beside').press('Enter'); await at('Late');
+    const made = fs.readdirSync(root).find(x => !before.includes(x)).replace('.md', '');
+    await goTo('#human-memory/f/Bar'); await page.waitForFunction(x => document.querySelector('#main').textContent.includes(x), made);
     fs.unlinkSync(file('Gone'));
     await goTo('#human-memory/f/Bar'); await page.waitForFunction(() => /Late/.test(document.querySelector('#main').textContent));
     await goTo('#days/memory/notes/Bar/Gone.md'); await button('Bring it back').press('Enter'); await at('Gone');
