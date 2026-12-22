@@ -366,6 +366,74 @@ async function run() {
       assert.ok(res.hits.length > 0 && res.hits[0].block, 'Expected exact block id on dev-archive search hit');
       assert.ok(res.tookMs < searchLimit, `Search took ${res.tookMs} ms on 10 books (limit ${searchLimit} ms)`);
     });
+
+    // 10. Non-Latin scripts (Russian, Korean, Japanese, Greek), contractions/hyphens, and pagination past 1,200 hits
+    await check('Russian, Korean, Japanese, Greek, contractions, hyphenated words, and pagination past 1,200 hits work cleanly', async () => {
+      const mRes = await authFetch(`${base}/api/memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: '2026-12-22',
+          title: 'Multilingual Entry',
+          body: "Российский ёж и майский ветер. 한국어 도서관과 바다. 日本語の図書館とがっこうの本. Ο λόγος και ἀλήθεια. We don't test well-known tides with a standalone t letter.",
+        }),
+      });
+      assert.equal(mRes.status, 201);
+
+      for (const word of ['ёж', 'майский', '한국어', '바다', '図書館', 'がっこう', 'λόγος', 'ἀλήθεια']) {
+        const res = await (await authFetch(`${base}/api/search?q=${encodeURIComponent(word)}`)).json();
+        assert.ok(res.total >= 1, `Expected search hit for ${word}, got total=${res.total}`);
+        const hit = res.hits[0];
+        assert.ok(hit.snippet.some(([, isMatch]) => isMatch), `Expected highlighted match snippet for ${word}`);
+      }
+
+      // Contraction "don't" must highlight "don't" as a phrase and never highlight standalone "t"
+      const dontRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent("don't")}`)).json();
+      assert.ok(dontRes.total >= 1, "Expected hit for don't");
+      const matchedTexts = dontRes.hits[0].snippet.filter(([, m]) => m).map(([s]) => s.toLowerCase());
+      assert.ok(matchedTexts.some((s) => s.includes("don't")), `Expected don't highlight, got ${JSON.stringify(matchedTexts)}`);
+      assert.ok(!matchedTexts.includes('t'), `Contraction must not highlight standalone 't', got ${JSON.stringify(matchedTexts)}`);
+
+      // Hyphenated word "well-known" matches as a compound phrase
+      const hyphRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent('well-known')}`)).json();
+      assert.ok(hyphRes.total >= 1, 'Expected hit for well-known');
+      assert.ok(
+        hyphRes.hits[0].snippet.some(([s, m]) => m && s.toLowerCase().includes('well-known')),
+        'Expected well-known highlighted as one match'
+      );
+
+      // Pagination across and past DIVERSITY_WINDOW (1,200) must not repeat or skip any hit
+      const tmpPag = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-search-pag-'));
+      try {
+        await fs.mkdir(path.join(tmpPag, 'notes'), { recursive: true });
+        const lines = [];
+        for (let i = 1; i <= 1250; i++) {
+          lines.push(JSON.stringify({
+            id: `a-pag-${String(i).padStart(4, '0')}`,
+            workId: `w-p${(i % 5) + 1}`,
+            target: `t-p${(i % 5) + 1}-1:1`,
+            date: '2026-01-01',
+            kind: 'note',
+            quote: `pagtoken item ${i}`,
+            note: `pagtoken unique note ${i}`,
+          }));
+        }
+        await fs.writeFile(path.join(tmpPag, 'notes', 'w-pag.jsonl'), lines.join('\n') + '\n', 'utf8');
+
+        const seen = new Set();
+        for (let off = 1160; off < 1250; off += 30) {
+          const page = await searchArchive(tmpPag, { q: 'pagtoken', offset: off, limit: 30 });
+          assert.equal(page.total, 1250, `Expected total=1250 at offset ${off}, got ${page.total}`);
+          for (const h of page.hits) {
+            assert.ok(!seen.has(h.id), `Duplicate hit ${h.id} across 1,200-hit boundary (offset ${off})`);
+            seen.add(h.id);
+          }
+        }
+        assert.equal(seen.size, 90, `Expected 90 unique hits across offsets 1160..1249, got ${seen.size}`);
+      } finally {
+        await fs.rm(tmpPag, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     await fs.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});

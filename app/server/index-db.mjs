@@ -1289,13 +1289,17 @@ export class ArchiveIndex extends EventEmitter {
         }
         return null;
       } catch (err) {
-        if (isCorruptDbError(err) || isLockedOrBusyError(err)) {
+        if (isCorruptDbError(err)) {
           if (this._removeDbFiles(candidatePath)) {
             try {
               const res = initDb(candidatePath);
               if (res.db) return { db: res.db, path: candidatePath };
             } catch {}
           }
+          return null;
+        }
+        if (isLockedOrBusyError(err)) {
+          // Do not delete a healthy database file that is only transiently busy; fall back to a sibling.
           return null;
         }
         if (isReadOnlyFsError(err)) return { readOnly: true };
