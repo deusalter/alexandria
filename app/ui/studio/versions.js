@@ -10,7 +10,7 @@ const time = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', m
 
 // o: { host, page, view, draft, width(), go(pos), nameOf(section), num(n), say(text, act), undo(), onClose(from) }
 export function makeVersions(o) {
-  const { view, draft } = o, st = () => view.state; let open = false, list = [], rows = [], on = -1, from = null, wait = 0, asked = 0, plain = false; const got = new Map();
+  const { view, draft } = o, st = () => view.state; let open = false, list = [], rows = [], on = -1, from = null, wanted = null, wait = 0, asked = 0, plain = false; const got = new Map();
   const name = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Name for a version of the words as they are now', placeholder: 'Name', autocomplete: 'off' }), keep = h('button', { type: 'button', class: 'pp-keep', onclick: () => make() }, 'Keep');
   const box = h('div', { class: 'pp-list', id: 'then-list', role: 'listbox', tabindex: '0', 'aria-label': 'Versions' });
   const button = (word, fn) => h('button', { type: 'button', onclick: fn }, word), marks = button('Changes', () => { plain = !plain; marks.setAttribute('aria-pressed', String(!plain)); then.classList.toggle('plain', plain); }), one = button('Bring back', () => bring(false)), all = button('Bring back all', () => bring(true));
@@ -25,7 +25,9 @@ export function makeVersions(o) {
     for (const s of now) put(s.n, s, was.find((w) => w.n === s.n)); for (const w of was) if (!now.some((s) => s.n === w.n)) put(w.n, null, w); return out;
   }
   const sign = (d) => d > 0 ? '+' + o.num(d) : d < 0 ? '−' + o.num(-d) : '±0';
-  async function load() { const mine = ++asked; await draft.save(); let l; try { l = await draft.versions(); } catch { if (open) box.replaceChildren(h('p', { class: 'pp-none' }, 'The versions could not be read.')); return; } if (mine !== asked || !open) return; list = l; draw(rows[on]?.key); }
+  async function load() { const mine = ++asked; await draft.save(); let l; try { l = await draft.versions(); } catch { if (open) box.replaceChildren(h('p', { class: 'pp-none' }, 'The versions could not be read.')); return; } if (mine !== asked || !open) return; list = l; draw(rows[on]?.key); if (wanted?.day) find(); }
+  // A day chosen elsewhere: the version it began with, or the next one kept, on the chapter you wrote first.
+  function find() { const { day, n } = wanted, key = (v) => { const d = new Date(v.at); return `${d.getFullYear()}-${nn(d.getMonth() + 1)}-${nn(d.getDate())}`; }; wanted.day = null; const v = list.findLast((x) => key(x) >= day) || list[0], i = rows.findIndex((r) => r.v === v); if (i < 0) return; choose(i, 'center'); see(n); }
   function draw(key) {
     const out = []; rows = []; let head = ''; const put = (r, cls, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'th-' + rows.length, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const v of list) {
@@ -37,10 +39,10 @@ export function makeVersions(o) {
   }
   function choose(i, into = 'nearest') { if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); rows[on]?.el.setAttribute('aria-selected', 'false'); on = i; const r = rows[on]; r.el.setAttribute('aria-selected', 'true'); box.setAttribute('aria-activedescendant', r.el.id); if (into) r.el.scrollIntoView({ block: into }); }
   // A version opens on the chapter you are in, or on the first that differs.
-  async function see() {
+  async function see(n) {
     const r = rows[on]; if (!r) return; let full = got.get(r.v.id); if (!full) { const mine = ++asked; try { full = await draft.version(r.v.id); } catch { o.say('This version could not be read.'); return; } got.set(r.v.id, full); if (mine !== asked || !open) return; }
     for (const [id, x] of got) x.open = id === r.v.id; full.diff = differ(full); const key = rows[on].key; draw(key); if (!full.diff.length) { page(null); foot.hidden = false; one.hidden = all.hidden = marks.hidden = true; return; }
-    const here = section(st(), indexAt(st(), st().selection.main.head)), c = r.c ? full.diff.find((x) => x.key === r.c.key) : full.diff.find((x) => x.n === here?.n) || full.diff.find((x) => !x.order) || full.diff[0]; page(c); foot.hidden = false; all.hidden = marks.hidden = false; one.hidden = !c || c.order || !c.w; shown = { full, c };
+    const here = section(st(), indexAt(st(), st().selection.main.head)), c = r.c ? full.diff.find((x) => x.key === r.c.key) : (n && full.diff.find((x) => x.n === n)) || full.diff.find((x) => x.n === here?.n) || full.diff.find((x) => !x.order) || full.diff[0]; page(c); foot.hidden = false; all.hidden = marks.hidden = false; one.hidden = !c || c.order || !c.w; shown = { full, c };
   }
   let shown = null;
   const draws = { note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text), em: (p) => h('em', null, p.text), strong: (p) => h('strong', null, p.text), 'em strong': (p) => h('em', null, h('strong', null, p.text)) };
@@ -69,12 +71,12 @@ export function makeVersions(o) {
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); make(); } });
   const step = (i) => { choose(i); clearTimeout(wait); wait = setTimeout(() => open && see(), 90); };
   const keys = (e) => {
-    const k = e.key, d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[k], done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) box.focus({ preventScroll: true }); else close(); return; }
+    const k = e.key, d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[k], done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) box.focus({ preventScroll: true }); else { const back = wanted?.back; close(); back?.(); } return; }
     if (e.target !== box) return; if (d) { done(); step(on < 0 ? 0 : on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); } else if (k === 'Enter') { done(); if (on < 0) step(0); else then.focus({ preventScroll: true }); }
   };
   el.addEventListener('keydown', keys); then.addEventListener('keydown', keys);
   function resize() { if (open) el.style.width = o.width() + 'px'; }
-  function show(by) { from = by || null; open = true; el.hidden = false; got.clear(); rows = []; on = -1; list = []; box.replaceChildren(); foot.hidden = true; resize(); load(); box.focus({ preventScroll: true }); }
+  function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; got.clear(); rows = []; on = -1; list = []; box.replaceChildren(); foot.hidden = true; resize(); load(); box.focus({ preventScroll: true }); }
   function close() { if (!open) return; open = false; asked++; clearTimeout(wait); el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(from); }
   return { el, show, close, resize, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); then.remove(); } };
 }

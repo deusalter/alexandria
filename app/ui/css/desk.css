@@ -95,3 +95,10 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 .beside-place { position: relative; flex: 1; min-height: 0; } .desk-beside .reading-host { height: 100%; --edge: var(--s-4); }
 .beside-choose { height: 100%; overflow: hidden auto; scrollbar-width: thin; padding: var(--s-3) var(--s-4) var(--s-5); color: var(--ground-ink); } .beside-choose .pp-find { margin: 0; color: inherit; } .beside-choose .begin-list { margin-top: var(--s-3); }
 .beside-book { display: flex; align-items: baseline; gap: var(--s-3); padding: var(--s-2); margin-inline: calc(-1 * var(--s-2)); cursor: pointer; } .beside-book:hover { background: var(--wash-1); } .beside-book[aria-selected=true] { background: var(--wash-2); }
+
+/* Your days: the manuscript as an open book, seen from its head. */
+.desk-days { position: absolute; inset: 0; z-index: 5; overflow: hidden; background: var(--leaf); color: var(--ink); } .desk-days[hidden] { display: none; } .desk-days.over { cursor: pointer; }
+.days-leaves, .days-over { position: absolute; inset: 0; width: 100%; height: 100%; } .days-over path { fill: none; } .days-board, .days-spine { stroke: var(--ink); stroke-linecap: round; } .days-on { stroke: var(--accent); stroke-linecap: round; }
+.days-names { font-family: var(--f-display); font-style: italic; } .days-names text { fill: var(--ink); } .days-names path { stroke: var(--ink-soft); }
+.days-words { position: absolute; left: 0; right: 0; margin: 0 auto; max-width: min(90%, 46em); text-align: center; font-family: var(--f-you); font-size: calc(20px * var(--k, 1)); line-height: 1.4; color: var(--ink-you, var(--ink)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.days-list { position: absolute; inset: 0; opacity: 0; overflow: hidden; pointer-events: none; } .days-tip { fill: var(--leaf); stroke: var(--accent); stroke-width: 2; opacity: 0; } .desk-days:has(.days-list:focus-visible) .days-tip { opacity: 1; } .days-list:focus-visible { outline: none !important; box-shadow: none !important; } .desk-host.dayed .read-name { display: inline; }
