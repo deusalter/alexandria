@@ -724,6 +724,79 @@ try {
     await page.waitForTimeout(250);
   });
 
+  // 8b. Hand panel disabled when idle, keyboard Hold keeps focus, and D preserves kept-view light and Step back consistency
+  await runner.check('hand panel disables idle controls, holds with Space without losing focus, and D keeps saved view light intact', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+    await page.evaluate(() => window.alexandria.revert());
+
+    // Open hand panel with nothing active: all three controls disabled, no ready-made requests, revert() does not claim it reverted.
+    await page.keyboard.press('h');
+    await page.waitForSelector('#hand:not([hidden])', { timeout: 5000 });
+    const idleState = await page.evaluate(() => [...document.querySelectorAll('#hand .hand-ctl button')].map(b => ({ text: b.textContent.trim(), disabled: b.disabled })));
+    if (!idleState.length || idleState.some(b => !b.disabled)) {
+      throw new Error(`Expected all idle hand controls to be disabled, got ${JSON.stringify(idleState)}`);
+    }
+
+    // Apply a theme.switch to proof/night and keep it as a view.
+    await page.evaluate(() => {
+      window.alexandria.direct([
+        { agent: 'claude', verb: 'theme.switch', params: { theme: 'proof', light: 'night' }, reason: 'Proof night.' },
+      ]);
+    });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
+    await page.locator('#stamp .st-keep').click();
+    await page.waitForSelector('#hand .views .view', { timeout: 5000 });
+
+    // Hold: as it was (U) via Space keeps holding and retains focus on the button until keyup.
+    const holdButton = page.locator('#hand .hand-ctl button', { hasText: 'Hold: as it was' });
+    await holdButton.focus();
+    await page.keyboard.down('Space');
+    await page.waitForTimeout(80);
+    const held = await page.evaluate(() => ({
+      holding: document.body.classList.contains('holding'),
+      theme: document.documentElement.dataset.theme,
+      focusedText: document.activeElement?.textContent?.trim() || '',
+    }));
+    if (!held.holding || held.theme !== 'mordant' || !held.focusedText.includes('Hold: as it was')) {
+      throw new Error(`Expected Space hold to stay active and focused on button, got ${JSON.stringify(held)}`);
+    }
+    await page.keyboard.up('Space');
+    await page.waitForFunction(() => !document.body.classList.contains('holding') && document.documentElement.dataset.theme === 'proof', undefined, { timeout: 5000 });
+    await page.keyboard.press('Escape');
+
+    // Press D to toggle proof night -> day; Step back must return to mordant/day (matching reload), and reapplying kept view must restore proof/night.
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
+    await page.locator('#stamp .st-back').click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 5000 });
+    const afterStepBack = await page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      light: document.documentElement.dataset.light,
+    }));
+    if (afterStepBack.theme !== 'mordant' || afterStepBack.light !== 'day') {
+      throw new Error(`Expected Step back after D to match mordant/day, got ${JSON.stringify(afterStepBack)}`);
+    }
+    await page.waitForTimeout(250);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+    const afterReload = await page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      light: document.documentElement.dataset.light,
+    }));
+    if (afterReload.theme !== afterStepBack.theme || afterReload.light !== afterStepBack.light) {
+      throw new Error(`Step back (${JSON.stringify(afterStepBack)}) disagreed with reload (${JSON.stringify(afterReload)})`);
+    }
+
+    // Reapply kept view: must still restore proof/night, not proof/day.
+    await page.keyboard.press('h');
+    await page.waitForSelector('#hand .views .view', { timeout: 5000 });
+    await page.locator('#hand .views .view').first().click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.alexandria.revert());
+  });
+
   // 9. Zero uncaught page errors
   await runner.check('zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
