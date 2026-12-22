@@ -17,7 +17,7 @@ const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.h
   .filter((f) => !want.length || want.some((w) => f.includes(w))).sort();
 // ALEX_TEST_PART=2/4 runs the second of four parts, for GitHub, where each part has a machine of its own. The longest
 // suites go first, each to the part with least to do. Seconds as measured there; the rest are guessed from the name.
-const SECONDS = { 'ui-walk-graph': 110, 'ui-arrange': 75, 'ui-walk-shell': 55, 'ui-walk-reader': 54, 'ui-walk-ask-arrange': 52, 'ui-reader-notes': 44, 'graph-real': 40 };
+const SECONDS = { 'ui-walk-graph': 110, 'ui-graph-rest': 90, 'ui-arrange': 75, 'ui-walk-shell': 55, 'ui-walk-reader': 54, 'ui-walk-ask-arrange': 52, 'ui-reader-notes': 44, 'graph-real': 40 };
 const cost = (f) => SECONDS[f.slice(0, -4)] || (f.startsWith('ui-') ? 35 : 10);
 const [, part, parts] = (/^(\d{1,2})\/(\d{1,2})$/.exec(process.env.ALEX_TEST_PART || '1/1') || []).map(Number);
 if (!(part >= 1 && part <= parts)) { console.log('ALEX_TEST_PART looks like 2/4'); process.exit(2); }
