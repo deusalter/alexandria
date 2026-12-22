@@ -16,6 +16,7 @@ import { fitScale } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { drawUnsent, startUnsent } from './unsent.js';
 
 // ---------- the bar ----------
 // Whatever a theme's faces do, the bar fits: it is measured as drawn and takes the first step that holds (bar.css).
@@ -36,6 +37,7 @@ function drawHead() {
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
   b.title = label + ' (' + keyLabel('Alt ←') + ')'; b.setAttribute('aria-label', label);
+  drawUnsent();
   fitHead();
 }
 
@@ -113,6 +115,7 @@ function wireHead() {
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.
   document.fonts.addEventListener('loadingdone', fitHead);
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
+  new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
   let lastTypingPing = 0;
   const noteTyping = () => {
@@ -145,5 +148,6 @@ export async function start() {
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first });
+  startUnsent();
   goOnAdding();
 }

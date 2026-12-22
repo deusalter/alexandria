@@ -130,8 +130,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/privacy/preview` | `{ agent, prompt?, anchor?, threadId?, place? }` | `{ allowed, blockedReason?, willSend, excluded, summary }` before any agent call. |
 | `GET /api/privacy/outbound` | `?agent=&limit=` | `{ records }` from `privacy/outbound.jsonl` (exact passages sent + sha256). |
 | `GET /api/proposals`, `PATCH/DELETE /api/proposals/:id` | `{ status }` | List, update status, or trash-delete agent-proposed notes in `proposals/notes.jsonl`. |
-| `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
-| `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` to that state and puts your theme on before the first paint |
+| `GET /api/state`, `PUT /api/state` | `{ key, value, seq? }` | `{ state }` (`state.json` keeps per-key `_rev: { [key]: { seq, at, deleted? } }` on disk, omitted from `{ state }`; a `PUT` with a `seq` lower than `_rev[key].seq` is ignored so a late write never overwrites a newer one) |
+| `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` (merging any newer unconfirmed keys kept in `localStorage`) and `window.ALEXANDRIA_STATE_META`, and puts your theme on before the first paint |
 | `GET /api/notes/tree` | `?folder=&includeAttachments=true&sync=0` | One-level folder listing: `{ root, folder, allowAgents, trail, folders: [{ path, name, notes, folders, attachments, words, updated, allowAgents }], files, counts }` |
 | `GET /api/notes/list` | `?folder=&recursive=true&tag=&kind=&q=&sort=&limit=&offset=` | `{ total, limit, offset, notes: [{ id, path, folder, title, opening, words, updated, mtimeMs, allowAgents, match? }] }`; `q=` searches titles first then body words |
 | `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text with `rev` SHA-256 content hash, or binary metadata, outgoing links with the `title` and `opening` of the note each leads to, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
