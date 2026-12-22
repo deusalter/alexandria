@@ -326,6 +326,8 @@ function findOpenUnsavedComposers() {
 
 // Flush pending saves cleanly before window closes or switches archive.
 ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
+  // A note in a margin is saved when it is left.
+  if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.blur();
   const freeze = Boolean(opts && opts.freeze);
   const info = syncTrackedEditor();
   if (freeze && info) {

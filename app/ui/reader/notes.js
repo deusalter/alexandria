@@ -2,6 +2,7 @@
 // no box to fill in and nothing to save. The words of the book are never touched.
 import { h } from './set.js';
 import { SHY } from './hyphenate.js';
+import { makeKeep } from './keep.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt } from './offsets.js';
 
 const EDIT = '[contenteditable], input, textarea, select';
@@ -9,7 +10,7 @@ const EDIT = '[contenteditable], input, textarea, select';
 // o: { host, flow(), ctx, say(text, act) }
 export function makeNotes(o) {
   const { host, ctx } = o, flow = () => o.flow(), P = () => flow().active;
-  let dragging = false, dead = false, drafts = 0; const off = [];
+  let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map();   // unsent: notes with letters that are not on their way yet
   const on = (el, type, fn, opt) => { el.addEventListener(type, fn, opt); off.push(() => el.removeEventListener(type, fn, opt)); };
 
   // ---- one note in the margin ----
@@ -21,8 +22,8 @@ export function makeNotes(o) {
     const lit = (yes) => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`).forEach((x) => x.classList.toggle('lit', yes));
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
     let timer = 0;
-    const keep = (done) => { clearTimeout(timer); return save(page, m, words.innerText.replace(/\n$/, ''), done); };
-    words.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(keep, 700); flow().settle(page); });
+    const now = () => words.innerText.replace(/\n$/, ''), keep = (done) => { clearTimeout(timer); unsent.delete(m); return save(page, m, now(), done); };
+    words.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(keep, 700); unsent.set(m, keep); if (now().trim()) safe.put(m.id, { ...text(m), textId: page.id, note: now() }); else safe.drop(m.id); flow().settle(page); });
     words.addEventListener('focus', () => { it.open = true; lit(true); flow().settle(page); });
     words.addEventListener('blur', async () => { it.open = false; lit(false); await keep(true); if (!dead) flow().settle(page); });
     words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); words.blur(); page.col.focus({ preventScroll: true }); } });
@@ -32,8 +33,8 @@ export function makeNotes(o) {
 
   // Writes follow each other, one note at a time. What could not be written stays on the page and says so.
   function save(page, m, text, done) {
-    m.chain = (m.chain || Promise.resolve()).then(async () => {
-      if (m.gone || (text === m.note && text && !m.draft)) return;
+    m.chain = safe.during((m.chain || Promise.resolve()).then(async () => {
+      const was = m.id; if (m.gone) return; if (text === m.note && text && !m.draft) return kept(page, m, was, text);
       try {
         if (!text.trim()) {                          // emptied: the mark stays, the note goes, once you have left it
           if (!done) return; if (m.draft) return discard(page, m);
@@ -41,11 +42,13 @@ export function makeNotes(o) {
           return drop(page, m);
         }
         if (m.draft) await create(page, m, text); else { await ctx.api('PATCH', url(m), { note: text, kind: 'note' }); memory(m, { note: text, kind: 'note' }); }
-        m.note = text; m._words?.removeAttribute('data-unsaved');
+        m.note = text; m._words?.removeAttribute('data-unsaved'); kept(page, m, was, text);
       } catch (e) { m._words?.setAttribute('data-unsaved', ''); o.say('Your note could not be saved. It is still here.', { word: 'Try again', fn: () => save(page, m, m._words.innerText.replace(/\n$/, ''), true) }); }
-    });
+    }));
     return m.chain;
   }
+  // The archive has them. What was typed meanwhile is still only here.
+  function kept(page, m, was, saved) { const now = m._words?.innerText.replace(/\n$/, ''); safe.drop(was); if (now?.trim() && now !== saved) safe.put(m.id, { ...text(m), textId: page.id, note: now }); }
   const url = (m) => '/api/annotations/' + encodeURIComponent(m.id);
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
   async function create(page, m, note) {
@@ -59,13 +62,12 @@ export function makeNotes(o) {
     page.col.querySelectorAll(`mark[data-a~="${CSS.escape(was)}"]`).forEach((x) => { x.dataset.a = x.dataset.a.split(' ').map((y) => y === was ? id : y).join(' '); });
     for (const it of page.items.right) if (it.id === was) { it.id = id; it.el.dataset.a = id; }
   }
-  const drop = (page, m) => { const it = page.items.right.find((x) => x.id === m.id); if (it) flow().drop(page, it.el); flow().replaceBlock(page, m.block); flow().settle(page); };
+  const drop = (page, m) => { safe.drop(m.id); unsent.delete(m); const it = page.items.right.find((x) => x.id === m.id); if (it) flow().drop(page, it.el); flow().replaceBlock(page, m.block); flow().settle(page); };
   function discard(page, m) { m.gone = true; page.chapter.marks = page.chapter.marks.filter((x) => x !== m); drop(page, m); }
 
   async function remove(page, m) {
     const kept = { ...text(m), textId: page.id }, note = m.note; m.gone = true; discard(page, m); page.col.focus({ preventScroll: true });
-    if (m.draft) return;
-    try { await (m.chain || null); await ctx.api('DELETE', url(m)); ctx.remember?.('remove', { id: m.id }); } catch (e) { m.gone = false; page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (note) flow().add(page, 'right', item(page, m)); flow().settle(page); o.say('It could not be removed.'); return; }
+    try { await (m.chain || null); if (m.draft) return; await ctx.api('DELETE', url(m)); ctx.remember?.('remove', { id: m.id }); } catch (e) { m.gone = false; page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (note) flow().add(page, 'right', item(page, m)); flow().settle(page); o.say('It could not be removed.'); return; }
     o.say('Removed.', { word: 'Undo', fn: async () => { const back = { id: 'draft-' + ++drafts, draft: true, note: '', block: kept.block, start: kept.start, end: kept.end, quote: kept.quote }; add(page, back); await create(page, back, note); if (note) flow().add(page, 'right', item(page, back)); flow().settle(page); } });
   }
 
@@ -159,5 +161,6 @@ export function makeNotes(o) {
 
   return { items, mark, note, ask, copy, hide, current, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; },
-    destroy() { dead = true; off.forEach((f) => f()); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
+    recover: safe.recover,
+    destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; off.forEach((f) => f()); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 }
