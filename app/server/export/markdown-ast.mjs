@@ -874,8 +874,9 @@ function isInlineCommentBoundary(line) {
  */
 function findCommentClosePosition(lines, startLineIdx, startCol, isBlockComment) {
   let depth = 1;
-  let extraOpenersOnStartLine = 0;
-  let fallbackClose = null;
+  let sawBlank = false;
+  let innerOpenerBeforeBlank = false;
+  let firstClose = null;
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -883,8 +884,15 @@ function findCommentClosePosition(lines, startLineIdx, startCol, isBlockComment)
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
     if (li > startLineIdx) {
+      if (!line.trim()) {
+        // Once we have seen a `-->` that could close the outer comment (because an earlier
+        // `<!--` in the same comment block was merely a literal mention), never cross a blank
+        // line looking for a second `-->`.
+        if (firstClose !== null) return firstClose;
+        sawBlank = true;
+      }
       if (!isBlockComment && isInlineCommentBoundary(line)) {
-        return fallbackClose;
+        return firstClose;
       }
       const fence = isFenceLine(line, { allowQuoted: true });
       if (fence) {
@@ -911,17 +919,23 @@ function findCommentClosePosition(lines, startLineIdx, startCol, isBlockComment)
       }
       if (line.startsWith('<!--', pos)) {
         depth += 1;
-        if (li === startLineIdx) extraOpenersOnStartLine += 1;
+        if (!sawBlank) innerOpenerBeforeBlank = true;
         pos += 4;
         continue;
       }
       if (line.startsWith('-->', pos)) {
+        // If we are only looking for a second `-->` because of a nested `<!--`,
+        // accept it only when it actually ends its line (never a mid-line prose arrow `input --> output`).
+        if (firstClose !== null && depth === 1 && line.slice(pos + 3).trim() !== '') {
+          pos += 3;
+          continue;
+        }
         depth -= 1;
         if (depth === 0) {
           return { endLine: li, endCol: pos };
         }
-        if (fallbackClose === null && extraOpenersOnStartLine > 0 && depth === extraOpenersOnStartLine) {
-          fallbackClose = { endLine: li, endCol: pos };
+        if (firstClose === null && innerOpenerBeforeBlank && depth === 1) {
+          firstClose = { endLine: li, endCol: pos };
         }
         pos += 3;
         continue;
@@ -930,7 +944,7 @@ function findCommentClosePosition(lines, startLineIdx, startCol, isBlockComment)
     }
   }
 
-  return fallbackClose;
+  return firstClose;
 }
 
 /**

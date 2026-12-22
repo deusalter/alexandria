@@ -755,8 +755,26 @@ try {
       '',
       'Paragraph one kept.',
       '',
+      'The pipeline is input --> output.',
+      '',
+      '<!--',
+      'note: wrap asides in <!--',
+      '-->',
+      '',
+      'After later-line mention kept.',
+      '',
+      'A --> B kept.',
+      '',
+      '<!-- use the <!-- marker -->',
+      '',
+      'After single-line mention kept.',
+      '',
+      'C --> D kept.',
+      '',
       'Hello. <!-- outer <!-- inner',
       'x -->',
+      'KEEP same paragraph.',
+      'input --> output.',
       '',
       'Rest of the chapter kept.',
       '',
@@ -764,7 +782,7 @@ try {
       '',
       'KEEPME paragraph.',
       '',
-      'The pipeline is input --> output.',
+      'Second pipeline is src --> dst.',
       '',
       '<!--',
       '> PRIVATE quoted draft',
@@ -801,9 +819,10 @@ try {
 
     assert.ok(!docXml.includes('still private'), 'Nested HTML comment leaked private text in Word');
     assert.ok(!docXml.includes('PRIVATE') && !docXml.includes('SECRET'), 'Commented-out quote/heading/block note leaked in Word');
-    assert.ok(docXml.includes('Paragraph one kept.'), 'Comment mentioning <!-- dropped following paragraph');
-    assert.ok(docXml.includes('Hello.') && docXml.includes('Rest of the chapter kept.'), 'Inline comment mentioning <!-- dropped rest of chapter');
-    assert.ok(docXml.includes('KEEPME paragraph.') && docXml.includes('input') && docXml.includes('output.'), 'Stray mid-line <!-- swallowed paragraph before multi-word arrow');
+    assert.ok(docXml.includes('Paragraph one kept.'), 'Comment mentioning <!-- dropped following paragraph before later arrow');
+    assert.ok(docXml.includes('After later-line mention kept.') && docXml.includes('After single-line mention kept.'), 'Comment mentioning <!-- on later/same line dropped prose before arrow');
+    assert.ok(docXml.includes('Hello.') && docXml.includes('KEEP same paragraph.') && docXml.includes('Rest of the chapter kept.'), 'Inline comment mentioning <!-- dropped rest of paragraph/chapter');
+    assert.ok(docXml.includes('KEEPME paragraph.') && docXml.includes('src') && docXml.includes('dst.'), 'Stray mid-line <!-- swallowed paragraph before multi-word arrow');
     assert.ok(docXml.includes('after quote comment.'), 'Text after mid-line quoted comment lost');
     assert.ok(docXml.includes('Visible after one-word close.'), 'Text after one-word block comment close lost');
     assert.ok(fnXml && fnXml.includes('Heading note kept.'), 'Duplicate chapter heading footnote dropped in Word');

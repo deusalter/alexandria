@@ -2107,15 +2107,20 @@ function attachHeadingFootnoteRefsToBody(body, headingRefs) {
     return { body: suffix, attached: true };
   }
 
-  // Scan lines while tracking fenced code blocks so we never split inside a code block
-  // or append footnote markers onto a closing fence.
+  // Scan lines while tracking fenced code blocks and multi-line HTML comments so we never
+  // split inside a code block, append onto a closing fence, or hide a marker inside a comment.
   const lines = trimmed.split('\n');
   let fenceChar = null;
   let fenceLen = 0;
+  let inHtmlComment = false;
   let targetLineIdx = -1;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    if (inHtmlComment) {
+      if (line.includes('-->')) inHtmlComment = false;
+      continue;
+    }
     const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
     if (fenceMatch) {
       const marker = fenceMatch[1];
@@ -2131,13 +2136,18 @@ function attachHeadingFootnoteRefsToBody(body, headingRefs) {
     if (fenceChar) continue;
     const t = line.trim();
     if (!t || isSceneBreakText(t) || /^<!--[\s\S]*-->$/.test(t)) continue;
+    if (t.startsWith('<!--') && !t.includes('-->')) {
+      inHtmlComment = true;
+      continue;
+    }
 
-    // Found the start of the first prose block outside fences: advance to its last line.
+    // Found the start of the first prose block outside fences/comments: advance to its last line.
     let endIdx = i;
     while (
       endIdx + 1 < lines.length &&
       lines[endIdx + 1].trim() !== '' &&
       !/^\s*(`{3,}|~{3,})/.test(lines[endIdx + 1]) &&
+      !lines[endIdx + 1].trim().startsWith('<!--') &&
       !isSceneBreakText(lines[endIdx + 1].trim())
     ) {
       endIdx += 1;

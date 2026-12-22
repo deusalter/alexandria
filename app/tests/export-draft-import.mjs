@@ -1170,6 +1170,14 @@ try {
     assert.ok(!parsedCodeOnly.chapters[0].text.includes('```[^a]'), `Closing fence corrupted: ${parsedCodeOnly.chapters[0].text}`);
     assert.ok(parsedCodeOnly.chapters[0].text.includes('[^a]\n\n```js') && parsedCodeOnly.chapters[0].text.includes('[^a]: CODE NOTE'));
 
+    // Heading footnote before a multi-line HTML comment containing a blank line attaches to the first real prose
+    const mdCommentHeadingFn = '# T[^a]\n\n<!--\nnote one\n\nnote two\n-->\n\nFirst visible prose.\n\n[^a]: VISIBLE NOTE\n';
+    const parsedCommentHeading = await parseDraftBuffer(Buffer.from(mdCommentHeadingFn, 'utf8'), 'comment-heading-fn.md');
+    assert.ok(
+      parsedCommentHeading.chapters[0].text.includes('First visible prose.[^a]'),
+      `Heading footnote placed inside multi-line comment: ${parsedCommentHeading.chapters[0].text}`
+    );
+
     // 2. YAML front matter with unindented list and capitalized known keys, while keeping epistolary rules as prose
     const yamlDraft = [
       '---',
