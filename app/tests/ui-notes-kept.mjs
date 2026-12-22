@@ -118,7 +118,7 @@ try {
           b = document.querySelector('.nt-side').getBoundingClientRect();
         return a.top >= b.top && a.bottom <= b.bottom;
       });
-    must(!(await seen()), 'there is nothing to reach');
+    await waitForCondition(async () => !(await seen()), 'there is nothing to reach'); // they take their places a moment after they are there
     const side = await page.locator('.nt-side').boundingBox();
     await page.mouse.move(side.x + 40, side.y + 200);
     await page.mouse.wheel(0, 5000);
