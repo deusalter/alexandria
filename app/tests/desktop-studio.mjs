@@ -33,6 +33,10 @@ else {
       t = await start(); await put(t.page, 'went out.'); await t.page.keyboard.type(' Nobody saw it.'); await waitForCondition(() => file().includes('Nobody saw it.'), 'saved', 8000); await close(t); t = null;
       t = await start(); ok((await text(t.page)).includes('Nobody saw it.'), 'there'); await put(t.page, 'Nobody saw it.'); await t.page.keyboard.press('Control+z'); await waitForCondition(() => file() === 'The tide went out.', 'undone in the file', 8000); await close(t); t = null;
     });
+    await runner.check('what stands in a field of the contents when the window closes is kept', async () => {
+      const kept = () => JSON.parse(fs.readFileSync(path.join(dir, 'manuscript.json'), 'utf8')), fill = async (field, words) => { t = await start(); await t.page.keyboard.press('Alt+c'); await t.page.waitForSelector('.desk-panel .pp-row.here'); await t.page.click(field); await t.page.keyboard.press('End'); await t.page.keyboard.type(words); await close(t); t = null; };
+      await fill('.pp-about', 'The ferry is late.'); equal(kept().chapters[0].summary, 'The ferry is late.', 'what happens in it'); await fill('.pp-book', ' at Night'); equal(kept().title, 'The Ferry at Night', 'its title');
+    });
     await runner.check('a chapter’s name the archive would not take is there when the app opens again', async () => {
       t = await start(); await t.page.route('**/draft', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' }) : r.continue()); await put(t.page, 'Low Water'); await t.page.keyboard.type(' at Dawn');
       await waitForCondition(() => copies().includes('Low Water at Dawn'), 'not copied while the window is open, so a crash would lose it', 8000); await close(t); t = null; equal(name(), 'Low Water', 'not in the archive');

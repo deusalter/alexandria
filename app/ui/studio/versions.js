@@ -56,7 +56,7 @@ export function makeVersions(o) {
   }
 
   // ---- keeping and bringing back ----
-  async function make() { keep.disabled = true; try { await draft.keep(name.value.trim()); name.value = ''; o.say('Kept.'); await load(); } catch { o.say('It could not be kept.'); } keep.disabled = false; }
+  async function make() { keep.disabled = true; try { await draft.keep(name.value.trim()); name.value = ''; o.say('Kept.'); await load(); } catch { o.say('It could not be kept.'); } keep.disabled = false; if (open && document.activeElement === document.body) name.focus(); }
   async function bring(whole) {
     const { full, c } = shown || {}; if (!full || (!whole && !c?.w)) return; one.disabled = all.disabled = true;
     try { await draft.keep('Before bringing back'); } catch { o.say('Nothing was brought back: the words you have now could not be kept first.'); return; } finally { one.disabled = all.disabled = false; }
