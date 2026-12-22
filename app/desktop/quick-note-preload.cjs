@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld(
     getState: () => ipcRenderer.invoke('quick-note:get-state'),
     resize: (height) => ipcRenderer.send('quick-note:resize', Number(height) || 200),
     hide: () => ipcRenderer.send('quick-note:hide'),
+    notifyPainted: () => ipcRenderer.send('quick-note:painted'),
     notifySaved: (entryId) => ipcRenderer.send('quick-note:saved', typeof entryId === 'string' ? entryId : ''),
     sendQuitFlushReady: (saved) => ipcRenderer.send('quick-note:quit-ready', { saved: Boolean(saved) }),
     onShow: makeListener('quick-note:show'),

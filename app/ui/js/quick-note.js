@@ -39,15 +39,27 @@ function refreshDate() {
 }
 
 function applyTheme(info) {
-  if (!info || typeof info !== 'object') return;
+  if (!info || typeof info !== 'object') return Promise.resolve();
   const theme = typeof info.theme === 'string' && ALLOWED_THEMES.has(info.theme) ? info.theme : 'mordant';
   const light = info.light === 'night' ? 'night' : 'day';
   root.dataset.theme = theme;
   root.dataset.light = light;
   const href = `themes/${theme}/theme.css`;
   if (themeLink && themeLink.getAttribute('href') !== href) {
-    themeLink.setAttribute('href', href);
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      themeLink.addEventListener('load', finish, { once: true });
+      themeLink.addEventListener('error', finish, { once: true });
+      setTimeout(finish, 400);
+      themeLink.setAttribute('href', href);
+    });
   }
+  return Promise.resolve();
 }
 
 function setFailed(failed) {
@@ -67,10 +79,11 @@ function updateWindowHeight() {
   const padY = (parseFloat(slipStyle.paddingTop) || 0) + (parseFloat(slipStyle.paddingBottom) || 0);
   const gap = parseFloat(slipStyle.rowGap || slipStyle.gap) || 0;
   const footH = slipEl.querySelector('.qn-foot')?.offsetHeight || 22;
-  const prevHeight = bodyEl.style.height;
+  bodyEl.style.flex = '0 0 0px';
   bodyEl.style.height = '0px';
   const neededBody = bodyEl.scrollHeight;
-  bodyEl.style.height = prevHeight;
+  bodyEl.style.flex = '';
+  bodyEl.style.height = '';
   const desired = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, Math.ceil(neededBody + padY + gap + footH + 4)));
   if (desired !== lastRequestedHeight) {
     lastRequestedHeight = desired;
@@ -183,15 +196,19 @@ bodyEl.addEventListener('keydown', (e) => {
 
 if (bridge) {
   bridge.onShow((info) => {
-    applyTheme(info);
-    refreshDate();
-    wantHideAfterSave = false;
-    updateWindowHeight();
-    requestAnimationFrame(() => {
+    void (async () => {
+      await applyTheme(info);
+      refreshDate();
+      wantHideAfterSave = false;
+      updateWindowHeight();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       bodyEl.focus({ preventScroll: true });
       const end = bodyEl.value.length;
       bodyEl.setSelectionRange(end, end);
-    });
+      if (typeof bridge.notifyPainted === 'function') {
+        bridge.notifyPainted();
+      }
+    })();
   });
 
   bridge.onTriggerToggle(() => {

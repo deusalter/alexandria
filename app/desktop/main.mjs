@@ -442,11 +442,41 @@ function hideQuickNoteWindow() {
   }
 }
 
+async function readLiveMainTheme() {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    try {
+      const live = await mainWindow.webContents.executeJavaScript(
+        `(() => {
+          const el = document.documentElement;
+          const ground = getComputedStyle(el).getPropertyValue('--ground').trim();
+          return {
+            theme: el.dataset.theme || '',
+            light: el.dataset.light === 'night' ? 'night' : 'day',
+            ground,
+          };
+        })()`,
+        true
+      );
+      if (live && typeof live === 'object') {
+        if (live.theme) currentTheme = live.theme;
+        if (live.light) currentLight = live.light;
+        const hex = cssColorToHex(live.ground);
+        if (hex) currentGround = hex;
+      }
+    } catch {
+      // Fall back to cached theme/light/ground.
+    }
+  }
+  const bgHex = cssColorToHex(currentGround) || (currentLight === 'night' ? '#100C0A' : '#F3EDDD');
+  return { theme: currentTheme, light: currentLight, ground: bgHex };
+}
+
 async function toggleQuickNoteWindow() {
   if (!started) {
     if (setupWindow && !setupWindow.isDestroyed()) focusMainWindow();
     return { ok: false, reason: 'no-archive' };
   }
+  const liveTheme = await readLiveMainTheme();
   const win = await ensureQuickNoteWindow(started);
   if (!win || win.isDestroyed()) return { ok: false };
 
@@ -461,20 +491,35 @@ async function toggleQuickNoteWindow() {
     screen.getPrimaryDisplay(),
     { width: QUICK_NOTE_WIDTH, height: QUICK_NOTE_MIN_HEIGHT }
   );
-  const bgHex = cssColorToHex(currentGround) || (currentLight === 'night' ? '#100C0A' : '#F3EDDD');
   try {
-    win.setBackgroundColor(bgHex);
+    win.setBackgroundColor(liveTheme.ground);
   } catch {
     // Ignore invalid color strings.
   }
   win.setBounds(bounds, false);
-  win.webContents.send('quick-note:show', {
-    theme: currentTheme,
-    light: currentLight,
-    ground: bgHex,
+
+  // Wait until the renderer has applied the active theme & painted before showing (zero white flash).
+  const painted = new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      ipcMain.removeListener('quick-note:painted', onPainted);
+      resolve();
+    };
+    const onPainted = (event) => {
+      if (win.isDestroyed() || event.sender !== win.webContents) return;
+      finish();
+    };
+    const timer = setTimeout(finish, 450);
+    ipcMain.on('quick-note:painted', onPainted);
   });
 
-  if (!hideWindow) {
+  win.webContents.send('quick-note:show', liveTheme);
+  await painted;
+
+  if (!hideWindow && !win.isDestroyed()) {
     win.show();
     win.focus();
   }

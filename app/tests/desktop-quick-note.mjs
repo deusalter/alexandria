@@ -158,6 +158,26 @@ try {
         const dateText = (await qnPage.locator('#qn-date').textContent()).trim();
         assert.match(dateText, /^\d{1,2} [A-Z][a-z]+ \d{4}$/, `Expected long date at foot, got: ${dateText}`);
 
+        // Verify textarea grows up to 480px on long notes, scrolls cleanly, and never runs behind the date footer.
+        const longNote = Array.from({ length: 24 }, (_, i) => `Line ${i + 1}: soundings along the headland.`).join('\n');
+        await qnPage.locator('#qn-body').fill(longNote);
+        await qnPage.waitForTimeout(150);
+        const layout = await qnPage.evaluate(() => {
+          const ta = document.getElementById('qn-body');
+          const foot = document.querySelector('.qn-foot');
+          const taRect = ta.getBoundingClientRect();
+          const footRect = foot.getBoundingClientRect();
+          return {
+            winH: window.innerHeight,
+            scrolls: ta.scrollHeight > ta.clientHeight,
+            taBottom: taRect.bottom,
+            footTop: footRect.top,
+          };
+        });
+        assert.equal(layout.winH, QUICK_NOTE_MAX_HEIGHT, `Long note window must cap at 480px, got ${layout.winH}`);
+        assert.equal(layout.scrolls, true, 'Long note textarea must scroll at 480px');
+        assert.ok(layout.taBottom <= layout.footTop + 1, 'Textarea must never overlap or run behind the date footer');
+
         await qnPage.locator('#qn-body').fill('First quick note captured from anywhere.');
         await qnPage.locator('#qn-body').press('Escape');
 
