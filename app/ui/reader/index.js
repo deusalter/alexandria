@@ -156,7 +156,7 @@ export function mount(host, route, ctx) {
   function keys(e, done) {
     if (dead || e.defaultPrevented || ctx.over?.(e)) return;
     const k = e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) { if (low === 'f') { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); } return; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) { if (low === 'f' && !scan) { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); } return; }
     if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
     if (e.altKey && k === 'ArrowLeft' && trail.length) { done(); back(); return; }
     if (typing && !(e.altKey && letters[low])) return;
@@ -179,7 +179,7 @@ export function mount(host, route, ctx) {
   const ro = new ResizeObserver(() => { paint(); panel.resize(); original?.resize(); }); ro.observe(root);
 
   // ---- opening it ----
-  async function show(r) {
+  async function show(r, again = () => show(r)) {
     named = r.arg;   // the address you came by says it already
     const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null;
     if (id && q) { const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q);   // a mark made just now is not in the index yet
@@ -188,16 +188,16 @@ export function mount(host, route, ctx) {
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = kept;
     p ||= { textId: id || book.chapters[0].id };
     let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
-    const there = await go(p, () => show(r)); coming?.remove(); if (!there || dead) return;
+    const there = await go(p, again); coming?.remove(); if (!there || dead) return there;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (b?.kind === 'pdf-page') original.go(b.page); }
     if (p.flash) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
-    wake();
+    wake(); return true;
   }
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
 
   return {
     ready, flow, notes, key, work: book.work.id,
-    show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); leave(r.arg); show(r); } return true; },
+    show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); tellPlace(); paint(); if (flow.active) ctx.opened?.(flow.active); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },

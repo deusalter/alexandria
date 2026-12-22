@@ -119,6 +119,8 @@ async function launchElectronApp({ archiveDir, userDataDir, extraArgs = [] }) {
     timeout: 60000,
   });
   const proc = electronApp.process();
+  // The app has ended by the time Node says this; now and then the debugger that Playwright attached never lets go.
+  proc.stderr.on('data', (d) => { if (/Waiting for the debugger to disconnect/.test(String(d))) proc.kill(); });
   const page = await electronApp.firstWindow({ timeout: 45000 });
   await page.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX && window.AX.state && window.AX.state.route), null, {
     timeout: 30000,

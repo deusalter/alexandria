@@ -132,7 +132,7 @@ export function makeFlow(scroller, o) {
   function settle(P = active) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
-    if (!geo.narrow) layoutMargins(P, { view: view(P) }); else P.tethers.replaceChildren();
+    if (!geo.narrow) layoutMargins(P, { view: view(P) }); else { P.tethers.replaceChildren(); for (const it of P.items.right) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P);
   }
   const stride = () => geo.spread ? 2 * (geo.measure + geo.fold) : geo.measure + geo.fold;
