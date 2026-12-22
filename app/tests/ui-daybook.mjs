@@ -1,0 +1,179 @@
+#!/usr/bin/env node
+// UI test: your days. The first words of today make its file; an older day opens where you press it and only what you
+// type changes in its file; two versions are both kept; a letter you were sent cannot be written over.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ui-daybook-')),
+  yours = path.join(dir, 'memory', 'yours');
+fs.mkdirSync(yours, { recursive: true });
+const put = (name, text) => fs.writeFileSync(path.join(yours, name), text),
+  read = name => fs.readFileSync(path.join(yours, name), 'utf8');
+// Odd spacing, Windows line ends and lines the app knows nothing of: all of it has to survive.
+const HEAD = '---\r\nid: h-2025-03-04\r\ndate: 2025-03-04\r\ntitle: The estuary\r\nkind: journal\r\nweather: "fog"\r\n---\r\n\r\n';
+const BODY = 'Fog on the estuary.\r\n\r\n\r\n- [ ] ask about the *tide* tables\r\n- buy rope  \r\n\r\nThe ferry did not run.\r\n';
+put('2025-03-04-the-estuary.md', HEAD + BODY);
+put(
+  '2025-03-05-letter.md',
+  '---\nid: h-2025-03-05\ndate: 2025-03-05\ntitle: From the pilot\nkind: letter\nvoice: correspondent\n---\n\nThe bar has shifted.\n',
+);
+put('2025-01-02-first.md', '---\nid: h-2025-01-02\ndate: 2025-01-02\ntitle: First\n---\n\nThe year began with rain.\n');
+
+let srv = null,
+  browser = null;
+try {
+  srv = await startRealServer({ archiveDir: dir });
+  const book = await (
+    await fetch(`${srv.baseUrl}/api/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
+      body: createSampleEpub(),
+    })
+  ).json();
+  const call = async (method, url, body) => {
+    const r = await fetch(srv.baseUrl + url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body),
+    });
+    return { status: r.status, body: await r.json() };
+  };
+
+  await runner.check('an entry is read as it is in its file, and saved without touching the rest of it', async () => {
+    const was = (await call('GET', '/api/memory/h-2025-03-04')).body.body;
+    must(was === BODY, `read: ${JSON.stringify(was)}`);
+    must((await call('PUT', '/api/memory/h-2025-03-04', { body: BODY + 'More.', was })).status === 200, 'it was not saved');
+    must(read('2025-03-04-the-estuary.md') === HEAD + BODY + 'More.', 'more than the text changed');
+    must((await call('PUT', '/api/memory/h-2025-03-04', { body: 'x', was })).status === 409, 'a newer version was written over');
+    must((await call('PUT', '/api/memory/h-2025-03-05', { body: 'x' })).status === 403, 'a letter from somebody else was changed');
+    must((await call('PUT', '/api/memory/h-1999-01-01', { body: 'x' })).status === 404, 'an entry that is not there was saved');
+    must((await call('PUT', '/api/memory/h-2025-03-04', {})).status === 400, 'an entry without text was saved');
+    must(read('2025-03-04-the-estuary.md') === HEAD + BODY + 'More.', 'a refused change was written');
+    put('2025-03-04-the-estuary.md', HEAD + BODY);
+  });
+
+  browser = await launchBrowser();
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  const at = (arg = '') =>
+    page
+      .goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${arg}`)
+      .then(() => page.reload())
+      .then(() => page.waitForSelector('.db'));
+  const file = async (name, test) => {
+    for (let i = 0; i < 80; i++) {
+      if (fs.existsSync(path.join(yours, name)) && test(read(name))) return;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    throw new Error(`${name}: ${fs.existsSync(path.join(yours, name)) ? JSON.stringify(read(name)) : 'is not there'}`);
+  };
+  const newest = () => fs.readdirSync(yours).filter(n => !/^2025/.test(n));
+
+  await runner.check('days stand newest first, with today open', async () => {
+    await at();
+    must((await page.getAttribute('.db-day >> nth=0', 'data-id')) === 'today', 'today is not first');
+    const ids = await page.locator('.db-day').evaluateAll(d => d.map(x => x.dataset.id));
+    must(ids.join() === 'today,h-2025-03-05,h-2025-03-04,h-2025-01-02', ids.join());
+    must((await page.locator('.db-day[data-id="h-2025-03-05"] .sheet').count()) === 0, 'a letter you were sent can be written on');
+  });
+
+  await runner.check('the first words of today make its file, and it goes on in the same one', async () => {
+    let fail = 1;
+    await page.route('**/api/memory', r => (r.request().method() === 'POST' && fail-- > 0 ? r.abort() : r.continue()));
+    await page.keyboard.press('n');
+    await page.waitForSelector('.db-write:focus');
+    await page.keyboard.type('Rain all day. ', { delay: 5 });
+    await page.waitForFunction(() => !document.getElementById('toast').hidden); // the first try did not get through
+    await page.keyboard.type('Then it stopped.', { delay: 60 });
+    for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
+    must(newest().length === 1, `files for today: ${newest()}`);
+    await file(newest()[0], t => t.endsWith('\n\nRain all day. Then it stopped.'));
+    await at();
+    must((await page.textContent('.today .sheet')).includes('Then it stopped.'), 'today is not shown again');
+    await page.keyboard.press('n');
+    await page.waitForSelector('.today .md-edit:focus');
+    await page.keyboard.type('Stars.');
+    await file(newest()[0], t => t.endsWith('Rain all day. Then it stopped.\n\nStars.'));
+    must(newest().length === 1, 'today was given a second file');
+  });
+
+  await runner.check('an older day opens where you press it, and only what you type changes', async () => {
+    await page.goto(page.url().replace(/#.*/, '#human-memory/h-2025-03-04'));
+    await page.waitForSelector('.db-day.found');
+    const line = page.locator('.db-day.found .md-block', { hasText: 'The ferry' });
+    await line.click({ position: { x: 3, y: 10 } });
+    await page.waitForSelector('.md-edit:focus');
+    must((await page.inputValue('.md-edit')) === 'The ferry did not run.', await page.inputValue('.md-edit'));
+    await page.keyboard.press('Home');
+    await page.keyboard.type('Again: ');
+    await file('2025-03-04-the-estuary.md', t => t === HEAD + BODY.replace('The ferry', 'Again: The ferry'));
+    await page.keyboard.press('Escape');
+    await page.locator('.db-day.found .md-box').first().click();
+    await file('2025-03-04-the-estuary.md', t => t === HEAD + BODY.replace('The ferry', 'Again: The ferry').replace('[ ]', '[x]'));
+  });
+
+  await runner.check('a day changed somewhere else is kept, and so is what you wrote', async () => {
+    await page.locator('.db-day.found .md-block', { hasText: 'Again' }).click();
+    await page.waitForSelector('.md-edit:focus');
+    put('2025-03-04-the-estuary.md', HEAD + 'Written on another computer.\r\n');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Nor the next day.');
+    await page.waitForFunction(() => document.querySelectorAll('.db-day[data-date="2025-03-04"]').length === 2);
+    must(read('2025-03-04-the-estuary.md') === HEAD + 'Written on another computer.\r\n', 'the other version was written over');
+    const other = fs.readdirSync(yours).find(n => n.startsWith('2025-03-04') && n !== '2025-03-04-the-estuary.md');
+    must(read(other).endsWith('Again: The ferry did not run. Nor the next day.\r\n'), read(other));
+    const text = await page.locator('.db-day[data-date="2025-03-04"]').allInnerTexts();
+    must(text.some(t => t.includes('another computer')) && text.some(t => t.includes('Nor the next day')), text.join(' | '));
+  });
+
+  await runner.check('a note beside a book stands on its day, and leads back to the book', async () => {
+    const text = book.texts?.[0] || book.work?.texts?.[0] || (await page.evaluate(() => ALEXANDRIA.works[0].anchorTexts[0]));
+    const words = await page.evaluate(id => ALEXANDRIA.get(id).blocks.find(b => b.kind !== 'head' && b.text.length > 40), text);
+    const made = await call('POST', '/api/annotations', {
+      textId: text,
+      target: words.id,
+      quote: words.text.slice(0, 30),
+      kind: 'note',
+      note: 'Compare the tide tables.',
+    });
+    must(made.status < 300, JSON.stringify(made));
+    await at('/notes');
+    must((await page.locator('.db-day').count()) === 1, 'more than the notes in books are shown');
+    must((await page.textContent('.db-note .mk-you')) === 'Compare the tide tables.', 'the note is not there');
+    must((await page.textContent('.db-note q')) === words.text.slice(0, 30), 'the words it was written beside are not there');
+    await page.click('.db-quote');
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+  });
+
+  await runner.check('an agent can put the days in another order', async () => {
+    await at();
+    await page.evaluate(() => {
+      window.alexandria.direct([
+        {
+          agent: 'claude-code',
+          verb: 'list.arrange',
+          target: { surface: 'human-memory' },
+          params: { list: 'entries', order: 'chronological' },
+          reason: 'From the start.',
+        },
+      ]);
+    });
+    await page.waitForFunction(() => document.querySelectorAll('.db-day')[1]?.dataset.id === 'h-2025-01-02');
+    must((await page.locator('.db-note').count()) === 0, 'notes in books are shown among the entries');
+  });
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+process.exit(runner.finish() ? 1 : 0);
