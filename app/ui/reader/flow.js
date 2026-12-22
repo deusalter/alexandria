@@ -154,10 +154,11 @@ export function makeFlow(scroller, o) {
     if (type.turned || !active) return;
     const id = active.id, next = near(id, 1), prev = near(id, -1);
     if (next) { const P = await open(next); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { active.page.after(P.page); dress(P); settle(P); if (held && short > 1) shift(short); short = 0; } }
-    if (prev) { const P = await open(prev); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { active.page.before(P.page); dress(P); settle(P); shift(P.page.offsetHeight); } }
-    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { if (P.page.isConnected && order.indexOf(pid) < order.indexOf(id)) shift(-P.page.offsetHeight); P.page.remove(); pages.delete(pid); }
+    if (prev) { const P = await open(prev); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) steady(() => { active.page.before(P.page); dress(P); settle(P); }); }
+    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { steady(() => P.page.remove()); pages.delete(pid); }
   }
-  // Pages added or taken away above do not move the reader. One is taken away after the shift, or the browser clamps it.
+  // Pages added or taken away above do not move the reader: the words are measured, for an opening is shorter when a chapter stands above it.
+  function steady(change) { const a = active.col.querySelector('.blk, .stanza') || active.col, y = () => a.getBoundingClientRect().top + scroller.scrollTop, was = y(), top = scroller.scrollTop; change(); const d = y() - was; if (d) { scroller.scrollTop = top; shift(d); } }
   // Near the end of a chapter the page cannot go all the way until the next one stands below it: what is missing is made up then.
   let short = 0;
   function shift(d) { scroller.scrollTop += d; still += d; }
