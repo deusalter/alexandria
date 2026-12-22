@@ -8,7 +8,7 @@ import { LEAD, lines, pieces } from './setting.js';
 const caret = (pos) => ({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' });
 // The line the caret is in, the one that shows before it, and whether footnotes are hidden between the two.
 function around(st, pos) {
-  const all = lines(st, pos, pos), here = all.at(-1); let i = all.length - 2, notes = false; while (i >= 0 && all[i].hidden) notes ||= all[i--].kind === 'def';
+  const all = lines(st, pos, pos), here = all.at(-1); let i = all.length - 2, notes = false; for (; i >= 0 && all[i].hidden; i--) if (all[i].kind === 'def') notes = true;
   return { here, before: all[i] || null, notes, lead: LEAD[here.kind]?.exec(here.line.text)?.[0].length || 0 };
 }
 const start = (x) => x.line.from + (x.e?.len || 0);
@@ -51,7 +51,7 @@ function all({ state: st, dispatch }) {
 // Italics and bold: on for the words chosen (or the word at the caret), off when they have it already.
 const emphasise = (n) => ({ state: st, dispatch }) => {
   const sign = '*'.repeat(n), want = n === 1 ? 'em' : 'strong', specs = []; let sel = null;
-  let { from, to } = st.selection.main; if (from === to) { const w = st.wordAt(from); if (w) ({ from, to } = w); else if (around(st, from).here.e) return true; else { dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
+  let { from, to } = st.selection.main; if (from === to) { const w = st.wordAt(from); if (w) ({ from, to } = w); else { const { here, lead } = around(st, from); if (here.e || here.kind === 'break' || from < here.line.from + lead) return true; dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
   for (const x of lines(st, from, to)) {
     if (x.hidden || x.e || x.line.to < from || x.kind === 'blank' || x.kind === 'break') continue; let a = Math.max(from, x.line.from + (LEAD[x.kind]?.exec(x.line.text)?.[0].length || 0)), b = Math.min(to, x.line.to); const t = (p) => st.doc.sliceString(p, p + 1);
     while (a < b && t(a) === ' ') a++; while (b > a && t(b - 1) === ' ') b--; if (a >= b) continue;

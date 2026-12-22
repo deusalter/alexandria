@@ -9,7 +9,8 @@ const MARK = /^\uE000([\uE002\uE003])([\uE010-\uE019]+)\uE001/, MARKS = /\uE000[
 const LINES = /\r\n?|\n/;
 export const markOf = (kind, n) => OPEN + KIND[kind] + [...String(n)].map((d) => String.fromCharCode(DIGIT + +d)).join('') + CLOSE;
 export const unmarked = (s) => s.replace(MARKS, '');
-export const copied = (s) => unguard(unmarked(s));
+// As it leaves by the clipboard: without the marks, but a line of somebody's own that begins like one stays whole.
+export const copied = (s) => s.split('\n').map((l) => /^\uE004+\uE000/.test(l) ? l.slice(1) : unmarked(l)).join('\n');
 const readMark = (line) => { const m = MARK.exec(line); return m && { kind: m[1] === KIND.part ? 'part' : 'chapter', n: Number([...m[2]].map((c) => c.charCodeAt(0) - DIGIT).join('')), len: m[0].length }; };
 const oneLine = (s) => unmarked(String(s ?? '')).replace(/\s*(\r\n?|\n)\s*/g, ' ');
 // A line of somebody's text that happens to begin like a mark is told apart, and given back as it was.
@@ -76,27 +77,27 @@ function kept(tr) {
   return out.length ? out : true;
 }
 // The caret never stands before a name or inside its mark, a name stays on one line, and no mark comes in with pasted text.
-const clear = (l, p) => { const e = l.findLast((x) => x.pos <= p); return e ? Math.max(p, e.pos + e.len) : p; };
-const cleared = (l, sel) => sel.ranges.every((r) => clear(l, r.anchor) === r.anchor && clear(l, r.head) === r.head) ? null : EditorSelection.create(sel.ranges.map((r) => EditorSelection.range(clear(l, r.anchor), clear(l, r.head))), sel.mainIndex);
+const clear = (doc, p) => { const l = doc.lineAt(p), m = l.text.charCodeAt(0) === 0xE000 && readMark(l.text); return m ? Math.max(p, l.from + m.len) : p; };
+const cleared = (doc, sel) => sel.ranges.every((r) => clear(doc, r.anchor) === r.anchor && clear(doc, r.head) === r.head) ? null : EditorSelection.create(sel.ranges.map((r) => EditorSelection.range(clear(doc, r.anchor), clear(doc, r.head))), sel.mainIndex);
 const tidy = EditorState.transactionFilter.of((tr) => {
   if (tr.annotation(structural)) return tr;
   const st = tr.startState;
   if (tr.docChanged) {
     const specs = []; let odd = false;
     tr.changes.iterChanges((from, to, _a, _b, ins) => {
-      const e = section(st, indexAt(st, from)), named = e && from >= e.name && from <= e.head, was = ins.toString(), now = named ? oneLine(was) : unmarked(was);
-      const at = clear(st.field(places), from); odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
+      const at = clear(st.doc, from), e = section(st, indexAt(st, at)), named = e && at >= e.name && at <= e.head, was = ins.toString(), now = named ? oneLine(was) : unmarked(was);
+      odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
     });
-    if (!odd) return tr;
-    const changes = st.changes(specs); return { changes, selection: { anchor: changes.mapPos(st.selection.main.to, 1) }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
+    if (!odd) { const right = cleared(tr.newDoc, tr.newSelection); return right ? [tr, { selection: right, sequential: true }] : tr; }
+    const changes = st.changes(specs); return { changes, selection: { anchor: clear(changes.apply(st.doc), changes.mapPos(st.selection.main.to, 1)) }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
   }
-  const right = tr.selection && cleared(st.field(places), tr.selection); return right ? [tr, { selection: right, sequential: true }] : tr;
+  const right = tr.selection && cleared(st.doc, tr.selection); return right ? [tr, { selection: right, sequential: true }] : tr;
 });
 export const manuscript = [places, EditorState.changeFilter.of(kept), tidy];
 
 // ---- moving things about: each returns a transaction, or null when there is nothing to do ----
 function change(state, changes, more) {
-  const spec = { changes, annotations: structural.of(true), userEvent: 'structure', ...more }, tr = state.update(spec), right = cleared(tr.state.field(places), tr.state.selection);
+  const spec = { changes, annotations: structural.of(true), userEvent: 'structure', ...more }, tr = state.update(spec), right = cleared(tr.newDoc, tr.newSelection);
   return right ? { ...spec, selection: right } : spec;
 }
 // How many entries go with this one: a part takes its chapters along.
@@ -144,8 +145,8 @@ export function rewrite(state, i, text) {
 export function putBack(state, { n, title, text, after = [] }) {
   const s = sectionOf(state, 'chapter', n), l = state.field(places), words = guard(text).replace(/\r\n?/g, '\n');
   if (s) { const t = rewrite(state, s.i, text); return change(state, [{ from: s.name, to: s.head, insert: oneLine(title) }, ...(t ? [t.changes] : [])]); }
+  const mark = markOf('chapter', n) + oneLine(title) + '\n' + words; if (!l.length || (!after.length && l[0].kind === 'chapter')) return change(state, { from: 0, insert: state.toText(mark + (l.length ? '\n' : '')) });
   const before = after.map((k) => l.findIndex((e) => e.kind === 'chapter' && e.n === k)).find((i) => i >= 0), i = before ?? (after.length ? l.length - 1 : Math.max(0, l.findIndex((e) => e.kind === 'chapter') - 1));
-  const first = !after.length && l[0]?.kind === 'chapter', mark = markOf('chapter', n) + oneLine(title) + '\n' + words; if (first) return change(state, { from: 0, insert: state.toText(mark + '\n') });
   return change(state, { from: section(state, i).end, insert: state.toText('\n' + mark) });
 }
 // The whole manuscript in another order or with other words. The caret keeps its chapter, or goes to the one that stands there now.
