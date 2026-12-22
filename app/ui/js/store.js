@@ -6,6 +6,7 @@ const PREFIX = 'alexandria.';
 const memory = Object.create(null);
 const timers = Object.create(null);
 let loaded = false;
+let sending = Promise.resolve(); // one after the other: two at once would each write over what the other kept
 
 export const store = {
   get(key, fallback) {
@@ -19,7 +20,7 @@ export const store = {
     clearTimeout(timers[key]);
     timers[key] = setTimeout(() => {
       delete timers[key];
-      api('PUT', '/api/state', { key, value }).catch(() => {});
+      sending = sending.then(() => api('PUT', '/api/state', { key, value })).catch(() => {});
     }, key.startsWith('scroll.') ? 300 : 80);
   },
 };

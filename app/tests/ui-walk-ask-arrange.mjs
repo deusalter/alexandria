@@ -387,14 +387,6 @@ try {
         { timeout: 4000 }
       );
 
-      // The Hold button does the same with the mouse
-      const hold = await page.locator('#stamp .hold-btn').boundingBox();
-      await page.mouse.move(hold.x + hold.width / 2, hold.y + hold.height / 2);
-      await page.mouse.down();
-      await page.waitForFunction(() => document.body.classList.contains('holding') && !document.body.classList.contains('chrome-quiet'), undefined, { timeout: 4000 });
-      await page.mouse.up();
-      await page.waitForFunction(() => !document.body.classList.contains('holding') && document.body.classList.contains('chrome-quiet'), undefined, { timeout: 4000 });
-
       // Hand panel (H) lists the arrangement
       await pressShortcut(page, 'h', { waitGuard: true });
       await page.waitForSelector('#hand:not([hidden])', { timeout: 4000 });
@@ -402,6 +394,15 @@ try {
       if (!/Claude Code/i.test(handText) || !/1\.74/.test(handText)) {
         throw new Error(`Expected hand panel to list arrangement, got: ${handText.slice(0, 200)}`);
       }
+
+      // The Hold button does the same with the mouse
+      const hold = await page.locator('#hand').getByRole('button', { name: /as it was/i }).boundingBox();
+      await page.mouse.move(hold.x + hold.width / 2, hold.y + hold.height / 2);
+      await page.mouse.down();
+      await page.waitForFunction(() => document.body.classList.contains('holding') && !document.body.classList.contains('chrome-quiet'), undefined, { timeout: 4000 });
+      await page.mouse.up();
+      await page.waitForFunction(() => !document.body.classList.contains('holding') && document.body.classList.contains('chrome-quiet'), undefined, { timeout: 4000 });
+
       await page.keyboard.press('Escape');
       await page.waitForSelector('#hand[hidden]', { state: 'attached', timeout: 4000 });
 

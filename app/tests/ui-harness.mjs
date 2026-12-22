@@ -228,7 +228,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   }));
   const started = await Promise.race([
     bound,
-    new Promise((r) => setTimeout(() => r(null), 8000)),
+    new Promise((r) => setTimeout(() => r(null), patient(8000)).unref()),
     new Promise((r) => proc.once('exit', () => r(null))),
   ]);
   if (!started || !started.port || !started.token) {
@@ -241,7 +241,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   serverTokensByBaseUrl.set(baseUrl, token);
   const authUrl = `${baseUrl}/?token=${encodeURIComponent(token)}`;
   const headers = { 'X-Alexandria-Token': token };
-  const deadline = Date.now() + 8000;
+  const deadline = Date.now() + patient(8000);
   while (Date.now() < deadline) {
     if (proc.exitCode != null) throw new Error(`Server exited early (${proc.exitCode}): ${stderr}`);
     const h = await checkHealth(baseUrl, token);
@@ -278,6 +278,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
 // GitHub's machines draw without a graphics card and run several suites at once, so a page can take many times longer
 // there. A wait ends as soon as what it waits for is there, so a longer limit costs a passing check nothing.
 const PATIENCE = 20000;
+const patient = (ms) => (process.env.CI ? Math.max(ms, PATIENCE) : ms);
 async function bePatient(browser) {
   const page = await browser.newPage();
   for (const thing of [page, page.mainFrame(), page.locator('html')]) {
@@ -285,7 +286,7 @@ async function bePatient(browser) {
     for (const name of Object.getOwnPropertyNames(kind)) {
       if (!/^(waitFor|click|dblclick|fill|press|hover|focus|check|type|goto|reload|selectOption|setInputFiles|innerText|textContent|inputValue|getAttribute)/.test(name) || typeof kind[name] !== 'function') continue;
       const plain = kind[name];
-      kind[name] = function (...args) { return plain.apply(this, args.map((a) => (a && Object.getPrototypeOf(a) === Object.prototype && a.timeout > 0 ? { ...a, timeout: Math.max(a.timeout, PATIENCE) } : a))); };
+      kind[name] = function (...args) { return plain.apply(this, args.map((a) => (a && Object.getPrototypeOf(a) === Object.prototype && a.timeout > 0 ? { ...a, timeout: patient(a.timeout) } : a))); };
     }
   }
   await page.close();
@@ -432,7 +433,7 @@ export async function pressShortcut(page, key, { waitGuard = true } = {}) {
 
 // Wait for a condition with a clear error message on timeout.
 export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs = 50) {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + patient(timeoutMs);
   let lastErr = null;
   while (Date.now() < deadline) {
     try {

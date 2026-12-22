@@ -550,17 +550,17 @@ try {
 
       const { electronApp, page, proc } = await launchElectronApp({ archiveDir, userDataDir: udDir });
       try {
-        // 1. Focus mode + Help (?): first Escape closes Help only; second Escape exits focus mode.
+        // 1. Focus mode + Keys (?): first Escape closes Settings only; second Escape exits focus mode.
         await page.evaluate(async () => { await window.alexandriaDesktop.toggleFocusMode(); });
         await page.waitForFunction(() => document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 4000 });
         await page.keyboard.press('?');
-        await page.waitForFunction(() => !document.getElementById('keys').hidden, null, { timeout: 4000 });
+        await page.waitForFunction(() => !!document.querySelector('.page.settings'), null, { timeout: 4000 });
         await page.keyboard.press('Escape');
-        await page.waitForFunction(() => document.getElementById('keys').hidden, null, { timeout: 4000 });
+        await page.waitForFunction(() => !document.querySelector('.page.settings'), null, { timeout: 4000 });
         assert.equal(
           await page.evaluate(() => document.documentElement.classList.contains('desktop-focus-mode')),
           true,
-          'First Escape must close Help only and keep focus mode active'
+          'First Escape must close Settings only and keep focus mode active'
         );
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 4000 });

@@ -24,6 +24,7 @@ import {
   checkSecFetchSite,
   validateApiAuth,
 } from './security.mjs';
+import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
@@ -43,6 +44,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return ['arrangements'];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
+  if (pathname === '/api/drafts' || pathname.startsWith('/api/drafts/')) return ['manuscripts'];
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return ['memory/yours'];
   if (pathname === '/api/notes' || pathname.startsWith('/api/notes/')) return ['memory/notes'];
   if (pathname === '/api/state' || pathname.startsWith('/api/state/')) return ['state.json'];
@@ -228,10 +230,12 @@ export async function startServer({
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   await archiveIndex.warmStart({ watch: true });
   attachArchiveEvents(resolvedArchiveDir);
+  ensureBackupScheduler(resolvedArchiveDir);
   let releasedIndex = false;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    stopBackupScheduler(resolvedArchiveDir);
     closeEventStreams(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
   };
