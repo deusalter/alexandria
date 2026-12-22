@@ -1,5 +1,6 @@
 /* Legenda — theme manifest, graph registration, and slots. Ported from design/directions/06-codex. */
 import * as kit from '../../js/theme-kit.js';
+import { strand } from './strand.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -201,6 +202,7 @@ kit.registerTheme({
   reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, opening in Zeyada and continuing in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness and coloured upward only as far as you have read (or drafted, for your manuscripts in ruled blue; reference works use lighter single-pass hatching). Hatching colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read.',
 
   slots: {
+    strand,
     // Corpus Libri: books in pen, hatched in the pencil of their kind as far up as you have read. One that faces you shows its beast.
     shelf(el, ctx) {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));

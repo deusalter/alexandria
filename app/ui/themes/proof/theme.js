@@ -1,6 +1,7 @@
 /* Progressive Proof — theme manifest and slots. Ported from design/directions/01-dither,
    with a paginated press-galley library and night-aware Pixelfield registration. */
 import * as kit from '../../js/theme-kit.js';
+import { strand } from './strand.js';
 
 const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map(v => (v + .5) / 64);
 const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
@@ -142,6 +143,7 @@ kit.registerTheme({
   graph: 'pixelfield',
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The strip at the right edge of the reader resolves as you read.',
   slots: {
+    strand,
     // A press sheet: every cover pulled in two inks, its title beside it.
     shelf(el, ctx) {
       const { h } = kit, beside = 104;

@@ -10,6 +10,7 @@ import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
+import { slot } from '../themes.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
@@ -54,7 +55,7 @@ const context = shell => ({
   A, store, local: window.localStorage, api, remarks, go,
   // The Reader beside the manuscript: the same book, the same marks.
   reader: { A, store, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale, selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
-  scale: () => scale,
+  scale: () => scale, slot,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },

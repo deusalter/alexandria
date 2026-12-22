@@ -1,5 +1,6 @@
 /* Lucubration — theme manifest and slots. Ported from design/directions/12-nocturne. */
 import * as kit from '../../js/theme-kit.js';
+import { strand } from './strand.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -97,6 +98,7 @@ kit.registerTheme({
   graph: 'celestial',
   reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, your notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under each book spine, the hairline’s ember colour marks how long since you last opened it.',
   slots: {
+    strand,
     /* ---------- 1. The Lamplit Stacks: the lamp follows your hand, else it stands before the chosen book ---------- */
     shelf(el, ctx) {
       const day = kit.state.light === 'day';

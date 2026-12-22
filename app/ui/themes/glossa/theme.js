@@ -1,6 +1,7 @@
 /* Glossa — theme manifest and slots. Ported from design/directions/07-gloss.
    Pure Swiss-Talmudic typography: a central text surrounded by commentary rings. */
 import * as kit from '../../js/theme-kit.js';
+import { strand } from './strand.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs) => {
@@ -61,6 +62,7 @@ kit.registerTheme({
   reading: 'A person is a serif and a machine never is. The book is justified Newsreader; your hand is vermilion Alegreya italic on the right; agents stand unboxed on the left in lapis IBM Plex Sans (÷ Claude Code), malachite IBM Plex Mono (§ Codex), and ochre Bricolage Grotesque (‖ Antigravity). Solid hairlines are records; dotted hairlines are inferences; type weight reflects confidence.',
 
   slots: {
+    strand,
     // The catalogue: a page of titles, set as large as the page allows, ruled as far along as you have read.
     shelf(el, ctx) {
       const { h } = kit;

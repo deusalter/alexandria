@@ -1,6 +1,7 @@
 /* Selvedge — theme manifest, slots (hanging silk hanks, warp ornament, shuttle furniture)
    and presentation decorator. Ported from design/directions/09-wildcard. */
 import * as kit from '../../js/theme-kit.js';
+import { strand } from './strand.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -279,6 +280,7 @@ kit.registerTheme({
   graph: 'cloisonne',
   reading: 'The book is set in Crimson Pro on calm cloth. Your words stand on the right in Vollkorn with a raspberry crossing stitch. Agents speak on the left, each with its own typeface and stitched edge: IBM Plex Sans with a green loop for Claude Code, IBM Plex Mono with a blue step for Codex, and Archivo with a lilac zig-zag for Antigravity. A slack dashed catenary marks weak inference; a taut continuous thread marks strong confidence. On the shelf, dye colour names the kind of work: lapis blue for novels and plays, violet for poetry and scripture, indigo ink for philosophy and theology, saffron gold for essays, letters, journals and criticism, leaf green for natural history and science, azure for travel and charts, scarlet for memory arts, archives and reference, and rose crimson for your manuscripts. Length is pages; fullness is how many notes you have made in it. Each dark ink tie at the head is one complete reading; a gold marigold tie sits where you stopped in a book you are reading or a manuscript you are drafting. A hank slips lower on its cord the longer it has gone unopened; a tightly twisted hank is kept for reference; a cut, frayed bottom was abandoned.',
   slots: {
+    strand,
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
     shelf(el, ctx) {
       const { h } = kit, now = Date.now(), rod = 12;
