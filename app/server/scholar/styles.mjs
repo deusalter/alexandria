@@ -21,6 +21,30 @@ export const BUILTIN_STYLE_IDS = [
 ];
 
 const BUILTIN_STYLE_SET = new Set(BUILTIN_STYLE_IDS);
+const BUILTIN_XML_CACHE = new Map();
+const CUSTOM_XML_CACHE = new Map();
+const MAX_CUSTOM_XML_CACHE = 64;
+
+async function readBuiltinStyleXml(id) {
+  if (BUILTIN_XML_CACHE.has(id)) return BUILTIN_XML_CACHE.get(id);
+  const xml = await fs.readFile(path.join(BUILTIN_STYLES_DIR, `${id}.csl`), 'utf8');
+  BUILTIN_XML_CACHE.set(id, xml);
+  return xml;
+}
+
+async function readCustomStyleXmlCached(customPath) {
+  const st = await fs.stat(customPath);
+  const cached = CUSTOM_XML_CACHE.get(customPath);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.xml;
+  }
+  const xml = await fs.readFile(customPath, 'utf8');
+  if (CUSTOM_XML_CACHE.size >= MAX_CUSTOM_XML_CACHE) {
+    CUSTOM_XML_CACHE.delete(CUSTOM_XML_CACHE.keys().next().value);
+  }
+  CUSTOM_XML_CACHE.set(customPath, { mtimeMs: st.mtimeMs, size: st.size, xml });
+  return xml;
+}
 
 function httpError(statusCode, message) {
   const err = new Error(message);
@@ -59,8 +83,7 @@ export async function listStyles(archiveDir = null) {
   const seen = new Set();
 
   for (const id of BUILTIN_STYLE_IDS) {
-    const filePath = path.join(BUILTIN_STYLES_DIR, `${id}.csl`);
-    const xml = await fs.readFile(filePath, 'utf8');
+    const xml = await readBuiltinStyleXml(id);
     const compiled = compileCslStyle(xml, id);
     seen.add(id);
     styles.push({
@@ -83,7 +106,7 @@ export async function listStyles(archiveDir = null) {
       const id = path.basename(fileName, '.csl');
       if (!isSafeStyleId(id) || seen.has(id)) continue;
       try {
-        const xml = await fs.readFile(safeResolve(dir, fileName), 'utf8');
+        const xml = await readCustomStyleXmlCached(safeResolve(dir, fileName));
         const compiled = compileCslStyle(xml, id);
         seen.add(id);
         styles.push({
@@ -113,14 +136,14 @@ export async function getStyleXml(archiveDir, styleId = 'chicago-note-bibliograp
   }
 
   if (BUILTIN_STYLE_SET.has(id)) {
-    const xml = await fs.readFile(path.join(BUILTIN_STYLES_DIR, `${id}.csl`), 'utf8');
+    const xml = await readBuiltinStyleXml(id);
     return { id, xml, builtin: true };
   }
 
   if (archiveDir) {
     const customPath = safeResolve(customStylesDir(archiveDir), `${id}.csl`);
     try {
-      const xml = await fs.readFile(customPath, 'utf8');
+      const xml = await readCustomStyleXmlCached(customPath);
       return { id, xml, builtin: false };
     } catch (err) {
       if (!err || err.code !== 'ENOENT') throw err;

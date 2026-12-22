@@ -1,0 +1,224 @@
+// Unasked background discovery scheduler for Alexandria.
+// Guarantees:
+// - Strictly OFF until the reader explicitly switches mode to 'daily'.
+// - Never runs while on battery power (when respectBattery is true).
+// - Never runs while the reader is typing or active (within idleSeconds).
+// - Strictly honors perDay discovery target and daily agent-call ceiling.
+// - Single-flight (never overlaps runs) and stops cleanly on server close.
+
+import path from 'node:path';
+import { todayIso } from '../fs-atomic.mjs';
+import { getPowerStatus } from './power.mjs';
+import { getDiscoverySettings } from './store.mjs';
+import { lookForDiscovery } from './index.mjs';
+
+const DEFAULT_POLL_MS = 60_000;
+const schedulersByArchive = new Map();
+
+export function createDiscoveryScheduler({
+  archiveDir,
+  pollIntervalMs = DEFAULT_POLL_MS,
+  powerProbe = null,
+  runner = null,
+  nowFn = () => Date.now(),
+  dateFn = () => todayIso(),
+} = {}) {
+  const resolvedDir = path.resolve(archiveDir);
+  let timer = null;
+  let running = false;
+  let busy = false;
+  let activeAbort = null;
+  let lastActivityAt = nowFn();
+  let lastRunAt = null;
+  let lastOutcome = null;
+
+  function recordActivity(ts = null) {
+    lastActivityAt = typeof ts === 'number' && Number.isFinite(ts) ? ts : nowFn();
+    if (busy && activeAbort) {
+      try { activeAbort.abort(); } catch {}
+    }
+    return lastActivityAt;
+  }
+
+  async function evaluateGate({ forcePowerRefresh = false } = {}) {
+    const date = dateFn();
+    const settings = await getDiscoverySettings(resolvedDir, { date });
+    const needPower =
+      settings.mode === 'daily' &&
+      settings.respectBattery &&
+      settings.usedToday < settings.ceiling &&
+      settings.foundToday < settings.perDay;
+    const power = (needPower || typeof powerProbe === 'function')
+      ? await getPowerStatus({ forceRefresh: forcePowerRefresh, probe: powerProbe })
+      : { onBattery: false, source: 'skipped' };
+    const now = nowFn();
+    const idleMs = Math.max(0, now - lastActivityAt);
+    const needIdleMs = settings.idleSeconds * 1000;
+
+    let pausedReason = null;
+    if (settings.mode === 'off') {
+      pausedReason = 'Off until you turn discoveries on.';
+    } else if (settings.mode === 'ask') {
+      pausedReason = 'Only looks when you ask.';
+    } else if (settings.usedToday >= settings.ceiling) {
+      pausedReason = `Daily ceiling of ${settings.ceiling} agent calls reached.`;
+    } else if (settings.foundToday >= settings.perDay) {
+      pausedReason = `Daily target of ${settings.perDay} discoveries reached.`;
+    } else if (settings.respectBattery && power.onBattery) {
+      pausedReason = 'Paused while running on battery power.';
+    } else if (idleMs < needIdleMs) {
+      pausedReason = 'Paused while you are typing or active.';
+    }
+
+    return {
+      eligible: pausedReason === null,
+      pausedReason,
+      settings,
+      power,
+      date,
+      idleSecondsElapsed: Math.floor(idleMs / 1000),
+    };
+  }
+
+  async function getStatus() {
+    const gate = await evaluateGate();
+    return {
+      running,
+      busy,
+      eligible: gate.eligible,
+      pausedReason: gate.pausedReason,
+      onBattery: gate.power.onBattery,
+      powerSource: gate.power.source,
+      lastActivityAt,
+      lastRunAt,
+      lastOutcome,
+      settings: gate.settings,
+    };
+  }
+
+  function abortActive() {
+    if (activeAbort) {
+      try { activeAbort.abort(); } catch {}
+      activeAbort = null;
+    }
+  }
+
+  async function tick({ runnerOverride = null } = {}) {
+    if (busy) {
+      return { ran: false, skippedReason: 'A discovery check is already running.' };
+    }
+    busy = true;
+    let ac = null;
+    try {
+      const gate = await evaluateGate({ forcePowerRefresh: true });
+      if (!gate.eligible) {
+        return { ran: false, skippedReason: gate.pausedReason };
+      }
+
+      ac = new AbortController();
+      activeAbort = ac;
+      lastRunAt = nowFn();
+
+      const remainingCalls = Math.max(1, gate.settings.ceiling - gate.settings.usedToday);
+      const result = await lookForDiscovery(resolvedDir, {
+        agent: gate.settings.agent,
+        maxAttempts: Math.min(3, remainingCalls),
+        signal: ac.signal,
+        runner: runnerOverride || runner,
+        date: gate.date,
+        shouldContinue: async () => {
+          const g = await evaluateGate({ forcePowerRefresh: true });
+          return g.eligible ? { ok: true } : { ok: false, reason: g.pausedReason };
+        },
+      });
+      lastOutcome = {
+        at: nowFn(),
+        status: result.status,
+        discoveryId: result.discovery?.id || null,
+        reason: result.reason || null,
+        attempts: result.attempts || 0,
+      };
+      return { ran: true, result };
+    } catch (err) {
+      lastOutcome = {
+        at: nowFn(),
+        status: err?.aborted ? 'cancelled' : 'error',
+        reason: err?.message || String(err),
+      };
+      return { ran: true, error: err?.message || String(err) };
+    } finally {
+      busy = false;
+      if (ac && activeAbort === ac) activeAbort = null;
+    }
+  }
+
+  function start() {
+    if (running) return;
+    running = true;
+    timer = setInterval(() => {
+      tick().catch(() => {});
+    }, Math.max(1_000, pollIntervalMs));
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
+  function stop() {
+    running = false;
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    if (activeAbort) {
+      try { activeAbort.abort(); } catch {}
+      activeAbort = null;
+    }
+  }
+
+  return {
+    archiveDir: resolvedDir,
+    start,
+    stop,
+    abortActive,
+    tick,
+    recordActivity,
+    getStatus,
+    evaluateGate,
+  };
+}
+
+export function ensureDiscoveryScheduler(archiveDir, opts = {}) {
+  const key = path.resolve(archiveDir);
+  let entry = schedulersByArchive.get(key);
+  if (!entry) {
+    entry = { sched: createDiscoveryScheduler({ archiveDir: key, ...opts }), refs: 0 };
+    schedulersByArchive.set(key, entry);
+  }
+  entry.refs += 1;
+  entry.sched.start();
+  return entry.sched;
+}
+
+export function getDiscoveryScheduler(archiveDir) {
+  return schedulersByArchive.get(path.resolve(archiveDir))?.sched || null;
+}
+
+export function recordArchiveActivity(archiveDir, ts = null) {
+  const sched = getDiscoveryScheduler(archiveDir);
+  if (sched) return sched.recordActivity(ts);
+  return typeof ts === 'number' && Number.isFinite(ts) ? ts : Date.now();
+}
+
+export function stopDiscoveryScheduler(archiveDir, { force = false } = {}) {
+  const key = path.resolve(archiveDir);
+  const entry = schedulersByArchive.get(key);
+  if (!entry) return;
+  entry.refs = Math.max(0, entry.refs - 1);
+  if (force || entry.refs === 0) {
+    entry.sched.stop();
+    schedulersByArchive.delete(key);
+  }
+}
+
+export function stopAllDiscoverySchedulers() {
+  for (const entry of schedulersByArchive.values()) entry.sched.stop();
+  schedulersByArchive.clear();
+}
