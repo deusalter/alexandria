@@ -380,7 +380,12 @@ export async function note(P, at) {
     const older = under; // what is on its way holds fewer words than this, so these cannot follow it blindly
     save();
     if (older || text.length > 15000 || !P.path) return e.preventDefault();
-    const last = JSON.stringify({ path: P.path, content: text, expectedMtimeMs: mtime });
+    const last = JSON.stringify({
+      path: P.path,
+      content: text,
+      expectedMtimeMs: mtime,
+      ...(rev ? { expectedRev: rev } : {}),
+    });
     fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
       () => {},
     );

@@ -28,10 +28,11 @@ export function makeKeep(ctx) {
       const was = same(there);
       try {
         let a = was;
-        if (!was) a = (await ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note' })).annotation;
-        else if (was.note !== w.note) {
-          const res = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(was.id), { note: w.note, kind: 'note', ...(w.rev ? { rev: w.rev } : {}) });
-          a = res.annotation || { ...was, note: w.note, kind: 'note' };
+        if (!was) a = (await ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key })).annotation;
+        if (a.note !== w.note) {
+          const patchRev = was ? w.rev : a.rev;
+          const res = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), { note: w.note, kind: 'note', ...(patchRev ? { rev: patchRev } : {}) });
+          a = res.annotation || { ...a, note: w.note, kind: 'note' };
         }
         ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push(a);
         const all = read(); if (all[key]?.at === w.at) { delete all[key]; write(all); }
@@ -42,5 +43,5 @@ export function makeKeep(ctx) {
     }
     return done;
   }
-  return { put, drop, during, recover };
+  return { put, drop, during, recover, name };
 }

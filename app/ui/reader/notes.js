@@ -88,7 +88,12 @@ export function makeNotes(o) {
   const url = (m) => '/api/annotations/' + encodeURIComponent(m.id);
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
   async function create(page, m, note) {
-    const { annotation } = await ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}) });
+    let { annotation } = await ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}), key: safe.name(m.id) });
+    // It was there already: sent before, and only the answer was lost. It has the words of that time.
+    if ((annotation.note || '') !== (note || '')) {
+      const patched = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note, kind: 'note', ...(annotation.rev ? { rev: annotation.rev } : {}) });
+      annotation = patched.annotation || { ...annotation, note, kind: 'note' };
+    }
     rename(page, m, annotation.id); m.draft = false; m.note = note || ''; m.date = annotation.date; m.rev = annotation.rev || null;
     ctx.remember?.('add', annotation);
   }

@@ -5,21 +5,27 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { generateSyntheticVault } from '../../scripts/generate-vault.mjs';
+import { generateSyntheticVault, DEFAULTS, parseCliArgs } from '../../scripts/generate-vault.mjs';
 
-export { generateSyntheticVault };
+export { generateSyntheticVault, DEFAULTS, parseCliArgs };
 
 /**
  * Create a synthetic vault in a fresh temporary directory and return `{ dir, summary, cleanup }`.
+ * Cleans up the temporary directory automatically if generation fails.
  */
 export async function createTempSyntheticVault(options = {}) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-synthetic-vault-'));
-  const summary = await generateSyntheticVault(dir, options);
-  return {
-    dir,
-    summary,
-    cleanup: () => fsp.rm(dir, { recursive: true, force: true }),
-  };
+  try {
+    const summary = await generateSyntheticVault(dir, options);
+    return {
+      dir,
+      summary,
+      cleanup: () => fsp.rm(dir, { recursive: true, force: true }),
+    };
+  } catch (err) {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
 }
 
 function isDirectEntry() {
@@ -30,21 +36,19 @@ function isDirectEntry() {
 }
 
 if (isDirectEntry()) {
-  const args = process.argv.slice(2);
-  let outDir = null;
-  const opts = {};
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === '--out' && args[i + 1]) outDir = args[++i];
-    else if (a === '--notes' && args[i + 1]) opts.notes = Number(args[++i]);
-    else if (a === '--long-notes' && args[i + 1]) opts.longNotes = Number(args[++i]);
-    else if (a === '--txt' && args[i + 1]) opts.txtFiles = Number(args[++i]);
-    else if (a === '--target-words' && args[i + 1]) opts.targetWords = Number(args[++i]);
-    else if (a === '--seed' && args[i + 1]) opts.seed = Number(args[++i]);
+  try {
+    const { out, options, help } = parseCliArgs(process.argv.slice(2));
+    if (help) {
+      console.log('Usage: node tests/fixtures/generate-vault.mjs [--out <dir>] [--notes 1750] [--long-notes 135] [--long-note-min-words 10000] [--txt 620] [--target-words 8200000] [--seed 42] [--force]');
+      process.exit(0);
+    }
+    const targetDir = out
+      ? path.resolve(out)
+      : await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-synthetic-vault-'));
+    const summary = await generateSyntheticVault(targetDir, options);
+    console.log(JSON.stringify(summary));
+  } catch (err) {
+    console.error(err?.message || String(err));
+    process.exit(1);
   }
-  const targetDir = outDir
-    ? path.resolve(outDir)
-    : await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-synthetic-vault-'));
-  const summary = await generateSyntheticVault(targetDir, opts);
-  console.log(JSON.stringify(summary));
 }
