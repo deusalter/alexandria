@@ -7,7 +7,6 @@ import {
   startRealServer,
   launchBrowser,
   createRunner,
-  UI_SELECTORS,
   importEpubApi,
   selectSubstringInBlock,
   pressShortcut,
@@ -79,43 +78,41 @@ try {
     await page.waitForSelector('.open-btn', { timeout: 6000 });
     await page.locator('.open-btn').click();
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
-    const colText = await page.locator('.page.reader .column').innerText();
+    const colText = (await page.locator('.page.reader .column').first().innerText()).replaceAll('\u00ad', '');
     if (!colText.includes('mark cut into stone')) throw new Error('Chapter 1 text missing in Reader');
   });
 
-  // 2. Next/previous chapter by button and keys
-  await runner.check('Reader: next and previous chapter by button and [ ] keys', async () => {
-    const nav = page.locator(UI_SELECTORS.chapNav);
-    await nav.waitFor({ state: 'visible', timeout: 5000 });
-    await nav.getByRole('button', { name: /Next/i }).click();
-    await page.waitForFunction(
-      (id) => location.hash.includes(id) && document.querySelector('.page.reader .column')?.innerText.includes('nautical chart'),
-      ch2Id,
-      { timeout: 6000 }
-    );
-    await nav.getByRole('button', { name: /Prev/i }).click();
-    await page.waitForFunction(
-      (id) => location.hash.includes(id) && document.querySelector('.page.reader .column')?.innerText.includes('mark cut into stone'),
-      ch1Id,
-      { timeout: 6000 }
-    );
+  // 2. Another chapter from the contents, and the next and previous by keys
+  const contents = async (title) => {
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    await page.locator('.page-panel .pp-row.chapter', { hasText: title }).click();
+  };
+  const reading = (id, words) => page.waitForFunction(
+    ([i, w]) => location.hash.includes(i) && document.querySelector(`.page.reader[data-text="${i}"] .column`)?.innerText.replaceAll('\u00ad', '').includes(w),
+    [id, words],
+    { timeout: 6000 }
+  );
+  await runner.check('Reader: another chapter from the contents, and by the [ ] keys', async () => {
+    await contents('White Paper');
+    await reading(ch2Id, 'nautical chart');
+    await contents('On Benchmarks');
+    await reading(ch1Id, 'mark cut into stone');
     await pressShortcut(page, ']', { waitGuard: true });
-    await page.waitForFunction(
-      (id) => location.hash.includes(id) && document.querySelector('.page.reader .column')?.innerText.includes('nautical chart'),
-      ch2Id,
-      { timeout: 6000 }
-    );
+    await reading(ch2Id, 'nautical chart');
     await pressShortcut(page, '[', { waitGuard: true });
-    await page.waitForFunction(
-      (id) => location.hash.includes(id) && document.querySelector('.page.reader .column')?.innerText.includes('mark cut into stone'),
-      ch1Id,
-      { timeout: 6000 }
-    );
+    await reading(ch1Id, 'mark cut into stone');
   });
+
+  // A note is written where it stands, and saved as it is written.
+  const writeNote = async (text) => {
+    await page.waitForFunction(() => document.activeElement?.closest('.note'), undefined, { timeout: 5000 });
+    await page.keyboard.type(text);
+    await page.keyboard.press('Escape');
+  };
 
   // 3. Mark passage
   await runner.check('Reader: mark passage with M key saves to disk', async () => {
-    await selectSubstringInBlock(page, '.column [data-block]:nth-of-type(1)', 'mark cut into stone');
+    await selectSubstringInBlock(page, `[data-block="${ch1Id}:1"]`, 'mark cut into stone');
     await page.waitForSelector('.selbar:not([hidden])', { timeout: 4000 });
     await pressShortcut(page, 'm', { waitGuard: true });
     await page.waitForSelector('mark.hl', { timeout: 6000 });
@@ -129,22 +126,19 @@ try {
 
   // 4. Note with N, and margin placement (notes on right, agents on left)
   await runner.check('Reader: note with N appears in right margin and agent gloss in left margin', async () => {
-    await selectSubstringInBlock(page, '.column [data-block]:nth-of-type(2)', 'measuring twice across the grey channel');
+    await selectSubstringInBlock(page, `[data-block="${ch1Id}:2"]`, 'measuring twice across the grey channel');
     await pressShortcut(page, 'n', { waitGuard: true });
-    const ta = page.locator('.note.writing textarea.note-input');
-    await ta.waitFor({ state: 'visible', timeout: 5000 });
-    await ta.fill('Check Admiralty tide datum for 1894.');
-    await ta.press('Enter');
+    await writeNote('Check Admiralty tide datum for 1894.');
 
     await page.waitForFunction(
-      () => document.querySelector('.margin.right .note:not(.writing) .nt')?.innerText.includes('Admiralty tide datum'),
+      () => document.querySelector('.margin.right .note .nt')?.innerText.includes('Admiralty tide datum'),
       undefined,
       { timeout: 6000 }
     );
 
     // Check margins: notes on right, agents on left
     const rightHasNote = await page.locator('.margin.right .note').count();
-    const leftText = await page.locator('.margin.left').innerText();
+    const leftText = await page.locator('.margin.left').first().innerText();
     if (rightHasNote < 1) throw new Error('Expected saved note in .margin.right');
     if (!leftText.includes('fixed datum')) throw new Error('Expected agent gloss in .margin.left, got: ' + leftText);
     const boxes = await page.evaluate(() => {
@@ -161,11 +155,9 @@ try {
   // 5. Edit a note & verify disk + reload persistence
   await runner.check('Reader: edit note persists to disk and survives reload', async () => {
     const noteCard = page.locator('.margin.right .note').first();
-    await noteCard.hover();
-    await noteCard.getByRole('button', { name: /Edit/i }).click();
-    const ta = page.locator('.margin.right .note textarea.note-input').first();
-    await ta.fill('Revised: compare with the 1857 ledger.');
-    await ta.press('Enter');
+    await noteCard.locator('.nt').click();
+    await page.keyboard.press('Control+a');
+    await writeNote('Revised: compare with the 1857 ledger.');
 
     await page.waitForFunction(
       () => document.querySelector('.margin.right .note .nt')?.innerText.includes('1857 ledger'),
@@ -189,17 +181,16 @@ try {
   await runner.check('Reader: jump to a note with ?at= scrolls to and flashes it', async () => {
     // Create a note on the last paragraph so ?at= must scroll down to it
     await page.evaluate(() => {
-      const sc = document.querySelector('#main .scroller');
+      const sc = document.querySelector('#main .page-run');
       if (sc) sc.scrollTop = sc.scrollHeight;
     });
-    await selectSubstringInBlock(page, '.column [data-block]:last-of-type', 'iron beacon with its shuttered lamp');
+    await selectSubstringInBlock(page, `[data-block="${ch1Id}:${longParas.length}"]`, 'iron beacon with its shuttered lamp');
     await pressShortcut(page, 'n', { waitGuard: true });
-    const ta = page.locator('.note.writing textarea.note-input');
-    await ta.waitFor({ state: 'visible', timeout: 5000 });
-    await ta.fill('Bottom headland beacon note.');
-    await ta.press('Enter');
+    await writeNote('Bottom headland beacon note.');
+    const notesFile = path.join(srv.archiveDir, 'notes', `${workId}.jsonl`);
+    await waitForCondition(() => fs.readFileSync(notesFile, 'utf8').includes('Bottom headland beacon'), 'Note was not kept');
     await page.waitForFunction(
-      () => Array.from(document.querySelectorAll('.margin.right .note .nt')).some(n => n.textContent.includes('Bottom headland beacon')),
+      () => Array.from(document.querySelectorAll('.margin.right .note[data-a^="a-"] .nt')).some(n => n.textContent.includes('Bottom headland beacon')),
       undefined,
       { timeout: 6000 }
     );
@@ -218,7 +209,7 @@ try {
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     await page.waitForFunction(
       (id) => {
-        const sc = document.querySelector('#main .scroller');
+        const sc = document.querySelector('#main .page-run');
         const flashed = document.querySelector(`mark.flash[data-a~="${id}"], .note.flash[data-a="${id}"]`);
         return sc && sc.scrollTop > 200 && flashed !== null;
       },
@@ -236,27 +227,29 @@ try {
 
     // Scroll with real mouse wheel over the reading column
     await page.mouse.move(640, 400);
-    await page.mouse.wheel(0, 500);
+    await page.mouse.wheel(0, -400);
     await page.waitForFunction(
       () => {
-        const sc = document.querySelector('#main .scroller');
+        const sc = document.querySelector('#main .page-run');
         return sc && sc.scrollTop >= 300;
       },
       undefined,
       { timeout: 6000 }
     );
 
-    // Wait for the server to have this very position: an earlier check left one of its own there
+    // Wait for the server to have the paragraph at the head of the page
+    let head = null;
     await waitForCondition(async () => {
+      const seen = async () => page.evaluate(() => {
+        const top = document.querySelector('#main .page-run').getBoundingClientRect().top;
+        return [...document.querySelectorAll('.page.reader .column [data-block]')].find((b) => b.getBoundingClientRect().bottom > top + 4)?.dataset.block;
+      });
+      head = await seen();
       const res = await fetch(`${srv.baseUrl}/api/state`);
       if (!res.ok) return false;
-      const data = await res.json();
-      const st = data.state || data;
-      const top = await page.locator('#main .scroller').evaluate(s => Math.round(s.scrollTop));
-      await page.waitForTimeout(100);
-      const still = await page.locator('#main .scroller').evaluate(s => Math.round(s.scrollTop));
-      return top >= 300 && top === still && st['scroll.' + ch1Id] === top;
-    }, `Server /api/state did not save scroll.${ch1Id}`, 8000);
+      const data = await res.json(), kept = (data.state || data)['place.' + workId];
+      return head === await seen() && kept?.textId === ch1Id && kept.block === head;
+    }, `Server /api/state did not save place.${workId}`, 8000);
 
     await page.locator('#places a[href="#library"]').click();
     await page.waitForSelector('.page.library', { timeout: 6000 });
@@ -264,11 +257,11 @@ try {
     await page.locator('#places a[href="#reader"]').click();
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     await page.waitForFunction(
-      () => {
-        const sc = document.querySelector('#main .scroller');
-        return sc && sc.scrollTop >= 300;
+      (id) => {
+        const top = document.querySelector('#main .page-run')?.getBoundingClientRect().top, b = document.querySelector(`[data-block="${id}"]`)?.getBoundingClientRect();
+        return b && b.top <= top + 4 && b.bottom > top;
       },
-      undefined,
+      head,
       { timeout: 6000 }
     );
   });
@@ -276,13 +269,13 @@ try {
   // 8. Delete a mark and delete a note
   await runner.check('Reader: delete a bare mark and delete a note', async () => {
     await page.evaluate(() => {
-      const sc = document.querySelector('#main .scroller');
+      const sc = document.querySelector('#main .page-run');
       if (sc) sc.scrollTop = 0;
     });
     // Click bare mark ("mark cut into stone") to open mark card and click Remove mark
     const bareMark = page.locator('mark.hl', { hasText: 'mark cut into stone' }).first();
     await bareMark.click();
-    const removeBtn = page.getByRole('button', { name: /Remove mark/i });
+    const removeBtn = page.locator('.selbar').getByRole('button', { name: 'Remove' });
     await removeBtn.waitFor({ state: 'visible', timeout: 5000 });
     await removeBtn.click();
     await page.waitForFunction(
@@ -294,7 +287,7 @@ try {
     // Delete the 1857 ledger note
     const noteCard = page.locator('.margin.right .note', { hasText: '1857 ledger' }).first();
     await noteCard.hover();
-    await noteCard.getByRole('button', { name: /Delete/i }).click();
+    await noteCard.getByRole('button', { name: 'Remove' }).click();
     await page.waitForFunction(
       () => !Array.from(document.querySelectorAll('.margin.right .note')).some(n => n.textContent.includes('1857 ledger')),
       undefined,
@@ -303,7 +296,7 @@ try {
 
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
-    const remainingText = await page.locator('.margin.right').innerText();
+    const remainingText = await page.locator('.margin.right').first().innerText();
     if (remainingText.includes('1857 ledger')) throw new Error('Deleted note returned after reload');
     const bareStillThere = await page.locator('mark.hl', { hasText: 'mark cut into stone' }).count();
     if (bareStillThere > 0) throw new Error('Deleted mark returned after reload');

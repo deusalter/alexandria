@@ -347,13 +347,15 @@ export async function selectSubstringInBlock(page, blockSelector, needle) {
         return NodeFilter.FILTER_ACCEPT;
       },
     });
+    // A long word may hold soft hyphens, which are not seen.
+    const words = new RegExp([...needle].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\u00ad?'));
     let node;
     while ((node = walker.nextNode())) {
-      const idx = node.data.indexOf(needle);
+      const hit = words.exec(node.data), idx = hit ? hit.index : -1;
       if (idx >= 0) {
         const range = document.createRange();
         range.setStart(node, idx);
-        range.setEnd(node, idx + needle.length);
+        range.setEnd(node, idx + hit[0].length);
         const s = getSelection();
         s.removeAllRanges();
         s.addRange(range);
