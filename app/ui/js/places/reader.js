@@ -126,6 +126,7 @@ export function mount(main, route, shell) {
   return {
     arriving: it.arriving,
     get page() { return it.page; },
+    follow: () => it.reader?.follow?.(),
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
     key: e => (it.reader?.key ? it.reader.key(e) : false),
