@@ -6,7 +6,7 @@ Plain HTML/CSS/JS and WebGL, no build step. Read first: your graph's `NOTES.md` 
 
 ## How to look at it
 
-Run from the repo root (`C:\Users\abhin\.t3\projects\alexandria`). Python is not available; use node.
+Run from the repo root (`~\.t3\projects\alexandria`). Python is not available; use node.
 
 - Standalone: `node design/tools/shot.mjs "design/graphs/<id>/index.html" <out.png> --scale 1 --wait 5000 --w 1600 --h 1000 --quiet`
 - As the app embeds it (no chrome): add `?embed=1&hosted=1`.

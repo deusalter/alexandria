@@ -88,7 +88,7 @@ One key or control shows the graph exactly as it stood before any agent touched 
 ## Working rules (unchanged)
 
 - Work only inside your own graph folder. Read others; do not edit them. Do not edit `design/shared/`, the gallery or the tools.
-- Run tools from the repo root, `C:\Users\abhin\.t3\projects\alexandria`. Always `cd` there explicitly. Capture with `node design/tools/shot.mjs <page relative to repo root> <out.png> --scale 2 --wait ms --w W --h H --steps '<json|file>' --quiet`. It starts its own server; a gallery server may also be running on port 4173, leave it alone.
+- Run tools from the repo root, `~\.t3\projects\alexandria`. Always `cd` there explicitly. Capture with `node design/tools/shot.mjs <page relative to repo root> <out.png> --scale 2 --wait ms --w W --h H --steps '<json|file>' --quiet`. It starts its own server; a gallery server may also be running on port 4173, leave it alone.
 - Python is not available. Use node.
 - Never kill processes by name or wildcard. No `taskkill`, no `Stop-Process` on browsers or node. Close only what your own script opened, by handle.
 - No git commits, no pushes, no installs beyond what `package.json` already has.
