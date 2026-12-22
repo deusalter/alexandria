@@ -2014,6 +2014,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     cover: coverImg,
     assets: extractedAssets,
     builtTexts: builtTexts.map(({ filename: fn, data }) => ({ filename: fn, data })),
+    onBeforeWrite: options.onBeforeWrite,
+    onCommit: options.onCommit,
+    signal: options.signal,
   });
 }
 
