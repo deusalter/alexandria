@@ -2,7 +2,7 @@
 // "two versions" and are left out of lists, Find and the graph; so nothing may be taken for one by a likely name alone.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { parseConflictFilename } from './names.mjs';
+import { isStructuredArchiveDir, parseConflictFilename } from './names.mjs';
 
 const HEAD_BYTES = 16 * 1024;
 
@@ -42,6 +42,42 @@ export async function copyOfEntry(dirAbs, name, siblingNames) {
   if (!maybe || !maybe.matchedSibling) return null;
   const id = await entryId(path.join(dirAbs, name));
   return id && id === (await entryId(path.join(dirAbs, maybe.matchedSibling))) ? maybe : null;
+}
+
+// What the import from Obsidian calls a chapter it keeps beside yours, because both had changed.
+const FROM_OBSIDIAN_RE = /^(.+) \((from Obsidian \d{4}-\d{2}-\d{2})(?:, \d+)?\)(?: \d+)?(\.md)$/i;
+export const isKeptFromObsidian = (name) => FROM_OBSIDIAN_RE.test(name);
+
+/**
+ * The same for a file in a draft's folder. A chapter kept from Obsidian is the other version of yours: of the one
+ * with its name, else of the only one with its title, since a new place in the order changes the number. Of no
+ * chapter at all, it is a chapter itself.
+ */
+export function copyOfChapter(name, siblingNames) {
+  const m = FROM_OBSIDIAN_RE.exec(name);
+  if (!m) return parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+  const title = (file) => file.normalize('NFC').toLowerCase().replace(/^\d+-/, '');
+  const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
+  const sameTitle = siblingNames.filter((s) => title(s) === title(named));
+  const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (sameTitle.length === 1 ? sameTitle[0] : null);
+  if (!mine) return null;
+  return {
+    provider: 'obsidian',
+    originalName: mine,
+    matchedSibling: mine,
+    device: 'Obsidian',
+    timestamp: null,
+    unambiguous: true,
+    detail: `Kept ${m[2]}`,
+  };
+}
+
+/** What a file in the folder `rel` of the archive is a copy of, by the rule of that folder; null when of nothing. */
+export async function copyIn(rel, dirAbs, name, siblingNames) {
+  if (rel === 'memory/yours' || rel === 'memory/her') return copyOfEntry(dirAbs, name, siblingNames);
+  if (`${rel}/`.startsWith('memory/notes/')) return copyOfNote(name, siblingNames);
+  if (/^manuscripts\/[^/]+$/.test(rel)) return copyOfChapter(name, siblingNames);
+  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel) });
 }
 
 /**
