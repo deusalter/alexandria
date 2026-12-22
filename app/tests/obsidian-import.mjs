@@ -161,8 +161,16 @@ async function writeFixture(baseDir, relPath, content) {
   return abs;
 }
 
+let activeServerToken = '';
+
 async function apiJson(baseUrl, method, reqPath, body, headers = {}) {
-  const init = { method, headers: { ...headers } };
+  const init = {
+    method,
+    headers: {
+      ...(activeServerToken ? { 'X-Alexandria-Token': activeServerToken } : {}),
+      ...headers,
+    },
+  };
   if (body !== undefined) {
     init.headers['Content-Type'] = init.headers['Content-Type'] || 'application/json';
     init.body = JSON.stringify(body);
@@ -660,6 +668,7 @@ async function run() {
     // 8. HTTP routes: dry-run, JSON run, SSE stream run, reports listing, and archive health integration
     await check('HTTP routes work end-to-end including SSE streaming progress, reports list, and archive health', async () => {
       srv = await startServer({ archiveDir: httpArchiveDir, port: 0, host: '127.0.0.1' });
+      activeServerToken = srv.token || '';
       const base = `http://127.0.0.1:${srv.port}`;
 
       // 400 on missing vaultPath (both JSON and SSE Accept header)
@@ -683,6 +692,7 @@ async function run() {
       const sseRes = await fetch(`${base}/api/notes/import/obsidian/run`, {
         method: 'POST',
         headers: {
+          'X-Alexandria-Token': activeServerToken,
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
         },

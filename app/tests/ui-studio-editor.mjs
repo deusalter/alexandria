@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: Studio empty state -> start manuscript -> type text -> live word count & saved mark
 // -> reload & find text -> new chapter -> failed save keeps text and warns plainly.
-import { startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 let srv = null;
@@ -12,6 +12,7 @@ try {
   srv = await startRealServer();
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 

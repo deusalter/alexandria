@@ -454,7 +454,9 @@ async function main() {
     await check('HTTP route: GET /api/mcp/commands serves copyable commands for all three agents', async () => {
       const started = await startServer({ archiveDir, port: 0, quiet: true });
       try {
-        const resp = await fetch(`http://127.0.0.1:${started.port}/api/mcp/commands`);
+        const resp = await fetch(`http://127.0.0.1:${started.port}/api/mcp/commands`, {
+          headers: { 'X-Alexandria-Token': started.token },
+        });
         assert.equal(resp.status, 200);
         const body = await resp.json();
         assert.equal(body.archiveDir, path.resolve(archiveDir));

@@ -68,9 +68,10 @@ async function run() {
       assert.ok(active && active.watching, 'Expected retained watched ArchiveIndex while server is running');
 
       const base = `http://127.0.0.1:${srv.port}`;
+      const auth = (init = {}) => ({ ...init, headers: { ...(init.headers || {}), 'X-Alexandria-Token': srv.token } });
 
       // Verify manuscript targetWords stays null when not explicitly set
-      const cj = await (await fetch(`${base}/api/corpus.json`)).json();
+      const cj = await (await fetch(`${base}/api/corpus.json`, auth())).json();
       assert.equal(cj.meta.textOnDemand, true);
       const ms = cj.manuscripts.find((m) => m.title === 'No Target Draft');
       assert.ok(ms, 'Manuscript missing');
@@ -81,12 +82,13 @@ async function run() {
     // 2. GET /api/texts/:id, GET /api/texts?ids=..., GET /api/works/:id/texts
     await check('chapter-on-demand endpoints return blocks, footnotes, annotations, chars, and neighbours', async () => {
       const base = `http://127.0.0.1:${srv.port}`;
-      const cj = await (await fetch(`${base}/api/corpus.json`)).json();
+      const auth = (init = {}) => ({ ...init, headers: { ...(init.headers || {}), 'X-Alexandria-Token': srv.token } });
+      const cj = await (await fetch(`${base}/api/corpus.json`, auth())).json();
       const work = cj.works[0];
       assert.ok(work, 'Missing imported work');
 
       // Work chapters list without blocks
-      const wtRes = await fetch(`${base}/api/works/${encodeURIComponent(work.id)}/texts`);
+      const wtRes = await fetch(`${base}/api/works/${encodeURIComponent(work.id)}/texts`, auth());
       assert.equal(wtRes.status, 200);
       const wt = await wtRes.json();
       assert.equal(wt.workId, work.id);
@@ -97,7 +99,7 @@ async function run() {
       // Single chapter fetch includes blocks + annotations + prevId/nextId
       const ch0Id = wt.texts[0].id;
       const ch1Id = wt.texts[1].id;
-      const t0Res = await fetch(`${base}/api/texts/${encodeURIComponent(ch0Id)}`);
+      const t0Res = await fetch(`${base}/api/texts/${encodeURIComponent(ch0Id)}`, auth());
       assert.equal(t0Res.status, 200);
       const t0 = await t0Res.json();
       assert.equal(t0.id, ch0Id);
@@ -108,28 +110,29 @@ async function run() {
       assert.equal(t0.annotations[0].note, 'Opening line note.');
 
       // Batch fetch
-      const batchRes = await fetch(`${base}/api/texts?ids=${encodeURIComponent(ch0Id)},${encodeURIComponent(ch1Id)}`);
+      const batchRes = await fetch(`${base}/api/texts?ids=${encodeURIComponent(ch0Id)},${encodeURIComponent(ch1Id)}`, auth());
       assert.equal(batchRes.status, 200);
       const batch = await batchRes.json();
       assert.equal(batch.texts.length, 2);
       assert.ok(batch.texts[1].blocks.length > 0);
 
       // Error handling: 404 for unknown chapter/work, 400 for missing or too many ids
-      assert.equal((await fetch(`${base}/api/texts/t-does-not-exist`)).status, 404);
-      assert.equal((await fetch(`${base}/api/works/w-does-not-exist/texts`)).status, 404);
-      assert.equal((await fetch(`${base}/api/texts`)).status, 400);
+      assert.equal((await fetch(`${base}/api/texts/t-does-not-exist`, auth())).status, 404);
+      assert.equal((await fetch(`${base}/api/works/w-does-not-exist/texts`, auth())).status, 404);
+      assert.equal((await fetch(`${base}/api/texts`, auth())).status, 400);
       const tooMany = Array.from({ length: 25 }, (_, i) => `t-${i}`).join(',');
-      assert.equal((await fetch(`${base}/api/texts?ids=${tooMany}`)).status, 400);
+      assert.equal((await fetch(`${base}/api/texts?ids=${tooMany}`, auth())).status, 400);
     });
 
     // 3. Mutations through HTTP immediately appear on subsequent reads (no watcher race)
     await check('API mutations are immediately visible to subsequent reads without waiting for watcher debounce', async () => {
       const base = `http://127.0.0.1:${srv.port}`;
-      const cj = await (await fetch(`${base}/api/corpus.json`)).json();
-      const wt = await (await fetch(`${base}/api/works/${encodeURIComponent(cj.works[0].id)}/texts`)).json();
+      const auth = (init = {}) => ({ ...init, headers: { ...(init.headers || {}), 'X-Alexandria-Token': srv.token } });
+      const cj = await (await fetch(`${base}/api/corpus.json`, auth())).json();
+      const wt = await (await fetch(`${base}/api/works/${encodeURIComponent(cj.works[0].id)}/texts`, auth())).json();
       const ch1Id = wt.texts[1].id;
 
-      const postRes = await fetch(`${base}/api/annotations`, {
+      const postRes = await fetch(`${base}/api/annotations`, auth({
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Alexandria-Client': 'win-1' },
         body: JSON.stringify({
@@ -141,10 +144,10 @@ async function run() {
           kind: 'note',
           note: 'Immediate consistency check.',
         }),
-      });
+      }));
       assert.equal(postRes.status, 201);
 
-      const t1 = await (await fetch(`${base}/api/texts/${encodeURIComponent(ch1Id)}`)).json();
+      const t1 = await (await fetch(`${base}/api/texts/${encodeURIComponent(ch1Id)}`, auth())).json();
       assert.ok(
         t1.annotations.some((a) => a.note === 'Immediate consistency check.'),
         'Newly created annotation not visible immediately on GET /api/texts/:id'
@@ -155,15 +158,19 @@ async function run() {
     await check('lean corpus.js client runtime resolves virtual block refs, deduplicates loadText, prefetches neighbours, and respects pinning/LRU', async () => {
       srvDev = await startServer({ archiveDir: DEV_ARCHIVE, port: 0, host: '127.0.0.1' });
       const base = `http://127.0.0.1:${srvDev.port}`;
+      const devHeaders = { 'X-Alexandria-Token': srvDev.token };
 
-      const fullCode = await (await fetch(`${base}/api/corpus.js`)).text();
-      const leanCode = await (await fetch(`${base}/api/corpus.js?mode=lean`)).text();
+      const fullCode = await (await fetch(`${base}/api/corpus.js`, { headers: devHeaders })).text();
+      const leanCode = await (await fetch(`${base}/api/corpus.js?mode=lean`, { headers: devHeaders })).text();
       assert.ok(leanCode.length < fullCode.length * 0.35, `Expected lean corpus.js (${leanCode.length}) to be much smaller than full (${fullCode.length})`);
 
       const fetchLog = [];
       const trackedFetch = (url, init) => {
         fetchLog.push(String(url));
-        return fetch(`${base}${url}`, init);
+        return fetch(`${base}${url}`, {
+          ...(init || {}),
+          headers: { ...((init && init.headers) || {}), ...devHeaders },
+        });
       };
 
       const A = evalCorpus(leanCode, trackedFetch);
@@ -174,7 +181,7 @@ async function run() {
       assert.equal(typeof A.reindex, 'function');
 
       // Go to chapter name search via GET /api/texts?q=
-      const chSearchRes = await (await fetch(`${base}/api/texts?q=${encodeURIComponent('moby loomings')}&limit=10`)).json();
+      const chSearchRes = await (await fetch(`${base}/api/texts?q=${encodeURIComponent('moby loomings')}&limit=10`, { headers: devHeaders })).json();
       assert.ok(Array.isArray(chSearchRes.texts) && chSearchRes.texts.length >= 1, 'Expected GET /api/texts?q= to find Loomings in Moby-Dick');
       assert.equal(chSearchRes.texts[0].workId, 'w-moby-dick');
 
@@ -192,7 +199,7 @@ async function run() {
       assert.ok(lazyG && lazyG.nodes.length > 0 && A.makeGraph().nodes.length === lazyG.nodes.length);
 
       // mode=graph embeds cached thinned graph + chapter openings/marked blocks so makeGraph/get/label/textOf work synchronously
-      const graphCode = await (await fetch(`${base}/api/corpus.js?mode=graph`)).text();
+      const graphCode = await (await fetch(`${base}/api/corpus.js?mode=graph`, { headers: devHeaders })).text();
       const AG = evalCorpus(graphCode, trackedFetch);
       assert.equal(AG.meta.graphOnDemand, false);
       const syncG = AG.makeGraph();
@@ -293,14 +300,18 @@ async function run() {
       // Restart once so cache records the original paragraph
       await srv.close();
       srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
-      const before = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`)).json();
+      const before = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      })).json();
       assert.ok(before.manuscripts[0].chapters[0].rawText.includes('Original paragraph'));
 
       // Shut down, edit manuscript offline on disk, then warm-restart and read IMMEDIATELY
       await srv.close();
       await fs.writeFile(msPath, 'Original paragraph written before shutdown.\n\nSecond paragraph added while app was closed.\n');
       srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
-      const after = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`)).json();
+      const after = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      })).json();
       assert.ok(
         after.manuscripts[0].chapters[0].rawText.includes('Second paragraph added while app was closed.'),
         'Offline manuscript edit was not immediately visible after warm restart'
@@ -310,13 +321,15 @@ async function run() {
       const firstWorkId = after.works[0].id;
       const patchRes = await fetch(`http://127.0.0.1:${srv.port}/api/works/${encodeURIComponent(firstWorkId)}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
         body: JSON.stringify({ short: 'Sample Short' }),
       });
       assert.equal(patchRes.status, 200);
       await srv.close();
       srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
-      const afterPatch = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`)).json();
+      const afterPatch = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      })).json();
       assert.equal(afterPatch.works.find((w) => w.id === firstWorkId)?.short, 'Sample Short');
     });
 

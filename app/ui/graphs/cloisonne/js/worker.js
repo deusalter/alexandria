@@ -39,9 +39,10 @@ self.onmessage = async (ev) => {
   const m = ev.data;
   try {
     if (m.cmd === 'build') {
-      const src = await (await fetch(m.corpusUrl)).text();
-      (0, eval)(src);                                 // the shared corpus is a classic script: it sets globalThis.ALEXANDRIA
-      A = self.ALEXANDRIA; args = { n: m.n, seed: m.seed };
+      const u = new URL(m.corpusUrl, self.location.href);
+      u.searchParams.set('format', 'esm');
+      const mod = await import(u.href);
+      A = mod.default || self.ALEXANDRIA; args = { n: m.n, seed: m.seed };
       const t0 = performance.now();
       const W = buildWorld(A, { ...args, progress: (msg, transfer) => self.postMessage(msg, transfer || []) });
       const { W: out, transfer } = prepare(W, false);

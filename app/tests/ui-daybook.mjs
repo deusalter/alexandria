@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -33,14 +33,14 @@ try {
   const book = await (
     await fetch(`${srv.baseUrl}/api/import`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
+      headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
       body: createSampleEpub(),
     })
   ).json();
   const call = async (method, url, body) => {
     const r = await fetch(srv.baseUrl + url, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body),
     });
     return { status: r.status, body: await r.json() };
@@ -60,7 +60,9 @@ try {
   });
 
   browser = await launchBrowser();
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = (arg = '') =>

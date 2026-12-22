@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-arrange-'));
@@ -69,14 +69,14 @@ try {
   srv = await startRealServer();
   const importRes = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'northern-soundings.epub' },
+    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'northern-soundings.epub' },
     body: fs.readFileSync(epubPath),
   });
   if (!importRes.ok) throw new Error('Setup import failed: ' + await importRes.text());
   const imported = await importRes.json();
   const importRes2 = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'salt-marsh-letters.epub' },
+    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'salt-marsh-letters.epub' },
     body: fs.readFileSync(epubPath2),
   });
   if (!importRes2.ok) throw new Error('Second setup import failed: ' + await importRes2.text());
@@ -86,6 +86,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 

@@ -10,6 +10,14 @@ import { openMenu } from './menu.js';
 import { sheet } from './sheet.js';
 import { failed } from './undo.js';
 
+const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
+const raw = p => '/api/notes/raw?path=' + encodeURIComponent(p);
+/** A picture you keep among your notes. The page may ask for it, the tag alone may not. */
+function picture(path, more) {
+  const img = h('img', more);
+  window.__alexandriaLoadImage(img, raw(path));
+  return img;
+}
 const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks: [], embeds: [], backlinks: [] };
 export async function note(P, at) {
   let n;
@@ -36,8 +44,14 @@ export async function note(P, at) {
     untitled = !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
   const found = new Map((n.outgoingLinks || []).map(l => [l.target, l]));
   const resolved = t => found.get(t) || found.get(t.split('#')[0]);
-  const raw = p => '/api/notes/raw?path=' + encodeURIComponent(p),
-    web = s => /^[a-z][a-z0-9+.-]*:/i.test(s);
+  const web = s => /^(https?|mailto):/i.test(s);
+  const plain = s => {
+    try {
+      return decodeURIComponent(s);
+    } catch (e) {
+      return s; // a % that stands for itself
+    }
+  };
   const link = (target, shown) => {
     const l = resolved(target),
       path = l && l.resolvedPath;
@@ -86,15 +100,14 @@ export async function note(P, at) {
     address: (href, kids) =>
       web(href)
         ? h('a', { href, target: '_blank', rel: 'noreferrer noopener' }, kids)
-        : link(decodeURIComponent(href.replace(/\.md(?=#|$)/i, '')), kids.map(k => k.textContent || k).join('')),
+        : link(plain(href.replace(/\.md(?=#|$)/i, '')), kids.map(k => k.textContent || k).join('')),
     embed: (target, alt) => {
       const [t, size] = target.split('|');
       if (web(t)) return h('a', { href: t, target: '_blank', rel: 'noreferrer noopener' }, alt || t);
       const e = (n.embeds || []).find(x => x.target === t || x.raw === target) || resolved(t) || {},
         path = e.resolvedPath;
       if (!path) return h('span', { class: 'wl new' }, alt || t);
-      if (/\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(path))
-        return h('img', { src: raw(path), alt: alt || '', width: /^\d+/.test(size || '') ? parseInt(size, 10) : null, loading: 'lazy' });
+      if (PICTURE.test(path)) return picture(path, { alt: alt || '', width: /^\d+/.test(size || '') ? parseInt(size, 10) : null });
       return h('a', { class: 'wl embed', href: toNote(path) }, alt || stem(path));
     },
     up: () => title.focus(),
@@ -318,21 +331,24 @@ export async function note(P, at) {
   addEventListener('beforeunload', leaving);
   P.stop.push(() => removeEventListener('beforeunload', leaving));
 }
-/** Anything that is not a note: a picture, a PDF, or its name and a way to open it. */
+/** Anything that is not a note: a picture, or its name and a way to have it. */
 function file(P, n) {
-  const src = '/api/notes/raw?path=' + encodeURIComponent(P.path),
-    name = P.path.split('/').pop();
+  const name = P.path.split('/').pop();
+  const save = async () => {
+    try {
+      const got = await fetch(raw(P.path));
+      if (!got.ok) throw new Error('This file could not be read.');
+      const url = URL.createObjectURL(await got.blob());
+      h('a', { href: url, download: name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      failed(e);
+    }
+  };
   P.leaf.append(
-    /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(name)
-      ? h('div', { class: 'ns-file' }, h('img', { src, alt: name }))
-      : /\.pdf$/i.test(name)
-        ? h('iframe', { class: 'ns-pdf', src, title: name })
-        : h(
-            'div',
-            { class: 'mind-empty' },
-            h('p', null, name),
-            h('a', { class: 'mbt main big', href: src, download: name }, 'Save a copy'),
-          ),
+    PICTURE.test(name)
+      ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name }))
+      : h('div', { class: 'mind-empty' }, h('p', null, name), b('Save a copy', save, 'main big')),
   );
   margin(P, n, P.leaf, null);
 }
