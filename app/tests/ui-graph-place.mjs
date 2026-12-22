@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+// UI test: the Graph place. The line at its foot, the card of a thing and of a link, coming back, the keys,
+// an agent's look and Step back, and an archive with nothing in it.
+import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+
+const PATIENCE = process.env.CI ? 40000 : 12000; // a machine without a graphics card draws slowly
+const runner = createRunner();
+const errors = [];
+let srv = null,
+  browser = null;
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+
+try {
+  srv = await startRealServer();
+  browser = await launchBrowser();
+  const page = await (await browser.newContext({ viewport: { width: 900, height: 560 }, reducedMotion: 'reduce' })).newPage();
+  page.setDefaultTimeout(PATIENCE);
+  page.on('pageerror', e => errors.push(e.message));
+  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
+  const ready = () => page.waitForSelector('#graph-host[data-state=ready]', { state: 'attached' });
+  // Letters pressed soon after another are taken for typing by the app: a person's next key comes later.
+  const key = async k => {
+    await page.waitForTimeout(760);
+    await page.keyboard.press(k);
+  };
+  const card = page.locator('.gc');
+
+  await runner.check('with nothing in the archive: its name, and a way to add a book', async () => {
+    await at('graph');
+    must((await page.textContent('#main h1')) === 'Graph', 'wrong words');
+    must((await page.locator('.gf, .gc').count()) === 0, 'there is a line for a graph that is not there');
+    await page.click('#main a');
+    await page.waitForFunction(() => location.hash.startsWith('#library'));
+  });
+
+  const res = await fetch(`${srv.baseUrl}/api/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
+    body: createSampleEpub(),
+  });
+  if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
+  await at('graph');
+  await page.click('.graph-btn');
+  await page.click('.mind-menu >> text=Planet');
+  await ready();
+  const book = await page.evaluate(() => {
+    const A = ALEXANDRIA;
+    return { id: A.works[0].id, title: A.works[0].title, chapter: A.texts.find(t => t.workId === A.works[0].id).id };
+  });
+
+  await runner.check('at rest there is one line over it, and nothing else', async () => {
+    const said = (await page.locator('#main').innerText()).split(/\s*\n\s*/).filter(Boolean);
+    must(/^Planet/i.test(said[0]) && said.length <= 4, `over the graph: ${said}`);
+    must(!(await card.isVisible()), 'a card is open');
+  });
+
+  await runner.check('Find: a book by its name, chosen with Enter; the card says what it holds', async () => {
+    await key('/');
+    await page.keyboard.type(book.title.toUpperCase());
+    await page.waitForSelector('.gf-hits button');
+    await page.keyboard.press('Enter');
+    await card.waitFor();
+    must((await card.locator('h2').textContent()) === book.title, 'another thing was chosen');
+    must((await card.locator('.gc-tie').first().textContent()) !== '', 'its ties are not named');
+    must((await page.inputValue('.gf-find')) === '', 'Find kept its words');
+  });
+
+  await runner.check('from the book to a chapter, and Open opens it', async () => {
+    await card.locator('.gc-ties button').first().click();
+    await page.waitForFunction(title => document.querySelector('.gc h2')?.textContent !== title, book.title);
+    must((await card.locator('.gc-head .gc-kind').textContent()).startsWith(book.title), 'the chapter does not say its book');
+    await card.locator('text=Open').click();
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+    await page.goBack();
+    await ready();
+  });
+
+  await runner.check('a link shows both ends and why; an end goes to it; Esc closes', async () => {
+    await page.evaluate(async id => {
+      const { graphHost } = await import('/ui/js/places/graph.js');
+      const n = (id, title) => ({ id, title, kind: 'passage', by: 'book', year: 1908, tied: 0, ties: [] });
+      const link = {
+        id: 'l',
+        kind: 'echoes',
+        by: 'codex',
+        why: 'Both cut a mark above the tide.',
+        source: n(id, 'One · I'),
+        target: n(id, 'Two · II'),
+      };
+      dispatchEvent(new MessageEvent('message', { data: { type: 'graph.link', link }, source: graphHost.win() }));
+    }, book.chapter);
+    must((await card.locator('.gc-name').allTextContents()).join() === 'I,II', 'its ends');
+    must((await card.locator('.gc-why [data-agent=codex]').textContent()) === 'Both cut a mark above the tide.', 'why, and who says so');
+    await card.locator('.gc-end').first().click();
+    await card.locator('h2').waitFor();
+    await key('Escape');
+    await card.waitFor({ state: 'hidden' });
+  });
+
+  await runner.check('the keys work inside the drawing too: Find, and F for all of the window', async () => {
+    await page.evaluate(async () => (await import('/ui/js/places/graph.js')).graphHost.win().focus());
+    await key('/');
+    await page.waitForFunction(() => document.activeElement?.className === 'gf-find');
+    await page.keyboard.press('Escape');
+    await key('f');
+    await page.waitForFunction(() => !document.getElementById('head').getClientRects().length);
+    await key('f');
+    await page.waitForFunction(() => document.getElementById('head').getClientRects().length);
+  });
+
+  await runner.check('an agent’s look is signed at the foot, and Step back undoes it', async () => {
+    await page.click('#commission-btn');
+    await page.locator('.cm-look:not(.cm-anything)').first().click();
+    const stamp = page.locator('.graph-stage #stamp');
+    await stamp.waitFor();
+    must(/Claude|Codex|Antigravity/.test(await stamp.textContent()), 'nobody signed it');
+    await stamp.locator('text=Step back').click();
+    await stamp.waitFor({ state: 'hidden' });
+  });
+
+  await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

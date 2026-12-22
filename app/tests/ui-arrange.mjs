@@ -339,7 +339,7 @@ try {
     try {
       await page.goto(graphUrl, { waitUntil: 'load' });
       await page.click('.graph-btn');
-      await page.click('#graph-menu .graph-opt[data-id="celestial"]');
+      await page.click('.mind-menu >> text=Uranographia');
 
       await page.waitForFunction(
         () => !!document.querySelector('#graph-host[data-state="ready"][data-graph="celestial"]'),

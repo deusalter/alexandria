@@ -1,19 +1,22 @@
-/* Graph: the frame that holds a graph, kept alive between visits, and the menus above it.
+/* Graph: the frame that holds a graph, kept alive between visits, and the one line at its foot.
+   Find and the card of what you chose are in mind/graph-card.js.
    The five graphs are pages of their own in ui/graphs, shown with ?embed=1&hosted=1 (none of their own
    chrome) and spoken to by postMessage:
      { type:'graph.direct', list } → { type:'graph.directed', ok, applied, refused:[{index, verb, reason}] }
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, closeAsk, openAsk } from '../ask.js';
-import { A, AGENTS, agentName, provLabel } from '../archive.js';
+import { A, AGENTS, agentName } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { goTo, goToOpen } from '../goto.js';
 import { graphLooks } from '../graph-looks.js';
 import { hand } from '../hand.js';
-import { toggleKeys } from '../keys.js';
-import { toast, where } from '../pieces.js';
-import { PLACES, back, go, hrefFor, openTarget, redraw } from '../router.js';
+import { onKey, toggleKeys } from '../keys.js';
+import { openMenu } from '../mind/menu.js';
+import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
+import { toast } from '../pieces.js';
+import { PLACES, back, go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
@@ -122,72 +125,34 @@ function wire(f) {
   };
   poll();
 }
-// ---------- selection card for graphs that report clicks via postMessage ----------
-let selEl = null;
-function openTargetFor(id) {
-  if (!id) return null;
-  const t = A.typeOf(id), it = A.get(id);
-  if (!t || !it) return null;
-  if (t === 'work') return { hash: openTarget(id), label: 'Open in Reader' };
-  if (t === 'text' || t === 'block' || t === 'footnote' || t === 'passage') return { hash: hrefFor(id), label: 'Open in Reader' };
-  if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Your memory', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
-  if (t === 'memory') return { hash: '#human-memory/' + id, label: 'Open in Your memory' };
-  if (t === 'manuscript' || t === 'chapter') return { hash: hrefFor(id), label: 'Open in Studio' };
-  if (t === 'character') {
-    const ms = A.manuscripts.find(m => (m.characters || []).some(c => c.id === id));
-    return ms ? { hash: openTarget(ms.id), label: 'Open in Studio' } : null;
-  }
-  if (['understanding', 'interpretation', 'hypothesis', 'research'].includes(t)) return { hash: hrefFor(id), label: 'Open in Agents’ memory' };
-  if (t === 'discovery') return { hash: hrefFor(id), label: 'Open in Discoveries' };
-  if (t === 'summons') { const hash = hrefFor(id); return hash && { hash, label: hash.startsWith('#studio') ? 'Open in Studio' : 'Open in Reader' }; }
-  return null;
-}
-function renderSelection(node) {
-
-  if (!selEl) return;
-  selEl.innerHTML = '';
-  if (!node) { selEl.hidden = true; return; }
-  const target = openTargetFor(node.ref || node.id);
-  const kindRaw = String(node.kind || '').trim().toLowerCase();
-  const kindName = { work: 'book', author: 'author', passage: 'passage', note: 'note', memory: 'memory', scene: 'chapter', character: 'character', motif: 'motif', hypothesis: 'hypothesis', discovery: 'discovery' }[kindRaw] || node.kind || '';
-  const provRaw = String(node.provenance || '').trim();
-  const prov = provRaw ? provLabel(provRaw.toLowerCase()) : '';
-  const seenMeta = new Set();
-  const meta = [kindName, prov, node.year != null ? String(node.year) : '', node.cluster].reduce((acc, v) => {
-    const s = String(v || '').trim();
-    if (!s) return acc;
-    const key = s.toLowerCase();
-    if (seenMeta.has(key)) return acc;
-    seenMeta.add(key);
-    acc.push(s);
-    return acc;
-  }, []).join(' · ');
-  const sub = node.held
-    ? (node.degree ? node.degree + ' threads' : '')
-    : 'Only named — no text behind this label.';
-  selEl.append(
-    h('div', { class: 'gs-top' },
-      h('div', { class: 'gs-meta label' }, meta),
-      h('button', { type: 'button', class: 'gs-close', 'aria-label': 'Close selection', title: 'Close (Esc)', onclick: () => renderSelection(null) }, '×')),
-    h('div', { class: 'gs-title' }, node.title || node.id),
-    sub ? h('div', { class: 'gs-sub label' }, sub) : null,
-    target ? h('div', { class: 'gs-act' },
-      h('button', { type: 'button', class: 'gs-open', onclick: () => { renderSelection(null); go(target.hash); } }, target.label + ' →'),
-      target.altHash ? h('button', { type: 'button', class: 'gs-alt', onclick: () => { renderSelection(null); go(target.altHash); } }, 'In book →') : null) : null
-  );
-  selEl.hidden = false;
-}
+// ---------- what the drawing says ----------
+let card = null,
+  find = null; // while the place is open
+const tell = message => G.post({ type: 'graph.control', ...message });
+/** Closes the card and gives back the view you had, or empties Find. True if there was anything to close. */
 export const closeGraphSelection = () => {
-  if (selEl && !selEl.hidden) { renderSelection(null); return true; }
-  return false;
+  if (find && find.close()) return true;
+  if (!card || !card.close()) return false;
+  tell({ op: 'clear', back: true });
+  return true;
 };
+// The card stands on the right and the line at the foot: what the graph shows you comes into the rest.
+const room = gid => G.post({ type: 'graph.control', op: 'room', right: card ? 24 * 16 : 0, bottom: 64 }, gid);
 window.addEventListener('message', ev => {
   const m = ev.data || {};
-  if (!G.shown || ev.source !== G.win()) return;
-  if (m.type === 'graph.select') renderSelection(m.node);
+  if (m.type === 'graph.ready') {
+    room(G.gidOf(ev.source));
+    return;
+  }
+  if (!G.shown || !card || ev.source !== G.win()) return;
+  if (m.type === 'graph.select') {
+    if (m.node) card.node(m.node);
+    else card.close();
+  } else if (m.type === 'graph.link') card.link(m.link);
+  else if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
-    const target = openTargetFor(m.id);
-    if (target) { renderSelection(null); go(target.hash); }
+    const hash = addressOf(m.id);
+    if (hash) go(hash);
   }
 });
 function markReady(f) {
@@ -238,6 +203,8 @@ function forwardKeys(win) {
     if ((e.key === 'g' || e.key === 'G') && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); goTo(true); return; }
     if ((e.key === 't' || e.key === 'T') && !e.altKey) { stop(e); nextTheme(); return; }
     if ((e.key === 'd' || e.key === 'D') && !e.altKey) { stop(e); if (e.shiftKey) G.forwardD(); else toggleLight(); return; }
+    if (e.key === '/') { stop(e); G.frame.blur(); window.focus(); if (find) find.focus(); return; }
+    if ((e.key === 'f' || e.key === 'F') && !e.altKey) { stop(e); wide(); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
   }, true);
   win.addEventListener('keyup', e => { if ((e.key === 'u' || e.key === 'U') && hand.holding) { e.stopImmediatePropagation(); hand.untouched(false); } }, true);
@@ -413,7 +380,6 @@ export function commissionMenu(show) {
   if (!m) return;
   show = show == null ? m.hidden : !!show;
   if (show) {
-    graphMenu(false);
     m.innerHTML = '';
     const agentsRow = h('div', { class: 'cm-agents', role: 'tablist', 'aria-label': 'Agents' },
       AGENTS.map(a => h('button', {
@@ -443,7 +409,21 @@ export function commissionMenu(show) {
         'aria-pressed': turns.active ? 'true' : 'false',
         onclick: e => { e.stopPropagation(); turns.toggle(); },
       }, h('span', null, 'Let them take turns'), h('span', { class: 'cm-turns-state' }, rm ? 'Off (reduced motion)' : (turns.active ? 'On' : 'Off'))));
-    m.append(agentsRow, looksBox, turnsRow);
+    const anything = h(
+      'button',
+      {
+        type: 'button',
+        class: 'cm-look cm-anything',
+        onclick: e => {
+          e.stopPropagation();
+          commissionMenu(false);
+          openAsk();
+        },
+      },
+      'Ask for anything',
+      h('span', { class: 'k' }, '@'),
+    );
+    m.append(anything, agentsRow, looksBox, turnsRow);
     renderCommissionLooks(m);
     m.hidden = false;
     if (btn) btn.setAttribute('aria-expanded', 'true');
@@ -495,40 +475,36 @@ function commissionMenuKeys(e) {
   }
 }
 
-/** Closes whichever menu is open above the graph, giving the focus back to its button. True if one was. */
+/** Closes the menu that is open over the graph, giving the focus back to its button. True if one was. */
 export function closeGraphMenus() {
-  for (const [menu, button, close] of [['#commission-menu', '#commission-btn', commissionMenu], ['#graph-menu', '.graph-btn', graphMenu]]) {
-    const m = document.querySelector(menu);
-    if (!m || m.hidden) continue;
-    close(false);
-    document.querySelector(button).focus();
-    return true;
-  }
-  return false;
+  const m = document.getElementById('commission-menu');
+  if (!m || m.hidden) return false;
+  commissionMenu(false);
+  document.getElementById('commission-btn').focus();
+  return true;
 }
 
 // ---------- the place ----------
-function graphMenu(show) {
-  const m = document.getElementById('graph-menu'), btn = document.querySelector('.graph-btn');
-  if (!m) return;
-  show = show == null ? m.hidden : !!show;
-  if (show) {
-    commissionMenu(false);
-    const cur = G.gid || currentGraph(), own = currentTheme().graph;
-    m.replaceChildren(...Object.values(GRAPHS).map(g => h('button', {
-      type: 'button', class: 'theme-opt graph-opt' + (g.id === cur ? ' on' : ''), 'data-id': g.id,
-      role: 'menuitemradio', 'aria-checked': g.id === cur ? 'true' : 'false',
-      onclick: () => { graphMenu(false); turns.stop(); store.set('graph.' + state.theme, g.id); redraw({ keepScroll: false }); },
-    }, h('span', { class: 'tn' }, g.name, g.id === own ? h('small', null, ' default') : null))));
-    requestAnimationFrame(() => (m.querySelector('.graph-opt.on') || m.querySelector('.graph-opt')).focus({ preventScroll: true }));
-  }
-  m.hidden = !show;
-  btn.setAttribute('aria-expanded', show ? 'true' : 'false');
-}
 document.addEventListener('click', e => {
-  if (!e.target.closest('.graph-switch')) graphMenu(false);
   if (!e.target.closest('.commission-switch')) commissionMenu(false);
 });
+/** The bar of the app goes, and the graph has all of the window. */
+function wide(on) {
+  document.body.classList.toggle('graph-wide', on);
+  place();
+}
+const drawings = () => {
+  const cur = G.gid || currentGraph();
+  return Object.values(GRAPHS).map(g => ({
+    label: g.name,
+    on: g.id === cur,
+    act: () => {
+      turns.stop();
+      store.set('graph.' + state.theme, g.id);
+      redraw({ keepScroll: false });
+    },
+  }));
+};
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
 on('archive:changed', () => {
@@ -539,31 +515,69 @@ on('archive:changed', () => {
 });
 
 export function mount(main) {
+  if (!A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length) {
+    main.append(
+      h(
+        'div',
+        { class: 'page mind' },
+        h('div', { class: 'mind-empty' }, h('h1', null, 'Graph'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')),
+      ),
+    );
+    return {};
+  }
   const arranged = hand.layout.graph;
   const gid = GRAPHS[arranged] ? arranged : currentGraph();
-  const sw = h('div', { class: 'graph-switch' },
-    h('button', { type: 'button', class: 'graph-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: e => { e.stopPropagation(); graphMenu(); } }, h('span', { class: 'gn' }, GRAPHS[gid].name), ' ▾'),
-    h('div', { id: 'graph-menu', class: 'menu', role: 'menu', hidden: true, onkeydown: e => {
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-      e.preventDefault(); e.stopPropagation();
-      const o = [...e.currentTarget.querySelectorAll('.graph-opt')], i = o.indexOf(document.activeElement);
-      o[Math.max(0, Math.min(o.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus();
-    } }));
-  const cm = h('div', { class: 'commission-switch' },
-    h('button', { class: 'commission-btn' + (turns.active ? ' turns-on' : ''), id: 'commission-btn', type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false',
-      title: 'Commission an agent to arrange this graph', onclick: e => { e.stopPropagation(); commissionMenu(); } },
-    turns.active ? h('span', { class: 'cm-dot', 'aria-hidden': 'true' }) : null, 'Commission ▾'),
-    h('div', { id: 'commission-menu', class: 'menu', role: 'dialog', 'aria-label': 'Commission an agent', hidden: true, onkeydown: commissionMenuKeys }));
-  // The hand's stamp stands in this row while the Graph is open, not over the graph.
+  const which = h(
+    'button',
+    { type: 'button', class: 'mbt graph-btn', onclick: e => openMenu(e.currentTarget, drawings()) },
+    h('span', { class: 'gn' }, GRAPHS[gid].name),
+    h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+  );
+  const cm = h(
+    'div',
+    { class: 'commission-switch' },
+    h(
+      'button',
+      {
+        class: 'mbt commission-btn' + (turns.active ? ' turns-on' : ''),
+        id: 'commission-btn',
+        type: 'button',
+        'aria-haspopup': 'true',
+        'aria-expanded': 'false',
+        onclick: e => {
+          e.stopPropagation();
+          commissionMenu();
+        },
+      },
+      turns.active ? h('span', { class: 'cm-dot', 'aria-hidden': 'true' }) : null,
+      'Ask',
+      h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+    ),
+    h('div', {
+      id: 'commission-menu',
+      class: 'menu even',
+      role: 'dialog',
+      'aria-label': 'Ask an agent',
+      hidden: true,
+      onkeydown: commissionMenuKeys,
+    }),
+  );
+  // The hand's stamp stands at the foot while the Graph is open.
   const stamp = document.getElementById('stamp');
-  selEl = h('aside', { class: 'graph-sel', hidden: true, 'aria-live': 'polite' });
-  main.append(h('div', { class: 'page graph' },
-    h('div', { class: 'graph-bar' }, where('graph'), sw, cm, stamp),
-    h('div', { class: 'graph-stage' }, selEl)));
+  const foot = h('div', { class: 'gf even' }, which, cm),
+    stage = h('div', { class: 'graph-stage' }, foot, stamp);
+  main.append(h('div', { class: 'page mind graph' }, stage));
+  card = graphCard(stage, tell);
+  find = graphFind(foot, tell);
+  onKey(['/'], () => find.focus());
+  onKey(['f', 'F'], () => wide());
   G.show(gid);
+  if (G.ready) room();
   return {
     destroy() {
-      renderSelection(null); selEl = null;
+      tell({ op: 'clear' });
+      card = find = null;
+      wide(false);
       document.body.append(stamp);
       if (state.route.surface !== 'graph') G.hide(); // drawn again in place, the graph and the agents' turns go on
     },
