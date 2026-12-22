@@ -9,6 +9,7 @@ import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
+import { daysHref } from '../edge.js';
 import { twoOfDay, versionHref } from '../versions.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -170,6 +171,17 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       el,
     );
     last = x.date;
+    const yoursId = x.id === 'today' ? own?.id : x.m && isYours(x.m) && x.id;
+    if (yoursId) (row.querySelector('.db-date > span') || row.firstChild).append(h('a', { class: 'db-then', href: daysHref(yoursId), 'aria-label': 'Earlier days',
+      onclick: async e => { // what you have just written goes first
+        const k = kept.get(yoursId);
+        if (!k || !(unsaved(k) || k.busy) || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        await send(k);
+        for (let i = 0; k.busy && i < 40; i++) await new Promise(r => setTimeout(r, 50));
+        if (unsaved(k)) await send(k);
+        go(daysHref(k.id));
+      } }, 'Earlier'));
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
@@ -208,6 +220,9 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
+  if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
+    import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
+  }
   if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
@@ -280,7 +295,7 @@ function grouped(days, order) {
   }
   return x => monthOf(x.date);
 }
-const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
+export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
 const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date ? h('h3', null, m.title) : null);
 /** Opens the note a day links to. */
 async function follow(target) {
