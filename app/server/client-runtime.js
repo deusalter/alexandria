@@ -409,7 +409,7 @@
     for (var i = 0; i < A.texts.length; i++) {
       if (A.texts[i].workId === workId) count++;
     }
-    return count >= expected;
+    return count >= expected && (!Array.isArray(w.anchorTexts) || w.anchorTexts.length >= expected);
   }
 
   function loadWorkTexts(workId, opts) {

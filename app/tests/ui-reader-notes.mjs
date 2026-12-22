@@ -68,7 +68,7 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
   }),
 ]), lane(second, ({ check, open, kept }) => [
   () => check('M marks the selected words; pressing the mark offers to remove it; undo brings it back', async () => {
-    const p = await open(5), w = await words(p, 5); equal(await p.locator('.selbar button').allTextContents(), ['Mark', 'Note', 'Ask', 'Copy'], 'four words');
+    const p = await open(5), w = await words(p, 5); equal((await p.locator('.selbar button').allTextContents()).slice(0, 4), ['Mark', 'Note', 'Ask', 'Copy'], 'four words');
     await p.keyboard.press('m'); await until(() => kept(5).length === 1, 'kept'); equal([kept(5)[0].quote, kept(5)[0].note], [w, ''], 'mark');
     await p.click(`mark[data-a="${kept(5)[0].id}"]`); await p.click('.selbar >> text=Remove'); await until(() => kept(5).length === 0, 'removed'); equal(await p.locator(`[data-block="${B(5)}"] mark`).count(), 0, 'gone from the page');
     await p.click('.read-status >> text=Undo'); await until(() => kept(5).length === 1, 'back'); equal(kept(5)[0].quote, w, 'the same words');

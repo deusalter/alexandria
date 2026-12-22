@@ -11,6 +11,7 @@ import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { mount as openReader, waiting } from '../../reader/index.js';
+import { createEvidencePicker } from '../../desk/evidence.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the same words stay under the eye.
 let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
@@ -52,8 +53,10 @@ function original(work) {
 export const unsaved = () => dispatchEvent(new Event('ax:unsaved'));
 export const asset = (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`; // a picture is written down as assets/<name>
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
+const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
   A, store, api, chapter: openChapter, stuck, remember, glosses, go, original, local: window.localStorage, unsaved,
+  selectionActions: (info) => [evidence.action(info)],
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
@@ -120,11 +123,11 @@ export function mount(main, route, shell) {
     get page() { return it.page; },
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
-    key: e => (it.reader?.key ? it.reader.key(e) : false),
+    key: e => (evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {
-  clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
+  evidence.close(); clearTimeout(now.leaving); now.reader?.destroy(); now.kept?.letGo(); now.host.remove(); now = null;
 }

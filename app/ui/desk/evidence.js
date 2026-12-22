@@ -1,0 +1,328 @@
+// Lay a marked or selected passage from the Reader with a question or claim as evidence for or against.
+// Kept in the project's plain-file research notes: scholar/projects/<id>/notes/<note>.md.
+import { h } from '../js/dom.js';
+import { focusQuestion, tree } from './questions.js';
+
+const PROJECTS = '/api/scholar/projects';
+const EDIT = 'input, textarea, select, [contenteditable]';
+
+function pageLabelAt(page, blockId, start) {
+  const b = page?.blocks?.get?.(blockId)?.b;
+  if (!b) return '';
+  const hit = (b.pageBreaks || []).findLast((x) => x.offset <= start);
+  if (hit?.pageLabel) return String(hit.pageLabel);
+  if (hit?.page) return 'p. ' + hit.page;
+  if (b.pageLabel) return String(b.pageLabel);
+  if (b.page) return 'p. ' + b.page;
+  return '';
+}
+
+function clampBox(pop, host, rect) {
+  const hr = host.getBoundingClientRect();
+  const pw = pop.offsetWidth || 320;
+  const ph = pop.offsetHeight || 220;
+  const foot = 52;
+  const pad = 12;
+  const cx = rect ? rect.left - hr.left + rect.width / 2 : hr.width / 2;
+  const left = Math.max(pad, Math.min(hr.width - pw - pad, cx - pw / 2));
+  const below = rect ? rect.bottom - hr.top + 8 : hr.height / 3;
+  const above = rect ? rect.top - hr.top - ph - 8 : pad;
+  const maxTop = Math.max(pad, hr.height - foot - ph - pad);
+  const top = below + ph <= hr.height - foot - pad ? below : (above >= pad ? above : Math.max(pad, Math.min(maxTop, below)));
+  pop.style.left = Math.round(left) + 'px';
+  pop.style.top = Math.round(top) + 'px';
+}
+
+export function createEvidencePicker({ A, api, store, go }) {
+  let pop = null;
+  let offOutside = null;
+  let opener = null;
+  let lastSay = null;
+  let saving = false;
+  let dead = false;
+
+  function close(restoreFocus = false) {
+    if (offOutside) { offOutside(); offOutside = null; }
+    if (pop) { pop.remove(); pop = null; }
+    saving = false;
+    if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
+    opener = null;
+  }
+
+  function preferredManuscript() {
+    const last = store?.get?.('last.studio', null);
+    if (last && A.get?.(last)?.title) return A.get(last);
+    return (A.manuscripts || []).find((m) => m?.id && m?.title) || null;
+  }
+
+  async function loadGroups() {
+    const { projects = [] } = await api('GET', PROJECTS);
+    const preferred = store?.get?.('last.studio', null);
+    const ordered = [...projects].sort((a, b) => {
+      if (a.manuscriptId === preferred && b.manuscriptId !== preferred) return -1;
+      if (b.manuscriptId === preferred && a.manuscriptId !== preferred) return 1;
+      return String(a.title || '').localeCompare(String(b.title || ''));
+    });
+    const loaded = await Promise.all(
+      ordered.map(async (project) => {
+        try {
+          const { notes = [] } = await api('GET', `${PROJECTS}/${encodeURIComponent(project.id)}/notes`);
+          return { project, questions: tree(notes).filter((q) => q.id) };
+        } catch {
+          return { project, questions: [] };
+        }
+      })
+    );
+    return loaded;
+  }
+
+  function open({ sel, page, rect, host, say, hide }) {
+    const part = sel?.parts?.[0];
+    const quote = String(sel?.quote || part?.quote || '').trim();
+    if (!part?.block || !quote || !page?.id || !host) return;
+
+    close(false);
+    hide?.();
+    opener = document.activeElement;
+
+    const textId = page.id;
+    const workId = page.chapter?.workId || A.get?.(textId)?.workId || null;
+    const blockId = part.block;
+    const start = Number.isInteger(part.start) ? part.start : 0;
+    const end = Number.isInteger(part.end) ? part.end : start + quote.length;
+    const pageLabel = pageLabelAt(page, blockId, start);
+
+    let side = 'supports';
+    let groups = [];
+
+    const sideButtons = [
+      ['supports', 'For'],
+      ['contradicts', 'Against'],
+    ].map(([key, label]) =>
+      h('button', {
+        type: 'button',
+        class: 'ev-side',
+        role: 'radio',
+        'aria-checked': String(key === side),
+        'data-side': key,
+        onclick: () => setSide(key),
+      }, label)
+    );
+
+    function setSide(next) {
+      side = next;
+      for (const b of sideButtons) {
+        b.setAttribute('aria-checked', String(b.dataset.side === side));
+      }
+    }
+
+    const sidesEl = h('div', { class: 'ev-sides', role: 'radiogroup', 'aria-label': 'Side' }, ...sideButtons);
+    sidesEl.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const next = side === 'supports' ? 'contradicts' : 'supports';
+        setSide(next);
+        sideButtons.find((b) => b.dataset.side === next)?.focus();
+      }
+    });
+
+    const shut = h('button', { type: 'button', class: 'ev-shut', 'aria-label': 'Close', onclick: () => close(true) }, '×');
+    const head = h('div', { class: 'ev-head' }, sidesEl, shut);
+    const noteInput = h('input', { type: 'text', class: 'ev-note', placeholder: 'A note', 'aria-label': 'A note', spellcheck: 'true' });
+    const listEl = h('div', { class: 'ev-list', role: 'list' });
+    const newInput = h('input', { type: 'text', class: 'ev-new', placeholder: 'A new question', 'aria-label': 'A new question', spellcheck: 'true' });
+    const sayEl = h('p', { class: 'ev-say', role: 'status' });
+
+    const el = h('div', { class: 'ev-pick', role: 'dialog', 'aria-label': 'Evidence', tabindex: '-1' }, head, noteInput, listEl, newInput, sayEl);
+    el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    pop = el;
+    host.append(el);
+    clampBox(el, host, rect);
+
+    async function layEvidence({ project, parentId, questionId, claimId = null }) {
+      if (saving || dead || pop !== el) return;
+      saving = true;
+      sayEl.textContent = '';
+      el.classList.add('busy');
+      try {
+        const customTitle = noteInput.value.replace(/\s*\n\s*/g, ' ').trim();
+        const title = customTitle || quote;
+        const link = {
+          ref: parentId,
+          relation: side,
+          ...(workId ? { workId } : {}),
+          textId,
+          blockId,
+          start,
+          end,
+          ...(pageLabel ? { page: pageLabel } : {}),
+          quote,
+        };
+        await api('POST', `${PROJECTS}/${encodeURIComponent(project.id)}/notes`, {
+          kind: 'evidence',
+          title,
+          parentId,
+          links: [link],
+        });
+        if (dead || pop !== el) return;
+        const msId = project.manuscriptId && A.get?.(project.manuscriptId)?.title ? project.manuscriptId : null;
+        if (msId) focusQuestion(msId, questionId, claimId);
+        close(false);
+        getSelection()?.removeAllRanges();
+        say?.(
+          side === 'contradicts' ? 'Laid against.' : 'Laid for.',
+          msId ? { word: 'Questions', fn: () => go('#questions/' + msId) } : null
+        );
+      } catch (e) {
+        saving = false;
+        el.classList.remove('busy');
+        if (!dead && pop === el) sayEl.textContent = 'It could not be kept. ' + (e?.message || '');
+      }
+    }
+
+    async function createAndLay() {
+      const qTitle = newInput.value.replace(/\s*\n\s*/g, ' ').trim();
+      if (!qTitle || saving || dead || pop !== el) return;
+      saving = true;
+      sayEl.textContent = '';
+      el.classList.add('busy');
+      try {
+        let project = groups[0]?.project || null;
+        if (!project) {
+          const ms = preferredManuscript();
+          const created = await api('POST', PROJECTS, ms ? { title: ms.title, manuscriptId: ms.id } : { title: 'Research' });
+          project = created.project;
+        }
+        const madeQ = (await api('POST', `${PROJECTS}/${encodeURIComponent(project.id)}/notes`, {
+          kind: 'question',
+          title: qTitle,
+        })).note;
+        saving = false;
+        await layEvidence({ project, parentId: madeQ.id, questionId: madeQ.id, claimId: null });
+      } catch (e) {
+        saving = false;
+        el.classList.remove('busy');
+        if (!dead && pop === el) sayEl.textContent = 'It could not be kept. ' + (e?.message || '');
+      }
+    }
+
+    newInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); createAndLay(); }
+    });
+    noteInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        (listEl.querySelector('.ev-row') || newInput).focus();
+      }
+    });
+
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const rows = [...listEl.querySelectorAll('.ev-row')];
+        if (!rows.length) return;
+        const idx = rows.indexOf(document.activeElement);
+        if (idx !== -1) {
+          e.preventDefault();
+          const next = idx + (e.key === 'ArrowDown' ? 1 : -1);
+          if (next >= 0 && next < rows.length) rows[next].focus();
+          else if (next >= rows.length) newInput.focus();
+          else noteInput.focus();
+        } else if (e.key === 'ArrowDown' && document.activeElement === noteInput) {
+          e.preventDefault();
+          rows[0].focus();
+        } else if (e.key === 'ArrowUp' && document.activeElement === newInput) {
+          e.preventDefault();
+          rows.at(-1).focus();
+        }
+      }
+    });
+
+    const onDown = (e) => { if (pop && !pop.contains(e.target)) close(false); };
+    const onResize = () => { if (pop === el) clampBox(el, host, rect); };
+    document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('resize', onResize);
+    offOutside = () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('resize', onResize);
+    };
+
+    loadGroups().then((loaded) => {
+      if (dead || pop !== el) return;
+      groups = loaded;
+      const nonEmpty = loaded.filter((g) => g.questions.length > 0);
+      const showProjectHead = nonEmpty.length > 1;
+      const nodes = [];
+      for (const { project, questions } of nonEmpty) {
+        if (showProjectHead) {
+          const title = (project.manuscriptId && A.get?.(project.manuscriptId)?.title) || project.title || '';
+          if (title) nodes.push(h('div', { class: 'ev-proj' }, title));
+        }
+        for (const q of questions) {
+          nodes.push(
+            h('button', {
+              type: 'button',
+              class: 'ev-row ev-q',
+              role: 'listitem',
+              onclick: () => layEvidence({ project, parentId: q.id, questionId: q.id, claimId: null }),
+            }, q.title)
+          );
+          for (const c of q.claims) {
+            if (!c.id) continue;
+            nodes.push(
+              h('button', {
+                type: 'button',
+                class: 'ev-row ev-c',
+                role: 'listitem',
+                onclick: () => layEvidence({ project, parentId: c.id, questionId: q.id, claimId: c.id }),
+              }, c.title)
+            );
+          }
+        }
+      }
+      listEl.replaceChildren(...nodes);
+      clampBox(el, host, rect);
+      (listEl.querySelector('.ev-row') || newInput).focus({ preventScroll: true });
+    }).catch((e) => {
+      if (dead || pop !== el) return;
+      sayEl.textContent = 'Questions could not be read. ' + (e?.message || '');
+      clampBox(el, host, rect);
+      newInput.focus({ preventScroll: true });
+    });
+  }
+
+  return {
+    action: (info) => {
+      if (info?.say) lastSay = info.say;
+      return { label: 'Evidence', key: 'E', run: (runInfo) => open(runInfo) };
+    },
+    isOpen: () => Boolean(pop),
+    key(e, reader) {
+      if (pop) {
+        if (e.key === 'Escape') { e.preventDefault(); close(true); return true; }
+        return false;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+      if (e.key.toLowerCase() !== 'e' || e.target?.closest?.(EDIT)) return false;
+      const page = reader?.flow?.active;
+      const host = page?.page?.closest?.('.reading-host');
+      if (!page || !host) return false;
+      let sel = reader?.notes?.current?.();
+      let rect = sel?.range?.getBoundingClientRect?.() || null;
+      if (!sel?.parts?.length && reader?.notes?.held) {
+        const m = reader.notes.held, b = page.blocks.get(m.block)?.el;
+        if (b) {
+          const quote = m.quote || b._text?.slice(m.start, m.end) || '';
+          sel = { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote }], quote };
+          rect = page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`)?.getBoundingClientRect?.() || b.getBoundingClientRect();
+        }
+      }
+      if (!sel?.parts?.length) return false;
+      e.preventDefault();
+      open({ sel, page, rect, host, hide: () => reader.notes.hide(), say: lastSay });
+      return true;
+    },
+    close: () => close(false),
+    destroy() { dead = true; close(false); },
+  };
+}
