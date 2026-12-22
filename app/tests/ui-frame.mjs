@@ -44,6 +44,9 @@ try {
     const steps = [[by('claude', 'library.order', { by: 'author' })], [by('codex', 'tokens.tune', { leading: 1.7 }, {})], [by('antigravity', 'tokens.tune', { size: 21 }, {})]];
     for (const some of steps) {
       await direct(some);
+      await page.setViewportSize({ width: 620, height: 800 });
+      const cut = await page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r)); return [...document.querySelectorAll('.tool, #stamp > *')].filter((e) => e.offsetWidth).filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map((e) => e.textContent); }); // the bar fits itself with the frame after the window's new size
+      ok(!cut.length, `in a narrow window these are out of reach: ${cut.join(', ')}`);
       for (const width of [900, 1024, 1280, 1920]) {
         await page.setViewportSize({ width, height: 800 });
         const wrong = await page.evaluate(async (list) => {
@@ -51,7 +54,7 @@ try {
           for (const t of list) {
             html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
             const all = [...head.querySelectorAll('.place, #stamp > *, .tool')].filter((e) => e.offsetWidth), box = (e) => e.getBoundingClientRect();
-            all.forEach((e, i) => { if (i && box(e).left < box(all[i - 1]).right - 1) out.push(`${t}: ${all[i - 1].textContent} lies over ${e.textContent}`); });
+            all.forEach((e, i) => { if (i && box(e).left < box(all[i - 1]).right - 1 && box(e).top < box(all[i - 1]).bottom && box(all[i - 1]).top < box(e).bottom) out.push(`${t}: ${all[i - 1].textContent} lies over ${e.textContent}`); });
             const back = document.querySelector('.st-back'), r = back && box(back); if (!r || !back.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) out.push(t + ': Step back is covered');
             if (head.scrollWidth > head.clientWidth || box(all.at(-1)).right > innerWidth) out.push(`${t} is ${head.scrollWidth} wide`);
           }
