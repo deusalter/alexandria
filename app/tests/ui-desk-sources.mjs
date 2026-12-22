@@ -79,6 +79,34 @@ const checks = [
     const { p } = await open([]); equal(await p.locator('.src-side button:has-text("Export")').count() && await p.isVisible('.src-side button:has-text("Export")'), false, 'nothing to export'); await p.setInputFiles('.src-side input[type=file]', { name: 'mine.csl', mimeType: 'text/plain', buffer: Buffer.from('<?xml version="1.0" encoding="utf-8"?><style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>My Own Style</title><id>my-own</id><updated>2020-01-01T00:00:00+00:00</updated></info><citation><layout><text variable="title"/></layout></citation><bibliography><layout><text variable="title"/></layout></bibliography></style>') });
     await p.waitForFunction(() => /added/.test(document.querySelector('.src-said').textContent)); for (const t of ['ISBN-13: 978-0-415-28129-4', '0415281296']) { await p.fill('.pp-find', t); equal(await p.textContent('.src.ask'), 'Ask Open Library', t); }
   }),
+  () => check('closing the window while still in a field keeps what was typed, while Esc still puts it back', async () => {
+    const waitDisk = async (fn, what) => { for (let i = 0; i < 200; i++) { if (fn()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error('never: ' + what); };
+    const { p, kept } = await open([PLATO, YATES], '#sources/yates-1966');
+    await p.waitForFunction(() => document.activeElement.dataset.field === 'publisher-place');
+    await p.keyboard.type('Edinburgh');
+    await p.close();
+    await waitDisk(() => kept('yates-1966')?.['publisher-place'] === 'Edinburgh', 'existing source kept on close');
+
+    const b = await open([PLATO]);
+    const at = path.join(b.dir, 'scholar', 'sources'), files = () => fs.readdirSync(at).filter((f) => f.endsWith('.json'));
+    await b.p.click('.src-side button:has-text("New")');
+    await b.p.waitForFunction(() => document.activeElement.dataset.field === 'author');
+    await b.p.keyboard.type('Ong, Walter J.'); await b.p.keyboard.press('Tab');
+    await b.p.waitForFunction(() => document.activeElement.dataset.field === 'title');
+    await b.p.keyboard.type('Presence of the Word');
+    await b.p.close();
+    const made = () => files().map((f) => JSON.parse(fs.readFileSync(path.join(at, f), 'utf8'))).find((s) => s.title === 'Presence of the Word');
+    await waitDisk(() => made()?.author?.[0]?.family === 'Ong', 'new source kept on close');
+
+    const c = await open([PLATO], '#sources/plato-phaedrus');
+    await c.p.click('[data-field=publisher-place]');
+    await c.p.keyboard.press('Control+a'); await c.p.keyboard.type('Athens');
+    await c.p.keyboard.press('Escape');
+    equal(await c.p.textContent('[data-field=publisher-place]'), 'Oxford', 'Esc reverted the field');
+    await c.p.close();
+    await new Promise((r) => setTimeout(r, 150));
+    equal(c.kept('plato-phaedrus')?.['publisher-place'], 'Oxford', 'Esc did not save reverted edit');
+  }),
 ];
 try { await Promise.all([0, 1].map(async (k) => { for (let i = k; i < checks.length; i += 2) await checks[i](); })); await check('no errors on the page', () => equal(errors, [], 'errors')); }
 finally { await browser.close(); for (const s of servers) await s.stop(false); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
