@@ -13,6 +13,7 @@ import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { mount as openReader, waiting } from '../../reader/index.js';
+import { readerCopyCitationAction } from '../../desk/copy-quote.js';
 import { createEvidencePicker } from '../../desk/evidence.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the same words stay under the eye.
@@ -63,7 +64,6 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
   A, store, api, voice, chapter: openChapter, stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
-  selectionActions: (info) => [evidence.action(info)],
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
@@ -71,6 +71,7 @@ const context = shell => ({
   asset,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
+  selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('quiet', yes),
