@@ -198,17 +198,18 @@ export function column(P) {
         ),
       ].filter(Boolean),
     );
-    if (!P.folder && !moving) recent(list.querySelector('.nc-recent'), at);
+    if (!P.folder && !moving) recent(list.querySelector('.nc-recent'), at, mine);
     P.unfold?.(list);
     const here = list.querySelector('.on');
     if (here && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
   }
   /** The notes you wrote on last, in any folder. */
-  async function recent(box, at) {
+  async function recent(box, at, mine) {
     const got = await ask('/api/notes/list', { sort: 'updated', limit: 8 }).catch(() => null),
       here = new Set(at.notes.map(n => n.path)),
       notes = ((got && got.notes) || []).filter(n => isNote(n.path) && !here.has(n.path));
-    if (!box.isConnected || !notes.length) return;
+    if (!got || mine !== turn || !box.isConnected) return;
+    if (!notes.length) return box.replaceChildren();
     settle(box, [
       h('h3', null, 'Recent'),
       ...notes.map(n => h('a', { class: 'nc-note', href: toNote(n.path) }, n.title || stem(n.path), h('small', null, n.folder.split('/').pop()))),
