@@ -212,12 +212,9 @@ try {
   // 3. Agents' memory & Discoveries empty states
   await runner.check('Agents memory and Discoveries: empty states render cleanly', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#agent-memory`, { waitUntil: 'load' });
-    await page.waitForSelector('.page.memory.agents', { timeout: 6000 });
-    const switchCount = await page.locator('.agent-switch a').count();
-    if (switchCount !== 3) throw new Error(`Expected 3 agent switcher links, got ${switchCount}`);
-    // Before core.md removes ag.self, only the 'self' item exists; after removal, emptyState is shown.
-    const recordedItems = await page.locator('.am-index .mi:not([data-id="self"])').count();
-    if (recordedItems !== 0) throw new Error(`Expected 0 recorded agent memory items in empty archive, got ${recordedItems}`);
+    await page.waitForSelector('.page.minds[data-empty]', { timeout: 6000 });
+    const agents = await page.locator('.minds .vc h2').count();
+    if (agents !== 3) throw new Error(`Expected 3 agents, got ${agents}`);
 
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#discovery`, { waitUntil: 'load' });
     await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
@@ -227,8 +224,8 @@ try {
     }
   });
 
-  // 4. Agents' memory with fixture files on disk; switching agents by click and [ ]
-  await runner.check('Agents memory: fixture files show entries and switching works by click and [ ]', async () => {
+  // 4. Agents' memory with fixture files on disk; a claim and research open
+  await runner.check('Agents memory: fixture files show entries, and each opens', async () => {
     const claudeDir = path.join(srv.archiveDir, 'memory', 'agents', 'claude');
     const codexDir = path.join(srv.archiveDir, 'memory', 'agents', 'codex');
     fs.mkdirSync(claudeDir, { recursive: true });
@@ -260,39 +257,14 @@ try {
 
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#agent-memory/claude`, { waitUntil: 'load' });
     await page.reload({ waitUntil: 'load' });
-    await page.waitForFunction(
-      () => document.querySelector('.am-index')?.innerText.includes('Attention to tidal datums'),
-      undefined,
-      { timeout: 6000 }
-    );
-    await page.locator('.am-index a', { hasText: 'Attention to tidal datums' }).click();
-    await page.waitForFunction(
-      () => document.querySelector('.mem-pane')?.innerText.includes('physical marks in stone'),
-      undefined,
-      { timeout: 4000 }
-    );
+    await page.locator('.vc[data-agent=claude] a', { hasText: 'Attention to tidal datums' }).click();
+    await page.waitForFunction(() => document.querySelector('.claim')?.innerText.includes('physical marks in stone'), undefined, { timeout: 4000 });
 
-    // Switch to Codex by click
-    await page.locator('.agent-switch a', { hasText: 'Codex' }).click();
-    await page.waitForFunction(
-      () => location.hash.includes('#agent-memory/codex') && document.querySelector('.am-index')?.innerText.includes('Admiralty benchmark'),
-      undefined,
-      { timeout: 6000 }
-    );
-    await page.locator('.am-index a', { hasText: 'Admiralty benchmark' }).click();
-    await page.waitForFunction(
-      () => document.querySelector('.mem-pane')?.innerText.includes('broad arrows above mean high water'),
-      undefined,
-      { timeout: 4000 }
-    );
-
-    // Switch agents with ] and [
-    await pressShortcut(page, ']', { waitGuard: true });
-    await page.waitForFunction(() => location.hash.includes('#agent-memory/antigravity'), undefined, { timeout: 4000 });
-    await pressShortcut(page, '[', { waitGuard: true });
-    await page.waitForFunction(() => location.hash.includes('#agent-memory/codex'), undefined, { timeout: 4000 });
-    await pressShortcut(page, '[', { waitGuard: true });
-    await page.waitForFunction(() => location.hash.includes('#agent-memory/claude'), undefined, { timeout: 4000 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#agent-memory/codex/cx-r-01`, { waitUntil: 'load' });
+    await page.waitForFunction(() => {
+      const said = document.querySelector('.claim')?.innerText || '';
+      return ['Admiralty benchmark', 'broad arrows above mean high water', 'Broad-arrow marks', 'Admiralty Manual'].every(x => said.includes(x));
+    }, undefined, { timeout: 6000 });
   });
 
   await runner.check('Memory & Discoveries: zero uncaught page errors', async () => {
