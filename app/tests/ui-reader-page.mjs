@@ -74,6 +74,21 @@ await t.together([
     }
     equal(wrong, {}, 'themes');
   }),
+  () => check('in every theme, in a small window and a large one, a note is on the sheet or beside it, nothing is drawn under the words at the foot, and your note is left as you wrote it', async () => {
+    const dir = path.join(t.dir, 'memory', 'agents', 'codex'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'cx-i-35', agent: 'codex', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-35:2', title: 'A title', text: 'Words of an agent.' }) + '\n');
+    const p = await t.page(M + '35'); await p.waitForSelector('.margin.left .gloss'); await select(p, 't-moby-dick-35:1', 'It was during'); await p.keyboard.press('n'); await p.keyboard.type('A few words of mine.'); await p.keyboard.press('Escape'); await p.waitForSelector('.margin.right .note');
+    const wrong = {}; for (const [width, height] of [[1280, 800], [1920, 1080]]) { await p.setViewportSize({ width, height }); for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) {
+      await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.margin.left .gloss') && document.querySelector('.margin.right .note'), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
+      const bad = await p.evaluate(() => {
+        const out = [], P = AX.state.page, box = (e) => e.getBoundingClientRect(), sheet = P.page.querySelector('.luc-well, .hb-leaf, .z-leaf'), s = sheet && box(sheet);
+        for (const e of P.page.querySelectorAll('.margin.left .gloss, .margin.right .note')) { const r = box(e); if (s && !(r.right <= s.left || r.left >= s.right || (r.left >= s.left && r.right <= s.right))) out.push('across the edge of the sheet: ' + e.className); }
+        for (const e of document.querySelectorAll('.read-foot button')) { const r = box(e); if (r.width) for (const d of document.querySelectorAll('#ornament svg, .book .furniture *')) { const q = box(d); if (getComputedStyle(d).position === 'fixed' || d.closest('#ornament')) if (q.width && q.height > 60 && q.right - q.left < 200 && q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top) out.push('under ' + e.textContent); } }
+        const nt = P.page.querySelector('.margin.right .note .nt'); if (nt.textContent !== 'A few words of mine.' || nt.children.length) out.push('your words: ' + nt.innerHTML);
+        return out; });
+      if (bad.length) wrong[theme + ' ' + width] = bad;
+    } }
+    equal(wrong, {}, 'themes'); await p.close();
+  }),
   () => check('a line cut by the bar ends softly, the beginning of a chapter does not; an opening line is fuller than its small capitals alone would make it', async () => {
     const p = await t.page(M + '42'), fade = (yes) => p.waitForFunction((yes) => { const r = document.querySelector('.page-run'); return r.classList.contains('cut') === yes && (parseFloat(getComputedStyle(r).getPropertyValue('--fade-top')) > 20) === yes; }, yes);
     await fade(false); await p.mouse.move(640, 400); await p.mouse.wheel(0, 300); await fade(true); await press(p, ']'); await active(p, 't-moby-dick-43'); await fade(false); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await fade(false); await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));

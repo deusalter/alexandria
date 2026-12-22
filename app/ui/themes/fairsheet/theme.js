@@ -4,7 +4,6 @@ import * as kit from '../../js/theme-kit.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const now = new Date();
-const DATUM_Y = now.getFullYear() + now.getMonth() / 12 + now.getDate() / 365;
 
 function svgEl(tag, attrs, text) {
   const e = document.createElementNS(NS, tag);
@@ -24,18 +23,10 @@ const hash = s => {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0);
 };
-const yearsAgo = iso => {
-  if (!iso) return 6;
-  const m = String(iso).match(/^(\d{4})(?:-(\d{2}))?/);
-  if (!m) return 6;
-  const y = +m[1] + ((+(m[2] || 6) - 1) / 12);
-  return clamp(DATUM_Y - y, 0, 18);
-};
-
 // Safe graph registration (theme.js loads before js/graph.js)
 
 // Procedural outer-flank coastal wash SVG (uses CSS vars so day/night switch cleanly)
-function coastSvg(side, studio) {
+function coastSvg(side) {
   if (side === 'left') {
     const s = svgEl('svg', { class: 'fs-coast fs-coast-l', viewBox: '0 0 130 1200', preserveAspectRatio: 'none' });
     s.innerHTML =
@@ -49,24 +40,13 @@ function coastSvg(side, studio) {
     return s;
   }
   const s = svgEl('svg', { class: 'fs-coast fs-coast-r', viewBox: '0 0 74 1200', preserveAspectRatio: 'none' });
-  if (studio) {
-    // Studio right coast tapers smoothly out past the active copy
-    s.innerHTML =
-      '<path class="c-sh2" d="M74 0 H18 C26 110 10 218 28 330 C42 420 24 530 34 650 C42 745 58 845 74 930 Z"/>' +
-      '<path class="c-iso dot" d="M18 0 C26 110 10 218 28 330 C42 420 24 530 34 650 C42 745 58 845 74 930"/>' +
-      '<path class="c-sh1" d="M74 0 H30 C36 110 22 218 38 330 C50 416 36 524 44 640 C50 725 62 812 74 888 Z"/>' +
-      '<path class="c-iso" d="M30 0 C36 110 22 218 38 330 C50 416 36 524 44 640 C50 725 62 812 74 888"/>' +
-      '<path class="c-land" d="M74 0 H44 C48 110 38 218 50 330 C58 412 48 518 54 628 C58 704 66 778 74 842 Z"/>' +
-      '<path class="c-hach" d="M48 64 l8 1 M46 154 l8 0 M48 248 l8 1 M54 344 l8 -1 M52 444 l8 0 M54 544 l8 1 M58 644 l7 1"/>';
-  } else {
-    s.innerHTML =
+  s.innerHTML =
       '<path class="c-sh2" d="M74 0 H20 C28 110 10 220 30 330 C44 415 22 530 14 635 C6 735 28 855 22 975 C16 1065 30 1135 20 1200 H74 Z"/>' +
       '<path class="c-iso dot" d="M20 0 C28 110 10 220 30 330 C44 415 22 530 14 635 C6 735 28 855 22 975 C16 1065 30 1135 20 1200"/>' +
       '<path class="c-sh1" d="M74 0 H34 C40 110 26 220 42 330 C54 415 36 530 28 635 C22 735 42 855 36 975 C30 1065 44 1135 34 1200 H74 Z"/>' +
       '<path class="c-iso" d="M34 0 C40 110 26 220 42 330 C54 415 36 530 28 635 C22 735 42 855 36 975 C30 1065 44 1135 34 1200"/>' +
       '<path class="c-land" d="M74 0 H48 C52 110 42 220 54 330 C62 415 50 530 44 635 C40 735 54 855 50 975 C46 1065 56 1135 48 1200 H74 Z"/>' +
       '<path class="c-hach" d="M52 72 l7 1 M50 172 l7 0 M54 272 l7 -1 M58 372 l7 0 M52 472 l7 1 M48 572 l7 0 M48 672 l7 1 M54 772 l7 1 M54 872 l7 -1 M50 972 l7 0 M54 1072 l7 1"/>';
-  }
   return s;
 }
 
@@ -133,114 +113,8 @@ kit.registerTheme({
       if (ctx.surface === 'graph') return;
       const frame = document.createElement('div');
       frame.className = 'fs-neatline';
-      if (ctx.surface === 'reader') {
-        frame.append(coastSvg('left', false), coastSvg('right', false));
-      } else if (ctx.surface === 'studio') {
-        frame.append(coastSvg('right', true));
-      }
+      if (ctx.surface === 'reader' || ctx.surface === 'studio') frame.append(coastSvg('left'), coastSvg('right'));
       el.append(frame);
-    },
-
-    // ── Furniture: Vertical bathymetric sounding strip / chapter depth-section ──
-    furniture(el, ctx) {
-      const P = ctx.page;
-      if (!P || !P.body) return;
-      // Only draw the sounding strip when clear open water (>= 24px margin + strip) sits between your right margin and the coast/neatline
-      const mainEl = document.getElementById('main');
-      const mainR = mainEl ? mainEl.getBoundingClientRect() : { right: window.innerWidth - 20 };
-      const rightR = P.right ? P.right.getBoundingClientRect() : null;
-      const coastW = window.innerWidth > 1460 ? 48 * (kit.scale || 1) : window.innerWidth > 1180 ? 32 : 0;
-      const outerEdge = Math.min(mainR.right, window.innerWidth - 20) - coastW - 8;
-      const clearRight = rightR ? (outerEdge - rightR.right) : 0;
-      const minGap = 24;
-      const maxStripW = clearRight - minGap;
-      if (maxStripW < 34) return;
-      const stripW = Math.round(clamp(54 * (kit.scale || 1), 34, Math.min(80, maxStripW)));
-      const rightPos = Math.round(Math.max(26, window.innerWidth - outerEdge + Math.max(0, (clearRight - stripW - minGap) * 0.25)));
-      const wrap = document.createElement('div');
-      wrap.className = 'fs-section-wrap';
-      wrap.style.width = stripW + 'px';
-      wrap.style.right = rightPos + 'px';
-
-      const W = 58, H = 560, topY = 8, botY = 552, spanY = botY - topY;
-      const axisX = 48, maxDepthW = 34;
-      const s = svgEl('svg', { class: 'fs-section', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' });
-
-      // Vertical datum axis & isobath gridlines
-      s.append(
-        svgEl('line', { class: 's-axis', x1: axisX, y1: topY, x2: axisX, y2: botY }),
-        svgEl('line', { class: 's-iso', x1: f1(axisX - maxDepthW * 0.33), y1: topY, x2: f1(axisX - maxDepthW * 0.33), y2: botY }),
-        svgEl('line', { class: 's-iso', x1: f1(axisX - maxDepthW * 0.67), y1: topY, x2: f1(axisX - maxDepthW * 0.67), y2: botY }),
-        svgEl('line', { class: 's-iso', x1: f1(axisX - maxDepthW), y1: topY, x2: f1(axisX - maxDepthW), y2: botY })
-      );
-
-      const bodyH = Math.max(1, P.body.offsetHeight);
-      const casts = [];
-
-      if (ctx.surface === 'studio') {
-        const chId = (kit.state.route && kit.state.route.arg) || kit.lastText('studio');
-        const ch = kit.A.get(chId);
-        const ms = ch && kit.A.get(ch.manuscriptId);
-        const chs = (ms && ms.chapters) || [];
-        const maxW = Math.max(1000, Math.ceil(Math.max(0, ...chs.map(c => c.words || 0)) / 1000) * 1000);
-        chs.forEach((c, i) => {
-          const frac = chs.length > 1 ? i / (chs.length - 1) : 0.5;
-          const y = topY + frac * spanY;
-          const depth = clamp((c.words || 0) / maxW, 0.04, 1);
-          casts.push({ y, x: axisX - depth * maxDepthW, cur: c.id === chId });
-        });
-      } else {
-        const rightItems = (P.items && P.items.right) || [];
-        rightItems.forEach(it => {
-          if (it._top == null) return;
-          const frac = clamp(it._top / bodyH, 0.02, 0.98);
-          const y = topY + frac * spanY;
-          const ann = it.id && kit.A.get(it.id);
-          const yrs = ann && ann.date ? yearsAgo(ann.date) : 6;
-          const depth = clamp(yrs / 16, 0.08, 1);
-          casts.push({ y, x: axisX - depth * maxDepthW, cur: false });
-        });
-      }
-
-      casts.sort((a, b) => a.y - b.y);
-      if (casts.length >= 2) {
-        const poly = `M${axisX},${f1(casts[0].y)} ` +
-          casts.map(c => `L${f1(c.x)},${f1(c.y)}`).join(' ') +
-          ` L${axisX},${f1(casts[casts.length - 1].y)} Z`;
-        const bed = 'M' + casts.map(c => `${f1(c.x)},${f1(c.y)}`).join(' L');
-        s.append(
-          svgEl('path', { class: 's-fill', d: poly }),
-          svgEl('path', { class: 's-bed', d: bed })
-        );
-        casts.forEach(c => {
-          s.append(svgEl('line', { class: 's-hach', x1: f1(c.x), y1: f1(c.y), x2: f1(c.x - 4), y2: f1(c.y + 2) }));
-        });
-      }
-
-      casts.forEach(c => {
-        s.append(
-          svgEl('line', { class: 's-cast', x1: axisX, y1: f1(c.y), x2: f1(c.x), y2: f1(c.y) }),
-          svgEl('circle', { class: c.cur ? 's-dot-cur' : 's-dot', cx: f1(c.x), cy: f1(c.y), r: c.cur ? 3 : 2 })
-        );
-      });
-
-      // Live reading progress sounding cursor
-      const curLine = svgEl('line', { class: 's-cur', x1: axisX - maxDepthW - 2, y1: topY, x2: axisX + 4, y2: topY });
-      const curTri = svgEl('path', { class: 's-tri', d: `M${axisX + 4},${topY} L${axisX + 9},${topY - 3.5} L${axisX + 9},${topY + 3.5} Z` });
-      s.append(curLine, curTri);
-
-      wrap.append(s);
-      el.append(wrap);
-
-      const setProg = p => {
-        const cp = clamp(p || 0, 0, 1);
-        const cy = f1(topY + cp * spanY);
-        curLine.setAttribute('y1', cy);
-        curLine.setAttribute('y2', cy);
-        curTri.setAttribute('d', `M${axisX + 4},${cy} L${axisX + 9},${f1(cy - 3.5)} L${axisX + 9},${f1(cy + 3.5)} Z`);
-      };
-      setProg(ctx.progress || P.progress || 0);
-      P.onProgress = p => setProg(p);
     },
   },
 

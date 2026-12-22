@@ -374,9 +374,9 @@ kit.registerTheme({
       // clear of the rule: beside the text where there is room, outside the rule where there is not
       const chap = P.col.querySelector('.chap')?.getBoundingClientRect();
       const near = colL - Math.round(26 * z), artX = leftGutterX == null || near > leftGutterX + 6 * z ? near : leftGutterX - Math.round(24 * z);
-      if (colL - Math.round(28 * z) > leftMarginR + 4) {
+      if (ctx.surface !== 'studio' && colL - Math.round(28 * z) > leftMarginR + 4) {
         const art = svgEl('svg', { class: 'lg-art-mark', width: String(Math.round(16 * z)), height: String(Math.round(38 * z)), viewBox: '0 0 16 38', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round' });
-        art.append(svgEl('path', { d: ctx.surface === 'studio' ? 'M5 35V4M5 9L13 5.5M5 15L13 11.5M5 21L13 17.5' : 'M5 35V4M5 10L14 6' }));
+        art.append(svgEl('path', { d: 'M5 35V4M5 10L14 6' }));
         Object.assign(art.style, { left: artX + 'px', top: Math.round(chap ? chap.top - pageR.top - 6 * z : top + 28 * z) + 'px' });
         el.append(art);
       }

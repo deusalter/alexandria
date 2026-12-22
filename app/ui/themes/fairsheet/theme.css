@@ -253,12 +253,9 @@ html[data-theme=fairsheet] .place-title .ep {
   height: calc(100% - 20px);
   pointer-events: none;
 }
-.fs-coast-l { left: 10px; width: calc(96px * var(--ax-scale, 1)); }
-.fs-coast-r { right: 10px; width: calc(48px * var(--ax-scale, 1)); }
-@media (max-width: 1460px) {
-  .fs-coast-l { width: 42px; }
-  .fs-coast-r { width: 32px; }
-}
+/* clear of the words at the foot, which begin and end 72px from the edge */
+.fs-coast-l { left: 10px; width: calc(44px * var(--ax-scale, 1)); }
+.fs-coast-r { right: 10px; width: calc(34px * var(--ax-scale, 1)); }
 @media (max-width: 1180px) {
   .fs-coast { display: none; }
 }
@@ -705,37 +702,6 @@ html[data-theme=fairsheet] .conf .cn {
   font-variant-numeric: tabular-nums;
   color: var(--p-claude);
 }
-
-/* ── Reader & Studio furniture slot: vertical bathymetric sounding strip ── */
-.fs-section-wrap {
-  position: fixed;
-  right: 40px;
-  top: 84px;
-  bottom: 34px;
-  width: 54px;
-  display: flex;
-  flex-direction: column;
-  pointer-events: none;
-  z-index: 2;
-}
-.fs-section {
-  width: 100%;
-  flex: 1 1 0;
-  min-height: 0;
-  display: block;
-  overflow: hidden;
-}
-.fs-section .s-axis { stroke: var(--ink); stroke-width: .9; }
-.fs-section .s-iso { stroke: var(--fs-hair2); stroke-width: .55; stroke-dasharray: 1.5 3.5; }
-.fs-section .s-fill { fill: var(--fs-shoal2); opacity: .7; }
-.fs-section .s-bed { fill: none; stroke: var(--ink); stroke-width: .85; }
-.fs-section .s-hach { stroke: var(--ink); stroke-width: .5; opacity: .55; }
-.fs-section .s-cast { stroke: var(--p-you); stroke-width: .65; }
-.fs-section .s-dot { fill: var(--ink); }
-.fs-section .s-dot-cur { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.2; }
-.fs-section .s-ax { font: italic 9.5px "Old Standard TT", serif; fill: var(--ink-soft); }
-.fs-section .s-cur { stroke: var(--accent); stroke-width: 1.1; }
-.fs-section .s-tri { fill: var(--accent); }
 
 /* ── Your memory (Leadline), Agents' memory (Reports), Discoveries (Notices) ── */
 html[data-theme=fairsheet] .mem-split {
@@ -1213,4 +1179,3 @@ html[data-theme=fairsheet] #toast {
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=fairsheet] { --rail-l: 22; }
-html[data-theme=fairsheet][data-surface=reader] .fs-coast-l { width: calc(44px * var(--ax-scale, 1)); }

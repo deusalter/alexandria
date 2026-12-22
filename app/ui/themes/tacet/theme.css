@@ -1204,20 +1204,6 @@ html[data-theme=tacet] .t-barnum {
   font-size: 12px;
 }
 
-html[data-theme=tacet] .t-part-lbl {
-  font-family: "IBM Plex Sans", sans-serif;
-  font-weight: 600;
-  font-size: 10.5px;
-  letter-spacing: 0;
-}
-
-html[data-theme=tacet] .t-part-lbl.is-you {
-  font-family: "Alegreya", Georgia, serif;
-  font-style: italic;
-  font-weight: 600;
-  font-size: 12px;
-}
-
 html[data-theme=tacet] .t-playhead-rail {
   position: fixed;
   right: 8px;

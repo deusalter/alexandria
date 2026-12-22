@@ -10,37 +10,6 @@ function svg(tag, attrs, parent) {
   return e;
 }
 
-
-function agentInkVar(a) {
-  return a === 'codex' ? 'var(--p-codex)' : a === 'antigravity' ? 'var(--p-antigravity)' : 'var(--p-claude)';
-}
-
-function drawRibbonArt(parent, agent, x, y0, y1) {
-  const h = Math.max(10, y1 - y0);
-  const col = agentInkVar(agent);
-  if (agent === 'claude') {
-    const bow = Math.min(5, 2.5 + h * 0.02);
-    svg('path', {
-      d: `M${x - 1.5} ${y0} C ${x + bow} ${y0 + h * 0.22}, ${x + bow} ${y1 - h * 0.22}, ${x - 1.5} ${y1}`,
-      fill: 'none', stroke: col, 'stroke-width': '1.8', 'stroke-linecap': 'round',
-    }, parent);
-  } else if (agent === 'codex') {
-    const step = 6;
-    const n = Math.max(1, Math.floor(h / step));
-    for (let i = 0; i <= n; i++) {
-      svg('circle', { cx: x, cy: y0 + Math.min(h, i * step), r: '1.6', fill: col }, parent);
-    }
-  } else {
-    let d = `M${x} ${y0}`;
-    const per = 10;
-    for (let y = y0; y <= y0 + h; y += 2) {
-      const wx = x + Math.sin(((y - y0) / per) * Math.PI * 2) * 2.4;
-      d += ` L${wx.toFixed(1)} ${y.toFixed(1)}`;
-    }
-    svg('path', { d, fill: 'none', stroke: col, 'stroke-width': '1.6', 'stroke-linecap': 'round' }, parent);
-  }
-}
-
 /** A book as a note on the staff that row() draws: the same five lines, a gap apart. */
 function note(w, W, H) {
   const gap = H * .13, mid = H / 2, x = W / 2, year = Number.isFinite(w.year) ? w.year : null, step = year == null ? 4 : [1000, 1600, 1750, 1830, 1870, 1920, 1970, 2000].filter(y => year >= y).length;
@@ -125,8 +94,7 @@ kit.registerTheme({
       }
     },
 
-    // Furniture: SVG orchestral system brackets & boxed Bodoni Moda bar numbers framing blocks,
-    // vertical Cl/Cx/Ag (left) and yours (right) part-activity ribbons, and a vermilion conductor playhead.
+    // Furniture: a hairline brace and a boxed Bodoni Moda bar number beside each paragraph, and a vermilion conductor playhead.
     furniture(el, ctx) {
       const P = ctx.page;
       if (!P || !P.col) return;
@@ -221,81 +189,7 @@ kit.registerTheme({
         }, g);
       });
 
-      // Helper: live screen-space anchor range matching pageR coordinates at any CSS zoom
-      const itemSpan = (it, fallbackH) => {
-        const anchorEl = it.anchor && it.anchor.isConnected ? it.anchor : null;
-        if (anchorEl) {
-          const ar = anchorEl.getBoundingClientRect();
-          return [ar.top - pageR.top, ar.bottom - pageR.top];
-        }
-        if (it.el && it.el.isConnected) {
-          const er = it.el.getBoundingClientRect();
-          return [er.top - pageR.top, er.top - pageR.top + Math.min(fallbackH * z, er.height)];
-        }
-        const y0 = bodyR.top - pageR.top + (it._top || 0) * z;
-        return [y0, y0 + fallbackH * z];
-      };
-
-      // 2. Vertical part-activity ribbons beside the margins (only when viewport has safe room)
-      const ribTop = Math.max(bodyR.top - pageR.top + 8 * z, firstBlockY - 12 * z);
-      const ribH = Math.max(120 * z, lastBlockY - ribTop);
-
-      // Left: Cl / Cx / Ag part ribbons outside .margin.left
-      const leftSpace = leftR.left - pageR.left;
-      if (leftSpace >= 42 * z) {
-        const pitch = (leftSpace >= 58 * z ? 14 : 12) * z;
-        const rwL = 8 * z;
-        const rx0 = Math.max(16 * z, leftSpace - pitch * 3 - 8 * z);
-        // a part has a ribbon when it plays: an empty stave says nothing
-        const plays = new Set((P.items?.left || []).map(it => it.agent));
-        const agList = [
-          ['claude', 'Cl', 0],
-          ['codex', 'Cx', pitch],
-          ['antigravity', 'Ag', pitch * 2],
-        ].filter(([aid]) => plays.has(aid));
-        const agX = {};
-        agList.forEach(([aid, short, dx]) => {
-          const x = rx0 + dx;
-          agX[aid] = x + rwL / 2;
-          const col = agentInkVar(aid);
-          svg('rect', { x, y: ribTop, width: rwL, height: ribH, fill: col, 'fill-opacity': '0.13' }, g);
-          svg('rect', { x, y: ribTop - 3 * z, width: rwL, height: 3.5 * z, fill: col }, g);
-          // Named on hover only: two-letter labels at this size read as noise.
-          svg('title', {}, g.lastChild).textContent = kit.A.agent(aid)?.name || short;
-        });
-
-        (P.items?.left || []).forEach(it => {
-          if (!it.agent || !agX[it.agent]) return;
-          const [y0, y1] = itemSpan(it, 40);
-          drawRibbonArt(g, it.agent, agX[it.agent], y0, Math.max(y1, y0 + 16 * z));
-        });
-      }
-
-      // Right: your vermilion part ribbon outside .margin.right (Reader only, where your notes live)
-      const rightStart = rightR.right - pageR.left + 14 * z;
-      if (!isStudio && pageR.width - rightStart >= 48 * z) {
-        const rw = 16 * z;
-        svg('rect', { x: rightStart, y: ribTop, width: rw, height: ribH, fill: 'var(--p-you)', 'fill-opacity': '0.08' }, g);
-        svg('rect', { x: rightStart, y: ribTop - 3 * z, width: rw, height: 3.5 * z, fill: 'var(--p-you)' }, g);
-        svg('rect', { x: rightStart, y: ribTop, width: 1.8 * z, height: ribH, fill: 'var(--p-you)', 'fill-opacity': '0.52' }, g);
-        const lbl = svg('text', {
-          x: rightStart + rw / 2, y: ribTop - 8 * z, 'text-anchor': 'middle',
-          class: 't-part-lbl is-you', fill: 'var(--ink-you)',
-          style: `font-size:${(12 * z).toFixed(1)}px`,
-        }, g);
-        lbl.textContent = 'You';
-
-        (P.items?.right || []).forEach(it => {
-          if (it.kind !== 'you') return;
-          const [y0, y1] = itemSpan(it, 28);
-          const h = Math.max(14 * z, y1 - y0);
-          const cx = rightStart + rw / 2 + 1;
-          svg('rect', { x: cx - 1.75 * z, y: y0, width: 3.5 * z, height: h, fill: 'var(--p-you)' }, g);
-          svg('rect', { x: cx - 5 * z, y: y0, width: 10 * z, height: 1.8 * z, fill: 'var(--p-you)' }, g);
-        });
-      }
-
-      // 3. Fixed fine horizontal vermilion conductor playhead line along the right viewport edge (only when clear of right margin)
+      // 2. Fixed fine horizontal vermilion conductor playhead line along the right viewport edge (only when clear of right margin)
       if (pageR.width - (rightR.right - pageR.left) >= 26) {
         const rail = document.createElement('div');
         rail.className = 't-playhead-rail';

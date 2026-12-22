@@ -186,9 +186,9 @@ kit.registerTheme({
         const f = clamp((m.getBoundingClientRect().top - colTop) / colH, 0.02, 0.98);
         const y = Math.round(f * railH);
         svg.append(svgEl('circle', {
-          cx: 12,
+          cx: 5,
           cy: y,
-          r: 2.3,
+          r: 2,
           fill: afterglow(ann && ann.date, isDay),
         }));
       });
