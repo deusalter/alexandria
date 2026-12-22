@@ -317,6 +317,8 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
       zipEntries.push({ name: `${slug}/bibliography.md`, data: bibDoc });
     }
 
+    for (const [src, picture] of ms.pictures) zipEntries.push({ name: `${slug}/${src}`, data: picture.data });
+
     const buffer = buildZip(zipEntries);
     return {
       filename: `${slug}-markdown.zip`,
@@ -386,12 +388,16 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   }
 
   const content = sections.join('\n\n') + '\n';
+  // With pictures it is a folder: the text, and beside it the files it names.
+  const zipped = ms.pictures.size > 0;
   return {
-    filename: `${slug}.md`,
-    contentType: 'text/markdown; charset=utf-8',
+    filename: zipped ? `${slug}-markdown.zip` : `${slug}.md`,
+    contentType: zipped ? 'application/zip' : 'text/markdown; charset=utf-8',
     layout: 'single',
     content,
-    buffer: Buffer.from(content, 'utf8'),
+    buffer: zipped
+      ? buildZip([{ name: `${slug}/${slug}.md`, data: content }, ...[...ms.pictures].map(([src, p]) => ({ name: `${slug}/${src}`, data: p.data }))])
+      : Buffer.from(content, 'utf8'),
     wordCount: ms.words,
     chapterCount: ms.chapters.length,
   };
