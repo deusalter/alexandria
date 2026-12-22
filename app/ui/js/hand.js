@@ -504,6 +504,9 @@ hand.direct = function (list) {
   if (applied.length) {
     const last = applied[applied.length - 1];
     announce(agentName(AGENT_ALIAS[last.d.agent] || last.d.agent) + ' arranged the page: ' + brief(last.d) + '.');
+  } else {
+    const refused = hand.log.filter(x => x.batch === batchId && x.status === 'refused');
+    if (refused.length) announce('Refused: ' + (refused[0].why || sentence(refused[0].d)));
   }
   return results;
 };
@@ -663,6 +666,7 @@ hand.untouched = function (on) {
   if (on && graphActive().length) { graphControl({ op: 'untouched', on: true }); graphHeld = true; }
   else if (!on && graphHeld) { graphControl({ op: 'untouched', on: false }); graphHeld = false; }
   apply(on ? untouchedState(hand.base.theme, hand.base.light) : derive());
+  announce(on ? 'As it was.' : 'Agent changes back.');
 };
 const release = () => { if (hand.holding) hand.untouched(false); };
 addEventListener('blur', release);
@@ -670,7 +674,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) relea
 document.addEventListener('pointerup', release, true);
 document.addEventListener('pointercancel', release, true);
 // A button held by the pointer (the stamp's and the hand's): down holds; any pointer release anywhere lets go.
-const holdBtn = (label, cls) => h('button', { class: cls || null, onpointerdown: e => { if (e.button !== 0) return; e.preventDefault(); hand.untouched(true); }, // the frame lets the pointer through while held (shell.css), so the release is heard
+const holdBtn = (label, cls) => h('button', { type: 'button', class: cls || null, onpointerdown: e => { if (e.button !== 0) return; e.preventDefault(); hand.untouched(true); }, // the frame lets the pointer through while held (shell.css), so the release is heard
   onkeydown: e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); hand.untouched(true); } },
   onkeyup: e => { if (e.key === ' ' || e.key === 'Enter') release(); }, onblur: release }, label);
 hand.userChangedTheme = function (id) {

@@ -33,6 +33,12 @@ try {
       quote: 'mark cut into stone', kind: 'note', note: 'Stone benchmark.',
     }),
   });
+  const msRes = await fetch(`${srv.baseUrl}/api/manuscripts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...srv.headers },
+    body: JSON.stringify({ title: 'The Sounding Ledger', kind: 'essay' }),
+  }).then(r => r.json());
+  const msId = msRes.manuscript.id;
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -105,10 +111,29 @@ try {
     const returned = await page.evaluate(() => document.activeElement?.id || '');
     ok(returned === 'to-settings', 'Closing #hand did not return focus to #to-settings, got: ' + returned);
 
+    await page.keyboard.down('u');
+    const heldSaid = await page.evaluate(() => document.getElementById('say')?.textContent || '');
+    ok(heldSaid === 'As it was.', 'Holding U did not announce "As it was.", got: ' + heldSaid);
+    await page.keyboard.up('u');
+    const releasedSaid = await page.evaluate(() => document.getElementById('say')?.textContent || '');
+    ok(releasedSaid === 'Agent changes back.', 'Releasing U did not announce "Agent changes back.", got: ' + releasedSaid);
+
+    await page.evaluate(() => {
+      window.alexandria.direct([{
+        agent: 'claude',
+        verb: 'text.edit',
+        target: {},
+        params: {},
+        reason: 'Edit words.',
+      }]);
+    });
+    const refusedSaid = await page.evaluate(() => document.getElementById('say')?.textContent || '');
+    ok(/^Refused:/i.test(refusedSaid), 'Refused directive was not announced, got: ' + refusedSaid);
+
     await page.evaluate(() => window.alexandria.revert());
   });
 
-  await runner.check('200% root text size doubles interface and Reader type without overflowing the top bar', async () => {
+  await runner.check('200% root text size scales bar and Reader/Studio without clipping foot controls', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${ch1}`, { waitUntil: 'load' });
     await page.waitForSelector('.page.reader .blk');
     const before = await page.evaluate(() => ({
@@ -122,19 +147,42 @@ try {
     await page.waitForTimeout(200);
     const after = await page.evaluate(() => {
       const head = document.getElementById('head');
+      const footBtns = [...document.querySelectorAll('.read-foot button')].filter(b => b.getClientRects().length).map(b => {
+        const r = b.getBoundingClientRect();
+        return { text: b.textContent.trim(), top: r.top, bottom: r.bottom };
+      });
       return {
         headOverflow: head.scrollWidth > head.clientWidth + 2,
         barFont: parseFloat(getComputedStyle(document.querySelector('#head a.place')).fontSize),
         bodyFont: parseFloat(getComputedStyle(document.querySelector('.page.reader .blk')).fontSize),
+        clippedFoot: footBtns.filter(b => b.bottom > window.innerHeight + 1 || b.top < 0),
+        footCount: footBtns.length,
       };
     });
     ok(!after.headOverflow, 'Top bar overflowed horizontally at 200% text size: ' + JSON.stringify(after));
     ok(after.barFont >= before.barFont * 1.4, `Expected top bar text to scale at 200%: ${before.barFont} -> ${after.barFont}`);
-    ok(after.bodyFont >= before.bodyFont * 1.8, `Expected Reader text to double at 200%: ${before.bodyFont} -> ${after.bodyFont}`);
+    ok(after.bodyFont >= before.bodyFont * 1.8, `Expected Reader text to scale at 200%: ${before.bodyFont} -> ${after.bodyFont}`);
+    ok(after.footCount >= 4 && after.clippedFoot.length === 0, 'Reader foot buttons clipped at 200%: ' + JSON.stringify(after.clippedFoot));
+
+    // Studio foot buttons must also stay unclipped at 200%
+    await page.evaluate(id => { location.hash = `#studio/${id}/01`; }, msId);
+    await page.waitForSelector('.writing-page .cm-content', { timeout: 6000 });
+    await page.waitForTimeout(250);
+    const studioFoot = await page.evaluate(() => {
+      const footBtns = [...document.querySelectorAll('.read-foot button')].filter(b => b.getClientRects().length).map(b => {
+        const r = b.getBoundingClientRect();
+        return { text: b.textContent.trim(), top: r.top, bottom: r.bottom };
+      });
+      return { count: footBtns.length, clipped: footBtns.filter(b => b.bottom > window.innerHeight + 1 || b.top < 0) };
+    });
+    ok(studioFoot.count >= 4 && studioFoot.clipped.length === 0, 'Studio foot buttons clipped at 200%: ' + JSON.stringify(studioFoot.clipped));
+
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; window.dispatchEvent(new Event('resize')); });
   });
 
   await runner.check('forced-colors: active hides #ornament and highlights marked text with Mark system colors', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${ch1}`, { waitUntil: 'load' });
+    await page.waitForSelector('mark.hl', { timeout: 6000 });
     await page.emulateMedia({ forcedColors: 'active' });
     await page.waitForTimeout(100);
     const hc = await page.evaluate(() => {
