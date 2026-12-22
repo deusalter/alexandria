@@ -5,6 +5,7 @@ import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { match, rowsFrom } from './find-source.js';
 import { KINDS, kindOf, makeEntry, missingIn, wordsOf } from './entry.js';
+import { loadSourceQuotations, renderSourceQuotations } from './copy-quote.js';
 
 const DOI = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/\S+)$/i, ISBN = /^(?:isbn(?:-?1[03])?[:\s-]*)?((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dxX])$/i;
 const REFS = /^\s*(?:@\w+\s*\{|TY {2}-|\[\s*\{|\{\s*")/, STORE = '/api/scholar/sources';
@@ -80,7 +81,16 @@ export function makeSources(given) {
     for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
     const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id)));
     acts.querySelector('.src-kind').addEventListener('focusin', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
-    it.el.classList.add('open'); it.el.append(h('div', { class: 'src-open' }, entry.el, acts)); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
+    const box = h('div', { class: 'src-open' }, entry.el, acts);
+    it.el.classList.add('open'); it.el.append(box); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
+    if (s !== draft) {
+      const mine = turn;
+      loadSourceQuotations(o.api, s).then((qs) => {
+        if (dead || mine !== turn || chosen !== it.id || !box.isConnected) return;
+        const listEl = renderSourceQuotations(qs, { source: s, api: o.api, store: o.store, A: o.A, style: o.style, say: o.say });
+        if (listEl) { box.append(listEl); near(it.el); }
+      });
+    }
   }
   // A part that is kept changes its own row and nothing else: the list is not drawn anew under your hands.
   async function mend(id, what) {
@@ -119,7 +129,7 @@ export function makeSources(given) {
   async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'skip' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
   async function bring(files) {
     for (const f of files) try {
-      if (/\.csl$/i.test(f.name)) { const { style } = await o.api('POST', '/api/scholar/styles', { xml: await f.text(), filename: f.name }); await o.restyled?.(style.id); draw(chosen); if (!o.restyled) o.say((style.title || style.name || f.name) + ' added.'); }
+      if (/\.csl$/i.test(f.name)) { const { style } = await o.api('POST', '/api/scholar/styles', { xml: await f.text(), filename: f.name }); await o.restyled?.(style.id); draw(chosen); if (!o.restyled || o.page) o.say((style.title || style.name || f.name) + ' added.'); }
       else if (/\.zip$/i.test(f.name)) { const r = await o.api('POST', '/api/scholar/import?onDuplicate=skip', f, { raw: true, headers: { 'Content-Type': 'application/zip' } }); await load(); await o.changed(); draw(); told(r); }
       else await paste(await f.text(), f.name);
     } catch (e) { o.say(`${f.name} could not be read. ${e.message}`); }

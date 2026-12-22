@@ -10,11 +10,11 @@ const DEFAULT = 'chicago-note-bibliography';
 export function makeDesk(room) {
   let style = null; const { api } = room;
   const now = () => style ?? (room.meta().style || DEFAULT);
-  const restyle = (id) => { style = id; citing.ask(0); room.patch({ style: id }).catch(() => room.say('The style could not be kept.')); };
+  const restyle = (id) => { style = id; room.store?.set?.('citation.style', id); citing.ask(0); room.patch({ style: id }).catch(() => room.say('The style could not be kept.')); };
   const citing = makeCiting({ ...room, style: now, setStyle: restyle, openBook: (workId, end) => { if (!quoting.after(end)) room.readAt(workId); }, mend: (key) => room.open('sources', key), onPrinted: () => { room.printed(); sources.draw(); } });
   const quoting = makeQuoting({ ...room, taken: () => citing.again() });
   const sources = makeSources({
-    host: room.root, A: room.A, api, width: room.width, say: room.say, onClose: room.closed,
+    host: room.root, A: room.A, api, store: room.store, width: room.width, say: room.say, onClose: room.closed,
     style: now, styles: () => citing.styles.map((s) => ({ id: s.id, name: nameOfStyle(s) })), restyle, restyled: async (id) => { await citing.learnStyles(); restyle(id); },
     works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), changed: citing.again,
   });

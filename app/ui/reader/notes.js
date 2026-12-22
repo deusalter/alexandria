@@ -177,6 +177,8 @@ export function makeNotes(o) {
   let held = null;                                    // the mark the bar is about, when it is not about a selection
   const word = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
   const third = (sel) => ctx.quote ? word('Quote', 'Q', () => quote(sel?.())) : word('Ask', 'A', () => ask(sel?.()));   // beside a manuscript, words are quoted into it
+  const extra = (selFn, page, rect) => (ctx.selectionActions?.({ page, sel: selFn, rect, host, say: o.say, hide }) || [])
+    .map((a) => word(a.label, a.key || null, () => { const s = selFn(); if (s) a.run({ sel: s, page, rect, host, say: o.say, hide }); }));
   function show(rect, words) {
     bar.replaceChildren(...words); bar.hidden = false;
     const r = host.getBoundingClientRect(), w = bar.offsetWidth, x = Math.max(8 + w / 2, Math.min(r.width - w / 2 - 8, rect.left - r.left + rect.width / 2)), above = rect.top - r.top - bar.offsetHeight - 8;
@@ -190,8 +192,8 @@ export function makeNotes(o) {
     if (!s.rangeCount || s.isCollapsed || n?.closest(EDIT) || !n?.closest('.column')) { if (!held) hide(); return; }
     const sel = current(); if (!sel) return hide();
     held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
-    const first = rangeOf(part.el, part.start, part.end).getClientRects()[0]; show(first || sel.range.getBoundingClientRect(), [
-      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy())]);
+    const first = rangeOf(part.el, part.start, part.end).getClientRects()[0], rect = first || sel.range.getBoundingClientRect(); show(rect, [
+      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy()), ...extra(() => current(), page, rect)]);
   }
   on(host, 'pointerdown', (e) => { if (!bar.contains(e.target)) { hide(); dragging = !!e.target.closest?.('.column'); } });
   on(window, 'pointerup', () => { if (dragging) { dragging = false; setTimeout(over); } });
@@ -205,7 +207,7 @@ export function makeNotes(o) {
     if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it.open = true; flow().settle(page); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m;
     const sel = () => { const b = page.blocks.get(m.block).el; return { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote: m.quote || b._text.slice(m.start, m.end) }], range: rangeOf(b, m.start, m.end), quote: b._text.slice(m.start, m.end) }; };
-    show(el.getClientRects()[0], [word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), word('Remove', null, () => { hide(); remove(page, m); })]);
+    const rect = el.getClientRects()[0]; show(rect, [word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----

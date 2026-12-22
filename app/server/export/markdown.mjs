@@ -10,7 +10,14 @@ import {
   parseAuthorField,
   stripHtmlComments,
 } from './markdown-ast.mjs';
-import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
+import {
+  cslRunsToInlines,
+  loadScholarSourcesMap,
+  normalizeCitationStyleId,
+  prepareManuscriptCitations,
+} from './scholar-citations.mjs';
+import { renderManuscriptCitationsSync } from '../scholar/citations.mjs';
+import { getStyleXml } from '../scholar/styles.mjs';
 import { isPartHeading } from './draft-import.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -397,25 +404,101 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   };
 }
 
+function cslRunsToHtml(runs) {
+  let out = '';
+  for (const run of runs || []) {
+    const raw = String(run?.text ?? '');
+    if (!raw) continue;
+    let frag = escapeXml(raw);
+    if (run.italic && run.bold) frag = `<strong><em>${frag}</em></strong>`;
+    else if (run.italic) frag = `<em>${frag}</em>`;
+    else if (run.bold) frag = `<strong>${frag}</strong>`;
+    if (run.smallCaps) frag = `<span style="font-variant-caps:small-caps">${frag}</span>`;
+    if (run.superscript) frag = `<sup>${frag}</sup>`;
+    out += frag;
+  }
+  return out;
+}
+
+function buildIssuedFromYear(year, yearLabel) {
+  if (typeof year === 'number' && Number.isFinite(year)) {
+    return { 'date-parts': [[year]] };
+  }
+  const s = String(yearLabel || year || '').trim();
+  if (!s) return undefined;
+  const bc = /^(\d{1,4})\s*(?:BC|BCE)$/i.exec(s);
+  if (bc) return { 'date-parts': [[-Number(bc[1])]] };
+  const yr = /^(-?\d{1,4})$/.exec(s);
+  if (yr) return { 'date-parts': [[Number(yr[1])]] };
+  return { raw: s };
+}
+
+function formatCslNamesPlain(list) {
+  if (!Array.isArray(list) || !list.length) return '';
+  return list
+    .map((n) => (n.literal ? n.literal : [n.given, n.family].filter(Boolean).join(' ')))
+    .filter(Boolean)
+    .join(', ');
+}
+
+function buildSynthesizedCslRecord(source, citeKey) {
+  const rec = {
+    id: citeKey,
+    type: 'book',
+  };
+  if (source.title) rec.title = source.title;
+  if (String(source.author || '').trim()) {
+    const authors = parseAuthorField(source.author);
+    if (authors.length) rec.author = authors;
+  }
+  if (String(source.translator || '').trim()) {
+    const translators = parseAuthorField(source.translator);
+    if (translators.length) rec.translator = translators;
+  }
+  const issued = buildIssuedFromYear(source.year, source.yearLabel);
+  if (issued) rec.issued = issued;
+  if (source.publisher) rec.publisher = source.publisher;
+  return rec;
+}
+
 /**
- * Resolve work/text/block metadata from an archive for passage citation formatting.
+ * Resolve work/text/block/source metadata from an archive for passage citation formatting.
  */
 async function resolvePassageSource(archiveDir, params) {
   const source = {
+    sourceId: params.sourceId || null,
     workId: params.workId || null,
     textId: params.textId || null,
     blockId: params.blockId || null,
     title: params.title || '',
     author: params.author || '',
     translator: params.translator || '',
+    publisher: params.publisher || '',
     year: params.year ?? null,
     yearLabel: params.yearLabel || '',
     chapter: params.chapter || '',
     locator: params.locator || '',
     quote: typeof params.quote === 'string' ? params.quote : '',
+    cslRecord: null,
   };
 
   if (!archiveDir) return source;
+
+  const sourcesMap = await loadScholarSourcesMap(archiveDir);
+
+  if (source.sourceId && sourcesMap.has(source.sourceId)) {
+    const rec = sourcesMap.get(source.sourceId);
+    source.cslRecord = rec;
+    if (!source.workId && rec['x-alexandria']?.workId) {
+      source.workId = rec['x-alexandria'].workId;
+    }
+    if (!source.title && rec.title) source.title = String(rec.title);
+    if (!source.author && rec.author) source.author = formatCslNamesPlain(rec.author);
+    if (!source.translator && rec.translator) source.translator = formatCslNamesPlain(rec.translator);
+    if (source.year == null && rec.issued?.['date-parts']?.[0]?.[0] != null) {
+      source.year = rec.issued['date-parts'][0][0];
+    }
+  }
 
   // Derive textId from blockId (e.g. `t-moby-dick-42:1` -> `t-moby-dick-42`) before looking up workId.
   if (!source.textId && source.blockId && source.blockId.includes(':')) {
@@ -449,12 +532,23 @@ async function resolvePassageSource(archiveDir, params) {
 
   if (workId && /^[a-z0-9][a-z0-9._-]*$/i.test(workId) && !workId.includes('..')) {
     source.workId = workId;
+    if (!source.cslRecord) {
+      for (const rec of sourcesMap.values()) {
+        if (rec['x-alexandria']?.workId === workId) {
+          source.cslRecord = rec;
+          source.sourceId = rec.id;
+          break;
+        }
+      }
+    }
+
     const bookDir = safeResolve(archiveDir, 'books', workId);
     const meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
     if (meta) {
       if (!source.title) source.title = meta.title || '';
       if (!source.author) source.author = meta.author || '';
       if (!source.translator) source.translator = meta.translator || '';
+      if (!source.publisher) source.publisher = meta.publisher || '';
       if (source.year == null && meta.year != null) source.year = meta.year;
       if (!source.yearLabel && meta.yearLabel) source.yearLabel = meta.yearLabel;
     }
@@ -473,11 +567,26 @@ async function resolvePassageSource(archiveDir, params) {
             if (source.blockId && Array.isArray(ch.blocks)) {
               const block = ch.blocks.find((b) => b && (b.id === source.blockId || String(b.n) === String(source.blockId)));
               if (block) {
-                if (!source.quote && typeof block.text === 'string') {
-                  source.quote = block.text;
+                if (!source.quote) {
+                  if (typeof block.text === 'string') {
+                    source.quote = block.text;
+                  } else if (Array.isArray(block.lines)) {
+                    source.quote = block.lines
+                      .map((l) => (typeof l === 'string' ? l : String(l?.text || '')))
+                      .join('\n');
+                  }
                 }
-                if (!source.locator && block.n != null) {
-                  source.locator = `\u00B6${block.n}`;
+                if (!source.locator) {
+                  const startOffset = typeof params.start === 'number' && Number.isFinite(params.start) ? params.start : 0;
+                  const pb = Array.isArray(block.pageBreaks)
+                    ? block.pageBreaks.findLast((x) => x && x.offset <= startOffset)
+                    : null;
+                  const printedPage = pb?.pageLabel || (pb?.page ? String(pb.page) : '') || block.pageLabel || (block.page ? String(block.page) : '');
+                  if (printedPage) {
+                    source.locator = `p. ${printedPage}`;
+                  } else if (block.n != null) {
+                    source.locator = `\u00B6${block.n}`;
+                  }
                 }
               }
             }
@@ -492,8 +601,9 @@ async function resolvePassageSource(archiveDir, params) {
 }
 
 /**
- * Copy a passage with its citation in Chicago, MLA, APA, or Plain style,
- * returning plain text, Markdown, HTML, and Pandoc/CSL citation key.
+ * Copy a passage with its citation using `server/scholar`'s CSL citation engine (built-in
+ * styles or user-added `.csl` styles, plus `plain`), returning plain text, Markdown, rich
+ * HTML, and Pandoc/CSL citation key.
  */
 export async function formatPassageCitation(archiveDir, params = {}) {
   if (!params || typeof params !== 'object') {
@@ -502,7 +612,7 @@ export async function formatPassageCitation(archiveDir, params = {}) {
     throw err;
   }
 
-  const style = ['chicago', 'mla', 'apa', 'plain'].includes(params.style) ? params.style : 'chicago';
+  const rawStyle = typeof params.style === 'string' ? params.style.trim() : '';
   const source = await resolvePassageSource(archiveDir, params);
 
   const quote = String(source.quote || '').trim();
@@ -514,81 +624,73 @@ export async function formatPassageCitation(archiveDir, params = {}) {
 
   const author = String(source.author || '').trim();
   const title = String(source.title || '').trim();
-  const year = source.yearLabel || (source.year != null ? (source.year < 0 ? `${-source.year} BC` : String(source.year)) : '');
   const chapter = String(source.chapter || '').trim();
   const locator = String(source.locator || '').trim();
-  const translator = String(source.translator || '').trim();
 
-  const parsedAuthors = parseAuthorField(author);
-  const surname = parsedAuthors[0]?.family || parsedAuthors[0]?.literal || author;
+  const citeKey = source.cslRecord?.id || (source.workId ? source.workId.replace(/^w-/, '') : slugify(title || author, 'source'));
+  const locSpec = [chapter && !locator ? chapter : '', locator].filter(Boolean).join(', ');
+  const citeTag = locSpec ? `[@${citeKey}, ${locSpec}]` : `[@${citeKey}]`;
 
+  let style = rawStyle === 'plain' ? 'plain' : '';
   let citationPlain = '';
   let citationMd = '';
   let citationHtml = '';
+  let isParenthetical = false;
 
-  if (style === 'mla') {
-    const locParts = [surname, locator || chapter].filter(Boolean).join(' ');
-    citationPlain = locParts ? `(${locParts})` : (title ? `(${title})` : '');
-    citationMd = citationPlain;
-    citationHtml = escapeXml(citationPlain);
-  } else if (style === 'apa') {
-    const parts = [];
-    if (surname) parts.push(surname);
-    if (year) parts.push(year);
-    if (locator) parts.push(locator);
-    else if (chapter) parts.push(chapter);
-    citationPlain = parts.length ? `(${parts.join(', ')})` : '';
-    citationMd = citationPlain;
-    citationHtml = escapeXml(citationPlain);
-  } else if (style === 'plain') {
+  if (style === 'plain') {
     const parts = [author, title, chapter, locator].filter(Boolean);
     citationPlain = parts.join(', ');
     citationMd = citationPlain;
     citationHtml = escapeXml(citationPlain);
   } else {
-    // Chicago humanities citation
-    const plainParts = [];
-    const mdParts = [];
-    const htmlParts = [];
-    if (author) {
-      plainParts.push(author);
-      mdParts.push(author);
-      htmlParts.push(escapeXml(author));
+    let defaultStyle = '';
+    if (archiveDir && params.manuscriptId && /^[a-z0-9][a-z0-9._-]*$/i.test(String(params.manuscriptId))) {
+      const msMeta = await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', String(params.manuscriptId), 'manuscript.json'), null);
+      if (msMeta?.style) defaultStyle = String(msMeta.style);
     }
-    if (title) {
-      const yearPart = year ? ` (${year})` : '';
-      plainParts.push(`${title}${yearPart}`);
-      mdParts.push(`*${title}*${yearPart}`);
-      htmlParts.push(`<em>${escapeXml(title)}</em>${escapeXml(yearPart)}`);
+    let styleId = normalizeCitationStyleId(rawStyle, defaultStyle);
+    let styleXml;
+    try {
+      ({ xml: styleXml } = await getStyleXml(archiveDir, styleId));
+    } catch {
+      styleId = 'chicago-note-bibliography';
+      ({ xml: styleXml } = await getStyleXml(archiveDir, styleId));
     }
-    if (translator) {
-      plainParts.push(`trans. ${translator}`);
-      mdParts.push(`trans. ${translator}`);
-      htmlParts.push(`trans. ${escapeXml(translator)}`);
-    }
-    if (chapter) {
-      plainParts.push(`\u201C${chapter}\u201D`);
-      mdParts.push(`\u201C${chapter}\u201D`);
-      htmlParts.push(`\u201C${escapeXml(chapter)}\u201D`);
-    }
-    if (locator) {
-      plainParts.push(locator);
-      mdParts.push(locator);
-      htmlParts.push(escapeXml(locator));
-    }
-    citationPlain = plainParts.join(', ');
-    citationMd = mdParts.join(', ');
-    citationHtml = htmlParts.join(', ');
-  }
+    style = styleId;
 
-  const citeKey = source.workId ? source.workId.replace(/^w-/, '') : slugify(title || author, 'source');
-  const locSpec = [chapter && !locator ? chapter : '', locator].filter(Boolean).join(', ');
-  const citeTag = locSpec ? `[@${citeKey}, ${locSpec}]` : `[@${citeKey}]`;
+    const cslRecord = source.cslRecord || buildSynthesizedCslRecord(source, citeKey);
+    const rawLocatorExpr = locator
+      ? locator
+      : chapter
+        ? `ch. ${chapter}`
+        : '';
+    const locatorExpr = rawLocatorExpr.replace(/[\[\]\r\n]+/g, ' ').trim();
+    const citeExpr = locatorExpr ? `[@${cslRecord.id}, ${locatorExpr}]` : `[@${cslRecord.id}]`;
+
+    const rendered = renderManuscriptCitationsSync(citeExpr, {
+      sources: new Map([[cslRecord.id, cslRecord]]),
+      styleId,
+      styleXml,
+    });
+    const first = rendered.citations?.[0];
+    if (first && !first.missing) {
+      const isNote = first.note != null;
+      const runs = isNote ? (first.noteRuns || first.runs || []) : (first.runs || []);
+      citationPlain = (isNote ? first.note : first.text) || '';
+      citationMd = inlinesToMarkdown(cslRunsToInlines(runs));
+      citationHtml = cslRunsToHtml(runs);
+      isParenthetical = !isNote && /^\s*\(/.test(citationPlain);
+    } else {
+      const parts = [author, title, chapter, locator].filter(Boolean);
+      citationPlain = parts.join(', ');
+      citationMd = citationPlain;
+      citationHtml = escapeXml(citationPlain);
+    }
+  }
 
   const alreadyOpensQuote = /^[\u201C\u2018"]/.test(quote);
   const wrappedQuote = alreadyOpensQuote ? quote : `\u201C${quote}\u201D`;
 
-  const isParenthetical = style === 'mla' || style === 'apa';
   const text = isParenthetical
     ? `${wrappedQuote} ${citationPlain}`.trim()
     : (citationPlain ? `${wrappedQuote} \u2014 ${citationPlain}` : wrappedQuote);
@@ -601,7 +703,7 @@ export async function formatPassageCitation(archiveDir, params = {}) {
   });
   const quotedMdLines = mdParas.join('\n>\n');
   const markdown = citationMd
-    ? `${quotedMdLines}\n>\n> \u2014 ${citationMd}`
+    ? (isParenthetical ? `${quotedMdLines}\n>\n> ${citationMd}` : `${quotedMdLines}\n>\n> \u2014 ${citationMd}`)
     : quotedMdLines;
 
   const quoteParas = quote
@@ -612,9 +714,10 @@ export async function formatPassageCitation(archiveDir, params = {}) {
     source.workId ? ` data-work="${escapeXml(source.workId)}"` : '',
     source.textId ? ` data-text="${escapeXml(source.textId)}"` : '',
     source.blockId ? ` data-block="${escapeXml(source.blockId)}"` : '',
+    source.sourceId ? ` data-source="${escapeXml(source.sourceId)}"` : '',
   ].join('');
   const html = citationHtml
-    ? `<figure class="citation-quote"${attrs}><blockquote>${quoteParas}</blockquote><figcaption>${citationHtml}</figcaption></figure>`
+    ? `<figure class="citation-quote"${attrs}><blockquote>${quoteParas}</blockquote><figcaption>${isParenthetical ? citationHtml : `\u2014 ${citationHtml}`}</figcaption></figure>`
     : `<blockquote${attrs}>${quoteParas}</blockquote>`;
 
   return {
@@ -626,6 +729,7 @@ export async function formatPassageCitation(archiveDir, params = {}) {
     markdown,
     html,
     source: {
+      sourceId: source.sourceId,
       workId: source.workId,
       textId: source.textId,
       blockId: source.blockId,
