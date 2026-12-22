@@ -3,7 +3,7 @@
 import { addingLine, chooseFiles } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { h } from '../dom.js';
-import { toast } from '../pieces.js';
+import { announce, toast } from '../pieces.js';
 import { openTarget, redraw, replace } from '../router.js';
 import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
@@ -15,10 +15,15 @@ const added = new Map();  // name → the book it became, for a page drawn while
 let last = null;          // the one you chose last: still chosen when the page is drawn again
 let changed = null;       // draws the ten, while they are shown
 
+/** Said, unless the button you pressed says it: its name is what is happening to the book. */
+const tell = (books, words) => { const at = document.activeElement; if (books.length > 1 || !at?.matches('.lib-act') || !at.ariaLabel.endsWith(books[0].title)) announce(words); };
+
 async function add(books) {
-  const wanted = books.filter(b => !b.workId && !adding.has(b.name));
+  const wanted = books.filter(b => !b.workId && !adding.has(b.name)), what = wanted.length > 1 ? `${wanted.length} books` : wanted[0]?.title;
+  if (!wanted.length) return;
   wanted.forEach(b => adding.add(b.name));
   if (changed) changed();
+  tell(wanted, `Adding ${what}.`);
   let failed = 0, why = '';
   for (const b of wanted) {
     try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); } catch (e) { failed++; why = e.message; adding.delete(b.name); }
@@ -27,7 +32,7 @@ async function add(books) {
   if (failed < wanted.length) try { await refresh(); } catch (e) { toast(e.message); }
   wanted.forEach(b => adding.delete(b.name));
   if (failed) toast((wanted.length > 1 ? `${failed} not added. ` : '') + why, 6000);
-  if (changed) changed();
+  if (changed) { changed(); if (!failed) tell(wanted, `${what} added to your books.`); }
   else if (state.route.surface === 'library') redraw();
   else if (!failed) toast(`${wanted.length} added to your books.`);
 }
@@ -42,7 +47,7 @@ function plain(el, ctx) {
 
 /** fitTitle(strip): sets the title there as large as it can be. */
 export function mountClassics(page, app, fitTitle) {
-  let books = [], ctx = null, gone = false, drawn = '';
+  let books = [], ctx = null, gone = false, drawn = '', hand = '';
   const all = h('button', { type: 'button', class: 'word', onclick: () => add(books) });
   const shelf = h('div', { class: 'shelf' });
   const strip = h('section', { class: 'lib-hand lib-start' });
@@ -60,15 +65,16 @@ export function mountClassics(page, app, fitTitle) {
     // The books you add stand here beside the others for as long as you stay.
     if (A.works.length && state.route.hash === '#library') replace('#library/classics');
     const b = chosen(), left = books.filter(x => x.offered), mine = A.works.length > 0, busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
-    all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.disabled = left.every(x => adding.has(x.name));
+    const pressed = at === all; all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.setAttribute('aria-disabled', left.every(x => adding.has(x.name))); if (pressed && all.hidden) shelf.focus({ preventScroll: true });
     // At first your own books are the main act. Once there is a book, everything stands where it does in the Library.
     strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[1]) lead.append(...own('Add books', 'word').reverse());
-    strip.replaceChildren(
+    const inHand = JSON.stringify([b.id, b.title, b.author, b.translator, b.yearLabel, !!here(b), busy, mine]), same = inHand === hand; hand = inHand; // drawn again only when it says something else, or its button is said twice
+    if (!same) strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.yearLabel)),
       h('div', { class: 'lib-go' }, h('button', { type: 'button', class: (here(b) || mine ? 'primary' : 'word') + ' lib-act', 'aria-disabled': busy ? 'true' : null, 'aria-label': (here(b) ? 'Read ' : busy ? 'Adding ' : 'Add ') + b.title, onclick: () => act(b.id) }, here(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
       ...(mine ? [] : [h('div', { class: 'lib-own' }, own('Add your own', 'primary'))]));
     fitTitle(strip);
-    if (held) (held === 'act' ? page.querySelector('.lib-act') : [...page.querySelectorAll('.lib-do > *, .lib-own > *')].find(x => x.textContent === held) || page.querySelector('.lib-import')).focus();
+    if (held && !same) (held === 'act' ? page.querySelector('.lib-act') : [...page.querySelectorAll('.lib-do > *, .lib-own > *')].find(x => x.textContent === held) || page.querySelector('.lib-import')).focus();
     const now = books.map(b => (b.offered ? 0 : here(b) ? 2 : 1)).join(''); if (now !== drawn) { drawn = now; ctx = { ...ctx, all: [...books], works: [...books] }; } // another list, so that a shelf draws its books again
     shelf._update(ctx);
     said.point();
@@ -76,12 +82,15 @@ export function mountClassics(page, app, fitTitle) {
   changed = draw;
   const said = shelfSaid(shelf, 'Ten classics', () => ({ id: ctx?.selected, ids: books.map(b => b.id), more: ctx && [chosen().yearLabel, here(chosen()) ? 'in your books' : ''].filter(Boolean).join(', ') }));
 
+  // What came to the archive meanwhile is drawn on the page that is here, so that the focus stays where it is.
+  const learn = got => { for (const b of got.books) if (b.workId) added.set(b.name, b.workId); else if (!adding.has(b.name)) added.delete(b.name); }; // removed since
+  const follow = () => { if (ctx && !adding.size) api('GET', '/api/starters').then(got => { if (gone) return; learn(got); books.forEach(b => { b.workId = null; }); draw(); }, () => {}); };
   api('GET', '/api/starters').then(got => {
     if (gone) return;
-    for (const b of got.books) if (!b.workId && !adding.has(b.name)) added.delete(b.name); // removed since
+    learn(got);
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
     ctx = { all: books, works: books, groups: [{ name: '', ids: books.map(b => b.id) }], selected: (books.find(b => b.id === last) || books[0]).id, still: true, bare: true, matches: null,
-      select(id) { const other = id !== ctx.selected; ctx.selected = last = id; draw(); if (other) said.told(chosen().title); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
+      select(id) { const other = id !== ctx.selected; ctx.selected = last = id; draw(); if (other) said.told(chosen().title, chosen().author); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plain); else plain(shelf, ctx);
     draw();
   }).catch(e => { if (!gone) toast(e.message); });
@@ -95,5 +104,5 @@ export function mountClassics(page, app, fitTitle) {
   app.onKey(['Home'], () => { if (ctx) ctx.select(books[0].id); });
   app.onKey(['End'], () => { if (ctx) ctx.select(books.at(-1).id); });
   app.onKey(['Enter'], () => { if (ctx) act(ctx.selected); });
-  return { destroy: () => { gone = true; line.leave(); said.stop(); if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };
+  return { follow, destroy: () => { gone = true; line.leave(); said.stop(); if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };
 }

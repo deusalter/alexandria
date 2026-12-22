@@ -57,7 +57,7 @@ function groupsOf(list, nameOf) {
 function plainShelf(el, ctx) {
   const list = h('div', { class: 'plain-shelf' });
   el._update = () => list.replaceChildren(...ctx.all.map(w => h('button', {
-    type: 'button', class: (w.id === ctx.selected ? 'on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
+    type: 'button', role: 'option', id: 'book-' + w.id, 'aria-selected': String(w.id === ctx.selected), class: (w.id === ctx.selected ? 'on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
     onclick: () => ctx.select(w.id), ondblclick: () => ctx.open(w.id) }, w.title || w.id)));
   el._update();
   el.append(list);
@@ -132,7 +132,7 @@ export function mount(main, r, app) {
   const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, matches: pulled,
-    select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) said.told([w.title, linesOf(w).by].filter(Boolean).join(', ')); },
+    select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) said.told(w.title || w.id, linesOf(w).by); },
     open(id) { const to = openTarget(id); if (to) app.go(to); },
     // The height there is for one row of books, and for a case of several, which leaves the book in hand a single line.
     room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: free - 92 * U() }; },

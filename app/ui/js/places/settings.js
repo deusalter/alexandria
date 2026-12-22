@@ -8,6 +8,7 @@ import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
 import { command, mayRead, sent } from './agents-see.js';
 import { putBack } from './details.js';
@@ -53,6 +54,7 @@ function look(host) {
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
   sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words))); }).catch(e => console.error(e));
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
+  const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const draw = () => {
     row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
     markChoice(row, state.theme); markChoice(light, followsComputer() ? 'computer' : state.light);
@@ -60,7 +62,7 @@ function look(host) {
   };
   roam(row, id => userSetTheme(id, { quiet: true }));
   draw();
-  host.append(row, lines(line('Light', light)));
+  host.append(row, lines(line('Light', light), line('Opens at', opens)));
   return on('theme', draw);
 }
 
@@ -303,7 +305,7 @@ export function mount(main, route, ctx) {
   const host = h('div', { class: 'set-part set-' + id });
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
     onclick: e => { e.preventDefault(); to(p); } }, name)));
-  main.append(h('div', { class: 'page settings even' }, nav, h('div', { class: 'scroller' }, host), h('h1', { class: 'sr-only' }, 'Settings')));
+  main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
   const stop = draw(host);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);

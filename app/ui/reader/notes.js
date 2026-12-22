@@ -274,7 +274,8 @@ export function makeNotes(o) {
     if (!sel) return; getSelection().removeAllRanges(); hide();
     const made = [];
     for (const part of sel.parts) { const page = pageOf(part.el); if (same(page, part)) continue; const m = make(page, part); made.push([page, m]); flow().settle(page); }
-    try { for (const [page, m] of made) await create(page, m, ''); } catch (e) { made.forEach(([page, m]) => m.draft && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
+    // One that is taken away while it is on its way waits for that: chain.
+    try { for (const [page, m] of made) { if (m.gone) continue; const sent = create(page, m, ''); m.chain = sent.catch(() => {}); await sent; } } catch (e) { made.forEach(([page, m]) => m.draft && !m.gone && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
   }
   function note(sel = current()) {
     if (!sel) return; const part = sel.parts[0], page = pageOf(part.el); getSelection().removeAllRanges(); hide();

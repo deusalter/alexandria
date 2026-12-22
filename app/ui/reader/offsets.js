@@ -89,13 +89,15 @@ export function sentenceAt(text, at) {
 }
 
 // The sentences of a block, in order. "Mr." and an initial do not end one, nor does “Here?” when "he asked" follows. from: where the space before it begins.
-const SHORT = /(?:^|[\s(“‘"'—-])(?:Mrs?|Ms|Messrs|Mme|Mlle|Dr|St|Prof|Rev|Hon|Capt|Col|Gen|Lt|Sgt|[A-HJ-Z])\.\s*$/;
+// “Plan B. Then we left.”: after a single letter, a word that begins sentences and no names begins one.
+const SHORT = /(?:^|[\s(“‘"'—-])(?:Mrs?|Ms|Messrs|Mme|Mlle|Dr|St|Prof|Rev|Hon|Capt|Col|Gen|Lt|Sgt)\.\s*$/, LETTER = /(?:^|[\s(“‘"'—-])[A-HJ-Z]\.\s*$/;
+const BEGINS = /^[“‘"'(—\s]*(?:The|An?|Then|There|Th[ei]se|Th[ai]t|This|Those|He|She|It|They|We|You|I|His|Her|Its|Their|My|Our|Your|But|And|Or|So|Yet|For|Nor|If|When|While|Where|Who|What|Why|How|As|At|By|In|On|To|From|With|After|Before|Now|No|Not|Yes)\b(?!\.)/;
 export function sentences(text) {
-  const out = []; let joined = false;
+  const out = []; let joined = false, letter = false;
   for (const { index, segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text)) {
     const start = index + segment.length - segment.trimStart().length, end = index + segment.trimEnd().length;
-    if (out.length && (joined || /^\p{Ll}/u.test(segment.trimStart()))) out.at(-1).end = Math.max(end, out.at(-1).end); else if (end > start) out.push({ from: index, start, end });
-    joined = !!out.length && SHORT.test(segment);
+    if (out.length && (joined || (letter && !BEGINS.test(segment)) || /^\p{Ll}/u.test(segment.trimStart()))) out.at(-1).end = Math.max(end, out.at(-1).end); else if (end > start) out.push({ from: index, start, end });
+    joined = !!out.length && SHORT.test(segment); letter = !!out.length && LETTER.test(segment);
   }
   return out;
 }

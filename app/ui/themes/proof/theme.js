@@ -150,7 +150,7 @@ kit.registerTheme({
         title: (w, h) => ({ wide: beside - 18, high: h * .72, leading: 1.1, lines: 5 }),
         draw(w, b, { u, night, size, name: nameOf }) {
           const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1;
-          const c = h('canvas', { class: 'p-plate', width: Math.round((b.w - beside * u) / dot), height: Math.round(b.h / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
+          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round((b.w - beside * u) / dot), height: Math.round(b.h / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
           if (!w.offered) {
             print(c, sheet(w.id, c.width, c.height), night);
             if (kit.hasPicture(w)) { const img = kit.picture(kit.coverOf(w), { onload: () => print(c, tonesOf(img, c.width, c.height), night) }); }
