@@ -94,7 +94,7 @@ export function known(id) {
 }
 
 // ---------- reading it again ----------
-let writes = 0;                  // notes changed here
+let writes = 0;                  // notes or conversations changed here
 let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
 
 /** Reads the archive again into the same A, so everything holding A sees what is new.
@@ -145,6 +145,20 @@ async function readAgain(changes, unless) {
   window.ALEXANDRIA = A;
   emit('archive:changed', { changes });
   return A;
+}
+
+/** Puts a server-saved conversation summary into A.summons at once (without turns, so reopening still fetches
+    live/full state from the server), and bumps writes so an older in-flight refresh() re-reads instead of reverting it. */
+export function putSummons(id, summons) {
+  if (!id || !summons) return;
+  writes++;
+  const have = A.get(id);
+  if (have) Object.assign(have, summons);
+  else {
+    if (!Array.isArray(A.summons)) A.summons = [];
+    A.summons.push({ id, ...summons });
+    A.reindex();
+  }
 }
 
 /** Puts a note the server has just written, or with null takes one it has removed, without reading the archive again. */

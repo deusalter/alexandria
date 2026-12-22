@@ -143,6 +143,9 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
     anchor,
     threadId,
     place,
+    replyToTurnId,
+    retry,
+    retryTurnId,
   });
   if (!preflight.allowed) {
     sendJson(res, 403, { error: preflight.blockedReason || 'This item is marked never to be sent to agents.' });

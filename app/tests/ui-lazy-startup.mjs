@@ -68,7 +68,7 @@ try {
   });
   await first.ctx.close();
 
-  const screens = ['library', `reader/${work}`, 'studio', 'human-memory', 'agent-memory', 'discovery', 'graph', // side by side needs an agent's table: ui-arrange opens it
+  const screens = ['library', 'morning', `reader/${work}`, 'studio', 'human-memory', 'agent-memory', 'discovery', 'graph', // side by side needs an agent's table: ui-arrange opens it
     'settings', 'settings/agents', `export/${manuscript}`, 'bring-in', 'sources', `questions/${manuscript}`, 'versions/none'];
   await runner.check('every screen opened straight away has the sheets it needs', async () => {
     const bare = [];
