@@ -204,7 +204,20 @@ async function main() {
       const reConfirmed = (await reRightResp.json()).item;
       assert.equal(reConfirmed.reply.stance, 'right');
       assert.equal(reConfirmed.reply.text, '');
+      assert.equal(reConfirmed.rawStatus, 'confirmed-by-human');
       assert.ok(reConfirmed.replies.some((r) => r.text === verbatim), 'Prior reply must remain preserved in replies[]');
+
+      // DELETE + Undo on a confirmed entry preserves confirmed-by-human rawStatus
+      const delConf = await fetch(`${base}/api/agent-memory/${created.id}`, { method: 'DELETE' });
+      assert.equal(delConf.status, 200);
+      const undoConf = await fetch(`${base}/api/agent-memory/restore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: created.id }),
+      });
+      assert.equal(undoConf.status, 200);
+      const restoredConf = (await undoConf.json()).item;
+      assert.equal(restoredConf.rawStatus, 'confirmed-by-human', 'Undo after delete must preserve confirmed-by-human status');
 
       // Re-apply verbatim contested reply before testing delete + Undo restore
       await fetch(`${base}/api/agent-memory/${created.id}/reply`, {
@@ -246,7 +259,27 @@ async function main() {
       assert.equal((await (await fetch(`${base}/api/agent-memory?includeWithdrawn=1`)).json()).items.length, 1);
     });
 
-    await check('Routes: POST /api/agent-memory/read streams reading, claim, done and enforces privacy', async () => {
+    await check('Routes: POST /api/agent-memory/read streams reading, claim, done and enforces privacy on prior claims too', async () => {
+      // Seed one memory citing the private book and one public memory for codex.
+      await fetch(`${base}/api/agent-memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agent: 'codex',
+          claim: 'You study SECRET-CLAIM-9944 inside the private book.',
+          evidence: [{ ref: 't-private-1:1', workId: 'w-private', quote: 'SECRET-ROUTE-CANARY-8822', for: true }],
+        }),
+      });
+      await fetch(`${base}/api/agent-memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agent: 'codex',
+          claim: 'You keep brief morning notes before long drafts.',
+          evidence: [{ ref: 't-sea-log-1:1', quote: 'harbor mist rose at dawn', for: true }],
+        }),
+      });
+
       // Exclude private book before reading.
       await fetch(`${base}/api/privacy/exclusions`, {
         method: 'POST',
@@ -264,6 +297,12 @@ async function main() {
               about: 'you',
               sure: 0.72,
               evidence: [{ ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true }],
+            },
+            {
+              claim: 'One-letter quote claim should be rejected.',
+              about: 'you',
+              sure: 0.7,
+              evidence: [{ ref: 'a-001', quote: 'a', for: true }],
             },
             {
               claim: 'Fabricated claim with fake ref should be dropped.',
@@ -285,10 +324,25 @@ async function main() {
         const events = parseSseEvents(await resp.text());
         assert.ok(events.some((e) => e.event === 'reading' && typeof e.data.title === 'string'));
         const claimEvents = events.filter((e) => e.event === 'claim');
-        assert.equal(claimEvents.length, 1, 'Only grounded claim with real ref should be kept');
+        assert.equal(claimEvents.length, 1, 'Only grounded claim with real ref and real quote should be kept');
         assert.equal(claimEvents[0].data.item.agent, 'codex');
         assert.ok(events.some((e) => e.event === 'done' && e.data.added === 1));
         assert.ok(!capturedPrompt.includes('SECRET-ROUTE-CANARY-8822'));
+        assert.ok(!capturedPrompt.includes('SECRET-CLAIM-9944'), 'Excluded prior memory claim must not enter Read me prompt');
+        assert.ok(capturedPrompt.includes('You keep brief morning notes before long drafts.'));
+
+        // Outbound ledger must include the visible prior claim sent and omit the excluded one.
+        const outJson = await (await fetch(`${base}/api/privacy/outbound`)).json();
+        const readMeRec = outJson.records.find((r) => r.purpose === 'agent-memory:read');
+        assert.ok(readMeRec, 'Expected agent-memory:read outbound record');
+        assert.ok(
+          readMeRec.items.some((it) => it.text.includes('You keep brief morning notes')),
+          'Visible prior claim sent to Read me must be logged in outbound ledger'
+        );
+        assert.ok(
+          !JSON.stringify(readMeRec.items).includes('SECRET-CLAIM-9944'),
+          'Excluded prior claim must never appear in outbound sent items'
+        );
       } finally {
         resetConversationRunner();
       }
@@ -361,6 +415,16 @@ async function main() {
         // Missing conversation returns 404
         const missResp = await fetch(`${base}/api/conversations/s-999`);
         assert.equal(missResp.status, 404);
+
+        // Excluding the anchor book blocks POST /api/conversations/:id/crux with 403
+        await fetch(`${base}/api/privacy/exclusions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ref: 'w-sea-log', label: 'Sea Log' }),
+        });
+        const blockedCrux = await fetch(`${base}/api/conversations/s-01/crux`, { method: 'POST' });
+        assert.equal(blockedCrux.status, 403);
+        await fetch(`${base}/api/privacy/exclusions?ref=w-sea-log`, { method: 'DELETE' });
       } finally {
         resetConversationRunner();
       }

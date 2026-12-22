@@ -1069,9 +1069,11 @@ async function restoreFromTrashUnlocked(archiveDir, id, note) {
       ...snap.entry,
       id: cleanId,
       agent: agentId,
+      status: typeof snap.entry.rawStatus === 'string' && snap.entry.rawStatus ? snap.entry.rawStatus : snap.entry.status,
       updated: today,
       history: [...existingHistory, historyItem],
     };
+    delete next.rawStatus;
     if (Array.isArray(snap.entry.revisions) || kind !== 'hypothesis') {
       next.revisions = next.history;
     }
