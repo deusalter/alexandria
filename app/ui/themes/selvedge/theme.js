@@ -1128,17 +1128,6 @@ kit.registerTheme({
       bar.append(buildCatenarySVG(c, agent, wide, isNight));
     });
 
-    // 2. Your memory: continuous raspberry/marigold silk fringe along the top seam
-    if (ctx.surface === 'human-memory') {
-      const split = main.querySelector('.mem-split');
-      if (split && !split.querySelector('.sv-fringe-bar')) {
-        const fringe = document.createElement('div');
-        fringe.className = 'sv-fringe-bar';
-        fringe.setAttribute('aria-hidden', 'true');
-        split.prepend(fringe);
-      }
-    }
-
     // 3. Discoveries: greyscale-safe knot status glyphs on list rows & title
     if (ctx.surface === 'discovery') {
       main.querySelectorAll('.disc-list .dl').forEach(dl => {

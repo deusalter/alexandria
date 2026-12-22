@@ -888,8 +888,7 @@ html[data-theme=legenda][data-light=night] .conf .cn {
 }
 
 /* ------------------------------------------------------------------ Your memory (Book IV — tomato double-ruled ledger) */
-html[data-theme=legenda] .modes a,
-html[data-theme=legenda] .agent-switch a {
+html[data-theme=legenda] .modes a {
   font: 500 calc(10.5px * var(--ax-scale, 1))/1.2 var(--f-label);
   letter-spacing: .18em;
   text-transform: uppercase;
@@ -897,14 +896,6 @@ html[data-theme=legenda] .agent-switch a {
   color: var(--ink-soft);
 }
 html[data-theme=legenda] .modes a.on { color: var(--ink); }
-html[data-theme=legenda] .mem-split {
-  grid-template-columns: calc(380px * var(--ax-scale, 1)) 1fr;
-}
-html[data-theme=legenda] .mem-pane .entry { zoom: var(--ax-scale, 1); }
-html[data-theme=legenda] .page.you .mem-split { border-top: 1px solid var(--rule); }
-html[data-theme=legenda] .page.you .mem-index {
-  border-right: 3px double color-mix(in srgb, var(--lg-tomato) 62%, transparent);
-}
 html[data-theme=legenda] .yr {
   font: italic 400 calc(28px * var(--ax-scale, 1))/1.1 var(--f-display);
   letter-spacing: -.01em;
@@ -923,34 +914,17 @@ html[data-theme=legenda] .mi .md,
 html[data-theme=legenda] .mi .mk {
   font-size: calc(10.5px * var(--ax-scale, 1));
 }
-html[data-theme=legenda] .am-mi.st-refuted,
-html[data-theme=legenda] .am-mi.st-abandoned,
-html[data-theme=legenda] .am-mi.st-withdrawn {
-  opacity: 1;
-  color: var(--ink-soft);
-}
-html[data-theme=legenda] .am-mi.st-refuted .mt,
-html[data-theme=legenda] .am-mi.st-abandoned .mt,
-html[data-theme=legenda] .am-mi.st-withdrawn .mt {
-  text-decoration: line-through;
-  text-decoration-color: var(--rule);
-}
 @media (max-width: 1360px) {
-  html[data-theme=legenda] .mem-pane { padding: 34px 36px 80px; }
   html[data-theme=legenda] .disc-pane { padding: 28px 36px 80px; }
 }
 @media (max-width: 1120px) {
-  html[data-theme=legenda] .mem-split { grid-template-columns: 300px 1fr; }
   html[data-theme=legenda] .yr,
   html[data-theme=legenda] .mi,
   html[data-theme=legenda] .page.agents .yr.am-g,
   html[data-theme=legenda] .dl-h,
   html[data-theme=legenda] .dl { padding-left: 28px; }
-  html[data-theme=legenda] .mem-pane { padding: 28px 28px 80px; }
   html[data-theme=legenda] .disc-pane { padding: 24px 28px 80px; }
   html[data-theme=legenda] .dl.st-new::before { left: 12px; }
-  html[data-theme=legenda] .page.agents .mem-pane { padding: 22px 20px 80px; }
-  html[data-theme=legenda] .page.agents .am-entry { padding: 24px 22px 28px; }
   html[data-theme=legenda] .page.agents .where { padding: 18px 24px 14px; }
 }
 html[data-theme=legenda] .mi.on {
@@ -1077,44 +1051,6 @@ html[data-theme=legenda] .page.agents .where {
 html[data-theme=legenda] .page.agents .place-title {
   color: var(--am-head-ink);
 }
-html[data-theme=legenda] .page.agents .mem-split {
-  margin-top: 0;
-  border-top: 0;
-}
-html[data-theme=legenda] .page.agents .mem-index {
-  background-color: var(--am-idx-bg);
-  color: var(--am-idx-ink);
-  --soft: var(--am-idx-soft);
-  border-right: 3px double color-mix(in srgb, var(--am-a-lit) 66%, var(--am-idx-rule));
-}
-html[data-theme=legenda] .page.agents .agent-switch { align-items: flex-end; gap: calc(32px * var(--ax-scale, 1)); }
-html[data-theme=legenda] .page.agents .agent-switch .as {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  font: 500 calc(10.5px * var(--ax-scale, 1))/1.2 var(--f-label);
-  letter-spacing: .2em;
-  text-transform: uppercase;
-  padding-bottom: 4px;
-  opacity: 1;
-}
-html[data-theme=legenda] .page.agents .agent-switch .as.on { opacity: 1; }
-html[data-theme=legenda] .page.agents .agent-switch .as[data-agent=claude] { color: #FF88B8; }
-html[data-theme=legenda] .page.agents .agent-switch .as[data-agent=codex] { color: #5CE0B0; }
-html[data-theme=legenda] .page.agents .agent-switch .as[data-agent=antigravity] { color: #FFB56B; }
-html[data-theme=legenda] .page.agents .agent-switch .as::before {
-  content: "";
-  display: block;
-  width: calc(64px * var(--ax-scale, 1));
-  height: calc(18px * var(--ax-scale, 1));
-  background-repeat: no-repeat;
-  background-position: 0 50%;
-  background-size: auto calc(17px * var(--ax-scale, 1));
-}
-html[data-theme=legenda] .page.agents .agent-switch .as[data-agent=claude]::before { background-image: var(--lg-sig-claude-lit); }
-html[data-theme=legenda] .page.agents .agent-switch .as[data-agent=codex]::before { background-image: var(--lg-sig-codex-lit); }
-html[data-theme=legenda] .page.agents .agent-switch .as[data-agent=antigravity]::before { background-image: var(--lg-sig-antigravity-lit); }
 
 html[data-theme=legenda] .page.agents .yr.am-g {
   margin-top: 0;
@@ -1125,220 +1061,12 @@ html[data-theme=legenda] .page.agents .yr.am-g {
   border-bottom: 1px solid var(--am-idx-rule);
   padding: calc(16px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1));
 }
-html[data-theme=legenda] .page.agents .am-mi {
-  color: var(--am-idx-ink);
-  border-left: 3px solid transparent;
-}
-html[data-theme=legenda] .page.agents .am-mi .md,
-html[data-theme=legenda] .page.agents .am-mi .mk {
-  color: var(--am-idx-soft);
-}
-html[data-theme=legenda] .page.agents .am-mi:hover {
-  background: rgba(255, 255, 255, .05);
-}
-html[data-theme=legenda] .page.agents .am-mi.on {
-  background: color-mix(in srgb, var(--am-a-lit) 18%, var(--am-idx-bg));
-  border-left-color: var(--am-a-lit);
-  color: #F5F2EC;
-}
-html[data-theme=legenda] .page.agents .am-mi.on .md,
-html[data-theme=legenda] .page.agents .am-mi.on .mk {
-  color: #DDD6E4;
-}
-html[data-theme=legenda][data-light=night] .page.agents .am-mi.on .md,
-html[data-theme=legenda][data-light=night] .page.agents .am-mi.on .mk {
-  color: #CBE0EC;
-}
-html[data-theme=legenda] .page.agents .am-mi.st-refuted,
-html[data-theme=legenda] .page.agents .am-mi.st-abandoned,
-html[data-theme=legenda] .page.agents .am-mi.st-withdrawn {
-  opacity: 1;
-  color: var(--am-idx-soft);
-}
-html[data-theme=legenda] .page.agents .am-mi.st-refuted .mt,
-html[data-theme=legenda] .page.agents .am-mi.st-abandoned .mt,
-html[data-theme=legenda] .page.agents .am-mi.st-withdrawn .mt {
-  text-decoration: line-through;
-  text-decoration-color: var(--am-idx-soft);
-}
 
 /* Right reading room: pricked drafting board holding a double-bordered botanical specimen folio */
-html[data-theme=legenda] .page.agents .mem-pane {
-  background-color: var(--am-desk-bg);
-  background-image: radial-gradient(circle, var(--am-desk-dot) 1px, transparent 1px);
-  background-size: 22px 22px;
-  padding: calc(32px * var(--ax-scale, 1)) calc(42px * var(--ax-scale, 1)) calc(80px * var(--ax-scale, 1));
-}
-html[data-theme=legenda] .am-entry {
-  --a: var(--p-claude);
-  --ductus: var(--lg-ductus-claude);
-  --sig: var(--lg-sig-claude);
-  --soft: var(--am-plate-soft);
-  position: relative;
-  max-width: calc(var(--measure) + 8ch);
-  background: var(--am-plate-bg);
-  color: var(--am-plate-ink);
-  border: 1px solid var(--am-plate-border);
-  box-shadow: inset 0 0 0 5px var(--am-plate-bg), inset 0 0 0 6px var(--am-plate-inner);
-  padding: 34px 40px 38px;
-}
-html[data-theme=legenda] .am-entry::before {
-  content: "";
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  top: 6px;
-  height: 5px;
-  background:
-    repeating-linear-gradient(-48deg, color-mix(in srgb, var(--a) 55%, transparent) 0 1.4px, transparent 1.4px 4.6px),
-    color-mix(in srgb, var(--a) 16%, transparent);
-  border-bottom: 1px solid var(--am-plate-inner);
-  pointer-events: none;
-}
-html[data-theme=legenda] .am-entry[data-agent=codex] { --a: var(--p-codex); --ductus: var(--lg-ductus-codex); --sig: var(--lg-sig-codex); }
-html[data-theme=legenda] .am-entry[data-agent=antigravity] { --a: var(--p-antigravity); --ductus: var(--lg-ductus-antigravity); --sig: var(--lg-sig-antigravity); }
-html[data-theme=legenda] .am-entry .label { color: var(--am-plate-soft); }
-html[data-theme=legenda] .am-entry .xref { color: var(--am-plate-soft); border-bottom-color: var(--am-plate-rule); }
-html[data-theme=legenda] .am-entry .xref:hover { color: var(--accent); border-bottom-color: var(--accent); }
-html[data-theme=legenda] .am-entry .am-hist li,
-html[data-theme=legenda] .am-entry .am-ev li,
-html[data-theme=legenda] .am-entry .am-src li { border-top-color: var(--am-plate-rule); }
 
 /* Botanical seed-capsule specimen diagram (06-codex Book V) */
-html[data-theme=legenda] .lg-am-specimen {
-  float: right;
-  width: 64px;
-  height: 92px;
-  margin: -2px 0 4px 20px;
-  pointer-events: none;
-}
-html[data-theme=legenda] .lg-am-specimen svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
 
-html[data-theme=legenda] .am-title {
-  position: relative;
-  padding-left: 20px;
-  font-family: var(--lg-claude-head);
-  font-style: normal;
-  font-stretch: 68%;
-  font-size: 32px;
-  line-height: 1.18;
-  color: var(--am-plate-ink);
-}
-html[data-theme=legenda] .am-title::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 4px;
-  bottom: 4px;
-  width: 9px;
-  background-image: var(--ductus);
-  background-repeat: repeat-y;
-}
-html[data-theme=legenda] .am-title[data-agent=codex] {
-  font-family: var(--f-codex);
-  font-stretch: 100%;
-  font-size: 22px;
-  line-height: 1.32;
-}
-html[data-theme=legenda] .am-title[data-agent=antigravity] {
-  font-family: var(--f-antigravity);
-  font-stretch: 100%;
-  font-size: 28px;
-  line-height: 1.22;
-}
-html[data-theme=legenda] .am-badge.mk-agent {
-  padding: 2px 0 2px 0;
-  font: 500 10px/1 var(--f-label);
-  letter-spacing: .2em;
-  text-transform: uppercase;
-  color: var(--am-plate-ink);
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-html[data-theme=legenda] .am-badge.mk-agent[data-agent=claude] {
-  font-family: var(--lg-claude-head);
-  font-stretch: 72%;
-  font-size: 11.5px;
-  letter-spacing: .12em;
-}
-html[data-theme=legenda] .am-badge.mk-agent::before {
-  position: static;
-  width: 60px;
-  height: 20px;
-  background-image: var(--sig);
-  background-repeat: no-repeat;
-  background-position: 0 50%;
-  background-size: auto 18px;
-}
-html[data-theme=legenda] .am-voice {
-  position: relative;
-  border-left: 0;
-  margin-left: 0;
-  padding: 4px 0 6px 22px;
-  color: var(--am-plate-ink);
-  font-family: var(--f-claude);
-  font-stretch: 100%;
-  font-size: 16px;
-  line-height: 1.55;
-  max-width: 68ch;
-}
-html[data-theme=legenda] .am-voice[data-agent=codex] {
-  font-family: var(--f-codex);
-  font-stretch: 100%;
-  font-size: 14.5px;
-  line-height: 1.6;
-  letter-spacing: -.01em;
-}
-html[data-theme=legenda] .am-voice[data-agent=antigravity] {
-  font-family: var(--f-antigravity);
-  font-stretch: 100%;
-  font-size: 16px;
-  line-height: 1.54;
-}
-html[data-theme=legenda] .am-voice::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 2px;
-  bottom: 2px;
-  width: 9px;
-  background-image: var(--ductus);
-  background-repeat: repeat-y;
-}
-html[data-theme=legenda] .am-voice.mk-inferred {
-  border-left: 0;
-  border-bottom: 1.5px dotted var(--a);
-  padding-bottom: 14px;
-}
-html[data-theme=legenda] .am-entry > .conf .cn {
-  font-size: 38px;
-  line-height: 1;
-}
-html[data-theme=legenda] .am-hist .conf .cn {
-  font-size: 16px;
-  line-height: 1.1;
-}
 /* Herbarium determination slip for your reply inside the specimen folio */
-html[data-theme=legenda] .page.agents .am-you {
-  position: static;
-  width: auto;
-  max-width: 64ch;
-  margin-top: 28px;
-  padding: 12px 16px;
-  background: var(--am-you-bg);
-  border: 1px solid color-mix(in srgb, var(--p-you) 35%, var(--am-plate-rule));
-  border-left: 3px solid var(--p-you);
-  color: var(--ink-you);
-  font-style: italic;
-}
-html[data-theme=legenda][data-light=night] .page.agents .am-you {
-  color: #AEBCFF;
-}
 
 /* ------------------------------------------------------------------ Discoveries (Plates / Book VI) */
 html[data-theme=legenda] .dl-h {

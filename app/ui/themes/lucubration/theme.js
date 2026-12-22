@@ -436,12 +436,6 @@ kit.registerTheme({
   /* Presentation-only pass: blackbody date temperatures & agent-memory plate hue */
   decorate(main, ctx) {
     const isDay = ctx.light === 'day';
-    if (ctx.surface === 'human-memory') {
-      main.querySelectorAll('.mem-index .yr').forEach(el => {
-        const y = el.textContent.trim();
-        if (/^\d{4}$/.test(y)) el.style.color = afterglowInk(y + '-06-15', isDay);
-      });
-    }
     if (ctx.surface === 'reader') {
       main.querySelectorAll('.note[data-a]').forEach(el => {
         const ann = kit.A.get(el.dataset.a);
@@ -450,11 +444,6 @@ kit.registerTheme({
           nd.style.color = afterglowInk(ann.date, isDay);
         }
       });
-    }
-    if (ctx.surface === 'agent-memory') {
-      const pg = main.querySelector('.page.agents');
-      const plate = document.querySelector('#ornament .luc-plate');
-      if (pg && plate && pg.dataset.agent) plate.dataset.agent = pg.dataset.agent;
     }
   },
 });
