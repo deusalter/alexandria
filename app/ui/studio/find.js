@@ -24,7 +24,7 @@ export function suited(old, now, exact) {
 export function search(state, q, o = {}) {
   const re = o.exact ? q.trim() && escape(q) : pattern(q), out = []; if (!re) return out;
   for (const s of sections(state)) for (const [a, b] of s.kind === 'chapter' ? [[s.name, s.head], [s.body, s.end]] : [[s.name, s.head]]) {
-    if (b <= a) continue; const text = state.doc.sliceString(a, b, '\n'), marks = text.includes('<!-- ax-') ? [...text.matchAll(/<!-- ax-[\s\S]*?-->/g)].map((m) => [m.index, m.index + m[0].length]) : []; re.lastIndex = 0;
+    if (b <= a) continue; const text = state.doc.sliceString(a, b, '\n'), marks = text.includes('<!--') ? [...text.matchAll(/<!--( ax-)?[\s\S]*?-->/g)].flatMap((m) => { const x = m.index, y = x + m[0].length; return m[1] ? [[x, y]] : [[x, x + 4], [y - 3, y]]; }) : []; re.lastIndex = 0;
     for (let m; (m = re.exec(text));) { const e = m.index + m[0].length; if (!m[0].length) { re.lastIndex++; continue; } if (marks.some(([x, y]) => m.index < y && e > x)) continue; if (o.whole && ((m.index && WORD.test(text[m.index - 1]) && WORD.test(m[0][0])) || (e < text.length && WORD.test(text[e]) && WORD.test(m[0].at(-1))))) continue; out.push({ from: a + m.index, to: a + e, i: s.i, n: s.n, kind: s.kind, name: a === s.name, was: m[0] }); }
   }
   return out;

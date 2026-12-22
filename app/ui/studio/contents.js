@@ -8,8 +8,8 @@ export function makeContents(o) {
   const { view, draft } = o, st = () => view.state; let open = false, rows = [], on = 0, from = null, was = null, wait = 0, drag = null;
   const field = (cls, name, more = {}) => h('input', { type: 'text', class: 'pp-field ' + cls, 'aria-label': name, placeholder: name, autocomplete: 'off', ...more });
   const title = field('pp-book', 'Title of the manuscript', { onchange: () => { const t = title.value.trim(); if (t) draft.patch({ title: t }).catch(() => o.say('The title could not be saved.')); else title.value = o.meta().title; } });
-  const goal = (name, get, set) => { const el = h('input', { type: 'text', inputmode: 'numeric', class: 'pp-goal', 'aria-label': name, title: name, placeholder: '–', onchange: () => { const n = parseInt(el.value.replace(/[^\d]/g, ''), 10); set(n > 0 ? n : null); el.value = n > 0 ? o.num(n) : ''; }, onfocus: () => el.select() }); el.sync = () => { if (document.activeElement !== el) el.value = get() ? o.num(get()) : ''; }; return el; };
-  const count = h('span'), day = h('span'), bookGoal = goal('Words you want in the whole', () => o.meta().targetWords, (n) => draft.patch({ targetWords: n }).then(later)), dayGoal = goal('Words you want in a day', () => o.meta().dayTarget, (n) => draft.patch({ dayTarget: n }).then(later));
+  const unkept = () => o.say('The number could not be saved.'), goal = (name, get, set) => { const el = h('input', { type: 'text', inputmode: 'numeric', class: 'pp-goal', 'aria-label': name, title: name, placeholder: '–', onchange: () => { const n = parseInt(el.value.replace(/[^\d]/g, ''), 10); set(n > 0 ? n : null); el.value = n > 0 ? o.num(n) : ''; }, onfocus: () => el.select() }); el.sync = () => { if (document.activeElement !== el) el.value = get() ? o.num(get()) : ''; }; return el; };
+  const count = h('span'), day = h('span'), bookGoal = goal('Words you want in the whole', () => o.meta().targetWords, (n) => draft.patch({ targetWords: n }).then(later, unkept)), dayGoal = goal('Words you want in a day', () => o.meta().dayTarget, (n) => draft.patch({ dayTarget: n }).then(later, unkept));
   const top = h('div', { class: 'pp-top' }, title, h('div', { class: 'pp-sums' }, h('span', null, count, ' of ', bookGoal), h('span', null, day, ' today of ', dayGoal)), h('nav', { class: 'pp-out', 'aria-label': 'This manuscript' }, o.ways.map(([name, to]) => h('a', { href: to }, name))));
   const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' }), gap = h('div', { class: 'pp-gap', hidden: true });
   const name = field('pp-name', 'Name', { onchange: () => { const r = rows[on]; if (r && !r.scene) view.dispatch(rename(st(), r.i, name.value)); } }), about = h('textarea', { class: 'pp-about', rows: '3', 'aria-label': 'What happens in it', placeholder: 'What happens in it', onchange: () => { const r = rows[on]; if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
@@ -18,6 +18,9 @@ export function makeContents(o) {
   const card = h('div', { class: 'pp-card' }, name, about, h('div', { class: 'pp-acts' }, h('span', { class: 'pp-long' }, long, ' of ', chapterGoal), runOn, off));
   const foot = h('div', { class: 'pp-foot' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')), h('a', { href: '#studio/new', class: 'pp-all' }, 'Manuscripts'));
   const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Contents', hidden: true }, top, list, card, foot); o.host.append(el); list.append(gap);
+  // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
+  const written = new Set(); el.addEventListener('input', (e) => written.add(e.target)); el.addEventListener('change', (e) => written.delete(e.target), true);
+  const commit = () => { for (const x of [...written]) x.dispatchEvent(new Event('change')); };
 
   // ---- the list ----
   const first = (sc) => { const t = st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 160)).replace(/<!--[\s\S]*?(-->|$)|\[\^[^\]]*\]|[*_#>]/g, '').trim(); return t.split(/\s+/).slice(0, 8).join(' '); };
@@ -89,5 +92,5 @@ export function makeContents(o) {
   function resize() { if (open) el.style.width = o.width() + 'px'; }
   function show(by) { from = by || null; was = o.spot(); open = true; el.hidden = false; resize(); rows = []; draw(); rows[on]?.el.scrollIntoView({ block: 'center' }); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); open = false; clearTimeout(wait); el.hidden = true; if (!quiet) o.onClose(from); else o.onClose(null); }
-  return { el, show, close, draw, later, resize, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); } };
+  return { el, show, close, draw, later, resize, commit, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); } };
 }
