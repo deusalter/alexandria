@@ -174,6 +174,34 @@ try {
     must(JSON.stringify(told) === JSON.stringify(want), `sent: ${JSON.stringify(told)}`);
   });
 
+  await runner.check('a long exchange scrolls in its place: the thought and the buttons stay in sight', async () => {
+    const long = 'It is measured twice, and then a third time in the margin. '.repeat(30).trim() + ' The end.';
+    items = [
+      make(1, { status: 'contested', response: { text: 'Not so. '.repeat(20).trim() }, answers: [{ agent: 'claude', text: long }] }),
+    ];
+    await at('discovery/d-1');
+    await page.waitForSelector('.th-talk[data-below]');
+    const seen = () =>
+      page.evaluate(() => {
+        const r = s => document.querySelector(s).getBoundingClientRect(),
+          talk = r('.th-talk'),
+          answer = r('.th-answer');
+        const foot = [...document.querySelectorAll('.thought > .th-acts')].at(-1).getBoundingClientRect();
+        return {
+          first: answer.top >= talk.top && answer.top < talk.top + 40,
+          last: answer.bottom <= talk.bottom + 1,
+          fits: r('.th-say').top >= 0 && talk.height > 90 && foot.top >= talk.bottom && foot.bottom <= r('.join').bottom,
+        };
+      });
+    const before = await seen();
+    must(before.fits && before.first && !before.last, 'it does not open at the answer: ' + JSON.stringify(before));
+    await page.focus('.th-talk');
+    await page.keyboard.press('End');
+    await page.waitForSelector('.th-talk[data-above]:not([data-below])');
+    const after = await seen();
+    must(after.fits && after.last, 'the end cannot be read: ' + JSON.stringify(after));
+  });
+
   await runner.check('all of a kind, found and opened by keyboard', async () => {
     items = Array.from({ length: 9 }, (_, i) => make(i + 1, { status: 'kept', agent: i % 2 ? 'codex' : 'claude' }));
     await at('discovery/kept');

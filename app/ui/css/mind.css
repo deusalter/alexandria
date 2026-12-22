@@ -51,9 +51,23 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .th-verdict { font: var(--t-2)/1 var(--f-label); padding: 0 var(--s-3); }
 .th-acts[hidden], .th-slip[hidden], .th-doubt[hidden] { display: none; }
 .mind .th-reply { color: inherit; white-space: pre-wrap; font-size: var(--t-3); line-height: 1.45; text-align: left; margin: var(--s-3) 0; padding-left: var(--s-3); border-left: 2px solid var(--p-you); }
-.th-answer { position: relative; text-align: left; font-size: var(--t-2); line-height: 1.5; padding: var(--s-3) var(--s-4); margin-bottom: var(--s-3); }
+.mind .th-answer p { font-size: var(--t-2); line-height: 1.5; text-wrap: pretty; }
+.th-answer { position: relative; text-align: left; padding: var(--s-3) var(--s-4); margin-bottom: var(--s-3); }
 .th-slip textarea { width: 100%; resize: none; border: 0; border-left: 2px solid var(--p-you); background: none; color: inherit; padding: 0 0 0 var(--s-3); margin: 0 0 var(--s-2); font-size: var(--t-3); line-height: 1.45; text-align: left; }
 .th-slip textarea:focus { outline: none; }
+/* What was said since scrolls between the thought and the buttons, at its edges softly. */
+.join:not(.choosing) > .thought { display: flex; flex-direction: column; max-height: calc(100% - 20 * var(--u)); }
+.join:not(.choosing) > .thought > * { flex: none; }
+.join:not(.choosing) > .thought[data-tall] { overflow: hidden auto; scrollbar-width: none; }
+.join > .thought > .th-talk { flex: 0 1 auto; min-height: min(var(--all, 0px), 150 * var(--u)); overflow: hidden auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-4)) var(--s-3); padding: 0 var(--s-4); mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent); }
+.th-talk[data-above] { --above: var(--s-5); }
+.th-talk[data-below] { --below: var(--s-6); }
+.th-talk > :first-child { margin-top: 0; }
+.th-talk > :last-child { margin-bottom: 0; }
+@media (min-width: 1500px) {
+  .join:has(> .thought > .th-talk) { grid-template-columns: minmax(0, 1fr) calc(420 * var(--u)) minmax(0, 1fr); }
+  .mind .th-talk > .th-answer p { font-size: var(--t-3); }
+}
 /* The thread is dotted while it is a thought, whole once you keep it, and broken when you do not agree. */
 .threads { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; --thread: var(--p-claude); }
 [data-agent=codex] > .threads { --thread: var(--p-codex); }
@@ -68,6 +82,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 859px) {
   .join:not(.choosing) { display: flex; flex-direction: column; overflow: hidden auto; padding-inline: calc(var(--edge) + 10 * var(--u)); }
   .join:not(.choosing) > .thought { display: contents; }
+  .join > .thought > .th-talk { flex: none; min-height: 0; overflow: visible; margin-inline: 0; mask-image: none; }
   .join:not(.choosing) .th-title { order: -2; margin: var(--s-4) 0 0; text-align: center; }
   .join:not(.choosing) > .leaf { flex: 1 1 0; min-height: calc(190 * var(--u)); margin: calc(20 * var(--u)) 0; }
   .join:not(.choosing) > .leaf.l { order: -1; }

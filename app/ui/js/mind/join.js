@@ -198,9 +198,10 @@ export function thread(canvas, x1, y1, x2, y2, side, edge = null) {
 export const threads = () => svg('svg', { class: 'threads', 'aria-hidden': 'true' });
 
 /* d: { title, agent, thesis, strength, status, nodes: [left, right], wrongIf? }
-   below: what stands under the thought (your reply, the buttons).
+   talk: what you and the agents have said about it since. It scrolls in its place, so that the thought above it and what
+   you can do below it stay in sight. below: what stands under that (the buttons).
    arriving: it is being handed over for the first time. Call settle() once it is in the page. */
-export function join(d, { below = [], arriving = false } = {}) {
+export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const left = leaf(d.nodes[0], 'l'),
     right = leaf(d.nodes[1], 'r');
   const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis));
@@ -225,15 +226,39 @@ export function join(d, { below = [], arriving = false } = {}) {
           },
           sureWord(d.strength),
         );
+  const spoken =
+    talk && h('div', { class: 'th-talk', role: 'group', 'aria-label': 'What was said about it', onscroll: () => faded() }, talk);
   const middle = h(
     'div',
-    { class: 'thought' },
+    { class: 'thought', onscroll: () => settle() },
     d.title ? h('h1', { class: 'th-title' }, d.title) : null,
     say,
     h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': d.agent }, agentName(d.agent)), sure),
     doubt,
+    spoken,
     below,
   );
+  let opened = false;
+  /** Where more of it lies above or below, its edge is soft. */
+  const faded = () => {
+    spoken.toggleAttribute('data-above', spoken.scrollTop > 1);
+    spoken.toggleAttribute('data-below', spoken.scrollTop + spoken.clientHeight < spoken.scrollHeight - 1);
+  };
+  /** The room there is: what was said gives way first, and only when little of it would be left, all of it scrolls. */
+  const fit = () => {
+    if (spoken) {
+      spoken.style.setProperty('--all', '0px');
+      spoken.style.setProperty('--all', spoken.scrollHeight + 'px');
+      const long = spoken.scrollHeight > spoken.clientHeight + 1,
+        last = spoken.querySelector('.th-answer:last-child');
+      if (long) spoken.tabIndex = 0;
+      else spoken.removeAttribute('tabindex');
+      if (long && last && !opened) spoken.scrollTop += rect(last).top - rect(spoken).top - 12; // the newest answer, from its first word
+      opened = true;
+      faded();
+    }
+    middle.toggleAttribute('data-tall', middle.scrollHeight > middle.clientHeight + 1);
+  };
   const canvas = threads();
   const el = h('section', { class: 'join', 'data-agent': d.agent, 'data-status': d.status || 'new' }, left, middle, right, canvas);
 
@@ -255,6 +280,7 @@ export function join(d, { below = [], arriving = false } = {}) {
     const all = rect(el),
       level = rect(left.view).top + left.view.clientHeight * HEIGHT;
     middle.style.transform = 'none';
+    fit();
     const s = rect(say),
       m = rect(middle);
     const shift = Math.max(all.top - m.top + 10, Math.min(level - (s.top + s.height / 2), all.bottom - m.bottom - 10));

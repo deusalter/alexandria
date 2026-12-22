@@ -38,7 +38,7 @@ Something handed to you, one at a time. Not a feed.
 - The place opens on the first one you have not answered. Its title is the largest thing on the screen.
 - It arrives once: the words rise from the page, then the thread runs, then the thought opens on it. Three movements of `--m-3`, one after the other, the first time you see that discovery and never again.
 - Pressing how sure the agent is shows what would make it wrong.
-- *Keep*, *Contest*, *Dismiss*. After any of them the verdict stands in their place with *Undo* until you move on. *Contest* gives you a line to say why. Your line stays with the discovery, and the agent may answer under it.
+- *Keep*, *Contest*, *Dismiss*. After any of them the verdict stands in their place with *Undo* until you move on. *Contest* gives you a line to say why. Your line stays with the discovery, and the agent may answer under it. A long exchange scrolls between the thought and the buttons, and opens at the newest answer.
 - The foot counts what is new, kept, contested and dismissed. A count of nothing is not shown, except for new.
 - **Many:** pressing *3 of 90* opens the index. It is set like a concordance: the words of one book run up to the title from the left, the words of the other run on from it to the right. Kept, contested and dismissed open as an index.
 - **One:** no arrows and no *1 of 1*.

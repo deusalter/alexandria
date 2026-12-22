@@ -327,18 +327,12 @@ function one(page, d) {
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
   }
-  const said =
+  const theirs = d.answers || [];
+  const talk =
     d.response && d.response.text
       ? [
           h('p', { class: 'th-reply mk-you' }, d.response.text),
-          d.status === 'contested' && !(d.answers || []).length && lookers().includes(d.agent) && answering !== d.id
-            ? h(
-                'div',
-                { class: 'th-acts' },
-                b(`Let ${agentName(d.agent)} answer`, () => hear(d)),
-              )
-            : null,
-          ...(d.answers || []).map(a =>
+          ...theirs.map(a =>
             h(
               'div',
               { class: 'th-answer mk-agent', 'data-agent': a.agent },
@@ -347,7 +341,15 @@ function one(page, d) {
           ),
         ]
       : null;
-  const el = join(d, { below: [said, acts].flat(), arriving });
+  const ask =
+    talk && d.status === 'contested' && !theirs.length && lookers().includes(d.agent) && answering !== d.id
+      ? h(
+          'div',
+          { class: 'th-acts' },
+          b(`Let ${agentName(d.agent)} answer`, () => hear(d)),
+        )
+      : null;
+  const el = join(d, { talk, below: [ask, acts].flat(), arriving });
   page.append(
     el,
     foot(
