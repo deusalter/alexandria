@@ -1,5 +1,5 @@
 import { createManuscript, saveManuscriptChapter } from '../writes.mjs';
-import { httpError, MAX_CHAPTER_BYTES, MAX_JSON_BYTES, wrapSingle } from '../http.mjs';
+import { httpError, MAX_CHAPTER_BYTES, MAX_DRAFT_BYTES, MAX_JSON_BYTES, wrapSingle } from '../http.mjs';
 import {
   createNamedVersion,
   getDraft,
@@ -62,7 +62,15 @@ export const routes = [
     path: '/api/manuscripts/:id/draft',
     paramLabels: { id: 'manuscript id' },
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
-      const body = await readJsonBody(req);
+      let body;
+      try {
+        body = await readJsonBody(req, MAX_DRAFT_BYTES);
+      } catch (err) {
+        if (err && err.statusCode === 413) {
+          throw httpError(413, 'Draft exceeds the 64 MB limit.');
+        }
+        throw err;
+      }
       try {
         const result = await saveDraft(archiveDir, params.id, body);
         sendJson(res, 200, result);

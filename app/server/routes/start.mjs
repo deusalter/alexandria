@@ -31,6 +31,7 @@ const PLACE_ENTRY = {
   settings: 'js/places/settings.js',
   export: 'js/places/export.js',
   'bring-in': 'js/places/bring-in.js',
+  sources: 'js/places/sources.js',
   questions: 'js/places/questions.js',
 };
 
@@ -45,6 +46,7 @@ const PLACE_CSS_CANDIDATES = {
   settings: ['css/settings.css', 'css/backup.css'],
   export: ['css/press.css'],
   'bring-in': ['css/bringin.css'],
+  sources: ['css/sources.css'],
   questions: ['css/questions.css'],
 };
 
