@@ -63,6 +63,110 @@ function lineSlice(text, lineOffsets, lineNum) {
   return text.slice(start, end).replace(/\r?\n$/, '');
 }
 
+/**
+ * Extract the first `maxChars` characters of prose after front matter and headings,
+ * preserving the person's exact words without re-formatting.
+ */
+export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
+  const text = String(content || '').slice(bodyOffset);
+  const lines = text.split(/\r?\n/);
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+
+    if (inFence) {
+      if (new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`).test(trimmed)) {
+        inFence = false;
+      }
+      continue;
+    }
+
+    const fenceOpen = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceOpen) {
+      inFence = true;
+      fenceChar = fenceOpen[1][0];
+      fenceLen = fenceOpen[1].length;
+      continue;
+    }
+
+    // Skip ATX headings, thematic breaks, and Setext heading lines
+    if (/^#{1,6}(?:[ \t]+|$)/.test(trimmed)) continue;
+    if (/^(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$/.test(trimmed)) continue;
+    if (i + 1 < lines.length && /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*$/.test(lines[i + 1].trim())) {
+      i++;
+      continue;
+    }
+
+    const collected = [trimmed];
+    let totalLen = trimmed.length;
+    for (let j = i + 1; j < lines.length && totalLen < maxChars; j++) {
+      const next = lines[j].trim();
+      if (!next) break;
+      if (/^#{1,6}(?:[ \t]+|$)/.test(next)) break;
+      if (/^(`{3,}|~{3,})/.test(next)) break;
+      collected.push(next);
+      totalLen += 1 + next.length;
+    }
+    const joined = collected.join(' ');
+    return joined.length <= maxChars ? joined : joined.slice(0, maxChars);
+  }
+  return '';
+}
+
+/**
+ * Extract the whole sentence (or list item) holding a link at `[start, end)` in `fullText`,
+ * returning `{ text, start, end }` where `start`/`end` mark the link inside `text`.
+ */
+export function extractLinkSentence(fullText, linkStart, linkEnd, lineOffsets) {
+  const lineNum = offsetToLine(lineOffsets, linkStart);
+  const lineStart = lineOffsets[lineNum - 1];
+  const lineEnd = lineNum < lineOffsets.length ? lineOffsets[lineNum] : fullText.length;
+  const rawLine = fullText.slice(lineStart, lineEnd).replace(/\r?\n$/, '');
+  const relStart = Math.max(0, linkStart - lineStart);
+  const relEnd = Math.min(rawLine.length, Math.max(relStart, linkEnd - lineStart));
+
+  // If the line is a list item, task, quote, table row, or heading, return the trimmed line itself
+  if (/^[ \t]*(?:[-*+]|\d+[.)]|>|\||#)/.test(rawLine)) {
+    const leadTrim = rawLine.length - rawLine.trimStart().length;
+    const text = rawLine.trim();
+    const s = Math.max(0, Math.min(text.length, relStart - leadTrim));
+    const e = Math.max(s, Math.min(text.length, relEnd - leadTrim));
+    return { text, start: s, end: e };
+  }
+
+  let sentStart = 0;
+  for (let i = relStart - 1; i >= 1; i--) {
+    const ch = rawLine[i];
+    if ((ch === '.' || ch === '!' || ch === '?') && /\s/.test(rawLine[i + 1] || '')) {
+      sentStart = i + 1;
+      break;
+    }
+  }
+  while (sentStart < relStart && /\s/.test(rawLine[sentStart])) sentStart++;
+
+  let sentEnd = rawLine.length;
+  for (let i = relEnd; i < rawLine.length; i++) {
+    const ch = rawLine[i];
+    if ((ch === '.' || ch === '!' || ch === '?') && (i + 1 === rawLine.length || /\s/.test(rawLine[i + 1]))) {
+      sentEnd = i + 1;
+      break;
+    }
+  }
+  while (sentEnd > relEnd && /\s/.test(rawLine[sentEnd - 1])) sentEnd--;
+
+  const sentence = rawLine.slice(sentStart, sentEnd);
+  return {
+    text: sentence,
+    start: Math.max(0, relStart - sentStart),
+    end: Math.max(0, relEnd - sentStart),
+  };
+}
+
 function parseYamlScalar(raw) {
   const v = String(raw ?? '').trim();
   if (!v || v === 'null' || v === '~') return null;
@@ -907,7 +1011,8 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
     const innerEnd = end - 2;
     const parsed = parseWikiInner(inner);
     const line = offsetToLine(lineOffsets, start);
-    const snippet = lineSlice(text, lineOffsets, line).trim().slice(0, 240);
+    const sent = extractLinkSentence(text, start, end, lineOffsets);
+    const snippet = sent.text.slice(0, 240);
 
     const record = {
       kind: isEmbed ? 'embed' : 'wikilink',
@@ -926,6 +1031,9 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
       pipeEscaped: parsed.pipeEscaped,
       line,
       snippet,
+      sentence: sent.text,
+      sentenceStart: sent.start,
+      sentenceEnd: sent.end,
       external: false,
       inFrontMatter,
     };
@@ -963,7 +1071,8 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
     }
 
     const line = offsetToLine(lineOffsets, start);
-    const snippet = lineSlice(text, lineOffsets, line).trim().slice(0, 240);
+    const sent = extractLinkSentence(text, start, end, lineOffsets);
+    const snippet = sent.text.slice(0, 240);
 
     const record = {
       kind,
@@ -980,6 +1089,9 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
       alias: label || null,
       line,
       snippet,
+      sentence: sent.text,
+      sentenceStart: sent.start,
+      sentenceEnd: sent.end,
       external,
     };
     links.push(record);
@@ -1203,6 +1315,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
 
   const bodyText = text.slice(frontMatter.bodyOffset);
   const words = (bodyText.match(/\S+/g) || []).length;
+  const opening = extractOpening(text, frontMatter.bodyOffset, 140);
 
   const pluginBlocks = codeBlocks
     .filter((b) => b.isPlugin)
@@ -1211,6 +1324,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
   return {
     title,
     words,
+    opening,
     frontMatter: {
       hasFrontMatter: frontMatter.hasFrontMatter,
       data: fm,
