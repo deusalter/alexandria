@@ -20,6 +20,9 @@ const within = async (what, name) => { for (let i = 0; i < 200; i++) { if (await
 const beside = (p) => p.evaluate(() => [...document.querySelectorAll('.writing-page .margin.right .fnote')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((x) => x.textContent.trim()));
 const works = (p) => p.evaluate(() => [...document.querySelectorAll('.works .work')].map((x) => x.textContent.trim()));
 
+// A press as a slow hand makes it, on something that has come to rest (hover waits for that).
+const slowly = async (p, sel) => { await p.hover(sel); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); };
+
 const checks = [
   () => check('three letters and Enter put a citation in the line, and it is kept', async () => {
     const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea'); await p.keyboard.type(' @mel, 42', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter');
@@ -32,7 +35,10 @@ const checks = [
   () => check('what stands below a citation is reached by Tab, and a slow press on it works', async () => {
     const { p } = await open('As he says [@melville-moby-dick, 42].', [{ ...MELVILLE, 'x-alexandria': { workId: 'w-one' } }]); await p.click('.ed-cite'); await p.waitForSelector('.cite-offer:not([hidden]) .cite-acts button'); const names = await p.locator('.cite-acts button').allTextContents(), focused = () => p.evaluate(() => document.activeElement.textContent); equal(names, ['Read', 'Change'], 'both');
     for (const name of names) { await p.keyboard.press('Tab'); await p.waitForTimeout(100); equal(await focused(), name, 'reached'); } await p.keyboard.press('Tab'); ok(await p.evaluate(() => AX.state.page.view.hasFocus), 'and back');
-    const b = await p.locator('.cite-acts >> text=Change').boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); await p.waitForSelector('.src.open');
+    await slowly(p, '.cite-acts >> text=Change'); await p.waitForSelector('.src.open');
+  }),
+  () => check('what is missing is listed also when Sources is opened before the citations have been read', async () => {
+    const { p } = await open('It was said.', [PLATO]); await p.route('**/api/manuscripts/*/citations', async (r) => { await new Promise((x) => setTimeout(x, 900)); await r.continue(); }); await put(p, 'was said'); await p.keyboard.type(' [@nobody-1900]'); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.one'); equal(await p.locator('.src.lost').count(), 0, 'not known yet'); await p.waitForSelector('.src.lost'); ok(await p.evaluate(() => document.activeElement.matches('.pp-find')), 'you are still in Find');
   }),
   () => check('a source that was missing leaves the list once it is there, while you go on writing in it', async () => {
     const { p } = await open('It was said [@nobody-1900].', [PLATO]); await p.keyboard.press('Alt+s'); await p.click('.src.lost'); await p.waitForFunction(() => document.activeElement.dataset.field); await p.focus('[data-field=title]'); await p.keyboard.type('Found'); await p.keyboard.press('Tab'); await p.waitForSelector('.src.lost', { state: 'detached' }); ok(await p.evaluate(() => !!document.activeElement.closest('.src-panel')), 'still there');

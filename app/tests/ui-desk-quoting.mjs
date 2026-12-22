@@ -21,6 +21,9 @@ const choose = (p, block, from, to) => p.evaluate(async ([block, from, to]) => {
 const shown = (p, block) => p.waitForFunction((b) => { const el = document.querySelector(`.desk-beside [data-block="${b}"]`), r = el?.getBoundingClientRect(); return r && r.bottom > 64 && r.top < innerHeight; }, block);
 const marker = (more = '') => `<!-- ax-quote id="q-001" work="w-phaedrus" text="t-phaedrus-2" block="${BLOCK}" start="1425" end="1474"${more} -->`;
 
+// A press as a slow hand makes it, on something that has come to rest (hover waits for that).
+const slowly = async (p, sel) => { await p.hover(sel); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); };
+
 const checks = [
   () => check('leaving words out and adding your own in brackets is fair; another word is not', () => {
     const book = 'for this discovery of yours will create forgetfulness in the learners\' souls'; equal(['this discovery … will create forgetfulness', '[T]his discovery of yours', 'in the learners’ souls', 'this invention of yours', '…', 'forgetfulness … discovery'].map((x) => fair(x, book)), [true, true, true, false, false, false], 'fair');
@@ -39,7 +42,7 @@ const checks = [
   }),
   () => check('one slow press puts it right; all of it can be done by keyboard', async () => {
     const drifted = `It was said “this invention of yours will create forgetfulness”${marker()}. End.`, { p, file } = await open(drifted); await p.waitForSelector('.ed-unlike'); await put(p, 'this invention'); await p.waitForSelector('.quote-offer:not([hidden])');
-    const b = await p.locator('.quote-offer >> text=Put right').boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); await within(() => file().includes(WORDS), 'put right by one press'); await p.keyboard.press('Control+z'); await within(() => file() === drifted, 'yours again'); await p.waitForSelector('.ed-unlike');
+    await slowly(p, '.quote-offer >> text=Put right'); await within(() => file().includes(WORDS), 'put right by one press'); await p.keyboard.press('Control+z'); await within(() => file() === drifted, 'yours again'); await p.waitForSelector('.ed-unlike');
     await put(p, 'this invention'); await p.waitForSelector('.quote-offer:not([hidden])'); const focused = () => p.evaluate(() => document.activeElement.textContent); await p.keyboard.press('Tab'); await p.waitForTimeout(100); equal(await focused(), 'Read', 'the first'); await p.keyboard.press('Tab'); await p.waitForTimeout(100); equal(await focused(), 'Put right', 'the second'); await p.keyboard.press('Tab'); ok(await p.evaluate(() => AX.state.page.view.hasFocus), 'and back'); await p.keyboard.press('Tab'); await p.keyboard.press('Tab'); await p.keyboard.press('Enter'); await within(() => file().includes(WORDS), 'put right by keyboard');
     await put(p, 'this discovery'); await p.keyboard.press('Alt+Enter'); await shown(p, BLOCK);
   }),
