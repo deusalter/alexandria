@@ -155,6 +155,7 @@ export const routes = [
       const onChange = (evt) => {
         if (evt.type === 'item') writeEvent('item', { item: evt.item });
         else if (evt.type === 'removed') writeEvent('removed', { id: evt.id });
+        else if (evt.type === 'snapshot') writeEvent('snapshot', { items: evt.items });
       };
       queue.on('change', onChange);
 
@@ -273,13 +274,15 @@ export const routes = [
     path: '/api/import/cancel-all',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       let includeReading = false;
+      let dismiss = false;
       const contentType = String(req.headers['content-type'] || '').toLowerCase();
       if (contentType.includes('application/json')) {
         const body = await readJsonBody(req).catch(() => ({}));
         includeReading = Boolean(body && body.includeReading);
+        dismiss = Boolean(body && body.dismiss);
       }
       const queue = getImportQueue(archiveDir);
-      const result = await queue.cancelAllWaiting({ includeReading });
+      const result = await queue.cancelAllWaiting({ includeReading, dismiss });
       sendJson(res, 200, result);
     },
   },

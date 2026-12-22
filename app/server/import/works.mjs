@@ -495,6 +495,74 @@ export async function findDuplicateWork(archiveDir, { sourceHash, title, author,
 }
 
 /**
+ * Build an in-memory duplicate lookup index across all books currently in the archive
+ * so multi-book queue runs do not re-read every meta.json on every book.
+ */
+export async function buildDuplicateWorkIndex(archiveDir) {
+  const byHash = new Map();
+  const byFp = new Map();
+  const byQueueId = new Map();
+
+  const indexMeta = (meta, fallbackHash = null) => {
+    if (!meta || typeof meta !== 'object' || !meta.id) return;
+    if (typeof meta.importQueueId === 'string' && meta.importQueueId.trim()) {
+      byQueueId.set(meta.importQueueId.trim(), meta);
+    }
+    const h =
+      typeof meta.sourceHash === 'string' && meta.sourceHash.trim()
+        ? meta.sourceHash.trim().toLowerCase()
+        : fallbackHash;
+    if (h) byHash.set(h, meta);
+    const fp =
+      typeof meta.fingerprint === 'string' && meta.fingerprint.includes('::')
+        ? normalizeFingerprintString(meta.fingerprint)
+        : computeWorkFingerprint(meta.title, meta.author);
+    if (isMeaningfulFingerprint(fp) && !byFp.has(fp)) {
+      byFp.set(fp, meta);
+    }
+  };
+
+  const scanned = await scanBookMetas(archiveDir);
+  for (const { bookDir, meta } of scanned) {
+    let fallbackHash = null;
+    if (!(typeof meta.sourceHash === 'string' && meta.sourceHash.trim())) {
+      fallbackHash = await computeSourceFileSha256(bookDir);
+    }
+    indexMeta(meta, fallbackHash);
+  }
+
+  return {
+    dirCount: scanned.length,
+    findByQueueId(queueId) {
+      if (typeof queueId !== 'string' || !queueId.trim()) return null;
+      return byQueueId.get(queueId.trim()) || null;
+    },
+    find({ sourceHash, title, author, fingerprint } = {}) {
+      const targetHash =
+        typeof sourceHash === 'string' && sourceHash.trim() ? sourceHash.trim().toLowerCase() : null;
+      if (targetHash && byHash.has(targetHash)) {
+        return { match: byHash.get(targetHash), reason: 'exact-file' };
+      }
+      let targetFp = '';
+      if (typeof fingerprint === 'string' && fingerprint.includes('::')) {
+        targetFp = normalizeFingerprintString(fingerprint);
+      } else if (title !== undefined || author !== undefined) {
+        targetFp = computeWorkFingerprint(title, author);
+      }
+      if (isMeaningfulFingerprint(targetFp) && byFp.has(targetFp)) {
+        return { match: byFp.get(targetFp), reason: 'same-title-author' };
+      }
+      return null;
+    },
+    add(meta, { isNewDir = true } = {}) {
+      if (!meta || typeof meta !== 'object' || !meta.id) return;
+      indexMeta(meta);
+      if (isNewDir) this.dirCount += 1;
+    },
+  };
+}
+
+/**
  * Move a work into `<archive>/trash/books/<trashId>` while leaving notes untouched.
  */
 export async function trashWork(archiveDir, workId) {

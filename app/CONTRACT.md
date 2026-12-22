@@ -99,10 +99,10 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/starters` | — | `{ books: [{ name, title, short, author, year, yearLabel, heightMm, spineMm, spineColor, workId }] }`: the ten classics that ship with the app; `workId` is null until one is added |
 | `POST /api/starters/:name` | — | `{ work, texts }`, with the corrections in `starter-library/library.json`; one that is there already is not added again |
 | `GET /api/import` | | Current import queue (persisted across reloads, newest last): `{ items: [{ id, filename, state, work?, same?, error? }] }` (`state = waiting\|reading\|done\|same\|failed\|cancelled`) |
-| `GET /api/import/events` | | `text/event-stream`: `snapshot { items }` on connect, then `item { item }` and `removed { id }` as the import queue changes |
+| `GET /api/import/events` | | `text/event-stream`: `snapshot { items }` on connect (and after bulk dismiss/cancel), plus `item { item }` and `removed { id }` as the import queue changes |
 | `POST /api/import` | raw file bytes (EPUB, PDF, DOCX, MD, HTML, TXT) with `x-filename`, or `{ path }` for synchronous import; pass `?queue=1` or `{ folder }` / `{ paths }` / `{ queue: true }` to enqueue non-blocking | `{ work, texts: [ids] }` (200 sync) or `{ item, items }` / `{ collection, total, items }` (202 queued) |
 | `POST /api/import/queue` | raw file bytes with `?name=` and optional `?in=` (a collection), or the headers `x-filename` and `x-collections`; or `{ path }` / `{ paths }` / `{ folder, collections?, recursive? }` | `202` with queued `{ item, items }` (or `{ collection, total, items }` for a folder) |
-| `POST /api/import/cancel-all` | optional `{ includeReading? }` | Cancels all waiting queue items; `{ cancelled, items }` |
+| `POST /api/import/cancel-all` | optional `{ includeReading?, dismiss? }` | Cancels all waiting queue items (and drops cancelled entries in one write when `dismiss: true`); `{ cancelled, dismissed, items }` |
 | `POST /api/import/:id` | `{ action: 'cancel'\|'retry'\|'replace'\|'keep-both'\|'dismiss' }` | Acts on one queue item (`{ item }`, or `{ ok, id }` on dismiss) |
 | `GET /api/works/:id/cover` | | Cover image bytes for the work |
 | `PUT /api/works/:id/cover` | raw PNG, JPEG, or WebP bytes | Replaces work cover (moving any previous cover to `trash/covers/`), updates `{ file, width, height }` and `spineColor`; `{ work }` |

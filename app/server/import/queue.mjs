@@ -12,7 +12,7 @@ import {
 } from './common.mjs';
 import { readJsonIfExists } from '../fs-atomic.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
-import { findDuplicateWork } from './works.mjs';
+import { findDuplicateWork, buildDuplicateWorkIndex } from './works.mjs';
 import {
   SUPPORTED_IMPORT_EXTENSIONS,
   detectImportFormat,
@@ -43,6 +43,12 @@ function makeAbortError() {
 
 function yieldTurn() {
   return new Promise((resolve) => setImmediate(resolve));
+}
+
+function compactWorkSummary(work) {
+  if (!work || typeof work !== 'object') return undefined;
+  const { toc, textIds, description, ...rest } = work;
+  return rest;
 }
 
 function toPublicItem(rec) {
@@ -178,6 +184,9 @@ export class ImportQueue extends EventEmitter {
     this.activeDonePromise = null;
     this.closed = false;
     this.saveChain = Promise.resolve();
+    this.persistTimer = null;
+    this.persistDirtyCount = 0;
+    this.dupIndex = null;
     this.seq = 0;
   }
 
@@ -256,6 +265,11 @@ export class ImportQueue extends EventEmitter {
   }
 
   _persist() {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.persistDirtyCount = 0;
     const snapshot = {
       version: 1,
       items: this.records.map((r) => ({
@@ -275,12 +289,77 @@ export class ImportQueue extends EventEmitter {
     return next;
   }
 
+  _schedulePersist() {
+    this.persistDirtyCount += 1;
+    if (this.persistDirtyCount >= 10) {
+      return this._persist();
+    }
+    if (!this.persistTimer) {
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = null;
+        if (!this.closed && this.persistDirtyCount > 0) {
+          this._persist().catch(() => {});
+        }
+      }, 250);
+      this.persistTimer.unref();
+    }
+    return Promise.resolve();
+  }
+
+  async _countBookDirs() {
+    const booksDir = safeResolve(this.archiveDir, 'books');
+    try {
+      const entries = await fs.readdir(booksDir, { withFileTypes: true });
+      let count = 0;
+      for (const e of entries) {
+        if (e.isDirectory() && !e.name.startsWith('.')) count += 1;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  async _ensureDupIndex() {
+    const dirCount = await this._countBookDirs();
+    if (!this.dupIndex || this.dupIndex.dirCount !== dirCount) {
+      this.dupIndex = await buildDuplicateWorkIndex(this.archiveDir);
+      this.dupIndex.dirCount = dirCount;
+    }
+    return this.dupIndex;
+  }
+
+  async _findDuplicateFast(query) {
+    const idx = await this._ensureDupIndex();
+    const hit = idx.find(query);
+    if (!hit || !hit.match) return null;
+    const metaPath = safeResolve(this.archiveDir, 'books', hit.match.id, 'meta.json');
+    if (await fileExists(metaPath)) return hit;
+    this.dupIndex = null;
+    return findDuplicateWork(this.archiveDir, query);
+  }
+
+  async _findExistingByQueueId(queueId) {
+    const idx = await this._ensureDupIndex();
+    const hit = idx.findByQueueId(queueId);
+    if (!hit) return null;
+    const metaPath = safeResolve(this.archiveDir, 'books', hit.id, 'meta.json');
+    const fresh = await readJsonIfExists(metaPath, null).catch(() => null);
+    if (fresh && fresh.importQueueId === queueId) return fresh;
+    this.dupIndex = null;
+    return null;
+  }
+
   _emitItem(rec) {
     this.emit('change', { type: 'item', item: toPublicItem(rec) });
   }
 
   _emitRemoved(id) {
     this.emit('change', { type: 'removed', id });
+  }
+
+  _emitSnapshot() {
+    this.emit('change', { type: 'snapshot', items: this.records.map(toPublicItem) });
   }
 
   async list() {
@@ -574,17 +653,25 @@ export class ImportQueue extends EventEmitter {
     throw httpError(400, 'Action must be cancel, retry, replace, keep-both, or dismiss.');
   }
 
-  async cancelAllWaiting({ includeReading = false } = {}) {
+  async cancelAllWaiting({ includeReading = false, dismiss = false } = {}) {
     await this.ensureLoaded();
     let cancelled = 0;
+    let dismissed = 0;
     const touched = [];
+    const stagedToUnlink = [];
 
     let waitReading = null;
+    const remaining = [];
     for (const rec of this.records) {
       if (rec.state === 'waiting') {
         rec.state = 'cancelled';
         rec.error = undefined;
         cancelled += 1;
+        if (dismiss) {
+          dismissed += 1;
+          if (rec.stagedPath) stagedToUnlink.push(rec.stagedPath);
+          continue;
+        }
         touched.push(rec);
       } else if (includeReading && rec.state === 'reading') {
         if (this.activeItemId === rec.id && !this.activeCommitted && this.activeAbort) {
@@ -592,27 +679,54 @@ export class ImportQueue extends EventEmitter {
           waitReading = { rec, done: this.activeDonePromise };
         }
       }
+      remaining.push(rec);
     }
 
-    if (touched.length > 0) {
+    if (dismiss && dismissed > 0) {
+      this.records = remaining;
+      for (const p of stagedToUnlink) await safeUnlink(p);
       await this._persist();
-      for (const rec of touched) {
-        this._emitItem(rec);
+      this._emitSnapshot();
+    } else if (touched.length > 0) {
+      await this._persist();
+      if (touched.length > 50) {
+        this._emitSnapshot();
+      } else {
+        for (const rec of touched) {
+          this._emitItem(rec);
+        }
       }
     }
+
     if (waitReading && waitReading.done) {
       await waitReading.done;
-      if (waitReading.rec.state === 'cancelled') cancelled += 1;
+      if (waitReading.rec.state === 'cancelled') {
+        cancelled += 1;
+        if (dismiss) {
+          const idx = this.records.indexOf(waitReading.rec);
+          if (idx !== -1) {
+            this.records.splice(idx, 1);
+            dismissed += 1;
+            await safeUnlink(waitReading.rec.stagedPath);
+            await this._persist();
+            this._emitSnapshot();
+          }
+        }
+      }
     }
 
-    return { cancelled, items: this.records.map(toPublicItem) };
+    return { cancelled, dismissed, items: this.records.map(toPublicItem) };
   }
 
   _kickWorker() {
     if (this.processing || this.closed) return;
     this.processing = true;
     setImmediate(() => {
-      this._drain().finally(() => {
+      this._drain().finally(async () => {
+        this.dupIndex = null;
+        if (!this.closed && this.persistDirtyCount > 0) {
+          await this._persist().catch(() => {});
+        }
         this.processing = false;
         if (!this.closed && this.records.some((r) => r.state === 'waiting')) {
           this._kickWorker();
@@ -643,13 +757,42 @@ export class ImportQueue extends EventEmitter {
 
     rec.state = 'reading';
     rec.error = undefined;
-    await this._persist();
     this._emitItem(rec);
 
     try {
       await yieldTurn();
       if (controller.signal.aborted || rec.state !== 'reading') {
         throw makeAbortError();
+      }
+
+      // Crash-after-write recovery: if this exact queue item already committed its book before
+      // a shutdown/restart (prior to queue persistence), finish as 'done' instead of asking 'same'.
+      const alreadyCommitted = await this._findExistingByQueueId(rec.id);
+      if (alreadyCommitted) {
+        this.activeCommitted = true;
+        let finalWork = alreadyCommitted;
+        if (rec.calibreMeta && !alreadyCommitted.calibreKey) {
+          const { applyCalibreMetadata } = await import('./calibre.mjs');
+          const updated = await applyCalibreMetadata(this.archiveDir, alreadyCommitted.id, rec.calibreMeta, {
+            preserveExisting: rec.mode === 'replace',
+          });
+          if (updated) finalWork = updated;
+        }
+        if (this.dupIndex) this.dupIndex.add(finalWork, { isNewDir: false });
+        await safeUnlink(rec.stagedPath);
+        rec.stagedPath = null;
+        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        rec.state = 'done';
+        rec.work = compactWorkSummary(finalWork);
+        rec.highlights = undefined;
+        rec.calibreMeta = null;
+        rec.same = undefined;
+        rec.error = undefined;
+        const hasMoreWaiting = this.records.some((r) => r.state === 'waiting');
+        if (hasMoreWaiting) await this._schedulePersist();
+        else await this._persist();
+        if (this.records.includes(rec)) this._emitItem(rec);
+        return;
       }
 
       const readTarget = rec.stagedPath || rec.sourcePath;
@@ -677,11 +820,11 @@ export class ImportQueue extends EventEmitter {
       const fmt = detectImportFormat(rec.filename, buf);
       const isHighlights = isHighlightFormat(fmt);
 
-      // Fast exact-file duplicate check before expensive parsing (never blocks the queue!)
+      // Fast O(1) exact-file duplicate check before expensive parsing (never blocks the queue!)
       // Highlight files deduplicate per highlight inside importHighlightsBuffer.
       const sourceHash = computeSourceHash(buf);
       if (fmt && !isHighlights && rec.mode === 'normal') {
-        const exactDup = await findDuplicateWork(this.archiveDir, { sourceHash });
+        const exactDup = await this._findDuplicateFast({ sourceHash });
         if (exactDup && exactDup.match) {
           throw new DuplicateWorkError(exactDup.match.id);
         }
@@ -700,7 +843,7 @@ export class ImportQueue extends EventEmitter {
             throw makeAbortError();
           }
           if (rec.mode === 'normal') {
-            const dup = await findDuplicateWork(this.archiveDir, {
+            const dup = await this._findDuplicateFast({
               sourceHash: workMeta.sourceHash,
               title: workMeta.title,
               author: workMeta.author,
@@ -710,6 +853,7 @@ export class ImportQueue extends EventEmitter {
               throw new DuplicateWorkError(dup.match.id);
             }
           }
+          workMeta.importQueueId = rec.id;
         },
         onCommit: () => {
           this.activeCommitted = true;
@@ -728,7 +872,18 @@ export class ImportQueue extends EventEmitter {
         if (updated) finalWork = updated;
       }
 
-      // Once committed, always finish as 'done' and notify the index — never report 'cancelled' for a written book.
+      // Update in-memory duplicate index incrementally so subsequent batch items stay O(1)
+      if (finalWork && finalWork.id && this.dupIndex) {
+        const isNewDir = rec.mode !== 'replace';
+        this.dupIndex.add(finalWork, { isNewDir });
+      }
+
+      // Once committed, notify the index, then mark 'done' and persist — never report 'cancelled' for a written book.
+      await safeUnlink(rec.stagedPath);
+      rec.stagedPath = null;
+      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
+      await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
+
       rec.state = 'done';
       if (res && res.kind === 'highlights') {
         rec.work = undefined;
@@ -741,17 +896,19 @@ export class ImportQueue extends EventEmitter {
           works: res.works || [],
         };
       } else {
-        rec.work = finalWork;
+        rec.work = compactWorkSummary(finalWork);
         rec.highlights = undefined;
       }
+      rec.calibreMeta = null;
       rec.same = undefined;
       rec.error = undefined;
-      await safeUnlink(rec.stagedPath);
-      rec.stagedPath = null;
 
-      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
-      await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
-      await this._persist();
+      const hasMoreWaiting = this.records.some((r) => r.state === 'waiting');
+      if (hasMoreWaiting) {
+        await this._schedulePersist();
+      } else {
+        await this._persist();
+      }
       if (this.records.includes(rec)) {
         this._emitItem(rec);
       }
@@ -793,6 +950,11 @@ export class ImportQueue extends EventEmitter {
 
   close() {
     this.closed = true;
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.dupIndex = null;
     if (this.activeAbort) {
       this.activeAbort.abort();
     }

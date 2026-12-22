@@ -689,6 +689,97 @@ async function run() {
         assert.equal(hugeExists, true);
       }
     });
+
+    // 7. Large-batch queue behavior: cancel-all { dismiss: true }, crash-after-write recovery, compact queue JSON
+    await check('cancel-all { dismiss: true } removes cancelled items in one write, crash-after-write recovers as done (not same), and queue JSON trims toc/calibreMeta', async () => {
+      // (a) cancel-all with dismiss: true removes all waiting items in a single write
+      const batchDir = path.join(tmpArchive, 'inbox', 'BulkCancel');
+      await fs.mkdir(batchDir, { recursive: true });
+      for (let i = 0; i < 25; i++) {
+        await fs.writeFile(
+          path.join(batchDir, `cancel-book-${i}.md`),
+          `---\ntitle: Cancel Volume ${i}\nauthor: Bulk Author ${i}\n---\n\n# One\n\nText ${i}.\n`,
+          'utf8'
+        );
+      }
+      const beforeItems = (await apiJson(srv.baseUrl, 'GET', '/api/import')).json.items.length;
+      const enq = await apiJson(srv.baseUrl, 'POST', '/api/import/queue', { folder: 'inbox/BulkCancel' });
+      assert.equal(enq.status, 202);
+      const enqIds = new Set(enq.json.items.map((x) => x.id));
+      const cancelDis = await apiJson(srv.baseUrl, 'POST', '/api/import/cancel-all', {
+        includeReading: true,
+        dismiss: true,
+      });
+      assert.equal(cancelDis.status, 200);
+      assert.ok(cancelDis.json.cancelled >= 1, 'Expected at least 1 item cancelled');
+      assert.equal(cancelDis.json.dismissed, cancelDis.json.cancelled, 'All cancelled items must be dismissed');
+      assert.equal(
+        cancelDis.json.items.some((x) => enqIds.has(x.id) && (x.state === 'cancelled' || x.state === 'waiting')),
+        false,
+        'No newly cancelled or waiting batch items should remain after cancel-all { dismiss: true }'
+      );
+      assert.ok(cancelDis.json.items.length >= beforeItems, 'Earlier unrelated items stay untouched');
+
+      // (b) Crash-after-write recovery: simulate a server killed AFTER books/<id>/meta.json was written
+      //     (with importQueueId matching the queue entry) and BEFORE import-queue.json recorded state: 'done'
+      const crashFile = path.join(tmpArchive, 'inbox', 'crash-after-write.md');
+      await fs.writeFile(
+        crashFile,
+        '---\ntitle: Crash Window Chronicle\nauthor: Maya Harbor\n---\n\n# Chapter One\n\nQuiet waves hit the seawall.\n',
+        'utf8'
+      );
+      const syncImp = await apiJson(srv.baseUrl, 'POST', '/api/import', { path: 'inbox/crash-after-write.md' });
+      assert.equal(syncImp.status, 200);
+      const crashWorkId = syncImp.json.work.id;
+      const crashMetaPath = path.join(tmpArchive, 'books', crashWorkId, 'meta.json');
+      const crashMeta = JSON.parse(await fs.readFile(crashMetaPath, 'utf8'));
+      crashMeta.importQueueId = 'imp-crashed-right-after-write';
+      await fs.writeFile(crashMetaPath, JSON.stringify(crashMeta, null, 2), 'utf8');
+
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      const queuePath = path.join(tmpArchive, '.alexandria', 'import-queue.json');
+      const qData = JSON.parse(await fs.readFile(queuePath, 'utf8'));
+      qData.items.push({
+        id: 'imp-crashed-right-after-write',
+        filename: 'crash-after-write.md',
+        state: 'reading',
+        stagedPath: null,
+        sourcePath: 'inbox/crash-after-write.md',
+        sourceDir: 'inbox',
+        collections: [],
+        calibreMeta: {
+          calibreId: 77,
+          calibreKey: 'crash-lib:77',
+          series: 'Seawall Trilogy',
+          seriesIndex: 2,
+          tags: ['Coastal'],
+        },
+        mode: 'normal',
+        replaceWorkId: null,
+      });
+      await fs.writeFile(queuePath, JSON.stringify(qData, null, 2), 'utf8');
+
+      srv = await bootServer(tmpArchive);
+      const recovered = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === 'imp-crashed-right-after-write');
+        return cur && cur.state !== 'waiting' && cur.state !== 'reading' ? cur : null;
+      }, 10000);
+      assert.equal(recovered.state, 'done', `Expected recovered item to finish as 'done', got '${recovered.state}'`);
+      assert.equal(recovered.work.id, crashWorkId);
+      assert.equal(recovered.work.series, 'Seawall Trilogy', 'Unfinished calibreMeta must be applied on crash recovery');
+
+      // (c) Persisted import-queue.json trims toc/textIds/calibreMeta on done items
+      const recOnDisk = await waitFor(async () => {
+        const persisted = JSON.parse(await fs.readFile(queuePath, 'utf8'));
+        const rec = persisted.items.find((x) => x.id === 'imp-crashed-right-after-write');
+        return rec && rec.state === 'done' ? rec : null;
+      }, 5000);
+      assert.equal(recOnDisk.calibreMeta, null, 'calibreMeta must be cleared after done');
+      assert.equal(recOnDisk.work.toc, undefined, 'bulky toc must not be stored in import-queue.json');
+      assert.equal(recOnDisk.work.textIds, undefined, 'textIds must not be stored in import-queue.json');
+    });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }
     closeImportQueue(tmpArchive);
