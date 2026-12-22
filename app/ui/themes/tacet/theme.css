@@ -175,222 +175,15 @@ html[data-theme=tacet] .page.library .shelf {
   overflow: hidden;
 }
 
-/* Full Score Library SVG (.t-score) */
-html[data-theme=tacet] .t-score {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  user-select: none;
-}
-
-html[data-theme=tacet] .t-lib-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-html[data-theme=tacet] .t-yr-comp {
-  font-family: var(--f-label);
-  font-weight: 500;
-  font-size: 11px;
-  fill: var(--ink-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-html[data-theme=tacet] .t-lib-svg.is-compact .t-yr-comp {
-  font-size: 10.5px;
-}
-
-html[data-theme=tacet] .t-lib-svg.is-tight .t-yr-comp {
-  font-size: 10px;
-}
-
-html[data-theme=tacet] .t-yr-num {
-  font-family: var(--f-label);
-  font-weight: 500;
-  font-size: 11.5px;
-  fill: var(--ink-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-html[data-theme=tacet] .t-yr-num.is-strong {
-  font-weight: 700;
-  fill: var(--ink);
-}
-
-html[data-theme=tacet] .t-lib-svg.is-compact .t-yr-num {
-  font-size: 11px;
-}
-
-html[data-theme=tacet] .t-lib-svg.is-tight .t-yr-num {
-  font-size: 10.5px;
-}
-
-html[data-theme=tacet] .t-bracket-lbl {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-weight: 600;
-  font-size: 13px;
-}
-
-html[data-theme=tacet] .t-lib-svg.is-compact .t-bracket-lbl {
-  font-size: 12px;
-}
-
-html[data-theme=tacet] .t-lib-svg.is-tight .t-bracket-lbl {
-  font-size: 11px;
-}
-
-html[data-theme=tacet] .t-sel-band {
-  fill: var(--p-you);
-  fill-opacity: 0.13;
-  pointer-events: none;
-}
-
-html[data-theme=tacet][data-light=night] .t-sel-band {
-  fill-opacity: 0.19;
-}
-
-html[data-theme=tacet] .t-sel-edge {
-  stroke: var(--p-you);
-  stroke-width: 1.1;
-  stroke-opacity: 0.65;
-  pointer-events: none;
-}
-
-html[data-theme=tacet] .t-sel-caret {
-  fill: var(--p-you);
-  pointer-events: none;
-}
-
-html[data-theme=tacet] .t-sel-title-bg {
-  fill: var(--p-you);
-  fill-opacity: 0.14;
-  stroke: var(--p-you);
-  stroke-width: 1;
-  stroke-opacity: 0.65;
-  pointer-events: none;
-}
-
-html[data-theme=tacet][data-light=night] .t-sel-title-bg {
-  fill-opacity: 0.22;
-}
-
-html[data-theme=tacet] .t-sel-band.is-dim,
-html[data-theme=tacet] .t-sel-edge.is-dim,
-html[data-theme=tacet] .t-sel-title-bg.is-dim,
-html[data-theme=tacet] .t-sel-caret.is-dim {
-  opacity: 0.35;
-}
-
-html[data-theme=tacet] .t-sel-readout-bg {
-  fill: var(--ground);
-  stroke: var(--p-you);
-  stroke-width: 1.25;
-  pointer-events: none;
-}
-
-html[data-theme=tacet] .t-sel-readout-txt {
-  font-family: var(--f-text);
-  font-style: italic;
-  font-weight: 700;
-  font-size: 12px;
-  fill: var(--ink);
-  pointer-events: none;
-}
-
-html[data-theme=tacet] .t-sel-readout-txt.is-ms {
-  font-family: var(--f-you);
-  fill: var(--ink-you);
-}
-
-html[data-theme=tacet] .t-lib-part {
-  cursor: pointer;
-  transition: opacity var(--dur) var(--ease);
-}
-
-html[data-theme=tacet] .t-lib-part .t-hit,
-html[data-theme=tacet] .t-lib-part .t-title-hit {
-  fill: transparent;
-  transition: fill var(--dur) var(--ease);
-}
-
-html[data-theme=tacet] .t-lib-part:hover .t-hit,
-html[data-theme=tacet] .t-lib-part:hover .t-title-hit {
-  fill: color-mix(in srgb, var(--ink) 6%, transparent);
-}
-
-html[data-theme=tacet] .t-lib-part.is-match:not(.is-sel) .t-hit {
-  fill: color-mix(in srgb, var(--p-you) 8%, transparent);
-}
-
-html[data-theme=tacet] .t-lib-part .t-ptitle {
-  font-family: var(--f-text);
-  font-style: italic;
-  font-weight: 400;
-  font-size: 12.5px;
-  fill: var(--ink);
-  fill-opacity: 0.88;
-  pointer-events: auto;
-}
-
-html[data-theme=tacet] .t-lib-svg.is-compact .t-lib-part .t-ptitle {
-  font-size: 11.5px;
-}
-
-html[data-theme=tacet] .t-lib-svg.is-tight .t-lib-part .t-ptitle {
-  font-size: 11px;
-}
-
-html[data-theme=tacet] .t-lib-part .t-ptitle.is-ms {
-  font-family: var(--f-you);
-  font-style: italic;
-  font-weight: 500;
-  fill: var(--ink-you);
-  fill-opacity: 0.96;
-}
-
-html[data-theme=tacet] .t-lib-part .t-lead {
-  stroke: var(--rule);
-  stroke-width: 1;
-  stroke-dasharray: 1 3;
-  pointer-events: none;
-}
-
-html[data-theme=tacet] .t-lib-part:hover .t-ptitle,
-html[data-theme=tacet] .t-lib-part.is-match .t-ptitle {
-  fill-opacity: 1;
-  font-weight: 600;
-}
-
-html[data-theme=tacet] .t-lib-part:hover .t-lead {
-  stroke: var(--ink);
-  stroke-dasharray: 1.5 2;
-}
-
-html[data-theme=tacet] .t-lib-part.is-sel .t-ptitle {
-  fill: var(--ink);
-  fill-opacity: 1;
-  font-weight: 700;
-}
-
-html[data-theme=tacet] .t-lib-part.is-sel .t-ptitle.is-ms {
-  fill: var(--ink-you);
-}
-
-html[data-theme=tacet] .t-lib-part.is-sel .t-lead {
-  stroke: var(--p-you);
-  stroke-width: 1.4;
-  stroke-dasharray: none;
-}
-
-html[data-theme=tacet] .t-lib-part.is-dim {
-  opacity: 0.14;
-}
-
-html[data-theme=tacet] .t-lib-part.is-dim:hover {
-  opacity: 0.65;
-}
+/* The score: books as notes, their titles as words */
+.t-staff { position: absolute; left: 0; top: 0; overflow: visible; } .t-staff line { stroke: var(--ink); stroke-width: 1; opacity: .55; } .t-staff rect { fill: var(--ink); }
+.t-note { position: absolute; left: 0; top: 0; overflow: visible; color: var(--ink); } .t-note.now .hollow { fill: none; } .t-note .now { fill: currentColor; }
+.t-note .stem { stroke: currentColor; stroke-width: calc(1.6px * var(--ax-scale)); } .t-note :is(.flag, .head, .full) { fill: currentColor; } .t-note .hollow { fill: var(--ground); } .t-note .swell { fill: currentColor; opacity: .42; } .t-note .hold { fill: var(--accent); opacity: 0; }
+.t-rest { position: absolute; left: 50%; width: calc(26 * var(--u)); height: calc(16 * var(--u)); margin: calc(-8 * var(--u)) 0 0 calc(-13 * var(--u)); box-sizing: border-box; border: 1px dashed var(--ink-soft); border-radius: 50%; rotate: -22deg; }
+.t-word { position: absolute; left: 0; right: 0; padding: 0 calc(5 * var(--u)); text-align: center; font-family: var(--f-display); font-style: italic; font-weight: 500; line-height: 1.14; text-wrap: balance; }
+html[data-theme=tacet] .st-book:hover .t-word { color: var(--accent); }
+html[data-theme=tacet] .st-book[aria-selected=true] { color: var(--accent); } html[data-theme=tacet] .st-book[aria-selected=true] .t-note { color: var(--accent); } html[data-theme=tacet] .st-book[aria-selected=true] .hold { opacity: 1; }
+html[data-theme=tacet] .st-book.yours .t-word { font-family: var(--f-you); }
 
 /* ---------- Reader & Studio ---------- */
 html[data-theme=tacet] .page.reading {
@@ -1232,11 +1025,6 @@ html[data-theme=tacet] .t-playhead-line::before {
 
 /* Large monitors (1920 & 2560): scale Library, Memory & Discoveries with --ax-scale so places fill the screen */
 @media (min-width: 1601px) {
-  html[data-theme=tacet] .t-lib-part .t-ptitle { font-size: calc(12.5px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .t-yr-num { font-size: calc(11.5px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .t-yr-comp { font-size: calc(11px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .t-bracket-lbl { font-size: calc(13px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .t-sel-readout-txt { font-size: calc(12px * var(--ax-scale, 1)); }
 
   html[data-theme=tacet] .page.memory .place-title,
   html[data-theme=tacet] .page.discovery .place-title { font-size: calc(54px * var(--ax-scale, 1)); }
@@ -1272,3 +1060,5 @@ html[data-theme=tacet] .t-playhead-line::before {
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=tacet] { --f-sc: "Source Serif 4", serif; --rail-r: 10; }
+/* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
+html[data-theme=tacet] .even { font-variation-settings: "opsz" 13; }

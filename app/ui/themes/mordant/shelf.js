@@ -1,6 +1,6 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { coverOf, h, picture } from '../../js/theme-kit.js';
+import { coverOf, h, onBoard, picture } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { beside, plan } from '../../js/shelf-plan.js';
@@ -119,7 +119,7 @@ function drawing(w, b, p, { u, night, small }) {
   return { strokes, blobs, bare, dark, cover, cloth };
 }
 const titleOf = (w) => w.short || w.title || 'Untitled';
-const hasPicture = (w) => !!w.cover && w.binding !== 'cloth' && !w.offered && (w.filled ?? 1) === 1;
+const hasPicture = (w) => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered && (w.filled ?? 1) === 1;
 
 // ---------- painting ----------
 function layersOf(blobs, { u, night, small }) {
@@ -179,8 +179,8 @@ export function shelf(el, ctx) {
     const u = look.u, bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
     const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + bare + (w.offered ? ' offered' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
-    if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false' }));
-    else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));
+    if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
+    else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));
     else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, titleOf(w)));
     return it;
   }
@@ -263,6 +263,8 @@ export function shelf(el, ctx) {
     if (p.mode === 'case') { drawCase(); bringIn(now.selected); } else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); }
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
+  // A cover whose file has gone: the book is drawn again without one.
+  function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(); }
   el._update = (c) => {
     const was = now, same = c.all === was.all && c.groups === was.groups; const before = el._chosen;
     now = c; el._chosen = c.selected;

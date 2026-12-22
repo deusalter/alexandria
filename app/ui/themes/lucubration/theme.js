@@ -92,244 +92,35 @@ kit.registerTheme({
     discovery: 'Rays',
     graph: 'Night',
   },
-  manuscriptsOnShelf: true,
+  outlines: true,
   swatch: { ground: '#10132E', leaf: '#15120E', ink: '#D3CAB7', accent: '#E9A95B', chips: ['#10132E', '#15120E', '#E9A95B'] },
   graph: 'celestial',
   reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, your notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under each book spine, the hairline’s ember colour marks how long since you last opened it.',
   slots: {
-    /* ---------- 1. The Lamplit Stacks (works and manuscripts) ---------- */
+    /* ---------- 1. The Lamplit Stacks: the lamp follows your hand, else it stands before the chosen book ---------- */
     shelf(el, ctx) {
-      const stacks = document.createElement('div');
-      stacks.className = 'luc-stacks';
-      const row = document.createElement('div');
-      row.className = 'luc-stacks-row';
-      const rule = document.createElement('div');
-      rule.className = 'luc-shelf-rule';
-      row.append(rule);
-      stacks.append(row);
-      el.append(stacks);
-
       const day = kit.state.light === 'day';
-      const S = kit.scale || 1;                    // grows the stacks on a large monitor
-      const CUE = Math.round(78 * S);             // width of the cut edge at either end
-      // the tallest spine fills the stacks, leaving the lamp's air above it and room to be lifted
-      const availH = Math.max(185, Math.min(520 * S, (el.clientHeight || 420) - 24 - 48 * S - 16 * S - 24));
-      const softH = mm => mm > 250 ? 250 + (mm - 250) * .4 : mm;
-      const softW = mm => mm > 34 ? 34 + (mm - 34) * .42 : mm;
-      const msList = kit.A.manuscripts.map(m => ({
-        id: m.id,
-        title: m.title,
-        short: m.title,
-        author: 'Yours',
-        heightMm: 264,
-        spineMm: Math.round(24 + m.words / 5500),
-        spineColor: '#5B3D1C',
-        lastOpened: (m.repo && m.repo.lastCommit) || m.started,
-        acquired: m.started,
-        isMs: true,
-      }));
-      // Your manuscripts stand first, matching keyboard arrow order (manuscripts -> works)
-      const all = msList.concat(ctx.works);
-      const maxH = Math.max(...all.map(w => softH(w.heightMm || 210)));
-      const spines = {};
-      const meta = {};
-
-      all.forEach((w, idx) => {
-        if (!w.isMs && idx === msList.length) {
-          const gap = document.createElement('div');
-          gap.className = 'luc-ms-gap';
-          row.append(gap);
+      let books = [], chosen = null, lamp = null, soon = 0;
+      function light() {
+        soon = 0;
+        const at = books.map(s => { const r = s.el.getBoundingClientRect(); return { s, x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+        const on = at.find(o => o.s.w.id === chosen), from = lamp || on || at[0]; if (!from) return;
+        for (const { s, x, y } of at) {
+          if (s.w.id.startsWith('ms-')) continue; // your own sheets give their own light
+          const far = s.w.id === chosen ? 0 : Math.hypot(x - from.x, (y - from.y) * .8) / kit.scale;
+          const c = shadeSpine(s.w.spineColor || '#555555', far, day);
+          s.el.style.background = c.bg; s.el.style.color = c.ink; s.el.style.setProperty('--lit', (day ? 1 : clamp(1.12 - far / 900, .5, 1.05)).toFixed(2));
         }
-        const sp = document.createElement('div');
-        const widthPx = Math.round(Math.max(18, softW(w.spineMm || 20) * 0.88) * S);
-        const heightPx = Math.max(118, Math.round((softH(w.heightMm || 200) / maxH) * availH));
-        sp.className = 'luc-spine' + (w.isMs ? ' is-ms' : '');
-        sp.style.width = widthPx + 'px';
-        sp.style.height = heightPx + 'px';
-        sp.dataset.id = w.id;
-        sp.dataset.title = w.short || w.title;
-        sp.title = w.title + (w.author && !w.isMs ? ' — ' + w.author : '');
-
-        const lbl = document.createElement('span');
-        lbl.className = 'luc-st';
-        lbl.textContent = w.short || w.title;
-        sp.append(lbl);
-
-        const emb = document.createElement('i');
-        emb.className = 'luc-ember';
-        emb.style.background = w.isMs ? '' : afterglow(w.lastOpened || w.acquired, day);
-        sp.append(emb);
-
-        sp.onclick = () => ctx.select(w.id);
-        sp.ondblclick = () => ctx.open(w.id);
-        row.append(sp);
-        spines[w.id] = sp;
-        meta[w.id] = w;
+      }
+      const relight = () => { if (!soon) soon = requestAnimationFrame(light); };
+      el.addEventListener('pointermove', e => { lamp = { x: e.clientX, y: e.clientY }; relight(); }, { passive: true });
+      el.addEventListener('pointerleave', () => { lamp = null; relight(); });
+      kit.stand(el, ctx, {
+        spine: { font: '420 "Literata"', track: .02 }, cover: { font: '400 "Cormorant Garamond"' }, air: 60,
+        dress: (book, w) => { const ember = kit.h('i', { class: 'luc-ember' }); if (!w.id.startsWith('ms-')) ember.style.background = afterglow(w.lastOpened || w.acquired, day); book.append(ember); },
+        row: (at, { floor }) => at.append(kit.h('i', { class: 'luc-rule', style: { top: floor + 'px' } })),
+        lit: (list, look, id) => { books = list; chosen = id; light(); },
       });
-
-      let lampX = null;
-      let pendingRaf = 0;
-
-      function relight() {
-        pendingRaf = 0;
-        const isDay = kit.state.light === 'day';
-        const onEl = spines[ctx.selected];
-        const viewL = stacks.scrollLeft - 80;
-        const viewR = stacks.scrollLeft + stacks.clientWidth + 80;
-        const onX = onEl ? onEl.offsetLeft + onEl.offsetWidth / 2 : null;
-        const onInView = onX != null && onX >= stacks.scrollLeft && onX <= stacks.scrollLeft + stacks.clientWidth;
-        // Follow the cursor, else the selected spine when in view, else the middle of the visible shelf
-        const targetX = lampX != null ? lampX : (onInView ? onX : stacks.scrollLeft + stacks.clientWidth * 0.5);
-
-        for (const id in spines) {
-          const sp = spines[id];
-          const w = meta[id];
-          if (w.isMs) continue;
-          const cx = sp.offsetLeft + sp.offsetWidth / 2;
-          const isMatch = ctx.matches && ctx.matches.has(id);
-          const dx = (id === ctx.selected || isMatch) ? 0 : (cx - targetX);
-          if (cx < viewL - 400 || cx > viewR + 400) {
-            // Offscreen spines still get clean base shading if not shaded yet
-            if (!sp.dataset.shaded) {
-              const sh = shadeSpine(w.spineColor || '#555555', 600, isDay);
-              sp.style.background = sh.bg;
-              sp.firstChild.style.color = sh.ink;
-              sp.firstChild.style.opacity = sh.titleAlpha;
-              sp.dataset.shaded = '1';
-            }
-            continue;
-          }
-          const sh = shadeSpine(w.spineColor || '#555555', dx, isDay);
-          sp.style.background = sh.bg;
-          sp.firstChild.style.color = sh.ink;
-          sp.firstChild.style.opacity = sh.titleAlpha;
-          sp.dataset.shaded = '1';
-        }
-        const pct = clamp((targetX / Math.max(1, row.scrollWidth)) * 100, 2, 98);
-        rule.style.background = isDay
-          ? `linear-gradient(90deg, rgba(40,35,28,.12) 0%, rgba(138,70,20,.42) ${pct.toFixed(1)}%, rgba(40,35,28,.12) 100%)`
-          : `linear-gradient(90deg, rgba(211,202,183,.10) 0%, rgba(233,169,91,.62) ${pct.toFixed(1)}%, rgba(211,202,183,.10) 100%)`;
-      }
-
-      function scheduleRelight() {
-        if (!pendingRaf) pendingRaf = requestAnimationFrame(relight);
-      }
-
-      stacks.addEventListener('mousemove', e => {
-        const rect = row.getBoundingClientRect();
-        lampX = e.clientX - rect.left;
-        scheduleRelight();
-      }, { passive: true });
-      stacks.addEventListener('mouseleave', () => { lampX = null; scheduleRelight(); });
-      stacks.addEventListener('scroll', scheduleRelight, { passive: true });
-      const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const screenful = () => Math.max(120, stacks.clientWidth - 2 * CUE - 24);
-      // the wheel carries the stacks sideways, until they can go no further
-      stacks.addEventListener('wheel', e => {
-        if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-        const d = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? screenful() : 1);
-        const max = stacks.scrollWidth - stacks.clientWidth;
-        if ((d > 0 && stacks.scrollLeft >= max - 1) || (d < 0 && stacks.scrollLeft <= 0)) return;
-        stacks.scrollLeft += d;
-        e.preventDefault();
-      }, { passive: false });
-
-      // Every title whole: one line; else two lines across a wide spine; else a little smaller;
-      // else a taller spine; last, a spine wide enough for two lines. Never an ellipsis.
-      const FS = 12.5 * S, MIN = 10.5 * S, LH = 1.12, PADL = 22 * S, PADW = 4 * S;
-      const maxSpine = Math.max(availH, 150);
-      function fit(sp, s) {
-        let H = sp.offsetHeight, W = sp.offsetWidth;
-        const one = fs => { s.style.fontSize = fs + 'px'; s.style.whiteSpace = 'nowrap'; s.style.width = 'auto'; return s.offsetWidth; };
-        const two = (fs, L) => {
-          s.style.fontSize = fs + 'px'; s.style.whiteSpace = 'normal'; s.style.width = L + 'px';
-          return s.scrollWidth <= L + .5 && s.offsetHeight <= 2 * fs * LH + 1;
-        };
-        for (let fs = FS; fs >= MIN - .01; fs -= .5 * S) {
-          if (one(fs) <= H - PADL) return;
-          if (W - PADW >= 2 * fs * LH && two(fs, H - PADL)) return;
-        }
-        const tw = one(MIN);
-        if (tw + PADL <= maxSpine) { sp.style.height = Math.ceil(tw + PADL) + 'px'; return; }
-        H = maxSpine; sp.style.height = H + 'px';
-        W = Math.ceil(2 * MIN * LH + PADW); sp.style.width = Math.max(W, sp.offsetWidth) + 'px';
-        two(MIN, H - PADL);
-      }
-
-      // the chosen spine is lifted, drawn at full strength even when Find does not match it, and brought clear of the edges
-      function update(c, first) {
-        for (const id in spines) {
-          const sp = spines[id], on = id === c.selected;
-          sp.classList.toggle('on', on);
-          sp.classList.toggle('dim', !on && !!(c.matches && !c.matches.has(id)));
-        }
-        const on = spines[c.selected];
-        if (on) {
-          const a = on.offsetLeft, b = a + on.offsetWidth, L = stacks.scrollLeft + CUE, R = stacks.scrollLeft + stacks.clientWidth - CUE;
-          if (a < L || b > R) stacks.scrollTo({ left: a + on.offsetWidth / 2 - stacks.clientWidth / 2, behavior: first || reduce() ? 'auto' : 'smooth' });
-        }
-        lampX = null;
-        scheduleRelight();
-      }
-
-      // the cut edges say there is more, and how much; a click carries the shelf one screenful along
-      const more = side => {
-        const b = document.createElement('button'); b.type = 'button'; b.className = 'luc-more ' + side; b.hidden = true;
-        b.onclick = () => stacks.scrollBy({ left: (side === 'r' ? 1 : -1) * screenful(), behavior: reduce() ? 'auto' : 'smooth' });
-        el.append(b); return b;
-      };
-      const mr = more('r'), ml = more('l');
-      // a spine counts as beyond the edge when its middle lies under the cut edge or past it
-      const edges = () => {
-        const L = stacks.scrollLeft, R = L + stacks.clientWidth;
-        let nl = 0, nr = 0;
-        for (const id in spines) { const sp = spines[id], c = sp.offsetLeft + sp.offsetWidth / 2; if (c > R - CUE) nr++; else if (c < L + CUE) nl++; }
-        mr.hidden = !nr; ml.hidden = !nl;
-        stacks.dataset.fade = (nl ? 'l' : '') + (nr ? 'r' : '');
-        // a year or initial tick that falls under a cut edge hides rather than collide with its words
-        row.querySelectorAll('.luc-tick').forEach(y => {
-          const x = y.offsetLeft;
-          y.style.visibility = (nr && x > R - CUE - 28 * S) || (nl && x < L + CUE + 28 * S) ? 'hidden' : '';
-        });
-        mr.textContent = nr + ' more ›'; ml.textContent = '‹ ' + nl + ' earlier';
-        mr.setAttribute('aria-label', nr + ' more books further along'); ml.setAttribute('aria-label', nl + ' earlier books');
-      };
-      stacks.addEventListener('scroll', edges, { passive: true });
-      new ResizeObserver(edges).observe(stacks);
-
-      el._update = c => update(c);
-      const fonts = document.fonts ? document.fonts.load(FS + 'px ' + getComputedStyle(row.querySelector('.luc-st')).fontFamily).catch(() => {}) : Promise.resolve();
-      fonts.then(() => requestAnimationFrame(() => {
-        for (const id in spines) fit(spines[id], spines[id].firstChild);
-        // Moving landmark ticks under the shelf rule (years for acquired, initials for author, plus Yours)
-        const addTick = (x, text, cls) => {
-          const t = document.createElement('div');
-          t.className = 'luc-tick' + (cls ? ' ' + cls : '');
-          t.style.left = Math.round(x) + 'px';
-          t.textContent = text;
-          row.append(t);
-        };
-        if (msList.length && spines[msList[0].id]) {
-          const firstMs = spines[msList[0].id], lastMs = spines[msList[msList.length - 1].id];
-          addTick((firstMs.offsetLeft + lastMs.offsetLeft + lastMs.offsetWidth) / 2, 'Yours', 'is-ms');
-        }
-        let lastTag = null, lastX = -999;
-        const minGap = (ctx.sort === 'author' ? 40 : 54) * S;
-        ctx.works.forEach(w => {
-          const sp = spines[w.id];
-          if (!sp) return;
-          const tag = ctx.sort === 'acquired' ? (w.acquired || '').slice(0, 4)
-            : ctx.sort === 'author' ? ((w.authorSort || w.author || '').trim()[0] || '').toUpperCase()
-            : null;
-          if (tag && tag !== lastTag && sp.offsetLeft - lastX >= minGap) {
-            lastTag = tag;
-            lastX = sp.offsetLeft;
-            addTick(sp.offsetLeft + sp.offsetWidth / 2, tag, ctx.sort === 'acquired' ? 'luc-year' : '');
-          }
-        });
-        update(ctx, true);
-        edges();
-      }));
     },
 
     /* ---------- 2. Ornament: Indigo mezzotint plate + raking lamp / Day glazing bars ---------- */

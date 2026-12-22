@@ -101,6 +101,17 @@ try {
     await q.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); ok(await q.locator('.lib-book').evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'the title is cut in the low strip'); ok(await q.locator('.lib-title').evaluate((e) => e.getBoundingClientRect().height <= document.querySelector('.lib-hand').clientHeight), 'the title is taller than the strip'); await q.close();
   });
 
+  await runner.check('a title of three hundred letters, one word of it eighty, stays on its cover, and the strip has it whole', async () => {
+    const long = 'The Collected Histories, Being a True and Faithful Account of Everything That Happened in the Northern Parishes Between the Great Frost and the Second Flood, With Notes, Tables, Maps, a Glossary and an Appendix on ' + 'pneumonoultramicroscopic'.repeat(4);
+    for (const n of [3, 200]) for (const theme of ['mordant', 'engine']) {
+      const p = await open(n, [1280, 800]); await p.evaluate(async ([long, theme]) => { const { redraw } = await import('./js/router.js'), { setTheme } = await import('./js/themes.js'); Object.assign(ALEXANDRIA.get('w1'), { title: long, short: '' }); (await import('./js/store.js')).store.set('libSel', 'w1'); setTheme(theme); redraw(); }, [long, theme]);
+      await p.waitForSelector(n === 3 ? '#book-w1.face' : '#book-w1'); await waitForCondition(async () => await p.locator('.lib-title').innerText() === long, 'the strip has another');
+      const out = () => p.evaluate(() => { const strip = document.querySelector('.lib-hand').getBoundingClientRect(), book = document.querySelector('#book-w1'), b = book.getBoundingClientRect(), said = book.querySelector('.m-title, .st-title'), a = document.querySelector('.lib-book'), t = said && said.getBoundingClientRect(), s = document.querySelector('.lib-title').getBoundingClientRect();
+        return [said && (t.bottom > b.bottom - 30 || t.right > b.right + 1 || said.scrollWidth > said.clientWidth + 1) && 'it leaves its cover', (s.bottom > strip.bottom || a.scrollHeight > a.clientHeight + 1 || a.scrollWidth > a.clientWidth + 1) && 'the strip cuts it'].filter(Boolean).join('; '); });
+      await waitForCondition(async () => !await out(), 'cut').catch(async () => ok(false, theme + ', ' + n + ': ' + await out())); await p.close();
+    }
+  });
+
   await runner.check('a book opens again where you left it', async () => {
     const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await authenticateContext(p.context(), srv);

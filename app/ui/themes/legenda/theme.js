@@ -22,73 +22,8 @@ const GENERA = [
   { id: 'mem', latin: 'Nautilus memoriae', col: 'var(--lg-pink)', kinds: ['memory arts', 'art'] },
 ];
 const MS_GENUS = { id: 'ms', latin: 'Folio proprium', col: 'var(--p-you)' };
-const genusOf = w => w.mine ? MS_GENUS : (GENERA.find(g => g.kinds.includes(w.kind)) || GENERA[0]);
-
-// Curated whole-word identifying short forms (shared with Paper Engine), used only when
-// a work's full short title does not fit on 1 or 2 lines down its spine.
-const SHORT_ALT = {
-  'w-ancient-mariner': 'Ancient Mariner',
-  'w-marriage-heaven-hell': 'Heaven & Hell',
-  'w-worst-journey': 'Worst Journey',
-  'w-tide-machine': 'Tide-Predicting Machine',
-  'w-species-of-spaces': 'Species of Spaces',
-  'w-sylvie-bruno': 'Sylvie & Bruno',
-  'w-narrow-road': 'Narrow Road North',
-  'w-family-of-engineers': 'Family of Engineers',
-  'w-stevenson-essays': 'Essays on Writing',
-  'w-kircher': 'Kircher’s Theatre',
-  'w-snark': 'Hunting of the Snark',
-  'w-mind-of-mnemonist': 'Mind of a Mnemonist',
-  'w-anatomy': 'Anatomy of Melancholy',
-  'w-new-nature-of-maps': 'New Nature of Maps',
-  'w-origin': 'Origin of Species',
-  'w-beagle': 'Voyage of the Beagle',
-  'w-lighthouse-stevensons': 'Lighthouse Stevensons',
-  'w-scott-journals': 'Scott’s Expedition',
-  'w-ad-herennium': 'Rhetorica ad Herennium',
-  'w-wharton': 'Hydrographical Surveying',
-  'w-mnemosyne': 'Bilderatlas Mnemosyne',
-  'w-haeckel': 'Kunstformen der Natur',
-  'w-art-of-memory': 'Art of Memory',
-  'w-book-of-memory': 'Book of Memory',
-  'w-rings-of-saturn': 'Rings of Saturn',
-  'w-poetics-of-space': 'Poetics of Space',
-  'w-sea-around-us': 'Sea Around Us',
-  'w-living-mountain': 'Living Mountain',
-  'w-divine-comedy': 'Divine Comedy',
-  'w-gravity-and-grace': 'Gravity & Grace',
-  'w-arcades': 'Arcades Project',
-  'w-kafka': 'Complete Stories',
-  'w-encantadas': 'Piazza Tales',
-  'w-lucretius': 'Nature of Things',
-  'w-pym': 'Arthur Gordon Pym',
-  'w-pillow-book': 'Pillow Book',
-  'w-stones-of-aran': 'Stones of Aran',
-};
-const SHORT_TIGHT = {
-  'w-tide-machine': 'Tide Machine',
-  'w-wharton': 'Hydrographical',
-  'w-lighthouse-stevensons': 'Stevensons',
-  'w-ad-herennium': 'Ad Herennium',
-  'w-mnemosyne': 'Mnemosyne',
-  'w-haeckel': 'Kunstformen',
-  'w-anatomy': 'Melancholy',
-  'w-kircher': 'Kircher’s World',
-  'w-narrow-road': 'Narrow Road',
-};
-
-function splitTwoLines(text) {
-  const words = text.trim().split(/\s+/);
-  if (words.length < 2) return null;
-  let best = null, bestMax = Infinity;
-  for (let i = 1; i < words.length; i++) {
-    const a = words.slice(0, i).join(' ');
-    const b = words.slice(i).join(' ');
-    const m = Math.max(a.length, b.length);
-    if (m < bestMax) { bestMax = m; best = a + '\n' + b; }
-  }
-  return best;
-}
+// A book of no known kind draws a beast by its name.
+const genusOf = w => w.id.startsWith('ms-') ? MS_GENUS : (GENERA.find(g => g.kinds.includes(w.kind)) || GENERA[hashStr(w.id) % GENERA.length]);
 
 function hashStr(s) {
   let h = 2166136261;
@@ -98,7 +33,7 @@ function hashStr(s) {
 
 // Deterministic inline SVG specimen for Corpus Libri, coloured left-to-right strictly to progress.
 function specimenSVG(w, g) {
-  const prog = w.mine ? Math.min(1, (w.words || 0) / Math.max(1, w.targetWords || 1)) : Math.max(0, Math.min(1, w.progress || 0));
+  const prog = Math.max(0, Math.min(1, w.progress || 0));
   const seed = hashStr(w.id || 'w');
   const cid = 'lg-clip-' + (seed % 999999);
   const pid = 'lg-hatch-' + (seed % 999999);
@@ -261,336 +196,27 @@ kit.registerTheme({
     graph: 'Bestiary',
   },
   swatch: { ground: '#F3F3EE', leaf: '#F3F3EE', ink: '#24232B', accent: '#2438C8', chips: ['#F3F3EE', '#2438C8', '#CF2F72'] },
-  manuscriptsOnShelf: true,
+  outlines: true,
   graph: 'cloisonne',
-  reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, opening in Zeyada and continuing in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness and coloured upward only as far as you have read (or drafted, for your manuscripts in ruled blue; reference works use lighter single-pass hatching). Hatching colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read. The specimen plate at right draws the selected book’s genus, hatched left to right to the same progress.',
+  reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, opening in Zeyada and continuing in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness and coloured upward only as far as you have read (or drafted, for your manuscripts in ruled blue; reference works use lighter single-pass hatching). Hatching colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read.',
 
   slots: {
-    // Corpus Libri: 89 scaled pencil spines + 3 manuscripts packed onto two shelves with no sideways scroll.
+    // Corpus Libri: books in pen, hatched in the pencil of their kind as far up as you have read. One that faces you shows its beast.
     shelf(el, ctx) {
-      const wrap = document.createElement('div');
-      wrap.className = 'lg-shelf-wrap';
-      const shelves = document.createElement('div');
-      shelves.className = 'lg-shelves';
-      const specPane = document.createElement('div');
-      specPane.className = 'lg-specimen-pane';
-      specPane.title = 'Open selected work';
-      wrap.append(shelves, specPane);
-      el.append(wrap);
-
-      const manuscripts = kit.A.manuscripts.map(m => ({
-        id: m.id,
-        title: m.title,
-        short: m.title,
-        heightMm: 245,
-        spineMm: 30,
-        progress: Math.min(1, (m.words || 0) / Math.max(1, m.targetWords || 1)),
-        words: m.words,
-        targetWords: m.targetWords,
-        chapters: m.chapters,
-        annotationCount: 0,
-        acquired: m.started,
-        mine: true,
-      }));
-      const items = ctx.works.concat(manuscripts);
-
-      const groupKey = w => w.mine
-        ? 'Manuscripts'
-        : ctx.sort === 'author'
-          ? (w.authorSort || w.title || '').slice(0, 1).toUpperCase()
-          : ctx.sort === 'marked'
-            ? (w.annotationCount >= 80 ? '80+' : w.annotationCount >= 30 ? '30+' : w.annotationCount > 0 ? 'Marked' : 'Unmarked')
-            : (w.acquired || '').slice(0, 4);
-
-      // Monotonic height curve preserving folio > hardcover > paperback > pocket order
-      // while keeping standard octavos tall enough to carry full 10px+ titles with spare vertical space used.
-      const normH = mm => {
-        const h = Math.max(170, Math.min(340, mm || 200));
-        return h <= 248
-          ? 0.76 + ((h - 170) / (248 - 170)) * 0.14
-          : 0.90 + ((h - 248) / (340 - 248)) * 0.10;
-      };
-
-      // Natural relative thickness weight so thin pamphlets stay legible and clickable while thick tomes read wider.
-      const natW = w => w.mine ? 24 : Math.max(15, Math.min(36, 13 + (w.spineMm || 10) * 0.38));
-
-      // Split items across two balanced shelves, snapping to a group boundary only when row widths stay within 4%.
-      const weights = items.map(natW);
-      const totalNat = weights.reduce((a, b) => a + b, 0) + 14;
-      const prefix = [0];
-      for (let i = 0; i < weights.length; i++) prefix.push(prefix[i] + weights[i]);
-      let mid = Math.floor(items.length / 2), bestDiff = Infinity;
-      for (let i = 1; i < items.length - 3; i++) {
-        const d = Math.abs(prefix[i] - totalNat / 2);
-        if (d < bestDiff) { bestDiff = d; mid = i; }
-      }
-      let splitAt = mid;
-      for (let off = 0; off <= 2; off++) {
-        for (const cand of (off === 0 ? [mid] : [mid - off, mid + off])) {
-          if (cand > 10 && cand < items.length - 4 && groupKey(items[cand]) !== groupKey(items[cand - 1])) {
-            const r0 = prefix[cand], r1 = totalNat - r0;
-            if (Math.abs(r0 - r1) / totalNat <= 0.045) {
-              splitAt = cand;
-              off = 99;
-              break;
-            }
-          }
-        }
-      }
-      const rowItems = [items.slice(0, splitAt), items.slice(splitAt)];
-
-      const spines = {};
-      const byId = {};
-      const rowEls = rowItems.map((list, ri) => {
-        const row = document.createElement('div');
-        row.className = 'lg-row';
-        row.dataset.row = String(ri);
-        list.forEach(w => {
-          if (w.mine && w === manuscripts[0]) {
-            const gap = document.createElement('div');
-            gap.className = 'lg-gap';
-            row.append(gap);
-          }
-          const g = genusOf(w);
-          const sp = document.createElement('button');
-          sp.type = 'button';
-          sp.className = 'lg-spine' + (w.mine ? ' lg-ms' : '') + (w.status === 'reference' ? ' lg-ref' : '');
-          sp.style.setProperty('--genus', g.col);
-
-          const prog = w.mine ? w.progress : Math.max(0, Math.min(1, w.progress || 0));
-          const fill = document.createElement('span');
-          fill.className = 'lg-spine-fill';
-          fill.style.setProperty('--prog', Math.round(prog * 100) + '%');
-
-          const bTop = document.createElement('span');
-          bTop.className = 'lg-spine-band t';
-          const bBot = document.createElement('span');
-          bBot.className = 'lg-spine-band b';
-
-          const ttl = document.createElement('span');
-          ttl.className = 'lg-spine-ttl';
-          ttl.textContent = w.short || w.title;
-
-          sp.title = w.title + (w.author ? ' — ' + w.author : '') + ' (' + Math.round(prog * 100) + '%)';
-          sp.append(fill, bTop, bBot, ttl);
-
-          const nt = Math.min(5, Math.round((w.annotationCount || 0) / 40));
-          if (nt > 0) {
-            const tabs = document.createElement('span');
-            tabs.className = 'lg-tabs';
-            for (let t = 0; t < nt; t++) tabs.append(document.createElement('i'));
-            sp.append(tabs);
-          }
-          if (w.anchorTexts && w.anchorTexts.length) {
-            const rb = document.createElement('span');
-            rb.className = 'lg-ribbon';
-            sp.append(rb);
-          }
-
-          sp.onclick = () => ctx.select(w.id);
-          sp.ondblclick = () => ctx.open(w.id);
-          row.append(sp);
-          spines[w.id] = sp;
-          byId[w.id] = { w, g };
-        });
-        const base = document.createElement('div');
-        base.className = 'lg-baseline';
-        row.append(base);
-        shelves.append(row);
-        return row;
+      const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
+      kit.stand(el, ctx, {
+        spine: { font: '500 "Junicode"' }, cover: { font: 'italic 400 "Bodoni Moda"' }, air: 60,
+        dress(book, w, b, { u }) {
+          const g = genusOf(w); book.style.setProperty('--genus', g.col);
+          if (w.offered) return;
+          book.prepend(h('i', { class: 'lg-hatch', style: { height: Math.round(far(w) * 100) + '%' } }));
+          if (b.face && !kit.hasPicture(w) && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g)));
+          const n = Math.min(5, Math.ceil((w.annotationCount || 0) / 40));
+          if (n) book.append(h('span', { class: 'lg-tabs' }, ...Array.from({ length: n }, () => h('i'))));
+          if (/reading/i.test(w.status || '')) book.append(h('i', { class: 'lg-ribbon' }));
+        },
+        row: (at, { floor }) => at.append(h('i', { class: 'lg-line', style: { top: floor + 'px' } })),
       });
-
-      specPane.onclick = () => { if (ctx.selected) ctx.open(ctx.selected); };
-
-      function drawSpecimen(id) {
-        const rec = byId[id];
-        specPane.innerHTML = '';
-        if (!rec) return;
-        const { w, g } = rec;
-        const pct = Math.round((w.mine ? w.progress : Math.max(0, Math.min(1, w.progress || 0))) * 100);
-        const meta = document.createElement('div');
-        meta.className = 'lg-spec-meta';
-        meta.textContent = w.mine
-          ? `${pct}% drafted`
-          : (w.status === 'reference' ? `${pct}% consulted · ${w.pages || 0} pp.` : `${pct}% read · ${w.pages || 0} pp.`);
-        specPane.append(specimenSVG(w, g), meta);
-      }
-
-      function drawRowMarkers(row, list) {
-        row.querySelectorAll('.lg-marker, .lg-marker-tick').forEach(m => m.remove());
-        const groups = [];
-        list.forEach(w => {
-          const sp = spines[w.id];
-          if (!sp) return;
-          const key = groupKey(w);
-          const g = groups[groups.length - 1];
-          if (g && g.key === key) { g.x1 = sp.offsetLeft + sp.offsetWidth; g.n++; return; }
-          groups.push({ key, x0: sp.offsetLeft, x1: sp.offsetLeft + sp.offsetWidth, n: 1, ms: !!w.mine });
-        });
-        const maxRight = row.clientWidth - 12;
-        const placed = [];
-        const pad = 8;
-        groups.slice().sort((p, q) => (q.ms - p.ms) || (q.n - p.n) || (p.x0 - q.x0)).forEach(g => {
-          const mk = document.createElement('div');
-          mk.className = 'lg-marker' + (g.ms ? ' lg-marker-ms' : '');
-          mk.textContent = g.key;
-          mk.style.visibility = 'hidden';
-          row.append(mk);
-          const wpx = Math.ceil(mk.offsetWidth) + 2;
-          const x = Math.min(g.x0, Math.max(0, maxRight - wpx));
-          const hit = placed.some(p => x < p.x0 + p.w + pad && p.x0 < x + wpx + pad);
-          if (hit) {
-            mk.remove();
-            g.label = false;
-          } else {
-            placed.push({ x0: x, w: wpx });
-            mk.style.left = x + 'px';
-            mk.style.visibility = '';
-            g.label = true;
-          }
-        });
-        groups.forEach((g, i) => {
-          if (i > 0) {
-            const tk = document.createElement('div');
-            tk.className = 'lg-marker-tick';
-            tk.style.left = g.x0 + 'px';
-            row.append(tk);
-          }
-        });
-      }
-
-      function fitSpineTitle(sp, ttl, w, wid, hgt, fs) {
-        const full = w.short || w.title;
-        const maxLen = Math.max(40, hgt - 7);
-        const maxCross = Math.max(10, wid - 2);
-        const canTwo = maxCross >= fs * 2.02;
-
-        const tryText = (str, two) => {
-          if (!str) return false;
-          ttl.classList.toggle('lg-two', !!two);
-          ttl.style.maxWidth = 'none';
-          ttl.textContent = str;
-          return ttl.scrollWidth <= maxLen + 0.5 && (!two || ttl.scrollHeight <= maxCross + 0.8);
-        };
-
-        let mode = 'full-1';
-        if (tryText(full, false)) {
-          mode = 'full-1';
-        } else if (canTwo && tryText(splitTwoLines(full), true)) {
-          mode = 'full-2';
-        } else {
-          const alt = SHORT_ALT[w.id];
-          const tight = SHORT_TIGHT[w.id];
-          if (alt && tryText(alt, false)) {
-            mode = 'short-1';
-          } else if (alt && canTwo && tryText(splitTwoLines(alt), true)) {
-            mode = 'short-2';
-          } else if (tight && tryText(tight, false)) {
-            mode = 'short-1';
-          } else if (tight && canTwo && tryText(splitTwoLines(tight), true)) {
-            mode = 'short-2';
-          } else {
-            // Whole-word trim fallback: never render an ellipsis.
-            const base = (tight || alt || full).split(/\s+/);
-            let fitted = false;
-            while (base.length > 1) {
-              base.pop();
-              if (tryText(base.join(' '), false)) { fitted = true; break; }
-            }
-            if (!fitted) tryText(base[0] || full, false);
-            mode = 'short-1';
-          }
-        }
-        ttl.style.maxWidth = maxLen + 'px';
-        sp.dataset.ttlMode = mode;
-      }
-
-      function layout() {
-        if (!el.isConnected) return;
-        const sc = kit.scale || 1;
-        const W = shelves.clientWidth || 1000;
-        const H = shelves.clientHeight || 460;
-        const narrow = W <= 1040;
-        const compact = W < 1120;
-        const padL = narrow ? 24 : (compact ? 34 : Math.round(52 * sc));
-        const padR = narrow ? 16 : (compact ? 18 : Math.round(26 * sc));
-        const gapPx = compact ? 2 : 2.5 * sc;
-        const msGap = narrow ? 12 : (compact ? 14 : Math.round(18 * sc));
-        const availW = Math.max(480, W - padL - padR);
-        const rowBoxH = Math.floor((H - (compact ? 4 : Math.round(8 * sc))) / 2);
-        const maxSpineH = Math.max(118, rowBoxH - (compact ? 46 : Math.round(54 * sc)));
-
-        // Compute a shared thickness scale k so both rows use identical physical scale and neither overflows availW.
-        const rowCaps = rowItems.map((list, ri) => {
-          const hasMs = ri === 1;
-          const fixed = Math.max(0, list.length - 1) * gapPx + (hasMs ? msGap : 0);
-          const sumW = list.reduce((s, w) => s + natW(w), 0);
-          return (availW - fixed) / Math.max(1, sumW);
-        });
-        const k = Math.min(...rowCaps);
-        const minW = narrow ? 13 : (compact ? 13 : Math.round(15 * sc));
-
-        rowItems.forEach((list, ri) => {
-          const row = rowEls[ri];
-          row.style.height = rowBoxH + 'px';
-          row.style.paddingLeft = padL + 'px';
-          row.style.paddingRight = padR + 'px';
-          row.style.gap = gapPx + 'px';
-
-          // Exact pixel widths: guarantee zero horizontal overflow even with minW floor.
-          const raw = list.map(w => Math.max(minW, natW(w) * k));
-          const fixed = Math.max(0, list.length - 1) * gapPx + (ri === 1 ? msGap : 0);
-          const budget = availW - fixed;
-          const sumRaw = raw.reduce((a, b) => a + b, 0);
-          const shrink = sumRaw > budget ? budget / sumRaw : 1;
-
-          list.forEach((w, idx) => {
-            const sp = spines[w.id];
-            const wid = Math.floor(raw[idx] * shrink * 10) / 10;
-            const hgt = Math.max(110, Math.round(normH(w.heightMm) * maxSpineH));
-            const fs = Math.max(10, Math.min(10.8 * sc, wid - 4.8 * sc));
-            sp.style.width = wid + 'px';
-            sp.style.height = hgt + 'px';
-            sp.style.setProperty('--sh', hgt + 'px');
-            sp.style.setProperty('--ttl-fs', fs.toFixed(1) + 'px');
-            const ttl = sp.querySelector('.lg-spine-ttl');
-            if (ttl) fitSpineTitle(sp, ttl, w, wid, hgt, fs);
-          });
-
-          const gapEl = row.querySelector('.lg-gap');
-          if (gapEl) gapEl.style.width = Math.max(0, msGap - gapPx * 2) + 'px';
-
-          const baseEl = row.querySelector('.lg-baseline');
-          if (baseEl) {
-            baseEl.style.left = Math.max(12, padL - Math.round(8 * sc)) + 'px';
-            baseEl.style.right = Math.max(10, padR - Math.round(6 * sc)) + 'px';
-          }
-        });
-
-        rowItems.forEach((list, ri) => drawRowMarkers(rowEls[ri], list));
-      }
-
-      function update(c) {
-        for (const id in spines) {
-          spines[id].classList.toggle('on', id === c.selected);
-          // The selected book is always drawn at full strength, even when it does not match the Find.
-          spines[id].classList.toggle('dim', !!(c.matches && !c.matches.has(id)) && id !== c.selected);
-        }
-        drawSpecimen(c.selected);
-      }
-
-      const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => layout()) : null;
-      if (ro) ro.observe(shelves);
-
-      requestAnimationFrame(() => {
-        layout();
-        update(ctx);
-      });
-      if (document.fonts && document.fonts.ready) {
-        document.fonts.ready.then(() => { if (el.isConnected) layout(); });
-      }
-
-      el._update = update;
     },
 
     // Silent open-leaf inner-gutter shadow and night-lamp vignette.

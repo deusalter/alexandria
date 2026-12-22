@@ -297,173 +297,19 @@ html[data-theme=fairsheet] .shelf {
   margin: 0;
 }
 
-/* Slot: .fs-index — cap width proportionally with --ax-scale so 2560x1440 stays balanced */
-.fs-index {
-  --s: var(--ax-scale, 1);
-  position: absolute;
-  inset: 0;
-  max-width: calc(1340px * var(--s));
-  margin: 0 auto;
-  display: grid;
-  grid-template-columns: minmax(320px, 1fr) minmax(440px, min(55%, calc(640px * var(--s))));
-  gap: calc(22px * var(--s));
-  padding: calc(8px * var(--s)) calc(24px * var(--s)) calc(8px * var(--s)) calc(20px * var(--s));
-  overflow: hidden;
-}
-@media (max-width: 1120px) {
-  .fs-index {
-    grid-template-columns: minmax(290px, 42%) minmax(0, 1fr);
-    gap: 14px;
-    padding: 8px 18px 8px 14px;
-  }
-}
-.fs-rose-wrap {
-  position: relative;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.fs-rose {
-  width: 100%;
-  height: 100%;
-  max-height: 100%;
-  display: block;
-}
-.fs-rose .r-land { fill: var(--fs-land); stroke: var(--ink); stroke-width: .85; }
-.fs-rose .r-sh2 { fill: var(--fs-shoal2); }
-.fs-rose .r-sh1 { fill: var(--fs-shoal); }
-.fs-rose .r-iso { fill: none; stroke: var(--fs-isob); stroke-width: .6; }
-.fs-rose .r-rh { stroke: var(--fs-hair2); stroke-width: .55; transition: stroke var(--dur), stroke-width var(--dur); }
-.fs-rose .r-rh.lit { stroke: var(--accent); stroke-width: 1.35; }
-.fs-rose .r-ring { fill: none; stroke: var(--rule); stroke-width: .5; stroke-dasharray: 1.5 4; }
-.fs-rose .r-rim { fill: none; stroke: var(--ink); stroke-width: .95; }
-.fs-rose .r-rim2 { fill: none; stroke: var(--ink); stroke-width: .55; }
-.fs-rose .r-tk { stroke: var(--ink); stroke-width: .55; }
-.fs-rose .r-mot { font: italic 15px "Old Standard TT", serif; fill: var(--ink-soft); transition: fill var(--dur); }
-.fs-rose .r-mot.lit { fill: var(--ink); font-weight: 700; }
-.fs-rose .r-brg { stroke: var(--p-you); stroke-width: 1.25; }
-.fs-rose .r-fix { fill: none; stroke: var(--ink); stroke-width: 1.25; }
-.fs-rose .r-stn { cursor: pointer; }
-.fs-rose .r-stn .hit { fill: transparent; }
-.fs-rose .r-stn .mk { fill: var(--ink); }
-.fs-rose .r-stn .mk-s { fill: var(--leaf); stroke: var(--ink); stroke-width: .9; }
-.fs-rose .r-stn.ms .mk-s { fill: var(--fs-land); stroke: var(--ink); stroke-width: 1.1; }
-.fs-rose .r-stn .r-lab { font: 15px "Old Standard TT", serif; fill: var(--ink); paint-order: stroke; stroke: var(--leaf); stroke-width: 4px; stroke-linejoin: round; opacity: 0; pointer-events: none; }
-.fs-rose .r-stn:hover .r-lab, .fs-rose .r-stn.on .r-lab { opacity: 1; font-weight: 700; }
-.fs-rose .r-stn.on .mk-s, .fs-rose .r-stn.on .mk { fill: var(--accent); stroke: var(--ink); stroke-width: 1.2; }
-.fs-rose .r-stn.dim { opacity: .16; }
-.fs-rose .r-stn.on { opacity: 1; }
-
-/* On a large monitor the index is set larger with --ax-scale; long titles and names wrap, never cut. */
-.fs-list-wrap {
-  --s: var(--ax-scale, 1);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  border-left: 1px solid var(--fs-hair2);
-  padding-left: 20px;
-}
-.fs-list-head, .fs-row {
-  display: grid;
-  grid-template-columns: minmax(150px, 1.45fr) minmax(110px, 1fr) calc(66px * var(--s)) calc(62px * var(--s));
-  column-gap: calc(14px * var(--s));
-  align-items: center;
-}
-.fs-list-head {
-  font: italic calc(12px * var(--s))/1 "Old Standard TT", serif;
-  color: var(--ink-soft);
-  padding: calc(4px * var(--s)) 8px calc(7px * var(--s));
-  border-bottom: 1px solid var(--ink);
-  flex: none;
-}
-.fs-list-head span:nth-child(3), .fs-list-head span:nth-child(4) { text-align: right; }
-.fs-list-body {
-  position: relative;
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  padding-bottom: 10px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 10px), transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 10px), transparent 100%);
-}
-.fs-row {
-  width: 100%;
-  text-align: left;
-  padding: calc(5px * var(--s)) 8px;
-  border-bottom: .6px solid var(--fs-hair2);
-  color: var(--ink);
-  transition: background var(--dur);
-}
-.fs-row:hover {
-  background: color-mix(in srgb, var(--fs-shoal2) 55%, transparent);
-}
-.fs-row.on {
-  background: color-mix(in srgb, var(--fs-shoal) 44%, transparent);
-  border-top: 1px solid var(--ink);
-  border-bottom: 1px solid var(--ink);
-  margin-top: -1px;
-  opacity: 1;
-}
-.fs-row.dim { opacity: .2; }
-.fs-row.on.dim { opacity: 1; }
-.fs-row .fn {
-  font: calc(11.5px * var(--s))/1 "Old Standard TT", serif;
-  color: var(--ink-soft);
-  font-variant-numeric: tabular-nums;
-}
-.fs-row.on .fn { color: var(--ink); font-weight: 700; }
-.fs-row .ft {
-  font: calc(14.5px * var(--s))/1.25 "STIX Two Text", serif;
-  color: var(--ink);
-}
-.fs-row.ms {
-  box-shadow: inset 3px 0 0 var(--fs-land2);
-}
-.fs-row.ms-end {
-  border-bottom: 3px double var(--ink);
-}
-.fs-row.ms .ft {
-  font-family: "Alegreya", serif;
-  font-style: italic;
-  color: var(--ink-you);
-}
-.fs-row .fa {
-  font: italic calc(12.5px * var(--s))/1.2 "Old Standard TT", serif;
-  color: var(--ink-soft);
-}
-.fs-row .fy {
-  font: calc(12px * var(--s))/1 "Old Standard TT", serif;
-  color: var(--ink-soft);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.fs-row .fs-surv {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.fs-bar {
-  width: calc(48px * var(--s, 1));
-  height: calc(6px * var(--s, 1));
-  border: .7px solid var(--ink);
-  background: var(--leaf);
-  position: relative;
-  flex: none;
-}
-.fs-bar i {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  background: var(--ink);
-}
-.fs-row.ms .fs-bar i { background: var(--accent); }
+/* Slot: shelf — islands */
+html[data-theme=fairsheet] .st-book { text-align: center; }
+.fs-isle { display: block; overflow: visible; } .fs-isle path { stroke-linejoin: round; }
+.fs-isle .sh1 { fill: var(--fs-shoal2); } .fs-isle .sh2 { fill: var(--fs-shoal); stroke: var(--fs-isob); stroke-width: .6; } .fs-isle .land { fill: var(--fs-land); }
+.fs-isle .islet { stroke: var(--ink); stroke-width: 1; } .fs-isle .hill { fill: none; stroke: var(--ink); stroke-width: .6; opacity: .5; } .fs-isle .coast { fill: none; stroke: var(--ink); stroke-width: 1.7; } .fs-isle .coast.pecked { stroke-width: 1.2; stroke-dasharray: 2.5 3; }
+.fs-isle .sound { fill: var(--ink); }
+.fs-shoal { display: block; box-sizing: border-box; margin: 0 14%; border: 1px dashed var(--ink-soft); border-radius: 50%; }
+.fs-title { display: block; padding: 0 calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; line-height: 1.16; text-wrap: balance; }
+.fs-author { display: block; margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }
+html[data-theme=fairsheet] .st-book:hover .fs-title { color: var(--accent); }
+html[data-theme=fairsheet] .st-book[aria-selected=true] .fs-title { color: var(--accent); text-decoration: underline; text-decoration-thickness: calc(2 * var(--u)); text-underline-offset: .22em; }
+.fs-isle .ring { fill: none; stroke: none; } html[data-theme=fairsheet] .st-book[aria-selected=true] .ring { stroke: var(--accent); stroke-width: calc(2.6 * var(--u)); }
+html[data-theme=fairsheet] .st-book.yours .fs-title { font-family: var(--f-you); }
 
 /* ── Reader & Studio: The Plan & The Fair Sheet ─────────────────────────── */
 html[data-theme=fairsheet] .reading-body {
@@ -890,22 +736,6 @@ html[data-theme=fairsheet] .conf .cn {
   pointer-events: none;
   z-index: 2;
 }
-.fs-sec-top {
-  display: flex;
-  justify-content: space-between;
-  font: italic 10px/1 "Old Standard TT", serif;
-  color: var(--ink-soft);
-  padding: 0 6px 4px 0;
-  flex: none;
-}
-.fs-sec-bot {
-  font: italic 10.5px/1 "Old Standard TT", serif;
-  color: var(--accent);
-  text-align: right;
-  padding: 4px 4px 0 0;
-  font-variant-numeric: tabular-nums;
-  flex: none;
-}
 .fs-section {
   width: 100%;
   flex: 1 1 0;
@@ -921,11 +751,9 @@ html[data-theme=fairsheet] .conf .cn {
 .fs-section .s-cast { stroke: var(--p-you); stroke-width: .65; }
 .fs-section .s-dot { fill: var(--ink); }
 .fs-section .s-dot-cur { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.2; }
-.fs-section .s-flr { fill: var(--p-claude); }
 .fs-section .s-ax { font: italic 9.5px "Old Standard TT", serif; fill: var(--ink-soft); }
 .fs-section .s-cur { stroke: var(--accent); stroke-width: 1.1; }
 .fs-section .s-tri { fill: var(--accent); }
-.fs-section .s-pct { font: italic 10px "Old Standard TT", serif; fill: var(--accent); }
 
 /* ── Your memory (Leadline), Agents' memory (Reports), Discoveries (Notices) ── */
 html[data-theme=fairsheet] .disc-list {
@@ -1068,9 +896,7 @@ html[data-theme=fairsheet] .agents .entry-title {
   color: var(--fs-am-ink);
 }
 
-/* Leadline marigram accent (Your memory) */
 
-/* Surveyor's Coast header strip (Agents' memory) */
 
 /* Discoveries: Notice-to-Mariners rules & Cross-bearings fix */
 html[data-theme=fairsheet] .dl-h {
