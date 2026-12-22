@@ -2,12 +2,13 @@
 // GET /api/graph/timeline: the day each node and tie of the graph came into the archive,
 // taken only from dates that are really written down, never from the ones the app fills in.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
-import { realDay } from '../server/graph-days.mjs';
+import { followChapters, realDay } from '../server/graph-days.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -38,8 +39,9 @@ const book = async (id, extra) => {
     });
   }
 };
+const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const copy = (id, day, files) =>
-  put(`history/days/${id}.json`, { id, day, at: `${day}T20:00:00.000Z`, auto: true, files: files.map((p) => ({ path: p })) });
+  put(`history/days/${id}.json`, { id, day, at: `${day}T20:00:00.000Z`, auto: true, files: files.map((p) => (typeof p === 'string' ? { path: p } : { path: p[0], sha256: sha(p[1]) })) });
 
 await book('w-dated', { acquired: '2025-03-04' });
 await book('w-later', { acquired: '2025-05-01' });
@@ -74,8 +76,8 @@ await put('memory/agents/claude/understanding.jsonl', lines(
 await put('summons/s-dated.json', { id: 's-dated', date: '2025-04-11', agent: 'claude', anchor: { ref: 't-w-undated-1:1' }, prompt: 'Why?' });
 await put('summons/s-undated.json', { id: 's-undated', agent: 'claude', anchor: { ref: 't-w-dated-1:1' }, prompt: 'Why not?' });
 await copy('2025-02-10-aa', '2025-02-10', ['memory/notes/Old.md', 'manuscripts/ms-one/02-b.md']);
-await copy('2025-02-14-aa', '2025-02-14', ['memory/notes/Old.md', 'memory/notes/Seen.md', 'manuscripts/ms-one/01-a.md', 'books/w-copied/meta.json']);
-await copy('2025-02-15-aa', '2025-02-15', ['memory/notes/Old.md', 'memory/notes/Seen.md']);
+await copy('2025-02-14-aa', '2025-02-14', ['memory/notes/Old.md', 'memory/notes/Seen.md', ['manuscripts/ms-one/01-a.md', 'Words.\n'], 'books/w-copied/meta.json']);
+await copy('2025-02-15-aa', '2025-02-15', ['memory/notes/Old.md', 'memory/notes/Seen.md', ['manuscripts/ms-one/01-a.md', 'Words.\n']]);
 
 let srv = null;
 try {
@@ -158,7 +160,7 @@ try {
 
   await check('a new date on a page and a new daily copy are seen the next time', async () => {
     await put('memory/yours/loose.md', '---\nid: h-loose\ntitle: Loose\ndate: 2025-05-05\n---\n\nNow it has one.\n');
-    await copy('2025-02-16-aa', '2025-02-16', ['memory/notes/Plain.md']);
+    await copy('2025-02-16-aa', '2025-02-16', ['memory/notes/Plain.md', ['manuscripts/ms-one/01-a.md', 'Words.\n']]);
     const until = Date.now() + 8000;
     let next;
     do {
@@ -196,10 +198,32 @@ try {
     assert.ok(res.ok, `rename: ${res.status}`);
     const names = await fs.readdir(path.join(dir, 'manuscripts', 'ms-one'));
     assert.ok(names.includes('01-another-name.md') && !names.includes('01-a.md'), `renamed: ${names}`);
-    await copy('2025-02-17-aa', '2025-02-17', ['manuscripts/ms-one/01-another-name.md']);
-    const next = await (await get('/api/graph/timeline')).json();
-    const chapter = next.nodes.find((n) => n.type === 'scene' && /Another Name/.test(n.label));
-    assert.equal(chapter && chapter.day, '2025-02-14');
+    const day = async () => {
+      const next = await (await get('/api/graph/timeline')).json();
+      return next.nodes.find((n) => n.type === 'scene' && /Another Name/.test(n.label))?.day;
+    };
+    assert.equal(await day(), '2025-02-14', 'Before the next daily copy too');
+    await copy('2025-02-17-aa', '2025-02-17', [['manuscripts/ms-one/01-another-name.md', 'Words.\n']]);
+    assert.equal(await day(), '2025-02-14');
+  });
+
+  await check('chapters are followed when their numbers move, and a new one never takes another one\'s day', () => {
+    const m = (o) => new Map(Object.entries(o).map(([k, v]) => [`manuscripts/ms/${k}.md`, v]));
+    const follow = (before, now) => {
+      const origin = new Map([...m(before).keys()].map((k) => [k, 'old']));
+      const got = followChapters(m(before), m(now), origin, 'new');
+      return Object.fromEntries([...got].map(([k, v]) => [k.slice('manuscripts/ms/'.length, -3), v]));
+    };
+    const novel = { '01-arrival': 'a', '02-departure': 'd' };
+    assert.deepEqual(follow(novel, { '01-arrival': 'a', '02-a-new-middle': 'm', '03-departure': 'd' }),
+      { '01-arrival': 'old', '02-a-new-middle': 'new', '03-departure': 'old' });
+    assert.deepEqual(follow(novel, { '01-arrival': 'a2', '02-a-new-middle': 'm', '03-departure': 'd2' }),
+      { '01-arrival': 'old', '02-a-new-middle': 'new', '03-departure': 'old' }, 'Also when the words changed');
+    assert.deepEqual(follow(novel, { '01-arrival': 'a', '02-leaving': 'd' }), { '01-arrival': 'old', '02-leaving': 'old' });
+    assert.deepEqual(follow(novel, { '01-arrival': 'a', '02-leaving': 'x' }), { '01-arrival': 'old', '02-leaving': null },
+      'A new title and new words at once, or another chapter: not known');
+    assert.deepEqual(follow({ '01-untitled': 'a', '02-untitled': 'b' }, { '01-untitled': 'n', '02-untitled': 'a', '03-untitled': 'b' }),
+      { '02-untitled': 'old', '03-untitled': 'old', '01-untitled': 'new' });
   });
 
   await check('an entry from Obsidian without a date does not pass off its file time as one', async () => {
