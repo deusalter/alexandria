@@ -49,7 +49,7 @@ const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
 const WELCOME_PRELOAD_PATH = path.join(__dirname, 'welcome-preload.cjs');
 const QUICK_NOTE_PRELOAD_PATH = path.join(__dirname, 'quick-note-preload.cjs');
 
-let PACKAGE_VERSION = '0.1.0';
+let PACKAGE_VERSION = '0.0.0';
 try {
   const pkg = JSON.parse(fsSync.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8'));
   if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {

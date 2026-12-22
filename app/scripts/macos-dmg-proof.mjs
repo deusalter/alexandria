@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -42,6 +43,85 @@ console.log(`Built DMGs: ${armDmgName} (${(armStat.size / 1048576).toFixed(1)} M
 assert.ok(armStat.size > 50 * 1024 * 1024, 'arm64 DMG unexpectedly small');
 assert.ok(x64Stat.size > 50 * 1024 * 1024, 'x64 DMG unexpectedly small');
 
+// 0. Both DMGs: the seal is whole, the app is built for its chip, and what Gatekeeper says about a
+// downloaded copy. The findings go to gatekeeper.txt, beside the screenshots.
+const report = [];
+const note = (line) => {
+  report.push(line);
+  console.log(line);
+};
+const run = (cmd, args, timeout = 60000) => {
+  const res = spawnSync(cmd, args, { encoding: 'utf8', timeout });
+  const out = `${res.stdout || ''}${res.stderr || ''}${res.error ? res.error.message : ''}`.trim();
+  note(`$ ${cmd} ${args.join(' ')}\n${out}\n(exit ${res.status})`);
+  return { status: res.status, out };
+};
+
+async function installFromDmg(dmgName, dir) {
+  const mount = path.join(dir, 'mount');
+  const app = path.join(dir, 'Alexandria.app');
+  await fsp.mkdir(mount, { recursive: true });
+  execFileSync('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, path.join(DIST_DIR, dmgName)], { stdio: 'inherit' });
+  try {
+    execFileSync('ditto', [path.join(mount, 'Alexandria.app'), app], { stdio: 'inherit' });
+  } finally {
+    execFileSync('hdiutil', ['detach', mount, '-force'], { stdio: 'inherit' });
+  }
+  return app;
+}
+
+async function proveSignatureAndGatekeeper(tmp) {
+  note(`macOS ${execFileSync('sw_vers', ['-productVersion'], { encoding: 'utf8' }).trim()} on ${process.arch}`);
+  // Hosted runners may have Gatekeeper switched off, which would make every answer "accepted".
+  if (!/assessments enabled/.test(run('spctl', ['--status']).out)) {
+    run('sudo', ['-n', 'spctl', '--global-enable']);
+    run('spctl', ['--status']);
+  }
+  const rosetta = process.arch === 'arm64' && spawnSync('arch', ['-x86_64', '/usr/bin/true']).status === 0;
+
+  for (const [arch, dmgName, machine] of [['arm64', armDmgName, 'arm64'], ['x64', x64DmgName, 'x86_64']]) {
+    note(`\n=== ${dmgName} ===`);
+    const app = await installFromDmg(dmgName, path.join(tmp, arch));
+    const binary = path.join(app, 'Contents', 'MacOS', 'Alexandria');
+
+    assert.equal(run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]).status, 0, `${dmgName}: the signature does not verify`);
+    assert.match(run('codesign', ['--display', '--verbose=2', app]).out, /Signature=adhoc|Authority=Developer ID/, `${dmgName}: not signed`);
+    assert.equal(run('lipo', ['-archs', binary]).out, machine, `${dmgName}: built for the wrong chip`);
+
+    // What a browser download leaves on the app once it is dragged out of the DMG.
+    const when = Math.floor(Date.now() / 1000).toString(16);
+    run('xattr', ['-r', '-w', 'com.apple.quarantine', `0083;${when};Safari;${randomUUID()}`, app]);
+    run('spctl', ['--assess', '--type', 'execute', '--verbose=4', app]);
+    run('syspolicy_check', ['distribution', app]);
+
+    if (arch === process.arch) {
+      // Open it the way a double-click would, and photograph whatever macOS puts on the screen.
+      run('open', [app]);
+      await new Promise((r) => setTimeout(r, 10000));
+      run('screencapture', ['-x', path.join(outDir, '00-gatekeeper-first-open.png')]);
+      run('osascript', ['-e', 'tell application "System Events" to get {name, value of every static text of every window, name of every button of every window} of process "CoreServicesUIAgent"'], 20000);
+      const started = run('pgrep', ['-f', binary]).status === 0;
+      note(started ? 'With quarantine on: the app STARTED.' : 'With quarantine on: the app did NOT start.');
+      spawnSync('pkill', ['-f', binary]);
+      spawnSync('killall', ['CoreServicesUIAgent']);
+    }
+
+    run('xattr', ['-d', '-r', 'com.apple.quarantine', app]);
+    if (arch !== process.arch && rosetta) {
+      const smoke = run(binary, ['--smoke-test', '--archive', path.join(tmp, arch, 'Archive'), '--user-data-dir', path.join(tmp, arch, 'UserData')], 120000);
+      assert.equal(smoke.status, 0, `${dmgName}: does not start under Rosetta`);
+    }
+  }
+}
+
+const sigRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-mac-sig-'));
+try {
+  await proveSignatureAndGatekeeper(sigRoot);
+} finally {
+  await fsp.writeFile(path.join(outDir, 'gatekeeper.txt'), `${report.join('\n')}\n`);
+  await fsp.rm(sigRoot, { recursive: true, force: true }).catch(() => {});
+}
+
 const targetDmg = path.join(DIST_DIR, process.arch === 'arm64' ? armDmgName : x64DmgName);
 const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-mac-proof-'));
 const mountPoint = path.join(tmpRoot, 'dmg-mount');
@@ -67,7 +147,7 @@ try {
   execFileSync('hdiutil', ['detach', mountPoint, '-force'], { stdio: 'inherit' });
   mounted = false;
 
-  // Strip any quarantine attribute and verify Info.plist document types & icons.
+  // Clear quarantine, as Open Anyway would let it run, and verify Info.plist document types & icons.
   try {
     execFileSync('xattr', ['-cr', installedApp], { stdio: 'ignore' });
   } catch {
