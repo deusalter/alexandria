@@ -2,7 +2,7 @@
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
 import { answerVerdict, askOpen, closeAsk } from './ask.js';
 import { commandFor, keyName } from './commands.js';
-import { goTo, goToOpen } from './goto.js';
+import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
 import { back } from './router.js';
@@ -29,7 +29,7 @@ const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pendin
 
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
-  if (goToOpen()) goTo(false);
+  if (searching()) searchFor(false);
   else if (closeGraphSelection()) return true;
   else if (askOpen()) closeAsk();
   else if (!document.getElementById('hand').hidden) hand.toggle(false);
@@ -42,7 +42,7 @@ const pressable = 'a[href], button, input, select, textarea, summary, [role="but
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented) return;
   // The open place sees every key first, unless something lies over it.
-  if (state.place?.key && !goToOpen() && state.place.key(e)) { e.preventDefault(); return; }
+  if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
   const name = keyName(e), held = /^(Ctrl|Alt) /.test(name);
   if (typing(e) && !held) { if (name === 'Esc') e.target.blur(); return; }
   const burst = !held && typingBurst(e);
