@@ -1,6 +1,9 @@
 import {
   AGENT_IDS,
+  AGENT_ISOLATION,
   normalizeAgentId,
+  getAgentIsolation,
+  assertAgentAllowedOnArchive,
   listAgents,
   classifyCliError,
   setConversationRunner,
@@ -20,6 +23,9 @@ import {
 
 export {
   AGENT_IDS,
+  AGENT_ISOLATION,
+  getAgentIsolation,
+  assertAgentAllowedOnArchive,
   listAgents,
   classifyCliError,
   setConversationRunner,
@@ -110,8 +116,15 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
   const allowRearrange = payload.allowRearrange !== false;
   const useMcp = payload.useMcp !== false;
 
-  // Pre-flight check: verify thread exists (if continuing) and anchor is not excluded
-  // BEFORE opening the SSE stream so 403/404 return crisp JSON HTTP errors.
+  // Pre-flight check: verify unisolated agent is allowed on this archive, thread exists
+  // (if continuing), and anchor is not excluded BEFORE opening SSE so 403/404 return crisp JSON.
+  try {
+    await assertAgentAllowedOnArchive(archiveDir, agent);
+  } catch (err) {
+    sendJson(res, err?.statusCode || 403, { error: err?.message || 'This agent is not allowed on this archive.' });
+    return;
+  }
+
   if (threadId) {
     const existing = await getConversation(archiveDir, threadId);
     if (!existing) {
