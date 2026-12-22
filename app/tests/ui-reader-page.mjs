@@ -63,6 +63,15 @@ await t.together([
     // The same by an address: it leaves no way back to where you still are.
     const far = '**/api/texts/t-moby-dick-120'; await p.route(far, (r) => r.abort()); const ways = () => p.evaluate(() => document.querySelector(".way-back")?.textContent || ""), before = await ways(); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); await press(p, 'PageDown'); await settle(p); equal(await ways(), before, 'no way back to here');
   }),
+  () => check('an address followed from the middle of a chapter: you stay at your words until it is there, and the way back leads to them', async () => {
+    for (const turned of [false, true]) {
+      const p = await t.page(M + '42?at=t-moby-dick-42:9'); if (turned) { await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await settle(p); }
+      await press(p, 'PageDown'); await settle(p); const was = await at(p), spot = async () => { const x = await at(p); return [x.textId, x.block, x.at]; }, here = [was.textId, was.block, was.at]; ok(was.block && (was.at > 0 || was.block !== 't-moby-dick-42:9'), 'read on: ' + here);
+      const go = (id) => p.evaluate((id) => { location.hash = '#reader/t-moby-dick-' + id; }, id), far = '**/api/texts/t-moby-dick-120'; await p.route(far, (r) => r.abort());
+      await go(120); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); await settle(p); equal(await spot(), here, 'where you stay, ' + (turned ? 'turned' : 'scrolled'));
+      await go(70); await active(p, 't-moby-dick-70'); await p.click('.way-back'); await active(p, 't-moby-dick-42'); await settle(p); equal(await spot(), here, 'where you come back to, ' + (turned ? 'turned' : 'scrolled')); await p.close();
+    }
+  }),
   () => check('a book whose first chapter cannot be brought says so, and no key breaks it', async () => {
     const url = '**/api/texts/t-moby-dick-51', p = await t.page(M + '42'); await p.route(url, (r) => r.abort()); await p.goto('about:blank'); await p.goto(t.base + '/ui/index.html' + M + '51', { timeout: 30000 }); await p.waitForSelector('.live-empty >> text=Could not reach the local server.');
     await p.evaluate(() => document.activeElement.blur()); await press(p, 'b', 'n', 'm', 'a', ']', '[', ' ', 'End', 'ArrowDown', 'y', 'Escape', 'c', 'Escape'); await p.unroute(url); await p.click('.live-empty button'); await p.waitForSelector('.book[data-text="t-moby-dick-51"] .blk'); equal(await p.locator('.live-empty').count(), 0, 'gone');
