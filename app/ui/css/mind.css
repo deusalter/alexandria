@@ -95,7 +95,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ix-body { position: relative; }
 .ix-row { position: absolute; left: 0; right: 0; height: var(--row-h); padding: 0 var(--edge); display: grid; grid-template-columns: calc(128 * var(--u)) minmax(0, 1fr) calc(224 * var(--u)) minmax(0, 1fr) calc(128 * var(--u)); gap: var(--s-4); align-items: center; text-decoration: none; color: inherit; }
 .ix-row:hover, .ix-row:focus-visible { background: var(--wash-1); }
-.ix-row:focus-visible { outline-offset: -2px; }
+.ix-row:focus-visible { outline-offset: -2px !important; box-shadow: none !important; }
 .ix-book { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .ix-book.l { text-align: left; }
 .ix-words { font-size: var(--t-2); line-height: 1.5; color: var(--ground-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -128,7 +128,7 @@ html[data-surface=graph] #main :is(.gfoot, .gc, .gc-over, .mind-empty) { pointer
 body.graph-wide #head { pointer-events: none; background: none; }
 body.graph-wide #head::after, body.graph-wide #head > :not(#stamp) { display: none; }
 body.graph-wide #stamp { pointer-events: auto; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }
-body.graph-wide #main { top: 0; }
+body.graph-wide :is(#main, #hand) { top: 0; }
 /* One line at the foot, on a slip of the theme's own paper, so it can be read over any drawing. */
 .gfoot { position: absolute; left: var(--s-5); bottom: var(--s-4); z-index: 3; display: flex; align-items: center; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }
 .gfoot .mbt, .gfoot-find { height: calc(40 * var(--u)); }
@@ -140,12 +140,12 @@ body.graph-wide #main { top: 0; }
 .gfoot-find::-webkit-search-cancel-button { display: none; }
 .gfoot-hits { position: absolute; left: 0; bottom: 100%; margin: 0; padding: var(--s-1) 0; list-style: none; width: calc(420 * var(--u)); background: var(--leaf); border-bottom: 1px solid var(--rule); }
 .gfoot-hits[hidden] { display: none; }
-.gfoot-hits button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; width: 100%; text-align: left; height: var(--control-h); padding: 0 var(--s-3); color: inherit; }
+.gfoot-hits button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; width: 100%; text-align: left; min-height: var(--control-h); padding: var(--s-1) var(--s-3); color: inherit; }
 .gfoot-hits li.gc-kind { padding: var(--s-2) var(--s-3); }
 .gfoot-hits button:hover, .gc-ties button:hover, .gc-end:hover { background: var(--wash-1); }
-.gfoot-hits button:focus-visible, .gc-ties button:focus-visible, .gc-end:focus-visible { outline-offset: -2px; }
+.gfoot-hits button:focus-visible, .gc-ties button:focus-visible, .gc-end:focus-visible { outline-offset: -2px !important; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent) !important; }
 .gc-kind { font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); }
-.gc-to { font: var(--t-3)/1.35 var(--f-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-to { font: var(--t-3)/1.35 var(--f-text); text-wrap: pretty; }
 /* The card is a leaf of the book the thing is in: its cloth shows behind the outer edge. */
 .gc { position: absolute; right: var(--s-5); top: var(--s-5); bottom: calc(72 * var(--u)); height: fit-content; max-height: calc(100% - 96 * var(--u)); width: calc(344 * var(--u)); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); z-index: 2; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent); overflow: auto; }
 .gc[hidden] { display: none; }
@@ -167,5 +167,11 @@ body.graph-wide #main { top: 0; }
 .gc-why[data-agent=claude] { --thread: var(--p-claude); }
 .gc-why[data-agent=codex] { --thread: var(--p-codex); }
 .gc-why[data-agent=antigravity] { --thread: var(--p-antigravity); }
+/* What an agent says of a link stands where its words stand in Discoveries, but in the card. */
+.gc-why:has(.th-say) { padding-right: calc(var(--s-5) + 8 * var(--u)); }
+.gc-why .th-by { justify-content: flex-start; margin-bottom: 0; }
 .gc-over { position: absolute; inset: var(--s-6) 0 calc(88 * var(--u)); z-index: 2; }
+.gc-over .thought { background: var(--leaf); color: var(--ink); --ground-ink: var(--ink); --soft: var(--ink-soft); padding-block: var(--s-5); }
+.gc-over .threads { z-index: 3; }
+body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-height: calc(100% - 152 * var(--u)); }
 @media (prefers-reduced-motion: reduce) { .gfoot-find { transition: none; } }

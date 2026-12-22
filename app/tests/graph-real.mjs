@@ -270,7 +270,9 @@ async function run() {
       srv = await startServer({ archiveDir: DEV_ARCHIVE, port: 0, host: '127.0.0.1' });
       const base = `http://127.0.0.1:${srv.port}`;
       for (const gid of ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet']) {
-        const liveRes = await fetch(`${base}/ui/graphs/${gid}/index.html?embed=1&hosted=1`);
+        const liveRes = await fetch(`${base}/ui/graphs/${gid}/index.html?embed=1&hosted=1`, {
+          headers: { 'X-Alexandria-Token': srv.token },
+        });
         assert.equal(liveRes.status, 200, `${gid} live status ${liveRes.status}`);
         const liveHtml = await liveRes.text();
         assert.ok(
@@ -287,6 +289,11 @@ async function run() {
       const browser = await launchBrowser();
       try {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 740 } });
+        await ctx.addInitScript(({ token, origin }) => {
+          if (window.location.origin === origin) {
+            window.localStorage.setItem('alexandria.token', token);
+          }
+        }, { token: srvOne.token, origin: `http://127.0.0.1:${srvOne.port}` });
         const page = await ctx.newPage();
         const errs = [];
         page.on('pageerror', (e) => errs.push(e.message));

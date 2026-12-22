@@ -486,7 +486,7 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
   hand.log.forEach(e => {
     if (e.status !== 'applied') return;
     if (verb && e.d.verb !== verb) return;
-    if (surface && (!e.d.target || e.d.target.surface !== surface)) return;
+    if (surface && (!e.d.target || ![e.d.target.surface, e.d.target.region].includes(surface))) return;
     e.status = 'superseded';
     e.statusNote = STATUS.superseded;
     any = true;

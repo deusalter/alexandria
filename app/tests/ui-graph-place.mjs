@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: the Graph place. The line at its foot, the card of a thing and of a link, coming back, the keys,
 // an agent's look and Step back, and an archive with nothing in it.
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 40000 : 12000; // a machine without a graphics card draws slowly
 const runner = createRunner();
@@ -15,7 +15,9 @@ const must = (ok, what) => {
 try {
   srv = await startRealServer();
   browser = await launchBrowser();
-  const page = await (await browser.newContext({ viewport: { width: 900, height: 560 }, reducedMotion: 'reduce' })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 560 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.setDefaultTimeout(PATIENCE);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
@@ -37,7 +39,7 @@ try {
 
   const res = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
+    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
     body: createSampleEpub(),
   });
   if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
@@ -65,6 +67,17 @@ try {
     must((await card.locator('h2').textContent()) === book.title, 'another thing was chosen');
     must((await card.locator('.gc-tie').first().textContent()) !== '', 'its ties are not named');
     must((await page.inputValue('.gfoot-find')) === '', 'Find kept its words');
+    must((await page.evaluate(() => document.activeElement.textContent)) === 'Open', 'Enter would not open it');
+  });
+
+  await runner.check('one Esc closes Find with everything it showed', async () => {
+    await key('/');
+    await page.keyboard.type(book.title);
+    await page.waitForSelector('.gfoot-hits button');
+    await page.keyboard.press('Escape');
+    must(!(await page.locator('.gfoot-hits').isVisible()), 'the list is still open');
+    must((await page.inputValue('.gfoot-find')) === '', 'the words are still there');
+    must(await card.isVisible(), 'the card closed as well');
   });
 
   await runner.check('from the book to a chapter, and Open opens it', async () => {
@@ -99,6 +112,44 @@ try {
     await card.waitFor({ state: 'hidden' });
   });
 
+  await runner.check('a link that is a discovery shows both pages; one Esc closes it and gives the view back', async () => {
+    const chapters = await page.evaluate(async () => {
+      const { graphHost } = await import('/ui/js/places/graph.js');
+      const A = ALEXANDRIA,
+        win = graphHost.win();
+      const post = win.postMessage.bind(win);
+      window.told = [];
+      win.postMessage = (m, to) => told.push(m) && post(m, to);
+      const nodes = [];
+      const { texts } = await fetch('/api/works/' + A.works[0].id + '/texts?include=blocks').then(r => r.json());
+      for (const { blocks } of texts.slice(0, 2)) {
+        const b = blocks.find(b => b.kind !== 'h' && (b.text || '').length > 20);
+        nodes.push({ ref: b.id, start: 0, end: 20, quote: b.text.slice(0, 20) });
+      }
+      A.discoveries = [{ id: 'd1', title: 'Two marks', agent: 'codex', thesis: 'Both keep a record.', strength: 0.9, nodes }];
+      const n = (id, title) => ({ id, title, kind: 'passage', by: 'book', year: 1908, tied: 0, ties: [] });
+      const link = {
+        id: 'l',
+        kind: 'echoes',
+        by: 'codex',
+        discovery: 'd1',
+        source: n(nodes[0].ref, 'One'),
+        target: n(nodes[1].ref, 'Two'),
+      };
+      dispatchEvent(new MessageEvent('message', { data: { type: 'graph.link', link }, source: win }));
+      return nodes.map(n => n.quote);
+    });
+    await page.waitForSelector('.gc-over');
+    must(
+      (await page.locator('.gc-over .lf-words').allTextContents()).every((t, i) => t.startsWith(chapters[i])),
+      'the words of its pages',
+    );
+    must((await page.locator('.gc-over .lf-p').count()) > 2, 'the pages around the words were not brought');
+    await key('Escape');
+    must((await page.locator('.gc-over').count()) === 0, 'it is still open');
+    await page.waitForFunction(() => told.some(m => m.op === 'clear' && m.back));
+  });
+
   await runner.check('the keys work inside the drawing too: Find, and F for all of the window', async () => {
     await page.evaluate(async () => (await import('/ui/js/places/graph.js')).graphHost.win().focus());
     await key('/');
@@ -128,6 +179,20 @@ try {
     must(/Codex/.test(await stamp.textContent()), 'nobody signed it');
     await stamp.locator('text=Step back').click();
     await stamp.waitFor({ state: 'hidden' });
+  });
+
+  await runner.check('a drawing you choose comes before the one an agent chose', async () => {
+    await page.evaluate(async () => {
+      const { hand } = await import('/ui/js/hand.js');
+      hand.direct([
+        { agent: 'codex', verb: 'layout.arrange', target: { region: 'graph' }, params: { graph: 'planet' }, reason: 'A globe.' },
+      ]);
+    });
+    await page.waitForSelector('.gfoot-which >> text=Planet');
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Uranographia');
+    await page.waitForSelector('.gfoot-which >> text=Uranographia');
+    await page.waitForSelector('#stamp', { state: 'hidden' });
   });
 
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
