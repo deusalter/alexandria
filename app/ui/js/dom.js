@@ -26,7 +26,7 @@ export function picture(src, attrs) {
   return img;
 }
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-// Light markdown used by the corpus: *italic* only.
+// Light markdown, as in the corpus and in an agent's answer: *italic* and **bold** only.
 export const md = s => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
 
 // Split long prose cleanly at a sentence or clause boundary (never mid-word, never with "…").
