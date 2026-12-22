@@ -96,7 +96,7 @@ try {
   part('Beginning a piece'); await page.evaluate(() => document.querySelector('.begin-title').focus()); await hear('(in the title)');
   await type('Low water'); await press('tab'); await press('right'); await press('shift+tab'); await press('enter'); await page.waitForSelector('.cm-content'); await hear('(the page is there)', 6000);
   part('Writing a paragraph'); await page.evaluate(() => document.querySelector('.cm-content').focus()); await hear('(on the page)');
-  await press('ctrl+end'); const paragraph = 'The mark stands clear for an hour. Then the tide has it again.'; await type(paragraph);
+  await type('Benchmarks'); await press('enter'); const paragraph = 'The mark stands clear for an hour. Then the tide has it again.'; await type(paragraph);
   await press('insert+up'); await press('ctrl+left', 3); await press('home'); await press('ctrl+s'); await press('tab', 5);
   if (!(await page.locator('.cm-content').innerText()).replace(/\u00AD/g, '').includes(paragraph)) throw new Error('The paragraph is not on the page');
   fs.writeFileSync(path.join(OUT, 'at-the-end.png'), await page.screenshot());
