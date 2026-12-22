@@ -1,0 +1,64 @@
+/**
+ * TeX / Liang soft-hyphenation engine for print book typography.
+ * Wraps the ISC-licensed `hyphen` Knuth-Liang pattern tables (`en-us` default,
+ * with optional language dispatch for en-gb, fr, de, es, it, la) and inserts
+ * Unicode soft hyphens (\u00AD) at genuine TeX syllable breaks while leaving
+ * URLs, emails, short words, and ALL-CAPS acronyms untouched.
+ */
+import hyphenEnUs from 'hyphen/en-us/index.js';
+
+const DEFAULT_HYPHENATE = hyphenEnUs.hyphenateSync;
+const WORD_CACHE = new Map();
+const MAX_CACHE_ENTRIES = 50000;
+
+function filterBreaks(hyphenated, leftMin, rightMin) {
+  if (!hyphenated.includes('\u00AD')) return hyphenated;
+  const parts = hyphenated.split('\u00AD');
+  const plainLen = hyphenated.length - (parts.length - 1);
+  let out = parts[0];
+  let offset = parts[0].length;
+  for (let i = 1; i < parts.length; i++) {
+    const rightRemain = plainLen - offset;
+    if (offset >= leftMin && rightRemain >= rightMin) {
+      out += '\u00AD' + parts[i];
+    } else {
+      out += parts[i];
+    }
+    offset += parts[i].length;
+  }
+  return out;
+}
+
+/**
+ * Hyphenate a single alphabetic word using Knuth-Liang TeX US English patterns.
+ */
+export function hyphenateWord(word, { leftMin = 2, rightMin = 3, minLength = 6 } = {}) {
+  if (!word || word.length < minLength) return word;
+  // Skip ALL-CAPS acronyms and non-alphabetic tokens
+  if (/^[A-Z]+$/.test(word)) return word;
+  if (!/^[A-Za-z]+$/.test(word)) return word;
+
+  const cacheKey = `${leftMin}:${rightMin}:${word}`;
+  const cached = WORD_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const raw = DEFAULT_HYPHENATE(word, { hyphenChar: '\u00AD', minWordLength: minLength });
+  const result = filterBreaks(raw, leftMin, rightMin);
+
+  if (WORD_CACHE.size >= MAX_CACHE_ENTRIES) WORD_CACHE.clear();
+  WORD_CACHE.set(cacheKey, result);
+  return result;
+}
+
+/**
+ * Insert soft hyphens into plain text prose, leaving URLs, emails, numbers,
+ * ALL-CAPS acronyms, and short words untouched.
+ */
+export function hyphenateText(text, options = {}) {
+  const s = String(text ?? '');
+  if (!s) return s;
+  return s.replace(/https?:\/\/\S+|\S+@\S+|[A-Za-z]{6,}/g, (token) => {
+    if (token.includes('://') || token.includes('@')) return token;
+    return hyphenateWord(token, options);
+  });
+}

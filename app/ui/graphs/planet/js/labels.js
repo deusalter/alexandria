@@ -163,7 +163,7 @@ export function createLabels(host, S) {
     for (let k = 0; k < linePts.length; k += 2) { const key = Math.floor(linePts[k] / CELL) + 1 + gw * (Math.floor(linePts[k + 1] / CELL) + 1); let a = lg.get(key); if (!a) lg.set(key, (a = [])); a.push(linePts[k], linePts[k + 1]); }
     const lineHits = (r) => { let n = 0; for (let cy = Math.floor(r[1] / CELL) + 1; cy <= Math.floor(r[3] / CELL) + 1; cy++) for (let cx = Math.floor(r[0] / CELL) + 1; cx <= Math.floor(r[2] / CELL) + 1; cx++) { const a = lg.get(cx + gw * cy); if (!a) continue; for (let q = 0; q < a.length; q += 2) if (a[q] > r[0] && a[q] < r[2] && a[q + 1] > r[1] && a[q + 1] < r[3]) n++; } return n; };
     const hit = (r) => { for (const o of occ) if (r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]) return true; return false; };
-    for (const [, e] of reserved) { if (!e || e.hidden) continue; const b = e.getBoundingClientRect(); if (b.width && b.height && getComputedStyle(e).opacity !== '0') occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
+    for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; const b = e.getBoundingClientRect(); if (b.width && b.height && getComputedStyle(e).opacity !== '0') occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
     for (const it of list) if (((it.kind === 'summit' && it.peak) || it.isSummit) && it.alpha > 0.2) { const [sx, sy] = toScreen(it.x, it.y, it.e); occ.push([sx - 8, sy - 8, sx + 8, sy + 8]); }
     const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (shown.has(b.id) ? 1.25 : 1)) - (a.pri * (shown.has(a.id) ? 1.25 : 1)));
     const accepted = new Map();
@@ -246,7 +246,10 @@ export function createLabels(host, S) {
     }
     if (moving || modeChanged) { for (const [id, el0] of [...exiting]) { exiting.delete(id); release(el0, true); } }
     for (const [id, rec] of shown) if (!accepted.has(id)) { release(rec.el, moving || modeChanged, id); shown.delete(id); }
-    for (const [, rec] of accepted) rec.el.style.opacity = String(Math.min(1, rec.item.alpha));
+    for (const [, rec] of accepted) {
+      const op = String(Math.min(1, rec.item.alpha));
+      if (rec.op !== op) { rec.el.style.opacity = op; rec.op = op; }
+    }
     lastAccepted = [...accepted.keys()];
   }
   function massifRect(sx, sy, dx, dy, m) {
@@ -260,8 +263,9 @@ export function createLabels(host, S) {
       const it = rec.item; const [sx, sy] = it.sx !== undefined ? [it.sx, it.sy] : toScreen(it.x, it.y, it.e);
       const rot = rec.rot ?? it.rot ?? 0;
       rec.sx = sx; rec.sy = sy;
-      rec.el.style.transform = rot ? `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) rotate(${rot.toFixed(3)}rad) translate(${rec.place[0].toFixed(1)}px, ${rec.place[1].toFixed(1)}px)`
+      const tr = rot ? `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) rotate(${rot.toFixed(3)}rad) translate(${rec.place[0].toFixed(1)}px, ${rec.place[1].toFixed(1)}px)`
         : `translate3d(${(sx + rec.place[0]).toFixed(1)}px, ${(sy + rec.place[1]).toFixed(1)}px, 0)`;
+      if (rec.tr !== tr) { rec.el.style.transform = tr; rec.tr = tr; }
     }
   }
   // tight glyph boxes in CSS px for engraved route knockouts (breaks routes cleanly under letters where no side is clear)
