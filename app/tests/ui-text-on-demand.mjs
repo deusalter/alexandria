@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+// The page starts without the words of any book, and brings a chapter's when it is opened.
+import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, selectSubstringInBlock, startRealServer, waitForCondition } from './ui-harness.mjs';
+
+const { check, finish } = createRunner(), errors = [];
+const equal = (got, want, what) => { if (got !== want) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
+const chapter = (name, n) => ({ title: name, body: Array.from({ length: n }, (_, i) => `${name}, paragraph ${i + 1}: the lead found twelve fathoms of cold water over clean shingle, and the line was tallied at every half cable along the granite foreshore. A second line, let down an hour later, agreed with it.`) });
+let srv = null, browser = null;
+try {
+  srv = await startRealServer();
+  const book = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', chapters: [chapter('Benchmarks', 40), chapter('White Paper', 30), chapter('The Outer Skerries', 3), chapter('Fog', 3), chapter('Dusk', 3)] }), 'soundings.epub');
+  const [one, two, , four] = book.texts;
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.on('pageerror', e => errors.push(e.message));
+  let corpus = [], brought = [];
+  page.on('request', r => { const u = new URL(r.url()); if (u.pathname === '/api/corpus.js') corpus.push(u.search); if (u.pathname.startsWith('/api/texts')) brought.push(u.pathname + u.search); });
+  const start = async hash => { await page.goto('about:blank'); corpus = []; brought = []; await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + hash); };
+  const inPage = (fn, arg) => page.evaluate(fn, arg);
+  const words = text => page.waitForSelector(`.page.reader [data-block^="${text}:"]`);
+  const title = () => page.locator('.text-title').innerText();
+  const scrolled = () => inPage(() => Math.round(document.querySelector('#main .scroller').scrollTop));
+  const remembered = (key, value) => waitForCondition(async () => { const s = await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json(); return (s.state || s)[key] === value; }, 'The server never kept ' + key);
+  // Holds back a chapter's words until let go.
+  const hold = async id => { let go; const wait = new Promise(r => { go = r; }); await page.route('**/api/texts/' + id, async r => { await wait; await r.continue(); }); return async () => { go(); await words(id); await page.unroute('**/api/texts/' + id); }; };
+
+  await check('the Library opens without the words of any book', async () => {
+    await start('#library');
+    await page.waitForSelector('.page.library');
+    if (corpus.length !== 1 || !corpus[0].includes('mode=lean')) throw new Error('Asked for ' + corpus);
+    equal(await inPage(() => window.ALEXANDRIA.texts.reduce((n, t) => n + t.blocks.length, 0)), 0, 'Blocks on the page');
+  });
+
+  await check('a chapter still on its way shows its book, its title and the other chapters', async () => {
+    const letGo = await hold(one);
+    await start('#library');
+    await page.waitForSelector('.page.library');
+    await inPage(async id => (await import('/ui/js/router.js')).go('#reader/' + id), one);
+    await page.waitForSelector('.page.reader .text-title');
+    equal(await title(), 'Benchmarks', 'Title');
+    if (!(await page.locator('.running').innerText()).toLowerCase().includes('the northern soundings')) throw new Error('The book is not named');
+    equal(await page.locator('.page.reader [data-block]').count(), 0, 'Paragraphs before the words came');
+    await letGo();
+    equal(await page.locator('.page.reader [data-block]').count() >= 40, true, 'All forty paragraphs');
+    equal(await page.locator('.live-chap-select option').count(), 5, 'Chapters to choose from');
+  });
+
+  await check('the next chapter is already here when you turn to it', async () => {
+    await waitForCondition(() => inPage(id => window.ALEXANDRIA.isTextLoaded(id), two), 'The next chapter was never brought');
+    brought = [];
+    await page.locator('.live-chap-btn', { hasText: 'Next' }).click();
+    await words(two);
+    equal(brought.filter(u => u.includes(two)).length, 0, 'Requests for a chapter that was here');
+  });
+
+  await check('you are put back where you were in a chapter that has to be brought', async () => {
+    await inPage(() => { document.querySelector('#main .scroller').scrollTop = 900; });
+    await remembered('scroll.' + two, 900);
+    const letGo = await hold(two);
+    await start('#reader/' + two);
+    await page.waitForSelector('.text-title');
+    await letGo();
+    await waitForCondition(async () => await scrolled() === 900, 'Not put back: at ' + await scrolled());
+  });
+
+  await check('a mark is saved and shown without reading the archive again', async () => {
+    corpus = [];
+    await selectSubstringInBlock(page, `[data-block="${two}:3"], .page.reader [data-block^="${two}:"]`, 'twelve fathoms');
+    await page.locator('.selbar button, .sel-bar button, button:has-text("Mark")').filter({ hasText: 'Mark' }).first().click();
+    await page.waitForSelector('mark.hl[data-a]');
+    equal(corpus.length, 0, 'Readings of the archive');
+    const same = await inPage(async () => {
+      const theirs = await (await fetch('/api/corpus.json?mode=lean')).json(), A = window.ALEXANDRIA;
+      const count = c => c.works.map(w => w.annotationCount).join();
+      return [JSON.stringify(theirs.annotations) === JSON.stringify(A.annotations), count(theirs) === count(A), A.annotations.length, A.textOf(A.annotations[0].target).includes(A.annotations[0].quote)];
+    });
+    equal(same.join(), 'true,true,1,true', 'The same notes and counts as the server');
+  });
+
+  await check('reading the archive again leaves the open chapter and its marks as they are', async () => {
+    const left = await inPage(async id => {
+      const { refresh } = await import('/ui/js/archive.js'), { redraw } = await import('/ui/js/router.js');
+      await refresh();
+      const kept = window.ALEXANDRIA.isTextLoaded(id);
+      redraw();
+      return [kept, document.querySelectorAll('.page.reader [data-block]').length > 20, document.querySelectorAll('mark.hl[data-a]').length > 0];
+    }, two);
+    equal(left.join(), 'true,true,true', 'Words kept, page drawn, mark drawn');
+  });
+
+  await check('turning to another chapter while the archive is read again keeps the words of the one you turned to', async () => {
+    const kept = await inPage(async ([from, to]) => {
+      const { refresh } = await import('/ui/js/archive.js'), { go } = await import('/ui/js/router.js'), A = window.ALEXANDRIA;
+      const real = window.fetch;
+      let turned = false;
+      window.fetch = async (...a) => { const res = await real(...a); if (String(a[0]).endsWith('/api/texts/' + from) && !turned) { turned = true; go('#reader/' + to); } return res; };
+      try { await refresh(); } finally { window.fetch = real; }
+      const words = A.isTextLoaded(to);
+      go('#reader/' + from);
+      return [turned, words];
+    }, [two, one]);
+    equal(kept.join(), 'true,true', 'Turned, and its words are here');
+    await words(two);
+  });
+
+  await check('changing the light while a chapter is on its way still puts you back where you were', async () => {
+    // The checks before this one leave the page at the top, or at 900 again: it starts from 900 here.
+    await waitForCondition(() => inPage(() => { const s = document.querySelector('#main .scroller'); if (Math.round(s.scrollTop) === 900) return true; s.scrollTop = 900; return false; }), 'Never scrolled');
+    await page.waitForTimeout(300); // a place is remembered 250 ms after the scrolling stops
+    await remembered('scroll.' + two, 900);
+    const letGo = await hold(two);
+    await start('#reader/' + two);
+    await page.waitForSelector('.text-title');
+    await inPage(async () => (await import('/ui/js/themes.js')).toggleLight());
+    await letGo();
+    await waitForCondition(async () => await scrolled() === 900, 'Not put back');
+    await inPage(async () => (await import('/ui/js/themes.js')).toggleLight());
+  });
+
+  await check('a marked passage chosen in the Graph opens in the Reader before its chapter was ever read', async () => {
+    await start('#graph');
+    await page.waitForSelector('.page.graph');
+    await page.waitForFunction(() => [...document.querySelectorAll('iframe')].some(f => f.contentWindow && f.contentWindow.graph && document.querySelector('[data-state="ready"]')));
+    const block = await inPage(() => window.ALEXANDRIA.annotations[0].target);
+    equal(await inPage(ref => window.ALEXANDRIA.get(ref), block), null, 'The passage, before');
+    // From the graph's own window, as a graph does it.
+    for (const f of page.frames()) {
+      if (f !== page.mainFrame() && await f.evaluate(() => !!window.graph).catch(() => false)) {
+        await f.evaluate(ref => parent.postMessage({ type: 'graph.select', node: { id: ref, ref, kind: 'passage', title: 'A passage', held: true, degree: 1 } }, '*'), block);
+        break;
+      }
+    }
+    await page.waitForSelector('.graph-sel .gs-open', { timeout: 5000 });
+    if (/null/.test(await page.locator('.graph-sel').innerText())) throw new Error('It says null');
+    await page.locator('.graph-sel .gs-open').click();
+    await words(two);
+    await page.waitForSelector(`[data-block="${block}"].flash, [data-block="${block}"] .flash`);
+  });
+
+  await check('the last answer opens beside its words in a chapter that has to be brought', async () => {
+    const letGo = await hold(two);
+    await start('#library');
+    await page.waitForSelector('.page.library');
+    await inPage(async ({ id, block, quote }) => {
+      (await import('/ui/js/store.js')).store.set('lastAnswer', { agent: 'claude', prompt: 'Why twelve?', gloss: 'Because it was deep.', reply: 'Because it was deep.', hash: '#reader/' + id, target: block, textId: id, quote });
+      (await import('/ui/js/ask.js')).showLastAnswer();
+    }, { id: two, ...await inPage(() => { const a = window.ALEXANDRIA.annotations[0]; return { block: a.target, quote: a.quote }; }) });
+    await page.waitForSelector('.page.reader .text-title');
+    await letGo();
+    await page.locator('.summon.answer', { hasText: 'Because it was deep.' }).waitFor({ timeout: 5000 });
+  });
+
+  await check('a note taken away while the archive is read stays away', async () => {
+    const left = await inPage(async () => {
+      const { refresh } = await import('/ui/js/archive.js'), { removeNote, addNote } = await import('/ui/js/notes.js'), A = window.ALEXANDRIA, a = A.annotations[0];
+      await Promise.all([refresh(), removeNote(a.id)]);
+      const gone = A.annotations.length;
+      await Promise.all([refresh(), addNote({ textId: a.textId, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: 'mark', note: '' })]);
+      return [gone, A.annotations.length, A.get(a.workId).annotationCount];
+    });
+    equal(left.join(), '0,1,1', 'Notes after removing, after adding, and counted');
+  });
+
+  await check('a chapter that could not be brought says so, and can be tried again', async () => {
+    const url = '**/api/texts/' + four;
+    await page.route(url, r => r.abort());
+    await start('#reader/' + four);
+    await page.locator('.live-empty button', { hasText: 'Try again' }).waitFor();
+    await page.unroute(url);
+    await page.locator('.live-empty button').click();
+    await words(four);
+    await remembered('last.reader', four);
+  });
+
+  await check('an address of a chapter that is not in the archive opens the one you had last', async () => {
+    await start('#reader/t-nothing-of-the-kind-1');
+    await words(four);
+  });
+
+  await check('Settings shows each theme with words from the book you were reading', async () => {
+    await start('#settings/look');
+    await page.waitForFunction(() => { const all = [...document.querySelectorAll('.look')]; return all.length > 5 && all.every(l => /twelve fathoms/.test((l.querySelector('.look-words') || {}).textContent)); }, null, { timeout: 5000 });
+  });
+
+  await check('Go to finds a chapter by its name', async () => {
+    await start('#library');
+    await page.keyboard.press('g');
+    await page.locator('.go-input').fill('soundings skerries');
+    await page.locator('.go-item', { hasText: 'Skerries' }).first().click();
+    await words(book.texts[2]);
+  });
+
+  await check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(finish() ? 1 : 0);

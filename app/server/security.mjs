@@ -361,8 +361,8 @@ export function prepareShellHtml(html, corpusTicket) {
   let out = html;
   if (corpusTicket) {
     out = out.replace(
-      /<script\s+src="\/api\/corpus\.js"\s*><\/script>/gi,
-      `<script src="/api/corpus.js?ticket=${corpusTicket}"></script>`
+      /<script\s+src="\/api\/corpus\.js(\?[^"]*)?"\s*><\/script>/gi,
+      (_m, qs = '') => `<script src="/api/corpus.js${qs ? `${qs}&` : '?'}ticket=${corpusTicket}"></script>`
     );
   }
   const snippet = '<script src="/ui/_session.js"></script>\n';

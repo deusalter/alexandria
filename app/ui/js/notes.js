@@ -1,13 +1,14 @@
 /* Your marks and notes: saving, changing and removing them, and the form they are written in. */
-import { api, refresh } from './archive.js';
+import { api, putNote } from './archive.js';
 import { h } from './dom.js';
 import { toast } from './pieces.js';
 
 const url = id => '/api/annotations/' + encodeURIComponent(id);
-/** Each of these writes to the archive, then reads it again. They fail with a sentence that can be shown. */
-export const addNote = fields => api('POST', '/api/annotations', fields).then(() => refresh());
-export const changeNote = (id, fields) => api('PATCH', url(id), fields).then(() => refresh());
-export const removeNote = id => api('DELETE', url(id)).then(() => refresh());
+const put = res => { const a = res.annotation || res; putNote(a.id, a); };
+/** Each of these writes to the archive, then shows it here. They fail with a sentence that can be shown. */
+export const addNote = fields => api('POST', '/api/annotations', fields).then(put);
+export const changeNote = (id, fields) => api('PATCH', url(id), fields).then(put);
+export const removeNote = id => api('DELETE', url(id)).then(() => putNote(id, null));
 
 export const noteButton = (label, onclick, cls = 'live-note-act') => h('button', { type: 'button', class: cls, onclick }, label);
 /** The line under a note that says what went wrong. */

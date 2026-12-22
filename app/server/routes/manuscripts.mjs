@@ -1,5 +1,32 @@
 import { createManuscript, saveManuscriptChapter } from '../writes.mjs';
-import { MAX_CHAPTER_BYTES, wrapSingle } from '../http.mjs';
+import { httpError, MAX_CHAPTER_BYTES, MAX_JSON_BYTES, wrapSingle } from '../http.mjs';
+import {
+  createNamedVersion,
+  getDraft,
+  getVersion,
+  listVersions,
+  MAX_UNDO_BYTES,
+  patchManuscript,
+  restoreVersion,
+  saveDraft,
+  saveUndo,
+} from '../manuscripts/index.mjs';
+
+async function readOptionalJsonBody(req, readRawBody, maxBytes = MAX_JSON_BYTES) {
+  const buf = await readRawBody(req, maxBytes);
+  const text = buf.toString('utf8').trim();
+  if (!text) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw httpError(400, 'Invalid JSON in request body.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw httpError(400, 'Request body must be a JSON object.');
+  }
+  return parsed;
+}
 
 export const routes = [
   {
@@ -9,6 +36,99 @@ export const routes = [
       const body = await readJsonBody(req);
       const result = await createManuscript(archiveDir, body);
       sendJson(res, 201, wrapSingle(result, 'manuscript'));
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/manuscripts/:id',
+    paramLabels: { id: 'manuscript id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await patchManuscript(archiveDir, params.id, body);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/manuscripts/:id/draft',
+    paramLabels: { id: 'manuscript id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await getDraft(archiveDir, params.id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/manuscripts/:id/draft',
+    paramLabels: { id: 'manuscript id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      try {
+        const result = await saveDraft(archiveDir, params.id, body);
+        sendJson(res, 200, result);
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.payload) {
+          sendJson(res, 409, err.payload);
+          return;
+        }
+        throw err;
+      }
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/manuscripts/:id/undo',
+    paramLabels: { id: 'manuscript id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      let body;
+      try {
+        body = await readJsonBody(req, MAX_UNDO_BYTES);
+      } catch (err) {
+        if (err && err.statusCode === 413) {
+          throw httpError(413, 'Undo state exceeds the 4 MB limit.');
+        }
+        throw err;
+      }
+      const result = await saveUndo(archiveDir, params.id, body);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/manuscripts/:id/versions',
+    paramLabels: { id: 'manuscript id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await listVersions(archiveDir, params.id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/manuscripts/:id/versions',
+    paramLabels: { id: 'manuscript id' },
+    async handler(req, res, { archiveDir, params, readRawBody, sendJson }) {
+      const body = await readOptionalJsonBody(req, readRawBody);
+      const result = await createNamedVersion(archiveDir, params.id, body);
+      sendJson(res, 201, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/manuscripts/:id/versions/:v',
+    paramLabels: { id: 'manuscript id', v: 'version id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await getVersion(archiveDir, params.id, params.v);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/manuscripts/:id/versions/:v/restore',
+    paramLabels: { id: 'manuscript id', v: 'version id' },
+    async handler(req, res, { archiveDir, params, readRawBody, sendJson }) {
+      const body = await readOptionalJsonBody(req, readRawBody);
+      const result = await restoreVersion(archiveDir, params.id, params.v, body);
+      sendJson(res, 200, result);
     },
   },
   {

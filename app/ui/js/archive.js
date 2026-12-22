@@ -1,5 +1,6 @@
 /* The archive as the page knows it: what the server sent (A), how to ask the server for something,
-   reading everything again, and what to open first. */
+   reading everything again, the words of a chapter when they are needed, and what to open first.
+   A comes without the words of your books. Until openChapter has brought a chapter, its blocks are empty. */
 import { emit } from './bus.js';
 
 export const A = window.ALEXANDRIA;
@@ -42,16 +43,64 @@ export async function api(method, url, body, opts = {}) {
   return data;
 }
 
-/** Reads the whole archive again into the same A, so everything holding A sees what is new.
+// ---------- the words of a chapter ----------
+const missing = new Set(); // chapters the server says are not there
+const inUse = new Set();   // chapters on screen: these keep their words
+const onDemand = () => !!(A.meta && A.meta.chaptersOnDemand); // the server left most chapters out of A.texts
+const CHAPTER = /^t-[^:]+$/;
+
+/** Whether an id is a chapter, one of which nothing is known here yet included. */
+export const isChapter = id => A.typeOf(id) === 'text' || (onDemand() && !A.get(id) && CHAPTER.test(id || '') && !missing.has(id));
+/** Whether an id can be opened: it is here, or it is a chapter that can be asked for. */
+export const canOpen = id => !!id && (!!A.get(id) || isChapter(id));
+/** Whether a chapter's words are here. */
+export const hasWords = id => A.isTextLoaded(id) || !!(A.get(id) || {})._blocksLoaded;
+
+/** Brings a chapter's words, and the list of its book's chapters. */
+export async function openChapter(id, from = A) {
+  let text;
+  try { text = await from.loadText(id, { prefetch: false }); }
+  catch (e) { if (e.message === 'Chapter not found.') missing.add(id); throw e; }
+  if (from.loadWorkTexts && text.workId) await from.loadWorkTexts(text.workId).catch(e => console.error(e));
+  return text;
+}
+/** Keeps a chapter's words while it is on screen, and brings its neighbours' so that turning to them is immediate.
+    Returns a function that lets them go. */
+export function keepChapter(id) {
+  inUse.add(id); A.pinText(id);
+  A.prefetchNeighbours(id);
+  return () => { inUse.delete(id); A.unpinText(id); };
+}
+/** What is known of something. A chapter of which nothing is known is asked for, and archive:named says when it is here. */
+const asked = new Set();
+export function known(id) {
+  const x = id ? A.get(id) : null;
+  if (x || !id || !isChapter(id) || asked.has(id)) return x;
+  asked.add(id);
+  openChapter(id).then(() => emit('archive:named', { id }), () => {}).finally(() => asked.delete(id));
+  return null;
+}
+
+// ---------- reading it again ----------
+let writes = 0;                  // notes changed here
+let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
+
+/** Reads the archive again into the same A, so everything holding A sees what is new.
     changes says what was written, when the caller knows. */
-let refreshQueue = Promise.resolve();
 export function refresh(changes = []) {
-  const run = async () => {
+  const next = reading.then(() => readAgain(changes));
+  reading = next.catch(() => {});
+  return next;
+}
+async function readAgain(changes) {
+  let fresh, at;
+  do { // a note written meanwhile may not be in what came back
+    at = writes;
     const { ticket } = await api('POST', '/api/session/ticket');
-    const fresh = await new Promise((resolve, reject) => {
+    fresh = await new Promise((resolve, reject) => {
       const prev = window.ALEXANDRIA;
       const s = document.createElement('script');
-      s.src = '/api/corpus.js?ticket=' + encodeURIComponent(ticket) + '&t=' + Date.now();
+      s.src = '/api/corpus.js?mode=lean&ticket=' + encodeURIComponent(ticket) + '&t=' + Date.now();
       s.onload = () => {
         const next = window.ALEXANDRIA;
         window.ALEXANDRIA = prev;
@@ -66,19 +115,36 @@ export function refresh(changes = []) {
       document.head.appendChild(s);
     });
     if (!fresh || typeof fresh !== 'object') throw new Error('Could not read the archive again.');
-    const descs = Object.getOwnPropertyDescriptors(fresh);
-    for (const key of Object.keys(descs)) {
-      const have = Object.getOwnPropertyDescriptor(A, key);
-      if (have && have.configurable === false) { if (have.writable) A[key] = fresh[key]; }
-      else Object.defineProperty(A, key, descs[key]);
-    }
-    window.ALEXANDRIA = A;
-    emit('archive:changed', { changes });
-    return A;
-  };
-  const next = refreshQueue.then(run, run);
-  refreshQueue = next.catch(() => {});
-  return next;
+    missing.clear();
+    // What is on screen keeps its words, also when you turn to another chapter meanwhile.
+    const brought = new Set();
+    for (let id; (id = [...inUse].find(x => !brought.has(x)));) { brought.add(id); await openChapter(id, fresh).catch(() => {}); }
+    inUse.forEach(id => fresh.pinText(id));
+  } while (at !== writes);
+  const descs = Object.getOwnPropertyDescriptors(fresh);
+  for (const key of Object.keys(descs)) {
+    const have = Object.getOwnPropertyDescriptor(A, key);
+    if (have && have.configurable === false) { if (have.writable) A[key] = fresh[key]; }
+    else Object.defineProperty(A, key, descs[key]);
+  }
+  window.ALEXANDRIA = A;
+  emit('archive:changed', { changes });
+  return A;
+}
+
+/** Puts a note the server has just written, or with null takes one it has removed, without reading the archive again. */
+export function putNote(id, note) {
+  writes++;
+  const have = A.get(id), was = have || note;
+  if (have && note) Object.assign(have, note);
+  else {
+    if (note) A.annotations.push(note);
+    else if (have) A.annotations.splice(A.annotations.indexOf(have), 1);
+    const work = have || note ? A.get(was.workId) : null;
+    if (work) work.annotationCount = Math.max(0, (work.annotationCount || 0) + (note ? 1 : -1));
+    A.reindex();
+  }
+  emit('archive:changed', { changes: [{ kind: 'annotation', action: !note ? 'remove' : have ? 'change' : 'add', id, workId: was && was.workId, textId: was && was.textId }] });
 }
 
 // ---------- what to open when nothing was chosen ----------
@@ -91,8 +157,8 @@ export function defaultWork() {
 }
 export function defaultText() {
   if (suggested('text')) return suggested('text');
-  if (A.texts.length) return A.texts[0].id;
-  return defaultWork();
+  const work = A.works.find(w => w.anchorTexts && w.anchorTexts.length);
+  return work ? work.anchorTexts[0] : defaultWork();
 }
 /** The chapter a manuscript opens on: the first one with words in it. */
 export function firstChapterOf(ms) {
