@@ -1,7 +1,10 @@
 name: ci
-# What lands was tested on its own branch a moment before (scripts/land.mjs), so master is not tested again.
+# Runs once when a pull request is ready, not on every push: GitHub gives us twenty machines at a time, and many work at once.
+# After a change, ask for it again: gh workflow run ci.yml --ref <branch>. A draft runs nothing.
+# What lands is tested together on its own branch a moment before, so master is not tested again.
 on:
   pull_request:
+    types: [opened, reopened, ready_for_review]
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.ref }}
@@ -10,6 +13,7 @@ permissions:
   contents: read
 jobs:
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
