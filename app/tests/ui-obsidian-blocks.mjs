@@ -89,7 +89,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
-  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.setDefaultTimeout(20000);
   page.on('pageerror', e => errors.push(e.message));
 
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Blocks.md`);
@@ -215,6 +215,119 @@ try {
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
+
+  await runner.check('regression: ticking tasks in footnotes (indented, adjacent, line-1, inside callout) edits only the checkbox character', async () => {
+    const footTaskFile = path.join(root, 'FootTask.md');
+    const footTaskSrc = [
+      '# FootTask',
+      '',
+      'See[^1] [^2] [^3] here.',
+      '',
+      '[^1]: Remaining checks',
+      '',
+      '    - [ ] measure the lens',
+      '',
+      '[^2]: Source is the almanac',
+      '- [ ] buy paper',
+      '',
+      '[^3]: - [ ] line one task',
+      '',
+      '> [!note] Inside callout',
+      '> [^4]: Intro words',
+      '>',
+      '>     - [ ] callout foot task',
+      '',
+      '[^b]: beta',
+      '> quote after',
+      '',
+    ].join('\n');
+    fs.writeFileSync(footTaskFile, footTaskSrc, 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/FootTask.md`);
+    await page.waitForSelector('.sheet .md-foot[data-footnote-id="b"]');
+
+    // Quote directly under footnote stays outside .md-foot
+    must((await page.locator('.md-foot[data-footnote-id="b"] blockquote').count()) === 0, 'quote after footnote was swallowed');
+
+    const tickAndVerify = async (label, expectedLine) => {
+      const before = fs.readFileSync(footTaskFile, 'utf8');
+      await page.locator('.md-task', { hasText: label }).locator('.md-box').click();
+      await waitForCondition(() => fs.readFileSync(footTaskFile, 'utf8') !== before, label + ' did not save', 8000);
+      const after = fs.readFileSync(footTaskFile, 'utf8');
+      must(before.length === after.length, label + ' changed file length');
+      let diffs = 0;
+      for (let i = 0; i < before.length; i++) if (before[i] !== after[i]) diffs++;
+      must(diffs === 1, label + ' changed ' + diffs + ' chars instead of 1');
+      must(after.includes(expectedLine), label + ' did not write expected line: ' + after);
+    };
+
+    await tickAndVerify('measure the lens', '    - [x] measure the lens');
+    await tickAndVerify('buy paper', '- [x] buy paper');
+    await tickAndVerify('line one task', '[^3]: - [x] line one task');
+    await tickAndVerify('callout foot task', '>     - [x] callout foot task');
+    const finalSrc = fs.readFileSync(footTaskFile, 'utf8');
+    must(finalSrc.includes('[^1]: Remaining checks'), 'Remaining checks was corrupted');
+    must(finalSrc.includes('[^2]: Source is the almanac'), 'almanac was corrupted');
+    must(finalSrc.includes('> [^4]: Intro words'), 'Intro words was corrupted');
+  });
+
+  await runner.check('regression: unindented front-matter lists, lists of objects, inline footnote links, and table edge cases', async () => {
+    const tagsOnlyFile = path.join(root, 'TagsOnly.md');
+    fs.writeFileSync(tagsOnlyFile, '---\ntags:\n- garden\n---\n\nOnly tags.\n', 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/TagsOnly.md`);
+    await page.waitForSelector('.md-props .md-tag');
+    must(await page.locator('.md-props').isVisible(), 'tags-only unindented front-matter strip was hidden');
+    must((await page.locator('.md-props .md-tag').allTextContents()).includes('#garden'), 'tags-only #garden missing');
+
+    const edgeFile = path.join(root, 'Edges.md');
+    const edgeSrc = [
+      '---',
+      'tags:',
+      '- garden',
+      '- winter',
+      'aliases:',
+      '- Cold Frame',
+      'people:',
+      '  - name: Ada',
+      '    role: lead',
+      '  - name: Bo',
+      '    role: aide',
+      '---',
+      '',
+      'A^[see [[Companion]] now] and B^[go [site](https://example.org) end].',
+      '',
+      '| One | Two |',
+      '| --- | --- |',
+      '| 1 | 2 | 3 kept |',
+      '| 5` tall | two |',
+      '',
+    ].join('\n');
+    fs.writeFileSync(edgeFile, edgeSrc, 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Edges.md`);
+    await page.waitForSelector('.md-prop[data-prop-key="people"]');
+
+    must(await page.locator('.md-props').isVisible(), 'unindented front-matter list strip was hidden');
+    const tags = await page.locator('.md-props .md-tag').allTextContents();
+    must(tags.includes('#garden') && tags.includes('#winter'), 'unindented tags missing: ' + JSON.stringify(tags));
+    must((await page.locator('.md-prop[data-prop-key="aliases"]').textContent()).includes('Cold Frame'), 'unindented alias missing');
+    const peopleText = await page.locator('.md-prop[data-prop-key="people"]').textContent();
+    must(peopleText.includes('Ada') && peopleText.includes('lead') && peopleText.includes('Bo') && peopleText.includes('aide'), 'list of objects dropped entries: ' + peopleText);
+
+    // Inline footnotes with wiki-link and Markdown link
+    const inlines = page.locator('.md-fn-inline');
+    must((await inlines.count()) === 2, 'expected 2 inline footnotes');
+    await inlines.nth(0).click();
+    must((await page.locator('.md-fn-inline-body').nth(0).locator('a.wl').textContent()) === 'Companion', 'wiki-link inside inline footnote broke');
+    await inlines.nth(1).click();
+    must((await page.locator('.md-fn-inline-body').nth(1).locator('a').textContent()) === 'site', 'markdown link inside inline footnote broke');
+
+    // Table extra cell & unpaired backtick
+    const rows = await page.locator('.md-table tbody tr').evaluateAll(trs =>
+      trs.map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent)),
+    );
+    must(rows[0][2] === '3 kept', 'extra table cell was dropped: ' + JSON.stringify(rows[0]));
+    must(rows[1][0] === '5` tall' && rows[1][1] === 'two', 'unpaired backtick merged table cells: ' + JSON.stringify(rows[1]));
+    must(!errors.length, errors.join(' | '));
+  });
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();

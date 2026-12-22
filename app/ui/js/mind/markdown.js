@@ -156,7 +156,7 @@ export function blocksOf(src) {
         const n = lines[z + 1];
         if (!n) break;
         if (!blank(n)) {
-          if (NOTE_DEF.test(n.text) || HEAD.test(n.text) || (FENCE.test(n.text) && !/^\s/.test(n.text))) break;
+          if (NOTE_DEF.test(n.text) || (!/^(?: {2,}|\t)/.test(n.text) && opens(n, lines[z + 2]))) break;
           z++;
           continue;
         }
@@ -183,7 +183,7 @@ const INLINE = new RegExp(
     /!\[(?<alt>[^\]\n]*)\]\((?<img>[^)\n]+)\)/,
     /\[(?<text>[^\]\n]+)\]\((?<href>[^)\n]+)\)/,
     /\[\^(?<foot>[^\]\n]+)\]/,
-    /\^\[(?<ifoot>(?:\\[\[\]]|[^\]\n])+)\]/,
+    /\^\[(?<ifoot>(?:\\[\[\]]|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\n]*\)|[^\]\n])+)\]/,
     /%%(?<hidden>[\s\S]*?)%%/,
     /(?<!\\)\$\$(?<dmath>[^$\n]+?)\$\$/,
     /(?<!\\|\$)\$(?!\s)(?<math>(?:\\\$|[^$\n])+?)(?<!\s|\\)\$(?!\$|\d)/,
@@ -366,7 +366,7 @@ function table(src, ctx) {
         continue;
       }
       if (ch === '`') {
-        inCode = !inCode;
+        if (inCode || trimmed.indexOf('`', i + 1) >= 0) inCode = !inCode;
         cur += ch;
         continue;
       }
@@ -382,10 +382,11 @@ function table(src, ctx) {
   };
   const [top, rule, ...rows] = src.split('\n');
   const headCells = cells(top);
-  const cols = headCells.length;
+  const bodyRows = rows.map(cells);
+  const cols = Math.max(headCells.length, ...bodyRows.map(r => r.length));
   const align = cells(rule).map(c => (/^:.*:$/.test(c) ? 'center' : /:$/.test(c) ? 'right' : null));
   const row = (tag, pre) => l => {
-    const list = pre || cells(l);
+    const list = pre || l;
     const padded = Array.from({ length: cols }, (_, i) => (i < list.length ? list[i] : ''));
     return h(
       'tr',
@@ -393,7 +394,7 @@ function table(src, ctx) {
       padded.map((c, i) => h(tag, { style: align[i] ? { textAlign: align[i] } : null }, inline(c, ctx))),
     );
   };
-  return h('div', { class: 'md-table' }, h('table', null, h('thead', null, row('th', headCells)(top)), h('tbody', null, rows.map(row('td')))));
+  return h('div', { class: 'md-table' }, h('table', null, h('thead', null, row('th', headCells)(top)), h('tbody', null, bodyRows.map(r => row('td', r)(r)))));
 }
 
 function unquoteYaml(raw) {
@@ -478,6 +479,15 @@ function front(src, ctx) {
     }
     if (!line.trim() || /^\s*#/.test(line)) continue;
 
+    // Sequence items (`- val`, indented or zero-indented under the current key) MUST be tested
+    // before top-level keys so unindented `- garden` and `- name: Ada` attach to `cur`.
+    const seq = cur ? /^[ \t]*-[ \t]+(.*)$/.exec(line) : null;
+    if (seq) {
+      const val = unquoteYaml(seq[1]);
+      if (val) cur.list.push(val);
+      continue;
+    }
+
     // Top-level key (no leading indentation)
     const top = /^([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
     if (top) {
@@ -496,15 +506,14 @@ function front(src, ctx) {
     }
 
     if (!cur) continue;
-    const seq = /^[ \t]+-[ \t]+(.*)$/.exec(line);
-    if (seq) {
-      const val = unquoteYaml(seq[1]);
-      if (val) cur.list.push(val);
-      continue;
-    }
     const sub = /^[ \t]+([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
     if (sub) {
-      cur.nested.push({ key: unquoteYaml(sub[1]), value: unquoteYaml(sub[2]) });
+      if (cur.list.length > 0) {
+        // Continuation property of the last object inside a list (e.g. `- name: Ada\n  role: lead`)
+        cur.list[cur.list.length - 1] += `, ${unquoteYaml(sub[1])}: ${unquoteYaml(sub[2])}`;
+      } else {
+        cur.nested.push({ key: unquoteYaml(sub[1]), value: unquoteYaml(sub[2]) });
+      }
     }
   }
   if (blockMode && cur) {
@@ -591,11 +600,29 @@ export function draw(b, src, ctx) {
     case 'list':
       return list(src.slice(b.start, b.end), ctx, b.start);
     case 'footnote': {
-      const m = NOTE_DEF.exec(text);
+      const rawBlock = src.slice(b.start, b.end);
+      const rawLines = rawBlock.split('\n');
+      const firstPlain = rawLines[0].replace(/\r$/, '');
+      const m = NOTE_DEF.exec(firstPlain);
       const id = m[1];
       const slug = footSlug(id);
-      const rawLines = text.slice(m[0].length).split('\n');
-      const bodySrc = rawLines.map((l, idx) => (idx === 0 ? l : l.replace(/^(?: {1,4}|\t)/, ''))).join('\n');
+      const starts = []; // map offsets in bodySrc back to offsets in src so task ticking hits the exact character
+      let from = b.start,
+        to = 0;
+      const bodyLines = rawLines.map((rawLine, idx) => {
+        const plain = rawLine.replace(/\r$/, '');
+        const stripped = idx === 0 ? plain.slice(m[0].length) : plain.replace(/^(?: {1,4}|\t)/, '');
+        const prefixLen = plain.length - stripped.length;
+        starts.push([to, from + prefixLen]);
+        to += stripped.length + 1;
+        from += rawLine.length + 1;
+        return stripped;
+      });
+      const bodySrc = bodyLines.join('\n');
+      const tick = (at, on) => {
+        const hit = starts.findLast(([a]) => a <= at);
+        if (hit) ctx.tick(hit[1] + at - hit[0], on);
+      };
       const bodyBlocks = blocksOf(bodySrc);
       const back = h(
         'a',
@@ -624,7 +651,7 @@ export function draw(b, src, ctx) {
           h('div', { class: 'md-foot-body' }, inline(bodySrc, ctx), ' ', back),
         );
       }
-      const rendered = bodyBlocks.map(k => draw(k, bodySrc, ctx));
+      const rendered = bodyBlocks.map(k => draw(k, bodySrc, { ...ctx, tick }));
       const last = rendered.at(-1);
       if (last && last.tagName === 'P') last.append(' ', back);
       else rendered.push(back);
