@@ -61,7 +61,7 @@ const context = shell => ({
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
-  quiet: yes => document.body.classList.toggle('reading-quiet', yes),
+  quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
   empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', { label: 'Import', onclick: chooseBook }))),
 });

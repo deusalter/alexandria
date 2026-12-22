@@ -47,8 +47,8 @@ kit.registerTheme({
   swatch: { ground, leaf, ink, accent, chips },       // hex; agents compare themes by it
   graph: 'cloisonne',                                 // the graph it opens: celestial, cloisonne, murmuration, pixelfield or planet
   reading: 'How to read this theme’s marks.',         // not shown at present
-  manuscriptsOnShelf: true,                           // the shelf shows your manuscripts too, so the strip under it does not
   slots: { shelf, ornament, furniture },              // optional components
+  outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered) in outline
   decorate(main, ctx) {},                             // optional: a pass over each drawn place
 });
 ```
@@ -97,19 +97,28 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 
 | Slot | Gets | Must |
 |---|---|---|
-| `shelf(el, ctx)` — the library's picture | `ctx.works` (sorted), `ctx.sort`, `ctx.selected`, `ctx.matches` (a Set or null), `ctx.select(id)`, `ctx.open(id)`; set `el._update(ctx)` to refresh on selection and find | Show every work, and every manuscript if `manuscriptsOnShelf`; select on click, open on double-click; mark the selected one unmistakably; dim what Find does not match; show titles legibly (at least the selected and hovered). The skeleton always shows Find, the sort and the selected book with its Open action, whatever the picture. |
+| `shelf(el, ctx)` — the library's picture | Almost always `kit.stand(el, ctx, how)` or `kit.grid(el, ctx, how)`, below. `ctx.all` (books and manuscripts, in order), `ctx.groups` (`[{ name, ids }]`), `ctx.selected`, `ctx.matches` (a Set or null: what an agent pulled forward), `ctx.select(id)`, `ctx.open(id)`, `ctx.room()` → `{ row, case }` (the height there is above a full strip and above a low one), `ctx.onMode('faces' \| 'row' \| 'case')` (which of them it uses), `ctx.index(scrolls)` → the width the letters beside it take, `ctx.first` (bring the chosen one to the top) | Show everything in `ctx.all`, with its title in full; mark the chosen one unmistakably and keep it in sight; dim what is not in `ctx.matches`; set `el._update(ctx)`, and `el._beside(id, by)` for the keys up and down. A manuscript's id begins with `ms-`. A work that is `offered` is not in the library yet: draw it in outline. |
 | `ornament(el, ctx)` — a fixed layer behind everything | `ctx.surface`, `ctx.light` | `pointer-events: none`; never behind the reading column. |
 | `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
 A slot that throws, or is missing, falls back to the skeleton's plain version.
 
+### A shelf of your own
+
+`js/stand.js` says where the books go, at any number and in any window; you say what one looks like. Its first lines list every option.
+
+- **`kit.stand`**: books that stand. Up to six face you, then one row, then a case of rows, then a case that scrolls. You colour a book in `dress(book, w, b, look)` and draw the shelf in `row(at, look)`; `bend` makes the shelf an arc (Paper Engine).
+- **`kit.grid`**: one drawing for each book, in equal cells as large as the room allows (Habitus, Fair Sheet, Selvedge, Tacet, Glossa, Proof). `draw(w, b, look)` returns what is in a cell of `b.w` by `b.h`; `kit.fitTitle` finds the largest size at which a title fits.
+- Say what a book is by what is true of it: its length, its kind, how far you have read, how much you have marked. Never by chance alone.
+- `node tests/ui-shelves.mjs <theme>` looks at 3, 10, 80 and 500 books in two windows: nothing may overlap, be cut or be out of sight.
+
 ### Things the skeleton does, so a theme must not
 
-- **The bar fits itself.** It steps through `html[data-bar]` (0 to 4: closer, smaller, without the wordmark) until nothing overflows. Do not set `display`, `height`, `padding` or `font-size` on anything in `#head`.
+- **The bar fits itself.** It steps through `html[data-bar]` (0 to 5: closer, smaller, without the wordmark) until nothing overflows. Do not set `display`, `height`, `padding` or `font-size` on anything in `#head`.
 - **The reading page fits the window.** Margins narrow first, then gutters, then the measure, through `--margin-w`, `--gutter` and `--measure`. Build the page from those three, never from fixed columns.
 - **The reading page is zoomed** by `--ax-scale`. Code that measures inside `.reading-body` divides by its computed `zoom`. On a shelf, multiply type, spines and gaps by `kit.scale`.
-- **The shelf is one Tab stop.** Arrows choose and Enter opens; everything inside it gets `tabIndex -1`. Keep `.shelf` a positioning parent, and leave `.shelf::after` alone: the key cue is drawn there. Always draw the selected book at full strength, even when Find does not match it.
+- **The shelf is one Tab stop.** Arrows choose and Enter opens; everything inside it gets `tabIndex -1`. Always draw the chosen book at full strength, whatever is dimmed.
 - **Lists rest on a whole row.** Headings `.yr` and `.dl-h` are sticky on `--list-ground`; do not set their `position` or give them a top margin.
 - **Focus.** `:focus-visible` belongs to the skeleton; a theme may set `--focus`, `--focus-head` and `--focus-halo`.
 - **Controls are at least 28 px tall.** Readable text is never dimmed with opacity, and nothing you wrote and no title is cut with an ellipsis.

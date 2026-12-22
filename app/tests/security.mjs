@@ -251,6 +251,7 @@ async function run() {
       for (const [method, p] of [
         ['GET', '/api/health'],
         ['GET', '/api/corpus.js'],
+        ['GET', '/api/start.js'],
         ['GET', '/api/state'],
         ['PUT', '/api/state'],
         ['POST', '/api/session/ticket'],
@@ -317,7 +318,7 @@ async function run() {
       assert.equal(boot.headers['set-cookie'], undefined, 'Bootstrap must not set cookies');
       assert.equal(
         boot.headers.location,
-        `/ui/index.html?nohint#alexandria-token=${encodeURIComponent(srv.token)}`
+        `/ui/index.html#alexandria-token=${encodeURIComponent(srv.token)}`
       );
 
       // Short-lived ticket works only for same-origin GET /api/corpus.js
@@ -343,6 +344,13 @@ async function run() {
         headers: { Host: validHost, 'Sec-Fetch-Site': 'same-origin' },
       });
       assert.equal(wrongEndpointTicket.status, 403);
+
+      // One script's ticket does not open the other: what the page remembers has its own
+      const wrongScript = await rawRequest(srv.port, {
+        path: `/api/start.js?ticket=${encodeURIComponent(ticket)}`,
+        headers: { Host: validHost, 'Sec-Fetch-Site': 'same-origin' },
+      });
+      assert.equal(wrongScript.status, 403);
 
       // Ticket succeeds on same-origin GET /api/corpus.js
       const okTicket = await rawRequest(srv.port, {

@@ -178,24 +178,25 @@ export function makeFlow(scroller, o) {
   // ---- where the reader is, as a place in the text: survives any change of size, width or window ----
   // The exact words are held from the moment they are gone to until the reader moves, whatever is set in between.
   let held = null, still = 0, known = null, into = 0;  // known, into: the last place told and how far into the chapter it was; a late face moves both before it says so
+  const strayed = () => !type.turned && Math.abs(scroller.scrollTop - still) > 2;   // the reader has moved, though the browser may not have said so yet
   const hold = (p) => { held = p; still = scroller.scrollTop; into = still - active.page.offsetTop; };
   function place() {
-    if (!active) return null;
+    if (!active) return null; if (strayed()) held = null;
     if (held && held.textId === active.id) return { ...held, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title };
-    const r = active.col.getBoundingClientRect(), s = scroller.getBoundingClientRect();
+    const r = active.col.getBoundingClientRect(), s = scroller.getBoundingClientRect(), told = { textId: active.id, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title, read: true };   // read: the reader went there, and was not put there
     const y = type.turned ? r.top + 2 : Math.max(r.top, s.top + 8), x = rtl(active) ? r.right - 4 : r.left + 4;
     let block = null, at = 0;
     // While the title is in view the reader is at the opening, whatever paragraph follows it.
-    const t = active.col.querySelector('.text-title')?.getBoundingClientRect(); if (t && t.bottom > (type.turned ? r.top : s.top) && t.left >= r.left - 9 && t.left < r.right) return { textId: active.id, block: null, at: 0, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title };
+    const t = active.col.querySelector('.text-title')?.getBoundingClientRect(); if (t && t.bottom > (type.turned ? r.top : s.top) && t.left >= r.left - 9 && t.left < r.right) return { ...told, block: null, at: 0 };
     for (const { el } of active.blocks.values()) {
       const rects = [...el.getClientRects()]; const hit = rects.find((q) => type.turned ? q.right > r.left + 1 && q.left < r.right && q.bottom > r.top : q.bottom > y);
       if (hit) { block = el; break; }
     }
     if (block) { const p = document.caretPositionFromPoint?.(x, Math.max(y, 0) + geo.line * .6); if (p && block.contains(p.offsetNode) && blockAt(p.offsetNode) === block) at = offsetAt(block, p.offsetNode, p.offset); }
-    return { textId: active.id, block: block?.dataset.block || null, at, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title };
+    return { ...told, block: block?.dataset.block || null, at };
   }
   function bookPlace() { const i = order.indexOf(active.id); return (before[i] + (info.get(active.id).chars || 1) * progress(active)) / total; }
-  const know = () => { known = place(); into = scroller.scrollTop - active.page.offsetTop; };
+  const know = () => { known = place(); still = scroller.scrollTop; into = still - active.page.offsetTop; };
   let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (!dead && active) { know(); o.onPlace?.(known); } }); };
 
   function reveal(P, range, { top = .28 } = {}) {
@@ -255,14 +256,14 @@ export function makeFlow(scroller, o) {
 
   const onScroll = () => {
     if (type.turned) return;
-    if (held && Math.abs(scroller.scrollTop - still) > 2) held = null;
+    if (strayed()) held = null;
     const y = scroller.scrollTop + geo.H * .4;
     let hit = active; for (const [, P] of pages) if (P.page?.isConnected && P.page.offsetTop <= y && P.page.offsetTop + P.page.offsetHeight > y) hit = P;
     if (hit && hit !== active) setActive(hit); tell(); active && active.onProgress?.(progress(active));
   };
   scroller.addEventListener('scroll', onScroll, { passive: true });
   // A face that arrives late changes every line: set the page again on the same words.
-  const faces = (e) => { if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return; if (!dead && geo && active) reflow(held || (sliding || known?.textId !== active.id ? null : known)); }; document.fonts.addEventListener('loadingdone', faces);
+  const faces = (e) => { if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return; if (!dead && geo && active) reflow(strayed() ? null : held || (sliding || known?.textId !== active.id ? null : known)); }; document.fonts.addEventListener('loadingdone', faces);
   let size = 0; const ro = new ResizeObserver(() => { const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(); } });
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
