@@ -42,7 +42,7 @@ try {
     page.on('pageerror', e => errs.push(e.message));
     await runner.check('capture empty-state.png (mordant day 1280x800)', async () => {
       await page.goto(`${emptySrv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
-      await page.waitForSelector('.live-lib-empty', { timeout: 6000 });
+      await page.waitForSelector('[data-empty]', { timeout: 6000 });
       await page.waitForTimeout(400);
       await page.screenshot({ path: path.join(STILLS_DIR, 'empty-state.png') });
       if (errs.length) throw new Error(errs.join(' | '));
@@ -80,7 +80,7 @@ try {
     // Still 1: Library on real books
     await runner.check('capture library-real.png (mordant day 1280x800)', async () => {
       await page.goto(`${realSrv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
-      await page.waitForSelector('.lib-detail .ld-title', { timeout: 8000 });
+      await page.waitForSelector('.lib-title', { timeout: 8000 });
       await page.waitForTimeout(700);
       await page.screenshot({ path: path.join(STILLS_DIR, 'library-real.png') });
       if (errs.length) throw new Error(errs.join(' | '));
@@ -181,7 +181,7 @@ try {
           try {
             // Library
             await page.goto(`${realSrv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { waitUntil: 'load' });
-            await page.waitForSelector('.lib-detail .ld-title', { timeout: 8000 });
+            await page.waitForSelector('.lib-title', { timeout: 8000 });
             await page.waitForTimeout(350);
             if (w === 1280 && light === 'day' || (theme === 'mordant' && light === 'night' && w === 1280) || (theme === 'zwischenraum' && light === 'night' && w === 1024) || (theme === 'tacet' && light === 'day' && w === 1024) || (theme === 'proof' && light === 'night' && w === 1280)) {
               await page.screenshot({ path: path.join(STILLS_DIR, `matrix-${theme}-${light}-${w}x${h}-library.png`) });
