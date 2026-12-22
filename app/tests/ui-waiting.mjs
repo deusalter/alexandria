@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// Highlights from another reader whose book is not here: the page they wait on, and every way off it.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-waiting-')), errors = [];
+const sea = path.join(dir, 'northern-soundings.epub'), clippings = path.join(dir, 'My Clippings.txt');
+fs.writeFileSync(sea, createSampleEpub());
+const STONE = 'Every coast begins with a mark cut into stone above the highest tide, where salt cannot blur the line.';
+const clip = (book, at, words) => `${book}\r\n- Your Highlight on Location ${at}-${at + 2} | Added on Monday, 2 March 2026 10:00:0${at % 10}\r\n\r\n${words}\r\n==========\r\n`;
+fs.writeFileSync(clippings, clip('The Northern Soundings (Clara Fenwick)', 101, STONE)
+  + clip('Middlemarch (George Eliot)', 202, 'What do we live for, if it is not to make life less difficult to each other?')
+  + clip('Middlemarch (George Eliot)', 303, 'we should die of that roar which lies on the other side of silence')
+  + clip('The Second Voyage Out (H. Aldridge)', 404, 'the cutter slipped'));
+
+let srv = null, browser = null;
+const must = (ok, said) => { if (!ok) throw new Error(said); };
+try {
+  srv = await startRealServer();
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage(), ms = patient(9000);
+  page.on('pageerror', e => errors.push(e.message));
+  const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: ms });
+  const open = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint${hash}`); };
+  const inHand = name => until(n => document.querySelector('.wait-head .lib-title')?.textContent === n, name);
+  const turnTo = async name => { for (let i = 0; i < 4 && await page.locator('.wait-head .lib-title').textContent() !== name; i++) await page.keyboard.press('ArrowRight'); await inHand(name); };
+  const words = () => page.locator('.wait-one .mk-book').allTextContents();
+  const waits = async () => (await (await fetch(srv.baseUrl + '/api/import/highlights/waiting', { headers: { Authorization: 'Bearer ' + srv.token } })).json());
+
+  await runner.check('clippings brought into an empty Library lead to the page where they wait', async () => {
+    await open('#library');
+    await page.locator('.lib-picker').first().setInputFiles(clippings);
+    await page.getByRole('button', { name: 'See them' }).click({ timeout: patient(20000) });
+    await until(() => location.hash === '#library/waiting' && document.querySelectorAll('.wait-one').length);
+    await turnTo('Middlemarch');
+    must((await words()).length === 2, 'Both highlights of the book in hand should stand there: ' + await words());
+    must(/George Eliot/.test(await page.locator('.wait-head').innerText()), 'Who wrote it is not said');
+    await open('#library');
+    await page.getByRole('button', { name: 'Waiting for their book' }).click({ timeout: ms });
+    await inHand('Middlemarch'); // the one you had in hand
+  });
+
+  await runner.check('one is left out and put back where it stood', async () => {
+    const was = await words();
+    await page.locator('.wait-one').first().hover();
+    await page.locator('.wait-out').first().click();
+    await until(() => document.querySelectorAll('.wait-one').length === 1);
+    must((await waits()).total === 3, 'It still waits on the server');
+    await page.locator('#toast button').click();
+    await until(() => document.querySelectorAll('.wait-one').length === 2);
+    must(String(await words()) === String(was), 'It came back in another place: ' + await words());
+  });
+
+  await runner.check('the book is added from the page, and its highlight stands in it', async () => {
+    await turnTo('The Northern Soundings');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Add the book' }).click()]);
+    await chooser.setFiles(sea);
+    await until(() => /^#library\/w-/.test(location.hash) && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
+    const left = await waits();
+    must(left.total === 3 && !left.books.some(b => /Soundings/.test(b.title)), 'It should wait no more: ' + left.books.map(b => b.title));
+    const id = await page.evaluate(() => location.hash.split('/')[1]);
+    must(fs.readFileSync(path.join(srv.archiveDir, 'notes', id + '.jsonl'), 'utf8').includes(STONE), 'The highlight is not in the book');
+  });
+
+  await runner.check('the Library offers the page among its books; a book of yours is matched by hand', async () => {
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Outward Bound', author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'Chapter I. Outward', body: ['At dawn the cutter slipped past the breakwater into open water.'] }] }), 'outward.epub', srv.token);
+    await open('#library');
+    const pick = page.locator('[aria-label^="Which books"]').first();
+    await until(async () => (await (await fetch('/api/import/highlights/waiting')).json()).total === 3);
+    await pick.click(); await page.locator('.menu-list button', { hasText: 'Waiting for their book' }).click({ timeout: ms });
+    await until(() => document.querySelector('.wait-one'));
+    await turnTo('Middlemarch');
+    await page.getByRole('button', { name: 'Match a book' }).click();
+    await page.locator('.menu-list button', { hasText: 'Northern Soundings' }).click();
+    await until(() => /^None of these words are in/.test(document.getElementById('toast').textContent));
+    must(await page.locator('.wait-head .primary').textContent() === 'Add the book', 'A book that has none of the words is taken for the one that is missing');
+    await turnTo('The Second Voyage Out');
+    await page.getByRole('button', { name: 'Match a book' }).click();
+    must(await page.locator('.menu-list button').first().textContent() === 'Outward Bound', 'The likeliest book does not come first');
+    await page.keyboard.press('Enter');
+    await until(() => /^1 highlight placed in Outward Bound/.test(document.getElementById('toast').textContent));
+    await inHand('Middlemarch');
+    must((await waits()).total === 2, 'The placed one still waits');
+  });
+
+  await runner.check('it goes back to the Library when nothing waits any more, and Undo comes back to it', async () => {
+    const leave = async left => { await page.locator('.wait-one').first().hover(); await page.locator('.wait-out').first().click(); await until(n => document.querySelectorAll('.wait-one').length === n, left); };
+    const inLibrary = () => until(() => location.hash === '#library' && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
+    await leave(1); await leave(0); await inLibrary();
+    must(!await page.locator('[aria-label^="Which books"]').count(), 'The Library still offers a page with nothing on it');
+    await page.locator('#toast button').click();
+    await until(() => location.hash === '#library/waiting' && document.querySelectorAll('.wait-one').length === 1);
+    await leave(0); await inLibrary();
+    await open('#library/waiting'); await inLibrary();
+  });
+
+  await runner.check('no errors on the page', async () => { must(!errors.length, errors.join(' | ')); });
+  await ctx.close();
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+process.exit(runner.finish() ? 1 : 0);

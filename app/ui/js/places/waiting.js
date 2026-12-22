@@ -62,7 +62,7 @@ export function mountWaiting(page, app) {
   async function leave(item) {
     try {
       await api('DELETE', `${url}/${encodeURIComponent(item.id)}`); await load();
-      toast('Left out.', 8000, { label: 'Undo', run: () => api('POST', `${url}/${encodeURIComponent(item.id)}/restore`).then(load).catch(e => toast(e.message, 6000)) });
+      toast('Left out.', 8000, { label: 'Undo', run: () => api('POST', `${url}/${encodeURIComponent(item.id)}/restore`).then(() => (gone ? go('#library/waiting') : load())).catch(e => toast(e.message, 6000)) });
     } catch (e) { toast(e.message, 6000); }
   }
 
