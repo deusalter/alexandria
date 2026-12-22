@@ -126,7 +126,8 @@ async function run() {
     await check('API mutations are immediately visible to subsequent reads without waiting for watcher debounce', async () => {
       const base = `http://127.0.0.1:${srv.port}`;
       const cj = await (await fetch(`${base}/api/corpus.json`)).json();
-      const ch1Id = cj.texts[1].id;
+      const wt = await (await fetch(`${base}/api/works/${encodeURIComponent(cj.works[0].id)}/texts`)).json();
+      const ch1Id = wt.texts[1].id;
 
       const postRes = await fetch(`${base}/api/annotations`, {
         method: 'POST',
@@ -167,10 +168,38 @@ async function run() {
 
       const A = evalCorpus(leanCode, trackedFetch);
       assert.equal(A.meta.textOnDemand, true);
+      assert.equal(A.meta.chaptersOnDemand, true);
+      assert.equal(A.meta.graphOnDemand, true);
+      assert.ok(A.texts.length >= A.works.length && A.texts.length < 50, `Expected only essential chapter records in lean A.texts, got ${A.texts.length}`);
+      assert.equal(typeof A.reindex, 'function');
 
-      // Find Moby-Dick chapters (> 30 chapters for LRU test)
+      // Go to chapter name search via GET /api/texts?q=
+      const chSearchRes = await (await fetch(`${base}/api/texts?q=${encodeURIComponent('moby loomings')}&limit=10`)).json();
+      assert.ok(Array.isArray(chSearchRes.texts) && chSearchRes.texts.length >= 1, 'Expected GET /api/texts?q= to find Loomings in Moby-Dick');
+      assert.equal(chSearchRes.texts[0].workId, 'w-moby-dick');
+
+      // Find Moby-Dick work and load its chapter list on demand via A.loadWorkTexts
       const mdWork = A.works.find((w) => w.id === 'w-moby-dick');
-      assert.ok(mdWork && mdWork.anchorTexts.length >= 30);
+      assert.ok(mdWork && mdWork.chapterCount >= 30, 'Expected chapterCount on lean work');
+      assert.equal(A.isWorkTextsLoaded('w-moby-dick'), false);
+      const [wtA, wtB] = await Promise.all([A.loadWorkTexts('w-moby-dick'), A.loadWorkTexts('w-moby-dick')]);
+      assert.equal(wtA.length, wtB.length);
+      assert.equal(A.isWorkTextsLoaded('w-moby-dick'), true);
+      assert.ok(mdWork.anchorTexts.length >= 30);
+
+      // Load cached graph on demand via A.loadGraph
+      const lazyG = await A.loadGraph();
+      assert.ok(lazyG && lazyG.nodes.length > 0 && A.makeGraph().nodes.length === lazyG.nodes.length);
+
+      // mode=graph embeds cached thinned graph + chapter openings/marked blocks so makeGraph/get/label/textOf work synchronously
+      const graphCode = await (await fetch(`${base}/api/corpus.js?mode=graph`)).text();
+      const AG = evalCorpus(graphCode, trackedFetch);
+      assert.equal(AG.meta.graphOnDemand, false);
+      const syncG = AG.makeGraph();
+      assert.ok(syncG.nodes.length > 0, 'Expected mode=graph makeGraph() to return nodes synchronously');
+      const samplePassage = syncG.nodes.find((n) => n.type === 'passage' && !n.id.includes(':'));
+      assert.ok(samplePassage && AG.get(samplePassage.id), 'Expected mode=graph chapter node to resolve via A.get()');
+      assert.ok(AG.textOf(samplePassage.id).length > 20, 'Expected mode=graph chapter node to have opening text via A.textOf()');
 
       const ch5Id = mdWork.anchorTexts[5];
       const ch4Id = mdWork.anchorTexts[4];

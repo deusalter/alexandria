@@ -1,13 +1,16 @@
+import zlib from 'node:zlib';
 import {
   getArchiveHealth,
   getTextById,
   getTextsByIds,
   getWorkById,
   getWorkTexts,
+  searchTextsByName,
 } from '../archive.mjs';
 import { buildCorpusData, buildCorpusScript } from '../corpus.mjs';
 
 const MAX_BATCH_TEXT_IDS = 20;
+const GZIP_MIN_BYTES = 16384;
 
 export const routes = [
   {
@@ -21,16 +24,30 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/corpus.js',
-    async handler(_req, res, { archiveDir, query }) {
+    async handler(req, res, { archiveDir, query }) {
       const mode = (query.get('mode') || '').toLowerCase();
-      const includeBlocks = mode !== 'lean';
-      const script = await buildCorpusScript(archiveDir, { includeBlocks });
-      const body = Buffer.from(String(script), 'utf8');
-      res.writeHead(200, {
-        'Content-Type': 'application/javascript; charset=utf-8',
-        'Content-Length': String(body.length),
-        'Cache-Control': 'no-store',
+      const isGraphMode = mode === 'graph';
+      const isLeanMode = mode === 'lean';
+      const includeBlocks = !isLeanMode && !isGraphMode;
+      const script = await buildCorpusScript(archiveDir, {
+        mode: isGraphMode ? 'graph' : (isLeanMode ? 'lean' : 'full'),
+        includeBlocks,
+        includeTexts: includeBlocks,
+        includeGraph: includeBlocks || isGraphMode,
       });
+      let body = Buffer.from(String(script), 'utf8');
+      const headers = {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Vary: 'Accept-Encoding',
+      };
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (body.length >= GZIP_MIN_BYTES && /\bgzip\b/i.test(acceptEnc)) {
+        body = zlib.gzipSync(body, { level: 1 });
+        headers['Content-Encoding'] = 'gzip';
+      }
+      headers['Content-Length'] = String(body.length);
+      res.writeHead(200, headers);
       res.end(body);
     },
   },
@@ -40,7 +57,8 @@ export const routes = [
     async handler(_req, res, { archiveDir, query, sendJson }) {
       const mode = (query.get('mode') || 'lean').toLowerCase();
       const includeBlocks = mode === 'full';
-      const data = await buildCorpusData(archiveDir, { includeBlocks });
+      const includeTexts = includeBlocks || query.get('include') === 'texts';
+      const data = await buildCorpusData(archiveDir, { includeBlocks, includeTexts });
       sendJson(res, 200, data);
     },
   },
@@ -48,9 +66,16 @@ export const routes = [
     method: 'GET',
     path: '/api/texts',
     async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const q = query.get('q');
+      if (q !== null) {
+        const limit = Number(query.get('limit') || 40);
+        const texts = await searchTextsByName(archiveDir, q, { limit });
+        sendJson(res, 200, { texts });
+        return;
+      }
       const rawIds = query.get('ids');
       if (!rawIds || !rawIds.trim()) {
-        throw httpError(400, 'Query parameter "ids" is required.');
+        throw httpError(400, 'Query parameter "ids" or "q" is required.');
       }
       const ids = [...new Set(rawIds.split(',').map((s) => s.trim()).filter(Boolean))];
       if (ids.length === 0) {

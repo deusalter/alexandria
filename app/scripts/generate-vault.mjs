@@ -1025,6 +1025,16 @@ export async function generateSyntheticVault(outDir, options = {}) {
   opts.txtFiles = Math.floor(opts.txtFiles);
   opts.targetWords = Math.floor(opts.targetWords);
   opts.seed = Math.floor(opts.seed);
+  const force = Boolean(options.force);
+
+  try {
+    const existing = await fsp.readdir(resolvedOut);
+    if (existing.length > 0 && !force) {
+      throw new Error(`Output directory "${resolvedOut}" is not empty. Pass --force (or { force: true }) to overwrite.`);
+    }
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') throw err;
+  }
 
   const pools = buildProsePools(opts.seed);
   const plans = buildNotePlans(opts);
@@ -1132,6 +1142,10 @@ function parseCliArgs(argv) {
       parsed.help = true;
       continue;
     }
+    if (arg === '--force') {
+      parsed.options.force = true;
+      continue;
+    }
     let flag = arg;
     let value;
     const eq = arg.indexOf('=');
@@ -1166,7 +1180,7 @@ if (isMain) {
   try {
     const { out, options, help } = parseCliArgs(process.argv.slice(2));
     if (help || !out) {
-      const usage = 'Usage: node scripts/generate-vault.mjs --out <dir> [--notes 1750] [--long-notes 135] [--txt 620] [--target-words 8200000] [--seed 42]';
+      const usage = 'Usage: node scripts/generate-vault.mjs --out <dir> [--notes 1750] [--long-notes 135] [--txt 620] [--target-words 8200000] [--seed 42] [--force]';
       if (help) {
         console.log(usage);
         process.exit(0);
