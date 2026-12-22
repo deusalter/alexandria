@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
-import { ensureArchiveLayout } from '../server/archive.mjs';
+import { ensureArchiveLayout, notifyArchiveChanged } from '../server/archive.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { authenticateContext, launchBrowser } from './ui-harness.mjs';
 
@@ -180,13 +180,10 @@ try {
     const handPath = path.join(tmpArchive, 'notes', 'w-harbour.jsonl');
     const handRow = JSON.stringify({ id: 'a-777', quote: 'Every stone', note: 'Handwritten row' });
     await fs.writeFile(handPath, handRow + '\n', 'utf8');
-    let handAnn = null;
-    for (const deadline = Date.now() + 3000; Date.now() < deadline; await new Promise((r) => setTimeout(r, 50))) {
-      const corpusAfterHand = await api(srv, 'GET', '/api/corpus.json');
-      handAnn = corpusAfterHand.json.annotations.find((a) => a.id === 'a-777');
-      if (handAnn) break;
-    }
-    assert.ok(handAnn && handAnn.rev, 'Handwritten annotation should have rev');
+    await notifyArchiveChanged(tmpArchive, ['notes']);
+    const corpusAfterHand = await api(srv, 'GET', '/api/corpus.json');
+    const handAnn = corpusAfterHand.json.annotations.find((a) => a.id === 'a-777');
+    assert.ok(handAnn && handAnn.rev, `Handwritten annotation should have rev (got ${JSON.stringify(handAnn)})`);
     const handPatch = await api(srv, 'PATCH', '/api/annotations/a-777', { note: 'Updated handwritten', rev: handAnn.rev });
     assert.equal(handPatch.status, 200, `Handwritten row rev must match on PATCH, got ${handPatch.status}`);
   });
