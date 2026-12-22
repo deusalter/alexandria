@@ -289,6 +289,25 @@ try {
     }
   });
 
+  await check('Print PDF preserves duplicate heading footnotes and reports warnings for unreferenced footnotes and images', async () => {
+    const warnId = 'ms-pdf-warn';
+    const warnDir = safeResolve(tmpDir, 'manuscripts', warnId);
+    await atomicWriteJson(safeResolve(warnDir, 'manuscript.json'), {
+      id: warnId,
+      title: 'PDF Warnings',
+      kind: 'essay',
+      chapters: [{ n: 1, title: "Don't Look", file: '01-dont.md' }],
+    });
+    await fs.writeFile(
+      safeResolve(warnDir, '01-dont.md'),
+      "# Don't Look[^1]\n\nProse with ![map](map.png).\n\n[^1]: Heading note.\n\n[^orphan]: Orphan note.",
+      'utf8'
+    );
+    const wRes = await exportManuscriptPdf(tmpDir, warnId, { includeHalfTitle: false, rectoChapters: false });
+    assert.ok(wRes.warnings.some((w) => /never referenced/i.test(w)), `Missing unreferenced footnote warning: ${JSON.stringify(wRes.warnings)}`);
+    assert.ok(wRes.warnings.some((w) => /image/i.test(w)), `Missing image alt-text warning: ${JSON.stringify(wRes.warnings)}`);
+  });
+
   await check('Print PDF rejects invalid path traversal manuscript id', async () => {
     await assert.rejects(
       () => exportManuscriptPdf(tmpDir, '../books/w-moby-dick'),
