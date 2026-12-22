@@ -8,3 +8,4 @@
 .busy .back-do::after { content: ""; position: absolute; left: 0; right: 0; bottom: calc(var(--s-2) * -1); height: 2px; max-width: calc(300 * var(--u)); background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / 35% 100%; animation: back-run 1.4s linear infinite; } @keyframes back-run { from { background-position: -60% 0; } to { background-position: 160% 0; } }
 @media (prefers-reduced-motion: reduce) { .busy .back-do::after { animation: none; background-size: 100% 100%; } }
 @media (max-width: 1099px) { .back-row { grid-template-columns: calc(120 * var(--u)) calc(36 * var(--u)) calc(64 * var(--u)) minmax(0, 1fr) calc(80 * var(--u)); } .back-open { padding-left: calc(120 * var(--u) + var(--s-3)); } }
+.settings .scroller:has(> .set-backup) { margin-left: calc(var(--s-3) * -1); padding-left: var(--s-3); } /* room for the edge of an open row */
