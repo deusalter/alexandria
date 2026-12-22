@@ -16,10 +16,12 @@ import { mount as openStudio } from '../../studio/index.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
 import { makeDesk } from '../../desk/index.js';
 import { READY } from '../../desk/near.js';
+import { readerCopyCitationAction } from '../../desk/copy-quote.js';
 import { asset, remember, stuck, unsaved } from './reader.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the caret stays where it was.
 let now = null; // { host, arg, studio, page, leaving }
+let deskNow = null;
 let wrote = false;
 let syncedDoc = null, syncedTitle = null;
 
@@ -52,7 +54,7 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const context = shell => ({
   A, store, local: window.localStorage, api, remarks, go,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale, empty() {} },
+  reader: { A, store, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale, selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
   scale: () => scale,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
@@ -60,7 +62,7 @@ const context = shell => ({
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
-  desk: room => makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS }),
+  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
@@ -87,12 +89,19 @@ export function mount(main, route, shell) {
   const it = now;
   return {
     get page() { return it.page; },
+    get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
+    // An answer that came from elsewhere stands beside its words. The words themselves are never touched from here.
+    follow() {
+      const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
+      if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
+    },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {
+  deskNow = null;
   clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), last = parting = Promise.resolve(saved).finally(() => { if (parting === last) parting = null; }); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
   const after = () => { if (wrote) { wrote = false; return refresh(); } }; // a new title may still be on its way
   Promise.resolve(saved).then(after, after).catch(e => console.error(e));

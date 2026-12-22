@@ -19,6 +19,7 @@ import {
   formatImportError,
   importBuffer,
 } from './index.mjs';
+import { isHighlightFormat } from './highlights.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
 const SKIP_DIRS = new Set(['node_modules', '.git', '__MACOSX']);
@@ -51,6 +52,7 @@ function toPublicItem(rec) {
     state: rec.state,
   };
   if (rec.work) out.work = rec.work;
+  if (rec.highlights) out.highlights = rec.highlights;
   if (rec.same) out.same = rec.same;
   if (rec.error) out.error = rec.error;
   return out;
@@ -223,6 +225,7 @@ export class ImportQueue extends EventEmitter {
         sourcePath: this._fromStoredPath(r.sourcePath),
         sourceDir: this._fromStoredPath(r.sourceDir),
         collections: Array.isArray(r.collections) ? r.collections : [],
+        calibreMeta: r.calibreMeta && typeof r.calibreMeta === 'object' ? r.calibreMeta : null,
         mode: r.mode || 'normal',
         replaceWorkId: typeof r.replaceWorkId === 'string' ? r.replaceWorkId : null,
       };
@@ -429,6 +432,38 @@ export class ImportQueue extends EventEmitter {
       total: added.length,
       items: added.map(toPublicItem),
     };
+  }
+
+  async enqueueCalibreEntries(entries) {
+    await this.ensureLoaded();
+    if (!Array.isArray(entries) || entries.length === 0) return [];
+    const added = [];
+    for (const entry of entries) {
+      if (!entry || typeof entry.filePath !== 'string' || !entry.filePath) continue;
+      const id = this._nextId();
+      const rec = {
+        id,
+        filename: String(entry.filename || path.basename(entry.filePath)),
+        state: 'waiting',
+        stagedPath: null,
+        sourcePath: entry.filePath,
+        sourceDir: path.dirname(entry.filePath),
+        collections: Array.isArray(entry.collections)
+          ? entry.collections.map((c) => String(c || '').trim()).filter(Boolean)
+          : [],
+        calibreMeta: entry.calibreMeta || null,
+        mode: 'normal',
+        replaceWorkId: null,
+      };
+      this.records.push(rec);
+      added.push(rec);
+    }
+    if (added.length > 0) {
+      await this._persist();
+      for (const rec of added) this._emitItem(rec);
+      this._kickWorker();
+    }
+    return added.map(toPublicItem);
   }
 
   async act(id, action) {
@@ -640,10 +675,12 @@ export class ImportQueue extends EventEmitter {
       }
 
       const fmt = detectImportFormat(rec.filename, buf);
+      const isHighlights = isHighlightFormat(fmt);
 
       // Fast exact-file duplicate check before expensive parsing (never blocks the queue!)
+      // Highlight files deduplicate per highlight inside importHighlightsBuffer.
       const sourceHash = computeSourceHash(buf);
-      if (fmt && rec.mode === 'normal') {
+      if (fmt && !isHighlights && rec.mode === 'normal') {
         const exactDup = await findDuplicateWork(this.archiveDir, { sourceHash });
         if (exactDup && exactDup.match) {
           throw new DuplicateWorkError(exactDup.match.id);
@@ -655,6 +692,7 @@ export class ImportQueue extends EventEmitter {
         collections: rec.collections,
         sourceDir: rec.sourceDir || undefined,
         _sourceDir: rec.sourceDir || undefined,
+        ...(isHighlights && rec.sourcePath ? { sourcePath: rec.sourcePath } : {}),
         ...(rec.mode === 'replace' && rec.replaceWorkId ? { replaceWorkId: rec.replaceWorkId } : {}),
         ...(rec.mode === 'keep-both' ? { forceNewId: true } : {}),
         onBeforeWrite: async (workMeta) => {
@@ -680,15 +718,39 @@ export class ImportQueue extends EventEmitter {
 
       const res = await importBuffer(this.archiveDir, buf, rec.filename, importOptions);
 
+      // Apply Calibre library metadata & cover when enqueued from a Calibre library
+      let finalWork = res.work;
+      if (rec.calibreMeta && finalWork && finalWork.id) {
+        const { applyCalibreMetadata } = await import('./calibre.mjs');
+        const updated = await applyCalibreMetadata(this.archiveDir, finalWork.id, rec.calibreMeta, {
+          preserveExisting: rec.mode === 'replace',
+        });
+        if (updated) finalWork = updated;
+      }
+
       // Once committed, always finish as 'done' and notify the index — never report 'cancelled' for a written book.
       rec.state = 'done';
-      rec.work = res.work;
+      if (res && res.kind === 'highlights') {
+        rec.work = undefined;
+        rec.highlights = {
+          source: res.source,
+          total: res.total,
+          placed: res.placed,
+          waiting: res.waiting,
+          duplicates: res.duplicates,
+          works: res.works || [],
+        };
+      } else {
+        rec.work = finalWork;
+        rec.highlights = undefined;
+      }
       rec.same = undefined;
       rec.error = undefined;
       await safeUnlink(rec.stagedPath);
       rec.stagedPath = null;
 
-      await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
+      await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
       await this._persist();
       if (this.records.includes(rec)) {
         this._emitItem(rec);
