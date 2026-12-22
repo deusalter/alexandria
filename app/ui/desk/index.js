@@ -25,7 +25,7 @@ export function makeDesk(room) {
   // What a citation prints as: printed(pos), and all those that print as notes.
   const printed = Object.assign((pos) => citing.at(pos), { notes: citing.notes, all: citing.all });
   return {
-    extensions: [pictures.extensions, citing.extensions, quoting.extensions, suggesting.extensions], start() { citing.start(); quoting.start(); suggesting.start(); }, quote: quoting.take, sources, suggest: suggesting.strip, pictures, printed, press: (pos) => { const c = citing.at(pos); if (c) citing.enter(c); },
+    extensions: [citing.extensions, pictures.extensions, quoting.extensions, suggesting.extensions], start() { citing.start(); quoting.start(); suggesting.start(); }, quote: quoting.take, sources, suggest: suggesting.strip, pictures, printed, press: (pos) => { const c = citing.at(pos); if (c) citing.enter(c); },
     get open() { return citing.open || quoting.open || suggesting.strip.open; }, destroy() { pictures.destroy(); sources.destroy(); citing.destroy(); quoting.destroy(); suggesting.destroy(); },
   };
 }

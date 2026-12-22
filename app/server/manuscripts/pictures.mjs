@@ -5,7 +5,7 @@ import path from 'node:path';
 import { atomicWriteFile, ensureDir, readJsonIfExists, safeResolve, slugify } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { readImageDimensions } from '../import/common.mjs';
-import { FOLDER, NAME, pictureIn, turned } from '../../ui/studio/picture.js';
+import { FOLDER, NAME, pictureIn, wayOf } from '../../ui/studio/picture.js';
 import { manuscriptDir, manuscriptMetaPath, withManuscriptLock } from './paths.mjs';
 
 export const MAX_PICTURE_BYTES = 40 * 1024 * 1024;
@@ -21,11 +21,12 @@ export function readPicture(buf) {
 
 /**
  * A photograph without what the camera wrote about it (where it was taken, when, by which device), which would leave
- * with every export. The picture itself is not touched. One that is to be turned keeps it, or it would lie on its side.
+ * with every export. The picture itself is not touched. One that is to be turned keeps that alone, or it would lie on its side.
  */
 export function withoutCameraNotes(buf) {
-  if (buf[0] !== 0xff || buf[1] !== 0xd8 || turned(buf)) return buf;
-  const kept = [buf.subarray(0, 2)];
+  if (buf[0] !== 0xff || buf[1] !== 0xd8) return buf;
+  const way = wayOf(buf), kept = [buf.subarray(0, 2)];
+  if (way > 1 && way < 9) kept.push(Buffer.from([0xff, 0xe1, 0, 34, ...Buffer.from('Exif\0\0II*\0', 'latin1'), 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, way, 0, 0, 0, 0, 0, 0, 0]));
   let at = 2;
   while (at + 4 <= buf.length && buf[at] === 0xff && buf[at + 1] !== 0xda) {
     const end = at + 2 + buf.readUInt16BE(at + 2), part = buf.subarray(at, end), mark = buf[at + 1];

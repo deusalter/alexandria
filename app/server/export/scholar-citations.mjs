@@ -6,6 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve } from '../fs-atomic.mjs';
+import { pictureIn } from '../../ui/studio/picture.js';
 import {
   orderClustersInReadingOrder,
   parseCitations,
@@ -155,6 +156,13 @@ export async function loadScholarSourcesMap(archiveDir, extraSources = null) {
   return map;
 }
 
+/** Where the caption ends when the line at `pos` holds a picture: what follows it is the picture's own sign. */
+function captionEnd(text, pos) {
+  const from = text.lastIndexOf('\n', pos - 1) + 1, to = text.indexOf('\n', pos), line = text.slice(from, to < 0 ? text.length : to);
+  const quoted = /^(?:\s*>)+\s?/.exec(line)?.[0].length || 0, picture = pictureIn(line.slice(quoted));
+  return picture ? from + quoted + picture.b : Infinity;
+}
+
 /**
  * Splice private-use citation tokens (`\uE000AXCITE:<index>\uE001`) into a chapter's raw Markdown.
  * - For note styles in body text (`!inFootnote && !inText`), applies Pandoc-style note-mark
@@ -211,6 +219,7 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
         if (
           prevQuotes === curQuotes &&
           prevBody.trim() &&
+          !pictureIn(prevBody) &&
           !/^#{1,6}\s/.test(prevBody) &&
           !/^(`{3,}|~{3,})/.test(prevBody) &&
           !/^\s*(\*\s*\*\s*\*|-\s*-\s*-|_\s*_\s*_)\s*$/.test(prevBody) &&
@@ -227,7 +236,8 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
       const commentPrefix = commentPrefixMatch ? commentPrefixMatch[1] : '';
       const afterComments = after.slice(commentPrefix.length);
       const punctMatch = /^([.,;:!?]+(?:["'\u201D\u2019)\]]*)?)/.exec(afterComments);
-      const punct = punctMatch ? punctMatch[1] : '';
+      // In a picture's caption the mark stays inside it: the bracket after the caption is the picture's own.
+      const punct = (punctMatch ? punctMatch[1] : '').slice(0, Math.max(0, captionEnd(out, c.start) - c.end - commentPrefix.length));
       out = out.slice(0, leftEnd) + punct + token + commentPrefix + afterComments.slice(punct.length);
     } else if (isNoteStyle && !c.inFootnote && c.inText) {
       // Narrative note citation (e.g. `@plato-phaedrus [275a]` -> `Plato¹`)

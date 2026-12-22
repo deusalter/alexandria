@@ -18,7 +18,7 @@ import { previewExport } from '../server/export/preview.mjs';
 import { parseMarkdown } from '../server/export/markdown-ast.mjs';
 import { readPicture, sizeIn, withoutCameraNotes } from '../server/manuscripts/pictures.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
-import { pictureIn } from '../ui/studio/picture.js';
+import { hiddenIn, pictureIn, turned } from '../ui/studio/picture.js';
 
 let failed = 0;
 async function check(name, fn) {
@@ -86,9 +86,9 @@ try {
     assert.equal((await send(lamp, 'a.png', 'ms-no-such')).status, 404);
     for (const name of ['gone.png', '..%2Fmanuscript.json', 'manuscript.json', '%2e%2e']) assert.ok([400, 404].includes((await fetch(`${base}/api/manuscripts/${id}/pictures/${name}`, { headers })).status), name);
   });
-  await check('a photograph loses what the camera wrote about it, unless it is to be turned', async () => {
+  await check('a photograph loses what the camera wrote about it, and keeps only which way up it is', async () => {
     const plain = withoutCameraNotes(jpeg(1)); assert.ok(!plain.includes('GPS') && plain.includes('ICC_PROFILE')); assert.deepEqual(readPicture(plain), { ext: '.jpg', mime: 'image/jpeg', width: 80, height: 60 });
-    const on = jpeg(6); assert.ok(withoutCameraNotes(on).equals(on)); assert.ok(withoutCameraNotes(lamp).equals(lamp));
+    const on = withoutCameraNotes(jpeg(6)); assert.ok(!on.includes('GPS') && turned(on) && !turned(plain)); assert.deepEqual(readPicture(on), readPicture(plain)); assert.ok(withoutCameraNotes(on).equals(on)); assert.ok(withoutCameraNotes(lamp).equals(lamp));
   });
   await check('only a line of its own that names the folder is a picture', async () => {
     assert.deepEqual(pictureIn('![A [b] c](pictures/x-1.png)'), { caption: 'A [b] c', src: 'pictures/x-1.png', name: 'x-1.png', a: 2, b: 9 });
@@ -96,6 +96,11 @@ try {
     const pictures = new Map([['pictures/a.png', {}]]), kinds = (t) => parseMarkdown(t, { pictures }).blocks.map((b) => b.type);
     assert.deepEqual(kinds('One\n![a](pictures/a.png)\nTwo'), ['paragraph', 'figure', 'paragraph']); assert.deepEqual(kinds('![a](pictures/b.png)'), ['paragraph']);
     assert.deepEqual(sizeIn({ width: 9600, height: 4800 }, 5, 9), { w: 5, h: 2.5 }); assert.deepEqual(sizeIn({ width: 96, height: 96 }, 5, 9), { w: 1, h: 1 });
+  });
+
+  await check('a caption may hold a link, and only the caption is seen', async () => {
+    assert.equal(pictureIn('![See [1920](https://example.org) too](pictures/a.png)').caption, 'See [1920](https://example.org) too');
+    const text = 'One\n![Two](pictures/a.png)\n![Far](https://example.org/a.png)'; assert.deepEqual(hiddenIn(text).map(([a, b]) => text.slice(a, b)), ['![', '](pictures/a.png)']);
   });
 
   await saveManuscriptChapter(dir, id, 1, { title: 'One', text: TEXT });
@@ -126,6 +131,17 @@ try {
   });
   await check('and each of them is seen before it is saved', async () => {
     for (const format of ['pdf', 'epub', 'docx']) { const { html, policy } = await previewExport(dir, id, format, {}); assert.equal((html.match(/<img[^>]+src="data:image\/png;base64,iVBOR/g) || []).length, 2, format); assert.match(policy, /img-src data:/); }
+  });
+  await check('a caption that cites keeps its picture, and the note stands inside the caption', async () => {
+    await fs.mkdir(path.join(dir, 'sources'), { recursive: true }); await fs.writeFile(path.join(dir, 'sources', 'melville1851.json'), JSON.stringify({ id: 'melville1851', type: 'book', title: 'The Whale', author: [{ family: 'Melville', given: 'Herman' }], issued: { 'date-parts': [[1851]] } }));
+    const lines = ['![At the harbor [@melville1851, 42].](pictures/the-lamp.png)', '![“By [@melville1851, 43].”](pictures/tall.png)', '![[@melville1851]](pictures/the-lamp.png)\n[@melville1851, 44]', '> ![Held [@melville1851, 45]!](pictures/tall.png)'];
+    await saveManuscriptChapter(dir, id, 1, { title: 'One', text: lines.join('\n\n') + '\n' });
+    for (const citationStyle of ['chicago-note-bibliography', 'apa']) {
+      const book = (await buildBook(dir, id, { trimSize: '5x8', citationStyle })).html, epub = new AdmZip((await exportManuscriptEpub(dir, id, { citationStyle })).buffer).readAsText('OEBPS/ch001.xhtml'), word = new AdmZip((await exportManuscriptDocx(dir, id, { citationStyle })).buffer).readAsText('word/document.xml');
+      assert.equal((epub.match(/<figure class="picture">/g) || []).length, 4, citationStyle + ' e-book'); assert.equal((word.match(/r:embed=/g) || []).length, 4, citationStyle + ' Word'); assert.equal((book.match(/<img src="data:image\/png/g) || []).length, 4, citationStyle + ' print');
+      for (const x of [book, epub, word]) assert.ok(!x.includes('](') && !x.includes('![') && !x.includes('AXCITE'), citationStyle + ': no signs left');
+      if (citationStyle !== 'apa') assert.match(epub, /<figcaption>At the harbor\.<sup/); else assert.match(epub, /<figcaption>At the harbor \(Melville, 1851, p\. 42\)\./);
+    }
   });
 } finally { await app.close?.(); await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
 console.log(`failed: ${failed}`);
