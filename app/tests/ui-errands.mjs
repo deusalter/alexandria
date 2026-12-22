@@ -11,6 +11,7 @@ import { startServer } from '../server/index.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { setErrandPartChars } from '../server/agents/errands.mjs';
 import { listProposedNotes } from '../server/memory/index.mjs';
+import { inkOn } from '../ui/js/mind/pile.js';
 import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
@@ -37,7 +38,7 @@ await book('island', 'The Island', 2, ['Lights']);
 await book('river', 'The River', 1, []);
 setErrandPartChars(1_000);
 
-// One finding for every night it reads, one claim for each, and at the end one that rests on nothing.
+// One finding for every night it reads, one claim for each, the first resting on two nights, and at the end one that rests on nothing.
 let calls = 0, hold = null;
 setConversationRunner(async ({ prompt, signal }) => {
   calls += 1;
@@ -45,7 +46,7 @@ setConversationRunner(async ({ prompt, signal }) => {
   if (signal.aborted) return '';
   const nights = [...prompt.matchAll(/\[(t-[a-z]+-\d+:1)\] On night (\d+)/g)];
   if (prompt.includes('"findings":[{"text"')) return JSON.stringify({ findings: nights.map(m => ({ text: `The keeper put the lamp out on night ${m[2]}.`, evidence: [{ ref: m[1], quote: `On night ${m[2]} the lamp was put out by the keeper's own hand` }] })) });
-  return JSON.stringify({ claims: [...[...prompt.matchAll(/\[(f\d+)\] (.+)/g)].slice(0, -1).map(m => ({ text: m[2], findings: [m[1]] })), { text: 'It was the smugglers.', findings: [] }] });
+  return JSON.stringify({ claims: [...[...prompt.matchAll(/\[(f\d+)\] (.+)/g)].slice(0, -1).map((m, i, all) => ({ text: m[2], findings: [m[1], ...(i || !all[1] ? [] : [all[1][1]])] })), { text: 'It was the smugglers.', findings: [] }] });
 });
 const holdAt = at => { let letGo; calls = 0; hold = { at, until: new Promise(r => { letGo = r; }) }; return () => { hold = null; letGo(); }; };
 
@@ -78,6 +79,7 @@ try {
     await page.locator('.et-most').waitFor();
     equal(await text('.sl-what'), 'The Harbour ▾', 'What it reads');
     equal(await text('.et-calls'), '5 calls to Claude Code, 40 at most ▾', 'What it means');
+    await waitForCondition(() => page.evaluate(() => document.querySelector('.reading-body').getBoundingClientRect().bottom >= document.querySelector('.dl-slip').getBoundingClientRect().bottom), 'the page ends behind the slip');
     await page.locator('.sl-what').click();
     equal(await page.getByRole('menu').getByRole('menuitemradio').or(page.getByRole('menu').getByRole('menuitem')).allInnerTexts().then(x => x.map(t => t.trim())), ['The Harbour', 'Lights', 'Some books…'], 'The choices');
     await page.getByRole('menu').getByText('Lights').click();
@@ -122,7 +124,14 @@ try {
   await check('each claim opens its passage; one without a passage says so and cannot be taken', async () => {
     await page.locator('.leaf .lf-words', { hasText: 'On night 1 the lamp was put out by the keeper’s own hand' }).waitFor();
     ok(await page.locator('.eo .threads path').count() === 1, 'No thread runs from the claim to its words');
+    equal(await page.evaluate(() => { const c = document.querySelector('.ec.on .ec-say'); return document.getElementById(c.getAttribute('aria-describedby')).textContent; }), 'Rests on The Harbour, chapters 1 and 2. Passage 1 of 2, The Harbour, Night 1.', 'What the claim says of its passages');
+    equal(await page.locator('.eg-leaves').getAttribute('aria-label'), 'The Harbour, 4 of 4 chapters read', 'What the strokes say');
+    equal(await text('.eo-book .eo-turn'), '← 1 of 2 →', 'At the foot of the page');
+    await page.getByRole('button', { name: 'Next passage' }).press('Enter');
+    await page.locator('.leaf .lf-words', { hasText: 'On night 2' }).waitFor();
+    equal([await text('.eo-turn'), await page.locator('.eo-spoken').textContent(), await page.evaluate(() => document.activeElement.getAttribute('aria-label'))], ['← 2 of 2 →', 'Passage 2 of 2, The Harbour, Night 2', 'Next passage'], 'The next passage');
     await key(']');
+    equal(await page.locator('.eo-turn').count(), 0, 'One passage needs no way through');
     equal(await chosen(), 'The keeper put the lamp out on night 2.', 'The next claim');
     await page.locator('.leaf .lf-words', { hasText: 'On night 2' }).waitFor();
     equal(await page.evaluate(() => location.hash), `#errands/${id}?claim=c2`, 'Its address');
@@ -191,6 +200,16 @@ try {
     await page.getByRole('button', { name: 'Send off' }).click();
     await page.locator('.eo-rest', { hasText: 'Not read: ' }).waitFor();
     equal(await text('.eo-on:has(.main)'), 'Read the rest 3 more calls to Claude Code', 'What the rest costs');
+  });
+
+  await check('what stands on a spine can be read on every cloth', () => {
+    const light = x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16) / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const steps = ['00', '33', '55', '66', '77', '88', '99', 'bb', 'ff'], faint = [];
+    for (const r of steps) for (const g of steps) for (const b of steps) {
+      const [lo, hi] = ['#' + r + g + b, inkOn('#' + r + g + b)].map(light).sort((x, y) => x - y);
+      if ((hi + 0.05) / (lo + 0.05) < 4.5) faint.push('#' + r + g + b);
+    }
+    equal(faint, [], 'Too faint');
   });
 
   await check('all of them are in one place; what is back and not looked at is marked, also at Discoveries', async () => {

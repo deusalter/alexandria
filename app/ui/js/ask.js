@@ -227,6 +227,8 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
     typed: () => draw(o, ''),
   });
+  // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
+  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o); } }).observe(o.view.el);
   o.back = () => openOut(o, false);
   o.mark = markWords(about.range);
   if (o.mark) getSelection().removeAllRanges();

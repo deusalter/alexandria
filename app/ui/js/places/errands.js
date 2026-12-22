@@ -38,21 +38,31 @@ export function mount(main, r) {
 const failed = (page, again) =>
   page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'Your errands could not be read.'), b('Try again', again, 'main big')));
 
+/** "Walden, chapters 3 and 7; Emerson, Essays, chapter 2": what a claim rests on, for who cannot see its strokes. */
+function restsOn(evidence) {
+  const by = new Map();
+  for (const x of evidence) by.set(x.workId, (by.get(x.workId) || new Set()).add(x.chapter));
+  return [...by].map(([id, set]) => {
+    const all = [...set].sort((a, b) => a - b);
+    return `${nameOf({ id })}, ${all.length > 1 ? `chapters ${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : 'chapter ' + all[0]}`;
+  }).join('; ');
+}
+
 /* The chapters of the books it reads, a stroke for each, as the edges of their leaves: filled once read, open while not. */
 function edges(e, { lit = new Set() } = {}) {
   return h(
     'div',
-    { class: 'eg', 'data-agent': e.agent, 'aria-hidden': 'true' },
+    { class: 'eg', 'data-agent': e.agent },
     e.books.map(book => {
       const states = e.chapters.find(c => c.workId === book.id)?.chapters || [];
       const now = e.reading?.workId === book.id ? e.reading.chapter : 0;
       return h(
         'div',
         { class: 'eg-book', style: { '--n': states.length } },
-        h('span', { class: 'eg-name' }, nameOf(book)),
+        h('span', { class: 'eg-name', 'aria-hidden': 'true' }, nameOf(book)),
         h(
           'span',
-          { class: 'eg-leaves' },
+          { class: 'eg-leaves', role: 'img', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
           states.map((s, i) => h('i', { class: [s, i + 1 === now && 'now', lit.has(book.id + '/' + (i + 1)) && 'lit'].filter(Boolean).join(' ') })),
         ),
       );
@@ -116,8 +126,11 @@ function one(page, id, chosenId) {
   const canvas = threads(),
     left = h('div', { class: 'eo-said', onscroll: () => tie() }),
     right = h('div', { class: 'eo-book' }),
+    nth = h('span'),
+    turner = h('div', { class: 'fd-step eo-turn' }, b('←', () => turn(-1), '', { 'aria-label': 'Previous passage' }), nth, b('→', () => turn(1), '', { 'aria-label': 'Next passage' })),
+    spoken = h('p', { class: 'eo-spoken', 'aria-live': 'polite' }),
     foot = h('footer', { class: 'fd-foot' }),
-    spread = h('section', { class: 'eo' }, left, right, canvas);
+    spread = h('section', { class: 'eo' }, left, right, canvas, spoken);
 
   const fetchIt = () =>
     api('GET', '/api/errands/' + encodeURIComponent(id)).then(
@@ -157,6 +170,7 @@ function one(page, id, chosenId) {
     follows = false;
     chosen = x;
     passage = 0;
+    spoken.textContent = '';
     replace(`#errands/${id}?claim=${x.id}`);
     draw();
     const el = left.querySelector('.ec.on');
@@ -169,7 +183,9 @@ function one(page, id, chosenId) {
     if (n < 2) return;
     passage = (passage + k + n) % n;
     draw();
+    spoken.textContent = whichPassage();
   };
+  const whichPassage = () => `Passage ${passage + 1} of ${chosen.evidence.length}, ${chosen.evidence[passage].title}`;
   const decide = state => {
     if (!chosen?.state || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
     api('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state }).then(r => (take(r.errand), takenAgain()), sorry);
@@ -189,22 +205,17 @@ function one(page, id, chosenId) {
       { class: 'ec' + (isOn ? ' on' : '') + (n ? '' : ' bare'), 'data-id': x.id, 'data-state': x.state || 'open' },
       h(
         'button',
-        { type: 'button', class: 'ec-say ' + (isOn ? 'mk-agent' + (n ? '' : ' mk-inferred') : 'voice'), 'data-agent': e.agent, 'aria-pressed': String(isOn), onclick: () => choose(x, { scroll: false }) },
+        { type: 'button', class: 'ec-say ' + (isOn ? 'mk-agent' + (n ? '' : ' mk-inferred') : 'voice'), 'data-agent': e.agent, 'aria-pressed': String(isOn), 'aria-describedby': n ? 'on-' + x.id : null, onclick: () => choose(x, { scroll: false }) },
         h('span', null, x.text),
       ),
-      n ? null : h('p', { class: 'ec-none' }, 'No passage'),
-      isOn
+      n ? h('span', { id: 'on-' + x.id, hidden: true }, `Rests on ${restsOn(x.evidence)}. ${isOn ? whichPassage() + '.' : ''}`) : h('p', { class: 'ec-none' }, 'No passage'),
+      isOn && x.state
         ? h(
             'div',
             { class: 'ec-acts' },
-            !x.state
-              ? null
-              : x.state === 'open'
-                ? [n ? b('Take', () => decide('taken'), 'main') : null, b('Leave', () => decide('left'))]
-                : [h('span', { class: 'th-verdict', role: 'status' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide('open'))],
-            n > 1
-              ? h('span', { class: 'fd-step' }, b('←', () => turn(-1), '', { 'aria-label': 'Previous passage' }), h('span', null, `${passage + 1} of ${n}`), b('→', () => turn(1), '', { 'aria-label': 'Next passage' }))
-              : null,
+            x.state === 'open'
+              ? [n ? b('Take', () => decide('taken'), 'main') : null, b('Leave', () => decide('left'))]
+              : [h('span', { class: 'th-verdict', role: 'status' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide('open'))],
           )
         : null,
     );
@@ -261,7 +272,7 @@ function one(page, id, chosenId) {
     if (stood != null && busy(e)) left.scrollTop += (left.querySelector('.ec.on')?.getBoundingClientRect().top ?? stood) - stood;
     if (held) [...left.querySelectorAll('button')].find(x => x.textContent === held)?.focus({ preventScroll: true });
     const node = chosen?.evidence[passage],
-      key = node ? `${node.ref}/${node.start}/${node.end}` : 'none';
+      key = node ? [node.ref, node.start, node.end, passage, chosen.evidence.length].join('/') : 'none';
     if (key !== drawnLeaf || !book) {
       drawnLeaf = key;
       showLeaf(node);
@@ -276,12 +287,19 @@ function one(page, id, chosenId) {
     settle();
   }
   function showLeaf(node) {
+    const n = chosen?.evidence.length || 0;
     book = node ? leaf(node, 'r') : h('article', { class: 'leaf r blank' });
-    right.replaceChildren(book);
+    // The passages of a claim belong to the book: they are turned at the foot of its page.
+    nth.textContent = `${passage + 1} of ${n}`;
+    right.classList.toggle('many', n > 1);
+    const held = turner.contains(document.activeElement) ? document.activeElement : null;
+    right.replaceChildren(book, ...(n > 1 ? [turner] : []));
+    held?.focus({ preventScroll: true });
     if (node) readFor([node]).then(came => {
       if (!came || !page.isConnected || chosen?.evidence[passage] !== node) return;
-      book = leaf(node, 'r');
-      right.replaceChildren(book);
+      const read = leaf(node, 'r');
+      book.replaceWith(read);
+      book = read;
       settle();
     }, () => {});
   }

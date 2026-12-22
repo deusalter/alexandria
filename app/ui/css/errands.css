@@ -23,7 +23,11 @@ html .errands .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-4); line-hei
 .ec.bare .ec-say.voice > span { text-decoration: underline dotted 1.5px; text-underline-offset: .34em; }
 .mind .ec-none { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); padding: 0 var(--s-4) var(--s-2); }
 .ec-acts { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-1) 0 var(--s-4) 0; }
-.ec-acts .fd-step { margin-left: auto; font: var(--t-2)/1 var(--f-label); }
+.eo-book > * { grid-area: 1 / 1; }
+.eo-turn { align-self: end; justify-self: end; z-index: 1; margin: 0 var(--s-4) var(--s-3); color: var(--ink-soft); font: var(--t-2)/1 var(--f-label); }
+.eo-turn .mbt { color: var(--ink); }
+.many > .leaf .lf-view { margin-bottom: calc(var(--control-h) + var(--s-4)); }
+.eo-spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .leaf.blank { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ground-ink) 14%, transparent); background: none; }
 .leaf.blank::before { display: none; }
 .eo-nothing { font: var(--t-4)/1.4 var(--f-label); }
