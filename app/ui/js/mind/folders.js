@@ -2,6 +2,7 @@
 import { A, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { iso, longDate } from './daybook.js';
@@ -156,7 +157,11 @@ export function column(P) {
       [
         moving
           ? null
-          : h('a', { class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new)/.test(day) ? ' on' : ''), href: HOME }, 'Daybook'),
+          : h('a', {
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new)/.test(day) ? ' on' : ''),
+              href: HOME,
+              onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
+            }, 'Daybook'),
         up.length
           ? h(
               'div',

@@ -370,11 +370,16 @@ try {
         throw new Error(`Expected #stamp to mention Claude Code, got "${stampInfo.text}"`);
       }
 
+      const stateSaved = page.waitForResponse(
+        res => res.url().includes('/api/state') && res.request().method() === 'PUT' && res.status() === 200,
+        { timeout: 5000 }
+      ).catch(() => {});
       await page.locator('.live-arrange-card .arr-stepback').click();
 
       await page.waitForFunction(() => {
         return window.alexandria.log.at(-1)?.status === 'stepped-back' && document.getElementById('stamp').hidden === true;
       }, undefined, { timeout: 6000 });
+      await stateSaved;
     } finally {
       await page.unroute('**/api/arrange');
     }
@@ -653,7 +658,73 @@ try {
     }
   });
 
-  // 8. Zero uncaught page errors
+  // 8. Pressing D keeps an agent-chosen theme while toggling light, and clicking Daybook or pressing N supersedes a Notes list filter
+  await runner.check('pressing D keeps agent theme while toggling light, and Daybook / N supersedes Notes list filter', async () => {
+    const libraryUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`;
+    await page.goto(libraryUrl, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+
+    await page.evaluate(() => {
+      window.alexandria.revert();
+      window.alexandria.direct([
+        { agent: 'codex', verb: 'theme.switch', target: {}, params: { theme: 'proof', light: 'night' }, reason: 'Switch to Proof night.' },
+      ]);
+    });
+    const beforeD = await page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      light: document.documentElement.dataset.light,
+    }));
+    if (beforeD.theme !== 'proof' || beforeD.light !== 'night') {
+      throw new Error(`Expected proof/night before D, got ${JSON.stringify(beforeD)}`);
+    }
+
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
+    const afterD = await page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      light: document.documentElement.dataset.light,
+    }));
+    if (afterD.theme !== 'proof' || afterD.light !== 'day') {
+      throw new Error(`Pressing D must keep proof theme and toggle light to day, got ${JSON.stringify(afterD)}`);
+    }
+
+    await page.waitForTimeout(250);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+    const afterDReload = await page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      light: document.documentElement.dataset.light,
+    }));
+    if (afterDReload.theme !== 'proof' || afterDReload.light !== 'day') {
+      throw new Error(`Reload after D must keep proof/day, got ${JSON.stringify(afterDReload)}`);
+    }
+
+    // Notes: agent filters to notes beside books; clicking Daybook restores today's writable entry.
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.nts', { timeout: 6000 });
+    await page.evaluate(() => {
+      window.alexandria.direct([
+        { agent: 'codex', verb: 'list.arrange', target: { surface: 'notes' }, params: { list: 'notes' }, reason: 'Notes in books only.' },
+      ]);
+    });
+    await page.waitForSelector('.page.nts .nc-day', { timeout: 5000 });
+    await page.locator('.page.nts .nc-day').click();
+    await page.waitForSelector('.page.nts .db-day.today textarea, .page.nts .db-day.today [contenteditable]', { timeout: 5000 });
+
+    // Apply again and press N to verify keyboard shortcut also supersedes and opens today's writable Daybook.
+    await page.evaluate(() => {
+      window.alexandria.direct([
+        { agent: 'codex', verb: 'list.arrange', target: { surface: 'notes' }, params: { list: 'notes' }, reason: 'Notes in books only.' },
+      ]);
+    });
+    await page.keyboard.press('n');
+    await page.waitForSelector('.page.nts .db-day.today textarea, .page.nts .db-day.today [contenteditable]', { timeout: 5000 });
+
+    await page.evaluate(() => window.alexandria.revert());
+    await page.waitForTimeout(250);
+  });
+
+  // 9. Zero uncaught page errors
   await runner.check('zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
   });

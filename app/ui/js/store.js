@@ -9,10 +9,14 @@ let sending = Promise.resolve(); // one after the other, so that an older value 
 
 export const store = {
   get(key, fallback) { return key in memory ? memory[key] : fallback; },
-  set(key, value) {
+  set(key, value, { immediate = false } = {}) {
     memory[key] = value;
     unsent.add(key);
     clearTimeout(timers[key]);
+    if (immediate) {
+      sending = sending.then(() => send(key)).catch(() => {});
+      return;
+    }
     timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */

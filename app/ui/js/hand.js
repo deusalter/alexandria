@@ -122,6 +122,7 @@ export const hand = {
   holding: false,
 };
 let nextBatch = 1;
+let nextN = 1;
 const MAX_STORED_HISTORY = 40;
 const replayedOnFrame = new WeakMap(); // iframe -> Set<entry>
 
@@ -163,7 +164,7 @@ function saveState() {
     }));
   const anyOn = effectiveActive().length > 0 || graphActiveAll().length > 0;
   if (!anyOn) hand.base = null;
-  store.set('hand.state', { base: anyOn ? hand.base : null, nextBatch, log: keptLog });
+  store.set('hand.state', { base: anyOn ? hand.base : null, nextBatch, nextN, log: keptLog }, { immediate: true });
 }
 
 function refuse(d, why) { return { ok: false, why }; }
@@ -394,6 +395,10 @@ function sentence(d) {
       if (p._pull && p._pull.label) return `${a} pulled forward ${p._pull.label}`;
       if (p.label) return `${a} pulled forward ${p.label}`;
       if (Array.isArray(p.ids) && p.ids.length) return `${a} pulled forward ${p.ids.length} item${p.ids.length === 1 ? '' : 's'} in the Library`;
+      if (p.query) {
+        const pull = computeLibraryPull(p.query);
+        if (pull && pull.label) return `${a} pulled forward ${pull.label}`;
+      }
       return `${a} asked to pull forward books touching “${p.query || ''}”`;
     }
     case 'list.arrange': {
@@ -441,7 +446,7 @@ hand.direct = function (list) {
   for (const d0 of list) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
     const c = check(d);
-    const e = { n: hand.log.length + 1, batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
+    const e = { n: nextN++, batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
     if (c.ok && d.verb === 'view.keep') {
       e.status = 'applied';
       const v = { name: d.params.name, by: AGENT_ALIAS[d.agent], directives: effectiveActive().map(x => x.d) };
@@ -549,6 +554,7 @@ hand.replayGraph = function (gid) {
   const rec = graphHost.frames[gid];
   if (!rec || !rec.frame || !rec.ready) return;
   const seen = replayedOnFrame.get(rec.frame);
+  if (!seen) graphQueues[gid] = [];
   const activeForGraph = hand.log.filter(x => x.status === 'applied' && x.d.verb === 'graph.direct' && x.graph === gid);
   for (const e of activeForGraph) {
     if (seen && seen.has(e)) continue;
@@ -592,6 +598,16 @@ window.addEventListener('message', ev => {
       if (e.status === 'refused') e.why = (GRAPHS[gid] || {}).name + ' refused it.';
     }
     saveState();
+  } else {
+    const appliedNow = +m.applied || 0;
+    if (appliedNow === 0 && e.status === 'applied') {
+      e.applied = 0;
+      e.graphRefused = (m.refused || []).map(r => r.reason);
+      e.refusedIdx = (m.refused || []).map(r => r.index);
+      e.status = 'refused';
+      e.why = (GRAPHS[gid] || {}).name + ' refused it.';
+      saveState();
+    }
   }
   drawStamp(); hand.redraw(); hand.applyLayout();
 });
@@ -748,7 +764,9 @@ hand.start = function () {
         ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
       }));
     const maxBatch = hand.log.reduce((m, e) => Math.max(m, Number(e.batch) || 0), 0);
+    const maxN = hand.log.reduce((m, e) => Math.max(m, Number(e.n) || 0), 0);
     nextBatch = Math.max(1, Number(saved.nextBatch) || 1, maxBatch + 1);
+    nextN = Math.max(1, Number(saved.nextN) || 1, maxN + 1);
     const hasActive = effectiveActive().length > 0 || graphActiveAll().length > 0;
     if (hasActive) {
       const b = saved.base;
@@ -764,16 +782,13 @@ hand.start = function () {
   on('theme', ({ id, light, chosen }) => {
     if (chosen) hand.userChangedTheme(id);
     else if (hand.base && light) {
+      // Light toggled (D / Settings / OS appearance): keep any active agent theme and update only the light.
       hand.base.light = light;
-      let any = false;
       hand.log.forEach(e => {
         if (e.status === 'applied' && e.d.verb === 'theme.switch' && e.d.params && e.d.params.light) {
-          e.status = 'superseded';
-          e.statusNote = STATUS.supersededTheme;
-          any = true;
+          delete e.d.params.light;
         }
       });
-      if (any) apply(derive(), { noRender: true });
       saveState();
     }
   });
