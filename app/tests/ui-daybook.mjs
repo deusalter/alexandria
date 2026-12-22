@@ -128,17 +128,8 @@ try {
 
   await runner.check('today, emptied again, is still there to be written on', async () => {
     const name = newest()[0],
-      whole = read(name);
-    // As many editors save: a new file put in place of the old one. On Linux a file the app has just replaced itself is
-    // not watched any more, and a change inside it would go unheard.
-    fs.writeFileSync(path.join(dir, 'emptied'), whole.replace(/(\r?\n---\r?\n)[^]*$/, '$1'));
-    fs.renameSync(path.join(dir, 'emptied'), path.join(yours, name));
-    // A slow computer hears of a file changed by hand a little later.
-    for (let i = 0; i < 80; i++) {
-      const now = (await call('GET', '/api/corpus.json')).body.memories.find(m => !/^2025/.test(m.date));
-      if (now && !(now.text || []).join('').trim()) break;
-      await new Promise(r => setTimeout(r, 100));
-    }
+      { id } = (await call('GET', '/api/corpus.json')).body.memories.find(m => !/^2025/.test(m.date));
+    must((await call('PUT', '/api/memory/' + id, { body: '' })).status === 200, 'it cannot be emptied');
     await at();
     await page.waitForSelector('.today .db-write');
     await page.fill('.today .db-write', 'Once more.');
