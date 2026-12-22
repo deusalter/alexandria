@@ -201,7 +201,7 @@ export function makeFlow(scroller, o) {
     if (P === active) know(); tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top } = {}) {
-    const move = ++moving; held = null; arrive(); const P = await open(id); if (dead || move !== moving) return null;
+    const move = ++moving; arrive(); const P = await open(id); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (!type.turned && !P.page.isConnected) { for (const [, Q] of pages) Q.page?.remove(); scroller.append(P.page); dress(P); }
     active = null; setActive(P);
     if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
