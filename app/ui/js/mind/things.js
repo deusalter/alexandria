@@ -3,6 +3,7 @@
 import { A, chapterOf, known } from '../archive.js';
 import { lead } from '../dom.js';
 import { hrefFor } from '../router.js';
+import { isNote, noteTitle, opening } from './note-leaf.js';
 
 /** The work a thing is in, or the thing itself when it stands alone. A chapter nothing is known of yet is its book's by name. */
 export function workOf(ref) {
@@ -15,6 +16,7 @@ export function workOf(ref) {
   );
 }
 export function bookName(ref) {
+  if (isNote(ref)) return noteTitle({ ref });
   const w = workOf(ref);
   return w.short || w.title || '';
 }
@@ -24,6 +26,7 @@ export const chapterFor = ref =>
 
 /** What leaf() takes, { ref, start, end, quote }, with words to lift when the agent named none; your note on it; where it opens. */
 export function passageOf({ ref, start, end, quote }) {
+  if (isNote(ref)) return { ref, ...(quote ? { start, end, quote } : opening(ref)), yours: true };
   const x = A.get(ref) || {},
     type = A.typeOf(ref);
   if (type === 'annotation')

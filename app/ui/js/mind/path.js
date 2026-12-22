@@ -38,6 +38,7 @@ export function walk(laid) {
   tall.disconnect();
   const on = !!laid && HERE.includes(state.route.surface);
   document.body.classList.toggle('on-path', on);
+  if (!on) document.getElementById('main').style.removeProperty('--path-h');
   if (!same(path, laid)) at = 0;
   path = laid;
   step = null;

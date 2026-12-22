@@ -89,6 +89,19 @@ await runner.check('packaging: NSIS installer.nsh protects user files, refuses a
   }
 });
 
+await runner.check('packaging: one version everywhere, from package.json to what About and agents are told', async () => {
+  const pkg = JSON.parse(await fsp.readFile(path.join(APP_DIR, 'package.json'), 'utf8'));
+  const lock = JSON.parse(await fsp.readFile(path.join(APP_DIR, 'package-lock.json'), 'utf8'));
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[''].version, pkg.version);
+  const { VERSION } = await import('../server/version.mjs');
+  assert.equal(VERSION, pkg.version);
+  for (const rel of ['server/corpus.mjs', 'server/mcp/server.mjs', 'ui/js/places/settings.js']) {
+    const src = await fsp.readFile(path.join(APP_DIR, rel), 'utf8');
+    assert.ok(!/['"]\d+\.\d+\.\d+['"]/.test(src), `${rel} must not write a version by hand`);
+  }
+});
+
 await runner.check('packaging: after-pack.cjs strips unused Chromium locale packs while keeping en-US and en-GB', async () => {
   const afterPack = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs')).default;
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-afterpack-'));
