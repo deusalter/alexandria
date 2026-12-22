@@ -44,7 +44,7 @@ const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
 
 // In-process registry of currently streaming runs so stopConversation(threadId) can abort cleanly.
-const activeRuns = new Map(); // threadId -> { runId, controller, turnId, agent }
+export const activeRuns = new Map(); // threadId -> { runId, controller, turnId, agent }
 
 function httpError(statusCode, message) {
   const err = new Error(message);
@@ -52,7 +52,7 @@ function httpError(statusCode, message) {
   return err;
 }
 
-function normalizeSurface(place) {
+export function normalizeSurface(place) {
   if (typeof place !== 'string' || !place.trim()) return 'reader';
   const cleaned = place.trim().toLowerCase().replace(/^#/, '').split(/[/?:#\s]/)[0];
   if (VALID_SURFACES.has(cleaned)) return cleaned;
@@ -75,7 +75,7 @@ function extractBlockText(block) {
   return text.trim();
 }
 
-function normalizeAnchorInput(rawAnchor) {
+export function normalizeAnchorInput(rawAnchor) {
   if (!rawAnchor || typeof rawAnchor !== 'object') return null;
   if (Array.isArray(rawAnchor.refs)) {
     const refs = rawAnchor.refs.map((r) => String(r || '').trim()).filter(Boolean);
@@ -104,7 +104,7 @@ function splitParagraphs(text) {
   return parts.length > 0 ? parts : [cleaned];
 }
 
-function makeGloss(paragraphs) {
+export function makeGloss(paragraphs) {
   const firstPara = (paragraphs[0] || '').replace(/[*_`#]+/g, '').replace(/\s+/g, ' ').trim();
   if (!firstPara) return '';
   const sentMatch = firstPara.match(/^(.+?[.!?])(?:\s|$)/);
@@ -113,7 +113,7 @@ function makeGloss(paragraphs) {
   return words.length <= 40 ? words.join(' ') : words.slice(0, 39).join(' ') + '…';
 }
 
-async function loadAnchorContextBlocks(archiveDir, anchor) {
+export async function loadAnchorContextBlocks(archiveDir, anchor) {
   if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, blocks: [] };
   const ref = anchor.ref || '';
 
@@ -221,7 +221,7 @@ async function loadAnchorContextBlocks(archiveDir, anchor) {
   return { workId: anchor.workId || null, title: null, blocks: [] };
 }
 
-async function nextThreadId(archiveDir) {
+export async function nextThreadId(archiveDir) {
   const summonsDir = safeResolve(archiveDir, 'summons');
   await ensureDir(summonsDir);
   const counterPath = safeResolve(summonsDir, '.counters.json');
@@ -251,7 +251,7 @@ async function nextThreadId(archiveDir) {
   return `s-${String(next).padStart(2, '0')}`;
 }
 
-async function saveThreadRecord(archiveDir, thread) {
+export async function saveThreadRecord(archiveDir, thread) {
   const dest = safeResolve(archiveDir, 'summons', `${thread.id}.json`);
   await atomicWriteJson(dest, thread);
   return thread;
@@ -811,7 +811,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
  * Re-check earlier conversation turns against current privacy exclusions so follow-up turns
  * and crux comparisons never re-send material that was marked private after those turns ran.
  */
-async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
+export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   const list = Array.isArray(turns) ? turns : [];
   if (list.length === 0) return { allowed: [], excluded: [], excludedIds: new Set() };
 

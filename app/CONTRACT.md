@@ -157,6 +157,12 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/errands/:id/stop`, `POST /api/errands/:id/go-on` | / `{ ceiling? }` | `{ errand }`. Stop ends the agent's process; what was found stays. Going on reads only the parts that have not been read, and then answers |
 | `PUT /api/errands/:id/claims/:claim` | `{ state: 'taken'\|'left'\|'open' }` | `{ errand }`. A claim that is taken is kept in `proposals/notes.jsonl` in the agent's name; opening it again takes that back |
 | `POST /api/errands/:id/seen`, `DELETE /api/errands/:id`, `POST /api/errands/restore` | / / `{ id }` | You have looked at what it brought; move it to `trash/errands/`; bring it back |
+| `POST /api/two/plan` | `{ agents: [two of them], prompt, anchor? }` | What asking two agents would mean; none is called: `{ agents, calls: 4, passages: [{ ref, title }], blockedReason }`. |
+| `POST /api/two` | `{ agents, prompt, anchor?, place? }` | `202 { conversation }`, answered in the background. The conversation has `two: [agent, agent]`, `running`, `callsLeft`, and for each question one turn of each agent: `{ id, by, status: 'streaming'\|'done'\|'failed'\|'stopped', error?, text, claims: [{ id, text, evidence, state, said?: { by, stance: 'agree'\|'disagree'\|'cannot-say', why, evidence, state } }], read?: { status, error? } }`. `said` is the other agent's word on that claim; a claim it said nothing of has none. `read` is this agent's reading of the other's answer. `evidence` is as in an errand. |
+| `GET /api/two/:id` | | `{ conversation }` as it is now. `/api/events` tells of each change with `{ kind: 'two', id }`. |
+| `POST /api/two/:id/go-on` | `{ prompt? }` | `202 { conversation }`. With a `prompt` your words go to both, with what was said before (four more calls). Without, only what is missing of the last round is asked for (`callsLeft`). `409` while they are answering. |
+| `POST /api/two/:id/stop` | `{ agent? }` | `{ conversation }`. Stops both, or one of them; the other's answer stands. |
+| `PUT /api/two/:id/claims/:turn/:claim` | `{ state: 'taken'\|'left'\|'open', said? }` | `{ conversation }`. As with an errand; with `said: true` it is the other agent's word on the claim that is taken, in its name. |
 | `GET /api/proposals`, `PATCH/DELETE /api/proposals/:id` | `{ status }` | List, update status, or trash-delete agent-proposed notes in `proposals/notes.jsonl`. |
 | `GET /api/state`, `PUT /api/state` | `{ key, value, seq? }` | `{ state }` (`state.json` keeps per-key `_rev: { [key]: { seq, at, deleted? } }` on disk, omitted from `{ state }`; a `PUT` with a `seq` lower than `_rev[key].seq` is ignored so a late write never overwrites a newer one) |
 | `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` (merging any newer unconfirmed keys kept in `localStorage`) and `window.ALEXANDRIA_STATE_META`, and puts your theme on before the first paint |
@@ -343,6 +349,14 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - Cross-work and note-to-book textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters and linked notes, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); `[[wikilinks]]` between linked notes carry `kind: 'links'`; every non-`"chapter of"` edge stores its explanation on `edge.why`. Non-dismissed discovery links carry `edge.discovery` pointing to the discovery id.
 - The five graph pages in `app/ui/graphs/` load `/api/corpus.js?mode=graph`.
 - The Graph place (`app/ui/js/places/graph.js`) offers the five graphs, opens the one its theme names until you choose another, draws it again when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
+
+## Two agents on one question (`app/server/agents/two.mjs`)
+
+- Four calls: each answers alone, then each reads the other's claims. The second two start only when both answers are there; when one fails or is stopped, the other's stands alone.
+- Both get the same passages: the place it is asked about with its neighbours, and what else in the books answers the question, 24 at most. Neither has tools. In a second round neither sees the other's new answer.
+- An answer is a list of claims, and `text` is those claims, unchanged. Nothing is summed up or judged by the server or by a third call. Quotations are checked as in an errand.
+- They answer at the same moment. With less than 2.5 GB of memory free the second starts when the first is through.
+- It is one conversation in `summons/`. Nothing goes on by itself: what was running when the app closed is `stopped`.
 
 ## Errands (`app/server/agents/errands.mjs`)
 
