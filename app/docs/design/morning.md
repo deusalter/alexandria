@@ -44,7 +44,11 @@ The date is the title, in the theme's own display face. No thing has a label: a 
 
 An agent chooses the same things that the app chooses by rule: what leads, the sides, the order, which discovery, and it writes the question. It cannot add a kind of thing, change a word of yours or of a book, or put in anything that does not open. Its page is a change made by its hand like any other: signed in the bar, in the list under `H`, and one *Step back* gives the page the app made.
 
-It is made while you are away, only where *A few a day* is chosen for unasked looking, within the same limit. Nothing waits for it: if it is not there, the app's own page is.
+It is made while you are away, only where *A few a day* is chosen for unasked looking, within the same limit. Nothing waits for it: if it is not there, the app's own page is. On a day with nothing new, when the app alone would open where you stopped, an agent's page still opens.
+
+You can also ask for a page, on the page itself: "lead with the lake". The agent gets the same brief at once, so that it need not go through your archive first, and the last page made for the day is the one that is signed.
+
+The brief gives nothing from beyond the place you stopped reading at, and asks for a question only you can answer: not one that gives the book away, and not one a teacher would ask.
 
 ## Coming and going
 
