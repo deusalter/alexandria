@@ -1189,7 +1189,7 @@ canvas.addEventListener('pointerup', (e) => {
     cam.omega = null;
     const own = mine.pressed(e.clientX, e.clientY), i = own ? -1 : pick(e.clientX, e.clientY);
     if (own) { /* a note of yours */ } else if (i >= 0) { if (app) app.pressed(i, e.clientX, e.clientY); else selectNode(i); }
-    else if (app && (st.sel >= 0 || st.link >= 0 || pickLink(e.clientX, e.clientY) >= 0)) app.pressed(-1, e.clientX, e.clientY);
+    else if (app && (mine.held || st.sel >= 0 || st.link >= 0 || pickLink(e.clientX, e.clientY) >= 0)) app.pressed(-1, e.clientX, e.clientY);
     else {
       const c = clusterAt(e.clientX, e.clientY);
       if (c >= 0 && zl < 2.2) goCluster(c);

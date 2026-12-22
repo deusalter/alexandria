@@ -1852,7 +1852,7 @@ canvas.addEventListener('pointerup', (e) => {
     if (own) { /* a note of yours */ }
     else if (app) {
       if (i >= 0) app.pressed(i, e.clientX, e.clientY);
-      else if (ui.sel >= 0 || linkEdge >= 0 || pickLink(e.clientX, e.clientY) >= 0) app.pressed(-1, e.clientX, e.clientY);
+      else if (mine.held || ui.sel >= 0 || linkEdge >= 0 || pickLink(e.clientX, e.clientY) >= 0) app.pressed(-1, e.clientX, e.clientY);
       else { const c = pickFlock(e.clientX, e.clientY); if (c >= 0 && relZ() < 3) flyToFlock(c); }
     } else if (i >= 0) { if (i === ui.sel && performance.now() - lastClick < 450) openPage(i); else select(i); lastClick = performance.now(); }
     else {

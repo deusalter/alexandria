@@ -773,7 +773,7 @@ function clickAt(sx, sy) {
   if (mine.pressed(sx, sy)) return;
   const p = pickAt(sx, sy);
   if (p.node !== undefined) { if (app) app.pressed(p.node, sx, sy); else select(p.node, false); return; }
-  if (app && (S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0)) { app.pressed(-1, sx, sy); return; }
+  if (app && (mine.held || S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0)) { app.pressed(-1, sx, sy); return; }
   if (p.massif !== undefined && (S.mode === 'orbit' || C.D > 0.65)) { const fr = frameMassif(p.massif, null); flyTo(fr.T, fr.D, fr.N); return; }
   if (p.route !== undefined) {
     const r = W.routes[p.route];

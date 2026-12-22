@@ -46,7 +46,7 @@ body.ambient .chrome { opacity: 0 !important; pointer-events: none !important; }
 .bname.yours { font-family: "La Belle Aurore", cursive; font-weight: 400; text-transform: none; letter-spacing: 0; line-height: 1; color: #1b1a20; text-shadow: none; -webkit-text-stroke: .02em currentColor;
   padding: .3em .5em .02em; background: #f7f5ef; border-color: #c9a24a; box-shadow: 0 0 0 1.5px #070606, inset 0 0 .4em rgba(120, 132, 170, .35); }
 .bname.yours, .bname.yours .n { font-size-adjust: .5; }
-body.nodecor .bname { background: #131211; border-color: rgba(212, 200, 178, .38); box-shadow: 0 0 0 1.5px #070606; }
+body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 200, 178, .38); box-shadow: 0 0 0 1.5px #070606; }
 
 /* ---- inscriptions set inside the glass */
 .ins { position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; opacity: 0; transition: opacity .18s ease; will-change: transform; overflow: hidden;

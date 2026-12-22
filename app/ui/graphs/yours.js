@@ -8,6 +8,7 @@
      mine.place(painter, { after, sched })  once the books have their places; after: the canvas yours lies on
      app = mine.join({ ... })             instead of hosted({ ... }), with the books' own numbers
      mine.pressed(x, y), mine.opened(x, y)  first thing in a click: true when it was on a note of yours
+     mine.held                            something is chosen, a book or a note: pressing beside it lets it go
      mine.frame(dt, wind), mine.busy()    last thing in a frame; and whether something of yours still moves
 
    A painter is what makes the place this drawing's own. It is given { count, folders, weight, x, y, r, seen } and has:
@@ -89,9 +90,10 @@ export function yours(archive) {
     pointer = null,
     dim = 0,
     dirty = true;
-  let threads = [], // [{ a, b, w }] nodes of the whole graph, one of them a note at least
+  let threads = [], // [{ a, b, e }] two nodes and a link of the whole graph, one of them a note at least
     stand = null, // the notes that stand out, or null
-    ties = null;
+    ties = null,
+    lent = false; // books are lit for the sake of a note
 
   const mine = {
     archive: Object.create(archive, {
@@ -146,6 +148,9 @@ export function yours(archive) {
         look();
       });
       document.fonts?.load(painter.font(18)).then(() => ((dirty = true), sched.nudge()));
+    },
+    get held() {
+      return chosen >= 0 || chosenLink >= 0;
     },
     busy: () => !!painter && (dirty || dim !== goal() || !!painter.moving?.()),
     frame(dt, wind = 0) {
@@ -225,24 +230,49 @@ export function yours(archive) {
     const link = chosenLink >= 0 ? whole.edges[chosenLink] : null;
     if (link) {
       stand = new Set([link.source, link.target].filter(i => noteOf[i] >= 0).map(i => noteOf[i]));
-      if (stand.size) threads = [{ a: link.source, b: link.target }];
+      if (stand.size) threads = [{ a: link.source, b: link.target, e: chosenLink }];
     } else if (chosen >= 0) {
       if (!ties) {
         ties = whole.nodes.map(() => []);
-        whole.edges.forEach(e => {
-          ties[e.source].push([e.target, e.weight || 0]);
-          ties[e.target].push([e.source, e.weight || 0]);
+        whole.edges.forEach((e, k) => {
+          ties[e.source].push([e.target, e.weight || 0, k]);
+          ties[e.target].push([e.source, e.weight || 0, k]);
         });
       }
       const near = ties[chosen]
         .filter(([i]) => noteOf[i] >= 0 || noteOf[chosen] >= 0)
         .sort((a, b) => b[1] - a[1])
         .slice(0, THREADS);
-      threads = near.map(([b]) => ({ a: chosen, b }));
+      threads = near.map(([b, , e]) => ({ a: chosen, b, e }));
       stand = new Set([chosen, ...near.map(([i]) => i)].filter(i => noteOf[i] >= 0).map(i => noteOf[i]));
     }
     dirty = true;
     sched.nudge();
+  }
+
+  /** A thread in the window: from, by way of, to. */
+  function course(t) {
+    const a = at(t.a),
+      b = at(t.b),
+      bend = 0.12;
+    return a && b ? [a, [(a[0] + b[0]) / 2 + (b[1] - a[1]) * bend, (a[1] + b[1]) / 2 - (b[0] - a[0]) * bend], b] : [];
+  }
+  /** The link whose thread is under the pointer, or -1. */
+  function pickThread(x, y) {
+    let best = -1,
+      near = 7;
+    for (const t of threads) {
+      const [a, by, b] = course(t);
+      for (let s = 0.06; a && s < 0.95; s += 0.02) {
+        const q = 1 - s,
+          d = Math.hypot(q * q * a[0] + 2 * q * s * by[0] + s * s * b[0] - x, q * q * a[1] + 2 * q * s * by[1] + s * s * b[1] - y);
+        if (d < near) {
+          near = d;
+          best = t.e;
+        }
+      }
+    }
+    return best;
   }
 
   function draw() {
@@ -254,15 +284,11 @@ export function yours(archive) {
     if (threads.length) {
       pen.lineCap = 'round';
       for (const t of threads) {
-        const a = at(t.a),
-          b = at(t.b);
+        const [a, by, b] = course(t);
         if (!a || !b) continue;
-        const mx = (a[0] + b[0]) / 2,
-          my = (a[1] + b[1]) / 2,
-          bend = 0.12;
         const path = new Path2D();
         path.moveTo(...a);
-        path.quadraticCurveTo(mx + (b[1] - a[1]) * bend, my - (b[0] - a[0]) * bend, ...b);
+        path.quadraticCurveTo(...by, ...b);
         pen.globalAlpha = dim * 0.55;
         pen.strokeStyle = painter.halo;
         pen.lineWidth = 3;
@@ -299,7 +325,12 @@ export function yours(archive) {
         wide = pen.measureText(text).width,
         gap = notes.r[k] + 7;
       let box = null;
-      for (const [dx, dy] of [[gap, 0], [-gap - wide, 0], [-wide / 2, -gap - px / 2], [-wide / 2, gap + px / 2]]) {
+      for (const [dx, dy] of [
+        [gap, 0],
+        [-gap - wide, 0],
+        [-wide / 2, -gap - px / 2],
+        [-wide / 2, gap + px / 2],
+      ]) {
         const b = [notes.x[k] + dx, notes.y[k] + dy, wide, px * 1.25];
         if (b[0] < 6 || b[0] + wide > size.w - 6 || b[1] < px || b[1] > size.h - px) continue;
         if (taken.some(t => b[0] < t[0] + t[2] + 6 && t[0] < b[0] + b[2] + 6 && Math.abs(b[1] - t[1]) < (b[3] + t[3]) / 2)) continue;
@@ -324,26 +355,33 @@ export function yours(archive) {
     if (!part) return hosted(ops);
     const { whole, bookOf, noteOf, edgeOf, wholeOfBook, wholeOfEdge } = part;
     const only = (list, map) => [...list].filter(i => map[i] >= 0).map(i => map[i]);
+    // The books tied to a chosen note are lit with it. When it is let go, what the app had lit is lit again.
+    const lend = list => {
+      if (!list && !lent) return;
+      lent = !!list;
+      const set = list || lit;
+      ops.light(set && new Set(only(set, bookOf)));
+    };
     const inner = hosted({
       ...ops,
       graph: whole,
       choose(i) {
         chosen = i;
         settle();
-        if (i < 0) return ops.light(null), ops.choose(-1);
-        if (noteOf[i] < 0) return ops.choose(bookOf[i]);
-        ops.choose(-1);
-        ops.light(new Set(only(threads.map(t => t.b), bookOf)));
+        const note = i >= 0 && noteOf[i] >= 0;
+        lend(note ? threads.map(t => t.b) : null);
+        ops.choose(note || i < 0 ? -1 : bookOf[i]);
       },
       chooseLink(e) {
         chosenLink = e;
         settle();
-        if (e < 0) return ops.light(null), ops.chooseLink(-1);
-        if (edgeOf[e] >= 0) return ops.chooseLink(edgeOf[e]);
-        ops.light(new Set(only([whole.edges[e].source, whole.edges[e].target], bookOf)));
+        const note = e >= 0 && edgeOf[e] < 0;
+        if (note || chosen < 0) lend(note ? [whole.edges[e].source, whole.edges[e].target] : null);
+        ops.chooseLink(note || e < 0 ? -1 : edgeOf[e]);
       },
       light(set) {
         lit = set;
+        lent = false;
         settle();
         ops.light(set && new Set(only(set, bookOf)));
       },
@@ -366,7 +404,7 @@ export function yours(archive) {
       },
       pickLink(x, y) {
         const e = ops.pickLink(x, y);
-        return e < 0 ? -1 : wholeOfEdge[e];
+        return e < 0 ? pickThread(x, y) : wholeOfEdge[e];
       },
     });
     app = inner;
