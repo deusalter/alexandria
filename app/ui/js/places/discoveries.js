@@ -150,7 +150,7 @@ const failed = () =>
     b('Try again', () => redraw(), 'main big'),
   );
 
-function foot(kind, middle) {
+function foot(kind, middle, offered = false) {
   const s = known.settings || {};
   const mode =
     s.mode &&
@@ -200,7 +200,9 @@ function foot(kind, middle) {
       'div',
       { class: 'fd-look' },
       mode || null,
-      state.route.arg === 'look' || !known.items.length ? null : b(looking ? 'Looking' : 'Look now', () => go('#discovery/look')),
+      offered || state.route.arg === 'look' || !known.items.length
+        ? null
+        : b(looking ? 'Looking' : 'Look now', () => go('#discovery/look')),
     ),
   );
 }
@@ -315,7 +317,7 @@ function none(page) {
       h('h1', null, 'Nothing new'),
       b('Look now', () => go('#discovery/look'), 'main big'),
     ),
-    foot('new'),
+    foot('new', null, true),
   );
 }
 
