@@ -360,6 +360,12 @@ try {
     await page.waitForSelector('.fp-row:has-text("Neap")'); await page.waitForSelector('.nc-list [data-id="Tides/Neap.md"]');
     fs.rmSync(path.join(dir, 'Neap.md'));
     await page.waitForFunction(() => !document.getElementById('main').innerText.includes('Neap'));
+    // Changes that come while the folder is still being drawn after the ones before them.
+    await page.route('**/api/notes/list?*sort=updated*', async r => { await new Promise(s => setTimeout(s, 1200)); await r.continue().catch(() => {}); });
+    for (const name of ['Ebb', 'Flood', 'Slack']) { fs.writeFileSync(path.join(dir, name + '.md'), 'Of it.\n'); await page.waitForTimeout(700); }
+    await page.waitForSelector('.fp-row:has-text("Slack")'); fs.rmSync(path.join(dir, 'Ebb.md'));
+    await page.waitForFunction(() => !document.getElementById('main').innerText.includes('Ebb')); await page.unroute('**/api/notes/list?*sort=updated*');
+    equal(await page.locator('.nt-leaf > *').count(), 1, 'One page of the folder');
   });
 
   await check('an objection you are writing in Discoveries stays, and what became of the others is there after it', async () => {

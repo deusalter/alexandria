@@ -46,20 +46,30 @@ export const startMoving = (path, isFolder = false) => {
   go(toFolder(parent(path)));
 };
 // Another window, an agent or your own editor wrote among your notes.
-let heard = null;
+let heard = null,
+  drawing = false,
+  more = false; // something came while the last was still being drawn
+/** One at a time: two at once would leave an older page beside the newer. */
+async function afresh() {
+  more = true;
+  if (drawing) return;
+  drawing = true;
+  while (more) {
+    more = false;
+    // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
+    await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
+    forget();
+    await Promise.all([openPage?.redrawColumn?.(), openPage?.redrawFolder?.()]).catch(() => {});
+  }
+  drawing = false;
+}
 on('elsewhere', ({ changes }) => {
   const notes = changes && changes.filter(c => c.kind === 'note-doc');
   if (notes && !notes.length) return;
   const P = openPage;
   if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.();
   clearTimeout(heard);
-  heard = setTimeout(async () => {
-    // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
-    await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
-    forget();
-    openPage?.redrawColumn?.();
-    openPage?.redrawFolder?.();
-  }, 300); // many files may change at once
+  heard = setTimeout(afresh, 300); // many files may change at once
 });
 
 // ---------- the column: one folder, like a page of contents ----------
