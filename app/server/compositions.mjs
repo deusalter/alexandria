@@ -141,7 +141,7 @@ function objectIn(said) {
 
 /** Asks an agent for a composition, or, with { composition, picture } of what it made, to look at it and mend it.
     tell(event, data): 'colour' { name, hex } and 'title' { title } while it is still writing. Resolves to
-    { composition }, { refused } when the app cannot draw what it wrote, or { done: true } when it leaves it as it is. */
+    { composition }, { refused, attempt } when the app cannot draw what it wrote (attempt goes along when it is asked to mend it), or { done: true } when it leaves it as it is. */
 export async function askForComposition(archiveDir, body, { signal, tell = () => {}, runner = null } = {}) {
   const agent = normalizeAgentId(body.agent);
   if (!agent) throw refusal(400, 'Invalid agent. Expected claude, codex, or antigravity.');
@@ -149,6 +149,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   const picture = readPicture(body.picture),
     before = body.composition ? readComposition(body.composition) : null,
     refused = words(body.refused, 600),
+    attempt = refused && body.attempt && JSON.stringify(body.attempt).length <= LONGEST ? body.attempt : before, // its own words, back to it
     wish = words(body.wish, 400),
     rounds = Math.min(4, Math.max(1, Number(body.rounds) || 2)),
     round = Math.min(rounds, Math.max(1, Number(body.round) || 1)),
@@ -160,7 +161,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   const groups = numbered(graph, before?.groups),
     how = { works: archive.works, kept: groups, withheld, nameless: Boolean(body.nameless), wish };
   const prompt =
-    before || refused ? again(body.graph, graph, before || {}, { ...how, round, rounds, refused, notes }) : ask(body.graph, graph, how);
+    before || refused ? again(body.graph, graph, attempt || {}, { ...how, round, rounds, refused, notes }) : ask(body.graph, graph, how);
   const told = graph.clusters.map((c, i) => (withheld.has(i) ? null : c.name)).filter(Boolean);
   await recordOutbound(archiveDir, {
     agent,
@@ -204,12 +205,12 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
     },
   });
   const made = objectIn(said_);
-  if (!made) return { refused: 'It was not one JSON object.' };
+  if (!made) return { refused: 'It was not one JSON object.', attempt };
   if (made.done && before) return { done: true };
   try {
     return { composition: { ...readComposition({ ...made, graph: body.graph, groups }), agent, ...(wish ? { wish } : {}) } };
   } catch (e) {
-    return { refused: e.message, composition: undefined };
+    return { refused: e.message, attempt: made };
   }
 }
 export const nameOf = agent => AGENT_DISPLAY_NAME[normalizeAgentId(agent)] || 'The agent';
