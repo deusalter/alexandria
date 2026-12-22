@@ -56,7 +56,7 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
     await page.click('#places a[href="#reader"]');
     await page.waitForSelector('.page.reader [data-block]');
-    await page.waitForFunction(() => location.hash.startsWith('#reader/')); // the Reader writes down which chapter it opened
+    await page.waitForFunction(() => location.hash.startsWith('#reader/t-')); // it names the chapter once that is on the page
     text = await page.evaluate(() => location.hash);
     const top = await scrollTo(page, 900); if (Math.abs(top - 900) > 60) throw new Error('scrolled to 900, and is at ' + top); place = await reading(page);
     await page.close({ runBeforeUnload: true });
@@ -155,8 +155,8 @@ try {
     await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#reader/t-gone-1' }) });
     let page = await visit();
     await page.waitForSelector('.page.library');
+    await until('where you are is kept', async () => (await stateOf(srv)).lastPlace === '#library');
     await page.context().close();
-    await until('the last thing that page had to say', async () => (await stateOf(srv)).lastPlace === '#library');
     fs.writeFileSync(path.join(srv.archiveDir, 'state.json'), '{"theme": "tac');
     page = await visit();
     await page.waitForSelector('.page.library');

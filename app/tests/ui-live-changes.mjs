@@ -87,8 +87,8 @@ try {
     await note.waitFor(); equal(await note.innerText(), 'From the other window', 'The note');
     await send('PATCH', '/api/annotations/' + annotation.id, { note: 'Said better', kind: 'note' });
     await page.waitForFunction(id => document.querySelector(`.note[data-a="${id}"] .nt`)?.innerText === 'Said better', annotation.id);
+    await page.route('**/api/annotations/' + annotation.id, r => r.abort()); // what you type cannot be saved
     await note.click(); await page.keyboard.press('End'); await page.keyboard.type(', by you');
-    await page.route('**/api/annotations/' + annotation.id, r => r.abort()); // what you typed cannot be saved
     await page.keyboard.press('Escape'); await page.waitForSelector('.nt[data-unsaved]');
     await elsewhere(() => send('DELETE', '/api/annotations/' + annotation.id));
     const yours = page.locator('.nt', { hasText: 'Said better, by you' });
