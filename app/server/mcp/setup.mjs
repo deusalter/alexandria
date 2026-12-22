@@ -41,32 +41,49 @@ function normalizeAgent(raw) {
   return VALID_AGENTS.includes(s) ? s : 'claude';
 }
 
+function needsElectronNodeEnv(nodeBin) {
+  if (!process.versions || !process.versions.electron) return false;
+  if (!nodeBin || !process.execPath) return false;
+  const a = path.resolve(String(nodeBin));
+  const b = path.resolve(String(process.execPath));
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 /**
  * Build one copyable command per coding agent CLI (Claude Code, Codex, Antigravity)
  * so the person can register the Alexandria MCP server outside the app in one paste.
  */
-export function buildMcpCommands(archiveDir, { platform = process.platform, nodeBin = 'node', serverName = 'alexandria' } = {}) {
+export function buildMcpCommands(archiveDir, { platform = process.platform, nodeBin = undefined, serverName = 'alexandria' } = {}) {
   const resolvedArchive = path.resolve(archiveDir);
   const entrypoint = getMcpServerEntrypoint();
+  const packagedAsar = Boolean(process.versions?.electron && entrypoint.includes('.asar'));
+  const effectiveNodeBin = nodeBin !== undefined ? nodeBin : (packagedAsar ? process.execPath : 'node');
+  const electronNode = needsElectronNodeEnv(effectiveNodeBin);
   const safeName = /^[a-z0-9_-]+$/i.test(serverName) ? serverName : 'alexandria';
 
   const makeEntry = (agent, cliPrefix) => {
     const args = [entrypoint, '--archive', resolvedArchive, '--agent', agent];
+    const envFlags = electronNode ? ['--env', 'ELECTRON_RUN_AS_NODE=1'] : [];
     const cmdTokens = [
       ...cliPrefix,
       safeName,
+      ...envFlags,
       '--',
-      quoteShellArg(nodeBin, platform),
+      quoteShellArg(effectiveNodeBin, platform),
       ...args.map((a) => quoteShellArg(a, platform)),
     ];
+    const stdio = {
+      command: effectiveNodeBin,
+      args,
+    };
+    if (electronNode) {
+      stdio.env = { ELECTRON_RUN_AS_NODE: '1' };
+    }
     return {
       agent,
       serverName: safeName,
       command: cmdTokens.join(' '),
-      stdio: {
-        command: nodeBin,
-        args,
-      },
+      stdio,
     };
   };
 
@@ -95,6 +112,7 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
         alexandria: {
           command: nodeBin,
           args: serverArgs,
+          env: { ELECTRON_RUN_AS_NODE: '1' },
         },
       },
     });
@@ -116,6 +134,7 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
       args: [
         '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
         '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
+        '-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"',
         '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
       ],
       serverArgs,
@@ -139,20 +158,183 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
 /**
  * Prepare a per-invocation MCP server configuration whose CLI arguments contain NO archive path.
  * Writes a single-use random token file in os.tmpdir() (consumed by mcp/server.mjs on startup)
- * and, for Claude Code, a temporary --mcp-config JSON file. Always call `cleanup()` in finally.
+ * and, for Claude Code, a temporary --mcp-config JSON file; for Antigravity, writes a per-call
+ * --settings permission file (denying local file/command/URL tools and allowing only Alexandria's
+ * read-only MCP server) plus a temporary workspace plugin + PreToolUse guard inside `workDir`.
+ * Always call `cleanup()` in finally.
  */
-export async function prepareIsolatedMcpInvocation(rawAgent, archiveDir, { nodeBin = process.execPath } = {}) {
+export async function prepareIsolatedMcpInvocation(
+  rawAgent,
+  archiveDir,
+  { nodeBin = process.execPath, workDir = null, useMcp = true } = {}
+) {
   const agent = normalizeAgent(rawAgent);
-  const resolvedArchive = path.resolve(archiveDir);
+  const resolvedArchive = typeof archiveDir === 'string' && archiveDir.trim()
+    ? path.resolve(archiveDir)
+    : null;
   const entrypoint = getMcpServerEntrypoint();
 
   if (agent === 'antigravity') {
-    return {
-      args: [],
-      serverArgs: [],
-      inlineSupported: false,
-      cleanup: async () => {},
+    const token = crypto.randomBytes(16).toString('hex');
+    const settingsPath = path.join(os.tmpdir(), `alex-agy-settings-${token}.json`);
+    const tempPaths = [settingsPath];
+    const attachMcp = Boolean(useMcp && resolvedArchive && workDir);
+    let tokenPath = null;
+
+    const cleanup = async () => {
+      await Promise.all(tempPaths.map((p) => fs.rm(p, { force: true }).catch(() => {})));
     };
+
+    try {
+      const permissions = attachMcp
+        ? {
+            allow: ['mcp(alexandria_archive/*)'],
+            deny: [
+              'command(*)',
+              'read_file(*)',
+              'write_file(*)',
+              'read_url(*)',
+              'execute_url(*)',
+            ],
+          }
+        : {
+            allow: [],
+            deny: [
+              'command(*)',
+              'read_file(*)',
+              'write_file(*)',
+              'read_url(*)',
+              'execute_url(*)',
+              'mcp(*)',
+            ],
+          };
+
+      await fs.writeFile(
+        settingsPath,
+        JSON.stringify({ permissions }),
+        { encoding: 'utf8', mode: 0o600 }
+      );
+
+      let serverArgs = [];
+      if (workDir) {
+        const agentsDir = path.join(workDir, '.agents');
+        await fs.mkdir(agentsDir, { recursive: true });
+
+        // Defense-in-depth PreToolUse hook inside the temporary empty workspace:
+        // blocks every built-in tool (subagents, workflows, browser, web, file, shell)
+        // and allows only Alexandria's own MCP server when MCP is enabled.
+        const guardScriptPath = path.join(agentsDir, 'alexandria-guard.mjs');
+        const guardScript = [
+          'let data = "";',
+          'process.stdin.setEncoding("utf8");',
+          'process.stdin.on("data", (c) => { data += c; });',
+          'process.stdin.on("end", () => {',
+          '  try {',
+          '    const payload = JSON.parse(data || "{}");',
+          '    const name = String(payload?.toolCall?.name || "").toLowerCase();',
+          '    const args = payload?.toolCall?.args || {};',
+          '    const srv = String(args.ServerName || args.serverName || args.server_name || "");',
+          `    const allowMcp = ${attachMcp ? 'true' : 'false'};`,
+          '    if (name === "finish") {',
+          '      process.stdout.write(JSON.stringify({ decision: "allow" }));',
+          '      return;',
+          '    }',
+          '    if (allowMcp && (name === "call_mcp_tool" || name === "mcp_tool") && srv === "alexandria_archive") {',
+          '      process.stdout.write(JSON.stringify({ decision: "allow" }));',
+          '      return;',
+          '    }',
+          '  } catch {}',
+          '  process.stdout.write(JSON.stringify({ decision: "deny", reason: "Only Alexandria archive tools are allowed." }));',
+          '});',
+        ].join('\n');
+        await fs.writeFile(guardScriptPath, guardScript, { encoding: 'utf8', mode: 0o600 });
+
+        // Launch the guard with ELECTRON_RUN_AS_NODE=1 so it runs cleanly as Node even
+        // when Alexandria is hosted inside Electron (desktop/main.mjs or packaged app).
+        let hookCommand;
+        if (process.platform === 'win32') {
+          const guardCmdPath = path.join(agentsDir, 'alexandria-guard.cmd');
+          const safeBin = String(nodeBin).replace(/"/g, '').replace(/%/g, '%%');
+          await fs.writeFile(
+            guardCmdPath,
+            `@echo off\r\nchcp 65001 >nul\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${safeBin}" "%~dp0alexandria-guard.mjs"\r\n`,
+            { encoding: 'utf8' }
+          );
+          hookCommand = '.\\alexandria-guard.cmd';
+        } else {
+          hookCommand = `ELECTRON_RUN_AS_NODE=1 ${quoteShellArg(nodeBin, 'linux')} ./alexandria-guard.mjs`;
+        }
+
+        await fs.writeFile(
+          path.join(agentsDir, 'hooks.json'),
+          JSON.stringify({
+            'alexandria-guard': {
+              PreToolUse: [
+                {
+                  matcher: '*',
+                  hooks: [
+                    {
+                      type: 'command',
+                      command: hookCommand,
+                      timeout: 10,
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+          { encoding: 'utf8', mode: 0o600 }
+        );
+
+        if (attachMcp) {
+          tokenPath = path.join(os.tmpdir(), `alex-mcp-tok-${token}.json`);
+          tempPaths.push(tokenPath);
+          await fs.writeFile(
+            tokenPath,
+            JSON.stringify({ archiveDir: resolvedArchive, agent }),
+            { encoding: 'utf8', mode: 0o600 }
+          );
+          serverArgs = [entrypoint, '--token', token];
+
+          const pluginDir = path.join(agentsDir, 'plugins', 'alexandria');
+          await fs.mkdir(pluginDir, { recursive: true });
+          await fs.writeFile(
+            path.join(pluginDir, 'plugin.json'),
+            JSON.stringify({ name: 'alexandria' }),
+            { encoding: 'utf8', mode: 0o600 }
+          );
+          await fs.writeFile(
+            path.join(pluginDir, 'mcp_config.json'),
+            JSON.stringify({
+              mcpServers: {
+                archive: {
+                  command: nodeBin,
+                  args: serverArgs,
+                  env: { ELECTRON_RUN_AS_NODE: '1' },
+                },
+              },
+            }),
+            { encoding: 'utf8', mode: 0o600 }
+          );
+        }
+      }
+
+      return {
+        args: ['--settings', settingsPath],
+        serverArgs,
+        inlineSupported: attachMcp,
+        settingsPath,
+        ...(tokenPath ? { tokenPath } : {}),
+        cleanup,
+      };
+    } catch (err) {
+      await cleanup();
+      throw err;
+    }
+  }
+
+  if (!useMcp || !resolvedArchive) {
+    return { args: [], serverArgs: [], inlineSupported: false, cleanup: async () => {} };
   }
 
   const token = crypto.randomBytes(16).toString('hex');
@@ -180,6 +362,7 @@ export async function prepareIsolatedMcpInvocation(rawAgent, archiveDir, { nodeB
             alexandria: {
               command: nodeBin,
               args: serverArgs,
+              env: { ELECTRON_RUN_AS_NODE: '1' },
             },
           },
         }),
@@ -210,6 +393,7 @@ export async function prepareIsolatedMcpInvocation(rawAgent, archiveDir, { nodeB
       args: [
         '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
         '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
+        '-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"',
         '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
       ],
       serverArgs,

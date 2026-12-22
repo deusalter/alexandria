@@ -144,7 +144,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
       const alpha = 1 - it / 220;
       for (let a = 0; a < ls.length; a++) for (let b = a + 1; b < ls.length; b++) {
         const la = ls[a], lb = ls[b];
-        let dx = lotX[lb] - lotX[la], dy = lotY[lb] - lotY[la]; let d = Math.hypot(dx, dy) + 1e-6; dx /= d; dy /= d;
+        let dx = lotX[lb] - lotX[la], dy = lotY[lb] - lotY[la]; let d = Math.sqrt(dx * dx + dy * dy) + 1e-6; dx /= d; dy /= d;
         const min = (lotR[la] + lotR[lb]) * 0.98;
         let f = 0;
         if (d < min) f = -(min - d) * 0.5;
@@ -194,7 +194,6 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   // the lot centres each cell is tethered to (bloom-local)
   const lcx = new Float64Array(N), lcy = new Float64Array(N);
   for (let i = 0; i < N; i++) { lcx[i] = lotX[lot[i]]; lcy[i] = lotY[lot[i]]; }
-  let rmaxAll = 0; for (let i = 0; i < N; i++) rmaxAll = Math.max(rmaxAll, rr[i]);
   // relax each bloom on its own: collision on true radii, springs on its relations, gravity to lot and bloom centre
   const intra = Array.from({ length: C }, () => []);
   for (let e = 0; e < E; e++) if (cl[src[e]] === cl[dst[e]]) intra[cl[src[e]]].push(e);
@@ -205,7 +204,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     relaxCells(ids, x, y, rr, area, 70, (it, alpha, fx, fy, idx) => {
       for (const e of intra[c]) {
         const a = src[e], b = dst[e];
-        const dx = x[b] - x[a], dy = y[b] - y[a]; const d = Math.hypot(dx, dy) + 1e-6;
+        const dx = x[b] - x[a], dy = y[b] - y[a]; const d = Math.sqrt(dx * dx + dy * dy) + 1e-6;
         const ideal = (rr[a] + rr[b]) * 1.02; if (d <= ideal) continue;
         const f = (lot[a] === lot[b] ? 0.05 : 0.012) * alpha * (d - ideal) / d;
         const wa = area[b] / (area[a] + area[b]), wb = 1 - wa;
@@ -217,8 +216,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
         fx[k] += (lcx[i] - x[i]) * kt - x[i] * 0.004 * alpha;
         fy[k] += (lcy[i] - y[i]) * kt - y[i] * 0.004 * alpha;
       }
-    }, rmaxAll, () => emit('drawing the cartoon'));
-    relaxCells(ids, x, y, rr, area, 12, null, rmaxAll);
+    }, () => emit('drawing the cartoon'));
+    relaxCells(ids, x, y, rr, area, 12, null);
     emit('drawing the cartoon', true);
     // bloom radius: what holds the cells, measured
     let R = 0; for (const i of ids) R = Math.max(R, Math.hypot(x[i], y[i]) + rr[i]);
@@ -247,7 +246,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     const alpha = 1 - it / 700;
     if (progress && it % 20 === 0) { for (let c = 0; c < C; c++) { offX[c] = cx[c] * 0.8; offY[c] = cy[c] * 0.8; } emit('packing the blooms'); }
     for (let a = 0; a < C; a++) for (let b = a + 1; b < C; b++) {
-      let dx = cx[b] - cx[a], dy = cy[b] - cy[a]; const d = Math.hypot(dx, dy) + 1e-6; dx /= d; dy /= d;
+      let dx = cx[b] - cx[a], dy = cy[b] - cy[a]; const d = Math.sqrt(dx * dx + dy * dy) + 1e-6; dx /= d; dy /= d;
       const min = clR[a] + clR[b] + gap;
       let f = 0;
       if (d < min) f = -(min - d) * 0.5;
@@ -270,8 +269,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   // blooms may now overlap at their ragged rims: settle the whole window, collision only
   { const all = Array.from({ length: N }, (_, i) => i);
     const pullK = 0.014;
-    relaxCells(all, x, y, rr, area, 60, (it, alpha, fx, fy) => { for (let i = 0; i < N; i++) { const c = cl[i]; fx[i] += (cx[c] - x[i]) * pullK * alpha; fy[i] += (cy[c] - y[i]) * pullK * alpha; } }, rmaxAll, () => emit('settling the window'));
-    relaxCells(all, x, y, rr, area, 24, null, rmaxAll, () => emit('settling the window')); }
+    relaxCells(all, x, y, rr, area, 60, (it, alpha, fx, fy) => { for (let i = 0; i < N; i++) { const c = cl[i]; fx[i] += (cx[c] - x[i]) * pullK * alpha; fy[i] += (cy[c] - y[i]) * pullK * alpha; } }, () => emit('settling the window'));
+    relaxCells(all, x, y, rr, area, 24, null, () => emit('settling the window')); }
   emit('settling the window', true);
   lap('layout');
 
@@ -326,51 +325,68 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     const head = new Int32Array(gw * gh).fill(-1), next = new Int32Array(S);
     for (let s = 0; s < S; s++) { const k = Math.floor((SX[s] - bx0) * inv) + gw * Math.floor((SY[s] - by0) * inv); next[s] = head[k]; head[k] = s; }
     siteGrid = { head, next, gw, gh, inv, x0: bx0, y0: by0, rmax };
+    // A few sites (the hubs) reach far; the rest only trouble their neighbours. The far ones are kept in a list, so that
+    // nobody has to look through the whole neighbourhood of a hub for them.
+    const rs = Array.from(SW, Math.sqrt).sort((a, b) => a - b)[Math.floor(S * 0.97)] || rmax;
+    const far = [], isFar = new Uint8Array(S);
+    for (let s = 0; s < S; s++) if (SW[s] > rs * rs) { isFar[s] = 1; far.push(s); }
+    const near = (xi, yi, q, visit) => {
+      const gx0 = Math.max(0, Math.floor((xi - q - bx0) * inv)), gx1 = Math.min(gw - 1, Math.floor((xi + q - bx0) * inv));
+      const gy0 = Math.max(0, Math.floor((yi - q - by0) * inv)), gy1 = Math.min(gh - 1, Math.floor((yi + q - by0) * inv));
+      for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) for (let j = head[gx + gw * gy]; j >= 0; j = next[j]) if (!isFar[j]) visit(j);
+    };
     // Legalise weights: no record may sit so deep inside a neighbour's power disc that its cell vanishes.
     // If the bisector to j would fall closer than a quarter of the way to j, j's weight is lowered.
     // (Area is then no longer exactly proportional to importance for those few crowded cells; said in NOTES.)
     for (let pass = 0; pass < 3; pass++) {
       let fixed = 0;
       for (let i = 0; i < N; i++) {
-        const xi = SX[i], yi = SY[i], wi = SW[i], q = Math.sqrt(wi) + rmax;
-        const gx0 = Math.max(0, Math.floor((xi - q - bx0) * inv)), gx1 = Math.min(gw - 1, Math.floor((xi + q - bx0) * inv));
-        const gy0 = Math.max(0, Math.floor((yi - q - by0) * inv)), gy1 = Math.min(gh - 1, Math.floor((yi + q - by0) * inv));
-        for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) for (let j = head[gx + gw * gy]; j >= 0; j = next[j]) {
-          if (j === i) continue;
+        const xi = SX[i], yi = SY[i], wi = SW[i];
+        const lower = (j) => {
+          if (j === i) return;
           const dx = SX[j] - xi, dy = SY[j] - yi, d2 = dx * dx + dy * dy;
-          if (d2 < 1e-12) continue;
+          if (d2 < 1e-12) return;
           if (d2 + wi - SW[j] < 0.5 * d2) { SW[j] = wi + 0.5 * d2; fixed++; }
-        }
+        };
+        near(xi, yi, rs * 1.4143, lower);   // farther than that a small site's disc cannot reach
+        for (const j of far) lower(j);
       }
       if (!fixed) break;
     }
     const candD = [], candJ = [];
     for (let i = 0; i < S; i++) {
       const xi = SX[i], yi = SY[i], wi = SW[i], ri = Math.sqrt(wi);
-      let poly = [bx0, by0, -1, bx1, by0, -1, bx1, by1, -1, bx0, by1, -1];
-      const q = ri + rmax + sv * 2.5;
-      const gx0 = Math.max(0, Math.floor((xi - q - bx0) * inv)), gx1 = Math.min(gw - 1, Math.floor((xi + q - bx0) * inv));
-      const gy0 = Math.max(0, Math.floor((yi - q - by0) * inv)), gy1 = Math.min(gh - 1, Math.floor((yi + q - by0) * inv));
-      candD.length = 0; candJ.length = 0;
-      for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) for (let j = head[gx + gw * gy]; j >= 0; j = next[j]) {
-        if (j === i) continue;
+      let poly, q = (ri + rs) * 1.45 + sv;
+      const consider = (j) => {
+        if (j === i) return;
         const dx = SX[j] - xi, dy = SY[j] - yi, d2 = dx * dx + dy * dy;
-        if (d2 < 1e-12) continue;
+        if (d2 < 1e-12) return;
         const d = Math.sqrt(d2);
         const tb = (d2 + wi - SW[j]) / (2 * d);        // distance from site i to the power bisector
-        candD.push(tb); candJ.push(j);
-      }
-      const ord = candJ.map((_, k) => k).sort((a, b) => candD[a] - candD[b]);
-      let reach = Infinity;
-      for (const k of ord) {
-        if (candD[k] > reach) break;
-        const j = candJ[k];
-        const ax = 2 * (SX[j] - xi), ay = 2 * (SY[j] - yi);
-        const b = SX[j] * SX[j] + SY[j] * SY[j] - xi * xi - yi * yi + wi - SW[j];
-        poly = clipPoly(poly, ax, ay, b, j);
-        if (poly.length === 0) break;
-        let m = 0; for (let v = 0; v < poly.length; v += 3) m = Math.max(m, Math.hypot(poly[v] - xi, poly[v + 1] - yi));
-        reach = m;
+        if (tb < q) { candD.push(tb); candJ.push(j); }
+      };
+      const cut = () => {
+        const ord = candJ.map((_, k) => k).sort((a, b) => candD[a] - candD[b]);
+        let reach = Infinity;
+        poly = [bx0, by0, -1, bx1, by0, -1, bx1, by1, -1, bx0, by1, -1];
+        for (const k of ord) {
+          if (candD[k] > reach) break;
+          const j = candJ[k];
+          const ax = 2 * (SX[j] - xi), ay = 2 * (SY[j] - yi);
+          const b = SX[j] * SX[j] + SY[j] * SY[j] - xi * xi - yi * yi + wi - SW[j];
+          poly = clipPoly(poly, ax, ay, b, j);
+          if (poly.length === 0) return 0;
+          let m = 0; for (let v = 0; v < poly.length; v += 3) { const dx = poly[v] - xi, dy = poly[v + 1] - yi; m = Math.max(m, dx * dx + dy * dy); }
+          reach = Math.sqrt(m);
+        }
+        return reach;
+      };
+      // first the sites close by and the far-reaching ones; wider only if the cell could still be cut from farther away
+      for (; ; q *= 1.5) {
+        candD.length = 0; candJ.length = 0;
+        near(xi, yi, q, consider); for (const j of far) consider(j);
+        const reach = cut();
+        if (reach <= (q * q + wi - rs * rs) / (2 * q) || q > bx1 - bx0 + by1 - by0) break;
       }
       polys[i] = poly;
     }
@@ -379,6 +395,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
 
   // ---------------------------------------------------------------- per-cell geometry: area, inscribed circle
   const cellArea = new Float64Array(S), incX = new Float64Array(S), incY = new Float64Array(S), incR = new Float64Array(S);
+  const na = [], nb = [], nc = [], dirX = [], dirY = [];
+  for (let dd = 0; dd < 8; dd++) { dirX.push(Math.cos(dd * Math.PI / 4)); dirY.push(Math.sin(dd * Math.PI / 4)); }
   for (let i = 0; i < S; i++) {
     const p = polys[i]; const m = p.length / 3;
     if (m < 3) { incX[i] = SX[i]; incY[i] = SY[i]; incR[i] = 0; continue; }
@@ -386,11 +404,15 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     for (let k = 0; k < m; k++) { const k2 = (k + 1) % m; const cr = p[k * 3] * p[k2 * 3 + 1] - p[k2 * 3] * p[k * 3 + 1]; a2 += cr; gx += (p[k * 3] + p[k2 * 3]) * cr; gy += (p[k * 3 + 1] + p[k2 * 3 + 1]) * cr; }
     cellArea[i] = Math.abs(a2) / 2;
     let px = gx / (3 * a2), py = gy / (3 * a2);
-    const f = (qx, qy) => { let mn = Infinity; for (let k = 0; k < m; k++) { const k2 = (k + 1) % m; const ax = p[k * 3], ay = p[k * 3 + 1], bx = p[k2 * 3], by = p[k2 * 3 + 1]; const len = Math.hypot(bx - ax, by - ay) || 1e-9; const d = ((bx - ax) * (qy - ay) - (by - ay) * (qx - ax)) / len; if (d < mn) mn = d; } return mn; };
+    for (let k = 0; k < m; k++) {   // the distance to each edge is na·x + nb·y + nc
+      const k2 = (k + 1) % m, ax = p[k * 3], ay = p[k * 3 + 1], ex = p[k2 * 3] - ax, ey = p[k2 * 3 + 1] - ay, len = Math.sqrt(ex * ex + ey * ey) || 1e-9;
+      na[k] = -ey / len; nb[k] = ex / len; nc[k] = (ey * ax - ex * ay) / len;
+    }
+    const f = (qx, qy) => { let mn = Infinity; for (let k = 0; k < m; k++) { const d = na[k] * qx + nb[k] * qy + nc[k]; if (d < mn) mn = d; } return mn; };
     let best = f(px, py), step = Math.sqrt(cellArea[i]) * 0.25;
     for (let it = 0; it < 26; it++) {
       let moved = false;
-      for (let dd = 0; dd < 8; dd++) { const an = dd * Math.PI / 4; const qx = px + Math.cos(an) * step, qy = py + Math.sin(an) * step; const v = f(qx, qy); if (v > best) { best = v; px = qx; py = qy; moved = true; } }
+      for (let dd = 0; dd < 8; dd++) { const qx = px + dirX[dd] * step, qy = py + dirY[dd] * step; const v = f(qx, qy); if (v > best) { best = v; px = qx; py = qy; moved = true; } }
       if (!moved) step *= 0.5;
     }
     incX[i] = px; incY[i] = py; incR[i] = Math.max(0, best);
@@ -595,7 +617,7 @@ export function routeFrom(W, sourceCell, targets, opts = {}) {
 }
 
 // Collision relaxation on true radii over a subset of cells (uniform grid), with an optional extra force.
-function relaxCells(ids, x, y, rr, area, iters, extra, rmax, tick) {
+function relaxCells(ids, x, y, rr, area, iters, extra, tick) {
   const M = ids.length; if (!M) return;
   const idx = new Int32Array(x.length).fill(-1); ids.forEach((i, k) => { idx[i] = k; });
   let mean = 0; for (const i of ids) mean += rr[i]; mean /= M;
@@ -612,11 +634,11 @@ function relaxCells(ids, x, y, rr, area, iters, extra, rmax, tick) {
     for (let k = 0; k < M; k++) {
       const i = ids[k];
       const gx = Math.floor((x[i] - minx) * inv), gy = Math.floor((y[i] - miny) * inv);
-      const rc = Math.ceil((rr[i] + rmax) / cell);
+      const ri = rr[i], rc = Math.ceil(2 * ri / cell);   // the larger of two looks for the smaller
       for (let yy = Math.max(0, gy - rc); yy <= Math.min(gh - 1, gy + rc); yy++) for (let xx = Math.max(0, gx - rc); xx <= Math.min(gw - 1, gx + rc); xx++) {
         for (let q = head[xx + gw * yy]; q >= 0; q = next[q]) {
-          if (q <= k) continue;
           const j = ids[q];
+          if (rr[j] > ri || (rr[j] === ri && q <= k)) continue;
           const dx = x[j] - x[i], dy = y[j] - y[i]; const min = rr[i] + rr[j];
           const d2 = dx * dx + dy * dy; if (d2 >= min * min) continue;
           let d = Math.sqrt(d2); let ux = dx / (d || 1), uy = dy / (d || 1); if (d < 1e-6) { ux = Math.cos(k + q); uy = Math.sin(k + q); d = 0; }

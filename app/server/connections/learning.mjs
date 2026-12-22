@@ -22,19 +22,19 @@ function ratioWeight(pos, neg, { min = 0.4, max = 1.8, prior = 2 } = {}) {
   return Math.round(clamp(min + (max - min) * rate, min, max) * 1000) / 1000;
 }
 
-function metadataFromDiscovery(d, archive) {
+function metadataFromDiscovery(d, archive, archiveDir = null) {
   const nodes = Array.isArray(d?.nodes) ? d.nodes : [];
   const provenances = [];
   const workIds = [];
   const sourceRefs = [];
   const refs = [];
-  const verified = archive ? verifyDiscoveryNodesInArchive(archive, d) : { valid: false, resolved: [] };
+  const verified = (archive || archiveDir) ? verifyDiscoveryNodesInArchive(archive, d, archiveDir) : { valid: false, resolved: [] };
   const allResolved = verified.valid;
   for (let i = 0; i < Math.min(2, nodes.length); i++) {
     const n = nodes[i];
     if (!n?.ref) continue;
     refs.push(n.ref);
-    const resolved = verified.resolved[i] || (archive ? resolveArchiveRefText(archive, n.ref) : null);
+    const resolved = verified.resolved[i] || ((archive || archiveDir) ? resolveArchiveRefText(archive, n.ref, archiveDir) : null);
     if (resolved?.provenance) provenances.push(resolved.provenance);
     const wid = resolved?.sourceWorkId || resolved?.workId;
     if (wid) workIds.push(wid);
@@ -157,7 +157,7 @@ export async function buildLearningProfile(archiveDir, { archive = null, include
 
     const signal = d?.signal || fb?.signal || null;
     const meta = d
-      ? metadataFromDiscovery(d, archive)
+      ? metadataFromDiscovery(d, archive, archiveDir)
       : { refs: [], provenances: fb?.provenances || [], workIds: fb?.workIds || [], sourceRefs: [], allResolved: false };
     const provenances = meta.provenances.length >= 2 ? meta.provenances : (fb?.provenances || []);
     const workIds = [...new Set([...(meta.workIds || []), ...(fb?.workIds || [])].filter(Boolean))];

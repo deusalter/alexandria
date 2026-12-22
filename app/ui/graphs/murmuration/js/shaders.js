@@ -177,7 +177,7 @@ void main(){
   } else {
     vec2 fl = flightPos(c, H.zw, uTime - M2.y);
     target = mix(fl, H.xy, s);
-    om = mix(om, 3.3, s);
+    om = mix(om, F.g > 0.5 ? 9.0 : 3.3, s);
   }
   vec2 origin = uOrigin + (vec2(hh(seed * 7.0), hh(seed * 11.0)) - 0.5) * vec2(1400.0, 700.0);
   target = mix(origin, target, C7.y);
@@ -192,7 +192,7 @@ void main(){
   float sp = length(v); if (sp > 1500.0) v *= 1500.0 / sp;
   p += v * uDt;
   if (kind == 2 && R.z < R0.z) { p = R.xy; v = vec2(0.0); }
-  if (kind != 2 && s >= 0.999 && length(p - H.xy) < 0.75) { p = mix(p, H.xy, 0.35); v *= 0.5; }
+  if (kind != 2 && s >= 0.999 && length(p - H.xy) < 1.5) { p = mix(p, H.xy, 0.5); v *= 0.4; }
   o = vec4(p, v);
 }`;
 
@@ -214,7 +214,7 @@ export const BIRD_VS = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 layout(location=0) in vec2 aCorner;
 uniform sampler2D uState, uHome, uMeta, uMeta2, uFocus;
-uniform int uTexW, uNTexW, uSel, uHov;
+uniform int uTexW, uNTexW, uSel, uSel2, uHov;
 uniform vec2 uCenter, uViewport;
 uniform float uZoom, uZ0, uDpr, uTime, uDeco, uFocusOn, uNight, uGlint, uVpScale, uMist, uAurora;
 out vec2 vQ; out float vLand, vBird, vNode, vFlap, vA, vRing, vGlow, vGild; out vec3 vInk; flat out int vShape;
@@ -311,7 +311,8 @@ void main(){
   }
   ink *= mix(aerial * inkMul, vec3(1.0), land);
   if (uFocusOn > 0.5) a *= F.r < 0.3 ? 0.2 : 1.0;
-  float ring = (i == uSel) ? 1.0 : (i == uHov ? 0.55 : 0.0);
+  float ring = (i == uSel || i == uSel2) ? 1.0 : (i == uHov ? 0.55 : 0.0);
+  if (kind == 0 && uFocusOn > 0.5) { if (ring > 0.9) node = max(node, 4.2 * uDpr); else if (F.r > 0.85) node = max(node, 3.0 * uDpr); }
   float Rq = kind == 0 ? max(bird * 0.62, node + (ring > 0.0 || shape == 1 ? 7.5 * uDpr : 1.5)) + 1.0 : (kind == 2 ? bird * (shape == 4 ? 2.15 : 1.25) : bird * 0.62) + 1.0;
   if (glow > 0.001) Rq = max(Rq, (node * 0.75 + 0.8 * uDpr) * 3.2);
   vec2 px = (p - uCenter) * uZoom;
@@ -424,7 +425,8 @@ void main(){
   if (uFocusOn > 0.5) {
     bool inc = aSel > 0.5;
     g = inc ? 1.0 : g * 0.08;
-    if (inc) w *= 1.4;
+    if (inc) w *= aSel > 1.5 ? 2.0 : 1.4;
+    if (aSel > 1.5) w = max(w, 1.8 * uDpr);
   }
   float a = la * lb * g;
   if (a < 0.003) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -446,10 +448,11 @@ void main(){
   float diag = length(uViewport);
   // across roosts and flocks a single relation is drawn only while it is short on screen: it joins
   // neighbours; longer ties are carried by the bands (and always by the selected bird's own lines)
-  if (level >= 1 && !(uFocusOn > 0.5 && aSel > 0.5)) a *= 1.0 - smoothstep(0.16 * diag, 0.3 * diag, len);
+  if (uFocusOn > 0.5 && aSel > 1.5) ;
+  else if (level >= 1 && !(uFocusOn > 0.5 && aSel > 0.5)) a *= 1.0 - smoothstep(0.16 * diag, 0.3 * diag, len);
   else a *= 1.0 - smoothstep(0.75 * diag, 1.6 * diag, len);
   vA = a * fade;
-  vInk = kind == 8 ? INK_BRIDGE : provInk(prov) * 0.8;
+  vInk = kind == 8 ? INK_BRIDGE : provInk(prov) * (aSel > 1.5 ? 1.0 : 0.8);
   gl_Position = vec4(p * 2.0 / uViewport, 0.0, 1.0);
 }`;
 
@@ -602,6 +605,7 @@ export const COMPOSITE_FS = `#version 300 es
 precision highp float;
 in vec2 vUv; out vec4 o;
 uniform sampler2D uSky, uAbs;
+uniform highp int uOne;   // always 1 (../../programs.js)
 uniform float uTime, uGrain, uFlat, uNight, uCloud, uHaze, uWind, uWater, uGlint, uLights, uMist, uAurora;
 uniform vec2 uRes;
 uniform vec3 uWB, uSun, uSkyTop, uSkyLow, uCloudWarm, uWaterDeep, uGlintCol;
@@ -616,7 +620,7 @@ float fbm1(float x){ return 0.5 * vn1(x) + 0.27 * vn1(x * 2.13 + 5.0) + 0.14 * v
 float h2(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
-float fbm2(vec2 p){ float s = 0.0, a = 0.5; for (int k = 0; k < 5; k++) { s += a * vn2(p); p = p * 2.03 + vec2(17.1, 5.3); a *= 0.5; } return s; }
+float fbm2(vec2 p){ float s = 0.0, a = 0.5; for (int k = 0; k < 5 * uOne; k++) { s += a * vn2(p); p = p * 2.03 + vec2(17.1, 5.3); a *= 0.5; } return s; }
 vec2 uvOf(vec3 rd){ float f = dot(rd, uFwd); return vec2(dot(rd, uRight) / (f * uTanH * uAspect), dot(rd, uUp) / (f * uTanH)) * 0.5 + 0.5; }
 // the sky above the water for any ray at or above the horizon: twilight scattering, crepuscular fan, aurora curtains, layered clouds, sea-haar & three distant hill ridges
 vec3 skyLand(vec3 rd, float pxEl, out float landM){
@@ -757,25 +761,28 @@ void main(){
   vec4 Ab = texture(uAbs, vUv);
   vec3 T = exp(-Ab.rgb);
   float emis = Ab.a;
-  if (rd.y >= 0.0 || uWater < 0.5) {
-    vec3 r2 = rd; if (uWater < 0.5) r2.y = max(r2.y, 0.0);
-    scene = skyLand(r2, pxEl, lm);
-  } else {
-    // the water: a deep, luminous rippled mirror reflecting the twilight sky, aurora/clouds, shore, sun-path and flocks
-    float hUv = clamp(uvOf(normalize(vec3(rd.x, 0.0, rd.z))).y, 0.02, 0.95);
-    float wFrac = clamp((hUv - vUv.y) / max(hUv, 0.01), 0.0, 1.0);
+  // the water is a deep, luminous rippled mirror of the twilight sky, aurora, clouds, shore, sun-path and flocks: both
+  // look at the sky along one ray, in one place, so that it is compiled once
+  bool water = rd.y < 0.0 && uWater >= 0.5;
+  vec3 ray = rd; if (uWater < 0.5) ray.y = max(ray.y, 0.0);
+  float hUv = 0.5, wFrac = 0.0, fineRipple = 0.0; vec2 g = vec2(0.0);
+  if (water) {
+    hUv = clamp(uvOf(normalize(vec3(rd.x, 0.0, rd.z))).y, 0.02, 0.95);
+    wFrac = clamp((hUv - vUv.y) / max(hUv, 0.01), 0.0, 1.0);
     float dn = 1.0 / max(-rd.y, 0.004);
     vec2 wp = rd.xz * dn;
     float t = uTime * (0.20 + 0.64 * uWind);
     // anisotropic horizontal wavelets + swell
-    vec2 g = vec2(fbm2(wp * vec2(0.65, 3.4) + vec2(t * 0.22, t)) - 0.5,
+    g = vec2(fbm2(wp * vec2(0.65, 3.4) + vec2(t * 0.22, t)) - 0.5,
                   fbm2(wp * vec2(1.10, 4.8) - vec2(0.0, t * 0.74) + 9.0) - 0.5);
-    float fineRipple = vn2(wp * vec2(2.8, 15.0) + vec2(t * 0.42, -t * 1.15)) - 0.5;
+    fineRipple = vn2(wp * vec2(2.8, 15.0) + vec2(t * 0.42, -t * 1.15)) - 0.5;
     float rough = 0.007 + 0.023 * uWind;
     // sweep reflected elevation higher across the water band so clouds, aurora & dusk zenith mirror cleanly
     float reflY = mix(-rd.y, -rd.y * 2.55 + 0.028 * wFrac, smoothstep(0.0, 0.62, wFrac));
-    vec3 rm = normalize(vec3(rd.x + g.x * rough * 2.1, reflY + (abs(g.y) + abs(fineRipple) * 0.35) * rough * 1.4, rd.z));
-    scene = skyLand(rm, pxEl * 2.4, lm);
+    ray = normalize(vec3(rd.x + g.x * rough * 2.1, reflY + (abs(g.y) + abs(fineRipple) * 0.35) * rough * 1.4, rd.z));
+  }
+  scene = skyLand(ray, water ? pxEl * 2.4 : pxEl, lm);
+  if (water) {
     float fres = 0.12 + 0.88 * pow(1.0 - clamp(-rd.y * 1.38 + abs(g.y) * 0.025, 0.0, 1.0), 3.1);
     vec3 deep = uWaterDeep + scene * mix(0.14, 0.34, uMist);
     scene = mix(deep, scene * 0.94, clamp(fres * mix(1.02, 1.12, uMist), 0.0, 0.94));

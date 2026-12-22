@@ -329,7 +329,11 @@ body.hosted #commission,
 body.hosted #brief,
 body.hosted #proposal,
 body.hosted #flash,
+body.hosted #tip .k,
+body.hosted #book,
+body.hosted #search,
 body.hosted #vscale,
+body.hosted #loading,
 body.hosted #cartouche { display: none !important; }
 body.hosted #labels { clip-path: none; }
 @media (prefers-reduced-motion: reduce) { #proposal, #errata, #legend, #commission, #book, .lb { transition-duration: .01s !important; } }
@@ -337,6 +341,7 @@ body.hosted #labels { clip-path: none; }
 </head>
 <body>
 <canvas id="gl"></canvas>
+<script type="module" async src="./js/gl.js"></script>
 <div id="labels"></div>
 <div id="margin"></div>
 <div id="neat"></div>

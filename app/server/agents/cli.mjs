@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { buildInvocationMcpConfig, prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
+import { getArchiveSensitivity } from '../memory/privacy.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -12,6 +13,85 @@ export const AGENT_DISPLAY_NAME = {
   codex: 'Codex',
   antigravity: 'Antigravity',
 };
+
+/**
+ * Honest per-agent filesystem isolation capabilities verified against the installed CLIs.
+ * Agents whose CLI cannot disable local file reading are marked `canReadLocalFiles: true`
+ * and blocked by default on archives with exclusions or Obsidian imports until opted in.
+ */
+export const AGENT_ISOLATION = {
+  claude: {
+    isolated: true,
+    canReadLocalFiles: false,
+    isolationNote: null,
+  },
+  codex: {
+    isolated: true,
+    canReadLocalFiles: false,
+    isolationNote: null,
+  },
+  antigravity: {
+    isolated: true,
+    canReadLocalFiles: false,
+    isolationNote: null,
+  },
+};
+
+const isolationOverrides = new Map();
+
+export function setAgentIsolationOverride(rawAgent, override) {
+  const id = normalizeAgentId(rawAgent);
+  if (!id) return;
+  if (!override) isolationOverrides.delete(id);
+  else isolationOverrides.set(id, { ...override });
+}
+
+export function resetAgentIsolationOverrides() {
+  isolationOverrides.clear();
+}
+
+export function getAgentIsolation(rawAgent) {
+  const id = normalizeAgentId(rawAgent);
+  if (id && isolationOverrides.has(id)) {
+    return isolationOverrides.get(id);
+  }
+  return (id && AGENT_ISOLATION[id]) || {
+    isolated: false,
+    canReadLocalFiles: true,
+    isolationNote: 'Can read other files on this computer.',
+  };
+}
+
+/**
+ * Enforce that an agent which can read other files on this computer is NOT run on an archive
+ * with excluded items or Obsidian imports unless the person explicitly allowed that agent.
+ */
+export async function assertAgentAllowedOnArchive(archiveDir, rawAgent) {
+  const agent = normalizeAgentId(rawAgent);
+  if (!agent) {
+    const err = new Error('Invalid agent. Expected claude, codex, or antigravity.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const iso = getAgentIsolation(agent);
+  if (!iso.canReadLocalFiles || !archiveDir) {
+    return { allowed: true, isolated: iso.isolated, canReadLocalFiles: iso.canReadLocalFiles };
+  }
+  const sensitivity = await getArchiveSensitivity(archiveDir);
+  if (!sensitivity.sensitive) {
+    return { allowed: true, isolated: false, canReadLocalFiles: true };
+  }
+  if (sensitivity.allowedUnisolatedAgents.includes(agent)) {
+    return { allowed: true, isolated: false, canReadLocalFiles: true, optedIn: true };
+  }
+  const name = AGENT_DISPLAY_NAME[agent] || agent;
+  const err = new Error(
+    `${name} can read other files on this computer and is off for archives with private items or Obsidian imports until you allow it.`
+  );
+  err.statusCode = 403;
+  err.errorCode = 'unisolated_agent_blocked';
+  throw err;
+}
 
 const LOGIN_HINT = {
   claude: 'Run "claude" in a terminal to sign in, then try again.',
@@ -91,6 +171,13 @@ export function killProcessTree(child) {
   }
 }
 
+function isElectronExecPath(executable) {
+  if (!process.versions || !process.versions.electron || !executable || !process.execPath) return false;
+  const a = path.resolve(String(executable));
+  const b = path.resolve(String(process.execPath));
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
   return new Promise((resolve) => {
     let stdout = '';
@@ -100,7 +187,11 @@ function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
 
     let child;
     try {
+      const env = isElectronExecPath(executable)
+        ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+        : process.env;
       child = spawn(executable, args, {
+        env,
         shell: false,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -281,9 +372,31 @@ export async function probeAllAgents(force = false) {
   return probeInFlight;
 }
 
-export async function listAgents() {
-  const results = await probeAllAgents(false);
-  return results.map(({ id, installed, version }) => ({ id, installed, version }));
+export async function listAgents(archiveDir = null) {
+  const [results, sensitivity] = await Promise.all([
+    probeAllAgents(false),
+    archiveDir ? getArchiveSensitivity(archiveDir) : Promise.resolve(null),
+  ]);
+  const allowedList = sensitivity?.allowedUnisolatedAgents || [];
+  return results.map(({ id, installed, version }) => {
+    const iso = getAgentIsolation(id);
+    const optedIn = !iso.canReadLocalFiles || allowedList.includes(id);
+    const blockedOnArchive = Boolean(iso.canReadLocalFiles && sensitivity?.sensitive && !optedIn);
+    const name = AGENT_DISPLAY_NAME[id] || id;
+    return {
+      id,
+      installed,
+      version,
+      isolated: iso.isolated,
+      canReadLocalFiles: iso.canReadLocalFiles,
+      isolationNote: iso.isolationNote,
+      allowedOnPrivateArchive: optedIn,
+      blockedOnArchive,
+      blockedReason: blockedOnArchive
+        ? `${name} can read other files on this computer and is off for archives with private items or Obsidian imports until you allow it.`
+        : null,
+    };
+  });
 }
 
 /**
@@ -336,6 +449,13 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     return {
       code: 'offline',
       message: `Could not reach ${name}. Check your internet connection and try again.`,
+    };
+  }
+
+  if (/(headless mode cannot prompt|jetski:\s*no output produced|required the ["']?\w+["']? permission)/i.test(combined)) {
+    return {
+      code: 'tool_blocked',
+      message: `${name} tried to use a restricted tool and stopped without answering. Try asking again or choose another agent.`,
     };
   }
 
@@ -462,6 +582,7 @@ export function buildAgentInvocation(
       ...bin.prefixArgs,
       '--mode', 'plan',
       '--sandbox',
+      '--disable-slash-commands',
       '--output-format', 'stream-json',
       ...effectiveMcpArgs,
       `-p=${fullPrompt}`,
@@ -598,6 +719,10 @@ export async function streamAgentReply({
   runner = null,
   bin = null,
 }) {
+  if (archiveDir) {
+    await assertAgentAllowedOnArchive(archiveDir, agent);
+  }
+
   const activeRunner = typeof runner === 'function' ? runner : customRunner;
 
   if (activeRunner) {
@@ -688,8 +813,11 @@ export async function streamAgentReply({
   let mcpSession = null;
 
   try {
-    if (useMcp && resolvedArchiveDir) {
-      mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir);
+    if ((useMcp && resolvedArchiveDir) || agent === 'antigravity') {
+      mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir, {
+        workDir: emptyWorkDir,
+        useMcp: Boolean(useMcp && resolvedArchiveDir),
+      });
     }
 
     const invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {
@@ -717,6 +845,9 @@ export async function streamAgentReply({
     }
 
     const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
+    if (isElectronExecPath(invocation.executable)) {
+      childEnv.ELECTRON_RUN_AS_NODE = '1';
+    }
 
     return await new Promise((resolve, reject) => {
       if (signal?.aborted) {

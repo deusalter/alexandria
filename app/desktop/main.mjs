@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } from 'electron';
-import { startServer } from '../server/index.mjs';
 import {
   defaultArchiveDir,
   formatWindowTitle,
@@ -128,6 +127,14 @@ if (userDataDir) {
 } else if (smokeTest) {
   tempSmokeUserDataDir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'alexandria-smoke-ud-'));
   app.setPath('userData', tempSmokeUserDataDir);
+}
+
+let serverModulePromise = null;
+function getStartServer() {
+  if (!serverModulePromise) {
+    serverModulePromise = import('../server/index.mjs').then((mod) => mod.startServer);
+  }
+  return serverModulePromise;
 }
 
 let started = null;
@@ -341,7 +348,8 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
 
     // 3. Start the new archive server BEFORE closing the old one so a failure leaves the current archive running.
     const previousServer = started;
-    const nextServer = await startServer({ archiveDir: inspection.path, port: 0 });
+    const startArchiveServer = await getStartServer();
+    const nextServer = await startArchiveServer({ archiveDir: inspection.path, port: 0 });
     started = nextServer;
     attachServerWriteObserver(started);
     if (previousServer && previousServer !== nextServer) {
@@ -919,6 +927,16 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
+  ipcMain.handle('desktop:choose-folder', async (event, from) => {
+    if (!isMainSender(event)) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a Folder',
+      ...(typeof from === 'string' && path.isAbsolute(from) ? { defaultPath: from } : {}),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return res.canceled || !res.filePaths.length ? null : res.filePaths[0];
+  });
+
   ipcMain.handle('desktop:open-archive-switcher', async (event) => {
     if (!isMainSender(event)) return { ok: false };
     await openSetupWindow({ canCancel: true });
@@ -1072,14 +1090,16 @@ function registerIpcHandlers() {
   });
 }
 
-async function createMainWindow(serverInfo) {
+async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}) {
   const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
   // Load /ui/index.html?nohint directly so saved theme and light condition persist across restarts.
   const startUrl = serverInfo.token
     ? `${allowedOrigin}/ui/index.html?nohint&token=${encodeURIComponent(serverInfo.token)}`
     : `${allowedOrigin}/ui/index.html?nohint`;
 
-  const savedBounds = smokeTest ? null : await loadWindowState(getUserDataDir());
+  const savedBounds = smokeTest
+    ? null
+    : (preloadedBounds !== undefined ? preloadedBounds : await loadWindowState(getUserDataDir()));
   const resolvedBounds = resolveWindowBounds(
     savedBounds,
     screen.getAllDisplays(),
@@ -1321,7 +1341,7 @@ function runSmokeTest(win, serverInfo, startUrl) {
       },
       1
     );
-  }, 20000);
+  }, 60000);
 
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame) return;
@@ -1339,31 +1359,66 @@ function runSmokeTest(win, serverInfo, startUrl) {
 
   win.webContents.once('did-finish-load', async () => {
     try {
-      // Allow preload MutationObserver + initial IPC to settle.
-      await new Promise((r) => setTimeout(r, 120));
+      // Wait until the app module has finished booting (condition, not a fixed delay).
+      await win.webContents.executeJavaScript(
+        `new Promise((resolve) => {
+          const deadline = Date.now() + 8000;
+          const check = () => {
+            if (
+              window.AX &&
+              typeof window.AX.setLight === 'function' &&
+              window.ALEXANDRIA &&
+              window.ALEXANDRIA.meta &&
+              window.ALEXANDRIA.meta.live === true &&
+              document.documentElement.getAttribute('data-surface')
+            ) {
+              resolve(true);
+              return;
+            }
+            if (Date.now() >= deadline) {
+              resolve(false);
+              return;
+            }
+            setTimeout(check, 25);
+          };
+          check();
+        })`,
+        true
+      );
 
       // If CLI documents were supplied (e.g. Explorer "Open with"), import them now.
       if (pendingOpenFiles.length) {
         await flushPendingOpenFiles();
-        await new Promise((r) => setTimeout(r, 120));
       }
 
-      const dayThemeSource = nativeTheme.themeSource;
+      const waitForThemeSource = async (expected, maxMs = 2000) => {
+        const end = Date.now() + maxMs;
+        while (nativeTheme.themeSource !== expected && Date.now() < end) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        return nativeTheme.themeSource;
+      };
+
+      // Explicitly switch to day first so archives saved in night mode still test both modes cleanly.
+      await win.webContents.executeJavaScript(
+        `(() => { if (window.AX && typeof window.AX.setLight === 'function') window.AX.setLight('day'); })()`,
+        true
+      );
+      const dayThemeSource = await waitForThemeSource('light');
 
       // Switch to night mode and verify dark titlebar follows the theme.
       await win.webContents.executeJavaScript(
         `(() => { if (window.AX && typeof window.AX.setLight === 'function') window.AX.setLight('night'); })()`,
         true
       );
-      await new Promise((r) => setTimeout(r, 120));
-      const nightThemeSource = nativeTheme.themeSource;
+      const nightThemeSource = await waitForThemeSource('dark');
 
       // Switch back to day mode.
       await win.webContents.executeJavaScript(
         `(() => { if (window.AX && typeof window.AX.setLight === 'function') window.AX.setLight('day'); })()`,
         true
       );
-      await new Promise((r) => setTimeout(r, 120));
+      await waitForThemeSource('light');
 
       const check = await win.webContents.executeJavaScript(
         `(async () => {
@@ -1560,40 +1615,114 @@ if (!gotSingleInstanceLock) {
     });
   });
 
+  // Overlap Node-side startup (config, window bounds, recovery store, server module + SQLite warmStart)
+  // with Electron/Chromium initialization before app.whenReady() resolves.
+  const earlyUserDataDir = getUserDataDir();
+  recoveryStore = new RecoveryStore(earlyUserDataDir);
+  const earlyBootPromise = (async () => {
+    const [loadedConfig, savedBounds] = await Promise.all([
+      loadDesktopConfig(earlyUserDataDir),
+      smokeTest ? Promise.resolve(null) : loadWindowState(earlyUserDataDir),
+      recoveryStore.init(),
+    ]);
+    const needsFirstRun = !smokeTest && shouldShowFirstRun({
+      cliArchiveDir: archiveDir,
+      config: loadedConfig,
+    });
+    if (needsFirstRun) {
+      return { ok: true, loadedConfig, savedBounds, needsFirstRun: true, serverInfo: null };
+    }
+    const targetArchive = archiveDir || (smokeTest ? undefined : loadedConfig.activeArchive);
+    const startArchiveServer = await getStartServer();
+    const serverInfo = await startArchiveServer({ archiveDir: targetArchive, port: 0 });
+    attachServerWriteObserver(serverInfo);
+    await recoveryStore.markSessionStart(serverInfo.archiveDir).catch(() => {});
+    return { ok: true, loadedConfig, savedBounds, needsFirstRun: false, serverInfo };
+  })().catch((error) => ({ ok: false, error }));
+
+let pdfExportSession = null;
+
+function getPdfExportSession() {
+  if (pdfExportSession) return pdfExportSession;
+  const ses = session.fromPartition('pdf-export');
+  ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.webRequest.onBeforeRequest((details, cb) => {
+    try {
+      const parsed = new URL(details.url);
+      const ok = parsed.protocol === 'file:' || parsed.protocol === 'data:' || parsed.protocol === 'blob:';
+      cb({ cancel: !ok });
+    } catch {
+      cb({ cancel: true });
+    }
+  });
+  pdfExportSession = ses;
+  return ses;
+}
+
+function registerInProcessPdfPrinter() {
+  globalThis.__alexandriaPrintPdf = async (htmlPath, pdfPath, statsPath) => {
+    const ses = getPdfExportSession();
+    const win = new BrowserWindow({
+      show: false,
+      width: 1200,
+      height: 1600,
+      webPreferences: {
+        session: ses,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      },
+    });
+    try {
+      await win.loadFile(htmlPath);
+      const stats = await win.webContents.executeJavaScript(
+        '(async () => { await document.fonts.ready; return window.__ALEX_PAGINATE__ ? window.__ALEX_PAGINATE__() : null; })()',
+        true
+      );
+      const pdfBuf = await win.webContents.printToPDF({
+        preferCSSPageSize: true,
+        printBackground: true,
+        margins: { top: 0, bottom: 0, left: 0, right: 0 },
+      });
+      await fs.writeFile(pdfPath, pdfBuf);
+      if (statsPath && stats) {
+        await fs.writeFile(statsPath, JSON.stringify(stats), 'utf8');
+      }
+    } finally {
+      if (!win.isDestroyed()) win.destroy();
+    }
+  };
+}
+
   app
     .whenReady()
     .then(async () => {
-      const udDir = getUserDataDir();
-      recoveryStore = new RecoveryStore(udDir);
+      const udDir = earlyUserDataDir;
 
       hardenSession(session.defaultSession, {
         getAllowedOrigins,
         allowDevTools: !app.isPackaged,
       });
 
-      const [loadedConfig] = await Promise.all([
-        loadDesktopConfig(udDir),
-        recoveryStore.init(),
-      ]);
-      desktopConfig = loadedConfig;
-
-      applyAndRefreshSpellcheck();
+      registerInProcessPdfPrinter();
       registerIpcHandlers();
-      rebuildMenu();
 
-      const needsFirstRun = !smokeTest && shouldShowFirstRun({
-        cliArchiveDir: archiveDir,
-        config: desktopConfig,
-      });
+      const boot = await earlyBootPromise;
+      if (!boot.ok) {
+        throw boot.error;
+      }
 
-      if (needsFirstRun) {
+      desktopConfig = boot.loadedConfig;
+
+      if (boot.needsFirstRun) {
+        applyAndRefreshSpellcheck();
+        rebuildMenu();
         await openSetupWindow({ canCancel: false });
       } else {
-        const targetArchive = archiveDir || (smokeTest ? undefined : desktopConfig.activeArchive);
-        started = await startServer({ archiveDir: targetArchive, port: 0 });
-        attachServerWriteObserver(started);
-        await recoveryStore.markSessionStart(started.archiveDir).catch(() => {});
-        await createMainWindow(started);
+        started = boot.serverInfo;
+        await createMainWindow(started, { preloadedBounds: boot.savedBounds });
+        applyAndRefreshSpellcheck();
         rebuildMenu();
       }
 

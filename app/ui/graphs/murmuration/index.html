@@ -262,7 +262,7 @@ body.embed #arr-mark { left: 20px; top: 16px; }
 body.embed #score { right: 18px; bottom: 20px; }
 body.embed #score.wide { top: 18px; bottom: 20px; right: 18px; }
 /* hosted mode (?embed=1&hosted=1): inside the app shell; no graph chrome of our own — only the picture, labels and in-picture marks */
-body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #score, body.hosted #conduct, body.hosted #proposal, body.hosted #toast { display: none !important; }
+body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #score, body.hosted #conduct, body.hosted #proposal, body.hosted #toast, body.hosted #detail, body.hosted #page, body.hosted #search { display: none !important; }
 @media (max-width: 1050px) {
   #score { width: min(360px, calc(100vw - 32px)); right: 16px; bottom: 44px; }
   #score.wide { top: 16px; bottom: 44px; right: 16px; width: min(500px, calc(100vw - 32px)); }
@@ -277,6 +277,7 @@ body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #s
 </head>
 <body>
 <canvas id="gl"></canvas>
+<script type="module" async src="js/early.js"></script>
 <canvas id="notation"></canvas>
 <div id="captions"></div>
 <div id="labels"></div>

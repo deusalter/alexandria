@@ -20,11 +20,13 @@ import {
   loadArchiveExclusionMap,
   matchExclusion,
 } from '../memory/index.mjs';
+import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
 import {
   AGENT_IDS,
   normalizeAgentId,
+  assertAgentAllowedOnArchive,
   streamAgentReply,
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
@@ -113,6 +115,32 @@ function makeGloss(paragraphs) {
 async function loadAnchorContextBlocks(archiveDir, anchor) {
   if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, blocks: [] };
   const ref = anchor.ref || '';
+
+  if (ref.startsWith('note:')) {
+    try {
+      const exclusions = await getExclusions(archiveDir);
+      const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
+      const loaded = await readAllowedLinkedNote(archiveDir, ref, exclusions, archiveMap);
+      if (loaded.note && loaded.note.content.trim()) {
+        const clipped = loaded.note.content.length > MAX_CONTEXT_CHARS
+          ? loaded.note.content.slice(0, MAX_CONTEXT_CHARS)
+          : loaded.note.content;
+        return {
+          workId: null,
+          title: loaded.note.displayTitle,
+          blocks: [{
+            ref: loaded.note.ref,
+            kind: 'linked-note',
+            title: loaded.note.displayTitle,
+            isAnchored: true,
+            text: clipped,
+          }],
+        };
+      }
+    } catch {}
+    return { workId: null, title: null, blocks: [] };
+  }
+
   const textId = anchor.textId || (ref.startsWith('t-') ? ref.split(/[:#]/)[0] : '');
   const blockSpec = anchor.block || (ref.includes(':') ? ref : '');
   const quote = typeof anchor.quote === 'string' ? anchor.quote.trim() : '';
@@ -429,7 +457,9 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
   const second = byAgent[byAgent.length - 1];
   const judgeAgent = normalizeAgentId(agent) || second.by;
 
-  // Enforce privacy exclusions on the thread's anchor before sending answers to any agent.
+  // Enforce unisolated agent gating and privacy exclusions before sending anything.
+  await assertAgentAllowedOnArchive(resolvedArchiveDir, judgeAgent);
+
   const preview = await previewOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     prompt: question,
@@ -631,6 +661,7 @@ export async function runConversationTurn(
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
+  await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
   const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim() : null;
 
   // Reserve the active-run slot synchronously BEFORE any await so two simultaneous
