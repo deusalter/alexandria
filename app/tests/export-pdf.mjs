@@ -398,6 +398,22 @@ try {
         minFnWords: 600,
         maxPages: 8,
       },
+      ...(() => {
+        const V = 'the of and quay lanterns harbour burned through mist while master compared old charts with fresh soundings taken before dawn observatory calibrated winter stars in his from which upon had been their more letters again'.split(' ');
+        const genWords = (n, seed) => Array.from({ length: n }, () => V[Math.floor((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296 * V.length)]).join(' ');
+        return [
+          ['Libre Caslon Text', 1],
+          ['Newsreader', 14],
+        ].map(([font, seed]) => ({
+          id: `ms-fn-1100-${font.toLowerCase().replace(/\s+/g, '-')}`,
+          trimSize: '6x9',
+          more: { font },
+          md: `${genWords(60, seed)}.[^1]\n\n[^1]: Note starts. ${genWords(1100, seed + 1)}. Note ends.`,
+          minBodyWords: 58,
+          minFnWords: 1100,
+          maxPages: 6,
+        }));
+      })(),
     ];
 
     for (const rc of regCases) {

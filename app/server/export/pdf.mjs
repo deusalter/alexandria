@@ -609,6 +609,9 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     const measureW = pEl.clientWidth || 1;
     if (lastLine && lastLine.width >= measureW * 0.82) {
       pEl.classList.add('split-para');
+      if (getLineRects(pEl).length > afterLines.length) {
+        pEl.classList.remove('split-para');
+      }
     }
 
     if (!restEl.textContent.trim()) {
@@ -922,14 +925,21 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         };
 
         let split = attemptSplit(blk, maxBottom);
-        if (split.action === 'split' && blk.getBoundingClientRect().bottom > maxBottom + 1.5) {
-          // Box height (descenders/line-box) exceeded inline line rects by a few px:
-          // retry once from the unsplit snapshot with the measured overshoot subtracted.
+        let retryLimit = maxBottom;
+        for (let attempt = 0; attempt < 3 && split.action === 'split' && blk.getBoundingClientRect().bottom > maxBottom + 1.5; attempt++) {
+          // Box height (descenders/line-box) exceeded inline line rects: drop by at least one full line height
+          // from the unsplit snapshot so the next cut genuinely removes a line rather than repeating the same break.
           const overshoot = blk.getBoundingClientRect().bottom - maxBottom;
+          const lineStep = Math.max(12, parseFloat(getComputedStyle(blk).lineHeight) || 15);
+          retryLimit -= Math.max(overshoot + 2, lineStep);
+          if (retryLimit <= fnBox.getBoundingClientRect().top + 12) {
+            split = { action: 'moveAll' };
+            break;
+          }
           const retryEl = beforeBlk.cloneNode(true);
           itemEl.replaceChild(retryEl, blk);
           blk = retryEl;
-          split = attemptSplit(blk, maxBottom - overshoot - 1);
+          split = attemptSplit(blk, retryLimit);
         }
 
         if (split.action === 'split' && blk.getBoundingClientRect().bottom <= maxBottom + 1.5) {
@@ -1275,8 +1285,9 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         if (tn.nodeValue && tn.nodeValue.trim()) placedChunks.push(tn.nodeValue);
       }
       const last = b.lastElementChild;
+      let sheetOverflowed = false;
       if (last && !sh.classList.contains('kind-title-page') && !sh.classList.contains('kind-half-title') && !sh.classList.contains('kind-colophon') && !sh.classList.contains('kind-part')) {
-        if (last.getBoundingClientRect().bottom > allowedBottomFor(sh) + 1.5) overflowSheets++;
+        if (last.getBoundingClientRect().bottom > allowedBottomFor(sh) + 1.5) sheetOverflowed = true;
       }
       if (fnBox && fnBox.style.display !== 'none') {
         const fnWalker = document.createTreeWalker(fnBox, NodeFilter.SHOW_TEXT);
@@ -1285,10 +1296,15 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           if (ftn.nodeValue && ftn.nodeValue.trim()) placedFnChunks.push(ftn.nodeValue);
         }
         const fnRect = fnBox.getBoundingClientRect();
+        const shBottom = sh.getBoundingClientRect().bottom;
+        if (fnRect.bottom > shBottom - 2 || (fnBox.classList.contains('fn-top-only') && fnRect.bottom > bounds.bottom + 2)) {
+          sheetOverflowed = true;
+        }
         if (fnRect.top < bounds.top - 1 || (last && fnRect.top < last.getBoundingClientRect().bottom + 4)) {
           footnoteOverlaps++;
         }
       }
+      if (sheetOverflowed) overflowSheets++;
     }
   }
   const placedText = placedChunks.join(' ').replace(/\\u00AD/g, '').replace(/\\s+/g, ' ').trim();
