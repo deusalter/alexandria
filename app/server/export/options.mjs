@@ -222,6 +222,7 @@ export const EXPORT_OPTIONS = {
           ],
         },
         { id: 'includeBibliography', label: 'Bibliography', type: 'boolean', default: true },
+        { id: 'preserveQuoteMarkers', label: 'Quote links', type: 'boolean', default: false },
       ],
     },
   ],
