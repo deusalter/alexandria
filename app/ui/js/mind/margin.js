@@ -50,6 +50,7 @@ export function margin(P, n, scroll, body) {
         el: b(`${all.length - FEW} more`, () => {
           more = true;
           say(now);
+          place(); // before it has the focus, so that it is known where it stands
           box.querySelectorAll('.mg-from')[FEW]?.focus();
         }, 'mg-more'),
       });
@@ -108,8 +109,9 @@ export function margin(P, n, scroll, body) {
   /* The page moves the margin. Where the margin is longer than the page, it goes on by itself from the page's end. */
   const left = () => Math.max(0, scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop);
   function follow() {
-    const over = box.offsetHeight + 24 - P.side.clientHeight - (scroll.scrollHeight - scroll.clientHeight);
-    own = Math.max(0, Math.min(own, over - left()));
+    const page = scroll.scrollHeight - scroll.clientHeight,
+      over = box.offsetHeight + 24 - P.side.clientHeight - page;
+    own = Math.max(0, Math.min(own, page > 0 ? (over * scroll.scrollTop) / page : over)); // back at the top with the page
     box.style.transform = `translateY(${-scroll.scrollTop - own}px)`;
   }
   const turn = by => {
