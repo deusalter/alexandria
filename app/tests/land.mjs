@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// scripts/land.mjs against a stand-in for GitHub: who may land, in what order, and what happens when master moves.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const LAND = fileURLToPath(new URL('../scripts/land.mjs', import.meta.url));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-land-'));
+// The stand-in keeps its GitHub in a file and does what `gh api` would do to it.
+const GH = path.join(root, 'gh.mjs');
+fs.writeFileSync(GH, `import fs from 'node:fs';
+const [, , , route, , method] = process.argv; const file = process.env.FAKE_HUB; const hub = JSON.parse(fs.readFileSync(file, 'utf8'));
+const [where, query = ''] = route.replace('repos/{owner}/{repo}/', '').split('?'); const page = Number(new URLSearchParams(query).get('page')) || 1; const parts = where.split('/');
+const say = (x) => { fs.writeFileSync(file, JSON.stringify(hub)); console.log(JSON.stringify(x)); process.exit(0); };
+const refuse = (why) => { fs.writeFileSync(file, JSON.stringify(hub)); console.error(why); process.exit(1); };
+const part = (list) => say((list || []).slice((page - 1) * 100, page * 100)); const pr = hub.prs[parts[1]];
+if (method === 'PUT' && parts[2] === 'update-branch') { if (pr.conflict) refuse('HTTP 422: merge conflict'); pr.head = pr.head + '+' + hub.master; pr.on = hub.master; say({}); }
+if (method === 'PUT' && parts[2] === 'merge') { if (pr.on !== hub.master) refuse('merged untested'); pr.state = 'closed'; pr.merged = true; hub.master = 'm' + parts[1]; hub.log.push(parts[1]); say({ sha: 'm' + parts[1] + '000000' }); }
+if (where === 'git/ref/heads/master') say({ object: { sha: hub.master } });
+if (parts[0] === 'compare') { const p = Object.values(hub.prs).find((x) => x.head === where.split('...')[1]); say({ behind_by: p.on === hub.master ? 0 : 1 }); }
+if (parts[0] === 'commits') { if (hub.moves) { hub.moves--; hub.master += "'"; } const p = Object.values(hub.prs).find((x) => x.head === parts[1]); say({ check_runs: [{ name: 'test', html_url: 'u', status: 'completed', conclusion: p.fails ? 'failure' : 'success' }] }); }
+if (parts[0] === 'issues') part(pr.comments);
+if (parts[2] === 'files') part(pr.files); if (parts[2] === 'reviews') part(pr.reviews);
+if (parts[0] === 'pulls') say({ state: pr.state || 'open', merged: !!pr.merged, draft: !!pr.draft, body: pr.body || '', head: { sha: pr.head }, base: { ref: pr.base || 'master' } });
+refuse('unknown ' + route);
+`);
+
+const yes = [{ body: 'Fine.\n\nVERDICT: merge', created_at: '2026-01-01T10:00:00Z' }];
+const code = [{ filename: 'app/a.mjs' }];
+let count = 0;
+function hub(prs, more = {}) {
+  const dir = path.join(root, String(++count)); fs.mkdirSync(dir);
+  for (const [n, pr] of Object.entries(prs)) prs[n] = { head: `h${n}`, on: 'm0', files: code, comments: yes, ...pr };
+  const file = path.join(dir, 'hub.json'); fs.writeFileSync(file, JSON.stringify({ master: 'm0', log: [], prs, ...more }));
+  return { dir, now: () => JSON.parse(fs.readFileSync(file, 'utf8')),
+    land: (n) => new Promise((done) => { let out = ''; const p = spawn(process.execPath, [LAND, String(n)], { env: { ...process.env, ALEX_GH: GH, FAKE_HUB: file, ALEX_LAND_PACE: '0.1', TEMP: dir, TMP: dir, TMPDIR: dir } });
+      p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; }); p.on('close', (status) => done({ status, out })); }) };
+}
+const refused = async (pr, why) => { const h = hub({ 1: pr }); const r = await h.land(1); assert.equal(r.status, 1, r.out); assert.match(r.out, why); assert.deepEqual(h.now().log, []); };
+const landed = async (pr, more) => { const h = hub({ 1: pr }, more); const r = await h.land(1); assert.equal(r.status, 0, r.out); assert.deepEqual(h.now().log, ['1']); return r; };
+const c = (body, at) => ({ body, created_at: `2026-01-01T${at}:00Z` });
+
+const checks = {
+  'an approved request lands': () => landed({}),
+  'one that is behind is brought up to date first': async () => assert.match((await landed({ on: 'old' })).out, /up to date/),
+  'when master moves during the checks it goes round again': async () => assert.match((await landed({}, { moves: 1 })).out, /going round again/),
+  'documents need no review': () => landed({ files: [{ filename: 'AGENTS.md' }], comments: [] }),
+  'one file of code among a hundred documents needs one': () => refused({ files: [...Array.from({ length: 100 }, (_, i) => ({ filename: `${i}.md` })), ...code], comments: [] }, /nobody has reviewed/),
+  'nobody has reviewed it': () => refused({ comments: [] }, /nobody has reviewed/),
+  'the last review asks for changes': () => refused({ comments: [...yes, c('VERDICT: changes', '11:00')] }, /asks for changes/),
+  'quoting a verdict is not giving one': () => refused({ comments: [c('**VERDICT: changes**', '09:00'), c('Fixed, ready for `VERDICT: merge`.', '11:00')] }, /asks for changes/),
+  'a verdict given as a GitHub review counts, in order of time': async () => { await landed({ comments: [c('VERDICT: changes', '09:00')], reviews: [{ body: 'VERDICT: merge', submitted_at: '2026-01-01T11:00:00Z' }] }); await refused({ reviews: [{ body: 'VERDICT: changes', submitted_at: '2026-01-01T11:00:00Z' }] }, /asks for changes/); },
+  'a conflict, failed checks, a draft and another base are refused': () => Promise.all([refused({ on: 'old', conflict: true }, /conflicts with master/), refused({ fails: true }, /checks failed/), refused({ draft: true }, /draft/), refused({ base: 'other' }, /goes into other/)]),
+  'an AI named as author is refused, the words "generated with" are not': async () => { await refused({ body: 'x\n\nGenerated with [Claude Code](u)' }, /names an AI/); await refused({ body: 'x\n\nCo-Authored-By: A <a@b>' }, /names an AI/); await landed({ body: 'A vault generated with seed 42.' }); },
+  'four at once land one after another, each tested on the one before': async () => { const h = hub({ 1: {}, 2: {}, 3: { fails: true }, 4: {} }); const r = await Promise.all([1, 2, 3, 4].map(h.land)); assert.deepEqual(r.map((x) => x.status), [0, 0, 1, 0], JSON.stringify(r)); assert.equal(h.now().log.length, 3); assert.deepEqual(fs.readdirSync(path.join(h.dir, 'alexandria-landing-queue')), []); },
+  'tickets left by processes that have gone, and strange files, block nobody': async () => { const h = hub({ 1: {} }); const q = path.join(h.dir, 'alexandria-landing-queue'); fs.mkdirSync(q); for (const n of ['1-999999', 'x', `1-${process.pid}`]) fs.writeFileSync(path.join(q, n), ''); const r = await h.land(1); assert.equal(r.status, 0, r.out); },
+};
+let failed = 0;
+await Promise.all(Object.entries(checks).map(async ([name, run]) => { try { await run(); console.log(`PASS ${name}`); } catch (e) { failed++; console.log(`FAIL ${name} — ${e.message}`); } }));
+fs.rmSync(root, { recursive: true, force: true });
+console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);
