@@ -163,6 +163,39 @@ async function main() {
       const created = (await addResp.json()).item;
       assert.equal(created.agent, 'claude');
       assert.equal(created.evidence[0].title, 'Sea Log · Chapter 1');
+      assert.equal(created.evidence[0].yours, false, 'Book passage evidence must have yours: false');
+
+      // Evidence referencing a person's own note text must have yours: true,
+      // while quoting a book highlight or the book quote inside an annotation must have yours: false!
+      const hlAnn = await createAnnotation(archiveDir, {
+        workId: 'w-sea-log',
+        textId: 't-sea-log-1',
+        block: '2',
+        quote: 'Soundings along the outer reef held steady.',
+        kind: 'highlight',
+        note: '',
+      });
+      const ownAdd = await fetch(`${base}/api/agent-memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agent: 'claude',
+          claim: 'You draft short openings.',
+          about: 'you',
+          sure: 0.7,
+          evidence: [
+            { ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true },
+            { ref: 'a-001', quote: 'harbor mist rose at dawn', for: true },
+            { ref: hlAnn.id, quote: 'Soundings along the outer reef held steady.', for: true },
+          ],
+        }),
+      });
+      assert.equal(ownAdd.status, 201);
+      const ownItem = (await ownAdd.json()).item;
+      assert.equal(ownItem.evidence[0].yours, true, 'Quoting the person\'s own note text must have yours: true');
+      assert.equal(ownItem.evidence[1].yours, false, 'Quoting the book passage inside an annotation must have yours: false');
+      assert.equal(ownItem.evidence[2].yours, false, 'A plain highlight with no reader note must have yours: false');
+      await fetch(`${base}/api/agent-memory/${ownItem.id}`, { method: 'DELETE' });
 
       // List via GET /api/agent-memory
       const listResp = await fetch(`${base}/api/agent-memory`);
@@ -326,6 +359,7 @@ async function main() {
         const claimEvents = events.filter((e) => e.event === 'claim');
         assert.equal(claimEvents.length, 1, 'Only grounded claim with real ref and real quote should be kept');
         assert.equal(claimEvents[0].data.item.agent, 'codex');
+        assert.equal(claimEvents[0].data.item.evidence[0].yours, true, 'Streamed Read me claim must carry yours flag');
         assert.ok(events.some((e) => e.event === 'done' && e.data.added === 1));
         assert.ok(!capturedPrompt.includes('SECRET-ROUTE-CANARY-8822'));
         assert.ok(!capturedPrompt.includes('SECRET-CLAIM-9944'), 'Excluded prior memory claim must not enter Read me prompt');
@@ -425,6 +459,43 @@ async function main() {
         const blockedCrux = await fetch(`${base}/api/conversations/s-01/crux`, { method: 'POST' });
         assert.equal(blockedCrux.status, 403);
         await fetch(`${base}/api/privacy/exclusions?ref=w-sea-log`, { method: 'DELETE' });
+
+        // DELETE /api/conversations/:id moves to trash; GET returns 404; POST /api/conversations/restore brings it back
+        const delConv = await fetch(`${base}/api/conversations/s-01`, { method: 'DELETE' });
+        assert.equal(delConv.status, 200);
+        assert.equal((await delConv.json()).trashed.id, 's-01');
+        assert.equal((await fetch(`${base}/api/conversations/s-01`)).status, 404);
+
+        const restoreConv = await fetch(`${base}/api/conversations/restore`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: 's-01' }),
+        });
+        assert.equal(restoreConv.status, 200);
+        const restoredConv = (await restoreConv.json()).conversation;
+        assert.equal(restoredConv.id, 's-01');
+        assert.equal(restoredConv.turns.length, 5);
+
+        // DELETE while streaming must return 409
+        let releaseStream;
+        const streamGate = new Promise((resolve) => { releaseStream = resolve; });
+        let streamStartedResolve;
+        const streamStarted = new Promise((resolve) => { streamStartedResolve = resolve; });
+        setConversationRunner(async ({ onDelta }) => {
+          streamStartedResolve();
+          await streamGate;
+          onDelta('Finished streaming reply.');
+        });
+        const inFlight = fetch(`${base}/api/conversations/s-01/turns`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agent: 'claude', prompt: 'Streaming now.' }),
+        });
+        await streamStarted;
+        const delBusy = await fetch(`${base}/api/conversations/s-01`, { method: 'DELETE' });
+        assert.equal(delBusy.status, 409, 'Deleting a conversation while streaming must return 409');
+        releaseStream();
+        await (await inFlight).text();
       } finally {
         resetConversationRunner();
       }
