@@ -30,7 +30,8 @@ try {
   await runner.check('Find says a hit once and how many there are once', async () => {
     await press('Control+f'); await page.keyboard.type('mark'); const found = await ear.said({ quiet: 400 }); ok(found.filter((l) => l.startsWith('¶')).length <= 4 && found.at(-1) === '¶ 61 found' && !twice(found).length, JSON.stringify(found));
     await press('Control+h'); await page.keyboard.type('sign', { delay: 20 }); const typed = await ear.said({ quiet: 300 }); ok(!typed.some((l) => /61/.test(l)), 'the number again: ' + JSON.stringify(typed));
-    await press('ArrowDown'); once(await press('ArrowDown'), /^mark becomes sign: Paragraph \d+\. Surveyors cut a mark into stone\., option, chosen/, 'a change'); await press('Escape');
+    await press('ArrowDown'); once(await press('ArrowDown'), /^mark becomes sign: Paragraph \d+\. Surveyors cut a mark into stone\., option, chosen/, 'a change');
+    for (const i of [3, 4]) { await page.locator('#find-list .pp-leave').nth(i).click(); same(await page.locator('#find-list [aria-selected=true]').count(), 1, 'one is chosen'); } await press('Escape');
   });
   await runner.check('A version says when it is from and what has changed since', async () => {
     await press('Alt+v'); const none = await ear.said({ quiet: 400 }); void none; await page.locator('.desk-panel input[aria-label^="Name for"]').focus(); await page.keyboard.type('First'); await page.keyboard.press('Enter'); await page.waitForSelector('#then-list .pp-row'); await ear.said({ quiet: 400 });
@@ -60,6 +61,12 @@ try {
     await page.keyboard.press('Control+End'); await ear.said(); once(await press('Control+Enter'), /^¶ The name of Chapter 3$/, 'a new chapter'); await page.keyboard.type('Slack'); await page.keyboard.press('Enter'); await page.keyboard.type('At noon.'); same(await ear.said({ quiet: 400 }), [], 'while writing');
     same(await page.evaluate(() => [...document.querySelectorAll('.cm-content [role="heading"][aria-level="2"]')].map((e) => e.textContent).at(-1)), 'Slack', 'the heading');
     await page.evaluate((x) => window.AX.go('#studio/' + x), id2); await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === 'Neap'); const heard = await ear.said({ quiet: 600 }); ok(heard.at(-1) === '¶ Its name', 'an essay: ' + JSON.stringify(heard));
+  });
+  await runner.check('Going through the versions quickly goes as far as going slowly', async () => {
+    await page.evaluate((x) => window.AX.go(`#studio/${x}/01`), id); await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === 'The Sounding Ledger'); await page.waitForSelector('.cm-content');
+    for (const [i, name] of ['Second', 'Third'].entries()) { await send('PUT', `/api/manuscripts/${id}/chapters/3`, { title: 'Aside', text: 'Words '.repeat(i + 2) }); await send('POST', `/api/manuscripts/${id}/versions`, { name }); }
+    const at = () => page.evaluate(() => [...document.querySelectorAll('#then-list .then')].findIndex((r) => r.getAttribute('aria-selected') === 'true')), open = async () => { await page.evaluate(() => document.querySelector('.cm-content').focus()); await press('Alt+v'); await page.waitForSelector('#then-list .then'); await page.locator('#then-list').focus(); same(await at(), 0, 'the newest first'); };
+    await open(); ok(await page.locator('#then-list .then').count() >= 3, 'three versions'); await page.evaluate(() => { const l = document.getElementById('then-list'); for (let i = 0; i < 3; i++) l.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); }); same(await at(), 2, 'three at once'); await ear.said({ quiet: 400 }); await press('Escape'); await press('Escape');
   });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));
 } finally { await browser.close(); await srv.stop(true); }

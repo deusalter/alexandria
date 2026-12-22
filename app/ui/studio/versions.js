@@ -11,7 +11,8 @@ const time = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', m
 
 // o: { host, page, view, draft, width(), go(pos), nameOf(section), num(n), say(text, act), announce(words), undo(), onClose(from) }
 export function makeVersions(o) {
-  const { view, draft } = o, st = () => view.state; let open = false, list = [], rows = [], on = -1, from = null, wait = 0, asked = 0, plain = false; const got = new Map();
+  const { view, draft } = o, st = () => view.state; let open = false, list = [], rows = [], on = -1, from = null, wait = 0, asked = 0, plain = false, coming = false;   // coming: a version was asked for and is not on the page yet
+  const got = new Map();
   const name = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Name for a version of the words as they are now', placeholder: 'Name', autocomplete: 'off' }), keep = h('button', { type: 'button', class: 'pp-keep', onclick: () => make() }, 'Keep');
   const box = h('div', { class: 'pp-list', id: 'then-list', role: 'listbox', tabindex: '0', 'aria-label': 'Versions' });
   const button = (word, fn) => h('button', { type: 'button', onclick: fn }, word), marks = button('Changes', () => { plain = !plain; marks.setAttribute('aria-pressed', String(!plain)); then.classList.toggle('plain', plain); }), one = button('Bring back', () => bring(false)), all = button('Bring back all', () => bring(true));
@@ -35,7 +36,7 @@ export function makeVersions(o) {
       put({ key: v.id, v }, 'then', [v.name, `${d} ${time(v.at)}`, `${o.num(v.words)} ${v.words === 1 ? 'word' : 'words'}`].filter(Boolean).join(', '), h('span', { class: 'pp-at' }, time(v.at)), h('span', { class: 'pp-t' }, v.name || ''), h('span', { class: 'pp-w' }, o.num(v.words)));
       if (full?.open) for (const c of full.diff) put({ key: v.id + '/' + c.key, v, c }, 'scene', c.name + ', ' + since(c), h('span', { class: 'pp-t' }, c.name), h('span', { class: 'pp-w' }, !c.w && !c.order ? 'new' : !c.s && !c.order ? 'removed' : c.d == null ? '' : sign(c.d)));
     }
-    lay(box, out.length ? out : [h('p', { class: 'pp-none' }, 'No versions yet.')]); const i = rows.findIndex((r) => r.key === key); on = -1; if (i < 0) { then.hidden = true; foot.hidden = true; } choose(i, null);
+    lay(box, out.length ? out : [h('p', { class: 'pp-none' }, 'No versions yet.')]); const i = rows.findIndex((r) => r.key === key); on = -1; if (i < 0) { coming = false; then.hidden = true; foot.hidden = true; } choose(i, null);
   }
   function choose(i, into = 'nearest') { if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); on = i; mark(rows, on); const r = rows[on]; box.setAttribute('aria-activedescendant', r.el.id); if (into) r.el.scrollIntoView({ block: into }); }
   // A version opens on the chapter you are in, or on the first that differs.
@@ -70,14 +71,14 @@ export function makeVersions(o) {
 
   box.addEventListener('click', (e) => { const r = e.target.closest('.pp-row')?._r; if (r) { choose(rows.indexOf(r)); see(); } });
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); make(); } });
-  const step = (i) => { choose(i); clearTimeout(wait); wait = setTimeout(() => open && see(), 90); };
+  const step = (i) => { coming = true; choose(i); clearTimeout(wait); wait = setTimeout(() => open && see(), 90); };
   const keys = (e) => {
     const k = e.key, d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[k], done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) box.focus({ preventScroll: true }); else close(); return; }
-    if (e.target !== box) return; if (d) { done(); step(then.hidden ? Math.max(0, on) : on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); } else if (k === 'Enter') { done(); if (then.hidden) step(Math.max(0, on)); else then.focus({ preventScroll: true }); }
+    if (e.target !== box) return; if (d) { done(); step(then.hidden && !coming ? Math.max(0, on) : on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); } else if (k === 'Enter') { done(); if (then.hidden) step(Math.max(0, on)); else then.focus({ preventScroll: true }); }
   };
   el.addEventListener('keydown', keys); then.addEventListener('keydown', keys);
   function resize() { if (open) el.style.width = o.width() + 'px'; }
-  function show(by) { from = by || null; open = true; el.hidden = false; got.clear(); rows = []; on = -1; list = []; box.replaceChildren(); foot.hidden = true; resize(); load(); box.focus({ preventScroll: true }); }
+  function show(by) { from = by || null; open = true; el.hidden = false; got.clear(); rows = []; on = -1; coming = false; list = []; box.replaceChildren(); foot.hidden = true; resize(); load(); box.focus({ preventScroll: true }); }
   function close() { if (!open) return; open = false; asked++; clearTimeout(wait); el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(from); }
   return { el, show, close, resize, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); then.remove(); } };
 }

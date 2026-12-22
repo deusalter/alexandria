@@ -7,7 +7,7 @@ import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
 import { indexAt, section, sections } from './text.js';
 import { footnotes } from './sides.js';
-import { lay } from './rows.js';
+import { lay, mark as only } from './rows.js';
 
 const MOST = 400, HIT = Decoration.mark({ class: 'ed-hit' }), HERE = Decoration.mark({ class: 'ed-hit here' }), tell = StateEffect.define();
 // The found words, marked in the text while the panel is open.
@@ -56,7 +56,7 @@ export function makeFind(o) {
     if (found.length > MOST) out.push(h('p', { class: 'pp-none', role: 'presentation' }, `and ${o.num(found.length - MOST)} more`));
     lay(list, out); if (on >= rows.length) on = rows.length - 1; if (on >= 0) choose(on, null); const q = field.value.trim(); const many = !q ? '' : found.length ? o.num(found.length) : 'Not in it'; if (count.firstChild?.data !== (many || undefined)) count.replaceChildren(many, ...(found.length ? [h('span', { class: 'sr-only' }, ' found')] : [])); act.hidden = !replacing || !q || !found.length; all.textContent = `${into.value ? 'Replace' : 'Take out'} ${o.num(found.length - left.size)}`; all.disabled = found.length === left.size;
   }
-  function choose(i, how = 'nearest') { if (!rows.length) { on = -1; return; } i = Math.max(0, Math.min(rows.length - 1, i)); rows[on]?.el.setAttribute('aria-selected', 'false'); on = i; const r = rows[on].el; r.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', r.id); if (how) r.scrollIntoView({ block: how }); }
+  function choose(i, how = 'nearest') { if (!rows.length) { on = -1; return; } i = Math.max(0, Math.min(rows.length - 1, i)); on = i; only(rows, on); const r = rows[on].el; field.setAttribute('aria-activedescendant', r.id); if (how) r.scrollIntoView({ block: how }); }
   // Words in a footnote stand in the margin: the page goes to where its number is.
   function see(x, stay) { let { from, to } = x; const s = section(st(), indexAt(st(), from)); if (s?.kind === 'chapter' && from >= s.body) for (const [id, d] of footnotes(st(), s).defs) if (from >= d.from && from <= d.to) { const at = st().sliceDoc(s.body, s.end).indexOf(`[^${id}]`); if (at >= 0) { from = s.body + at; to = from; } } o.go(from, { to, focus: !!stay, y: stay ? undefined : view.scrollDOM.clientHeight * .34 }); }
   // The second field points at a change only while you go through them: not at each letter you write in it.
