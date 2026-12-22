@@ -156,6 +156,14 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/scholar/quotations/copy`, `GET /DELETE /api/scholar/quotations/:id`, `GET /api/scholar/quotations/resolve`, `POST /api/scholar/quotations/verify` | `{ workId, textId?, blockId, start?, end?, page?, quote?, style? }` / `{ markdown?, manuscriptId?, chapterId? }` | `{ quotation, citation, marker, markdown, html }` / target with `route: "#reader/<textId>?at=<blockId>"` / mismatch report |
 | `GET /POST /PATCH /DELETE /api/scholar/projects` & `/api/scholar/projects/:projectId/notes` | project & note JSON (`question`/`claim`/`evidence`, passage `links`, `tags`, `body`) | Plain-file projects and Markdown notes with lossless front-matter patching |
 | `GET /api/scholar/lookup/info`, `POST /api/scholar/lookup` | `?doi=` or `?isbn=` / `{ doi?, isbn?, confirm: true, save? }` | Offline service disclosure (`Crossref` / `Open Library`) / opt-in CSL-JSON lookup (400 unless `confirm: true`) |
+| `GET /api/discoveries` | `?status=&q=&limit=&cursor=` | `{ items, nextCursor, total, counts: { new, kept, contested, dismissed } }` backed by plain `discoveries/d-*.json` files and rebuildable `.alexandria/discoveries-index.json` |
+| `GET /api/discoveries/settings`, `PUT /api/discoveries/settings` | `{ mode?: 'off'\|'ask'\|'daily', perDay?, ceiling?, agent?, respectBattery?, idleSeconds?, localEmbeddings? }` | Current discovery limits, `usedToday`, `remainingToday`, `foundToday`, `supportedAgents`, `pausedReason`, `onBattery`, and `busy` (strictly `mode: 'off'` by default) |
+| `POST /api/discoveries/activity` | `{}` | Records typing/reading activity to defer unasked daily background checks (`{ ok, lastActivityAt }`) |
+| `GET /api/discoveries/candidates` | `?about=&limit=` | Local privacy-filtered candidate pairs (`{ candidates, stats }`) without calling an agent |
+| `GET /api/discoveries/graph-links` | | Non-dismissed discovery links (`{ links: [{ discovery, from, to, why, agent, strength, status, kind }] }`) |
+| `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, ceilingReached?, modeOff? }` |
+| `GET /api/discoveries/:id`, `DELETE /api/discoveries/:id` | | Read one discovery (`{ discovery }`) or move it to `trash/discoveries/` (`{ ok, id, trashedTo }`) |
+| `POST /api/discoveries/:id/verdict`, `POST /api/discoveries/:id/answer` | `{ verdict: 'kept'\|'contested'\|'dismissed'\|'new', reason?, answer?, agent? }` / `{ agent?, reason? }` | Saves your verdict and verbatim reason, updates preference learning (undone cleanly by `'new'`), and optionally asks the agent to answer a contested discovery (`answers[]`) |
 
 ## Rules both sides keep
 
@@ -181,7 +189,7 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 
 - `app/server/graph-real.mjs` builds the graph returned by `ALEXANDRIA.makeGraph()` and `ALEXANDRIA.graphToTyped()` in `GET /api/corpus.js`, strictly from real archive items (works, chapters, marked blocks/footnotes, annotations, manuscripts, chapters, characters, human memory, summons, agent memory, discoveries). Zero filler nodes and zero invented dates: works carry their real publication year (or import year when unknown); notes, manuscripts, memories, and summons carry the year they were written.
 - Every node's `id` equals its `ref` and resolves via `ALEXANDRIA.get(id)`. Clusters are real groupings (one per work named with its short title, plus `Manuscripts` and `Your memory` when present); your notes pull the passages they touch closer together.
-- Cross-work textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters of different works, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); every cross-work edge stores its explanation on `edge.why`.
+- Cross-work textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters of different works, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); every cross-work edge stores its explanation on `edge.why`. Non-dismissed discovery links carry `edge.discovery` pointing to the discovery id.
 - The five graph pages in `app/ui/graphs/` load `/api/corpus.js?mode=graph`.
 - The Graph place (`app/ui/js/places/graph.js`) offers the five graphs, opens the one its theme names until you choose another, draws it again when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
 
