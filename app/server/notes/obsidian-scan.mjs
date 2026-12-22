@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {
   safeResolve,
+  ensureDir,
   atomicWriteJson,
   readJsonIfExists,
   todayIso,
@@ -16,6 +17,7 @@ import {
 } from './index-db.mjs';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
+const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
 export const MAX_SAVED_REPORTS = 50;
 export const READ_CONCURRENCY = 32;
 export const COPY_CONCURRENCY = 16;
@@ -436,6 +438,28 @@ export async function walkVaultReadOnly(vaultPath) {
 
 // ---------- Manifest (`<archive>/imports/obsidian.json`) ----------
 
+const journalQueues = new Map();
+
+export function appendManifestJournal(archiveDir, record) {
+  const key = path.resolve(archiveDir);
+  const prev = journalQueues.get(key) || Promise.resolve();
+  const next = prev.then(async () => {
+    const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
+    await ensureDir(path.dirname(journalPath));
+    await fsp.appendFile(journalPath, JSON.stringify(record) + '\n', 'utf8');
+  });
+  journalQueues.set(key, next.catch(() => {}));
+  return next;
+}
+
+export async function clearManifestJournal(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const prev = journalQueues.get(key) || Promise.resolve();
+  await prev.catch(() => {});
+  const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
+  await fsp.rm(journalPath, { force: true }).catch(() => {});
+}
+
 export async function readManifest(archiveDir) {
   const filePath = safeResolve(archiveDir, ...MANIFEST_REL);
   let raw;
@@ -447,15 +471,59 @@ export async function readManifest(archiveDir) {
     }
     throw err;
   }
-  if (!raw || typeof raw !== 'object') {
-    return { version: 1, updated: null, vaults: {}, reports: [] };
+  const manifest = !raw || typeof raw !== 'object'
+    ? { version: 1, updated: null, vaults: {}, reports: [] }
+    : {
+        version: 1,
+        updated: typeof raw.updated === 'string' ? raw.updated : null,
+        vaults: raw.vaults && typeof raw.vaults === 'object' && !Array.isArray(raw.vaults) ? raw.vaults : {},
+        reports: Array.isArray(raw.reports) ? raw.reports : [],
+      };
+
+  // Replay any uncompacted crash-recovery journal entries (ignores a partial last line if killed mid-write)
+  const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
+  let journalRaw = null;
+  try {
+    journalRaw = await fsp.readFile(journalPath, 'utf8');
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') throw err;
   }
-  return {
-    version: 1,
-    updated: typeof raw.updated === 'string' ? raw.updated : null,
-    vaults: raw.vaults && typeof raw.vaults === 'object' && !Array.isArray(raw.vaults) ? raw.vaults : {},
-    reports: Array.isArray(raw.reports) ? raw.reports : [],
-  };
+  if (journalRaw) {
+    for (const line of journalRaw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let rec;
+      try {
+        rec = JSON.parse(trimmed);
+      } catch {
+        continue; // Ignore truncated trailing line from an interrupted write
+      }
+      if (!rec || typeof rec !== 'object' || typeof rec.vaultKey !== 'string') continue;
+      if (!manifest.vaults[rec.vaultKey] || typeof manifest.vaults[rec.vaultKey] !== 'object') {
+        manifest.vaults[rec.vaultKey] = {
+          vaultPath: rec.vaultPath || '',
+          lastImportAt: null,
+          folderConfigs: [],
+          files: {},
+          manuscriptsByFolder: {},
+        };
+      }
+      const ve = manifest.vaults[rec.vaultKey];
+      if (!ve.files || typeof ve.files !== 'object') ve.files = {};
+      if (!ve.manuscriptsByFolder || typeof ve.manuscriptsByFolder !== 'object') ve.manuscriptsByFolder = {};
+
+      if (rec.type === 'file' && typeof rec.relPath === 'string' && rec.entry && typeof rec.entry === 'object') {
+        ve.files[rec.relPath] = rec.entry;
+      } else if (rec.type === 'manuscript' && typeof rec.folder === 'string' && typeof rec.msId === 'string') {
+        ve.manuscriptsByFolder[rec.folder] = rec.msId;
+      } else if (rec.type === 'vaultMeta') {
+        if (typeof rec.vaultPath === 'string') ve.vaultPath = rec.vaultPath;
+        if (Array.isArray(rec.folderConfigs)) ve.folderConfigs = rec.folderConfigs;
+      }
+    }
+  }
+
+  return manifest;
 }
 
 export async function writeManifest(archiveDir, manifest) {
@@ -636,23 +704,44 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
   const prev = vaultFilesManifest?.[file.relPath] || null;
 
   if (prev && prev.action === targetAction) {
+    // Follow a Studio-retitled manuscript chapter (where the file was renamed in place while keeping chapterId)
+    let effectiveDestRel = prev.destRelPath || null;
+    let studioRetitled = false;
+    if (targetAction === 'manuscript' && prev.manuscriptId && prev.chapterId) {
+      const metaPath = safeResolve(archiveDir, 'manuscripts', prev.manuscriptId, 'manuscript.json');
+      const msMeta = await readJsonIfExists(metaPath, null).catch(() => null);
+      const matched = Array.isArray(msMeta?.chapters)
+        ? msMeta.chapters.find((c) => c && c.id === prev.chapterId && typeof c.file === 'string' && c.file)
+        : null;
+      if (matched) {
+        const movedRel = `manuscripts/${prev.manuscriptId}/${matched.file}`;
+        if (movedRel !== effectiveDestRel) {
+          effectiveDestRel = movedRel;
+          studioRetitled = true;
+        }
+      }
+    }
+
     if (prev.sourceSha256 === srcHash) {
-      return { status: 'same', prev };
+      return { status: 'same', prev, effectiveDestRel, studioRetitled };
     }
     // Vault file changed since last import: check if destination was modified in Alexandria
-    if (prev.destRelPath) {
-      const destAbs = safeResolve(archiveDir, ...prev.destRelPath.split('/'));
+    if (effectiveDestRel) {
+      if (studioRetitled) {
+        return { status: 'conflict', prev, conflictReason: 'edited-in-both', effectiveDestRel, studioRetitled };
+      }
+      const destAbs = safeResolve(archiveDir, ...effectiveDestRel.split('/'));
       const curDestHash = await hashFileIfExists(destAbs);
       if (curDestHash === null) {
-        return { status: 'changed', prev };
+        return { status: 'changed', prev, effectiveDestRel };
       }
       if (curDestHash === NON_FILE_HASH_SENTINEL) {
-        return { status: 'conflict', prev, conflictReason: 'destination-is-directory' };
+        return { status: 'conflict', prev, conflictReason: 'destination-is-directory', effectiveDestRel };
       }
       if (curDestHash === prev.destSha256) {
-        return { status: 'changed', prev };
+        return { status: 'changed', prev, effectiveDestRel };
       }
-      return { status: 'conflict', prev, conflictReason: 'edited-in-both' };
+      return { status: 'conflict', prev, conflictReason: 'edited-in-both', effectiveDestRel };
     }
     return { status: 'changed', prev };
   }

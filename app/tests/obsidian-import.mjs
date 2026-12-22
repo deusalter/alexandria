@@ -5,14 +5,16 @@ import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
+import { saveManuscriptChapter } from '../server/writes.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
-import { readPrivacyDoc, evaluateAgentAccess } from '../server/notes/privacy.mjs';
+import { readPrivacyDoc, evaluateAgentAccess, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import {
   dryRunObsidianVault,
   importObsidianVault,
   listObsidianReports,
 } from '../server/notes/obsidian.mjs';
+import { spawn } from 'node:child_process';
 
 let failed = 0;
 
@@ -794,6 +796,207 @@ async function run() {
 
       closeNoteIndex(hArchive);
       closeArchiveIndex(hArchive);
+    });
+
+    await check('regression B1-B4: manuscript chapter creation/retitle/collision safety and source metadata preservation', async () => {
+      const mArchive = path.join(tmpRoot, 'b1-b4-archive');
+      const mVault = path.join(tmpRoot, 'b1-b4-vault');
+      await fsp.mkdir(mArchive, { recursive: true });
+      await fsp.mkdir(mVault, { recursive: true });
+
+      // B1 + B2: Novel with 2 chapters
+      await writeFixture(mVault, 'Novel/01 Door.md', '# Door\n\nOriginal door text.\n');
+      await writeFixture(mVault, 'Novel/02 Hall.md', '# Hall\n\nOriginal hall text.\n');
+      await writeFixture(mVault, 'Sources/paper.md', '# Field Paper\n\nInitial source paragraph.\n');
+
+      const choices = [
+        { path: 'Novel', action: 'manuscript' },
+        { path: 'Sources', action: 'sources' },
+      ];
+      const r1 = await importObsidianVault(mArchive, { vaultPath: mVault, folders: choices });
+      const msId = r1.manuscripts[0].id;
+      const srcId = r1.sources[0].id;
+
+      // B1: write chapter 3 in Alexandria
+      await saveManuscriptChapter(mArchive, msId, 3, { title: 'Attic', text: 'Written inside Alexandria Studio.\n' });
+      // B2: retitle and revise chapter 1 in Alexandria Studio
+      await saveManuscriptChapter(mArchive, msId, 1, { title: 'The Red Door', text: 'Revised door prose in Studio.\n' });
+
+      // Re-import with vault unchanged (also tests Later #3: omitting folders reuses saved folderConfigs!)
+      const r2 = await importObsidianVault(mArchive, { vaultPath: mVault });
+      assert.equal(r2.conflicts.length, 0);
+      const msMeta2 = JSON.parse(await fsp.readFile(path.join(mArchive, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
+      assert.equal(msMeta2.chapters.length, 3, 'B1: Alexandria-written chapter 3 must be preserved');
+      assert.ok(msMeta2.chapters.some((c) => c.title === 'Attic'), 'B1: Attic chapter kept in manuscript.json');
+      const ch1Meta2 = msMeta2.chapters.find((c) => c.id === `${msId}/01`);
+      assert.equal(ch1Meta2?.title, 'The Red Door', 'B2: Studio retitle must not revert');
+      assert.equal(ch1Meta2?.file, '01-the-red-door.md', 'B2: Studio renamed file must stay linked');
+      assert.equal(
+        await fsp.readFile(path.join(mArchive, 'manuscripts', msId, '01-the-red-door.md'), 'utf8'),
+        'Revised door prose in Studio.\n'
+      );
+
+      // B2 step 3: now edit 01 Door.md in the vault too -> MUST detect conflict and keep Studio version!
+      await writeFixture(mVault, 'Novel/01 Door.md', '# Door\n\nChanged in Obsidian too.\n');
+      const r3 = await importObsidianVault(mArchive, { vaultPath: mVault, folders: choices });
+      assert.equal(r3.conflicts.length, 1, 'B2: editing vault after Studio retitle must report a conflict');
+      assert.equal(r3.conflicts[0].path, 'Novel/01 Door.md');
+      assert.equal(
+        await fsp.readFile(path.join(mArchive, 'manuscripts', msId, '01-the-red-door.md'), 'utf8'),
+        'Revised door prose in Studio.\n',
+        'B2: Studio version must remain untouched'
+      );
+      const msMeta3 = JSON.parse(await fsp.readFile(path.join(mArchive, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
+      assert.equal(msMeta3.chapters.find((c) => c.id === `${msId}/01`)?.title, 'The Red Door');
+
+      // B3: colliding chapter filename must never overwrite an edited chapter
+      const b3Archive = path.join(tmpRoot, 'b3-archive');
+      const b3Vault = path.join(tmpRoot, 'b3-vault');
+      await fsp.mkdir(b3Archive, { recursive: true });
+      await fsp.mkdir(b3Vault, { recursive: true });
+      await writeFixture(b3Vault, 'Novel/a.md', '---\norder: 1\ntitle: Door\n---\nDoor body.\n');
+      await writeFixture(b3Vault, 'Novel/b.md', '---\norder: 3\ntitle: Interlude\n---\nOld interlude.\n');
+      const b3r1 = await importObsidianVault(b3Archive, { vaultPath: b3Vault, folders: [{ path: 'Novel', action: 'manuscript' }] });
+      const b3MsId = b3r1.manuscripts[0].id;
+      const editedPath = path.join(b3Archive, 'manuscripts', b3MsId, '02-interlude.md');
+      await fsp.writeFile(editedPath, 'Carefully edited Interlude in Alexandria.\n', 'utf8');
+      // Add new chapter ordered at position 2 with same title "Interlude"
+      await writeFixture(b3Vault, 'Novel/c.md', '---\norder: 2\ntitle: Interlude\n---\nBrand new middle interlude.\n');
+      await importObsidianVault(b3Archive, { vaultPath: b3Vault, folders: [{ path: 'Novel', action: 'manuscript' }] });
+      assert.equal(
+        await fsp.readFile(editedPath, 'utf8'),
+        'Carefully edited Interlude in Alexandria.\n',
+        'B3: edited 02-interlude.md must NEVER be overwritten by new chapter'
+      );
+      const b3Meta = JSON.parse(await fsp.readFile(path.join(b3Archive, 'manuscripts', b3MsId, 'manuscript.json'), 'utf8'));
+      const b3Files = new Set(b3Meta.chapters.map((c) => c.file));
+      assert.equal(b3Files.size, 3, 'B3: all 3 chapters must point to distinct files');
+
+      // B4: editing source file preserves user-edited book metadata in meta.json
+      const metaFile = path.join(mArchive, 'books', srcId, 'meta.json');
+      const metaBefore = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
+      metaBefore.note = 'Key archival source';
+      metaBefore.status = 'reading';
+      metaBefore.progress = 0.6;
+      metaBefore.author = 'Dr. Linnea Holm';
+      metaBefore.motifs = ['tide', 'glass'];
+      await fsp.writeFile(metaFile, JSON.stringify(metaBefore, null, 2), 'utf8');
+
+      await writeFixture(mVault, 'Sources/paper.md', '# Field Paper\n\nInitial source paragraph.\n\nAppended second paragraph.\n');
+      const r4 = await importObsidianVault(mArchive, { vaultPath: mVault, folders: choices });
+      assert.equal(r4.updated, 1);
+      const metaAfter = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
+      assert.equal(metaAfter.note, 'Key archival source');
+      assert.equal(metaAfter.status, 'reading');
+      assert.equal(metaAfter.progress, 0.6);
+      assert.equal(metaAfter.author, 'Dr. Linnea Holm');
+      assert.deepEqual(metaAfter.motifs, ['tide', 'glass']);
+
+      closeNoteIndex(mArchive);
+      closeArchiveIndex(mArchive);
+      closeNoteIndex(b3Archive);
+      closeArchiveIndex(b3Archive);
+    });
+
+    await check('regression B5-B6 + Later #2: crash mid-import stays private & avoids duplicates, manual subfolder exclusion survives re-import, root notes keep pre-existing privacy', async () => {
+      // B6 + Later #2: manual subfolder exclusion preserved, pre-existing root note unaffected
+      const pArchive = path.join(tmpRoot, 'b6-archive');
+      const pVault = path.join(tmpRoot, 'b6-vault');
+      await fsp.mkdir(pArchive, { recursive: true });
+      await fsp.mkdir(pVault, { recursive: true });
+      await writeFixture(pArchive, 'memory/notes/ExistingAlexNote.md', '# Already Here\n');
+      await writeFixture(pVault, 'ImportedRoot.md', '# Imported Root\n');
+      await writeFixture(pVault, 'Work/a.md', '# A\n');
+      await writeFixture(pVault, 'Work/Secret/diary.md', '# Secret Diary\n');
+
+      await importObsidianVault(pArchive, {
+        vaultPath: pVault,
+        folders: [{ path: 'Work', action: 'notes', allowAgents: true }],
+      });
+      const priv1 = await readPrivacyDoc(pArchive);
+      assert.equal(evaluateAgentAccess(priv1, 'ImportedRoot.md').allowed, false, 'Imported root note excluded');
+      assert.equal(evaluateAgentAccess(priv1, 'ExistingAlexNote.md').allowed, true, 'Later #2: pre-existing Alexandria root note stays allowed');
+      assert.equal(evaluateAgentAccess(priv1, 'Work/Secret/diary.md').allowed, true);
+
+      // User manually marks Work/Secret as never send
+      await setFolderAgentAccess(pArchive, 'Work/Secret', false);
+      assert.equal(evaluateAgentAccess(await readPrivacyDoc(pArchive), 'Work/Secret/diary.md').allowed, false);
+
+      // Re-run the exact same import -> Work/Secret MUST STAY excluded!
+      await importObsidianVault(pArchive, {
+        vaultPath: pVault,
+        folders: [{ path: 'Work', action: 'notes', allowAgents: true }],
+      });
+      assert.equal(
+        evaluateAgentAccess(await readPrivacyDoc(pArchive), 'Work/Secret/diary.md').allowed,
+        false,
+        'B6: re-import must never remove a manual never-send mark on a subfolder'
+      );
+
+      // B5: simulate killing process mid-import (around 75% of 40 daybook files + 10 notes)
+      const kArchive = path.join(tmpRoot, 'b5-archive');
+      const kVault = path.join(tmpRoot, 'b5-vault');
+      await fsp.mkdir(kArchive, { recursive: true });
+      await fsp.mkdir(kVault, { recursive: true });
+      for (let i = 1; i <= 40; i++) {
+        const dd = String(((i - 1) % 28) + 1).padStart(2, '0');
+        const mm = i <= 28 ? '01' : '02';
+        await writeFixture(kVault, `Daily/2026-${mm}-${dd}-${i}.md`, `# Day ${i}\n\nPrivate daybook entry ${i}.\n`);
+      }
+      for (let i = 1; i <= 10; i++) {
+        await writeFixture(kVault, `Diary/n${i}.md`, `# Diary ${i}\n\nPrivate diary note ${i}.\n`);
+      }
+
+      const workerScript = `
+        import { importObsidianVault } from ${JSON.stringify(new URL('../server/notes/obsidian.mjs', import.meta.url).href)};
+        await importObsidianVault(${JSON.stringify(kArchive)}, {
+          vaultPath: ${JSON.stringify(kVault)},
+          folders: [
+            { path: 'Daily', action: 'daybook', allowAgents: false },
+            { path: 'Diary', action: 'notes', allowAgents: false },
+          ],
+          onProgress: (p) => {
+            if (p.done >= 35) process.exit(137);
+          },
+        });
+      `;
+      await new Promise((resolve) => {
+        const child = spawn(process.execPath, ['--input-type=module', '-e', workerScript], { stdio: 'ignore' });
+        child.on('close', () => resolve());
+      });
+
+      // Immediately after crash: EVERY imported note & daybook entry on disk MUST ALREADY be excluded!
+      const privAfterCrash = await readPrivacyDoc(kArchive);
+      assert.equal(
+        evaluateAgentAccess(privAfterCrash, 'Diary/n1.md').allowed,
+        false,
+        'B5: notes written before crash must already be excluded from agents'
+      );
+      const yoursAfterCrash = await fsp.readdir(path.join(kArchive, 'memory', 'yours'));
+      assert.ok(yoursAfterCrash.length > 0 && yoursAfterCrash.length < 40, `Expected partial daybook write, got ${yoursAfterCrash.length}`);
+      const excludedSetAfterCrash = new Set(privAfterCrash.items.map((x) => x.ref));
+      for (const f of yoursAfterCrash) {
+        const raw = await fsp.readFile(path.join(kArchive, 'memory', 'yours', f), 'utf8');
+        const idMatch = /^id:\s*(.+)$/m.exec(raw);
+        assert.ok(idMatch && excludedSetAfterCrash.has(idMatch[1].trim()), `B5: partial daybook ${f} must already be excluded`);
+      }
+
+      // Now run the import again -> MUST finish cleanly with EXACTLY 40 daybook entries (ZERO duplicates!)
+      const resumeRep = await importObsidianVault(kArchive, {
+        vaultPath: kVault,
+        folders: [
+          { path: 'Daily', action: 'daybook', allowAgents: false },
+          { path: 'Diary', action: 'notes', allowAgents: false },
+        ],
+      });
+      assertAccounting(resumeRep, 'B5 resumed import');
+      const yoursAfterResume = await fsp.readdir(path.join(kArchive, 'memory', 'yours'));
+      assert.equal(yoursAfterResume.length, 40, `B5: expected exactly 40 daybook entries after resume, got ${yoursAfterResume.length}`);
+
+      closeNoteIndex(pArchive);
+      closeArchiveIndex(pArchive);
+      closeNoteIndex(kArchive);
+      closeArchiveIndex(kArchive);
     });
   } finally {
     if (srv) await srv.close().catch(() => {});

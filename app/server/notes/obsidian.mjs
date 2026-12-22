@@ -43,6 +43,8 @@ import {
   walkVaultReadOnly,
   readManifest,
   writeManifest,
+  appendManifestJournal,
+  clearManifestJournal,
   listObsidianReports,
   extractChapterOrder,
   cleanChapterTitle,
@@ -440,10 +442,11 @@ function collectNotUnderstood(file, buf, decoded, parsed, notUnderstood) {
  */
 export async function importObsidianVault(
   archiveDir,
-  { vaultPath, folders = [], onProgress = null } = {}
+  { vaultPath, folders = undefined, onProgress = null } = {}
 ) {
   const { vaultPath: resolvedVault, vaultKey } = await validateObsidianVaultPath(archiveDir, vaultPath);
-  const validatedChoices = validateFolderChoices(folders);
+  const callerProvidedFolders = Array.isArray(folders) && folders.length > 0;
+  const validatedChoices = validateFolderChoices(folders ?? []);
 
   return enqueueImport(archiveDir, async () => {
     const t0 = performance.now();
@@ -464,11 +467,38 @@ export async function importObsidianVault(
       vaultEntry.manuscriptsByFolder = {};
     }
 
+    // Later #3: if re-running without specifying folders, reuse saved folderConfigs for this vault
+    const effectiveChoices =
+      !callerProvidedFolders && Array.isArray(vaultEntry.folderConfigs) && vaultEntry.folderConfigs.length > 0
+        ? validateFolderChoices(vaultEntry.folderConfigs)
+        : validatedChoices;
+
+    const explicitAllowFolders = new Set(
+      effectiveChoices.filter((c) => c.allowAgents === true).map((c) => c.path)
+    );
+
     const { files: discoveredFiles, skipped } = await walkVaultReadOnly(resolvedVault);
     const totalWork = discoveredFiles.length;
     const totalDiscovered = totalWork + skipped.length;
 
-    const resolveChoice = buildChoiceResolver(validatedChoices);
+    const resolveChoice = buildChoiceResolver(effectiveChoices);
+
+    await appendManifestJournal(archiveDir, {
+      type: 'vaultMeta',
+      vaultKey,
+      vaultPath: resolvedVault,
+      folderConfigs: effectiveChoices,
+    });
+
+    const journalFile = async (relPath, entry) => {
+      vaultEntry.files[relPath] = entry;
+      await appendManifestJournal(archiveDir, {
+        type: 'file',
+        vaultKey,
+        relPath,
+        entry,
+      });
+    };
 
     let doneCount = 0;
     let lastProgressAt = 0;
@@ -561,29 +591,67 @@ export async function importObsidianVault(
     }
 
     const recordNotesFolderPrivacy = (folderPath, allowAgents) => {
+      // Root-level files (`folderPath === ''`) use per-note exclusions (`note:<relPath>`)
+      // rather than `note-folder:.` so pre-existing Alexandria root notes keep their privacy setting.
+      if (!folderPath) return;
       if (!importedNotesFolders.has(folderPath)) {
         importedNotesFolders.set(folderPath, allowAgents === true);
       } else if (allowAgents !== true) {
         // Deny wins if conflicting files ever land in the same folder
         importedNotesFolders.set(folderPath, false);
       }
-      if (folderPath) {
-        const parts = folderPath.split('/');
-        for (let i = 1; i < parts.length; i++) {
-          const anc = parts.slice(0, i).join('/');
-          const ancChoice = resolveChoice(anc);
-          if (ancChoice.action === 'notes' && !importedNotesFolders.has(anc)) {
-            importedNotesFolders.set(anc, ancChoice.allowAgents === true);
-          }
+      const parts = folderPath.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        const anc = parts.slice(0, i).join('/');
+        const ancChoice = resolveChoice(anc);
+        if (ancChoice.action === 'notes' && !importedNotesFolders.has(anc)) {
+          importedNotesFolders.set(anc, ancChoice.allowAgents === true);
         }
       }
     };
+
+    // ----- 0. Pre-write fail-closed privacy exclusions BEFORE any notes hit disk (B5, B6, Later #2) -----
+    const rootNoteExclusions = [];
+    for (const { file, allowAgents } of notesBucket) {
+      if (file.folder) {
+        recordNotesFolderPrivacy(file.folder, allowAgents);
+      } else if (!allowAgents) {
+        rootNoteExclusions.push({
+          ref: `note:${file.relPath}`,
+          kind: 'linked-note',
+          label: file.name,
+          allowAgents: false,
+        });
+      }
+    }
+
+    // Sort shallowest-first so child allow overrides see ancestor exclusions.
+    // B6: only apply denials (`allowAgents: false`) or folders where the caller EXPLICITLY passed
+    // `allowAgents: true` — NEVER remove an existing user exclusion on an inherited subfolder!
+    const notesPrivacyEntries = [...importedNotesFolders.entries()]
+      .sort(([a], [b]) => {
+        const da = a ? a.split('/').length : 0;
+        const db = b ? b.split('/').length : 0;
+        return da !== db ? da - db : naturalCompare(a, b);
+      })
+      .map(([folder, allowAgents]) => ({ folder, allowAgents }));
+
+    const notesPrivacyToApply = notesPrivacyEntries.filter(
+      (e) => !e.allowAgents || explicitAllowFolders.has(e.folder)
+    );
+
+    if (notesPrivacyToApply.length > 0) {
+      await setFoldersAgentAccess(archiveDir, notesPrivacyToApply);
+    }
+    if (rootNoteExclusions.length > 0) {
+      await setEntityAgentAccess(archiveDir, rootNoteExclusions);
+      entityPrivacyEntries.push(...rootNoteExclusions);
+    }
 
     // ----- 1. Process `notes` bucket (concurrent atomic byte-for-byte copy) -----
     const notesRoot = notesRootDir(archiveDir);
     await mapConcurrent(notesBucket, COPY_CONCURRENCY, async ({ file, allowAgents }) => {
       try {
-        recordNotesFolderPrivacy(file.folder, allowAgents);
 
         const useStream = !file.isNote || file.size > STREAM_THRESHOLD_BYTES;
         let buf = null;
@@ -621,41 +689,47 @@ export async function importObsidianVault(
         if (cls.status === 'same') {
           unchanged += 1;
           if (!cls.prev) {
-            vaultEntry.files[file.relPath] = {
+            await journalFile(file.relPath, {
               action: 'notes',
               sourceSha256: srcHash,
               destRelPath: destRel,
               destSha256: srcHash,
               importedAt: new Date().toISOString(),
-            };
+            });
           }
           if (file.isMarkdown) importedNotePathsForLinks.add(file.relPath);
         } else if (cls.status === 'conflict') {
           const siblingAbs = await pickConflictSiblingPath(destAbs, today);
-          await writeDest(siblingAbs);
           const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
+          if (!file.folder && !allowAgents && keptRel.startsWith('memory/notes/')) {
+            const keptNoteRef = `note:${keptRel.slice('memory/notes/'.length)}`;
+            const privItem = { ref: keptNoteRef, kind: 'linked-note', label: path.basename(siblingAbs), allowAgents: false };
+            await setEntityAgentAccess(archiveDir, [privItem]);
+            entityPrivacyEntries.push(privItem);
+          }
+          await writeDest(siblingAbs);
           conflicts.push({
             path: file.relPath,
             kept: keptRel,
             reason: cls.conflictReason || 'edited-in-both',
           });
           if (cls.prev) {
-            vaultEntry.files[file.relPath] = {
+            await journalFile(file.relPath, {
               ...cls.prev,
               sourceSha256: srcHash,
               lastConflictCopy: keptRel,
               importedAt: new Date().toISOString(),
-            };
+            });
           } else {
             const existingHash = await hashFileIfExists(destAbs);
-            vaultEntry.files[file.relPath] = {
+            await journalFile(file.relPath, {
               action: 'notes',
               sourceSha256: srcHash,
               destRelPath: destRel,
               destSha256: existingHash === NON_FILE_HASH_SENTINEL ? null : existingHash,
               lastConflictCopy: keptRel,
               importedAt: new Date().toISOString(),
-            };
+            });
           }
           if (file.isNote) {
             notesImported += 1;
@@ -675,13 +749,13 @@ export async function importObsidianVault(
           if (cls.status === 'changed') updated += 1;
           else copied += 1;
 
-          vaultEntry.files[file.relPath] = {
+          await journalFile(file.relPath, {
             action: 'notes',
             sourceSha256: srcHash,
             destRelPath: destRel,
             destSha256: srcHash,
             importedAt: new Date().toISOString(),
-          };
+          });
           if (file.isNote) {
             notesImported += 1;
             totalWords += fileWords;
@@ -783,6 +857,14 @@ export async function importObsidianVault(
             const siblingAbs = await pickConflictSiblingPath(origAbs, today);
             const conflictId = allocateDaybookId(entryDate, slug, existingIds);
             const outBuf = buildMemoryBuf(conflictId);
+            if (!allowAgents) {
+              const items = [{ ref: conflictId, kind: 'memory', label: title, allowAgents: false }];
+              if (cls.prev.memoryId) {
+                items.push({ ref: cls.prev.memoryId, kind: 'memory', label: title, allowAgents: false });
+              }
+              await setEntityAgentAccess(archiveDir, items);
+              entityPrivacyEntries.push(...items);
+            }
             await atomicWriteFile(siblingAbs, outBuf);
             existingFiles.add(path.basename(siblingAbs).toLowerCase());
             const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
@@ -792,54 +874,58 @@ export async function importObsidianVault(
               kept: keptRel,
               reason: cls.conflictReason || 'edited-in-both',
             });
-            vaultEntry.files[file.relPath] = {
+            await journalFile(file.relPath, {
               ...cls.prev,
               sourceSha256: srcHash,
               lastConflictCopy: keptRel,
               importedAt: new Date().toISOString(),
-            };
+            });
             daybookEntries += 1;
             totalWords += entryWords;
-            entityPrivacyEntries.push({ ref: conflictId, kind: 'memory', label: title, allowAgents });
-            if (cls.prev.memoryId) {
-              entityPrivacyEntries.push({ ref: cls.prev.memoryId, kind: 'memory', label: title, allowAgents });
-            }
           } else if (cls.status === 'changed' && cls.prev?.destRelPath) {
             const destAbs = safeResolve(archiveDir, ...cls.prev.destRelPath.split('/'));
             const memId = cls.prev.memoryId || allocateDaybookId(entryDate, slug, existingIds);
             const outBuf = buildMemoryBuf(memId);
+            if (!allowAgents) {
+              const privItem = { ref: memId, kind: 'memory', label: title, allowAgents: false };
+              await setEntityAgentAccess(archiveDir, [privItem]);
+              entityPrivacyEntries.push(privItem);
+            }
             await atomicWriteFile(destAbs, outBuf);
             updated += 1;
             daybookEntries += 1;
             totalWords += entryWords;
-            vaultEntry.files[file.relPath] = {
+            await journalFile(file.relPath, {
               action: 'daybook',
               sourceSha256: srcHash,
               destRelPath: cls.prev.destRelPath,
               destSha256: sha256(outBuf),
               memoryId: memId,
               importedAt: new Date().toISOString(),
-            };
-            entityPrivacyEntries.push({ ref: memId, kind: 'memory', label: title, allowAgents });
+            });
           } else {
             const memId = allocateDaybookId(entryDate, slug, existingIds);
             const filename = allocateDaybookFilename(entryDate, slug, existingFiles);
             const destAbs = safeResolve(yourDir, filename);
             const destRel = `memory/yours/${filename}`;
             const outBuf = buildMemoryBuf(memId);
+            if (!allowAgents) {
+              const privItem = { ref: memId, kind: 'memory', label: title, allowAgents: false };
+              await setEntityAgentAccess(archiveDir, [privItem]);
+              entityPrivacyEntries.push(privItem);
+            }
             await atomicWriteFile(destAbs, outBuf);
             copied += 1;
             daybookEntries += 1;
             totalWords += entryWords;
-            vaultEntry.files[file.relPath] = {
+            await journalFile(file.relPath, {
               action: 'daybook',
               sourceSha256: srcHash,
               destRelPath: destRel,
               destSha256: sha256(outBuf),
               memoryId: memId,
               importedAt: new Date().toISOString(),
-            };
-            entityPrivacyEntries.push({ ref: memId, kind: 'memory', label: title, allowAgents });
+            });
           }
         } catch (err) {
           errors.push({ path: file.relPath, error: err?.message || String(err) });
@@ -909,9 +995,63 @@ export async function importObsidianVault(
       if (readChapters.length === 0) continue;
 
       const ordered = orderManuscriptChapters(readChapters, grp.config?.chapterOrder || null);
-      await ensureDir(msDir);
 
+      // B5: write manuscript exclusion BEFORE creating/writing any chapter files
+      if (!grp.allowAgents) {
+        const msPriv = { ref: msId, kind: 'manuscript', label: existingMeta?.title || msTitle, allowAgents: false };
+        await setEntityAgentAccess(archiveDir, [msPriv]);
+        entityPrivacyEntries.push(msPriv);
+      }
+
+      await ensureDir(msDir);
+      vaultEntry.manuscriptsByFolder[ownerFolder] = msId;
+      await appendManifestJournal(archiveDir, {
+        type: 'manuscript',
+        vaultKey,
+        folder: ownerFolder,
+        msId,
+      });
+
+      // B1 + B2 + B3: pre-populate usedFilenames and usedChapterIds from disk, existingMeta, and manifest
+      // so new chapters can NEVER overwrite existing/edited chapters or steal another chapter's metadata.
+      const existingChapters = Array.isArray(existingMeta?.chapters) ? existingMeta.chapters : [];
       const usedFilenames = new Set();
+      const usedChapterIds = new Set();
+      try {
+        for (const name of await fsp.readdir(msDir)) {
+          if (name.toLowerCase().endsWith('.md')) usedFilenames.add(name.toLowerCase());
+        }
+      } catch {}
+      for (const c of existingChapters) {
+        if (c && typeof c.file === 'string' && c.file) usedFilenames.add(c.file.toLowerCase());
+        if (c && typeof c.id === 'string' && c.id) usedChapterIds.add(c.id);
+      }
+      for (const rec of Object.values(vaultEntry.files)) {
+        if (rec?.action === 'manuscript' && typeof rec.destRelPath === 'string' && rec.destRelPath.startsWith(`manuscripts/${msId}/`)) {
+          usedFilenames.add(rec.destRelPath.slice(`manuscripts/${msId}/`.length).toLowerCase());
+        }
+        if (rec?.action === 'manuscript' && rec.manuscriptId === msId && typeof rec.chapterId === 'string') {
+          usedChapterIds.add(rec.chapterId);
+        }
+      }
+
+      const allocateChapterId = (preferredNum) => {
+        let candidate = `${msId}/${String(preferredNum).padStart(2, '0')}`;
+        if (!usedChapterIds.has(candidate)) {
+          usedChapterIds.add(candidate);
+          return candidate;
+        }
+        let n = Math.max(preferredNum + 1, existingChapters.length + 1);
+        while (usedChapterIds.has(`${msId}/${String(n).padStart(2, '0')}`)) {
+          n += 1;
+        }
+        candidate = `${msId}/${String(n).padStart(2, '0')}`;
+        usedChapterIds.add(candidate);
+        return candidate;
+      };
+
+      const handledExistingFiles = new Set();
+      const handledExistingIds = new Set();
       const chapterMetaEntries = [];
       let msWords = 0;
 
@@ -919,48 +1059,76 @@ export async function importObsidianVault(
         const ch = ordered[i];
         const chNum = i + 1;
         const nn = String(chNum).padStart(2, '0');
-        const chId = `${msId}/${nn}`;
         let chapterWritten = false;
 
         try {
           const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, ch.file, ch.srcHash, 'manuscript');
+          const trackedDestRel = cls.effectiveDestRel || cls.prev?.destRelPath || null;
 
+          // Match existing chapter ONLY for previously tracked vault files (never steal another chapter's metadata)
+          let prevChMeta = null;
           let destFile;
-          if (cls.prev?.destRelPath && cls.prev.destRelPath.startsWith(`manuscripts/${msId}/`)) {
-            destFile = cls.prev.destRelPath.slice(`manuscripts/${msId}/`.length);
+          let chId;
+
+          if (trackedDestRel && trackedDestRel.startsWith(`manuscripts/${msId}/`)) {
+            destFile = trackedDestRel.slice(`manuscripts/${msId}/`.length);
+            prevChMeta =
+              existingChapters.find((c) => c && c.file && c.file.toLowerCase() === destFile.toLowerCase()) ||
+              (cls.prev?.chapterId
+                ? existingChapters.find((c) => c && c.id === cls.prev.chapterId)
+                : null);
+            if (prevChMeta && typeof prevChMeta.file === 'string' && prevChMeta.file) {
+              destFile = prevChMeta.file;
+            }
+            chId = prevChMeta?.id || cls.prev?.chapterId || allocateChapterId(chNum);
           } else {
             const baseSlug = slugify(ch.title, 'chapter');
             destFile = `${nn}-${baseSlug}.md`;
             let suf = 2;
-            while (usedFilenames.has(destFile.toLowerCase())) {
+            while (
+              usedFilenames.has(destFile.toLowerCase()) ||
+              (await statIfExists(safeResolve(msDir, destFile)))
+            ) {
               destFile = `${nn}-${baseSlug}-${suf}.md`;
               suf += 1;
             }
+            chId = allocateChapterId(chNum);
           }
           usedFilenames.add(destFile.toLowerCase());
+          usedChapterIds.add(chId);
 
           const destAbs = safeResolve(msDir, destFile);
           const destRel = `manuscripts/${msId}/${destFile}`;
 
           if (cls.status === 'same') {
             unchanged += 1;
+            // If Studio retitled/moved this chapter while vault was unchanged, update tracked destRelPath
+            if (cls.prev && cls.prev.destRelPath !== destRel) {
+              await journalFile(ch.relPath, {
+                ...cls.prev,
+                destRelPath: destRel,
+                chapterId: chId,
+              });
+            }
           } else if (cls.status === 'conflict') {
             const siblingAbs = await pickConflictSiblingPath(destAbs, today);
             await atomicWriteFile(siblingAbs, ch.buf);
+            usedFilenames.add(path.basename(siblingAbs).toLowerCase());
             const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
             conflicts.push({
               path: ch.relPath,
               kept: keptRel,
               reason: cls.conflictReason || 'edited-in-both',
             });
-            vaultEntry.files[ch.relPath] = {
+            await journalFile(ch.relPath, {
               ...cls.prev,
+              destRelPath: destRel,
+              chapterId: chId,
               sourceSha256: ch.srcHash,
               lastConflictCopy: keptRel,
               importedAt: new Date().toISOString(),
-            };
+            });
             totalWords += ch.words;
-            chapterWritten = true;
           } else {
             // Write exact chapter bytes verbatim
             await atomicWriteFile(destAbs, ch.buf);
@@ -968,15 +1136,16 @@ export async function importObsidianVault(
             else copied += 1;
             totalWords += ch.words;
             chapterWritten = true;
-            vaultEntry.files[ch.relPath] = {
+            await journalFile(ch.relPath, {
               action: 'manuscript',
               sourceSha256: ch.srcHash,
               destRelPath: destRel,
               destSha256: ch.srcHash,
               manuscriptId: msId,
+              chapterId: chId,
               chapterN: chNum,
               importedAt: new Date().toISOString(),
-            };
+            });
           }
 
           // Compute live word count of the chapter file on disk for manuscript.json
@@ -987,16 +1156,21 @@ export async function importObsidianVault(
           } catch {}
           msWords += diskWords;
 
-          const prevChMeta = Array.isArray(existingMeta?.chapters)
-            ? existingMeta.chapters.find((c) => c && (c.file === destFile || c.id === chId))
-            : null;
+          handledExistingFiles.add(destFile.toLowerCase());
+          handledExistingIds.add(chId);
+
+          // Never overwrite a Studio-retitled chapter title when vault file was unchanged or conflicted
+          const finalTitle =
+            (cls.status === 'same' || cls.status === 'conflict') && prevChMeta?.title
+              ? prevChMeta.title
+              : (prevChMeta?.title && cls.studioRetitled ? prevChMeta.title : ch.title);
 
           chapterMetaEntries.push({
             ...(prevChMeta || {}),
             id: chId,
             manuscriptId: msId,
-            n: chNum,
-            title: ch.title,
+            n: chapterMetaEntries.length + 1,
+            title: finalTitle,
             file: destFile,
             part: prevChMeta?.part || 1,
             words: diskWords,
@@ -1011,6 +1185,29 @@ export async function importObsidianVault(
           doneCount += 1;
           emitProgress(ch.file.folder);
         }
+      }
+
+      // B1: preserve any chapters written directly in Alexandria that are not owned by a vault file
+      for (const existingCh of existingChapters) {
+        if (!existingCh || typeof existingCh !== 'object') continue;
+        const fileKey = typeof existingCh.file === 'string' ? existingCh.file.toLowerCase() : '';
+        if ((fileKey && handledExistingFiles.has(fileKey)) || (existingCh.id && handledExistingIds.has(existingCh.id))) {
+          continue;
+        }
+        let diskWords = Number(existingCh.words) || 0;
+        if (existingCh.file) {
+          try {
+            const diskText = await fsp.readFile(safeResolve(msDir, existingCh.file), 'utf8');
+            diskWords = wordCount(diskText);
+          } catch {}
+        }
+        msWords += diskWords;
+        chapterMetaEntries.push({
+          ...existingCh,
+          manuscriptId: msId,
+          n: chapterMetaEntries.length + 1,
+          words: diskWords,
+        });
       }
 
       const nextMeta = {
@@ -1031,13 +1228,6 @@ export async function importObsidianVault(
       };
       await atomicWriteJson(metaPath, nextMeta);
 
-      vaultEntry.manuscriptsByFolder[ownerFolder] = msId;
-      entityPrivacyEntries.push({
-        ref: msId,
-        kind: 'manuscript',
-        label: nextMeta.title,
-        allowAgents: grp.allowAgents,
-      });
       manuscriptsOut.push({
         id: msId,
         title: nextMeta.title,
@@ -1084,13 +1274,10 @@ export async function importObsidianVault(
 
           if (cls.status === 'same') {
             unchanged += 1;
-            if (cls.prev?.workId) {
-              entityPrivacyEntries.push({
-                ref: cls.prev.workId,
-                kind: 'work',
-                label: file.stem,
-                allowAgents,
-              });
+            if (cls.prev?.workId && !allowAgents) {
+              const privItem = { ref: cls.prev.workId, kind: 'work', label: file.stem, allowAgents: false };
+              await setEntityAgentAccess(archiveDir, [privItem]);
+              entityPrivacyEntries.push(privItem);
             }
             return;
           }
@@ -1098,6 +1285,11 @@ export async function importObsidianVault(
           if (cls.status === 'conflict') {
             const origAbs = safeResolve(archiveDir, ...cls.prev.destRelPath.split('/'));
             const siblingAbs = await pickConflictSiblingPath(origAbs, today);
+            if (cls.prev.workId && !allowAgents) {
+              const privItem = { ref: cls.prev.workId, kind: 'work', label: file.stem, allowAgents: false };
+              await setEntityAgentAccess(archiveDir, [privItem]);
+              entityPrivacyEntries.push(privItem);
+            }
             await atomicWriteFile(siblingAbs, buf);
             const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
             conflicts.push({
@@ -1105,20 +1297,12 @@ export async function importObsidianVault(
               kept: keptRel,
               reason: cls.conflictReason || 'edited-in-both',
             });
-            vaultEntry.files[file.relPath] = {
+            await journalFile(file.relPath, {
               ...cls.prev,
               sourceSha256: srcHash,
               lastConflictCopy: keptRel,
               importedAt: new Date().toISOString(),
-            };
-            if (cls.prev.workId) {
-              entityPrivacyEntries.push({
-                ref: cls.prev.workId,
-                kind: 'work',
-                label: file.stem,
-                allowAgents,
-              });
-            }
+            });
             return;
           }
 
@@ -1126,25 +1310,24 @@ export async function importObsidianVault(
             const imported = await importEpubBuffer(archiveDir, buf, file.name);
             const workId = imported.work.id;
             reservedWorkIds.add(workId);
+            if (!allowAgents) {
+              const privItem = { ref: workId, kind: 'work', label: imported.work.title || file.stem, allowAgents: false };
+              await setEntityAgentAccess(archiveDir, [privItem]);
+              entityPrivacyEntries.push(privItem);
+            }
             const destRel = `books/${workId}/source.epub`;
             if (cls.status === 'changed') updated += 1;
             else copied += 1;
 
             const epubWords = (imported.work.pages || 0) * 275;
             totalWords += epubWords;
-            vaultEntry.files[file.relPath] = {
+            await journalFile(file.relPath, {
               action: 'sources',
               sourceSha256: srcHash,
               destRelPath: destRel,
               destSha256: srcHash,
               workId,
               importedAt: new Date().toISOString(),
-            };
-            entityPrivacyEntries.push({
-              ref: workId,
-              kind: 'work',
-              label: imported.work.title || file.stem,
-              allowAgents,
             });
             sourcesOut.push({
               id: workId,
@@ -1205,6 +1388,20 @@ export async function importObsidianVault(
             const workSlug = workId.replace(/^w-/, '');
             const textId = `t-${workSlug}-1`;
 
+            // B5: write exclusion BEFORE writing any book files to disk
+            if (!allowAgents) {
+              const privItem = { ref: workId, kind: 'work', label: title, allowAgents: false };
+              await setEntityAgentAccess(archiveDir, [privItem]);
+              entityPrivacyEntries.push(privItem);
+            }
+
+            const bookDir = safeResolve(archiveDir, 'books', workId);
+            const textDir = safeResolve(bookDir, 'text');
+            // B4: preserve user-edited book metadata (note, status, progress, author, motifs, tags, etc.) on update
+            const existingWorkMeta = cls.status === 'changed'
+              ? await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null).catch(() => null)
+              : null;
+
             const blocks = rawBlocks.map((b, idx) => ({
               id: `${textId}:${idx + 1}`,
               n: idx + 1,
@@ -1215,19 +1412,18 @@ export async function importObsidianVault(
             const pages = Math.max(1, Math.round(docWords / 275));
             const { spineColor, heightMm, spineMm } = deterministicShelfStyle(workId, title, Math.max(20, pages));
 
-            const bookDir = safeResolve(archiveDir, 'books', workId);
-            const textDir = safeResolve(bookDir, 'text');
             await ensureDir(textDir);
 
             const sourceFileName = `source${file.ext || ''}`;
             await atomicWriteFile(safeResolve(bookDir, sourceFileName), buf);
 
+            const effectiveTitle = existingWorkMeta?.title || title;
             const textObj = {
               id: textId,
               workId,
               n: 1,
-              title,
-              short: title,
+              title: effectiveTitle,
+              short: existingWorkMeta?.short || effectiveTitle,
               label: 'Document',
               form: 'prose',
               words: docWords,
@@ -1263,6 +1459,9 @@ export async function importObsidianVault(
               spineMm,
               rights: 'personal',
               quotable: true,
+              ...(existingWorkMeta && typeof existingWorkMeta === 'object' ? existingWorkMeta : {}),
+              id: workId,
+              pages,
               sourceFilename: file.name,
               sourcePath: file.relPath,
               textIds: [textId],
@@ -1273,23 +1472,17 @@ export async function importObsidianVault(
             else copied += 1;
             totalWords += docWords;
 
-            vaultEntry.files[file.relPath] = {
+            await journalFile(file.relPath, {
               action: 'sources',
               sourceSha256: srcHash,
               destRelPath: `books/${workId}/${sourceFileName}`,
               destSha256: srcHash,
               workId,
               importedAt: new Date().toISOString(),
-            };
-            entityPrivacyEntries.push({
-              ref: workId,
-              kind: 'work',
-              label: title,
-              allowAgents,
             });
             sourcesOut.push({
               id: workId,
-              title,
+              title: workMeta.title,
               path: file.relPath,
               format: (file.ext || '').replace(/^\./, '') || 'file',
             });
@@ -1308,28 +1501,12 @@ export async function importObsidianVault(
       await mapConcurrent(otherSources, COPY_CONCURRENCY, processOneSource);
     }
 
-    // ----- 5. Apply agent privacy rules (default `false` unless explicitly opted in) -----
-    // Sort notes folders shallowest-first so child allow overrides see ancestor exclusions!
-    const notesPrivacyEntries = [...importedNotesFolders.entries()]
-      .sort(([a], [b]) => {
-        const da = a ? a.split('/').length : 0;
-        const db = b ? b.split('/').length : 0;
-        return da !== db ? da - db : naturalCompare(a, b);
-      })
-      .map(([folder, allowAgents]) => ({ folder, allowAgents }));
-
-    if (notesPrivacyEntries.length > 0) {
-      await setFoldersAgentAccess(archiveDir, notesPrivacyEntries);
-    }
-    if (entityPrivacyEntries.length > 0) {
-      await setEntityAgentAccess(archiveDir, entityPrivacyEntries);
-    }
-
+    // ----- 5. Privacy summary (exclusions were already applied fail-closed before content writes) -----
     const privacySummary = {
       defaultAllowAgents: false,
       excludedFolders: notesPrivacyEntries.filter((e) => !e.allowAgents).map((e) => e.folder),
       allowedFolders: notesPrivacyEntries.filter((e) => e.allowAgents).map((e) => e.folder),
-      excludedRefs: entityPrivacyEntries.filter((e) => !e.allowAgents).map((e) => e.ref),
+      excludedRefs: [...new Set(entityPrivacyEntries.filter((e) => !e.allowAgents).map((e) => e.ref))],
     };
 
     // ----- 6. Single final index sync + archive change notification -----
@@ -1395,9 +1572,10 @@ export async function importObsidianVault(
 
     vaultEntry.vaultPath = resolvedVault;
     vaultEntry.lastImportAt = nowIso;
-    vaultEntry.folderConfigs = validatedChoices;
+    vaultEntry.folderConfigs = effectiveChoices;
     manifest.reports = [report, ...manifest.reports].slice(0, MAX_SAVED_REPORTS);
     await writeManifest(archiveDir, manifest);
+    await clearManifestJournal(archiveDir);
 
     return report;
   });
