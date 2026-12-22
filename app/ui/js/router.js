@@ -1,7 +1,7 @@
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
-import { A, agentName, canOpen, date, defaultChapter, defaultText, firstChapterOf, isChapter, known } from './archive.js';
+import { A, agentName, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known } from './archive.js';
 import { emit } from './bus.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
@@ -183,6 +183,6 @@ export function hrefFor(id) {
     case 'discovery': return '#discovery/' + id;
     case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return '#agent-memory/' + x.agent + '/' + id;
     case 'summons': return x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
-    default: return isChapter(id) ? '#reader/' + id : null;
+    default: return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
   }
 }
