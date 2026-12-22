@@ -6,10 +6,11 @@ import { pick } from '../js/pieces.js';
 import { match, rowsFrom } from './find-source.js';
 import { KINDS, kindOf, makeEntry, missingIn, wordsOf } from './entry.js';
 
-const DOI = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/\S+)$/i, ISBN = /^(?:isbn[:\s-]*)?((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dxX])$/i;
+const DOI = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/\S+)$/i, ISBN = /^(?:isbn(?:-?1[03])?[:\s-]*)?((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dxX])$/i;
 const REFS = /^\s*(?:@\w+\s*\{|TY {2}-|\[\s*\{|\{\s*")/, STORE = '/api/scholar/sources';
 // Still true when the page has been drawn anew: what is being kept, and what was written and could not be.
-let keeping = Promise.resolve(); const unsent = new Map();
+let keeping = Promise.resolve(), draft = null; const unsent = new Map(); // draft: a new source, kept as soon as it has a title
+const renamed = new Map(); let news = 0;
 const keep = (what) => { const next = keeping.then(what); keeping = next.catch(() => {}); return next; };
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
@@ -18,10 +19,10 @@ const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 export function makeSources(given) {
   const o = { works: () => [], missing: () => [], uses: () => [], changed: async () => {}, onClose() {}, say: tell, ...given };
   let open = false, unfinished = false, busy = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false;
-  const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find or add a source', placeholder: 'Find, or paste a DOI or ISBN', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'src-list' });
+  const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find or add a source', placeholder: 'Find, DOI or ISBN', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'src-list' });
   const styled = h('div', { class: 'src-style' }), top = h('div', { class: 'pp-top' }, field, styled), rows = h('div', { class: 'pp-list', id: 'src-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Sources' });
   const file = h('input', { type: 'file', multiple: true, hidden: true, accept: '.bib,.ris,.json,.zip,.csl,.txt', onchange: () => { bring([...file.files]); file.value = ''; } });
-  const act = (word, fn) => h('button', { type: 'button', onclick: fn }, word), foot = h('div', { class: 'pp-foot' }, act('New', () => fresh()), act('Import', () => file.click()), act('Export', () => out()), file);
+  const act = (word, fn) => h('button', { type: 'button', onclick: fn }, word), foot = h('div', { class: 'pp-foot' }, act('New', () => fresh()), act('Import', () => file.click()), act('Export', () => out()), file), taking = foot.children[2];
   const lacking = h('button', { type: 'button', class: 'src-lacking', 'aria-pressed': 'false', hidden: true, onclick: () => { unfinished = !unfinished; chosen = null; draw(); } }), said = h('p', { class: 'src-said', role: 'status' });
   const el = o.page ? h('div', { class: 'page sources even' }, h('aside', { class: 'src-side', 'aria-label': 'Sources' }, h('h1', null, 'Sources'), top, lacking, foot, said), rows)
     : h('aside', { class: 'page-panel even desk-panel src-panel', 'aria-label': 'Sources', hidden: true }, top, rows, foot);
@@ -29,58 +30,73 @@ export function makeSources(given) {
   function tell(text, then) { said.replaceChildren(text + (then ? ' ' : ''), then ? h('button', { type: 'button', class: 'word', onclick: () => { said.replaceChildren(); then.fn(); } }, then.word) : ''); }
 
   const once = (fn) => async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } }; // a second press while the first is at work does nothing
-  const load = async () => { await keeping; list = (await o.api('GET', STORE)).sources; };
-  const row = (s) => ({ s, key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: s.issued?.['date-parts']?.[0]?.[0] ?? s.issued?.literal ?? '', title: s.title || '', workId: s['x-alexandria']?.workId || null });
-  const who = (a) => { const l = a.split(', ').filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+  const load = async () => { await keeping; list = (await o.api('GET', STORE)).sources; if (draft) list.push(draft); };
+  const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: s.issued?.['date-parts']?.[0]?.[0] ?? s.issued?.literal ?? '', title: s.title || '', workId: s['x-alexandria']?.workId || null });
+  const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+
+  const cells = (r) => { const gaps = missingIn(r.s), n = o.uses(r.key).length; return [h('span', { class: 'src-who' }, who(r.names)), h('span', { class: 'src-when' }, String(r.year)), h('span', { class: 'src-what' }, r.title), gaps.length ? h('span', { class: 'src-gaps' }, 'no ' + gaps.join(', ')) : null, n > 1 ? h('span', { class: 'src-n', title: count(n, 'citation', 'citations') }, String(n)) : null].filter(Boolean); };
+  function tally() { const n = list.filter((s) => (s !== draft || s.touched) && missingIn(s).length).length; lacking.hidden = !n && !unfinished; lacking.replaceChildren(h('span', null, n + ' unfinished')); lacking.setAttribute('aria-pressed', String(unfinished)); taking.hidden = !list.some((s) => s !== draft); return n; }
 
   // Only the list moves: scrollIntoView would move the page beside it too.
   const near = (x) => { const a = x.getBoundingClientRect(), b = rows.getBoundingClientRect(); if (a.top < b.top || a.height > b.height) rows.scrollTop += a.top - b.top; else if (a.bottom > b.bottom) rows.scrollTop += a.bottom - b.bottom; };
 
   // ---- the list ----
   function draw(keep) {
-    if (dead || !open) return; const q = field.value.trim(), all = list.map(row), less = all.filter((r) => missingIn(r.s).length), partial = (r) => !unfinished || r.s.id === keep || missingIn(r.s).length, cited = new Map(o.works().map((w, i) => [w.id, i])); entry = null; shown = []; const out = [];
-    if (!less.length && !keep) unfinished = false; lacking.hidden = !less.length && !unfinished; lacking.replaceChildren(h('span', null, less.length + ' unfinished')); lacking.setAttribute('aria-pressed', String(unfinished));
+    if (dead || !open) return; const q = field.value.trim(), all = list.map(row), partial = (r) => !unfinished || r.s.id === keep || missingIn(r.s).length, cited = new Map(o.works().map((w, i) => [w.id, i])); entry = null; shown = []; const out = [];
+    if (!tally() && !keep && unfinished) { unfinished = false; tally(); }
     if (o.styles) styled.replaceChildren(pick('Style', [...o.styles().map((s) => [s.id, s.name]), ['+', 'Add a style…']], o.style(), (id) => { if (id === '+') { file.click(); return; } o.restyle(id); draw(chosen); }));
     const put = (it, cls, ...kids) => { it.el = h('div', { class: 'pp-row src ' + cls, role: 'option', id: 'src-' + shown.length, 'aria-selected': 'false', onclick: (e) => { if (!e.target.closest('.src-entry, button, a')) { select(shown.indexOf(it)); it.go(); } } }, ...kids); shown.push(it); out.push(it.el); };
     const doi = DOI.exec(q), isbn = !doi && ISBN.exec(q);
     if (doi || isbn) { const service = doi ? 'Crossref' : 'Open Library'; put({ go: () => ask(doi ? { doi: doi[1] } : { isbn: isbn[1] }, service) }, 'ask', h('span', { class: 'pp-t' }, 'Ask ' + service)); }
     else {
       if (!q) for (const key of o.missing()) put({ id: 'missing ' + key, go: () => fresh({ id: key }) }, 'lost', h('span', { class: 'pp-t' }, '@' + key), h('span', { class: 'src-gaps' }, 'not among your sources'));
-      const byKey = new Map(all.map((r) => [r.s.id, r])), found = q ? match(rowsFrom(all).map((r, i) => ({ ...r, own: all[i] })), q).map((r) => r.own) : all.filter(partial);
+      const byKey = new Map(all.map((r) => [r.s.id, r])), found = (q ? match(rowsFrom(all).map((r, i) => ({ ...r, own: all[i] })), q).map((r) => r.own) : all).filter(partial);
       const mine = found.filter((r) => cited.has(r.s.id)).sort((a, b) => cited.get(a.s.id) - cited.get(b.s.id)), others = found.filter((r) => !cited.has(r.s.id)).sort((a, b) => a.author.localeCompare(b.author) || String(a.year).localeCompare(String(b.year)));
-      const group = (rs) => rs.forEach((r) => { const gaps = missingIn(r.s), n = o.uses(r.key).length; put({ id: r.s.id, r, go: () => expand(r.s.id) }, 'one', h('span', { class: 'src-who' }, who(r.author) || (gaps.includes('author') ? '' : r.title)), h('span', { class: 'src-when' }, String(r.year)), h('span', { class: 'src-what' }, r.title), gaps.length ? h('span', { class: 'src-gaps' }, 'no ' + gaps.join(', ')) : null, n > 1 ? h('span', { class: 'src-n', title: count(n, 'citation', 'citations') }, String(n)) : null); });
+      const group = (rs) => rs.forEach((r) => put({ id: r.s.id, r, go: () => expand(r.s.id) }, 'one', ...cells(r)));
       group(mine); if (mine.length && others.length) out.push(h('div', { class: 'src-rest', role: 'presentation' })); group(others);
       // A book in your Library that is not a source yet is made one when it is chosen.
-      if (q && o.page) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author)), h('span', { class: 'src-when' }, b.year), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
-      if (q && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
+      if (q && o.page && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author.split(', '))), h('span', { class: 'src-when' }, b.year), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
+      if (q && !unfinished && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
     }
     rows.replaceChildren(...out); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }
-    if (!shown.length) rows.append(h('p', { class: 'pp-none' }, 'No sources yet'));
+    if (!shown.length) rows.append(h('p', { class: 'pp-none' }, list.length ? 'Nothing found' : 'No sources yet'));
   }
   function select(i) { shown[on]?.el.setAttribute('aria-selected', 'false'); on = i; const x = shown[on]; if (!x) { field.removeAttribute('aria-activedescendant'); return; } x.el.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', x.el.id); near(x.el); }
 
   // ---- one of them, open ----
   function expand(id, focus = true) {
     if (chosen === id && entry && focus) { entry.open(); return; } for (const x of shown) if (x.el.classList.contains('open')) { x.el.classList.remove('open'); x.el.querySelector('.src-open')?.remove(); }
-    const it = shown.find((x) => x.id === id && x.r); if (!it) return; chosen = id; const s = it.r.s, uses = o.uses(it.r.key), work = it.r.workId; let at = -1;
-    entry = makeEntry(s, { change: (f, v) => mend(s, { [f]: v }), done: () => field.focus({ preventScroll: true }) });
+    const it = shown.find((x) => x.id === id && x.r); if (!it) return; chosen = id; if (draft && id !== draft.id && !draft.touched) { list = list.filter((x) => x !== draft); const i = shown.findIndex((x) => x.id === draft.id); if (i >= 0) { shown[i].el.remove(); shown.splice(i, 1); on = -1; select(shown.indexOf(it)); } draft = null; tally(); }
+    const s = it.r.s, uses = o.uses(it.r.key), work = it.r.workId; let at = -1;
+    entry = makeEntry(s, { change: (f, v) => mend(it.id, { [f]: v }), done: () => field.focus({ preventScroll: true }) });
     for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
-    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), (type) => mend(s, { type }))), act('Remove', () => remove(s)));
-    it.el.classList.add('open'); it.el.append(h('div', { class: 'src-open' }, entry.el, acts)); near(it.el); if (focus && missingIn(s).length) entry.open();
+    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id)));
+    acts.querySelector('.src-kind').addEventListener('click', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
+    it.el.classList.add('open'); it.el.append(h('div', { class: 'src-open' }, entry.el, acts)); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
   }
-  async function mend(s, what) {
-    const next = rows.contains(document.activeElement) && document.activeElement.dataset?.field; let r; try { r = await keep(() => o.api('PATCH', STORE + '/' + encodeURIComponent(s.id), what)); } catch (e) { const [f, v] = Object.entries(what)[0]; if (dead && f !== 'type') unsent.set(s.id, [...unsent.get(s.id) || [], [f, wordsOf({ ...s, [f]: v }, f)]]); o.say('It could not be changed. ' + e.message); return false; }
-    list = list.map((x) => x.id === s.id ? r.source : x); if (dead) return; await o.changed(); const now = rows.contains(document.activeElement) && document.activeElement.dataset?.field, typed = now && document.activeElement.textContent; draw(s.id);
-    if ((now || next) && entry) { const x = entry.el.querySelector(`[data-field="${now || next}"]`); if (x) { x.focus({ preventScroll: true }); if (typed && typed !== x.textContent) x.textContent = typed; getSelection().selectAllChildren(x); getSelection().collapseToEnd(); } }
+  // A part that is kept changes its own row and nothing else: the list is not drawn anew under your hands.
+  async function mend(id, what) {
+    const [f, v] = Object.entries(what)[0], one = () => list.find((x) => x.id === id); let made = null;
+    if (draft?.id === id) { Object.assign(draft, what, { touched: true }); if (!draft.title) { settle(id, draft); return true; } }
+    try {
+      const r = await keep(async () => { if (draft?.id !== id) return o.api('PATCH', STORE + '/' + encodeURIComponent(renamed.get(id) || id), what); const { touched, id: own, wanted, ...rest } = draft; made = await o.api('POST', STORE, { ...rest, ...(wanted ? { id: wanted } : {}), renameOnDuplicate: true }); renamed.set(id, made.source.id); draft = null; return made; });
+      settle(id, r.source); if (!dead) await o.changed(); return true;
+    } catch (e) { if (dead && f !== 'type') unsent.set(id, [...unsent.get(id) || [], [f, wordsOf({ ...one(), [f]: v }, f)]]); o.say('It could not be changed. ' + e.message); return false; }
+  }
+  function settle(id, source) {
+    list = list.map((x) => x.id === id || x.id === source.id ? source : x); if (dead) return; const it = shown.find((x) => x.r && (x.id === id || x.id === source.id)); tally(); if (!it) return;
+    if (chosen === it.id) { chosen = source.id; entry?.now(source); } it.id = source.id; it.r = row(source); for (const c of [...it.el.children]) if (!c.classList.contains('src-open')) c.remove(); it.el.prepend(...cells(it.r));
   }
   const add = once(async (what) => { try { const { source } = await o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true }); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
   const take = once(async (workId) => { try { const { source } = await o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {}); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } });
-  const fresh = (what = {}) => add({ title: '', ...what });
-  const remove = once(async (s) => {
-    try { await o.api('DELETE', STORE + '/' + encodeURIComponent(s.id)); } catch (e) { return o.say('It could not be removed. ' + e.message); }
-    list = list.filter((x) => x.id !== s.id); chosen = null; await o.changed(); draw(); field.focus({ preventScroll: true });
+  // Without a title there is nothing to keep yet: it stands open in the list until it has one.
+  function fresh(what = {}) { if (what.title) return add(what); if (draft?.touched) { field.value = ''; draw(draft.id); entry?.open('title'); return; } if (draft) list = list.filter((x) => x !== draft); const { id: wanted } = what; draft = { id: 'new ' + ++news, type: 'book', wanted }; list.push(draft); field.value = ''; unfinished = false; draw(draft.id); entry?.open('author'); }
+  const remove = once(async (id) => {
+    if (draft?.id === id) { list = list.filter((x) => x !== draft); draft = null; chosen = null; draw(); field.focus({ preventScroll: true }); return; }
+    try { await keep(() => o.api('DELETE', STORE + '/' + encodeURIComponent(renamed.get(id) || id))); } catch (e) { return o.say('It could not be removed. ' + e.message); }
+    const s = list.find((x) => x.id === (renamed.get(id) || id)); list = list.filter((x) => x !== s); chosen = null; await o.changed(); draw(); field.focus({ preventScroll: true });
     const undo = { word: 'Undo', fn: once(async () => { try { await o.api('POST', STORE, s); } catch (e) { o.say('It could not be put back. ' + e.message, undo); return; } await load(); await o.changed(); draw(s.id); }) }; o.say('Removed.', undo);
-  })
+  });
 
   // ---- bringing them in ----
   const ask = once(async (what, service) => {
@@ -91,7 +107,7 @@ export function makeSources(given) {
   async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'skip' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
   async function bring(files) {
     for (const f of files) try {
-      if (/\.csl$/i.test(f.name)) { const { style } = await o.api('POST', '/api/scholar/styles', { xml: await f.text(), filename: f.name }); await o.restyled(style.id); draw(chosen); }
+      if (/\.csl$/i.test(f.name)) { const { style } = await o.api('POST', '/api/scholar/styles', { xml: await f.text(), filename: f.name }); await o.restyled?.(style.id); draw(chosen); if (!o.restyled) o.say((style.title || style.name || f.name) + ' added.'); }
       else if (/\.zip$/i.test(f.name)) { const r = await o.api('POST', '/api/scholar/import?onDuplicate=skip', f, { raw: true, headers: { 'Content-Type': 'application/zip' } }); await load(); await o.changed(); draw(); told(r); }
       else await paste(await f.text(), f.name);
     } catch (e) { o.say(`${f.name} could not be read. ${e.message}`); }
@@ -111,5 +127,5 @@ export function makeSources(given) {
   function resize() { if (open && !o.page) el.style.width = o.width() + 'px'; }
   async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); draw(id); if (id) entry?.open(); }
   function close() { if (!open || o.page) return; if (el.contains(document.activeElement)) document.activeElement.blur(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
-  return { el, show, close, resize, focus: () => field.focus({ preventScroll: true }), draw: () => open && !el.contains(document.activeElement) && draw(chosen), get open() { return open; }, destroy() { dead = true; const at = document.activeElement; if (el.contains(at)) at.blur(); el.remove(); } };
+  return { el, show, close, resize, focus: () => field, draw: () => open && !el.contains(document.activeElement) && draw(chosen), get open() { return open; }, destroy() { dead = true; const at = document.activeElement; if (el.contains(at)) at.blur(); if (draft && !draft.touched) draft = null; el.remove(); } };
 }
