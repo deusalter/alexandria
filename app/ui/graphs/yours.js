@@ -132,6 +132,10 @@ export function yours(archive) {
       canvas.setAttribute('aria-hidden', 'true');
       canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none';
       given.after.after(canvas);
+      // over a note the pointer says that it can be pressed, whatever the drawing does with it elsewhere
+      const hand = document.createElement('style');
+      hand.textContent = ':root[data-on-yours] canvas { cursor: pointer !important; }';
+      document.head.append(hand);
       pen = canvas.getContext('2d');
       addEventListener('pointermove', e => {
         pointer = [e.clientX, e.clientY];
