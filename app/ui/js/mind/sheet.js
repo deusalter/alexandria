@@ -6,11 +6,14 @@ import { blocksOf, draw, sourceOffset } from './markdown.js';
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
 export function sheet({ text, ctx, onChange, complete }) {
-  let src = text.replaceAll('\r\n', '\n'),
+  // One kind of line end is put back as it was. A file that mixes them is left alone, but for the block you write in.
+  const ends = t => t.includes('\r\n') && !/(^|[^\r])\n/.test(t),
+    plain = t => (ends(t) ? t.replaceAll('\r\n', '\n') : t);
+  let src = plain(text),
+    crlf = ends(text),
     blocks = [],
     open = null;
-  const crlf = text.includes('\r\n'),
-    before = [],
+  const before = [],
     after = [];
   const el = h('div', { class: 'sheet' });
   const change = () => onChange(crlf ? src.replaceAll('\n', '\r\n') : src);
@@ -339,7 +342,8 @@ export function sheet({ text, ctx, onChange, complete }) {
       else edit(blocks[i], blocks[i].end - blocks[i].start, el.children[i]);
     },
     set(t) {
-      src = t.replaceAll('\r\n', '\n');
+      src = plain(t);
+      crlf = ends(t);
       before.length = after.length = 0;
       open = null;
       paint();

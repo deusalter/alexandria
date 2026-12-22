@@ -208,7 +208,8 @@ const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && m.titl
 const plain = {
   link: (t, s) => h('span', { class: 'wl' }, s),
   tag: t => '#' + t,
-  address: (u, kids) => h('a', { href: u, target: '_blank', rel: 'noreferrer noopener' }, kids),
+  address: (u, kids) =>
+    /^[a-z]+:/i.test(u) ? h('a', { href: u, target: '_blank', rel: 'noreferrer noopener' }, kids) : h('span', null, kids),
   embed: (t, alt) => h('span', null, alt || t),
   tick() {},
 };

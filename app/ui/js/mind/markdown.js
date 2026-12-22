@@ -124,6 +124,9 @@ const INLINE = new RegExp(
   'gu',
 );
 
+/** Addresses that open a page or a letter, and places in the archive. Anything else is only words. */
+const opensPage = u => /^(https?|mailto):/i.test(u) || !/^\s*[a-z][a-z0-9+.-]*:/i.test(u);
+
 /** ctx: { link(target, shown) → element, embed(target) → element, tag(name) → element }. */
 export function inline(text, ctx) {
   const out = [];
@@ -139,8 +142,10 @@ export function inline(text, ctx) {
       const [target, ...shown] = g.wiki.split('|');
       out.push(ctx.link(target.trim(), shown.join('|') || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')));
     } else if (g.img != null) out.push(ctx.embed(g.img.split(/\s+"/)[0], g.alt));
-    else if (g.href) out.push(ctx.address(g.href.split(/\s+"/)[0], inline(g.text, ctx)));
-    else if (g.foot) out.push(h('sup', null, g.foot));
+    else if (g.href) {
+      const to = g.href.split(/\s+"/)[0];
+      out.push(...(opensPage(to) ? [ctx.address(to, inline(g.text, ctx))] : inline(g.text, ctx)));
+    } else if (g.foot) out.push(h('sup', null, g.foot));
     else if (g.math) out.push(h('code', { class: 'md-math' }, g.math));
     else if (g.b1 || g.b2) out.push(h('strong', null, inline(g.b1 || g.b2, ctx)));
     else if (g.i1 || g.i2) out.push(h('em', null, inline(g.i1 || g.i2, ctx)));

@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// UI test: the page of Markdown you edit where you read it (ui/js/mind/sheet.js). What you type changes, and nothing else
+// in the file does: over a vault of 1,750 notes, with either kind of line end, by mouse and by keyboard.
+import fs from 'node:fs';
+import path from 'node:path';
+import { blocksOf } from '../ui/js/mind/markdown.js';
+import { createTempSyntheticVault } from './fixtures/generate-vault.mjs';
+import { createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+let srv = null,
+  browser = null,
+  vault = null;
+
+try {
+  vault = await createTempSyntheticVault();
+  const { dir } = vault;
+  const notes = fs
+    .readdirSync(dir, { recursive: true })
+    .filter(n => n.endsWith('.md') && !/(^|[\\/])\./.test(n))
+    .map(n => ({ name: n, text: fs.readFileSync(path.join(dir, n), 'utf8') }));
+
+  await runner.check('a note is cut into blocks with nothing left out and nothing twice', async () => {
+    must(notes.length > 1500, `only ${notes.length} notes`);
+    for (const { name, text } of notes)
+      for (const src of [text, text.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n')]) {
+        let at = 0;
+        for (const b of blocksOf(src)) {
+          must(b.start >= at && b.end >= b.start && !src.slice(at, b.start).trim(), `${name}: something between ${at} and ${b.start}`);
+          at = b.end;
+        }
+        must(!src.slice(at).trim(), `${name}: its end belongs to no block`);
+      }
+  });
+
+  srv = await startRealServer();
+  browser = await launchBrowser();
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`);
+  await page.waitForSelector('#main *');
+  /** Puts a sheet with these words on the page. */
+  const lay = text =>
+    page.evaluate(async text => {
+      const { sheet } = await import('/ui/js/mind/sheet.js');
+      const { h } = await import('/ui/js/dom.js');
+      document.getElementById('desk')?.remove();
+      if (window.laid) window.laid.destroy();
+      window.said = text;
+      const ctx = {
+        link: (t, s) => h('span', { class: 'wl' }, s),
+        tag: t => '#' + t,
+        address: (u, kids) => h('a', { href: u }, kids),
+        embed: t => h('span', null, t),
+      };
+      const complete = async q =>
+        ['Harbour', 'Harvest'].filter(n => n.toLowerCase().startsWith(q.toLowerCase())).map(n => ({ label: n, insert: n }));
+      window.laid = sheet({ text, ctx, complete, onChange: t => (window.said = t) });
+      const desk = h('div', {
+        id: 'desk',
+        class: 'mind',
+        style: { position: 'fixed', inset: 0, zIndex: 99, overflow: 'auto', background: '#fff', padding: '20px' },
+      });
+      desk.append(laid.el);
+      document.body.append(desk);
+    }, text);
+  const said = () => page.evaluate(() => window.said);
+  const now = () => page.evaluate(() => laid.text());
+
+  await runner.check('a letter typed into a note, and taken out again, changes nothing else', async () => {
+    const some = notes.filter(n => n.text.length > 200).filter((_, i, all) => i % Math.ceil(all.length / 14) === 0);
+    must(some.length > 8, 'too few notes');
+    for (const [i, { name, text }] of some.entries()) {
+      const src = i % 2 ? text.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n') : text;
+      await lay(src);
+      must((await now()) === src, `${name}: laying it out changed it`);
+      const blocks = page.locator('#desk .md-block:not(hr)');
+      await blocks.nth((i * 3) % (await blocks.count())).click({ position: { x: 4, y: 6 } });
+      if (!(await page.locator('.md-edit').count())) continue; // a link was pressed
+      const at = await page.evaluate(() => document.activeElement.selectionStart);
+      await page.keyboard.type('ß');
+      const typed = await said();
+      must(typed.length === src.length + 1 && typed.replace('ß', '') === src, `${name}: more than one letter changed (at ${at})`);
+      await page.keyboard.press('Backspace');
+      must((await said()) === src, `${name}: it did not come back`);
+      await page.keyboard.press('Escape');
+      must((await now()) === src, `${name}: leaving it changed it`);
+    }
+  });
+
+  await runner.check('a file with both kinds of line end keeps each where it was', async () => {
+    await lay('One.\r\n\r\nTwo.\n\nThree.\r\n');
+    await page.locator('#desk .md-block').nth(1).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    must((await said()) === 'One.\r\n\r\nTwo.!\n\nThree.\r\n', JSON.stringify(await said()));
+  });
+
+  await runner.check('by keyboard: between blocks, on through a list, joined, undone', async () => {
+    await lay('# Tides\n\nFirst.\n\n- [ ] salt\n- rope\n\nLast.\n');
+    await page.locator('#desk .md-block', { hasText: 'First.' }).click();
+    await page.keyboard.press('ArrowUp');
+    must((await page.inputValue('.md-edit')) === '# Tides', 'up did not go to the heading');
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    must((await page.inputValue('.md-edit')).startsWith('- [ ] salt'), 'down did not go to the list');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('sail');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    must((await said()).includes('- rope\n- sail\n\n'), JSON.stringify(await said()));
+    await page.keyboard.press('Escape');
+    must(await page.locator('#desk .sheet').evaluate(e => e === document.activeElement), 'the focus was lost');
+    await page.keyboard.press('Control+z');
+    must((await said()) === '# Tides\n\nFirst.\n\n- [ ] salt\n- rope\n\nLast.\n', JSON.stringify(await said()));
+    await page.locator('.md-box').click();
+    must((await said()).includes('- [x] salt\n- rope'), 'the box was not ticked');
+    await page.locator('#desk .md-block', { hasText: 'First.' }).click();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Backspace');
+    must((await said()).startsWith('# TidesFirst.\n\n- [x]'), JSON.stringify(await said()));
+  });
+
+  await runner.check('pressing the end and leaving it adds nothing; writing there makes a new paragraph', async () => {
+    await lay('Only this.');
+    await page.click('.sheet-end');
+    await page.keyboard.press('Escape');
+    must((await now()) === 'Only this.', JSON.stringify(await now()));
+    await page.click('.sheet-end');
+    await page.keyboard.type('And this.');
+    must((await said()) === 'Only this.\n\nAnd this.', JSON.stringify(await said()));
+  });
+
+  await runner.check('names are offered after [[', async () => {
+    await lay('See ');
+    await page.click('.sheet-end');
+    await page.keyboard.type('[[har');
+    await page.waitForSelector('.sheet-links');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    must((await said()).endsWith('[[Harvest]]'), JSON.stringify(await said()));
+  });
+
+  await runner.check('nothing written in a note can run', async () => {
+    await lay('<img src=x onerror="window.ran=1"> [press](javascript:window.ran=1) [page](https://example.org/a) [note](other.md)');
+    const links = await page.locator('#desk a').evaluateAll(a => a.map(x => x.getAttribute('href')));
+    must(links.join() === 'https://example.org/a,other.md', links.join());
+    must((await page.locator('#desk img').count()) === 0 && !(await page.evaluate(() => window.ran)), 'something ran');
+  });
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+  if (vault && vault.cleanup) await vault.cleanup();
+}
+process.exit(runner.finish() ? 1 : 0);
