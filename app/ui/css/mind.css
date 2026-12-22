@@ -2,6 +2,9 @@
 faces, inks and marks from the theme. docs/design/mind.md says why it looks as it does. */
 .page.mind { position: absolute; inset: 0; overflow: hidden; color: var(--ground-ink); --soft: var(--ground-soft); }
 .mind h1, .mind h2, .mind p { margin: 0; }
+/* Words run the way of their first letter. In a column of names each keeps its place at the left. */
+.mind :is(h1, h2, h3, p):not([dir]), .lf-words, .fp-row b, .fp-opening, .ix-title, .db-quote q, .mg span { unicode-bidi: plaintext; }
+.nc-list a, .nc-list button, .nc-t, .nc-say { unicode-bidi: plaintext; text-align: left; }
 .mbt { font: var(--t-2)/1 var(--f-label); height: var(--control-h); padding: 0 var(--s-3); color: inherit; white-space: nowrap; display: inline-flex; align-items: center; text-decoration: none; }
 .mbt:hover { background: var(--wash-1); }
 .mbt:active, .mbt[aria-expanded=true] { background: var(--wash-2); }
@@ -317,6 +320,7 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .ns-body .is-name { display: none; } /* a first heading that only repeats the name above it */
 .ns { padding: var(--s-6) var(--s-6) var(--s-7); }
 .ns-head { display: flex; align-items: flex-start; gap: var(--s-3); max-width: calc(640 * var(--u)); margin-bottom: var(--s-5); }
+.ns-head:has(> .ns-title:dir(rtl)) { flex-direction: row-reverse; }
 .ns-head .nc-more { color: var(--ink-soft); margin-top: var(--s-2); }
 .mind .ns-title { flex: 1; min-width: 0; width: 100%; border: 0; background: none; resize: none; overflow: hidden; color: inherit; padding: 0; font: var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); font-style: var(--title-style); }
 /* Where words are written the cursor is the focus: no box is drawn round a paragraph. */

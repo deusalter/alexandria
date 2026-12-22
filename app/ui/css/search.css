@@ -17,6 +17,9 @@
 .fi-what { flex: 1; min-width: 0; } .fi-name, .fi-line, .fi-under { display: block; }
 .fi-name { font: 400 var(--t-3)/var(--l-3) var(--f-text); } .fi-hit.more .fi-name { font-family: var(--f-label); font-style: var(--bar-style, normal); color: var(--ground-soft); }
 .fi-line { font: 400 var(--t-3)/var(--l-3) var(--f-text); } .fi-line.mk-you { font-family: var(--f-you); }
+/* A hit keeps its place at the left whatever way it runs, and one too long for its line loses its end, not its beginning. */
+.fi-name { unicode-bidi: plaintext; text-align: left; } .fi-title, .fi-text { unicode-bidi: plaintext; }
+.fi-line[dir=rtl] { text-align: left; } #finder .fi-line[dir=rtl] { -webkit-mask-image: linear-gradient(270deg, #000 calc(100% - 28 * var(--u)), transparent); mask-image: linear-gradient(270deg, #000 calc(100% - 28 * var(--u)), transparent); }
 .fi-line, .fi-under { white-space: nowrap; overflow: hidden; -webkit-mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); }
 .fi-under { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); }
 .fi-hit kbd { flex: none; margin-left: auto; font: inherit; font-size: var(--t-2); color: var(--ground-soft); }
