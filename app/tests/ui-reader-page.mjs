@@ -21,6 +21,11 @@ await t.together([
     await p.setViewportSize({ width: 1000, height: 700 }); await settle(p); equal((await at(p)).block, was.block, 'after window');
     await p.evaluate(() => AX.userSetTheme('glossa')); await settle(p); await p.evaluate(() => document.fonts.ready); await settle(p); equal((await at(p)).block, was.block, 'after theme');
   }),
+  () => check('in Lucubration chapters that follow each other lie on one leaf', async () => {
+    const p = await t.page(M + '41'); await p.waitForSelector('.book[data-text="t-moby-dick-42"] .blk'); await p.evaluate(() => AX.userSetTheme('lucubration')); await p.waitForFunction(() => document.querySelectorAll('.luc-well').length > 1); await settle(p);
+    const [a, b] = await p.evaluate(() => ['41', '42'].map((n) => { const r = document.querySelector(`.book[data-text="t-moby-dick-${n}"] .luc-well`).getBoundingClientRect(); return [r.top, r.bottom, r.left, r.width]; }));
+    ok(b[0] <= a[1] && a[1] - b[0] < 3, 'no sky between them: ' + [a[1], b[0]]); equal([b[2], b[3]].join(), [a[2], a[3]].join(), 'one width'); await p.close();
+  }),
   () => check('pages turn, two at a time in a wide window, and no line is cut', async () => {
     const p = await t.page(M + '42', { w: 1920, h: 1080 }); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); await settle(p);
     ok(await p.evaluate(() => AX.state.page.page.classList.contains('spread')), 'two pages'); const a = await at(p); equal(a.sheet, 1, 'first'); await press(p, 'ArrowRight', 'ArrowRight'); equal((await at(p)).sheet, 3, 'third');
