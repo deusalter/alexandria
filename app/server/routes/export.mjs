@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 
-import { MAX_UPLOAD_BYTES } from '../http.mjs';
+import { MAX_DRAFT_BYTES, MAX_UPLOAD_BYTES } from '../http.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { safeResolve } from '../fs-atomic.mjs';
 import { getExportOptionsForArchive } from '../export/options.mjs';
@@ -420,7 +420,15 @@ export const routes = [
       const ct = contentTypeOf(req);
       let result;
       if (ct === 'application/json') {
-        const body = await readJsonBody(req);
+        let body;
+        try {
+          body = await readJsonBody(req, MAX_DRAFT_BYTES);
+        } catch (err) {
+          if (err && err.statusCode === 413) {
+            throw httpError(413, 'Draft exceeds the 64 MB limit.');
+          }
+          throw err;
+        }
         if (Array.isArray(body.chapters)) {
           if (body.chapters.length === 0) {
             throw httpError(400, 'Draft split must contain at least one chapter.');
