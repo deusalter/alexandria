@@ -34,6 +34,8 @@ html[data-theme=lucubration][data-light=night] {
   --on-agent: #D3CAB7;
 
   --hl: rgba(233, 169, 91, .22);
+  /* Inline SVG wash rather than CSS linear-gradient: Chromium drops CSS gradients on <mark> inside ::first-line. */
+  --luc-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='100%25' x2='0%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%23E9A95B' stop-opacity='0.22'/%3E%3Cstop offset='40%25' stop-color='%23E9A95B' stop-opacity='0.22'/%3E%3Cstop offset='78%25' stop-color='%23E9A95B' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
   --head-bg: #10132E;
   --head-ink: #D3CAB7;
 
@@ -110,6 +112,7 @@ html[data-theme=lucubration][data-light=day] {
   --on-agent: #1F1D1A;
 
   --hl: rgba(162, 85, 28, .16);
+  --luc-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='100%25' x2='0%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%23A2551C' stop-opacity='0.16'/%3E%3Cstop offset='40%25' stop-color='%23A2551C' stop-opacity='0.16'/%3E%3Cstop offset='78%25' stop-color='%23A2551C' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
   --head-bg: #E8E3D8;
   --head-ink: #1F1D1A;
 
@@ -402,7 +405,9 @@ html[data-theme=lucubration] .blk.footnote { color: color-mix(in srgb, var(--ink
 /* Your highlights: underlit from below the baseline, never neon bars */
 html[data-theme=lucubration] mark.hl {
   background-color: transparent;
-  background-image: linear-gradient(to top, var(--hl) 0, var(--hl) .48em, transparent .92em);
+  background-image: var(--luc-hl-wash);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
   color: inherit;
   padding: 0 1px;
   -webkit-box-decoration-break: clone;
