@@ -41,32 +41,49 @@ function normalizeAgent(raw) {
   return VALID_AGENTS.includes(s) ? s : 'claude';
 }
 
+function needsElectronNodeEnv(nodeBin) {
+  if (!process.versions || !process.versions.electron) return false;
+  if (!nodeBin || !process.execPath) return false;
+  const a = path.resolve(String(nodeBin));
+  const b = path.resolve(String(process.execPath));
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 /**
  * Build one copyable command per coding agent CLI (Claude Code, Codex, Antigravity)
  * so the person can register the Alexandria MCP server outside the app in one paste.
  */
-export function buildMcpCommands(archiveDir, { platform = process.platform, nodeBin = 'node', serverName = 'alexandria' } = {}) {
+export function buildMcpCommands(archiveDir, { platform = process.platform, nodeBin = undefined, serverName = 'alexandria' } = {}) {
   const resolvedArchive = path.resolve(archiveDir);
   const entrypoint = getMcpServerEntrypoint();
+  const packagedAsar = Boolean(process.versions?.electron && entrypoint.includes('.asar'));
+  const effectiveNodeBin = nodeBin !== undefined ? nodeBin : (packagedAsar ? process.execPath : 'node');
+  const electronNode = needsElectronNodeEnv(effectiveNodeBin);
   const safeName = /^[a-z0-9_-]+$/i.test(serverName) ? serverName : 'alexandria';
 
   const makeEntry = (agent, cliPrefix) => {
     const args = [entrypoint, '--archive', resolvedArchive, '--agent', agent];
+    const envFlags = electronNode ? ['-e', 'ELECTRON_RUN_AS_NODE=1'] : [];
     const cmdTokens = [
       ...cliPrefix,
+      ...envFlags,
       safeName,
       '--',
-      quoteShellArg(nodeBin, platform),
+      quoteShellArg(effectiveNodeBin, platform),
       ...args.map((a) => quoteShellArg(a, platform)),
     ];
+    const stdio = {
+      command: effectiveNodeBin,
+      args,
+    };
+    if (electronNode) {
+      stdio.env = { ELECTRON_RUN_AS_NODE: '1' };
+    }
     return {
       agent,
       serverName: safeName,
       command: cmdTokens.join(' '),
-      stdio: {
-        command: nodeBin,
-        args,
-      },
+      stdio,
     };
   };
 
@@ -88,14 +105,19 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
   const resolvedArchive = path.resolve(archiveDir);
   const entrypoint = getMcpServerEntrypoint();
   const serverArgs = [entrypoint, '--archive', resolvedArchive, '--agent', agent];
+  const electronNode = needsElectronNodeEnv(nodeBin);
 
   if (agent === 'claude') {
+    const serverSpec = {
+      command: nodeBin,
+      args: serverArgs,
+    };
+    if (electronNode) {
+      serverSpec.env = { ELECTRON_RUN_AS_NODE: '1' };
+    }
     const configJson = JSON.stringify({
       mcpServers: {
-        alexandria: {
-          command: nodeBin,
-          args: serverArgs,
-        },
+        alexandria: serverSpec,
       },
     });
     return {
@@ -112,12 +134,16 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
   if (agent === 'codex') {
     const tomlStr = (s) => JSON.stringify(String(s));
     const tomlArgs = `[${serverArgs.map(tomlStr).join(',')}]`;
+    const codexArgs = [
+      '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
+      '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
+      '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
+    ];
+    if (electronNode) {
+      codexArgs.push('-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"');
+    }
     return {
-      args: [
-        '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
-        '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
-        '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
-      ],
+      args: codexArgs,
       serverArgs,
       inlineSupported: true,
     };
@@ -165,6 +191,7 @@ export async function prepareIsolatedMcpInvocation(rawAgent, archiveDir, { nodeB
   );
 
   const serverArgs = [entrypoint, '--token', token];
+  const electronNode = needsElectronNodeEnv(nodeBin);
   const cleanup = async () => {
     await Promise.all(tempPaths.map((p) => fs.rm(p, { force: true }).catch(() => {})));
   };
@@ -172,15 +199,19 @@ export async function prepareIsolatedMcpInvocation(rawAgent, archiveDir, { nodeB
   if (agent === 'claude') {
     const cfgPath = path.join(os.tmpdir(), `alex-mcp-cfg-${token}.json`);
     tempPaths.push(cfgPath);
+    const serverSpec = {
+      command: nodeBin,
+      args: serverArgs,
+    };
+    if (electronNode) {
+      serverSpec.env = { ELECTRON_RUN_AS_NODE: '1' };
+    }
     try {
       await fs.writeFile(
         cfgPath,
         JSON.stringify({
           mcpServers: {
-            alexandria: {
-              command: nodeBin,
-              args: serverArgs,
-            },
+            alexandria: serverSpec,
           },
         }),
         { encoding: 'utf8', mode: 0o600 }
@@ -206,12 +237,16 @@ export async function prepareIsolatedMcpInvocation(rawAgent, archiveDir, { nodeB
   if (agent === 'codex') {
     const tomlStr = (s) => JSON.stringify(String(s));
     const tomlArgs = `[${serverArgs.map(tomlStr).join(',')}]`;
+    const codexArgs = [
+      '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
+      '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
+      '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
+    ];
+    if (electronNode) {
+      codexArgs.push('-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"');
+    }
     return {
-      args: [
-        '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
-        '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
-        '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
-      ],
+      args: codexArgs,
       serverArgs,
       inlineSupported: true,
       tokenPath,

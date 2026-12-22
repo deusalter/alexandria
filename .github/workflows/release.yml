@@ -40,17 +40,26 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run check
       - name: Build Windows installer and portable build
-        run: npm run dist:win -- --publish never
+        shell: pwsh
         env:
-          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          RAW_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          RAW_WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (-not [string]::IsNullOrEmpty($env:RAW_WIN_CSC_LINK)) {
+            $env:CSC_LINK = $env:RAW_WIN_CSC_LINK
+            if (-not [string]::IsNullOrEmpty($env:RAW_WIN_CSC_KEY_PASSWORD)) {
+              $env:CSC_KEY_PASSWORD = $env:RAW_WIN_CSC_KEY_PASSWORD
+            }
+          } else {
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+          }
+          npm run dist:win -- --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: alexandria-windows
           path: |
             app/dist/Alexandria-Setup-*.exe
             app/dist/Alexandria-Portable-*.exe
-            app/dist/latest.yml
           if-no-files-found: error
 
   macos:
@@ -73,20 +82,31 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run check
       - name: Build macOS Apple silicon and Intel DMGs
-        run: npm run dist:mac -- --publish never
+        shell: bash
         env:
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          RAW_MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          RAW_MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          RAW_APPLE_ID: ${{ secrets.APPLE_ID }}
+          RAW_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          RAW_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "${RAW_MAC_CSC_LINK}" ]; then
+            export CSC_LINK="${RAW_MAC_CSC_LINK}"
+            [ -n "${RAW_MAC_CSC_KEY_PASSWORD}" ] && export CSC_KEY_PASSWORD="${RAW_MAC_CSC_KEY_PASSWORD}"
+            [ -n "${RAW_APPLE_ID}" ] && export APPLE_ID="${RAW_APPLE_ID}"
+            [ -n "${RAW_APPLE_APP_SPECIFIC_PASSWORD}" ] && export APPLE_APP_SPECIFIC_PASSWORD="${RAW_APPLE_APP_SPECIFIC_PASSWORD}"
+            [ -n "${RAW_APPLE_TEAM_ID}" ] && export APPLE_TEAM_ID="${RAW_APPLE_TEAM_ID}"
+          else
+            # Never pass empty CSC_LINK on macOS: MacPackager treats "" as a file path instead of skipping signing.
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npm run dist:mac -- --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: alexandria-macos
           path: |
             app/dist/Alexandria-*-arm64.dmg
             app/dist/Alexandria-*-x64.dmg
-            app/dist/latest-mac.yml
           if-no-files-found: error
 
   publish-release:

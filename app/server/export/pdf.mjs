@@ -1509,8 +1509,9 @@ async function printWithElectron(electronBin, htmlPath, pdfPath, statsPath) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
+    const safeCwd = fsSync.existsSync(APP_DIR) && fsSync.statSync(APP_DIR).isDirectory() ? APP_DIR : os.tmpdir();
     const child = spawn(electronBin, [ELECTRON_WORKER, htmlPath, pdfPath, statsPath], {
-      cwd: APP_DIR,
+      cwd: safeCwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -1720,19 +1721,23 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
 
   try {
     await fs.writeFile(htmlPath, html, 'utf8');
-    const electronBin = options.engine === 'playwright' ? null : await resolveElectronBinary();
     let engine = 'electron';
-    if (electronBin) {
-      try {
-        await printWithElectron(electronBin, htmlPath, pdfPath, statsPath);
-      } catch (err) {
-        if (options.engine === 'electron') throw err;
+    if (options.engine !== 'playwright' && typeof globalThis.__alexandriaPrintPdf === 'function') {
+      await globalThis.__alexandriaPrintPdf(htmlPath, pdfPath, statsPath);
+    } else {
+      const electronBin = options.engine === 'playwright' ? null : await resolveElectronBinary();
+      if (electronBin) {
+        try {
+          await printWithElectron(electronBin, htmlPath, pdfPath, statsPath);
+        } catch (err) {
+          if (options.engine === 'electron') throw err;
+          engine = 'playwright';
+          await printWithPlaywright(htmlPath, pdfPath, statsPath);
+        }
+      } else {
         engine = 'playwright';
         await printWithPlaywright(htmlPath, pdfPath, statsPath);
       }
-    } else {
-      engine = 'playwright';
-      await printWithPlaywright(htmlPath, pdfPath, statsPath);
     }
 
     const buffer = await fs.readFile(pdfPath);

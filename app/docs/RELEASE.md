@@ -10,7 +10,7 @@ npm run dist:win     # Windows per-user NSIS installer + portable executable in 
 npm run dist:mac     # macOS arm64 + x64 DMGs in app/dist/ (run on a Mac)
 ```
 
-The Windows installer installs per-user with no administrator prompt, lets you choose the install folder, registers Alexandria in Explorer's "Open with" menu for `.epub` and `.pdf` without hijacking existing default apps, and never deletes your archive folder on uninstall. Passing `/NOASSOC` skips file-association registry entries completely (useful for temporary test installs).
+The Windows installer installs per-user with no administrator prompt, lets you choose the install folder (refusing archive folders or non-empty non-Alexandria folders), registers Alexandria in Explorer's "Open with" menu for `.epub` and `.pdf` without hijacking existing default apps, and removes only its own application files on uninstall or upgrade so user files and archives are never touched. Passing `/NOASSOC` skips file-association registry entries completely (useful for temporary test installs).
 
 ## GitHub Actions release workflow
 
@@ -28,7 +28,7 @@ git push origin v0.1.0
 Builds are not code-signed yet.
 
 - **Windows:** Windows SmartScreen shows *"Windows protected your PC"*. Click **More info → Run anyway**.
-- **macOS:** Gatekeeper shows *"Alexandria cannot be opened because the developer cannot be verified"*. Open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/Alexandria.app`.
+- **macOS:** Gatekeeper shows *"Alexandria cannot be opened because the developer cannot be verified"* (or on Apple silicon, *"Alexandria is damaged and can't be opened"*). Open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/Alexandria.app`.
 
 ## Adding code signing and notarisation later
 

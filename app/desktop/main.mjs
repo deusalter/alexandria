@@ -1630,6 +1630,61 @@ if (!gotSingleInstanceLock) {
     return { ok: true, loadedConfig, savedBounds, needsFirstRun: false, serverInfo };
   })().catch((error) => ({ ok: false, error }));
 
+let pdfExportSession = null;
+
+function getPdfExportSession() {
+  if (pdfExportSession) return pdfExportSession;
+  const ses = session.fromPartition('pdf-export');
+  ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.webRequest.onBeforeRequest((details, cb) => {
+    try {
+      const parsed = new URL(details.url);
+      const ok = parsed.protocol === 'file:' || parsed.protocol === 'data:' || parsed.protocol === 'blob:';
+      cb({ cancel: !ok });
+    } catch {
+      cb({ cancel: true });
+    }
+  });
+  pdfExportSession = ses;
+  return ses;
+}
+
+function registerInProcessPdfPrinter() {
+  globalThis.__alexandriaPrintPdf = async (htmlPath, pdfPath, statsPath) => {
+    const ses = getPdfExportSession();
+    const win = new BrowserWindow({
+      show: false,
+      width: 1200,
+      height: 1600,
+      webPreferences: {
+        session: ses,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      },
+    });
+    try {
+      await win.loadFile(htmlPath);
+      const stats = await win.webContents.executeJavaScript(
+        '(async () => { await document.fonts.ready; return window.__ALEX_PAGINATE__ ? window.__ALEX_PAGINATE__() : null; })()',
+        true
+      );
+      const pdfBuf = await win.webContents.printToPDF({
+        preferCSSPageSize: true,
+        printBackground: true,
+        margins: { top: 0, bottom: 0, left: 0, right: 0 },
+      });
+      await fs.writeFile(pdfPath, pdfBuf);
+      if (statsPath && stats) {
+        await fs.writeFile(statsPath, JSON.stringify(stats), 'utf8');
+      }
+    } finally {
+      if (!win.isDestroyed()) win.destroy();
+    }
+  };
+}
+
   app
     .whenReady()
     .then(async () => {
@@ -1640,6 +1695,7 @@ if (!gotSingleInstanceLock) {
         allowDevTools: !app.isPackaged,
       });
 
+      registerInProcessPdfPrinter();
       registerIpcHandlers();
 
       const boot = await earlyBootPromise;

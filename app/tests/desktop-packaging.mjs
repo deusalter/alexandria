@@ -46,13 +46,17 @@ await runner.check('packaging: electron-builder.yml configures per-user Windows 
   assert.match(yml, /!dev-archive\/\*\*/);
 });
 
-await runner.check('packaging: NSIS installer.nsh supports per-user OpenWith and /NOASSOC opt-out', async () => {
+await runner.check('packaging: NSIS installer.nsh protects user files, refuses archive folders, and supports /NOASSOC', async () => {
   const nsh = await fsp.readFile(path.join(APP_DIR, 'desktop', 'installer.nsh'), 'utf8');
   assert.match(nsh, /\/NOASSOC/);
   assert.match(nsh, /HKCU/);
   assert.ok(!/HKLM/i.test(nsh), 'Per-user installer must never write HKLM');
   assert.match(nsh, /OpenWithProgids/);
   assert.match(nsh, /customUnInstall/);
+  assert.match(nsh, /customRemoveFiles/);
+  assert.ok(!/RMDir\s+\/r\s+"?\$INSTDIR"?\s*$/im.test(nsh), 'Must never run recursive RMDir /r on $INSTDIR');
+  assert.match(nsh, /CheckSafeInstallDir/);
+  assert.match(nsh, /\.onVerifyInstDir/);
   assert.match(nsh, /book\.ico/);
 });
 
@@ -88,6 +92,8 @@ await runner.check('packaging: release workflow triggers only on version tags or
   assert.match(wf, /macos-latest/);
   assert.match(wf, /dist:win/);
   assert.match(wf, /dist:mac/);
+  assert.ok(!/^\s*CSC_LINK:\s*\$\{\{\s*secrets\./m.test(wf), 'Must not unconditionally export empty CSC_LINK from unset secrets');
+  assert.match(wf, /CSC_IDENTITY_AUTO_DISCOVERY=false/);
 });
 
 await runner.check('packaging: RELEASE.md covers unsigned warnings, signing secrets, and enabling updates', async () => {

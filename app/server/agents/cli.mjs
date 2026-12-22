@@ -91,6 +91,13 @@ export function killProcessTree(child) {
   }
 }
 
+function isElectronExecPath(executable) {
+  if (!process.versions || !process.versions.electron || !executable || !process.execPath) return false;
+  const a = path.resolve(String(executable));
+  const b = path.resolve(String(process.execPath));
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
   return new Promise((resolve) => {
     let stdout = '';
@@ -100,7 +107,11 @@ function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
 
     let child;
     try {
+      const env = isElectronExecPath(executable)
+        ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+        : process.env;
       child = spawn(executable, args, {
+        env,
         shell: false,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -717,6 +728,9 @@ export async function streamAgentReply({
     }
 
     const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
+    if (isElectronExecPath(invocation.executable)) {
+      childEnv.ELECTRON_RUN_AS_NODE = '1';
+    }
 
     return await new Promise((resolve, reject) => {
       if (signal?.aborted) {
