@@ -7,6 +7,7 @@ if (typeof window !== 'undefined' && window !== window.top) {
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const MENU_ACTION_CHANNEL = 'desktop:menu-action';
+const UPDATE_PROGRESS_CHANNEL = 'desktop:update-progress';
 const ALLOWED_MENU_ACTIONS = new Set([
   'navigate',
   'go-back',
@@ -33,6 +34,24 @@ const desktopApi = Object.freeze({
   getQuickNoteShortcut: () => ipcRenderer.invoke('desktop:get-quick-note-shortcut'),
   setQuickNoteShortcut: (opts) => ipcRenderer.invoke('desktop:set-quick-note-shortcut', opts && typeof opts === 'object' ? { enabled: Boolean(opts.enabled), accelerator: typeof opts.accelerator === 'string' ? opts.accelerator : '' } : { enabled: false, accelerator: '' }),
   openQuickNote: () => ipcRenderer.invoke('desktop:open-quick-note'),
+  checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
+  downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
+  openDownloadedUpdate: () => ipcRenderer.invoke('desktop:open-downloaded-update'),
+  onUpdateProgress: (listener) => {
+    if (typeof listener !== 'function') return () => {};
+    const wrapped = (_event, payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      try {
+        listener(Object.freeze({ ...payload }));
+      } catch {
+        // Isolate page listener errors.
+      }
+    };
+    ipcRenderer.on(UPDATE_PROGRESS_CHANNEL, wrapped);
+    return () => {
+      ipcRenderer.removeListener(UPDATE_PROGRESS_CHANNEL, wrapped);
+    };
+  },
   onMenuAction: (listener) => {
     if (typeof listener !== 'function') return () => {};
     const wrapped = (_event, payload) => {
