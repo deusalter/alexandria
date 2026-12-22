@@ -51,11 +51,13 @@ export function openMenu(button, items, { within = document.body, label = button
   button.setAttribute('aria-expanded', 'true');
   open = { el, button };
   el.showPopover();
-  // Under the button; over it when there is more room there; always whole inside the window.
+  // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
+  // the margin of the page would be crossed; always whole inside the window.
   const b = button.getBoundingClientRect(), gap = 4, below = innerHeight - b.bottom - 2 * gap, above = b.top - 2 * gap;
   const down = el.offsetHeight <= below || below >= above;
   el.style.maxHeight = Math.max(down ? below : above, 80) + 'px';
-  el.style.left = Math.max(gap, Math.min(b.left, innerWidth - el.offsetWidth - gap)) + 'px';
+  const from = b.left + el.offsetWidth <= innerWidth - 32 ? b.left : b.right - el.offsetWidth;
+  el.style.left = Math.max(gap, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
   el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
   (rows.find(r => r.classList.contains('on')) || rows[0]).focus();
 }
