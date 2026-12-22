@@ -77,7 +77,7 @@ export function mount(main, route, ctx) {
     let n = 0;
     page.classList.toggle('alone', !here); page.classList.toggle('taking', picks.some(p => p === 'theirs'));
     head.replaceChildren(h('h1', null, name()), ...(here && apart ? [press('Keep beside', beside), yours ? press('Put together', byHand, 'tw-go') : null].filter(Boolean) : []));
-    const then = h('div', null, h('div', { class: 'tw-who' }, h('b', null, longDate(day)), h('span', null, WEEK[new Date(day + 'T12:00').getDay()] + ', ' + clock(d))), here && !apart ? null : press('Bring it back', bringBack, 'tw-keep'));
+    const then = h('div', null, h('div', { class: 'tw-who' }, h('b', null, longDate(day)), h('span', null, WEEK[new Date(day + 'T12:00').getDay()] + ', ' + clock(d))), here && !apart ? null : press('Bring back', bringBack, 'tw-keep'));
     tops.replaceChildren(...(here ? [h('div', null, h('div', { class: 'tw-who' }, h('b', null, 'Now'), h('span', null, when(open.current.mtime))))] : []), then);
     text.replaceChildren(...parts.map((x, i) => ('same' in x ? same(x.same, { title: name(), path, first: i === 0, last: i === parts.length - 1, whole: !here || !apart }) : fork(x, n++))));
     scroll.scrollTop = 0;
@@ -126,8 +126,6 @@ export function mount(main, route, ctx) {
   async function choose(id, given) {
     const mine = ++turn;
     replace(route.hash.split('?')[0] + '?v=' + encodeURIComponent(id)); // so that a reload, and Back, find this day
-    await new Promise(r => setTimeout(r, open ? 60 : 0)); // going down the edge with a key held asks for the last one only
-    if (mine !== turn || gone) return;
     let got;
     try { got = await get(id); } catch (e) { kept.delete(id); if (mine === turn && !gone) toast('It could not be read.'); return; }
     if (mine !== turn || gone) return;

@@ -3,17 +3,24 @@
 .ed-unit { position: absolute; visibility: hidden; width: calc(100 * var(--u)); }
 .ed-now { display: flex; align-items: center; height: calc(34 * var(--u)); color: var(--ground-ink); }
 .ed-now b { font-weight: inherit; width: calc(var(--ed-names) + var(--ed-days)); flex: none; }
-.ed-now i, .ed-row i { display: block; height: 1px; background: currentColor; }
+.ed-now[hidden], .ed-beneath[hidden] { display: none; }
+.ed-line { display: flex; align-items: center; min-width: 0; flex: 1; --ed-ink: currentColor; }
+.ed-line i { display: block; height: 1px; min-width: calc(2 * var(--u)); background: color-mix(in srgb, var(--ed-ink) 55%, transparent); }
+.ed-line u { display: block; height: calc(100% + 1px); min-width: calc(4 * var(--u)); margin-left: auto; background: var(--ed-ink); }
+.ed-line s { display: block; height: 0; min-width: calc(5 * var(--u)); border-top: 1px dotted var(--ed-ink); opacity: .7; }
 .ed-list { position: relative; flex: 1; min-height: 0; overflow: hidden; outline-offset: calc(4 * var(--u)); cursor: default; user-select: none; }
-.ed-row { position: absolute; inset-inline: var(--ed-names) 0; display: grid; grid-template-columns: var(--ed-days) minmax(0, 1fr); align-items: center; }
+.ed-row { position: absolute; inset-inline: var(--ed-names) 0; display: grid; grid-template-columns: var(--ed-days) minmax(0, 1fr); align-items: center; align-content: start; }
+.ed-name { display: none; grid-column: 2; font: var(--t-2)/calc(17 * var(--u)) var(--f-you); color: var(--ground-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-row.named .ed-name { display: block; }
+.ed-beneath { position: absolute; inset-inline: calc(var(--ed-names) + var(--ed-days)) 0; overflow: auto; }
 .ed-row b { font-weight: inherit; }
 .ed-row:is(.close, .again) b { visibility: hidden; }
 .ed-row.gone { display: none; }
 .ed-row:hover { color: var(--ground-ink); }
 .ed-row.open { color: var(--ground-ink); margin-left: calc(-7 * var(--u)); padding-left: calc(7 * var(--u)); }
 .ed-row.open b { visibility: visible; font: var(--title-weight, 400) var(--t-5)/1 var(--f-display); font-style: var(--title-style); }
-.ed-row.open i { height: calc(2 * var(--u)); }
-.ed-row[aria-selected=true] i { height: calc(3 * var(--u)); background: var(--accent); }
+.ed-row.open .ed-line i { height: calc(2 * var(--u)); }
+.ed-row[aria-selected=true] .ed-line { --ed-ink: var(--accent); } .ed-row[aria-selected=true] .ed-line i { height: calc(3 * var(--u)); }
 .ed-month { position: absolute; left: 0; transform: translateY(-50%); pointer-events: none; }
 .ed-month.year { color: var(--ground-ink); }
 

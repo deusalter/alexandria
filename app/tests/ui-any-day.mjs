@@ -61,7 +61,7 @@ try {
   });
   await runner.check('it is brought back as it was, and Undo gives you today’s again', async () => {
     const now = read('Back');
-    await button('Bring it back').press('Enter'); await at('Back');
+    await button('Bring back').press('Enter'); await at('Back');
     must(read('Back') === text('Six'), 'the file: ' + read('Back'));
     await page.waitForFunction(() => document.querySelector('.ns .sheet, .ns')?.textContent.includes('Six feet'));
     await page.locator('#toast button').click();
@@ -99,7 +99,7 @@ try {
   });
   await runner.check('a page that is gone can be brought back', async () => {
     await goTo('#days/memory/notes/Bar/Gone.md'); await page.waitForFunction(() => /Seven feet/.test(document.querySelector('.tw-text')?.textContent) && !document.querySelector('.tw-side'));
-    await button('Bring it back').press('Enter'); await at('Gone');
+    await button('Bring back').press('Enter'); await at('Gone');
     must(read('Gone') === text('Seven'), 'the file');
   });
   await runner.check('a day of the daybook has earlier days too, without what stands above it in its file', async () => {
@@ -109,7 +109,7 @@ try {
     must((await page.textContent('.tw-head h1')) === '10 December 2026', await page.textContent('.tw-head h1'));
     must((await page.locator('.tw-side').allTextContents()).join('|') === 'Nine boats went out.|Seven boats went out.', (await page.locator('.tw-side').allTextContents()).join('|'));
     must(!/voice|journal/.test(await page.textContent('.tw-text')), 'the top of the file is shown');
-    await button('Bring it back').press('Enter');
+    await button('Bring back').press('Enter');
     await page.waitForFunction(() => /Seven boats/.test(document.querySelector('.db-day[data-id="h-2026-12-10"]')?.textContent || ''));
     must(fs.readFileSync(yours, 'utf8') === fog('Seven boats went out.'), 'the file');
   });
@@ -132,11 +132,11 @@ try {
   await runner.check('a note kept beside, or brought back from nothing, is in its folder at once', async () => {
     fs.unlinkSync(file('Gone'));
     await goTo('#human-memory/f/Bar'); await page.waitForFunction(() => /Late/.test(document.querySelector('#main').textContent));
-    await goTo('#days/memory/notes/Bar/Gone.md'); await button('Bring it back').press('Enter'); await at('Gone');
+    await goTo('#days/memory/notes/Bar/Gone.md'); await button('Bring back').press('Enter'); await at('Gone');
     await goTo('#human-memory/f/Bar'); await page.waitForFunction(() => /Gone/.test(document.querySelector('#main').textContent));
   });
   await runner.check('forgetting asks once, begins on the answer that keeps them, and leaves the page itself', async () => {
-    await open('Forget'); await button('Bring it back').press('Enter'); await at('Forget'); // which leaves a copy in the trash
+    await open('Forget'); await button('Bring back').press('Enter'); await at('Forget'); // which leaves a copy in the trash
     const now = read('Forget'), copies = () => fs.readdirSync(path.join(srv.archiveDir, '.trash')).filter(f => f.endsWith('Bar__Forget.md')).length, kept = () => fs.readdirSync(path.join(srv.archiveDir, 'history', 'days')).filter(d => fs.readFileSync(path.join(srv.archiveDir, 'history', 'days', d), 'utf8').includes('Bar/Forget.md')).length;
     must(copies() === 1, 'copies in the trash: ' + copies());
     await goTo('#library'); await goTo('#days/memory/notes/Bar/Forget.md'); await button('Forget these days').press('Enter');
@@ -150,6 +150,34 @@ try {
   await runner.check('a page with no earlier days says so, and leads back', async () => {
     await goTo('#days/memory/notes/Bar/New.md'); await page.waitForFunction(() => /No earlier days yet/.test(document.querySelector('#main').textContent) && location.hash.includes('New'));
     await page.getByRole('link', { name: 'Back to the page' }).press('Enter'); await at('New');
+  });
+  await runner.check('the edge by itself: names always stand, Enter goes beneath the day and Escape back, new days keep the chosen one, a held key asks once', async () => {
+    const got = await page.evaluate(async () => {
+      const { edge } = await import('/ui/js/edge.js'), day = i => new Date(2026, 5, 20 - i, 9).toISOString(), wait = t => new Promise(r => setTimeout(r, t));
+      const all = Array.from({ length: 300 }, (_, i) => ({ key: 'k' + i, at: day(i), words: 80000 - i * 40 + (i === 3 ? 900 : 0), name: { 4: 'Before Lena read it', 200: 'First whole draft' }[i] }));
+      const asked = [], out = {}, box = document.createElement('div');
+      box.style.cssText = 'position:fixed;inset:0 auto 0 0;width:300px;height:700px;display:flex;flex-direction:column;z-index:99';
+      const e = edge(all, { chosen: 'k0', now: 80010, choose: k => asked.push(k) }); e.el.style.flex = '1';
+      box.append(e.el); document.body.append(box); await wait(60);
+      const list = box.querySelector('.ed-list'), key = k => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+      const named = () => [...box.querySelectorAll('.ed-name')].filter(x => x.offsetHeight > 10 && x.getBoundingClientRect().bottom <= 701).map(x => x.textContent).join();
+      out.names = named();
+      out.marks = [0, 2, 3].map(i => box.querySelectorAll('.ed-row')[i].querySelector('u, s')?.tagName).join();
+      list.focus(); for (let i = 0; i < 20; i++) { key('ArrowDown'); await wait(8); } await wait(160);
+      out.asked = [asked[0], asked.at(-1), asked.length];
+      const b = document.createElement('button'); b.textContent = 'One'; b.style.height = '120px'; e.beneath(b); await wait(60);
+      const row = box.querySelector('[aria-selected=true]').getBoundingClientRect(), at = b.getBoundingClientRect(), next = box.querySelectorAll('.ed-row')[21].getBoundingClientRect();
+      out.room = at.top >= row.bottom - 1 && next.top >= at.bottom - 1; out.after = named();
+      key('Enter'); out.inside = document.activeElement === b; key('Escape'); out.back = document.activeElement === list;
+      e.set([{ key: 'new', at: day(-1), words: 5 }, ...all], 80010); out.kept = box.querySelector('[aria-selected=true]').id;
+      e.set(all.filter(x => x.key !== 'k20'), 80010); await wait(160); out.gone = asked.at(-1);
+      e.destroy(); box.remove(); return out;
+    });
+    must(got.names === 'Before Lena read it,First whole draft' && got.after === got.names, 'names: ' + got.names + ' / ' + got.after);
+    must(got.marks === 'U,S,U', 'added and taken out: ' + got.marks);
+    must(got.asked[0] === 'k1' && got.asked[1] === 'k20' && got.asked[2] < 5, 'asked: ' + got.asked);
+    must(got.room && got.inside && got.back, 'beneath the day: ' + JSON.stringify(got));
+    must(got.kept === 'ed-21' && got.gone && got.gone !== 'k20', 'after new days: ' + got.kept + ', ' + got.gone);
   });
   await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
 } catch (e) {
