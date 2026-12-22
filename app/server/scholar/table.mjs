@@ -48,7 +48,7 @@ const STOP_WORDS = new Set([
   'with', 'from', 'as', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do',
   'does', 'did', 'will', 'would', 'shall', 'should', 'can', 'could', 'may', 'might', 'must', 'that',
   'this', 'these', 'those', 'it', 'its', 'they', 'them', 'their', 'we', 'us', 'our', 'you', 'your',
-  'he', 'him', 'his', 'she', 'her', 'who', 'whom', 'whose', 'which', 'what', 'when', 'where', 'why',
+  'who', 'whom', 'whose', 'which', 'what', 'when', 'where', 'why',
   'how', 'not', 'no', 'into', 'about', 'over', 'after', 'before', 'between', 'under', 'through',
 ]);
 
