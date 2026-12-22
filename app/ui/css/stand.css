@@ -13,5 +13,5 @@
 .st-book.dim { opacity: .35; }
 @media (prefers-reduced-motion: reduce) { .stand .st-stage > .st-book { transition: none; animation: none; } }
 /* On a book's own page it has the column at the left to itself. */
-.page.library .det-body > .shelf.stand { right: auto; width: calc(var(--edge) + var(--book-w, 240px) + var(--s-4)); padding-right: var(--s-2); }
+.page.library .det-body > .shelf.stand { right: auto; width: calc(var(--edge) + var(--book-w, 240px) + var(--s-7)); padding-right: calc(var(--s-7) - var(--s-4) + var(--s-2)); }
 .page.library .det-body > .stand[data-mode=case] .st-stage { top: calc(100% - 378 * var(--u)); }
