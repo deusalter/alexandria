@@ -427,6 +427,77 @@ try {
     assert.ok(!fnCh1.includes('href="mailto://'), 'Invalid mailto:// link was emitted');
     assert.ok(!fnCh1.includes('href="mailto:#'), 'Invalid mailto:# link was emitted');
   });
+
+  await check('EPUB 3 warns on unreferenced footnotes, image alt-text, CJK/long cover title truncation, and validates cover magic bytes', async () => {
+    const warnId = 'ms-epub-warnings';
+    const warnDir = safeResolve(tmpDir, 'manuscripts', warnId);
+    const mediumCjkTitle = '海上の灯台と遠い港の長い記録と旅人の手紙と冬の潮汐観測日誌と北方の地図集と古い航海記の総覧';
+    await atomicWriteJson(safeResolve(warnDir, 'manuscript.json'), {
+      id: warnId,
+      title: mediumCjkTitle,
+      byline: 'A. Writer',
+      kind: 'novel',
+      chapters: [{ n: 1, title: 'Opening', file: '01-opening.md' }],
+    });
+    await fs.writeFile(
+      safeResolve(warnDir, '01-opening.md'),
+      [
+        'Body with ![harbour map](map.png) and prose.',
+        '',
+        '[^orphan]: Unreferenced footnote definition.',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const res = await exportManuscriptEpub(tmpDir, warnId);
+    const { xmlText } = validateEpub3(res.buffer);
+    const coverSvg = xmlText.get('OEBPS/images/cover.svg');
+    assert.ok(coverSvg && (coverSvg.match(/<text /g) || []).length >= 5, `Medium CJK title should wrap across multiple SVG lines: ${coverSvg}`);
+    assert.ok(!coverSvg.includes('…'), 'Medium CJK title should fit cleanly without truncation');
+    assert.ok(res.warnings.some((w) => /never referenced/i.test(w)), `Missing unreferenced footnote warning: ${JSON.stringify(res.warnings)}`);
+    assert.ok(res.warnings.some((w) => /image/i.test(w)), `Missing image alt-text warning: ${JSON.stringify(res.warnings)}`);
+
+    // Extra-long CJK title scales down font size, appends ellipsis, and reports cover warning
+    const hugeTitleId = 'ms-epub-huge-title';
+    const hugeTitleDir = safeResolve(tmpDir, 'manuscripts', hugeTitleId);
+    await atomicWriteJson(safeResolve(hugeTitleDir, 'manuscript.json'), {
+      id: hugeTitleId,
+      title: `${mediumCjkTitle}${mediumCjkTitle}${mediumCjkTitle}`,
+      byline: 'A. Writer',
+      kind: 'novel',
+      chapters: [{ n: 1, title: 'Opening', file: '01-opening.md' }],
+    });
+    await fs.writeFile(safeResolve(hugeTitleDir, '01-opening.md'), 'Short prose.', 'utf8');
+    const hugeRes = await exportManuscriptEpub(tmpDir, hugeTitleId);
+    const { xmlText: hugeXml } = validateEpub3(hugeRes.buffer);
+    const hugeSvg = hugeXml.get('OEBPS/images/cover.svg');
+    assert.ok(hugeSvg && hugeSvg.includes('font-size="50"') && hugeSvg.includes('…'), `Extra-long CJK cover should scale down and end with ellipsis: ${hugeSvg}`);
+    assert.ok(hugeRes.warnings.some((w) => /cover/i.test(w)), `Missing cover truncation warning: ${JSON.stringify(hugeRes.warnings)}`);
+
+    // Magic-byte verification: PNG bytes declared as JPEG must fail with 400
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64'
+    );
+    await assert.rejects(
+      () => exportManuscriptEpub(tmpDir, warnId, { coverImage: tinyPng, coverMimeType: 'image/jpeg' }),
+      (err) => err && err.statusCode === 400
+    );
+
+    // Corrupt non-image cover bytes must fail with 400
+    await assert.rejects(
+      () => exportManuscriptEpub(tmpDir, warnId, { coverImage: Buffer.from('not an image', 'utf8'), coverMimeType: 'image/png' }),
+      (err) => err && err.statusCode === 400
+    );
+
+    // Valid SVG cover bytes succeed (including SVGs with leading comments and DOCTYPE)
+    const tinySvg = Buffer.from(
+      '<!-- Generator comment -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 150"><rect width="100" height="150"/></svg>',
+      'utf8'
+    );
+    const svgRes = await exportManuscriptEpub(tmpDir, warnId, { coverImage: tinySvg, coverMimeType: 'image/svg+xml' });
+    validateEpub3(svgRes.buffer);
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }

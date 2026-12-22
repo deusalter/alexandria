@@ -162,6 +162,8 @@ function toRoman(num) {
 
 function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources }) {
   const footnotes = []; // { id, num, html }
+  const usedFootnoteLabels = new Set();
+  let imageAltCount = 0;
   const addFootnote = (blocks, renderBlocksFn) => {
     const num = footnotes.length + 1;
     const id = `fn-${num}`;
@@ -174,7 +176,18 @@ function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyph
     const key = src.id || src.title;
     if (key && !citedSources.has(key)) citedSources.set(key, src);
   };
-  return { citationStyle, sourcesMap, smartTypography, hyphenate, footnotes, addFootnote, recordSource };
+  return {
+    citationStyle,
+    sourcesMap,
+    smartTypography,
+    hyphenate,
+    footnotes,
+    usedFootnoteLabels,
+    markImageAlt: () => { imageAltCount += 1; },
+    getImageAltCount: () => imageAltCount,
+    addFootnote,
+    recordSource,
+  };
 }
 
 function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen = true) {
@@ -199,6 +212,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
     } else if (node.type === 'code') {
       out += `<code>${escapeXml(node.text)}</code>`;
     } else if (node.type === 'image') {
+      ctx.markImageAlt?.();
       if (node.alt) out += escapeXml(node.alt);
     } else if (node.type === 'lineBreak') {
       out += '<br/>';
@@ -212,6 +226,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
       }
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
+        ctx.usedFootnoteLabels?.add(node.label);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const { id, num } = ctx.addFootnote(fnBlocks, renderBlocksFn);
         out = out.replace(/ +$/, '');
@@ -313,16 +328,18 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
   return renderBlocksFn(blocks, true, true);
 }
 
-function stripDuplicateChapterHeading(blocks, chapterTitle) {
-  if (!blocks.length || !chapterTitle) return blocks;
+function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = true) {
+  if (!blocks.length || !chapterTitle) return { blocks, headingInlines: null };
   const first = blocks[0];
   if (first.type === 'heading' && first.level === 1) {
     const text = inlinesToPlainText(first.inlines).trim().toLowerCase();
-    if (text === String(chapterTitle).trim().toLowerCase()) {
-      return blocks.slice(1);
+    const rawTarget = String(chapterTitle).trim().toLowerCase();
+    const smartTarget = smartTypography ? smartenText(chapterTitle).trim().toLowerCase() : rawTarget;
+    if (text === rawTarget || text === smartTarget) {
+      return { blocks: blocks.slice(1), headingInlines: first.inlines };
     }
   }
-  return blocks;
+  return { blocks, headingInlines: null };
 }
 
 /**
@@ -1480,7 +1497,161 @@ ${sectionsHtml}
 `;
 }
 
-async function resolveElectronBinary() {
+const DEFAULT_PDF_TIMEOUT_MS = 45_000;
+const MAX_STDERR_CHARS = 16_384;
+
+function makePdfError(statusCode, code, message, cause) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  err.code = code;
+  if (cause) err.cause = cause;
+  return err;
+}
+
+function pdfTimeoutError(cause) {
+  return makePdfError(
+    504,
+    'PDF_TIMEOUT',
+    'The print browser took too long to finish your PDF. Press Save to try again.',
+    cause
+  );
+}
+
+function pdfCrashError(cause) {
+  return makePdfError(
+    502,
+    'PDF_BROWSER_CRASHED',
+    'The print browser stopped before finishing your PDF. Press Save to try again.',
+    cause
+  );
+}
+
+function pdfAbortedError(cause) {
+  return makePdfError(499, 'PDF_ABORTED', 'PDF export was cancelled.', cause);
+}
+
+function resolvePdfTimeoutMs(options = {}) {
+  const raw =
+    options.timeoutMs !== undefined
+      ? Number(options.timeoutMs)
+      : process.env.ALEXANDRIA_PDF_TIMEOUT_MS !== undefined
+        ? Number(process.env.ALEXANDRIA_PDF_TIMEOUT_MS)
+        : DEFAULT_PDF_TIMEOUT_MS;
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_PDF_TIMEOUT_MS;
+  return Math.max(50, Math.min(300_000, Math.floor(raw)));
+}
+
+function isPidAlive(pid) {
+  if (!pid || pid === 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function isProcessTreeAlive(pid, detached) {
+  if (detached && process.platform !== 'win32' && pid > 0) {
+    if (isPidAlive(-pid)) return true;
+  }
+  return isPidAlive(pid);
+}
+
+async function waitForProcessTreeExit(pid, { detached = false, maxWaitMs = 2500 } = {}) {
+  if (!pid || pid <= 0) return;
+  const until = Date.now() + maxWaitMs;
+  while (Date.now() < until) {
+    if (!isProcessTreeAlive(pid, detached)) return;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+}
+
+async function terminateChildProcess(child, { detached = false } = {}) {
+  if (!child) return;
+  const pid = child.pid;
+  if (!pid) {
+    try { child.kill('SIGKILL'); } catch {}
+    return;
+  }
+  if (!isProcessTreeAlive(pid, detached)) return;
+
+  if (process.platform === 'win32') {
+    await new Promise((resolve) => {
+      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      const cap = setTimeout(() => {
+        try { killer.kill(); } catch {}
+        resolve();
+      }, 4000);
+      killer.once('error', () => {
+        clearTimeout(cap);
+        try { child.kill('SIGKILL'); } catch {}
+        resolve();
+      });
+      killer.once('close', () => {
+        clearTimeout(cap);
+        resolve();
+      });
+    });
+    await waitForProcessTreeExit(pid, { detached: false, maxWaitMs: 2000 });
+    return;
+  }
+
+  const sendSig = (sig) => {
+    if (detached) {
+      try { process.kill(-pid, sig); } catch {}
+    }
+    try { process.kill(pid, sig); } catch {}
+    try { child.kill(sig); } catch {}
+  };
+  sendSig('SIGTERM');
+  await waitForProcessTreeExit(pid, { detached, maxWaitMs: 800 });
+  if (isProcessTreeAlive(pid, detached)) {
+    sendSig('SIGKILL');
+    await waitForProcessTreeExit(pid, { detached, maxWaitMs: 2000 });
+  }
+}
+
+async function closeOrKillBrowser(browser, browserServer, { force = false } = {}) {
+  const proc = typeof browserServer?.process === 'function' ? browserServer.process() : null;
+  if (force) {
+    const closeAttempt = Promise.allSettled([
+      browser ? browser.close().catch(() => {}) : Promise.resolve(),
+      browserServer ? browserServer.kill().catch(() => {}) : Promise.resolve(),
+    ]);
+    await terminateChildProcess(proc, { detached: false });
+    await Promise.race([closeAttempt, new Promise((r) => setTimeout(r, 800))]);
+    return;
+  }
+  let closed = false;
+  try {
+    await Promise.race([
+      (async () => {
+        if (browser) await browser.close().catch(() => {});
+        if (browserServer) await browserServer.close();
+        closed = true;
+      })(),
+      new Promise((r) => setTimeout(r, 2500)),
+    ]);
+  } catch {
+    // Fall through to process-tree cleanup
+  }
+  if (!closed || (proc && isPidAlive(proc.pid))) {
+    if (browserServer) await browserServer.kill().catch(() => {});
+    await terminateChildProcess(proc, { detached: false });
+  }
+}
+
+async function resolveElectronBinary(options = {}) {
+  if (typeof options.electronBin === 'string' && options.electronBin.trim()) {
+    return fsSync.existsSync(options.electronBin) ? options.electronBin : null;
+  }
+  if (process.env.ALEXANDRIA_ELECTRON_PATH && fsSync.existsSync(process.env.ALEXANDRIA_ELECTRON_PATH)) {
+    return process.env.ALEXANDRIA_ELECTRON_PATH;
+  }
   if (process.env.ELECTRON_SKIP_BINARY_DOWNLOAD === '1') return null;
   // On headless Linux (e.g. CI without X11/Wayland), Electron cannot open a BrowserWindow.
   if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
@@ -1489,9 +1660,6 @@ async function resolveElectronBinary() {
   // If running inside a packaged Electron desktop build, reuse its own Electron executable.
   if (process.versions?.electron && process.execPath && fsSync.existsSync(process.execPath)) {
     return process.execPath;
-  }
-  if (process.env.ALEXANDRIA_ELECTRON_PATH && fsSync.existsSync(process.env.ALEXANDRIA_ELECTRON_PATH)) {
-    return process.env.ALEXANDRIA_ELECTRON_PATH;
   }
   // Check for an already-installed Electron binary directly on disk so we never trigger a network download.
   const distDir = path.join(APP_DIR, 'node_modules', 'electron', 'dist');
@@ -1506,29 +1674,83 @@ async function resolveElectronBinary() {
   return null;
 }
 
-async function printWithElectron(electronBin, htmlPath, pdfPath, statsPath) {
+async function printWithElectron(electronBin, htmlPath, pdfPath, statsPath, { profileDir, deadline, signal, workerScript } = {}) {
+  if (signal?.aborted) throw pdfAbortedError(signal.reason);
+  const remainingMs = Math.max(1, (deadline || Date.now() + DEFAULT_PDF_TIMEOUT_MS) - Date.now());
+  const detached = process.platform !== 'win32';
+  const scriptPath = workerScript || process.env.ALEXANDRIA_PDF_WORKER || ELECTRON_WORKER;
+
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(electronBin, [ELECTRON_WORKER, htmlPath, pdfPath, statsPath], {
+    const args = [scriptPath, htmlPath, pdfPath, statsPath];
+    if (profileDir) args.push(profileDir);
+
+    const child = spawn(electronBin, args, {
       cwd: APP_DIR,
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      // Do not open an un-drained stdout pipe; a chatty browser would deadlock once the pipe buffer fills.
+      stdio: ['ignore', 'ignore', 'pipe'],
+      detached,
+      windowsHide: true,
     });
+
     let stderr = '';
-    child.stderr.on('data', (d) => { stderr += d.toString(); });
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(new Error('Timed out rendering print PDF in Electron.'));
-    }, 60000);
-    child.on('error', (err) => {
+    let settled = false;
+    let cleaning = false;
+
+    const cleanupListeners = () => {
       clearTimeout(timer);
-      reject(err);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    const failWithKill = (err) => {
+      if (settled || cleaning) return;
+      cleaning = true;
+      cleanupListeners();
+      terminateChildProcess(child, { detached })
+        .catch(() => {})
+        .finally(() => {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        });
+    };
+
+    const onAbort = () => failWithKill(pdfAbortedError(signal?.reason));
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    child.stderr.on('data', (d) => {
+      if (stderr.length < MAX_STDERR_CHARS) {
+        stderr += d.toString().slice(0, MAX_STDERR_CHARS - stderr.length);
+      }
     });
-    child.on('close', (code) => {
-      clearTimeout(timer);
+
+    const timer = setTimeout(() => {
+      failWithKill(pdfTimeoutError());
+    }, remainingMs);
+
+    child.on('error', (err) => {
+      if (settled || cleaning) return;
+      cleanupListeners();
+      settled = true;
+      reject(pdfCrashError(err));
+    });
+
+    child.on('close', (code, exitSignal) => {
+      if (settled || cleaning) return;
+      cleanupListeners();
+      settled = true;
       if (code !== 0) {
-        reject(new Error(`Electron PDF worker exited with code ${code}: ${stderr.trim()}`));
+        const detail = stderr.trim() || (exitSignal ? `signal ${exitSignal}` : `exit code ${code}`);
+        reject(pdfCrashError(new Error(`Electron PDF worker failed (${detail})`)));
       } else {
         resolve();
       }
@@ -1536,41 +1758,171 @@ async function printWithElectron(electronBin, htmlPath, pdfPath, statsPath) {
   });
 }
 
-async function printWithPlaywright(htmlPath, pdfPath, statsPath) {
+export function choosePlaywrightLaunchCandidates({ executablePath } = {}) {
+  const args = ['--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage'];
+  const explicitExe =
+    (typeof executablePath === 'string' && executablePath.trim()) ||
+    (process.env.ALEXANDRIA_PLAYWRIGHT_EXECUTABLE && process.env.ALEXANDRIA_PLAYWRIGHT_EXECUTABLE.trim()) ||
+    '';
+  if (explicitExe) {
+    return [{ executablePath: explicitExe, headless: true, args }];
+  }
+
+  // Always try Playwright's own bundled Chromium (chromium-headless-shell) first:
+  // when installed (e.g. CI), it starts in <1s instead of cold-starting slow system Edge/Chrome;
+  // when absent, Playwright fails immediately (~10ms) and falls back to installed Edge/Chrome.
+  return [
+    { headless: true, args },
+    { channel: 'msedge', headless: true, args },
+    { channel: 'chrome', headless: true, args },
+  ];
+}
+
+function raceWithDeadline(promise, { deadline, signal, crashPromise }) {
+  if (signal?.aborted) return Promise.reject(pdfAbortedError(signal.reason));
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.reject(pdfTimeoutError());
+
+  let timer;
+  let onAbort;
+  const deadlinePromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(pdfTimeoutError()), remaining);
+    if (signal) {
+      onAbort = () => reject(pdfAbortedError(signal.reason));
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+
+  const racers = [promise, deadlinePromise];
+  if (crashPromise) racers.push(crashPromise);
+
+  return Promise.race(racers).finally(() => {
+    clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  });
+}
+
+async function printWithPlaywright(htmlPath, pdfPath, statsPath, { deadline, signal, executablePath, onBeforePdf } = {}) {
+  if (signal?.aborted) throw pdfAbortedError(signal.reason);
+  const effectiveDeadline = deadline || Date.now() + DEFAULT_PDF_TIMEOUT_MS;
   const { chromium } = await import('playwright-core');
+  const candidates = choosePlaywrightLaunchCandidates({ executablePath });
+
+  let browserServer = null;
   let browser = null;
   let lastErr = null;
-  for (const launchOpts of [
-    { channel: 'msedge', headless: true, args: ['--disable-gpu', '--no-sandbox'] },
-    { channel: 'chrome', headless: true, args: ['--disable-gpu', '--no-sandbox'] },
-    { headless: true, args: ['--disable-gpu', '--no-sandbox'] },
-  ]) {
+  for (const launchOpts of candidates) {
+    if (signal?.aborted) throw pdfAbortedError(signal.reason);
+    const remaining = effectiveDeadline - Date.now();
+    if (remaining <= 0) throw pdfTimeoutError(lastErr);
+
+    let abandoned = false;
+    const launchPromise = chromium.launchServer({
+      ...launchOpts,
+      timeout: Math.max(500, remaining),
+    });
+    launchPromise.then((lateServer) => {
+      if (abandoned && lateServer) {
+        closeOrKillBrowser(null, lateServer, { force: true }).catch(() => {});
+      }
+    }, () => {});
+
     try {
-      browser = await chromium.launch(launchOpts);
+      browserServer = await raceWithDeadline(launchPromise, { deadline: effectiveDeadline, signal });
       break;
     } catch (err) {
+      abandoned = true;
+      if (err?.code === 'PDF_ABORTED' || err?.code === 'PDF_TIMEOUT') throw err;
       lastErr = err;
     }
   }
-  if (!browser) throw lastErr || new Error('No Chromium browser available for PDF export.');
+  if (!browserServer) {
+    throw makePdfError(503, 'PDF_NO_BROWSER', 'No print browser is available to make your PDF.', lastErr);
+  }
+
+  let forceKill = false;
+  let expectedClose = false;
+  let rejectCrash = null;
+  const crashPromise = new Promise((_, reject) => {
+    rejectCrash = reject;
+  });
+  // Avoid unhandled rejections if crash happens after the export already settled.
+  crashPromise.catch(() => {});
+
+  const onDisconnected = () => {
+    if (!expectedClose) rejectCrash?.(pdfCrashError(new Error('Browser disconnected during PDF export.')));
+  };
+  const onServerClose = () => {
+    if (!expectedClose) rejectCrash?.(pdfCrashError(new Error('Browser process exited during PDF export.')));
+  };
+  browserServer.on('close', onServerClose);
+
   try {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 1600 } });
-    await page.goto(pathToFileURL(htmlPath).href, { waitUntil: 'load' });
-    const stats = await page.evaluate(async () => {
-      await document.fonts.ready;
-      return window.__ALEX_PAGINATE__ ? window.__ALEX_PAGINATE__() : null;
+    const connectRemaining = Math.max(500, effectiveDeadline - Date.now());
+    browser = await raceWithDeadline(
+      chromium.connect(browserServer.wsEndpoint(), { timeout: connectRemaining }),
+      { deadline: effectiveDeadline, signal, crashPromise }
+    );
+    browser.on('disconnected', onDisconnected);
+
+    const page = await raceWithDeadline(
+      browser.newPage({ viewport: { width: 1200, height: 1600 } }),
+      { deadline: effectiveDeadline, signal, crashPromise }
+    );
+    page.on('crash', () => {
+      rejectCrash?.(pdfCrashError(new Error('Browser tab crashed during PDF export.')));
     });
-    const pdfBuf = await page.pdf({
-      preferCSSPageSize: true,
-      printBackground: true,
-      margin: { top: '0in', bottom: '0in', left: '0in', right: '0in' },
-    });
+
+    const gotoRemaining = Math.max(250, effectiveDeadline - Date.now());
+    await raceWithDeadline(
+      page.goto(pathToFileURL(htmlPath).href, { waitUntil: 'load', timeout: gotoRemaining }),
+      { deadline: effectiveDeadline, signal, crashPromise }
+    );
+
+    const stats = await raceWithDeadline(
+      page.evaluate(async () => {
+        await document.fonts.ready;
+        return window.__ALEX_PAGINATE__ ? window.__ALEX_PAGINATE__() : null;
+      }),
+      { deadline: effectiveDeadline, signal, crashPromise }
+    );
+
+    if (typeof onBeforePdf === 'function') {
+      const pid = typeof browserServer.process === 'function' ? browserServer.process()?.pid || 0 : 0;
+      await raceWithDeadline(
+        Promise.resolve(onBeforePdf({ browser, browserServer, page, pid })),
+        { deadline: effectiveDeadline, signal, crashPromise }
+      );
+    }
+
+    const pdfBuf = await raceWithDeadline(
+      page.pdf({
+        preferCSSPageSize: true,
+        printBackground: true,
+        margin: { top: '0in', bottom: '0in', left: '0in', right: '0in' },
+      }),
+      { deadline: effectiveDeadline, signal, crashPromise }
+    );
+
     await fs.writeFile(pdfPath, pdfBuf);
     if (statsPath && stats) {
       await fs.writeFile(statsPath, JSON.stringify(stats), 'utf8');
     }
+  } catch (err) {
+    forceKill = true;
+    if (err?.code === 'PDF_TIMEOUT' || err?.code === 'PDF_ABORTED' || err?.code === 'PDF_BROWSER_CRASHED') {
+      throw err;
+    }
+    if (signal?.aborted) throw pdfAbortedError(signal.reason);
+    if (Date.now() >= effectiveDeadline || err?.name === 'TimeoutError' || /\btimeout\b|\btimed out\b/i.test(String(err?.message || ''))) {
+      throw pdfTimeoutError(err);
+    }
+    throw pdfCrashError(err);
   } finally {
-    await browser.close();
+    expectedClose = true;
+    browser?.off?.('disconnected', onDisconnected);
+    browserServer.off?.('close', onServerClose);
+    await closeOrKillBrowser(browser, browserServer, { force: forceKill });
   }
 }
 
@@ -1598,6 +1950,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
   const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
   const citedSources = new Map();
+  const warnings = [];
 
   const sections = [];
 
@@ -1646,20 +1999,39 @@ export async function buildBook(archiveDir, msId, options = {}) {
     }
 
     const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
-    const blocks = stripDuplicateChapterHeading(rawBlocks, ch.title);
+    const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, ch.title, smartTypography);
     const chDisplayTitle = ch.title ? (smartTypography ? smartenText(ch.title) : ch.title) : '';
     const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
     const untitledLabel = isNovel ? `Chapter ${toRoman(chOrder).toUpperCase()}` : `Chapter ${chOrder}`;
     const runningLabel = chDisplayTitle || untitledLabel;
 
     const ctx = createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources });
+    const h1Html = headingInlines
+      ? renderInlines(headingInlines, ctx, chapterFootnotes, true, (b, af) => renderChapterBlocks(b, ctx, chapterFootnotes, { smallCapsLeadIn: false }), false)
+      : escapeXml(chDisplayTitle || untitledLabel);
     const flowHtml = renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn });
     totalFootnotes += ctx.footnotes.length;
+
+    if (chapterFootnotes && chapterFootnotes.size > 0) {
+      for (const label of chapterFootnotes.keys()) {
+        if (!ctx.usedFootnoteLabels.has(label)) {
+          warnings.push(
+            `Chapter ${chOrder} (${runningLabel}): footnote [^${label}] is defined but never referenced, so it was omitted.`
+          );
+        }
+      }
+    }
+    const imgCount = ctx.getImageAltCount();
+    if (imgCount > 0) {
+      warnings.push(
+        `Chapter ${chOrder} (${runningLabel}): ${imgCount} image${imgCount === 1 ? ' was' : 's were'} exported as alt text rather than embedded.`
+      );
+    }
 
     const numLine = isNovel && chDisplayTitle && !/^chapter\b/i.test(chDisplayTitle)
       ? `<p class="ch-num">Chapter ${toRoman(chOrder)}</p>`
       : '';
-    const titleLine = `<h1>${escapeXml(chDisplayTitle || untitledLabel)}</h1>`;
+    const titleLine = `<h1>${h1Html}</h1>`;
 
     const fnTemplates = ctx.footnotes
       .map((fn) => {
@@ -1713,7 +2085,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     bookRunningHead,
     includeHalfTitle,
   });
-  return { html, ms, trimId, trim, fontFamily, totalFootnotes };
+  return { html, ms, trimId, trim, fontFamily, totalFootnotes, warnings };
 }
 
 /**
@@ -1721,30 +2093,76 @@ export async function buildBook(archiveDir, msId, options = {}) {
  * (with automatic Playwright Chromium fallback when Electron binary is absent, e.g. in CI).
  */
 export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
-  const { html, ms, trimId, fontFamily, totalFootnotes } = await buildBook(archiveDir, msId, options);
+  const signal = options.signal || null;
+  if (signal?.aborted) throw pdfAbortedError(signal.reason);
+
+  const timeoutMs = resolvePdfTimeoutMs(options);
+  const deadline = Date.now() + timeoutMs;
+  const requestedEngine = String(options.engine || process.env.ALEXANDRIA_PDF_ENGINE || '').trim().toLowerCase();
+
+  const { html, ms, trimId, fontFamily, totalFootnotes, warnings } = await buildBook(archiveDir, msId, options);
+  if (signal?.aborted) throw pdfAbortedError(signal.reason);
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-pdf-export-'));
   const htmlPath = path.join(workDir, 'book.html');
   const pdfPath = path.join(workDir, 'book.pdf');
   const statsPath = path.join(workDir, 'stats.json');
+  const profileDir = path.join(workDir, 'profile');
 
   try {
     await fs.writeFile(htmlPath, html, 'utf8');
-    const electronBin = options.engine === 'playwright' ? null : await resolveElectronBinary();
+    const electronBin = requestedEngine === 'playwright' ? null : await resolveElectronBinary(options);
     let engine = 'electron';
     if (electronBin) {
       try {
-        await printWithElectron(electronBin, htmlPath, pdfPath, statsPath);
+        await printWithElectron(electronBin, htmlPath, pdfPath, statsPath, {
+          profileDir,
+          deadline,
+          signal,
+          workerScript: options.electronWorker,
+        });
       } catch (err) {
-        if (options.engine === 'electron') throw err;
+        if (
+          requestedEngine === 'electron' ||
+          err?.code === 'PDF_ABORTED' ||
+          err?.code === 'PDF_TIMEOUT' ||
+          signal?.aborted ||
+          deadline - Date.now() < 3000
+        ) {
+          throw err;
+        }
         engine = 'playwright';
-        await printWithPlaywright(htmlPath, pdfPath, statsPath);
+        await printWithPlaywright(htmlPath, pdfPath, statsPath, {
+          deadline,
+          signal,
+          executablePath: options.executablePath,
+          onBeforePdf: options.onBeforePdf,
+        });
       }
     } else {
+      if (requestedEngine === 'electron') {
+        throw makePdfError(503, 'PDF_NO_BROWSER', 'No print browser is available to make your PDF.');
+      }
       engine = 'playwright';
-      await printWithPlaywright(htmlPath, pdfPath, statsPath);
+      await printWithPlaywright(htmlPath, pdfPath, statsPath, {
+        deadline,
+        signal,
+        executablePath: options.executablePath,
+        onBeforePdf: options.onBeforePdf,
+      });
     }
 
-    const buffer = await fs.readFile(pdfPath);
+    if (signal?.aborted) throw pdfAbortedError(signal.reason);
+
+    let buffer;
+    try {
+      buffer = await fs.readFile(pdfPath);
+    } catch (err) {
+      throw pdfCrashError(err);
+    }
+    if (!buffer || buffer.length < 5 || buffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
+      throw pdfCrashError(new Error('Print browser exited without writing a valid PDF file.'));
+    }
+
     let stats = null;
     try {
       stats = JSON.parse(await fs.readFile(statsPath, 'utf8'));
@@ -1767,8 +2185,9 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       wordCount: ms.words,
       chapterCount: ms.chapters.length,
       footnoteCount: totalFootnotes,
+      warnings,
     };
   } finally {
-    await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
   }
 }

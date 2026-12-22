@@ -5,7 +5,12 @@ import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
-import { buildCandidateBetween, buildCandidatesBetween, generateCandidates } from './candidates.mjs';
+import { buildCandidateBetween, buildCandidatesBetween, generateCandidates, isStrongLocalCandidate } from './candidates.mjs';
+import {
+  areTwoNotesDirectlyLinkedSync,
+  isLinkedNoteFolderRef,
+  isLinkedNoteRef,
+} from './linked-notes.mjs';
 import {
   answerContestedDiscovery,
   assertIsolatedJudgeAgent,
@@ -80,9 +85,40 @@ function isBroadContainerRef(ref) {
   if (typeof ref !== 'string') return false;
   const r = ref.trim();
   if (r.startsWith('w-')) return true;
+  if (r.startsWith('note-folder:')) return true;
   if (r.startsWith('ms-') && !r.includes('/')) return true;
   if (r.startsWith('t-') && !r.includes(':') && !r.includes('#')) return true;
   return false;
+}
+
+function formatLocalOnlyCandidate(cand, excluded = []) {
+  return {
+    key: cand.key,
+    signal: cand.signal,
+    score: cand.score,
+    whyLocal: cand.whyLocal,
+    unjudged: true,
+    localOnly: true,
+    privateRefs: excluded.map((e) => e.ref).filter(Boolean),
+    left: {
+      ref: cand.left.ref,
+      workTitle: cand.left.workTitle,
+      ...(cand.left.folder !== undefined ? { folder: cand.left.folder } : {}),
+      author: cand.left.author,
+      quote: cand.left.quote,
+      start: cand.left.start,
+      end: cand.left.end,
+    },
+    right: {
+      ref: cand.right.ref,
+      workTitle: cand.right.workTitle,
+      ...(cand.right.folder !== undefined ? { folder: cand.right.folder } : {}),
+      author: cand.right.author,
+      quote: cand.right.quote,
+      start: cand.right.start,
+      end: cand.right.end,
+    },
+  };
 }
 
 function httpError(statusCode, message) {
@@ -154,20 +190,44 @@ export async function lookForDiscovery(
     : null;
 
   let candidates = [];
+  const localOnly = [];
   const effectiveAbout = (Array.isArray(between) && between.length === 1 && typeof between[0] === 'string' && between[0].trim())
     ? between[0].trim()
     : about;
 
   if (Array.isArray(between) && between.length === 2) {
     const [refA, refB] = between;
+    if (isLinkedNoteRef(refA) && isLinkedNoteRef(refB) && areTwoNotesDirectlyLinkedSync(archiveDir, loadedArchive, refA, refB)) {
+      return {
+        status: 'none',
+        alreadyLinked: true,
+        reason: 'These two notes already link to each other.',
+        attempts: 0,
+      };
+    }
     if (isBroadContainerRef(refA) || isBroadContainerRef(refB)) {
       const containerPriv = await checkRefsPrivacy(archiveDir, [{ ref: refA }, { ref: refB }], { archive: loadedArchive });
       if (!containerPriv.allowed) {
+        // Finding candidates is local, so strong unjudged pairs may be shown locally; never sent to any agent.
+        const pairList = await buildCandidatesBetween(loadedArchive, refA, refB, {
+          archiveDir,
+          localModelName,
+          excludeKeys: profile.excludedKeys,
+          limit: Math.max(8, maxAttempts * 2),
+          useCache: true,
+        });
+        for (const c of pairList) {
+          if (profile.excludedRefPairs.has(canonicalPairKey(c.left.ref, c.right.ref))) continue;
+          if (isStrongLocalCandidate(c) && localOnly.length < 5) {
+            localOnly.push(formatLocalOnlyCandidate(c, containerPriv.excluded));
+          }
+        }
         return {
           status: 'none',
           blocked: true,
           reason: containerPriv.excluded[0]?.reason || 'One of those works is marked never to be sent to agents.',
           attempts: 0,
+          ...(localOnly.length > 0 ? { localOnly } : {}),
         };
       }
       const pairList = await buildCandidatesBetween(loadedArchive, refA, refB, {
@@ -182,7 +242,12 @@ export async function lookForDiscovery(
         if (profile.excludedRefPairs.has(refPair)) continue;
         if (isInErrorCooldown(archiveDir, c.key)) continue;
         const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive: loadedArchive });
-        if (!priv.allowed) continue;
+        if (!priv.allowed) {
+          if (isStrongLocalCandidate(c) && localOnly.length < 5) {
+            localOnly.push(formatLocalOnlyCandidate(c, priv.excluded));
+          }
+          continue;
+        }
         candidates.push(c);
         if (candidates.length >= Math.max(1, maxAttempts * 2)) break;
       }
@@ -238,11 +303,29 @@ export async function lookForDiscovery(
     if (effectiveAbout) {
       const aboutPriv = await checkRefsPrivacy(archiveDir, [{ ref: effectiveAbout }], { archive: loadedArchive });
       if (!aboutPriv.allowed) {
+        if (isLinkedNoteRef(effectiveAbout) || isLinkedNoteFolderRef(effectiveAbout)) {
+          const localRes = await generateCandidates(loadedArchive, {
+            archiveDir,
+            about: effectiveAbout,
+            excludeKeys: profile.excludedKeys,
+            preferences: profile.preferences,
+            localModelName,
+            limit: 12,
+            useCache: true,
+          });
+          for (const c of localRes.candidates) {
+            if (profile.excludedRefPairs.has(canonicalPairKey(c.left.ref, c.right.ref))) continue;
+            if (isStrongLocalCandidate(c) && localOnly.length < 5) {
+              localOnly.push(formatLocalOnlyCandidate(c, aboutPriv.excluded));
+            }
+          }
+        }
         return {
           status: 'none',
           blocked: true,
           reason: aboutPriv.excluded[0]?.reason || 'That passage or book is marked never to be sent to agents.',
           attempts: 0,
+          ...(localOnly.length > 0 ? { localOnly } : {}),
         };
       }
     }
@@ -252,16 +335,22 @@ export async function lookForDiscovery(
       excludeKeys: profile.excludedKeys,
       preferences: profile.preferences,
       localModelName,
-      limit: Math.max(24, maxAttempts * 8),
+      limit: Math.max(80, maxAttempts * 16),
       useCache: true,
     });
-    // Filter out already-discovered ref pairs, privacy-excluded passages, and pairs in error cooldown
+    // Filter out already-discovered ref pairs, privacy-excluded passages (surfacing strong ones locally only),
+    // and pairs in error cooldown.
     for (const c of candRes.candidates) {
       const refPair = canonicalPairKey(c.left.ref, c.right.ref);
       if (profile.excludedRefPairs.has(refPair)) continue;
       if (isInErrorCooldown(archiveDir, c.key)) continue;
       const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive: loadedArchive });
-      if (!priv.allowed) continue;
+      if (!priv.allowed) {
+        if (isStrongLocalCandidate(c) && localOnly.length < 5) {
+          localOnly.push(formatLocalOnlyCandidate(c, priv.excluded));
+        }
+        continue;
+      }
       candidates.push(c);
       if (candidates.length >= Math.max(1, maxAttempts * 2)) break;
     }
@@ -272,6 +361,7 @@ export async function lookForDiscovery(
       status: 'none',
       reason: 'No eligible unjudged passage pairs were found in the archive.',
       attempts: 0,
+      ...(localOnly.length > 0 ? { localOnly } : {}),
     };
   }
 
@@ -373,6 +463,7 @@ export async function lookForDiscovery(
               left: {
                 ref: cand.left.ref,
                 workTitle: cand.left.workTitle,
+                ...(cand.left.folder !== undefined ? { folder: cand.left.folder } : {}),
                 author: cand.left.author,
                 quote: cand.left.quote,
                 start: cand.left.start,
@@ -381,6 +472,7 @@ export async function lookForDiscovery(
               right: {
                 ref: cand.right.ref,
                 workTitle: cand.right.workTitle,
+                ...(cand.right.folder !== undefined ? { folder: cand.right.folder } : {}),
                 author: cand.right.author,
                 quote: cand.right.quote,
                 start: cand.right.start,
@@ -473,7 +565,7 @@ export async function lookForDiscovery(
       }
     }
 
-    return { status: 'none', reason: lastReason, attempts };
+    return { status: 'none', reason: lastReason, attempts, ...(localOnly.length > 0 ? { localOnly } : {}) };
   } finally {
     if (signal) signal.removeEventListener('abort', onParentAbort);
     const s = activeLookControllers.get(resolvedArchiveKey);
@@ -549,7 +641,7 @@ export async function applyDiscoveryVerdict(
       const pList = [];
       const wList = [];
       for (const n of (updated.nodes || []).slice(0, 2)) {
-        const resolved = n?.ref ? resolveArchiveRefText(loadedArchive, n.ref) : null;
+        const resolved = n?.ref ? resolveArchiveRefText(loadedArchive, n.ref, archiveDir) : null;
         if (resolved?.provenance) pList.push(resolved.provenance);
         const wid = resolved?.sourceWorkId || resolved?.workId;
         if (wid) wList.push(wid);
@@ -647,7 +739,7 @@ export async function respondToContestedDiscovery(
     };
   }
 
-  const verified = verifyDiscoveryNodesInArchive(loadedArchive, existing);
+  const verified = verifyDiscoveryNodesInArchive(loadedArchive, existing, archiveDir);
   if (!verified.valid) {
     return {
       ok: false,

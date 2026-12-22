@@ -1,0 +1,192 @@
+/* How a graph behaves inside the app: the same in all five. docs/design/mind.md says why.
+   The page draws; the app holds everything written around it (Find, the card, the join). They speak by postMessage.
+   A node goes by its id in the archive, a link by its place in the graph's list of edges.
+
+   From the app, answered with { type: 'graph.controlled', op, ok }:
+     { type: 'graph.control', op: 'light', ids }     these stand out and the rest recedes; ids null: as it was
+     { type: 'graph.control', op: 'find', text }     lights everything called so, and answers graph.found; '': as it was
+     { type: 'graph.control', op: 'go', id }         chooses it and brings it into view
+     { type: 'graph.control', op: 'link', id }       chooses a link and brings both of its ends into view
+     { type: 'graph.control', op: 'clear', back }    nothing is chosen; back: and the view is the one you had before
+     { type: 'graph.control', op: 'room', left, top, right, bottom }   how much of each side the app is covering
+     { type: 'graph.control', op: 'whole' | 'nearer' | 'further' }
+   To the app:
+     { type: 'graph.ready' }                         from here on it answers
+     { type: 'graph.select', node }                  what you pressed, with what it is tied to; null: nothing
+     { type: 'graph.found', text, total, nodes }     what is called so, the best of it first
+     { type: 'graph.link', link }                    a link you pressed, with both ends and why it is there
+     { type: 'graph.open', id }                      Enter, or a double press
+
+   A page gives hosted() what it can do. Nodes and links are places in graph.nodes and graph.edges:
+     graph, sched               what makeGraph returned, and the scheduler from rest.js
+     choose(i)                  draws node i as chosen, with its links; -1: none
+     chooseLink(e)              draws link e whole with both ends named, the rest receding; -1: none
+     light(set)                 a Set of nodes that stand out while the rest recedes; null: as it was
+     bring(nodes, free)         eases the camera until these nodes lie inside the rectangle free { x, y, w, h } and can be read
+     at(i)                      [x, y] of node i in the window, or null when it is out of sight
+     view(), giveBack(view)     where the camera is; and easing back to exactly there
+     move(dx, dy)               by a part of the window, 1 being all of it
+     zoom(times)                about the middle of the window
+     whole()                    all of it
+     pickLink(x, y)             the link under the pointer, or -1 */
+export const HOSTED = new URLSearchParams(location.search).get('hosted') === '1';
+const FOUND = 40;
+const TIES = 200; // more than anyone reads; the card says how many there are
+const clean = kind => String(kind || '').replaceAll('_', ' ');
+
+/* Inside the app the page's own keys are silent. The app's come first (it listens while the key goes down
+   through the page); the few that belong to a graph are answered below. One the app sends on is let through. */
+let answer = null,
+  does = null,
+  wake = () => {};
+const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further'];
+if (HOSTED) {
+  addEventListener('keydown', e => {
+    if (!e.isTrusted) return;
+    e.stopImmediatePropagation();
+    if (answer && !e.ctrlKey && !e.metaKey && !e.altKey && answer(e)) e.preventDefault();
+  });
+  addEventListener('keyup', e => e.isTrusted && e.stopImmediatePropagation());
+  // This file is read before the page's own, so it hears each message first; the page answers for the other operations.
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== window.parent || m?.type !== 'graph.control' || !OURS.includes(m.op)) return;
+    e.stopImmediatePropagation();
+    let ok = false;
+    try {
+      ok = !!does && does[m.op](m) !== false;
+    } catch (error) {
+      console.error(error);
+    }
+    wake();
+    say({ type: 'graph.controlled', op: m.op, ok });
+  });
+}
+
+const say = message => window.parent.postMessage(message, location.origin);
+
+export function hosted(g) {
+  const { nodes, edges } = g.graph;
+  wake = () => g.sched.wake();
+  const where = new Map();
+  nodes.forEach((n, i) => {
+    if (n.ref) where.set(n.ref, i);
+    where.set(n.id, i);
+  });
+  const touching = nodes.map(() => []);
+  edges.forEach((e, k) => {
+    touching[e.source].push(k);
+    touching[e.target].push(k);
+  });
+  const room = { left: 0, top: 0, right: 0, bottom: 0 };
+  const plain = text =>
+    String(text || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  let names = null; // what each node is called, for finding
+  let chosen = -1,
+    chosenLink = -1,
+    before = null; // the view you had when you began to follow something
+
+  const about = i => {
+    const n = nodes[i];
+    return { id: n.ref || n.id, title: n.label, kind: n.type, by: n.provenance, year: n.year || null, cluster: n.cluster };
+  };
+  const aboutLink = k => {
+    const e = edges[k];
+    return { id: String(k), kind: clean(e.kind), by: e.provenance, why: e.why || null, discovery: e.discovery || null };
+  };
+  const bring = list => {
+    before ??= g.view();
+    g.bring(list, {
+      x: room.left,
+      y: room.top,
+      w: Math.max(80, innerWidth - room.left - room.right),
+      h: Math.max(80, innerHeight - room.top - room.bottom),
+    });
+  };
+
+  function choose(i, seek = false) {
+    if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
+    g.choose((chosen = i));
+    if (seek) bring([i]);
+    const ties = touching[i].toSorted((a, b) => edges[b].weight - edges[a].weight);
+    const tie = k => ({ ...aboutLink(k), to: about(edges[k].source === i ? edges[k].target : edges[k].source) });
+    say({ type: 'graph.select', node: { ...about(i), tied: ties.length, ties: ties.slice(0, TIES).map(tie) } });
+  }
+  function chooseLink(k) {
+    if (chosen >= 0) g.choose((chosen = -1));
+    g.chooseLink((chosenLink = k));
+    bring([edges[k].source, edges[k].target]);
+    say({ type: 'graph.link', link: { ...aboutLink(k), source: about(edges[k].source), target: about(edges[k].target) } });
+  }
+  /** Lets go of what is chosen. True if something was. */
+  function clear({ back = false, quiet = false } = {}) {
+    const had = chosen >= 0 || chosenLink >= 0;
+    if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
+    if (chosen >= 0) g.choose((chosen = -1));
+    if (back && before) g.giveBack(before);
+    before = null;
+    if (had && !quiet) say({ type: 'graph.select', node: null });
+    return had;
+  }
+  const open = i => i >= 0 && say({ type: 'graph.open', id: about(i).id });
+
+  does = {
+    light(m) {
+      const lit = Array.isArray(m.ids) ? new Set(m.ids.map(id => where.get(id)).filter(i => i !== undefined)) : null;
+      g.light(lit);
+      return !m.ids || lit.size > 0;
+    },
+    find(m) {
+      const words = plain(m.text).split(' ').filter(Boolean);
+      names ??= nodes.map(n => plain(n.label));
+      const hits = words.length ? nodes.map((_, i) => i).filter(i => words.every(w => names[i].includes(w))) : [];
+      const starts = i => (names[i].startsWith(words[0]) ? 0 : 1);
+      hits.sort((a, b) => starts(a) - starts(b) || (nodes[b].weight || 0) - (nodes[a].weight || 0));
+      g.light(words.length ? new Set(hits) : null);
+      say({ type: 'graph.found', text: m.text, total: hits.length, nodes: hits.slice(0, FOUND).map(about) });
+    },
+    go(m) {
+      if (!where.has(m.id)) return false;
+      choose(where.get(m.id), true);
+    },
+    link(m) {
+      if (!edges[m.id]) return false;
+      chooseLink(Number(m.id));
+    },
+    clear: m => void clear({ back: !!m.back, quiet: true }),
+    room: m => void Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0))),
+    whole: () => g.whole(),
+    nearer: () => g.zoom(1.5),
+    further: () => g.zoom(1 / 1.5),
+  };
+  const STEPS = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
+  answer = e => {
+    if (STEPS[e.key]) g.move(...STEPS[e.key]);
+    else if (e.key === '+' || e.key === '=') g.zoom(1.35);
+    else if (e.key === '-') g.zoom(1 / 1.35);
+    else if (e.key === '0') g.whole();
+    else if (e.key === 'Enter' && chosen >= 0) open(chosen);
+    else if (e.key === 'Escape') return clear({ back: true });
+    else return false;
+    wake();
+    return true;
+  };
+
+  Object.assign((window.graph ??= {}), { view: g.view, at: g.at, resting: g.sched.isResting });
+  say({ type: 'graph.ready' });
+  return {
+    /** The pointer went down and up on node i, or on none: then a link under it, or nothing, which lets go. */
+    pressed(i, x, y) {
+      if (i >= 0) return choose(i);
+      const k = g.pickLink(x, y);
+      if (k >= 0) chooseLink(k);
+      else clear();
+    },
+    opened: open,
+  };
+}

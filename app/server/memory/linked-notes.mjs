@@ -1,0 +1,645 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  ensureNoteIndexReady,
+  notesRootDir,
+  openNoteIndex,
+  buildLookupFromDb,
+  resolveLinkTarget,
+} from '../notes/index-db.mjs';
+import {
+  listNotes,
+  getNote,
+  validateRelPath,
+} from '../notes/store.mjs';
+import { parseMarkdown } from '../notes/markdown.mjs';
+import {
+  readPrivacyDoc,
+  evaluateAgentAccess,
+} from '../notes/privacy.mjs';
+import { matchExclusion } from './privacy.mjs';
+
+export const TEXT_NOTE_KINDS = new Set(['markdown', 'text', 'table', 'canvas']);
+
+async function hasNotesRoot(archiveDir) {
+  try {
+    const st = await fs.stat(notesRootDir(archiveDir));
+    return st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Parse a `note:<relPath>` ref (stripping any optional `#heading` or `^block` anchor suffix)
+ * and validate the relative path inside `memory/notes/`.
+ */
+export function parseLinkedNoteRef(rawRef) {
+  if (typeof rawRef !== 'string') return null;
+  const trimmed = rawRef.trim();
+  if (!trimmed.startsWith('note:')) return null;
+  let rel = trimmed.slice('note:'.length).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const hashIdx = rel.indexOf('#');
+  if (hashIdx !== -1) rel = rel.slice(0, hashIdx);
+  if (!rel) return null;
+  try {
+    const clean = validateRelPath(rel);
+    return { ref: `note:${clean}`, relPath: clean };
+  } catch {
+    return null;
+  }
+}
+
+function checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFolder = false } = {}) {
+  const ref = isFolder
+    ? (relPath ? `note-folder:${relPath}` : 'note-folder:.')
+    : `note:${relPath}`;
+  const kind = isFolder ? 'note-folder' : 'linked-note';
+  const exHit = matchExclusion(exclusions, ref, { kind }, archiveMap);
+  if (exHit) return exHit;
+  if (privacyDoc) {
+    const evalRes = evaluateAgentAccess(privacyDoc, relPath, { isFolder });
+    if (!evalRes.allowed) {
+      return {
+        ref: evalRes.matchedRule || ref,
+        kind,
+        label: relPath || 'Notes root',
+        reason: `Marked never to be sent (${evalRes.matchedRule || ref}).`,
+      };
+    }
+  }
+  return null;
+}
+
+function isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, link, sourcePath = '') {
+  if (!link || typeof link !== 'object') return false;
+  if (link.resolvedPath) {
+    if (checkNoteExcluded(exclusions, privacyDoc, archiveMap, link.resolvedPath, { isFolder: false })) {
+      return true;
+    }
+  }
+  if (Array.isArray(link.candidates)) {
+    for (const cand of link.candidates) {
+      if (cand && checkNoteExcluded(exclusions, privacyDoc, archiveMap, cand, { isFolder: false })) {
+        return true;
+      }
+    }
+  }
+  const rawTarget = typeof link.target === 'string' ? link.target.replace(/\\/g, '/').trim() : '';
+  if (rawTarget && !/^[a-z]+:/i.test(rawTarget)) {
+    let candidate = rawTarget.replace(/^\/+/, '').replace(/^\.\//, '');
+    if (rawTarget.startsWith('../') || rawTarget.startsWith('./')) {
+      const srcFolder = sourcePath && path.posix.dirname(sourcePath) !== '.' ? path.posix.dirname(sourcePath) : '';
+      const joined = path.posix.normalize(srcFolder ? `${srcFolder}/${rawTarget}` : rawTarget);
+      if (!joined.startsWith('..')) candidate = joined.replace(/^\/+/, '');
+    }
+    if (candidate && !candidate.startsWith('..')) {
+      try {
+        const valid = validateRelPath(candidate);
+        if (checkNoteExcluded(exclusions, privacyDoc, archiveMap, valid, { isFolder: false })) return true;
+        if (checkNoteExcluded(exclusions, privacyDoc, archiveMap, valid, { isFolder: true })) return true;
+      } catch {}
+    }
+  }
+  return false;
+}
+
+function scrubExcludedLinksInText(text, links, exclusions, privacyDoc, archiveMap, sourcePath = '') {
+  if (typeof text !== 'string' || !text || !Array.isArray(links) || links.length === 0) {
+    return text;
+  }
+  const toRedact = [];
+  for (const l of links) {
+    if (l && typeof l.raw === 'string' && l.raw && isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, l, sourcePath)) {
+      toRedact.push(l.raw);
+    }
+  }
+  if (toRedact.length === 0) return text;
+  // Longest raw tokens first so embeds `![[...]]` are replaced before inner `[[...]]`.
+  toRedact.sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const raw of toRedact) {
+    out = out.split(raw).join('[private note]');
+  }
+  return out;
+}
+
+async function scrubLinksInText(archiveDir, rawText, sourcePath, allOutgoing, exclusions, privacyDoc, archiveMap) {
+  const str = String(rawText || '');
+  if (!str || !str.includes('[')) return str;
+  let out = scrubExcludedLinksInText(str, allOutgoing, exclusions, privacyDoc, archiveMap, sourcePath);
+  if (!out.includes('[')) return out;
+  try {
+    const db = await openNoteIndex(archiveDir);
+    const lookup = buildLookupFromDb(db);
+    // First handle any multi-line wiki-links (e.g. folded YAML `title: >`).
+    if (out.includes('[[') && /[\r\n]/.test(out)) {
+      out = out.replace(/!?\[\[[^\[\]]*[\r\n][^\[\]]*\]\]/g, (rawMatch) => {
+        const singleLine = rawMatch
+          .replace(/\/\r?\n[ \t]*/g, '/')
+          .replace(/\r?\n[ \t]*/g, ' ');
+        const parsedOne = parseMarkdown(singleLine);
+        for (const l of parsedOne.links || []) {
+          const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
+          const enriched = { ...l, resolvedPath: resolved.resolvedPath, candidates: resolved.candidates };
+          if (isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, enriched, sourcePath)) {
+            return '[private note]';
+          }
+        }
+        return rawMatch;
+      });
+    }
+    const parsed = parseMarkdown(out);
+    if (parsed.links && parsed.links.length > 0) {
+      const resolvedLinks = parsed.links.map((l) => {
+        const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
+        return {
+          ...l,
+          resolvedPath: resolved.resolvedPath,
+          candidates: resolved.candidates,
+        };
+      });
+      out = scrubExcludedLinksInText(out, resolvedLinks, exclusions, privacyDoc, archiveMap, sourcePath);
+    }
+  } catch {
+    // Keep already-scrubbed text
+  }
+  return out;
+}
+
+async function scrubCanvasContent(archiveDir, rawContent, sourcePath, exclusions, privacyDoc, archiveMap) {
+  const hasBom = rawContent.startsWith('\uFEFF');
+  const clean = hasBom ? rawContent.slice(1) : rawContent;
+  let parsed;
+  try {
+    parsed = JSON.parse(clean);
+  } catch {
+    return scrubLinksInText(archiveDir, rawContent, sourcePath, [], exclusions, privacyDoc, archiveMap);
+  }
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.nodes)) {
+    return scrubLinksInText(archiveDir, rawContent, sourcePath, [], exclusions, privacyDoc, archiveMap);
+  }
+
+  const droppedIds = new Set();
+  const safeNodes = [];
+  for (const node of parsed.nodes) {
+    if (!node || typeof node !== 'object') {
+      safeNodes.push(node);
+      continue;
+    }
+    if (node.type === 'file' && typeof node.file === 'string') {
+      const normFile = node.file.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
+      let isEx = false;
+      if (normFile) {
+        try {
+          const valid = validateRelPath(normFile);
+          if (
+            checkNoteExcluded(exclusions, privacyDoc, archiveMap, valid, { isFolder: false }) ||
+            checkNoteExcluded(exclusions, privacyDoc, archiveMap, valid, { isFolder: true })
+          ) {
+            isEx = true;
+          }
+        } catch {
+          isEx = true;
+        }
+      }
+      if (isEx) {
+        if (typeof node.id === 'string') droppedIds.add(node.id);
+        continue;
+      }
+      safeNodes.push(node);
+      continue;
+    }
+    if (node.type === 'text' && typeof node.text === 'string' && node.text.includes('[')) {
+      const safeText = await scrubLinksInText(archiveDir, node.text, sourcePath, [], exclusions, privacyDoc, archiveMap);
+      safeNodes.push({ ...node, text: safeText });
+      continue;
+    }
+    safeNodes.push(node);
+  }
+
+  const next = { ...parsed, nodes: safeNodes };
+  if (Array.isArray(parsed.edges)) {
+    const safeEdges = [];
+    for (const edge of parsed.edges) {
+      if (edge && (droppedIds.has(edge.fromNode) || droppedIds.has(edge.toNode))) continue;
+      if (edge && typeof edge.label === 'string' && edge.label.includes('[')) {
+        const safeLabel = await scrubLinksInText(archiveDir, edge.label, sourcePath, [], exclusions, privacyDoc, archiveMap);
+        safeEdges.push({ ...edge, label: safeLabel });
+      } else {
+        safeEdges.push(edge);
+      }
+    }
+    next.edges = safeEdges;
+  }
+
+  return JSON.stringify(next, null, 2);
+}
+
+/**
+ * List non-excluded text-readable linked notes under `memory/notes/**`.
+ * Never leaks excluded folder names, titles, counts, or metadata.
+ */
+export async function listAllowedLinkedNotes(
+  archiveDir,
+  exclusions,
+  archiveMap,
+  { folder = '', limit = 500, textOnly = true } = {}
+) {
+  if (!(await hasNotesRoot(archiveDir))) {
+    return { notes: [], excluded: [] };
+  }
+
+  let folderNorm = '';
+  if (typeof folder === 'string' && folder.trim()) {
+    try {
+      folderNorm = validateRelPath(folder.trim(), { allowEmpty: true });
+    } catch {
+      return { notes: [], excluded: [] };
+    }
+  }
+
+  const privacyDoc = await readPrivacyDoc(archiveDir);
+  if (folderNorm) {
+    const folderEx = checkNoteExcluded(exclusions, privacyDoc, archiveMap, folderNorm, { isFolder: true });
+    if (folderEx) {
+      return {
+        notes: [],
+        excluded: [{
+          ref: `note-folder:${folderNorm}`,
+          matchedExclusion: folderEx.ref,
+          reason: folderEx.reason || `Marked never to be sent (${folderEx.label || folderEx.ref}).`,
+        }],
+      };
+    }
+  }
+
+  const res = await listNotes(archiveDir, {
+    folder: folderNorm,
+    recursive: true,
+    limit: 5000,
+  });
+
+  const allowed = [];
+  const excluded = [];
+  const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
+
+  for (const n of res.notes || []) {
+    if (textOnly && !TEXT_NOTE_KINDS.has(n.kind)) continue;
+    const exHit = checkNoteExcluded(exclusions, privacyDoc, archiveMap, n.path, { isFolder: false });
+    if (exHit || n.allowAgents === false) {
+      excluded.push({
+        ref: `note:${n.path}`,
+        matchedExclusion: exHit?.ref || `note:${n.path}`,
+        reason: exHit?.reason || 'Marked never to be sent.',
+      });
+      continue;
+    }
+    if (allowed.length < cap) {
+      let safeTitle = n.title || n.name;
+      let safeOpening = n.opening || '';
+      if (safeTitle.includes('[') || safeOpening.includes('[') || n.kind === 'canvas') {
+        const full = await readAllowedLinkedNote(archiveDir, n.path, exclusions, archiveMap);
+        if (full.excluded) continue;
+        if (full.note) {
+          safeTitle = full.note.title;
+          safeOpening = full.note.opening;
+        }
+      }
+      allowed.push({
+        id: `note:${n.path}`,
+        ref: `note:${n.path}`,
+        path: n.path,
+        folder: n.folder || '',
+        name: n.name,
+        kind: n.kind,
+        title: safeTitle,
+        opening: safeOpening,
+        words: n.words || 0,
+        updated: n.updated || null,
+        tags: Array.isArray(n.tags) ? n.tags : [],
+      });
+    }
+  }
+
+  return { notes: allowed, excluded };
+}
+
+/**
+ * Read a single linked note (`note:<relPath>` or `<relPath>`), enforcing exclusions
+ * BEFORE and AFTER canonical on-disk path resolution, and scrubbing any outgoing links
+ * or backlinks that point to excluded notes or excluded folders.
+ */
+export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions, archiveMap) {
+  if (!(await hasNotesRoot(archiveDir))) {
+    return { notFound: true, excluded: null, note: null };
+  }
+
+  let relPath;
+  if (typeof rawRefOrPath === 'string' && rawRefOrPath.trim().startsWith('note:')) {
+    const parsed = parseLinkedNoteRef(rawRefOrPath);
+    if (!parsed) return { notFound: true, excluded: null, note: null };
+    relPath = parsed.relPath;
+  } else {
+    try {
+      relPath = validateRelPath(String(rawRefOrPath || ''));
+    } catch {
+      return { notFound: true, excluded: null, note: null };
+    }
+  }
+
+  const privacyDoc = await readPrivacyDoc(archiveDir);
+  const preEx = checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFolder: false });
+  if (preEx) {
+    return { notFound: false, excluded: preEx, note: null };
+  }
+
+  let loaded;
+  try {
+    loaded = await getNote(archiveDir, relPath);
+  } catch (err) {
+    if (err && (err.statusCode === 404 || err.code === 'ENOENT')) {
+      return { notFound: true, excluded: null, note: null };
+    }
+    if (err && err.statusCode === 403) {
+      return {
+        notFound: false,
+        excluded: { ref: `note:${relPath}`, reason: err.message || 'Not allowed.' },
+        note: null,
+      };
+    }
+    throw err;
+  }
+
+  // Re-check against canonical on-disk path so casing differences can never bypass exclusions.
+  const postEx = checkNoteExcluded(exclusions, privacyDoc, archiveMap, loaded.path, { isFolder: false });
+  if (postEx || loaded.allowAgents === false) {
+    return {
+      notFound: false,
+      excluded: postEx || { ref: `note:${loaded.path}`, reason: 'Marked never to be sent.' },
+      note: null,
+    };
+  }
+
+  if (!TEXT_NOTE_KINDS.has(loaded.kind) || typeof loaded.content !== 'string') {
+    return { notFound: false, excluded: null, unreadable: true, note: null };
+  }
+
+  // Scrub outgoing links, backlinks, and inline links pointing to any excluded note or folder.
+  const allOutgoing = Array.isArray(loaded.outgoingLinks) ? loaded.outgoingLinks : [];
+  const safeOutgoing = allOutgoing
+    .filter((l) => l && l.resolvedPath && !isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, l))
+    .map((l) => ({
+      ref: `note:${l.resolvedPath}`,
+      target: l.resolvedPath,
+      ...(l.alias ? { alias: l.alias } : {}),
+    }));
+
+  const safeBacklinks = (Array.isArray(loaded.backlinks) ? loaded.backlinks : [])
+    .filter((bl) => bl && bl.sourcePath && !checkNoteExcluded(exclusions, privacyDoc, archiveMap, bl.sourcePath, { isFolder: false }))
+    .map((bl) => ({
+      ref: `note:${bl.sourcePath}`,
+      sourcePath: bl.sourcePath,
+      title: bl.sourceTitle || bl.sourcePath,
+    }));
+
+  let safeContent;
+  if (loaded.kind === 'canvas') {
+    safeContent = await scrubCanvasContent(
+      archiveDir,
+      loaded.content,
+      loaded.path,
+      exclusions,
+      privacyDoc,
+      archiveMap
+    );
+  } else if (loaded.kind === 'markdown') {
+    safeContent = scrubExcludedLinksInText(loaded.content, allOutgoing, exclusions, privacyDoc, archiveMap);
+    // Also scrub any wiki or Markdown links inside YAML front matter (strip leading `---` so parseMarkdown scans it).
+    const fmMatch = /^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/.exec(safeContent);
+    if (fmMatch && fmMatch[2].includes('[')) {
+      const inner = fmMatch[2];
+      // Join folded YAML lines inside `[[...]]` or `[...](...)` when scanning, while scrubbing both line-local and folded links.
+      let scrubbedInner = await scrubLinksInText(
+        archiveDir,
+        inner,
+        loaded.path,
+        allOutgoing,
+        exclusions,
+        privacyDoc,
+        archiveMap
+      );
+      if (scrubbedInner.includes('[')) {
+        const collapsed = scrubbedInner.replace(/(\[\[[^\]]*)\r?\n[ \t]+([^\]]*\]\])/g, '$1 $2');
+        if (collapsed !== scrubbedInner) {
+          scrubbedInner = await scrubLinksInText(
+            archiveDir,
+            collapsed,
+            loaded.path,
+            allOutgoing,
+            exclusions,
+            privacyDoc,
+            archiveMap
+          );
+        }
+      }
+      safeContent = fmMatch[1] + scrubbedInner + fmMatch[3] + safeContent.slice(fmMatch[0].length);
+    }
+  } else {
+    // `.txt`, `.csv`, `.tsv`
+    safeContent = await scrubLinksInText(
+      archiveDir,
+      loaded.content,
+      loaded.path,
+      allOutgoing,
+      exclusions,
+      privacyDoc,
+      archiveMap
+    );
+  }
+
+  // Derive opening AFTER scrubbing links from the full content so a link cut off at 140 chars can never leak.
+  const safeOpening = loaded.kind === 'markdown'
+    ? (parseMarkdown(safeContent).opening || '')
+    : safeContent.replace(/\s+/g, ' ').trim().slice(0, 140);
+  const safeTitle = await scrubLinksInText(
+    archiveDir,
+    loaded.title || loaded.name,
+    loaded.path,
+    allOutgoing,
+    exclusions,
+    privacyDoc,
+    archiveMap
+  );
+
+  const displayTitle = loaded.folder
+    ? `${loaded.folder} · ${safeTitle}`
+    : safeTitle;
+
+  return {
+    notFound: false,
+    excluded: null,
+    note: {
+      id: `note:${loaded.path}`,
+      ref: `note:${loaded.path}`,
+      path: loaded.path,
+      folder: loaded.folder || '',
+      name: loaded.name,
+      kind: loaded.kind,
+      title: safeTitle,
+      displayTitle,
+      opening: safeOpening,
+      updated: loaded.updated || null,
+      tags: Array.isArray(loaded.tags) ? loaded.tags : [],
+      content: safeContent,
+      outgoingLinks: safeOutgoing,
+      backlinks: safeBacklinks,
+    },
+  };
+}
+
+function buildOrFtsExpr(rawQuery) {
+  const tokens = String(rawQuery || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu) || [];
+  const unique = [...new Set(tokens.filter((t) => t.length >= 2))].slice(0, 12);
+  if (unique.length === 0) return '';
+  return unique.map((t) => `"${t}"*`).join(' OR ');
+}
+
+/**
+ * Search non-excluded linked notes under `memory/notes/**` using the SQLite notes index
+ * and exact scoring on allowed files only. Excluded notes are never read or exposed
+ * (neither titles, folder names, counts, links, nor snippets).
+ */
+export async function searchAllowedLinkedNotes(
+  archiveDir,
+  rawQuery,
+  exclusions,
+  archiveMap,
+  { scoreText, makeSnippet, limit = 25 } = {}
+) {
+  if (!(await hasNotesRoot(archiveDir))) {
+    return { hits: [], excluded: [] };
+  }
+  const query = String(rawQuery || '').trim();
+  if (!query) return { hits: [], excluded: [] };
+
+  const [{ db }, privacyDoc] = await Promise.all([
+    ensureNoteIndexReady(archiveDir),
+    readPrivacyDoc(archiveDir),
+  ]);
+
+  const candidatePaths = new Set();
+  const excludedRecords = [];
+  const excludedSeen = new Set();
+
+  const considerPath = (relPath) => {
+    if (!relPath) return;
+    const exHit = checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFolder: false });
+    if (exHit) {
+      if (!excludedSeen.has(relPath)) {
+        excludedSeen.add(relPath);
+        excludedRecords.push({
+          ref: `note:${relPath}`,
+          matchedExclusion: exHit.ref,
+          reason: exHit.reason || `Marked never to be sent (${exHit.label || exHit.ref}).`,
+        });
+      }
+      return;
+    }
+    candidatePaths.add(relPath);
+  };
+
+  // 1. Fast FTS5 OR-token lookup across title, tags, and body
+  const ftsExpr = buildOrFtsExpr(query);
+  if (ftsExpr) {
+    try {
+      const ftsRows = db.prepare(`
+        SELECT notes_fts.path AS path, f.kind AS kind
+        FROM notes_fts
+        JOIN files f ON f.path = notes_fts.path
+        WHERE notes_fts MATCH ?
+        LIMIT 250
+      `).all(ftsExpr);
+      for (const r of ftsRows) {
+        if (TEXT_NOTE_KINDS.has(r.kind)) considerPath(r.path);
+      }
+    } catch {
+      // Ignore malformed FTS syntax; fall through to path/title scan
+    }
+  }
+
+  // 2. Also match folder/path/title tokens via files table (e.g., querying folder name "garden" + "code word")
+  const queryTokens = String(query)
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2)
+    .slice(0, 8);
+  if (queryTokens.length > 0) {
+    const fileRows = db.prepare(`
+      SELECT path, folder, title, kind, tags_json
+      FROM files
+      WHERE kind IN ('markdown', 'text', 'table', 'canvas')
+      LIMIT 5000
+    `).all();
+    for (const r of fileRows) {
+      const metaHay = `${r.folder || ''} ${r.title || ''} ${r.path || ''} ${r.tags_json || ''}`.toLowerCase();
+      if (queryTokens.some((tok) => metaHay.includes(tok))) {
+        considerPath(r.path);
+      }
+    }
+  }
+
+  // Read and score ONLY allowed candidate notes (bounded to 80 files for speed).
+  const hits = [];
+  const normQuery = query.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const scoreTokens = normQuery.split(/\s+/).filter((t) => t.length >= 2);
+
+  for (const relPath of [...candidatePaths].slice(0, 80)) {
+    const res = await readAllowedLinkedNote(archiveDir, relPath, exclusions, archiveMap);
+    if (res.excluded) {
+      if (!excludedSeen.has(relPath)) {
+        excludedSeen.add(relPath);
+        excludedRecords.push({
+          ref: `note:${relPath}`,
+          matchedExclusion: res.excluded.ref,
+          reason: res.excluded.reason || 'Marked never to be sent.',
+        });
+      }
+      continue;
+    }
+    if (!res.note) continue;
+    const n = res.note;
+    const haystack = `${n.folder} ${n.title} ${(n.tags || []).join(' ')} ${n.content}`;
+    const score = typeof scoreText === 'function'
+      ? scoreText(haystack, normQuery, scoreTokens)
+      : (haystack.toLowerCase().includes(normQuery) ? 10 : 0);
+    if (score <= 0) continue;
+
+    const snippet = typeof makeSnippet === 'function'
+      ? makeSnippet(n.content, normQuery)
+      : n.content.slice(0, 260);
+
+    hits.push({
+      ref: n.ref,
+      kind: 'linked-note',
+      provenance: 'human',
+      title: n.displayTitle,
+      folder: n.folder,
+      score: score + 1,
+      snippet,
+      fullText: n.content,
+    });
+  }
+
+  hits.sort((a, b) => b.score - a.score || a.ref.localeCompare(b.ref));
+  return {
+    hits: hits.slice(0, Math.max(1, Math.min(50, Number(limit) || 25))),
+    excluded: excludedRecords,
+  };
+}

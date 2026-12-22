@@ -38,7 +38,7 @@ html[data-theme=mordant] .pn { opacity: 1; left: -2em; width: 1.6em; }
 /* Stalled / unwritten chapters keep >= 4.5:1 contrast while staying distinct by italic style. */
 html[data-theme=mordant] .chl.st-stalled, html[data-theme=mordant] .chl.st-unwritten { opacity: 1; font-style: italic; }
 html[data-theme=mordant] .reading-body::after { /* the plate-mark: a bitten edge pressed into the sheet around the text */
-  content: ""; position: absolute; z-index: -1; top: 0; bottom: -60px; left: calc(50% - var(--measure) / 2 - var(--gutter) - var(--margin-w) - 22px); right: calc(50% - var(--measure) / 2 - var(--gutter) - var(--margin-w) - 22px);
+  content: ""; position: absolute; z-index: -1; top: 0; bottom: -60px; left: calc(50% - var(--open-w, var(--measure)) / 2 - var(--gutter) - var(--margin-w) - 22px); right: calc(50% - var(--open-w, var(--measure)) / 2 - var(--gutter) - var(--margin-w) - 22px);
   border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset 1px 1px 0 color-mix(in srgb, #fff 50%, transparent), 1px 1px 0 color-mix(in srgb, var(--ink) 8%, transparent); background: color-mix(in srgb, var(--ground-2) 55%, transparent); }
 /* Night is the plate itself: a copper plate inked and wiped, lying on the dark bench. The text column
    is the plate's face, brushed and faintly lit from the left; the bench around it falls away. */
@@ -295,7 +295,6 @@ html[data-theme=mordant] .page.discovery .explain { font-size: calc(15px * var(-
 html[data-theme=mordant] .page.discovery .your-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.discovery .verdicts .vb { font-size: calc(14px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.graph { --title-size: calc(64px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.graph .graph-btn { font-size: calc(15px * var(--ax-scale, 1)); }
 
 /* the bed */
 /* the end paddings are as wide as the cut edges, so the first and last spines can always come clear of them */
@@ -308,17 +307,20 @@ html[data-theme=mordant] .page.graph .graph-btn { font-size: calc(15px * var(--a
 /* the vine climbs in the bitten edge of the plate, so it stands above the plate rather than behind it (at night the plate is opaque) */
 html[data-theme=mordant] .furniture { z-index: 2; pointer-events: none; }
 /* the menus' small words (a graph's theme, "default", the condition names) stay at 4.5:1 or better */
-html[data-theme=mordant] #graph-menu small { opacity: .85; }
 /* by day the madder of your note dates is bitten a shade deeper, so the small capitals read at 4.5:1 */
 html[data-theme=mordant]:not([data-light=night]) .note .nd { color: #A93E19; }
 
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=mordant] { --f-sc: "Libertinus Serif", serif; --rail-r: 14; }
 /* ---------- the Library: books in painted cloth on an inked line (shelf.js) ---------- */
 html[data-theme=mordant] { --act: #3B2416; --bar-style: normal; }
 html[data-theme=mordant][data-light=night] { --act: #E9A36B; --on-act: #1C1512; }
 /* What is painted is laid on paper by multiplying (by day) or by light (at night), so the paper is on the same sheet. */
 html[data-theme=mordant] .page.library { background: var(--ground) var(--paper, none); }
 html[data-theme=mordant][data-light=day] { --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .38 0 0 0 0 .28 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E"); }
-.m-washes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.m-washes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .5s ease-out; }
+.m-washes.is-wet { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .m-washes { transition: none; } }
 html[data-theme=mordant] #ornament, .page.library > .m-washes, .m-shelf canvas { mix-blend-mode: multiply; }
 html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .page.library > .m-washes, html[data-light=night] .m-shelf canvas { mix-blend-mode: lighten; }
 .page.library > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }

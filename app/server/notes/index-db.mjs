@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -113,6 +113,7 @@ function initSchema(db) {
       source_path TEXT NOT NULL,
       raw_target TEXT NOT NULL,
       target_path_raw TEXT NOT NULL,
+      target_leaf_lower TEXT NOT NULL DEFAULT '',
       subpath TEXT,
       heading TEXT,
       block_id TEXT,
@@ -161,6 +162,7 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_files_kind ON files(kind);
     CREATE INDEX IF NOT EXISTS idx_links_source ON links(source_path);
     CREATE INDEX IF NOT EXISTS idx_links_resolved ON links(resolved_path);
+    CREATE INDEX IF NOT EXISTS idx_links_leaf_lower ON links(target_leaf_lower);
     CREATE INDEX IF NOT EXISTS idx_links_status ON links(status);
     CREATE INDEX IF NOT EXISTS idx_tags_lower ON tags(tag_lower);
     CREATE INDEX IF NOT EXISTS idx_tags_source ON tags(source_path);
@@ -258,12 +260,28 @@ export async function openNoteIndex(archiveDir) {
     pendingWatchFiles: new Set(),
     pendingWatchUnknown: false,
     recentInAppPaths: new Map(),
+    lookup: null,
   };
   dbCache.set(key, entry);
   attachNotesWatcher(archiveDir, entry);
   return db;
 }
 
+export function invalidateCachedLookup(archiveDir) {
+  const entry = dbCache.get(path.resolve(archiveDir));
+  if (entry) entry.lookup = null;
+}
+
+export function getCachedLookup(archiveDir, db) {
+  const entry = dbCache.get(path.resolve(archiveDir));
+  if (entry && entry.db === db) {
+    if (!entry.lookup) {
+      entry.lookup = buildLookupFromDb(db);
+    }
+    return entry.lookup;
+  }
+  return buildLookupFromDb(db);
+}
 export function markInAppPath(archiveDir, relPath) {
   const entry = dbCache.get(path.resolve(archiveDir));
   if (!entry || !relPath) return;
@@ -454,7 +472,7 @@ process.once('beforeExit', closeAllNoteIndexes);
  */
 export async function walkNotesRoot(archiveDir) {
   const root = notesRootDir(archiveDir);
-  const files = [];
+  const rawFiles = [];
   const folders = new Set();
 
   async function walk(absDir, relPrefix) {
@@ -466,6 +484,7 @@ export async function walkNotesRoot(archiveDir) {
       throw err;
     }
 
+    const subdirs = [];
     for (const entry of entries) {
       const name = entry.name;
       if (name.startsWith('.') || name.endsWith('.tmp')) continue;
@@ -475,27 +494,33 @@ export async function walkNotesRoot(archiveDir) {
 
       if (entry.isDirectory()) {
         folders.add(relChild);
-        await walk(absChild, relChild);
+        subdirs.push({ absChild, relChild });
       } else if (entry.isFile()) {
-        let st;
-        try {
-          st = await fsp.stat(absChild);
-        } catch (err) {
-          if (err && err.code === 'ENOENT') continue;
-          throw err;
-        }
-        files.push({
-          path: relChild,
-          absPath: absChild,
-          mtimeMs: Math.round(st.mtimeMs),
-          size: st.size,
-        });
+        rawFiles.push({ path: relChild, absPath: absChild });
       }
+    }
+
+    if (subdirs.length > 0) {
+      await mapConcurrent(subdirs, 16, ({ absChild, relChild }) => walk(absChild, relChild));
     }
   }
 
   await walk(root, '');
-  return { files, folders: [...folders].sort() };
+  const statted = await mapConcurrent(rawFiles, MAX_READ_CONCURRENCY, async (f) => {
+    try {
+      const st = await fsp.stat(f.absPath);
+      return {
+        path: f.path,
+        absPath: f.absPath,
+        mtimeMs: Math.round(st.mtimeMs),
+        size: st.size,
+      };
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return null;
+      throw err;
+    }
+  });
+  return { files: statted.filter(Boolean), folders: [...folders].sort() };
 }
 
 function extractCanvasText(raw) {
@@ -859,6 +884,37 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
   return { resolvedPath: null, status: 'unresolved', matchedBy: null, candidates: [] };
 }
 
+function extractTargetLeafLower(targetRaw) {
+  const clean = String(targetRaw || '').replace(/\\/g, '/').trim();
+  if (!clean) return '';
+  const lastSlash = clean.lastIndexOf('/');
+  const leaf = (lastSlash === -1 ? clean : clean.slice(lastSlash + 1)).toLowerCase();
+  return leaf.replace(/\.(?:md|markdown)$/i, '');
+}
+
+function collectLeafKeysForRow(row, targetSet) {
+  if (!row) return;
+  if (row.stem_lower) targetSet.add(row.stem_lower);
+  if (row.name_lower) {
+    targetSet.add(row.name_lower);
+    const stripped = row.name_lower.replace(/\.(?:md|markdown)$/i, '');
+    if (stripped) targetSet.add(stripped);
+  }
+  const aliases = Array.isArray(row.aliases)
+    ? row.aliases
+    : (() => {
+        if (!row.aliases_json || row.aliases_json === '[]') return [];
+        try { return JSON.parse(row.aliases_json); } catch { return []; }
+      })();
+  for (const a of aliases) {
+    const al = String(a || '').trim().toLowerCase();
+    if (!al) continue;
+    targetSet.add(al);
+    const leaf = extractTargetLeafLower(al);
+    if (leaf) targetSet.add(leaf);
+  }
+}
+
 function recordAncestorsInDb(stmts, folderPath) {
   if (!folderPath) return;
   const parts = folderPath.split('/');
@@ -900,6 +956,7 @@ function writeFileRecordToDb(db, stmts, rec) {
       rec.path,
       link.raw,
       link.target,
+      link.external ? '' : extractTargetLeafLower(link.target),
       link.subpath,
       link.heading,
       link.blockId,
@@ -952,9 +1009,9 @@ function prepareStatements(db) {
     deleteLinksForSource: db.prepare('DELETE FROM links WHERE source_path = ?'),
     insertLink: db.prepare(`
       INSERT INTO links (
-        source_path, raw_target, target_path_raw, subpath, heading, block_id,
+        source_path, raw_target, target_path_raw, target_leaf_lower, subpath, heading, block_id,
         alias, kind, line, snippet, sentence, link_start, link_end, resolved_path, matched_by, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
     updateLinkResolution: db.prepare(
       'UPDATE links SET resolved_path = ?, matched_by = ?, status = ? WHERE id = ?'
@@ -971,16 +1028,16 @@ function prepareStatements(db) {
   };
 }
 
-function resolveLinksInDb(db, stmts, onlySources = null) {
-  const lookup = buildLookupFromDb(db);
+function resolveLinksInDb(archiveDir, db, stmts, onlySources = null) {
+  const lookup = getCachedLookup(archiveDir, db);
   const linkRows = onlySources
     ? onlySources.flatMap((src) =>
         db.prepare(
-          'SELECT id, source_path, target_path_raw, heading, block_id, status FROM links WHERE source_path = ?'
+          'SELECT id, source_path, target_path_raw, heading, block_id, resolved_path, matched_by, status FROM links WHERE source_path = ?'
         ).all(src)
       )
     : db.prepare(
-        'SELECT id, source_path, target_path_raw, heading, block_id, status FROM links'
+        'SELECT id, source_path, target_path_raw, heading, block_id, resolved_path, matched_by, status FROM links'
       ).all();
 
   for (const row of linkRows) {
@@ -990,7 +1047,55 @@ function resolveLinksInDb(db, stmts, onlySources = null) {
       { target: row.target_path_raw, heading: row.heading, blockId: row.block_id, external: false },
       row.source_path
     );
-    stmts.updateLinkResolution.run(res.resolvedPath, res.matchedBy, res.status, row.id);
+    if (res.resolvedPath !== row.resolved_path || res.matchedBy !== row.matched_by || res.status !== row.status) {
+      stmts.updateLinkResolution.run(res.resolvedPath, res.matchedBy, res.status, row.id);
+    }
+  }
+}
+
+/**
+ * Re-resolve ONLY the exact subset of links that could possibly be affected by
+ * creating, modifying, renaming, or deleting a small set of notes.
+ */
+function resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths = [], resolvedPaths = [], leafKeys = [] } = {}) {
+  const lookup = getCachedLookup(archiveDir, db);
+  const seen = new Map();
+  const addRows = (rows) => {
+    for (const r of rows) {
+      if (r.status !== 'external' && !seen.has(r.id)) seen.set(r.id, r);
+    }
+  };
+
+  if (sourcePaths.length > 0) {
+    const stmt = db.prepare(
+      'SELECT id, source_path, target_path_raw, heading, block_id, resolved_path, matched_by, status FROM links WHERE source_path = ?'
+    );
+    for (const s of sourcePaths) addRows(stmt.all(s));
+  }
+  if (resolvedPaths.length > 0) {
+    const stmt = db.prepare(
+      'SELECT id, source_path, target_path_raw, heading, block_id, resolved_path, matched_by, status FROM links WHERE resolved_path = ?'
+    );
+    for (const rp of resolvedPaths) addRows(stmt.all(rp));
+  }
+  if (leafKeys.length > 0) {
+    const stmt = db.prepare(
+      'SELECT id, source_path, target_path_raw, heading, block_id, resolved_path, matched_by, status FROM links WHERE target_leaf_lower = ?'
+    );
+    for (const k of leafKeys) {
+      if (k) addRows(stmt.all(k));
+    }
+  }
+
+  for (const row of seen.values()) {
+    const res = resolveLinkTarget(
+      lookup,
+      { target: row.target_path_raw, heading: row.heading, blockId: row.block_id, external: false },
+      row.source_path
+    );
+    if (res.resolvedPath !== row.resolved_path || res.matchedBy !== row.matched_by || res.status !== row.status) {
+      stmts.updateLinkResolution.run(res.resolvedPath, res.matchedBy, res.status, row.id);
+    }
   }
 }
 
@@ -1049,16 +1154,22 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
     }
 
     if (toParse.length === 0 && toDelete.length === 0) {
-      const stmts = prepareStatements(db);
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        stmts.clearFolders.run();
-        for (const fl of folders) stmts.upsertFolder.run(fl);
-        db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
-        db.exec('COMMIT');
-      } catch (err) {
-        try { db.exec('ROLLBACK'); } catch {}
-        throw err;
+      const existingFolders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
+      const foldersUnchanged =
+        existingFolders.length === folders.length &&
+        existingFolders.every((p, idx) => p === folders[idx]);
+      if (!foldersUnchanged || !isFullSyncDone(db)) {
+        const stmts = prepareStatements(db);
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          stmts.clearFolders.run();
+          for (const fl of folders) stmts.upsertFolder.run(fl);
+          db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
+          db.exec('COMMIT');
+        } catch (err) {
+          try { db.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
       }
       const entry = dbCache.get(path.resolve(archiveDir));
       if (entry) {
@@ -1077,6 +1188,24 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
       }
     });
     const parsed = parsedRaw.filter(Boolean);
+
+    const useTargetedResolve = existing.size > 0 && parsed.length + toDelete.length <= 50;
+    const affectedLeafKeys = new Set();
+    const affectedResolved = new Set();
+    const affectedSources = new Set();
+    if (useTargetedResolve) {
+      const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
+      for (const delPath of toDelete) {
+        affectedResolved.add(delPath);
+        collectLeafKeysForRow(prevMetaStmt.get(delPath), affectedLeafKeys);
+      }
+      for (const rec of parsed) {
+        affectedSources.add(rec.path);
+        affectedResolved.add(rec.path);
+        collectLeafKeysForRow(prevMetaStmt.get(rec.path), affectedLeafKeys);
+        collectLeafKeysForRow(rec, affectedLeafKeys);
+      }
+    }
 
     const stmts = prepareStatements(db);
     db.exec('BEGIN IMMEDIATE');
@@ -1099,12 +1228,22 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
         writeFileRecordToDb(db, stmts, rec);
       }
 
+      invalidateCachedLookup(archiveDir);
       if (structuralChange || parsed.length > 0) {
-        resolveLinksInDb(db, stmts, null);
+        if (useTargetedResolve) {
+          resolveLinksForAffected(archiveDir, db, stmts, {
+            sourcePaths: [...affectedSources],
+            resolvedPaths: [...affectedResolved],
+            leafKeys: [...affectedLeafKeys],
+          });
+        } else {
+          resolveLinksInDb(archiveDir, db, stmts, null);
+        }
       }
       db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
       db.exec('COMMIT');
     } catch (err) {
+      invalidateCachedLookup(archiveDir);
       try { db.exec('ROLLBACK'); } catch {}
       throw err;
     }
@@ -1168,6 +1307,77 @@ export async function recordIndexedFolder(archiveDir, folderPath) {
  * Re-resolves incoming links automatically whenever aliases, headings, or block IDs changed,
  * or when the file is newly created.
  */
+function removeFromLookupMap(map, key, relPath) {
+  const arr = map.get(key);
+  if (!arr) return;
+  const next = arr.filter((p) => p !== relPath);
+  if (next.length === 0) map.delete(key);
+  else map.set(key, next);
+}
+
+function addToLookupMap(map, key, relPath) {
+  let arr = map.get(key);
+  if (!arr) {
+    arr = [];
+    map.set(key, arr);
+  }
+  if (!arr.includes(relPath)) arr.push(relPath);
+}
+
+/**
+ * Incrementally update the in-memory lookup cache for a single created/updated file
+ * in O(1) instead of reloading 10,000+ rows from SQLite.
+ */
+function patchCachedLookup(archiveDir, prevRow, rec) {
+  const entry = dbCache.get(path.resolve(archiveDir));
+  if (!entry || !entry.lookup) return;
+  const lookup = entry.lookup;
+
+  if (prevRow) {
+    const oldPath = rec.path;
+    lookup.byPath.delete(oldPath);
+    lookup.byPathLower.delete(oldPath.toLowerCase());
+    if (prevRow.kind === 'markdown') {
+      const oldNoExt = prevRow.ext ? oldPath.slice(0, -prevRow.ext.length) : oldPath;
+      lookup.byPathNoExtLower.delete(oldNoExt.toLowerCase());
+      removeFromLookupMap(lookup.byStemLower, prevRow.stem_lower, oldPath);
+      if (prevRow.aliases_json && prevRow.aliases_json !== '[]') {
+        try {
+          for (const a of JSON.parse(prevRow.aliases_json)) {
+            const al = String(a || '').trim().toLowerCase();
+            if (al) removeFromLookupMap(lookup.byAliasLower, al, oldPath);
+          }
+        } catch {}
+      }
+    }
+    removeFromLookupMap(lookup.byNameLower, prevRow.name_lower, oldPath);
+  }
+
+  const info = {
+    path: rec.path,
+    folder: rec.folder,
+    name: rec.name,
+    ext: rec.ext,
+    kind: rec.kind,
+    headings: rec.headings,
+    blocks: rec.blocks,
+    _headingsJson: null,
+    _blocksJson: null,
+  };
+  lookup.byPath.set(rec.path, info);
+  lookup.byPathLower.set(rec.path.toLowerCase(), rec.path);
+  if (rec.kind === 'markdown') {
+    const noExt = rec.ext ? rec.path.slice(0, -rec.ext.length) : rec.path;
+    lookup.byPathNoExtLower.set(noExt.toLowerCase(), rec.path);
+    addToLookupMap(lookup.byStemLower, rec.stem_lower, rec.path);
+    for (const a of rec.aliases || []) {
+      const al = String(a || '').trim().toLowerCase();
+      if (al) addToLookupMap(lookup.byAliasLower, al, rec.path);
+    }
+  }
+  addToLookupMap(lookup.byNameLower, rec.name_lower, rec.path);
+}
+
 export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false } = {}) {
   const db = await openNoteIndex(archiveDir);
   markInAppPath(archiveDir, relPath);
@@ -1176,7 +1386,7 @@ export async function indexSingleFile(archiveDir, relPath, { reResolveAll = fals
   const rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
 
   const prev = db.prepare(
-    'SELECT aliases_json, headings_json, blocks_json FROM files WHERE path = ?'
+    'SELECT stem_lower, name_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files WHERE path = ?'
   ).get(relPath);
 
   const targetsChanged =
@@ -1185,18 +1395,144 @@ export async function indexSingleFile(archiveDir, relPath, { reResolveAll = fals
     prev.headings_json !== JSON.stringify(rec.headings) ||
     prev.blocks_json !== JSON.stringify(rec.blocks);
 
+  const leafKeys = new Set();
+  if (reResolveAll || targetsChanged) {
+    collectLeafKeysForRow(prev, leafKeys);
+    collectLeafKeysForRow(rec, leafKeys);
+  }
+
   const stmts = prepareStatements(db);
 
   db.exec('BEGIN IMMEDIATE');
   try {
     writeFileRecordToDb(db, stmts, rec);
-    resolveLinksInDb(db, stmts, reResolveAll || targetsChanged ? null : [relPath]);
+    if (targetsChanged) patchCachedLookup(archiveDir, prev, rec);
+    if (reResolveAll || targetsChanged) {
+      resolveLinksForAffected(archiveDir, db, stmts, {
+        sourcePaths: [relPath],
+        resolvedPaths: [relPath],
+        leafKeys: [...leafKeys],
+      });
+    } else {
+      resolveLinksInDb(archiveDir, db, stmts, [relPath]);
+    }
     db.exec('COMMIT');
   } catch (err) {
+    invalidateCachedLookup(archiveDir);
     try { db.exec('ROLLBACK'); } catch {}
     throw err;
   }
   return rec;
+}
+
+/**
+ * Incrementally apply a rename/move and rewritten source files to the cache
+ * without walking the entire folder tree.
+ */
+export async function applyMoveIndexUpdate(
+  archiveDir,
+  {
+    deletedPaths = [],
+    updatedPaths = [],
+    removedFolderPrefix = null,
+    renamedFolderTo = null,
+    addedFolders = [],
+  } = {}
+) {
+  const db = await openNoteIndex(archiveDir);
+  for (const p of deletedPaths) markInAppPath(archiveDir, p);
+  for (const p of updatedPaths) markInAppPath(archiveDir, p);
+
+  const root = notesRootDir(archiveDir);
+  const uniqueUpdated = [...new Set(updatedPaths)];
+  const parsedRaw = await mapConcurrent(uniqueUpdated, MAX_READ_CONCURRENCY, async (rel) => {
+    try {
+      const abs = safeResolve(root, rel);
+      const st = await fsp.stat(abs);
+      return await parseFileForIndex(rel, abs, Math.round(st.mtimeMs), st.size);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return null;
+      throw err;
+    }
+  });
+  const parsed = parsedRaw.filter(Boolean);
+
+  const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
+  const leafKeys = new Set();
+  const resolvedSet = new Set();
+  const sourceSet = new Set();
+
+  for (const p of deletedPaths) {
+    resolvedSet.add(p);
+    collectLeafKeysForRow(prevMetaStmt.get(p), leafKeys);
+  }
+  for (const rec of parsed) {
+    sourceSet.add(rec.path);
+    resolvedSet.add(rec.path);
+    collectLeafKeysForRow(prevMetaStmt.get(rec.path), leafKeys);
+    collectLeafKeysForRow(rec, leafKeys);
+  }
+
+  const stmts = prepareStatements(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const carriedFolders = [];
+    if (removedFolderPrefix) {
+      // Exact case-sensitive prefix match (`'/'` = ASCII 47, `'0'` = ASCII 48) so on case-sensitive
+      // filesystems a sibling folder differing only in case is never deleted or rewritten.
+      const prefixSlash = `${removedFolderPrefix}/`;
+      const prefixEnd = `${removedFolderPrefix}0`;
+      if (renamedFolderTo) {
+        const movedFolderRows = db
+          .prepare('SELECT path FROM folders WHERE path = ? OR (path >= ? AND path < ?)')
+          .all(removedFolderPrefix, prefixSlash, prefixEnd);
+        for (const row of movedFolderRows) {
+          if (row.path === removedFolderPrefix) {
+            carriedFolders.push(renamedFolderTo);
+          } else if (row.path.startsWith(prefixSlash)) {
+            carriedFolders.push(`${renamedFolderTo}/${row.path.slice(prefixSlash.length)}`);
+          }
+        }
+      }
+      db.prepare('DELETE FROM folders WHERE path = ? OR (path >= ? AND path < ?)').run(
+        removedFolderPrefix,
+        prefixSlash,
+        prefixEnd
+      );
+    }
+    for (const fl of carriedFolders) {
+      recordAncestorsInDb(stmts, fl);
+    }
+    for (const fl of addedFolders) {
+      recordAncestorsInDb(stmts, fl);
+    }
+    for (const p of deletedPaths) {
+      stmts.deleteFile.run(p);
+      stmts.deleteLinksForSource.run(p);
+      stmts.deleteTagsForSource.run(p);
+      stmts.deleteTasksForSource.run(p);
+      const mapped = stmts.getFtsRowid.get(p);
+      if (mapped) {
+        stmts.deleteFtsByRowid.run(mapped.fts_rowid);
+        stmts.deleteFtsMap.run(p);
+      }
+    }
+    for (const rec of parsed) {
+      writeFileRecordToDb(db, stmts, rec);
+    }
+
+    invalidateCachedLookup(archiveDir);
+    resolveLinksForAffected(archiveDir, db, stmts, {
+      sourcePaths: [...sourceSet],
+      resolvedPaths: [...resolvedSet],
+      leafKeys: [...leafKeys],
+    });
+    db.exec('COMMIT');
+  } catch (err) {
+    invalidateCachedLookup(archiveDir);
+    try { db.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
 }
 
 /**
@@ -1205,6 +1541,11 @@ export async function indexSingleFile(archiveDir, relPath, { reResolveAll = fals
 export async function removeIndexedPaths(archiveDir, relPaths) {
   const db = await openNoteIndex(archiveDir);
   for (const p of relPaths) markInAppPath(archiveDir, p);
+  const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
+  const leafKeys = new Set();
+  for (const p of relPaths) {
+    collectLeafKeysForRow(prevMetaStmt.get(p), leafKeys);
+  }
   const stmts = prepareStatements(db);
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -1219,9 +1560,18 @@ export async function removeIndexedPaths(archiveDir, relPaths) {
         stmts.deleteFtsMap.run(p);
       }
     }
-    resolveLinksInDb(db, stmts, null);
+    invalidateCachedLookup(archiveDir);
+    if (relPaths.length <= 50) {
+      resolveLinksForAffected(archiveDir, db, stmts, {
+        resolvedPaths: relPaths,
+        leafKeys: [...leafKeys],
+      });
+    } else {
+      resolveLinksInDb(archiveDir, db, stmts, null);
+    }
     db.exec('COMMIT');
   } catch (err) {
+    invalidateCachedLookup(archiveDir);
     try { db.exec('ROLLBACK'); } catch {}
     throw err;
   }
@@ -1441,7 +1791,7 @@ export function queryListSearch(
           notes_fts.rowid AS fts_rowid,
           f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
           f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
-          bm25(notes_fts, 10.0, 5.0, 1.0) AS rank
+          bm25(notes_fts, 0.0, 10.0, 5.0, 1.0) AS rank
         FROM notes_fts
         JOIN files f ON f.path = notes_fts.path
         WHERE notes_fts MATCH ?
@@ -1524,7 +1874,7 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
         f.words,
         f.mtime_ms AS mtimeMs,
         snippet(notes_fts, 3, '[[', ']]', '…', 24) AS snippet,
-        bm25(notes_fts, 10.0, 5.0, 1.0) AS rank
+        bm25(notes_fts, 0.0, 10.0, 5.0, 1.0) AS rank
       FROM notes_fts
       JOIN files f ON f.path = notes_fts.path
       WHERE ${conditions.join(' AND ')}

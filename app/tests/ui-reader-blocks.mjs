@@ -21,25 +21,28 @@ try {
     { id: id(6), kind: 'table', caption: 'Soundings', headers: [['Day', 'Depth']], rows: [['Monday', '4']] },
     { id: id(7), kind: 'break', text: '' },
     { id: id(8), kind: 'p', strong: null, em: null, refs: null, text: 'שלום', dir: 'rtl', lang: 'he' },
-    { id: id(9), kind: 'image', alt: 'A chart', caption: 'The chart' },
+    { id: id(9), kind: 'image', src: 'assets/chart.png', alt: 'A chart', caption: 'The chart' },
   ];
-  fs.writeFileSync(file, JSON.stringify(text));
+  fs.writeFileSync(file, JSON.stringify(text)); fs.mkdirSync(path.join(books, book, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(books, book, 'assets', 'chart.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
   browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await authenticateContext(page.context(), srv);
   page.on('pageerror', e => errors.push(e.message));
-  const open = async () => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#reader/${text.id}`); await page.waitForSelector('.page.reader .blk-table'); };
+  const open = async () => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#reader/${text.id}`); await page.waitForSelector('.book .blk.table'); };
   await open();
 
   await runner.check('each block is drawn as what it is', async () => {
-    const missing = await page.evaluate(() => ['h3.blk-h', '.dropcap', '.smcap', '.blk strong', '.blk em', 'sup.fnref[data-fn="fn1"]', '.stanza .verse-line:nth-of-type(2)[style*="padding"]',
-      'blockquote .blk-attrib', '.blk-letter', '.blk-table th', '.blk-table td', '.blk-break[role=separator]', '.blk[dir=rtl][lang=he]', '.blk-image figcaption'].filter(s => !document.querySelector('.column ' + s)));
+    const missing = await page.evaluate(() => ['h3.blk-h', '.sc', '.blk strong', '.blk em', '.fnref[data-note="fn1"]', '.stanza .line + .line[style*="--in"]',
+      'blockquote .attribution', '.blk.letter', '.blk.table th', '.blk.table td', '.blk.break[role=separator]', '.blk[dir=rtl][lang=he]', '.blk.plate figcaption'].filter(s => !document.querySelector('.column ' + s)));
     if (missing.length) throw new Error('Not drawn: ' + missing.join(', '));
   });
 
+  await runner.check('a picture of the book is brought', () => page.waitForFunction(() => document.querySelector('.blk.plate img').naturalWidth > 0, null, { timeout: 5000 }));
+
   await runner.check('a mark over two indented lines is kept with its line break, and shown on both', async () => {
     await page.evaluate(() => {
-      const lines = document.querySelectorAll('.verse-line'), r = document.createRange();
+      const lines = document.querySelectorAll('.stanza .line'), r = document.createRange();
       r.setStart(lines[1].firstChild, 4); r.setEnd(lines[2].firstChild, 8);
       getSelection().removeAllRanges(); getSelection().addRange(r);
       document.dispatchEvent(new Event('selectionchange'));
@@ -50,7 +53,7 @@ try {
     const a = JSON.parse(fs.readFileSync(notes, 'utf8').trim().split('\n').pop());
     if (a.quote !== 'lamp\nthe lamp' || a.start !== 20 || a.end !== 33) throw new Error('Saved as ' + JSON.stringify([a.quote, a.start, a.end]));
     await open();
-    const shown = await page.evaluate(() => [...document.querySelectorAll('.verse-line')].map(l => l.querySelector('mark')?.textContent || ''));
+    const shown = await page.evaluate(() => [...document.querySelectorAll('.stanza .line')].map(l => l.querySelector('mark')?.textContent || ''));
     if (shown.join('|') !== '|lamp|the lamp') throw new Error('Shown as ' + shown.join('|'));
   });
   await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
