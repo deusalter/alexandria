@@ -1,5 +1,4 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. */
-import { chooseFiles } from '../adding.js';
 import { A, AGENTS, agentName, canOpen, date, defaultText, defaultWork, hasWords, isChapter, keepChapter, openChapter } from '../archive.js';
 import { openAsk } from '../ask.js';
 import { emit } from '../bus.js';
@@ -33,7 +32,8 @@ function marksIn(blockId, text) {
 }
 /** Text with your marks in it, and what the book does to its words: em, strong and sc (small capitals) are
     [start, end] pairs, refs are footnote signs { at, id, mark }, dropcap is { chars }. */
-function markup(text, marks, { em = [], strong = [], sc = [], refs = [], dropcap = null } = {}) {
+function markup(text, marks, { em, strong, sc, refs, dropcap } = {}) {
+  [em, strong, sc, refs] = [em, strong, sc, refs].map(x => x || []);
   const n = text.length;
   if (!n) return '';
   const big = dropcap && dropcap.chars > 0 && dropcap.chars <= n ? dropcap.chars : 0;
@@ -703,7 +703,7 @@ let arrivedAt = null; // the arrival whose ?at= has been shown: drawing the plac
 export function mount(main, r, ctx) {
   const open = whatToOpen(r.arg);
   if (!open) {
-    const empty = emptyState('No book open.', { label: 'Choose books', onclick: chooseFiles });
+    const empty = emptyState('No book open.', { label: 'Choose a book', onclick: () => go('#library') });
     main.append(h('div', { class: 'scroller' }, h('div', { class: 'page reading reader live-reader-empty' }, empty)));
     return { focus: () => empty.querySelector('button') };
   }

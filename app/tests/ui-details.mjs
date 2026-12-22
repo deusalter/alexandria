@@ -8,7 +8,7 @@ import { yearOf } from '../ui/js/years.js';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 await runner.check('a year is understood as you write it', () => {
-  for (const [said, year] of [['1867', 1867], ['c. 370 BC', -370], ['370 B.C.E.', -370], ['90 AD', 90], ['19th century', 1801], ['4th century BC', -400], ['1605–1615', 1605], ['before 1599', 1599], ['', null], ['unknown', null], ['44 bc', -44]]) assert.deepEqual(yearOf(said), { year, yearLabel: said });
+  for (const [said, year] of [['1867', 1867], ['c. 370 BC', -370], ['370 B.C.E.', -370], ['90 AD', 90], ['19th century', 1801], ['4th century BC', -400], ['1605–1615', 1605], ['before 1599', 1599], ['', null], ['unknown', null], ['44 bc', -44], ['-370', -370], ['1867-1870', 1867]]) assert.deepEqual(yearOf(said), { year, yearLabel: said });
 });
 
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
@@ -46,7 +46,9 @@ try {
     await page.getByRole('button', { name: 'Choose a picture' }).waitFor(); await page.locator('.det-cover input').setInputFiles({ name: 'mine.png', mimeType: 'image/png', buffer: await paint('#205070', 200, 300) });
     await waitForCondition(async () => await shown() === '200×300', 'it is not on the book'); await kept('binding', 'picture'); ok((await meta()).cover.width === 200, 'it is not kept');
     await page.locator('.det-cover input').setInputFiles({ name: 'other.png', mimeType: 'image/png', buffer: await paint('#702020', 210, 300) }); await waitForCondition(async () => await shown() === '210×300', 'the first is still there');
-    ok((await fs.readdir(path.join(srv.archiveDir, 'trash', 'covers'))).length === 1, 'the first is not in the trash');
+    ok(await page.getByRole('radio', { name: 'As it came' }).getAttribute('aria-checked') === 'true', 'the spine’s new colour is not marked');
+    await page.locator('.det-cover input').setInputFiles({ name: 'third.png', mimeType: 'image/png', buffer: await paint('#702020', 220, 300) }); await waitForCondition(async () => await shown() === '220×300', 'one of the same colour does not take its place');
+    ok((await fs.readdir(path.join(srv.archiveDir, 'trash', 'covers'))).length === 2, 'the earlier ones are not in the trash');
     await page.locator('.det-cover').getByRole('radio', { name: 'Cloth' }).click(); await kept('binding', 'cloth'); await waitForCondition(async () => !await page.locator('.det-body .shelf img').count(), 'the picture is still seen'); ok((await meta()).cover, 'and the picture is gone');
     await page.locator('.det-cover input').setInputFiles({ name: 'words.png', mimeType: 'image/png', buffer: Buffer.from('not a picture') }); await waitForCondition(async () => /image/.test(await page.locator('#toast').innerText()), 'it does not say why');
   });
@@ -65,7 +67,8 @@ try {
   });
   await runner.check('a long title is shown whole, on as many lines as it needs, and is one line when kept', async () => {
     const long = 'Northern Soundings, being an Account of the Depths, Shoals and Weather met with between the Cape and the Ice, set down by the Mate';
-    await page.fill('#det-title', long.replace('Shoals ', 'Shoals\n')); await page.press('#det-title', 'Enter'); await kept('title', long);
+    await page.fill('#det-title', long.replace('Shoals ', 'Shoals\n')); await page.press('#det-title', 'Enter'); await kept('title', long); ok(await page.inputValue('#det-title') === long, 'the line break is still in the field');
+    ok(await page.$eval('.lib-book', (e) => e.scrollHeight <= e.clientHeight + 1), 'it runs out of the strip');
     ok(await page.$eval('#det-title', (e) => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth), 'some of it is cut off'); await page.fill('#det-title', work.title); await page.press('#det-title', 'Tab'); await kept('title', work.title);
   });
   await runner.check('a file that names no author shows none', async () => {
@@ -73,13 +76,27 @@ try {
     ok((await put('Unknown')).ok, 'refused'); await open('library'); await page.waitForSelector('.lib-title'); ok(!/Unknown/i.test(await page.locator('#main').innerText()), 'the Library calls somebody Unknown');
     await open(`library/${work.id}/details`); ok(await page.inputValue('#det-author') === '', 'so do the details'); await put(author);
   });
+  await runner.check('Read works the first time, straight from a field', async () => {
+    await page.click('#det-edition'); await page.keyboard.type('Second'); const { x, y, width, height } = await page.locator('.lib-go .primary').boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2); await page.mouse.down(); await kept('edition', 'Second'); await waitForCondition(async () => /Saved/.test(await said('edition')), 'not kept'); await page.mouse.up(); await waitForCondition(() => page.url().includes('#reader'), 'the press was lost');
+    await open(`library/${work.id}/details`);
+  });
+  await runner.check('Esc closes what lies over the details first, and Skip goes to the first field', async () => {
+    await page.locator('#skip').focus(); await page.keyboard.press('Enter'); ok(await page.evaluate(() => document.activeElement.id) === 'det-title', 'not the first field'); await page.keyboard.press('Escape');
+    await page.keyboard.press('h'); await page.locator('#hand').waitFor(); await page.keyboard.press('Escape'); await page.locator('#hand').waitFor({ state: 'hidden' }); ok(await page.locator('#det-title').isVisible(), 'the details closed too');
+  });
+  await runner.check('what is not kept yet is kept before Remove, or nothing is removed', async () => {
+    let refuse = true; await page.route('**/api/works/*', (r) => (refuse && r.request().method() === 'PATCH' ? r.fulfill({ status: 507, json: { error: 'There is no room left on this disk.' } }) : r.fallback()));
+    await page.fill('#det-language', 'fr'); await page.getByRole('button', { name: 'Remove' }).click(); await waitForCondition(async () => /Not saved/.test(await said('language')), 'it does not say so');
+    await waitForCondition(() => page.getByRole('button', { name: 'Remove' }).isEnabled(), 'it cannot be tried again'); ok((await meta()).title === work.title, 'it was removed'); ok(await page.inputValue('#det-language') === 'fr', 'your words are gone'); refuse = false;
+  });
   await runner.check('Remove takes it off the shelf, and Undo puts it back', async () => {
     await page.getByRole('button', { name: 'Remove' }).click(); await page.waitForSelector('.lib-start'); ok(!(await fs.readdir(path.join(srv.archiveDir, 'books'))).length, 'it is still in books');
-    await page.locator('#toast').getByRole('button', { name: 'Undo' }).click(); await waitForCondition(async () => await page.locator('.lib-title').innerText() === work.title, 'it did not come back'); ok((await meta()).note.endsWith('Yes.'), 'without its note');
+    await page.locator('#toast').getByRole('button', { name: 'Undo' }).click(); await waitForCondition(async () => await page.locator('.lib-title').innerText() === work.title, 'it did not come back'); ok((await meta()).note.endsWith('Yes.') && (await meta()).language === 'fr', 'without its note, or what you wrote last');
   });
   await runner.check('what was removed can be put back from Settings later', async () => {
-    await open(`library/${work.id}/details`); await page.getByRole('button', { name: 'Remove' }).click(); await page.waitForSelector('.lib-start'); await open('settings/archive');
-    await page.getByRole('button', { name: 'Put back' }).click(); await waitForCondition(async () => !(await page.getByRole('button', { name: 'Put back' }).count()), 'it is still listed'); ok((await meta()).title === work.title, 'it is not back');
+    await open(`library/${work.id}/details`); await page.getByRole('button', { name: 'Remove' }).click(); await page.waitForSelector('.lib-start'); await open('settings/archive'); const holds = () => page.locator('.set-line').filter({ hasText: 'Holds' }).innerText(); await waitForCondition(async () => /Nothing yet|manuscript|note/.test(await holds()) && !/book/.test(await holds()), 'it still counts it');
+    await page.getByRole('button', { name: 'Put back' }).click(); await waitForCondition(async () => !(await page.getByRole('button', { name: 'Put back' }).count()), 'it is still listed'); await waitForCondition(async () => /1 book/.test(await holds()), 'it is not counted again'); ok((await meta()).title === work.title, 'it is not back');
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
