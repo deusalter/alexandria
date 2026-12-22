@@ -33,8 +33,10 @@ Plain files a person or a coding agent can read without the app. Every write is 
   proposals/notes.jsonl                notes proposed by agents (never written into notes/)
   scholar/sources/<id>.json            bibliographic sources stored as readable CSL-JSON
   scholar/files/<id>/<file>            attached files imported from Zotero exports
+  scholar/quotations/<id>.json         saved quotations copied from the Reader with source provenance
+  scholar/projects/<id>/               research projects (project.json + notes/<id>.md with YAML front matter)
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
-  trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar files (`trash/scholar/<category>/`)
+  trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
   state.json                         interface state (theme, last place, reading positions)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
@@ -51,6 +53,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | Method and path | Body | Answer |
 | --- | --- | --- |
 | `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
+| `GET /api/events` | | Server-Sent Events stream (`text/event-stream`). Emits `ready { seq, revision, watching }` on connect and `change { seq, revision, timestamp, clientId?, changes: [{ kind, action, id, workId?, textId?, relPath? }] }` whenever archive files change (via HTTP writes or direct edits on disk). Echoes `X-Alexandria-Client` as `clientId` and replays missed events on `Last-Event-ID`. |
 | `GET /api/search` | | Full-text ranked search (`?q=&limit=60&offset=0&kind=&workId=&work=&manuscript=&author=&order=relevance\|reading`) across books (`passage`), notes (`note`), manuscripts (`manuscript`), memories and linked notes (`memory`), agent memory (`agent`), and agent replies (`answer`). Returns `{ query, total, tookMs, counts, hits }` with `snippet: [[text, isMatch], ...]`, exact `block`/`blockId`, and UTF-16 `start`/`end`. |
 | `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Pass `?mode=lean` to omit chapter `blocks`/`footnotes` (keeping chapter metadata including `chars` and `blockCount`) and load chapters on demand via `A.loadText(id)`. Never cached. |
 | `GET /api/corpus.json` | | JSON archive payload (`?mode=lean` by default, or `?mode=full`). Never cached. |
@@ -100,6 +103,16 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
 | `POST /api/notes/import/obsidian/dry-run` | `{ vaultPath }` | Strictly read-only Obsidian vault preview: folder list (`path`, `depth`, `notes`, `words`, `attachments`, `new`, `changed`, `same`, `conflict`, `suggest`, `allowAgents: false`, optional `chapters`), totals, and `skipped[]` |
 | `GET /api/notes/import/obsidian/reports` | | `{ reports }` — saved Obsidian import reports, newest first |
+| `GET /api/export/options` | | `{ formats, citationStyles, citationFormats, draftImportFormats }` (plain option definitions for Studio) |
+| `POST /api/export/manuscript/:msId` | `{ format: 'docx'\|'epub'\|'pdf'\|'markdown', ...options }` | Binary download (`Content-Disposition: attachment`, `X-Export-Word-Count`, `X-Export-Page-Count` for PDF) |
+| `POST /api/export/citation` | `{ textId?, blockId?, workId?, quote?, style?: 'chicago'\|'mla'\|'apa'\|'plain', format?, page?, chapter?, locator? }` | `{ style, quote, citation, citeTag, text, markdown, html, source }` |
+| `POST /api/drafts/preview` | raw file upload (`x-filename`: `.docx`, `.md`, `.txt`, `.scriv.zip`) or `{ path, splitMode?, title?, kind? }` | `{ title, subtitle, byline, kind, parts, chapters: [{ title, part, firstWords, words, text }], warnings }` without writing to disk |
+| `POST /api/drafts/import` | raw file upload (`x-filename`), `{ path, ... }`, or edited split `{ title, subtitle?, byline?, kind?, parts?, chapters }` | `201 { manuscript, chapters, warnings }` |
+| `POST /api/backup` | `{ save?: boolean, destDir?, includeTrash?, thin?: boolean }` (optional) | `.zip` binary download, or `{ ok, path, filename, size, fileCount, totalBytes, manifest, thinned? }` when saving to a folder |
+| `GET /api/backup/settings`, `PUT /api/backup/settings` | `{ enabled?, folder?, keepDaily?, keepWeekly?, keepMonthly?, runNow? }` | `{ settings, interruptedRestore? }` (stored locally in `backup-settings.json`, excluded from backups) |
+| `GET /api/backup/list` | optional `?dir=<folder>` | `{ folder, backups }` |
+| `POST /api/backup/restore` | raw `.zip` upload or `{ path }` | `{ ok, restoredFiles, preservedAt, manifest }` (verifies checksums first and preserves prior archive under `.trash/pre-restore-.../`) |
+| `POST /api/backup/recover` | | `{ recovered, restoredFrom?, movedInterruptedTo?, restoredEntries? }` |
 
 ## Rules both sides keep
 
