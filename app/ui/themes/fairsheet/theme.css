@@ -259,6 +259,7 @@ html[data-theme=fairsheet] .place-title .ep {
 @media (max-width: 1180px) {
   .fs-coast { display: none; }
 }
+body:has(:is(.page-panel, .desk-panel):not([hidden])) .fs-coast-l { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
 .fs-coast .c-sh2 { fill: var(--fs-shoal2); }
 .fs-coast .c-sh1 { fill: var(--fs-shoal); }
 .fs-coast .c-iso { fill: none; stroke: var(--fs-isob); stroke-width: .85; }

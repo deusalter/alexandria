@@ -590,7 +590,9 @@ html[data-theme=habitus] .th-answer.mk-agent::after,
 html[data-theme=habitus] .turn.mk-agent::before,
 html[data-theme=habitus] .turn.mk-agent::after,
 html[data-theme=habitus] .node blockquote.mk-agent::before,
-html[data-theme=habitus] .node blockquote.mk-agent::after {
+html[data-theme=habitus] .node blockquote.mk-agent::after,
+html[data-theme=habitus] :is(.dk, .pa-why).mk-agent::before,
+html[data-theme=habitus] :is(.dk, .pa-why).mk-agent::after {
   content: "";
   position: absolute;
   inset: 0;
