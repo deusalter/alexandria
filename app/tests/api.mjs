@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
+import { readJsonBody, readRawBody } from '../server/http.mjs';
 import { startServer } from '../server/index.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -604,6 +607,39 @@ async function run() {
       assert.equal(stateRes.status, 200);
       assert.equal(stateRes.json?.state?.theme, 'mordant', 'State theme lost after restart');
       assert.equal(stateRes.json?.state?.lastPlace, '#library', 'State lastPlace lost after restart');
+    });
+
+    // 14. Aborted or truncated mutation body settles cleanly and never deadlocks server shutdown
+    await check('aborted or closed request bodies settle immediately and never deadlock srv.close()', async () => {
+      for (const reader of [readRawBody, readJsonBody]) {
+        const alreadyDead = Object.assign(new EventEmitter(), { headers: {}, aborted: false, destroyed: true, complete: false, readableEnded: false });
+        await assert.rejects(() => reader(alreadyDead), (e) => e && e.statusCode === 400);
+
+        const closesMidBody = Object.assign(new EventEmitter(), { headers: { 'content-length': '64' }, aborted: false, destroyed: false, complete: false, readableEnded: false });
+        const pending = reader(closesMidBody);
+        closesMidBody.emit('data', Buffer.from('{"partial":'));
+        closesMidBody.emit('close');
+        await assert.rejects(() => pending, (e) => e && e.statusCode === 400);
+      }
+
+      // Hold a truncated PUT /api/state open so it enters inFlightMutations -> readJsonBody(req), then close the server.
+      const sock = await new Promise((resolve, reject) => {
+        const s = net.connect({ host: '127.0.0.1', port: srv.port }, () => resolve(s));
+        s.on('error', reject);
+      });
+      sock.on('error', () => {});
+      sock.write(
+        `PUT /api/state HTTP/1.1\r\nHost: 127.0.0.1:${srv.port}\r\nX-Alexandria-Token: ${srv.token}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"x":`
+      );
+      await new Promise((r) => setTimeout(r, 60));
+
+      const closed = await Promise.race([
+        srv.close().then(() => 'closed'),
+        new Promise((r) => setTimeout(() => r('timeout'), 4000)),
+      ]);
+      sock.destroy();
+      srv = null;
+      assert.equal(closed, 'closed', 'srv.close() deadlocked waiting on a truncated mutation request');
     });
   } finally {
     if (srv) {
