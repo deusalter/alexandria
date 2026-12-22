@@ -3,16 +3,14 @@ import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
 import {
   escapeXml,
-  formatBibliographyInlines,
   inlinesToPlainText,
   isFenceLine,
   isFootnoteLazyContinuation,
-  loadArchiveSources,
   loadManuscriptForExport,
   parseAuthorField,
-  parseMarkdown,
   stripHtmlComments,
 } from './markdown-ast.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { isPartHeading } from './draft-import.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -37,6 +35,8 @@ function inlinesToMarkdown(inlines) {
     else if (node.type === 'em') out += `*${inlinesToMarkdown(node.children)}*`;
     else if (node.type === 'strong') out += `**${inlinesToMarkdown(node.children)}**`;
     else if (node.type === 'strongEm') out += `***${inlinesToMarkdown(node.children)}***`;
+    else if (node.type === 'smallCaps') out += inlinesToMarkdown(node.children);
+    else if (node.type === 'superscript') out += `^${inlinesToMarkdown(node.children)}^`;
     else if (node.type === 'code') out += `\`${node.text}\``;
     else if (node.type === 'strike') out += `~~${inlinesToMarkdown(node.children)}~~`;
     else if (node.type === 'link') out += `[${inlinesToMarkdown(node.children)}](${node.href})`;
@@ -45,40 +45,6 @@ function inlinesToMarkdown(inlines) {
     else if (node.type === 'citation') out += node.raw || '';
   }
   return out;
-}
-
-function collectCitedSources(chapters, sourcesMap) {
-  const seen = new Map();
-  const walkInlines = (inlines) => {
-    for (const node of inlines || []) {
-      if (node.type === 'citation') {
-        for (const item of node.items || []) {
-          const key = item.key.toLowerCase();
-          const src = sourcesMap.get(key);
-          if (src && !seen.has(src.id || key)) {
-            seen.set(src.id || key, src);
-          }
-        }
-      } else if (node.children) {
-        walkInlines(node.children);
-      }
-    }
-  };
-  const walkBlocks = (blocks) => {
-    for (const b of blocks || []) {
-      if (b.inlines) walkInlines(b.inlines);
-      if (b.blocks) walkBlocks(b.blocks);
-      if (b.lines) b.lines.forEach(walkInlines);
-      if (b.items) b.items.forEach(walkBlocks);
-    }
-  };
-
-  for (const ch of chapters) {
-    const parsed = parseMarkdown(ch.rawText, { smartTypography: false });
-    walkBlocks(parsed.blocks);
-    for (const fnBlocks of parsed.footnotes.values()) walkBlocks(fnBlocks);
-  }
-  return [...seen.values()];
 }
 
 function buildFrontMatter(ms) {
@@ -285,13 +251,13 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   const includeChapterHeadings = options.chapterHeadings !== false;
   const includeFootnotes = options.includeFootnotes !== false;
   const includeBibliography = options.includeBibliography !== false;
-  const citationStyle = options.citationStyle || 'chicago-note-bibliography';
   const slug = slugify(ms.title, ms.id);
 
-  const sourcesMap = includeBibliography
-    ? await loadArchiveSources(archiveDir, options.sources)
-    : new Map();
-  const citedSources = includeBibliography ? collectCitedSources(ms.chapters, sourcesMap) : [];
+  const citePlan = includeBibliography
+    ? await prepareManuscriptCitations(archiveDir, ms, options)
+    : null;
+  const works = citePlan ? citePlan.works : [];
+  const bibHeading = citePlan ? citePlan.bibliographyHeading : 'Bibliography';
 
   const partTitles = new Map();
   for (const p of ms.parts || []) {
@@ -341,10 +307,10 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
       zipEntries.push({ name: `${slug}/${ch.file}`, data: chDoc });
     }
 
-    if (citedSources.length > 0) {
-      const bibLines = ['# Bibliography', ''];
-      for (const src of citedSources) {
-        bibLines.push(`- ${inlinesToMarkdown(formatBibliographyInlines(src, citationStyle))}`);
+    if (works.length > 0) {
+      const bibLines = [`# ${bibHeading}`, ''];
+      for (const work of works) {
+        bibLines.push(`- ${inlinesToMarkdown(cslRunsToInlines(work.runs || [{ text: work.text || '' }]))}`);
       }
       const bibDoc = bibLines.join('\n') + '\n';
       files['bibliography.md'] = bibDoc;
@@ -411,10 +377,10 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     }
   }
 
-  if (citedSources.length > 0) {
-    const bibLines = ['## Bibliography', ''];
-    for (const src of citedSources) {
-      bibLines.push(`- ${inlinesToMarkdown(formatBibliographyInlines(src, citationStyle))}`);
+  if (works.length > 0) {
+    const bibLines = [`## ${bibHeading}`, ''];
+    for (const work of works) {
+      bibLines.push(`- ${inlinesToMarkdown(cslRunsToInlines(work.runs || [{ text: work.text || '' }]))}`);
     }
     sections.push(bibLines.join('\n'));
   }
