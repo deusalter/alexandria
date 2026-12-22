@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -38,7 +38,9 @@ try {
   const before = look();
   srv = await startRealServer();
   browser = await launchBrowser();
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`);
@@ -98,10 +100,10 @@ try {
     await page.click('summary >> text=link leads nowhere');
     must(/Nowhere/.test(await page.textContent('.mv-report [open] li')), 'the link is not named');
     must(
-      !(await fetch(`${srv.baseUrl}/api/notes/list?recursive=1&q=Payroll`).then(r => r.json())).notes.length,
+      !(await fetch(`${srv.baseUrl}/api/notes/list?recursive=1&q=Payroll`, { headers: srv.headers }).then(r => r.json())).notes.length,
       'what was left out came too',
     );
-    const now = await fetch(`${srv.baseUrl}/api/notes/list?folder=Tides`).then(r => r.json());
+    const now = await fetch(`${srv.baseUrl}/api/notes/list?folder=Tides`, { headers: srv.headers }).then(r => r.json());
     must(now.notes.length && now.notes.every(n => n.allowAgents === false), 'agents may read what you did not allow');
     await page.click('text=Open them');
     await page.click('.nt-col >> text=Tides');
