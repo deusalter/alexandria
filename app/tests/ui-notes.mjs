@@ -279,6 +279,35 @@ try {
     must(got.suggestedFilename() === 'plan.pdf', got.suggestedFilename());
   });
 
+  await runner.check('the pages of a PDF are shown, and only those in view are kept drawn', async () => {
+    const count = 30,
+      parts = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Count ${count} /Kids [${Array.from({ length: count }, (_, i) => `${3 + i * 2} 0 R`).join(' ')}] >>`];
+    for (let i = 0; i < count; i++) {
+      const ink = '0 0 0 rg 40 40 220 320 re f';
+      parts.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents ${4 + i * 2} 0 R >>`, `<< /Length ${ink.length} >>\nstream\n${ink}\nendstream`);
+    }
+    let pdf = '%PDF-1.4\n';
+    const starts = parts.map((p, i) => {
+      const start = pdf.length;
+      pdf += `${i + 1} 0 obj\n${p}\nendobj\n`;
+      return start;
+    });
+    const table = pdf.length;
+    pdf += `xref\n0 ${parts.length + 1}\n0000000000 65535 f \n${starts.map(s => String(s).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${parts.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF`;
+    put('Garden/Survey.pdf', pdf);
+    await at('/n/Garden/Survey.pdf');
+    const inked = n =>
+      page.waitForFunction(n => {
+        const c = document.querySelector(`.ns-page[data-page="${n}"] canvas`);
+        return c && c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data[0] < 40;
+      }, n);
+    await inked(1);
+    must((await page.locator('.ns-page').count()) === count, 'pages are missing');
+    await page.locator('.ns-page').last().scrollIntoViewIfNeeded();
+    await inked(count);
+    await page.waitForFunction(() => document.querySelectorAll('.ns-page canvas').length < 10);
+  });
+
   await runner.check('a file that is not plain text is never opened for writing', async () => {
     await at('/n/Garden/old.md');
     await page.waitForSelector('.nt-leaf .mind-empty');
