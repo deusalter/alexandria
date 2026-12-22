@@ -378,6 +378,46 @@ function columnsAfterPrefix(str, startCol = 0) {
 }
 
 /**
+ * Determine whether `lineIdx` (0-based inside the front matter body lines, excluding opening `---`)
+ * falls inside a YAML block scalar (`|`, `>`, `|-`, `>-`, `|+`, `>+`, `|2`, etc.).
+ */
+function isYamlLineInsideBlockScalar(fmLines, targetLineIdx) {
+  let inBlock = false;
+  let blockIndent = -1;
+  for (let i = 0; i <= targetLineIdx && i < fmLines.length; i++) {
+    const line = fmLines[i];
+    if (inBlock) {
+      if (!line.trim()) {
+        if (i === targetLineIdx) return true;
+        continue;
+      }
+      const indent = leadingColumns(line);
+      if (indent > 0 && (blockIndent === -1 || indent >= blockIndent)) {
+        if (blockIndent === -1) blockIndent = indent;
+        if (i === targetLineIdx) return true;
+        continue;
+      }
+      inBlock = false;
+      blockIndent = -1;
+    }
+    if (i === targetLineIdx) return false;
+    const kv = /^[ \t]*(?:[A-Za-z0-9_.-]+[ \t]*:[ \t]*|-[ \t]+)(.*)$/.exec(line);
+    if (kv) {
+      let rest = kv[1].trim();
+      // Strip optional YAML anchors/tags before a block scalar indicator
+      while (/^(?:&[^\s,[\]{}]+|!(?:<[^>]*>|[^\s,[\]{}]*))[ \t]+/.test(rest)) {
+        rest = rest.replace(/^(?:&[^\s,[\]{}]+|!(?:<[^>]*>|[^\s,[\]{}]*))[ \t]+/, '');
+      }
+      if (/^[|>][+-]?\d*[+-]?(?:[ \t]+#.*)?$/.test(rest)) {
+        inBlock = true;
+        blockIndent = -1;
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Determine whether `col` on a YAML front-matter line lies inside a single-quoted
  * or double-quoted scalar, returning `'`, `"`, or `null` (unquoted plain scalar).
  */
@@ -385,7 +425,8 @@ function detectEnclosingYamlQuote(line, col) {
   const valMatch = /^[ \t]*(?:[A-Za-z0-9_.-]+[ \t]*:[ \t]*|-[ \t]+)/.exec(line);
   const start = valMatch ? valMatch[0].length : 0;
   let quote = null;
-  let prevNonWs = '';
+  let flowDepth = 0;
+  let atScalarStart = true;
 
   for (let k = start; k < col && k < line.length; k++) {
     const ch = line[k];
@@ -395,7 +436,7 @@ function detectEnclosingYamlQuote(line, col) {
           k++;
         } else {
           quote = null;
-          prevNonWs = "'";
+          atScalarStart = false;
         }
       }
     } else if (quote === '"') {
@@ -403,16 +444,35 @@ function detectEnclosingYamlQuote(line, col) {
         k++;
       } else if (ch === '"') {
         quote = null;
-        prevNonWs = '"';
+        atScalarStart = false;
       }
     } else {
-      if (
-        (ch === "'" || ch === '"') &&
-        (prevNonWs === '' || prevNonWs === ',' || prevNonWs === '[' || prevNonWs === '{' || prevNonWs === ':')
-      ) {
-        quote = ch;
-      } else if (ch !== ' ' && ch !== '\t') {
-        prevNonWs = ch;
+      if (ch === ' ' || ch === '\t') continue;
+      if (atScalarStart) {
+        // Skip YAML node properties (`&anchor`, `!tag`, `!!str`, `!<uri>`) preceding a quoted scalar
+        if (ch === '&' || ch === '!') {
+          const propMatch = /^(?:&[^\s,[\]{}]+|!(?:<[^>]*>|[^\s,[\]{}]*))[ \t]+/.exec(line.slice(k));
+          if (propMatch && k + propMatch[0].length <= col) {
+            k += propMatch[0].length - 1;
+            continue;
+          }
+        }
+        if (ch === "'" || ch === '"') {
+          quote = ch;
+          atScalarStart = false;
+          continue;
+        }
+      }
+      if (ch === '[' || ch === '{') {
+        flowDepth++;
+        atScalarStart = true;
+      } else if ((ch === ']' || ch === '}') && flowDepth > 0) {
+        flowDepth--;
+        atScalarStart = false;
+      } else if (flowDepth > 0 && (ch === ',' || ch === ':')) {
+        atScalarStart = true;
+      } else {
+        atScalarStart = false;
       }
     }
   }
@@ -608,6 +668,10 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
       const marker = fenceCandidate[1];
       const info = fenceCandidate[2].trim();
       if (marker[0] === '~' || !info.includes('`')) {
+        if (!openedInsideList) {
+          inList = false;
+          listContentCol = 0;
+        }
         inFence = true;
         fenceChar = marker[0];
         fenceLen = marker.length;
@@ -670,7 +734,7 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
         }
         prevCanStartIndented = false;
       } else if (inList) {
-        if (indentCols === 0 && prevWasBlank) {
+        if (indentCols < listContentCol && prevWasBlank) {
           inList = false;
           listContentCol = 0;
         }
@@ -747,11 +811,15 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
         openRest = openRest.slice(qm[0].length);
       }
 
+      // ATX headings and table rows never continue across lines (including lazy blockquote continuations)
+      const openIsSingleLineBlock = /^[ \t]{0,3}#{1,6}(?:[ \t]|$)|^[ \t]*\|/.test(openRest);
+
       // Find matching closing backtick run (never crosses blank lines or new block boundaries)
       let search = pos + ticks;
       let foundEnd = -1;
       while (search < len) {
         if (text.charCodeAt(search) === 10) {
+          if (openIsSingleLineBlock) break;
           const nextLineStart = search + 1;
           if (nextLineStart >= len) break;
           let nextLineEnd = text.indexOf('\n', nextLineStart);
@@ -1176,15 +1244,57 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
   };
 
   // 3. Standard Markdown links & images: `[label](target)` and `![alt](target)`
-  // Linear O(N) bracket stack per line with cached next `)` lookup so adversarial long lines
-  // (`a](` * 40000, `[](` * 40000, `[x ` * 40000) always run in linear time while still
-  // supporting nested brackets (`[see [1]](Old.md)`, `[![i](p.png)](Old.md)`).
+  // Linear O(N) bracket stack per line with cached next `)` lookup and lazy long-line paren
+  // matching so adversarial lines (`a](` * 40000, `[](` * 40000 + `)` * k) always run in linear time
+  // while still supporting nested brackets (`[see [1]](Old.md)`, `[![i](p.png)](Old.md)`).
   const bracketStack = [];
   let mdPos = frontMatter.bodyOffset;
   let cachedCloseParen = -2; // -2 = uninitialized, -1 = none left in doc
+  let curLineStart = text.lastIndexOf('\n', Math.max(0, frontMatter.bodyOffset - 1)) + 1;
+  let curLineEnd = text.indexOf('\n', frontMatter.bodyOffset);
+  if (curLineEnd === -1) curLineEnd = text.length;
+  let longLineStart = -1;
+  let longLineEnd = -1;
+  let longLineParenMap = null; // Int32Array mapping (idx - longLineStart) -> matching ')' index or -1
+
+  const getLongLineParenMatch = (openParenPos, lineStart, lineEnd) => {
+    if (lineEnd - lineStart < 1024) return undefined;
+    if (longLineStart !== lineStart || longLineEnd !== lineEnd) {
+      longLineStart = lineStart;
+      longLineEnd = lineEnd;
+      const lineStr = text.slice(lineStart, lineEnd);
+      // Only use the fast simple-paren map when the line has no quotes or angle brackets that could alter paren nesting
+      if (/[<>"'\\]/.test(lineStr)) {
+        longLineParenMap = null;
+      } else {
+        const map = new Int32Array(lineStr.length);
+        map.fill(-1);
+        const pStack = [];
+        for (let k = 0; k < lineStr.length; k++) {
+          const c = lineStr.charCodeAt(k);
+          if (c === 40 /* ( */) {
+            pStack.push(k);
+          } else if (c === 41 /* ) */ && pStack.length > 0) {
+            map[pStack.pop()] = lineStart + k;
+          }
+        }
+        longLineParenMap = map;
+      }
+    }
+    return longLineParenMap ? longLineParenMap[openParenPos - lineStart] : undefined;
+  };
+
   while (mdPos < text.length) {
     const ch = text.charCodeAt(mdPos);
-    if (ch === 10 /* \n */ || ch === 13 /* \r */) {
+    if (ch === 10 /* \n */) {
+      bracketStack.length = 0;
+      mdPos++;
+      curLineStart = mdPos;
+      curLineEnd = text.indexOf('\n', mdPos);
+      if (curLineEnd === -1) curLineEnd = text.length;
+      continue;
+    }
+    if (ch === 13 /* \r */) {
       bracketStack.length = 0;
       mdPos++;
       continue;
@@ -1223,10 +1333,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
     if (cachedCloseParen !== -1 && cachedCloseParen < destOffset) {
       cachedCloseParen = text.indexOf(')', destOffset);
     }
-    if (cachedCloseParen === -1) continue;
-    const nextNl = text.indexOf('\n', destOffset);
-    const curLineEnd = nextNl === -1 ? text.length : nextNl;
-    if (cachedCloseParen >= curLineEnd) continue;
+    if (cachedCloseParen === -1 || cachedCloseParen >= curLineEnd) continue;
 
     const isEmbed =
       openBracket > 0 &&
@@ -1235,52 +1342,57 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
     const start = isEmbed ? openBracket - 1 : openBracket;
     const label = text.slice(openBracket + 1, closeBracket);
 
-    // Scan for matching closing `)` on the same line.
-    // Quotes (`"` / `'`) only open a title AFTER whitespace, never inside the URL itself.
-    let scan = destOffset;
+    // Scan for matching closing `)` on the same line (O(1) fast-path for long quote-free lines).
     let closeParen = -1;
-    let pDepth = 0;
-    let inAngle = false;
-    let seenUrlChar = false;
-    let inTitle = false;
-    let titleQuote = null;
+    const fastParen = getLongLineParenMatch(closeBracket + 1, curLineStart, curLineEnd);
+    if (fastParen !== undefined) {
+      closeParen = fastParen;
+    } else {
+      // Quotes (`"` / `'`) only open a title AFTER whitespace, never inside the URL itself.
+      let scan = destOffset;
+      let pDepth = 0;
+      let inAngle = false;
+      let seenUrlChar = false;
+      let inTitle = false;
+      let titleQuote = null;
 
-    while (scan < curLineEnd) {
-      const c = text[scan];
-      if (c === '\r') break;
-      if (c === '\\' && scan + 1 < curLineEnd) {
-        scan += 2;
-        continue;
-      }
-      if (titleQuote) {
-        if (c === titleQuote) titleQuote = null;
-      } else if (inAngle) {
-        if (c === '>') {
-          inAngle = false;
+      while (scan < curLineEnd) {
+        const c = text[scan];
+        if (c === '\r') break;
+        if (c === '\\' && scan + 1 < curLineEnd) {
+          scan += 2;
+          continue;
+        }
+        if (titleQuote) {
+          if (c === titleQuote) titleQuote = null;
+        } else if (inAngle) {
+          if (c === '>') {
+            inAngle = false;
+            inTitle = true;
+          }
+        } else if (!seenUrlChar && (c === ' ' || c === '\t')) {
+          // leading whitespace before URL
+        } else if (!seenUrlChar && c === '<') {
+          inAngle = true;
+          seenUrlChar = true;
+        } else if (!inTitle && (c === ' ' || c === '\t') && pDepth === 0) {
           inTitle = true;
+        } else if (inTitle && (c === '"' || c === "'")) {
+          titleQuote = c;
+        } else if (c === '(') {
+          seenUrlChar = true;
+          pDepth++;
+        } else if (c === ')') {
+          if (pDepth === 0) {
+            closeParen = scan;
+            break;
+          }
+          pDepth--;
+        } else {
+          seenUrlChar = true;
         }
-      } else if (!seenUrlChar && (c === ' ' || c === '\t')) {
-        // leading whitespace before URL
-      } else if (!seenUrlChar && c === '<') {
-        inAngle = true;
-        seenUrlChar = true;
-      } else if (!inTitle && (c === ' ' || c === '\t') && pDepth === 0) {
-        inTitle = true;
-      } else if (inTitle && (c === '"' || c === "'")) {
-        titleQuote = c;
-      } else if (c === '(') {
-        seenUrlChar = true;
-        pDepth++;
-      } else if (c === ')') {
-        if (pDepth === 0) {
-          closeParen = scan;
-          break;
-        }
-        pDepth--;
-      } else {
-        seenUrlChar = true;
+        scan++;
       }
-      scan++;
     }
     if (closeParen === -1) continue;
 
@@ -1476,14 +1588,26 @@ export function rewriteLinksInMarkdown(content, rewriter) {
       let nextTarget = result.target;
       // Preserve valid YAML escaping when rewriting a wiki-link inside quoted front matter
       if (link.inFrontMatter) {
+        const fmStart = parsed.frontMatter.startOffset;
+        const fmEnd = parsed.frontMatter.endOffset;
+        const fmFirstNl = text.indexOf('\n', fmStart);
+        const fmBodyStart = fmFirstNl === -1 ? fmEnd : fmFirstNl + 1;
         const lineStart = text.lastIndexOf('\n', link.start) + 1;
         const lineEnd = text.indexOf('\n', link.start);
         const yamlLine = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd).replace(/\r$/, '');
-        const quote = detectEnclosingYamlQuote(yamlLine, link.start - lineStart);
-        if (quote === "'") {
-          nextTarget = nextTarget.replace(/'/g, "''");
-        } else if (quote === '"') {
-          nextTarget = nextTarget.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        const fmBodyLines = text.slice(fmBodyStart, fmEnd).split(/\r?\n/);
+        const targetFmLineIdx =
+          lineStart >= fmBodyStart
+            ? text.slice(fmBodyStart, lineStart).split('\n').length - 1
+            : -1;
+        const inBlockScalar = targetFmLineIdx >= 0 && isYamlLineInsideBlockScalar(fmBodyLines, targetFmLineIdx);
+        if (!inBlockScalar) {
+          const quote = detectEnclosingYamlQuote(yamlLine, link.start - lineStart);
+          if (quote === "'") {
+            nextTarget = nextTarget.replace(/'/g, "''");
+          } else if (quote === '"') {
+            nextTarget = nextTarget.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          }
         }
       }
       edits.push({

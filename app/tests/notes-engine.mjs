@@ -986,12 +986,78 @@ async function run() {
         assert.ok(tl.content.includes("\t  [[Bob's]] prose"), `Col 6 continuation after tab list marker must update: ${tl.content}`);
         assert.ok(tl.content.includes('\t    [[Old]] code'), `Col 8 indented code after tab list marker must stay untouched: ${tl.content}`);
 
-        // 5. Linear-time parse on adversarial long lines of `](` and `[](`
+        // 5. Linear-time parse on adversarial long lines of `](` and `[](` (with and without trailing `)`)
         const t1 = Date.now();
         parseMarkdown('a]('.repeat(40000));
         parseMarkdown('[]('.repeat(40000));
+        parseMarkdown('[]('.repeat(40000) + ')');
+        parseMarkdown('[]('.repeat(40000) + ')'.repeat(20000));
         const ms = Date.now() - t1;
-        assert.ok(ms < 500, `Expected linear parse <500ms on 40k a]( and [](, took ${ms}ms`);
+        assert.ok(ms < 500, `Expected linear parse <500ms on adversarial lines, took ${ms}ms`);
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('PR #115 follow-up fixes: list closed by top-level fence/1-space para, YAML block/tag/anchor scalars, quoted heading/table stray backtick', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-md115-'));
+      try {
+        await createNote(sub, { path: 'Old.md', content: '# Old\n' });
+
+        // 1a. Top-level fence after list item ends list so later 2-space fence stays protected
+        await createNote(sub, {
+          path: 'list-fence-gap.md',
+          content: '- item\n```\nx\n```\n\n  ```\necho [[Old]]\n  ```\n\nAfter [[Old]]\n',
+        });
+
+        // 1b. 1-space paragraph after blank line ends list so later 2-space fence stays protected
+        await createNote(sub, {
+          path: 'list-para-gap.md',
+          content: '- item\n\n para\n\n  ```\necho [[Old]]\n  ```\n\nAfter [[Old]]\n',
+        });
+
+        // 2. YAML plain scalar with comma+apostrophe, block scalar starting with apostrophe, and tag/anchor single quotes
+        await createNote(sub, {
+          path: 'yaml-edge.md',
+          content: [
+            '---',
+            "summary: Yes, 'twas [[Old]] night",
+            'block: |',
+            "  'tis about [[Old]]",
+            "tagged: !!str '[[Old]]'",
+            "anchored: &a '[[Old]]'",
+            '---',
+            'Body [[Old]]',
+            '',
+          ].join('\n'),
+        });
+
+        // 3. Stray backtick in quoted heading or table row must not swallow next line's link
+        await createNote(sub, {
+          path: 'quoted-heading.md',
+          content: '> # The ` key\nSee [[Old]] and `x`\n\n| col `a | b |\n| --- | --- |\n| [[Old]] | `c |\n',
+        });
+
+        await moveNoteOrFolder(sub, 'Old.md', "Bob's.md");
+
+        const lfg = await getNote(sub, 'list-fence-gap.md');
+        assert.ok(lfg.content.includes('echo [[Old]]'), `Code fence after top-level fence must stay untouched: ${lfg.content}`);
+        assert.ok(lfg.content.includes("After [[Bob's]]"), `Link after fence must update: ${lfg.content}`);
+
+        const lpg = await getNote(sub, 'list-para-gap.md');
+        assert.ok(lpg.content.includes('echo [[Old]]'), `Code fence after 1-space para must stay untouched: ${lpg.content}`);
+        assert.ok(lpg.content.includes("After [[Bob's]]"), `Link after fence must update: ${lpg.content}`);
+
+        const ye = await getNote(sub, 'yaml-edge.md');
+        assert.ok(ye.content.includes("summary: Yes, 'twas [[Bob's]] night"), `Plain comma+apostrophe YAML unchanged: ${ye.content}`);
+        assert.ok(ye.content.includes("  'tis about [[Bob's]]"), `YAML block scalar must not double apostrophe: ${ye.content}`);
+        assert.ok(ye.content.includes("tagged: !!str '[[Bob''s]]'"), `Tagged single-quoted YAML must double apostrophe: ${ye.content}`);
+        assert.ok(ye.content.includes("anchored: &a '[[Bob''s]]'"), `Anchored single-quoted YAML must double apostrophe: ${ye.content}`);
+
+        const qh = await getNote(sub, 'quoted-heading.md');
+        assert.ok(qh.content.includes("See [[Bob's]] and `x`"), `Link after quoted heading stray backtick must update: ${qh.content}`);
+        assert.ok(qh.content.includes("| [[Bob's]] | `c |"), `Link after table row stray backtick must update: ${qh.content}`);
       } finally {
         closeNoteIndex(sub);
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
