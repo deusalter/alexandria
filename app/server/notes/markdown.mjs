@@ -427,31 +427,32 @@ function matchYamlKeyValuePrefix(line) {
 }
 
 /**
- * Determine whether `lineIdx` (0-based inside the front matter body lines, excluding opening `---`)
- * falls inside a YAML block scalar (`|`, `>`, `|-`, `>-`, `|+`, `>+`, `|2`, etc.).
+ * Compute for each line in YAML front matter (`fmLines`, excluding opening `---`)
+ * whether that line falls inside a YAML block scalar (`|`, `>`, `|-`, `>-`, `|+`, `>+`, `|2`, etc.).
+ * Returns a `Uint8Array` of length `fmLines.length` with `1` for block-scalar lines.
  */
-function isYamlLineInsideBlockScalar(fmLines, targetLineIdx) {
+function computeYamlBlockScalarLines(fmLines) {
+  const flags = new Uint8Array(fmLines.length);
   let inBlock = false;
   let blockParentIndent = -1;
   let blockIndent = -1;
-  for (let i = 0; i <= targetLineIdx && i < fmLines.length; i++) {
+  for (let i = 0; i < fmLines.length; i++) {
     const line = fmLines[i];
     if (inBlock) {
       if (!line.trim()) {
-        if (i === targetLineIdx) return true;
+        flags[i] = 1;
         continue;
       }
       const indent = leadingColumns(line);
       if (indent > blockParentIndent && (blockIndent === -1 || indent >= blockIndent)) {
         if (blockIndent === -1) blockIndent = indent;
-        if (i === targetLineIdx) return true;
+        flags[i] = 1;
         continue;
       }
       inBlock = false;
       blockParentIndent = -1;
       blockIndent = -1;
     }
-    if (i === targetLineIdx) return false;
     const kv = matchYamlKeyValuePrefix(line);
     if (kv) {
       let rest = kv.rest.trim();
@@ -466,7 +467,7 @@ function isYamlLineInsideBlockScalar(fmLines, targetLineIdx) {
       }
     }
   }
-  return false;
+  return flags;
 }
 
 /**
@@ -475,7 +476,16 @@ function isYamlLineInsideBlockScalar(fmLines, targetLineIdx) {
  */
 function detectEnclosingYamlQuote(line, col) {
   const kv = matchYamlKeyValuePrefix(line);
-  const start = kv && kv.prefixLen <= col ? kv.prefixLen : 0;
+  let start = kv && kv.prefixLen <= col ? kv.prefixLen : 0;
+  if (start === 0) {
+    // Skip leading YAML sequence prefixes (`- `, `- - `) when col lies inside a
+    // quoted mapping key inside a sequence item (e.g. `- '[[Old]]': v`).
+    while (start < col) {
+      const seq = /^[ \t]*-[ \t]+/.exec(line.slice(start));
+      if (!seq || start + seq[0].length > col) break;
+      start += seq[0].length;
+    }
+  }
   let quote = null;
   let flowDepth = 0;
   let atScalarStart = true;
@@ -1639,6 +1649,33 @@ export function rewriteLinksInMarkdown(content, rewriter) {
   const text = String(content || '');
   const parsed = parseMarkdown(text);
   const edits = [];
+  let fmCache = null;
+
+  const getFrontMatterCache = () => {
+    if (fmCache) return fmCache;
+    const fmStart = parsed.frontMatter.startOffset;
+    const fmEnd = parsed.frontMatter.endOffset;
+    const fmFirstNl = text.indexOf('\n', fmStart);
+    const fmBodyStart = fmFirstNl === -1 ? fmEnd : fmFirstNl + 1;
+    const fmBodyLines = [];
+    const lineStartToIdx = new Map();
+    let pos = fmBodyStart;
+    while (pos <= fmEnd) {
+      const nl = text.indexOf('\n', pos);
+      const lineEnd = nl === -1 || nl > fmEnd ? fmEnd : nl;
+      const idx = fmBodyLines.length;
+      lineStartToIdx.set(pos, idx);
+      fmBodyLines.push(text.slice(pos, lineEnd).replace(/\r$/, ''));
+      if (nl === -1 || nl >= fmEnd) break;
+      pos = nl + 1;
+    }
+    fmCache = {
+      fmBodyLines,
+      lineStartToIdx,
+      blockFlags: computeYamlBlockScalarLines(fmBodyLines),
+    };
+    return fmCache;
+  };
 
   for (const link of parsed.links) {
     if (link.external) continue;
@@ -1654,19 +1691,14 @@ export function rewriteLinksInMarkdown(content, rewriter) {
       let nextTarget = result.target;
       // Preserve valid YAML escaping when rewriting a wiki-link inside quoted front matter
       if (link.inFrontMatter) {
-        const fmStart = parsed.frontMatter.startOffset;
-        const fmEnd = parsed.frontMatter.endOffset;
-        const fmFirstNl = text.indexOf('\n', fmStart);
-        const fmBodyStart = fmFirstNl === -1 ? fmEnd : fmFirstNl + 1;
+        const { fmBodyLines, lineStartToIdx, blockFlags } = getFrontMatterCache();
         const lineStart = text.lastIndexOf('\n', link.start) + 1;
-        const lineEnd = text.indexOf('\n', link.start);
-        const yamlLine = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd).replace(/\r$/, '');
-        const fmBodyLines = text.slice(fmBodyStart, fmEnd).split(/\r?\n/);
-        const targetFmLineIdx =
-          lineStart >= fmBodyStart
-            ? text.slice(fmBodyStart, lineStart).split('\n').length - 1
-            : -1;
-        const inBlockScalar = targetFmLineIdx >= 0 && isYamlLineInsideBlockScalar(fmBodyLines, targetFmLineIdx);
+        const targetFmLineIdx = lineStartToIdx.get(lineStart);
+        const yamlLine =
+          targetFmLineIdx !== undefined
+            ? fmBodyLines[targetFmLineIdx]
+            : text.slice(lineStart, text.indexOf('\n', link.start) === -1 ? text.length : text.indexOf('\n', link.start)).replace(/\r$/, '');
+        const inBlockScalar = targetFmLineIdx !== undefined && blockFlags[targetFmLineIdx] === 1;
         if (!inBlockScalar) {
           const quote = detectEnclosingYamlQuote(yamlLine, link.start - lineStart);
           if (quote === "'") {
