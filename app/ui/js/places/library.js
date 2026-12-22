@@ -1,10 +1,11 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
    in what order, the strip below it holds the book you chose. */
 import { A, agentName, api, defaultWork, refresh } from '../archive.js';
+import { on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { pick, toast } from '../pieces.js';
-import { openLabel, openTarget, redraw, replace } from '../router.js';
+import { chaptersOf, openLabel, openTarget, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { slot } from '../themes.js';
@@ -105,7 +106,7 @@ function inHand(w, open) {
   const mine = isManuscript(w), said = mine ? w.premise || w.synopsis : w.note, title = w.title || w.id;
   const by = mine ? joined(['Your manuscript', w.kind]) : (w.author || '') + (w.translator ? ', translated by ' + w.translator : '');
   const of = mine ? joined([w.words ? count(w.words, 'word') : '', w.chapters.length ? count(w.chapters.length, 'chapter') : ''])
-    : joined([w.yearLabel || w.year, (w.anchorTexts || []).length > 1 ? count(w.anchorTexts.length, 'chapter') : '']);
+    : joined([w.yearLabel || w.year, chaptersOf(w) > 1 ? count(chaptersOf(w), 'chapter') : '']);
   return [
     h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, by), h('h2', { class: 'lib-title' }, title), of ? h('p', { class: 'lib-of' }, of) : null),
     said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
@@ -202,6 +203,8 @@ export function mount(main, r, app) {
   const watch = new MutationObserver(tame);
   watch.observe(shelf, { childList: true, subtree: true });
 
+  const unhear = on('archive:named', hold); // the chapter you left off at has its name now
+
   // ----- keys -----
   const order = groups.flatMap(g => g.ids);
   const step = by => ctx.select(order[(order.indexOf(ctx.selected) + by + order.length) % order.length]);
@@ -216,7 +219,7 @@ export function mount(main, r, app) {
   app.onKey(['End'], () => ctx.select(order.at(-1)));
   app.onKey(['Enter'], () => ctx.open(ctx.selected));
   return {
-    destroy: () => watch.disconnect(),
+    destroy: () => { watch.disconnect(); unhear(); },
     focus: () => strip.querySelector('.primary'),
   };
 }

@@ -334,12 +334,17 @@ function contest(o) {
 
 // ---------- back to the last answer ----------
 /** Opens the last answer again, beside the words it was about if they can be found. */
-export function showLastAnswer() {
+export async function showLastAnswer() {
   const last = store.get('lastAnswer', null);
   if (!last || !last.agent) return;
   const hash = last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : '');
   if (state.route.hash !== hash) go(hash);
   closeAsk();
+  if (state.place.arriving) { // the chapter's words are still coming, and the page is drawn again when they are here
+    const { route } = state;
+    await state.place.arriving;
+    if (state.route !== route) return; // you have gone elsewhere
+  }
   const saved = (last.id && A.get(last.id)) || {}, reply = replyOf(saved) || last.reply;
   const page = marginPage(), block = page && blockIn(page.col, last.target), P = block ? page : null;
   const about = { P, quote: last.quote, block, blockId: last.target, textId: last.textId, place: last.place };

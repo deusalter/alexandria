@@ -1,7 +1,7 @@
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
-import { A, agentName, date, defaultChapter, defaultText, firstChapterOf } from './archive.js';
+import { A, agentName, canOpen, date, defaultChapter, defaultText, firstChapterOf, isChapter, known } from './archive.js';
 import { emit } from './bus.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
@@ -28,7 +28,7 @@ export const currentSurface = () => (state.route && state.route.surface) || 'lib
 
 // ---------- names ----------
 export function bookName(id) {
-  const t = id && A.get(id);
+  const t = known(id);
   if (!t) return '';
   const w = (t.workId && A.get(t.workId)) || t;
   return w.short || w.title || '';
@@ -126,7 +126,7 @@ export function startRouter({ fresh = false } = {}) {
   if (!fresh && location.hash.length < 2 && typeof last === 'string' && last.startsWith('#')) {
     const r = parse(last);
     const lists = ['human-memory', 'agent-memory', 'discovery'];
-    if (!r.arg || A.get(r.arg) || lists.includes(r.surface)) { history.replaceState(null, '', last); finer = store.get('lastPlaceState', null); }
+    if (!r.arg || canOpen(r.arg) || lists.includes(r.surface)) { history.replaceState(null, '', last); finer = store.get('lastPlaceState', null); }
   }
   const here = location.hash.length > 1 ? location.hash : '#library';
   let saved = null;
@@ -143,7 +143,7 @@ export function startRouter({ fresh = false } = {}) {
 // ---------- the text last open, and where you were in it ----------
 export function lastText(surface) {
   const saved = store.get('last.' + surface, null);
-  if (saved && A.get(saved)) return saved;
+  if (canOpen(saved)) return saved;
   return surface === 'studio' ? defaultChapter() : defaultText();
 }
 export function savedScroll(r) {
@@ -154,7 +154,9 @@ export function savedScroll(r) {
 
 // ---------- the address of a thing ----------
 /** The text of a book you were last in, or null. */
-const leftAt = w => { const t = A.get(store.get('last.' + w.id, null)); return t && t.workId === w.id ? t : null; };
+const leftAt = w => { const id = store.get('last.' + w.id, null), t = known(id); return t ? (t.workId === w.id ? t : null) : isChapter(id) ? { id } : null; };
+/** How many chapters a book has. The page need not have been given them all. */
+export const chaptersOf = w => w.chapterCount || (w.anchorTexts || []).length;
 /** Where opening a book or a manuscript goes: where you left it, or its start. */
 export function openTarget(id) {
   const w = id && A.get(id);
@@ -167,7 +169,7 @@ export function openLabel(w) {
   if (!w) return 'Open';
   if (w.id.startsWith('ms-')) return 'Write';
   const text = leftAt(w);
-  if (text) return 'Continue' + (text.label && text.label.length <= 24 && (w.anchorTexts || []).length > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
+  if (text) return 'Continue' + (text.label && text.label.length <= 24 && chaptersOf(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
   return (w.anchorTexts || []).length ? 'Read' : 'Open';
 }
 /** Where anything in the archive can be seen, by its id. */
@@ -184,6 +186,6 @@ export function hrefFor(id) {
     case 'discovery': return '#discovery/' + id;
     case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return '#agent-memory/' + x.agent + '/' + id;
     case 'summons': return x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
-    default: return null;
+    default: return isChapter(id) ? '#reader/' + id : null;
   }
 }
