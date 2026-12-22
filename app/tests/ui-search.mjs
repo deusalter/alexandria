@@ -40,6 +40,15 @@ try {
     const { hits } = await (await fetch(srv.baseUrl + '/api/search?q=perigee', { headers: srv.headers })).json();
     await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.ns'); ok(await page.evaluate(() => location.hash) === '#human-memory/n/Coast/Spring%20tides.md' && hits[0].open === '#human-memory/n/Coast/Spring%20tides.md', hits[0].open);
   });
+  await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
+    const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
+    await page.click('.ns-title'); await page.keyboard.press('Control+a'); await page.keyboard.type('King tides'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /King%20tides/.test(location.hash));
+    let r = await open('perigee'); ok(/King tides, Coast/.test(r[0]) && !/Spring/.test(r[0]), 'its old name: ' + r[0]); ok((await type('"water the pulls"')).length === 0, 'a phrase is any words'); await back();
+    await page.locator('.sheet .md-block').last().click(); await page.waitForSelector('.md-edit:focus'); await page.keyboard.press('End'); await page.keyboard.type(' Isobaric.'); await page.waitForTimeout(740); await page.keyboard.press('Escape');
+    await open('isobaric'); await waitForCondition(async () => /King tides/.test((await rows())[0] || ''), 'words just written are not found'); await back();
+    await page.click('.ns-head .nc-more'); await page.click('.mind-menu >> text=Move to the trash'); await page.waitForSelector('#toast >> text=Undo');
+    await open('perigee'); await waitForCondition(async () => !(await rows()).some((x) => /tides/.test(x)), 'it is still found'); await back();
+  });
   await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
     ok((await type('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await type('lanter ')).length === 0, 'finished');
   });

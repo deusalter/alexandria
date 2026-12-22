@@ -7,7 +7,7 @@ import { commands, keyLabel } from './commands.js';
 import { h } from './dom.js';
 import { fold, holds, marked, seek, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
-import { asRead, stem, toNote } from './mind/folders.js';
+import { asRead, isNote, stem, toNote } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
 import { choice } from './pieces.js';
 import { PLACES, go, openLabel, openTarget, parse, placeName, trail } from './router.js';
@@ -55,15 +55,22 @@ async function chapters(words, signal) {
     .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: 0 }));
   all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
-/** Your notes, those called so before those that say so. */
+/** Your notes, those called so before those that say so, and files that are no notes after them. */
 async function notes(words, signal) {
-  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(words.replace(/"/g, ' ').trim()), null, signal ? { signal } : {});
-  const all = some.map(n => ({ group: 'notes', name: n.title || stem(n.path), under: n.folder, hash: toNote(n.path), note: n.path, you: true, text: paras(asRead(n.match ? n.match.text : n.opening || '')), line: n.match ? asRead(n.match.text) : '', rank: n.match ? 2 : 1 }));
+  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(words.includes('"') ? asQuery(words) : words.trim()), null, signal ? { signal } : {});
+  const loose = termsOf(words).map(t => ({ ...t, whole: false }));
+  const all = some.map(n => {
+    const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || holds(fold(name), loose), said = asRead(n.match ? n.match.text : n.opening || '');
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: mine ? (called ? 1 : 2) : 3 };
+  });
   all.more = total > all.length; return all;
 }
 /** A note as it is on its page, from the first part that says it. Its links are words here. */
 async function readNote(x) {
-  const src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front'), at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
+  const by = terms, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
+  if (by !== terms) return; // you ask for something else by now
+  if (all[0]?.kind === 'head' && fold(asRead(src.slice(all[0].start, all[0].end))).trim() === fold(x.name).trim()) all.shift(); // its name stands above it
+  const at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
   for (const n of said) n.replaceWith(...text(n.data));
@@ -266,3 +273,5 @@ host.addEventListener('keydown', e => {
 });
 // What is in the archive changed: it is gathered again when it is next asked.
 on('archive:changed', () => { cancelAsking(); things = null; asked.clear(); if (searching()) look(); });
+// So did your notes, maybe by the last words you wrote before you came here: an Enter already pressed still counts.
+on('notes:changed', () => { const enter = wanted; cancelAsking(); things = null; asked.clear(); if (searching()) { look(false); wanted = enter; } });

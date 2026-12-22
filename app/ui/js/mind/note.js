@@ -1,5 +1,6 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { api } from '../archive.js';
+import { emit } from '../bus.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
@@ -210,6 +211,7 @@ export async function note(P, at) {
   }
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
+    emit('notes:changed');
     n.embeds = now.embeds || n.embeds;
     learned(now.outgoingLinks || []);
     for (const x of body.el.querySelectorAll('a[data-to]')) {

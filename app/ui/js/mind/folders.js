@@ -1,6 +1,6 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
 import { A, api } from '../archive.js';
-import { on } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
@@ -30,7 +30,11 @@ export const setOpen = P => (openPage = P);
 
 const levels = new Map(); // folder → what is in it, as last read
 /** One folder has changed, or any of them may have. */
-export const forget = folder => (folder == null ? levels.clear() : levels.delete(folder));
+export const forget = folder => {
+  if (folder == null) levels.clear();
+  else levels.delete(folder);
+  emit('notes:changed'); // Search asks again
+};
 let moving = null,
   sought = '';
 let movingFolder = false;
