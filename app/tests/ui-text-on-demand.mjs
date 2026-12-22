@@ -104,6 +104,9 @@ try {
   });
 
   await check('changing the light while a chapter is on its way still puts you back where you were', async () => {
+    // The checks before this one leave the page at the top, or at 900 again: it starts from 900 here.
+    await waitForCondition(() => inPage(() => { const s = document.querySelector('#main .scroller'); if (Math.round(s.scrollTop) === 900) return true; s.scrollTop = 900; return false; }), 'Never scrolled');
+    await page.waitForTimeout(300); // a place is remembered 250 ms after the scrolling stops
     await remembered('scroll.' + two, 900);
     const letGo = await hold(two);
     await start('#reader/' + two);
