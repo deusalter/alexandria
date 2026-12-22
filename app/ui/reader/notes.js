@@ -5,19 +5,31 @@ import { SHY } from './hyphenate.js';
 import { makeKeep } from './keep.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt } from './offsets.js';
 
-const EDIT = '[contenteditable], input, textarea, select';
+const EDIT = '[contenteditable], input, textarea, select', AGAIN = [3000, 8000, 20000, 60000];
+// What the archive said when it refused, in front of what became of the words.
+const why = (e, then) => { const said = String(e?.message || '').replace(/\s*Your changes were not saved.*$/s, ''); return said && !/^Request failed/.test(said) ? said + ' ' + then : then; };
 
-// o: { host, flow(), ctx, say(text, act), hush() }
+// o: { host, flow(), ctx, say(text, act), hush() }. While `trouble` is not null there are words the archive does not have, and hush() shows it again.
 export function makeNotes(o) {
   const { host, ctx } = o, flow = () => o.flow(), P = () => flow().active;
   const fresh = () => 'draft-' + Date.now().toString(36) + (++drafts).toString(36);   // never one that a kept note has already
-  let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map(), removed = [];   // unsent: notes with letters that are not on their way yet
+  let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map(), removed = [], failed = new Map();   // unsent: notes with letters that are not on their way yet
   const on = (el, type, fn, opt) => { el.addEventListener(type, fn, opt); off.push(() => el.removeEventListener(type, fn, opt)); };
+
+  // ---- what the archive would not take: it is said until it has them, and tried again by itself ----
+  let behind = 0, again = 0, tries = 0;   // behind: words that another window left, which could not be sent either
+  function refused(m, e, more) { failed.set(m, { e, more }); later(); }
+  function later() { if (dead) return; clearTimeout(again); again = setTimeout(retry, AGAIN[Math.min(tries++, AGAIN.length - 1)]); o.hush(true); }
+  function taken(m) { if (failed.delete(m)) rest(); }
+  function rest() { if (failed.size || dead) return; if (behind) { recover(); return; } clearTimeout(again); again = 0; tries = 0; o.hush(true); }
+  function retry() { clearTimeout(again); again = 0; if (dead) return; for (const f of [...failed.values()]) f.more(); if (behind) recover(); }
+  const trouble = () => { const n = failed.size, e = [...failed.values()].at(-1)?.e; return n ? why(e, n > 1 ? n + ' of your notes could not be saved. They are still here.' : 'Your note could not be saved. It is still here.') : behind > 1 ? behind + ' of your notes are not in the archive yet.' : behind ? 'A note of yours is not in the archive yet.' : null; };
+  on(window, 'online', () => { if (failed.size || behind) retry(); });
 
   // ---- one note in the margin ----
   function item(page, m) {
     const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`);
-    const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', spellcheck: 'true' }, m.note);
+    const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', dir: 'auto', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', spellcheck: 'true' }, m.note);
     const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, h('button', { type: 'button', onclick: () => remove(page, m) }, 'Remove')));
     const it = { el, find, anchor: find(), last: () => [...page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`)].at(-1), block: m.block, kind: 'yours', id: m.id };
     const lit = (yes) => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`).forEach((x) => x.classList.toggle('lit', yes));
@@ -31,7 +43,7 @@ export function makeNotes(o) {
       const baseRev = m.baseRev || m.rev;
       if (now().trim() || m.conflict) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now(), ...(baseRev ? { rev: baseRev } : {}), ...(m.conflict ? { conflict: true } : {}) }, m._keepKey);
       else { safe.drop(m.id, m._keepKey); m._keepKey = null; }
-      flow().settle(page);
+      if (Math.abs(el.getBoundingClientRect().height - it._h) > .5) flow().settle(page);   // it has a line more, or fewer: the others make room
     });
     words.addEventListener('focus', () => { it.open = true; lit(true); flow().settle(page); });
     words.addEventListener('blur', async () => { it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
@@ -71,8 +83,7 @@ export function makeNotes(o) {
         m.note = text; m.baseRev = null; m._words?.removeAttribute('data-unsaved'); clearConflict(m); kept(page, m, was, text);
       } catch (e) {
         if (e.status === 409 && e.data?.annotation) { showConflict(page, m, e.data.annotation); return; }
-        m._words?.setAttribute('data-unsaved', '');
-        o.say('Your note could not be saved. It is still here.', { word: 'Try again', fn: () => save(page, m, m._words.innerText.replace(/\n$/, ''), true) });
+        m._words?.setAttribute('data-unsaved', ''); refused(m, e, () => save(page, m, m._words.innerText.replace(/\n$/, ''), document.activeElement !== m._words));
       }
     }));
     return m.chain;
@@ -83,7 +94,7 @@ export function makeNotes(o) {
     if (!m.conflict) m.baseRev = m.baseRev || m.rev || null;
     m.note = cur.note || ''; m.rev = cur.rev || null; memory(m, { note: m.note, kind: cur.kind, rev: m.rev });
     const hostEl = m._words?.parentElement; if (!hostEl) return;
-    clearConflict(m); m.conflict = true; m._words.setAttribute('data-unsaved', '');
+    clearConflict(m); m.conflict = true; taken(m); m._words.setAttribute('data-unsaved', '');
     const mineNow = opts.mine !== undefined ? opts.mine : (m._words.isConnected ? m._words.innerText.replace(/\n$/, '') : m._words.textContent);
     m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: mineNow, ...(m.baseRev ? { rev: m.baseRev } : {}), conflict: true }, m._keepKey);
     const useNewer = () => { m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id, m._keepKey); m._keepKey = null; if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
@@ -95,7 +106,7 @@ export function makeNotes(o) {
       if (!mine.trim()) return useNewer();
       const extra = { id: fresh(), draft: true, note: '', block: m.block, start: m.start, end: m.end, quote: m.quote };
       add(page, extra);
-      try { await create(page, extra, mine); } catch { choosing = false; discard(page, extra); o.say('Your note could not be saved. It is still here.'); return; }
+      try { await create(page, extra, mine); } catch (e) { choosing = false; discard(page, extra); o.say(why(e, 'Your note could not be saved. It is still here.')); return; }
       flow().add(page, 'right', item(page, extra)); useNewer();
     };
     const replaceMine = () => { m.baseRev = null; clearConflict(m); save(page, m, m._words.innerText.replace(/\n$/, ''), true); };
@@ -110,7 +121,7 @@ export function makeNotes(o) {
     flow().settle(page);
   }
   // The archive has them. What was typed meanwhile is still only here.
-  function kept(page, m, was, saved) { safe.drop(was, m._keepKey); m._keepKey = null; if (m.gone) { safe.drop(m.id); return; } const now = m._words?.innerText.replace(/\n$/, ''); if (now?.trim() && now !== saved) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now, ...(m.rev ? { rev: m.rev } : {}) }); }
+  function kept(page, m, was, saved) { taken(m); m._words?.removeAttribute('data-unsaved'); safe.drop(was, m._keepKey); m._keepKey = null; if (m.gone) { safe.drop(m.id); return; } const now = m._words?.innerText.replace(/\n$/, ''); if (now?.trim() && now !== saved) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now, ...(m.rev ? { rev: m.rev } : {}) }); }
   const url = (m) => '/api/annotations/' + encodeURIComponent(m.id);
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
   async function create(page, m, note) {
@@ -129,7 +140,7 @@ export function makeNotes(o) {
     page.col?.querySelectorAll(`mark[data-a~="${CSS.escape(was)}"]`).forEach((x) => { x.dataset.a = x.dataset.a.split(' ').map((y) => y === was ? id : y).join(' '); });
     for (const it of page.items?.right || []) if (it.id === was) { it.id = id; it.el.dataset.a = id; }
   }
-  const drop = (page, m) => { safe.drop(m.id, m._keepKey); m._keepKey = null; unsent.delete(m); const it = page.items.right.find((x) => x.id === m.id); if (it) flow().drop(page, it.el); flow().replaceBlock(page, m.block); flow().settle(page); };
+  const drop = (page, m) => { taken(m); safe.drop(m.id, m._keepKey); m._keepKey = null; unsent.delete(m); const it = page.items.right.find((x) => x.id === m.id); if (it) flow().drop(page, it.el); flow().replaceBlock(page, m.block); flow().settle(page); };
   function discard(page, m) { m.gone = true; page.chapter.marks = page.chapter.marks.filter((x) => x !== m); drop(page, m); }
 
   async function restore(entry) {
@@ -206,7 +217,7 @@ export function makeNotes(o) {
         m.gone = false;
         if (e.status === 409 && e.data?.annotation) { const cur = e.data.annotation; m.note = cur.note || ''; m.rev = cur.rev || null; memory(m, cur); }
         page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (m.note || note) flow().add(page, 'right', item(page, m)); flow().settle(page);
-        o.say(e.status === 409 ? 'This note changed elsewhere. The newer version is shown.' : 'It could not be removed.'); return;
+        o.say(e.status === 409 ? 'This note changed elsewhere. The newer version is shown.' : why(e, 'It could not be removed.')); return;
       }
       if (entry && !entry.done) o.say(note ? 'Note removed.' : 'Mark removed.', { word: 'Undo', fn: () => restore(entry) });
     })();
@@ -224,7 +235,7 @@ export function makeNotes(o) {
     if (!sel) return; getSelection().removeAllRanges(); hide();
     const made = [];
     for (const part of sel.parts) { const page = pageOf(part.el); if (same(page, part)) continue; const m = make(page, part); made.push([page, m]); flow().settle(page); }
-    try { for (const [page, m] of made) await create(page, m, ''); } catch (e) { made.forEach(([page, m]) => m.draft && discard(page, m)); o.say('The mark could not be saved.'); }
+    try { for (const [page, m] of made) await create(page, m, ''); } catch (e) { made.forEach(([page, m]) => m.draft && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
   }
   function note(sel = current()) {
     if (!sel) return; const part = sel.parts[0], page = pageOf(part.el); getSelection().removeAllRanges(); hide();
@@ -306,34 +317,34 @@ export function makeNotes(o) {
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
   return { items, mark, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
-    get held() { return held; }, get showing() { return !bar.hidden; },
-    // What was left behind by a closed window goes into the archive, and stands on its page.
-    async recover() {
-      const { done, refused } = await safe.recover(); if (refused && !dead) o.say(refused > 1 ? `${refused} of your notes are not in the archive yet.` : 'A note of yours is not in the archive yet.', { word: 'Try again', fn: () => this.recover() });
-      if (refused) ctx.unsaved?.();
-      for (const a of done) {
-        const page = !dead && flow().pageOf?.(a.textId); if (!page) continue;
-        if (a.conflict) {
-          const m = (page.chapter.marks || []).find((x) => x.id === a.id); if (!m) continue;
-          if (m.conflict) {
-            m.note = a.current.note || ''; m.rev = a.current.rev || null; memory(m, { note: m.note, kind: a.current.kind, rev: m.rev });
-            const body = m._words?.parentElement?.querySelector('.nc-body');
-            if (body) body.textContent = m.note || '(emptied)';
-            flow().settle(page);
-            continue;
-          }
-          if (!m._words) flow().add(page, 'right', item(page, m));
-          m._keepKey = a.key || m._keepKey;
-          m.baseRev = a.rev || m.rev || null; m._words.textContent = a.note;
-          showConflict(page, m, a.current, { mine: a.note });
+    get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, retry, recover,
+    destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
+
+  // What was left behind by a closed window goes into the archive, and stands on its page.
+  async function recover() {
+    const { done, refused: n } = await safe.recover(); const had = behind; behind = n; if (n) { ctx.unsaved?.(); later(); } else if (had) rest();
+    for (const a of done) {
+      const page = !dead && flow().pageOf?.(a.textId); if (!page) continue;
+      if (a.conflict) {
+        const m = (page.chapter.marks || []).find((x) => x.id === a.id); if (!m) continue;
+        if (m.conflict) {
+          m.note = a.current.note || ''; m.rev = a.current.rev || null; memory(m, { note: m.note, kind: a.current.kind, rev: m.rev });
+          const body = m._words?.parentElement?.querySelector('.nc-body');
+          if (body) body.textContent = m.note || '(emptied)';
+          flow().settle(page);
           continue;
         }
-        const m = (page.chapter.marks || []).find((x) => x.id === a.id);
-        if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date, rev: a.rev || null }); flow().add(page, 'right', item(page, n)); }
-        else if (m.conflict) { m.note = a.note; m.rev = a.rev || m.rev; m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); save(page, m, m._words.innerText.replace(/\n$/, ''), true); }   // it was no longer so
-        else if (m._words !== document.activeElement) { m.note = a.note; m.rev = a.rev || m.rev; if (m._words) m._words.textContent = a.note; else flow().add(page, 'right', item(page, m)); }
-        flow().settle(page);
+        if (!m._words) flow().add(page, 'right', item(page, m));
+        m._keepKey = a.key || m._keepKey;
+        m.baseRev = a.rev || m.rev || null; m._words.textContent = a.note;
+        showConflict(page, m, a.current, { mine: a.note });
+        continue;
       }
-    },
-    destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
+      const m = (page.chapter.marks || []).find((x) => x.id === a.id);
+      if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date, rev: a.rev || null }); flow().add(page, 'right', item(page, n)); }
+      else if (m.conflict) { m.note = a.note; m.rev = a.rev || m.rev; m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); save(page, m, m._words.innerText.replace(/\n$/, ''), true); }   // it was no longer so
+      else if (m._words !== document.activeElement) { m.note = a.note; m.rev = a.rev || m.rev; if (m._words) m._words.textContent = a.note; else flow().add(page, 'right', item(page, m)); }
+      flow().settle(page);
+    }
+  }
 }
