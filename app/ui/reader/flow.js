@@ -220,11 +220,12 @@ export function makeFlow(scroller, o) {
   function reveal(P, range, { top = .28 } = {}) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.getClientRects?.()[0] || r;
     if (type.turned) { const c = P.col.getBoundingClientRect(); const from = rtl(P) ? c.right - first.right - P.col.scrollLeft : first.left - c.left + P.col.scrollLeft; sheet = clamp(Math.floor((from + 2) / stride()), 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); }
-    else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; }
+    else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) still = scroller.scrollTop; }   // set again while held: held where it is now
     if (P === active) know(); tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top } = {}) {
     const move = ++moving; arrive(); const P = await open(id); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
+    const momentum = wheeling || carrying; endCarry();
     const switched = !type.turned && !P.page.isConnected;
     if (switched) { for (const [, Q] of pages) Q.page?.remove(); scroller.append(P.page); dress(P); }
     active = null; setActive(P);
@@ -232,9 +233,8 @@ export function makeFlow(scroller, o) {
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
     hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at });
-    if (switched && wheeling) {
+    if (switched && momentum) {
       carrying = true;
-      clearTimeout(carryTimer);
       carryTimer = setTimeout(() => { carrying = false; wheeling = false; clearTimeout(wheelTimer); }, 800);
     }
     tell(); return P;
@@ -279,11 +279,12 @@ export function makeFlow(scroller, o) {
   // The place is read before the setting changes: a turned page is measured differently from a scrolled one.
   function setType(next, given) { arrive(); const p = given || (active && place()); type = { ...type, ...next }; reflow(p); }
 
-  // Wheel momentum started on a chapter you are leaving must not drag the chapter you jumped to off its passage.
+  // Wheel momentum started on a chapter you are leaving must not drag the chapter you jumped to off its passage. The browser
+  // may say the jump's own scroll has ended before the last of it arrives, so only time or your own hand ends the holding.
   let wheeling = false, wheelTimer = 0, carrying = false, carryTimer = 0;
   const endCarry = () => { carrying = false; clearTimeout(carryTimer); };
   const onWheel = () => { if (carrying) endCarry(); wheeling = true; clearTimeout(wheelTimer); wheelTimer = setTimeout(() => { wheeling = false; }, 3000); };
-  const onScrollEnd = () => { wheeling = false; clearTimeout(wheelTimer); if (carrying && !strayed()) endCarry(); };
+  const onScrollEnd = () => { wheeling = false; clearTimeout(wheelTimer); };
   scroller.addEventListener('wheel', onWheel, { passive: true });
   scroller.addEventListener('scrollend', onScrollEnd, { passive: true });
   for (const ev of ['pointerdown', 'touchstart']) scroller.addEventListener(ev, endCarry, { passive: true });
