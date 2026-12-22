@@ -8,6 +8,8 @@ import { loadArchive } from '../server/archive.mjs';
 import { createAnnotation, createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { validateDirectives } from '../server/vocab/validate.mjs';
 import { buildArchiveRefIndex, loadArchiveRefIndex, buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
+import { setExclusion, listOutbound } from '../server/memory/index.mjs';
+import { buildConversationPrompt } from '../server/agents/prompt.mjs';
 import {
   setAgentRunner,
   resetAgentRunner,
@@ -622,6 +624,166 @@ async function main() {
       const idx = buildArchiveRefIndex({ works: [], texts: [], manuscripts: [], annotations: [], memories: [] });
       assert.equal(idx.has('w-anything'), false);
       assert.equal(idx.checkSpan('t-anything:1').ok, false);
+    });
+
+    await check('Unified verbs: library.order (title/year), library.pull (validated ids), list.arrange (notes/questions/sources + query), thread.follow & desk.set with book chapters', () => {
+      const orderRes = validateDirectives(
+        [
+          { verb: 'library.order', target: { surface: 'library' }, params: { by: 'year' }, why: 'Order by year.' },
+          { verb: 'library.order', target: { surface: 'library' }, params: { by: 'title' }, why: 'Order by title.' },
+        ],
+        { scope: 'shell', agent: 'codex', archiveIndex }
+      );
+      assert.equal(orderRes.ok, true);
+      assert.equal(orderRes.valid.length, 2);
+
+      const pullRes = validateDirectives(
+        [
+          {
+            verb: 'library.pull',
+            target: { surface: 'library' },
+            params: { ids: ['w-moby-dick', 'w-nonexistent'], label: 'Sea voyages' },
+            why: 'Pull sea works.',
+          },
+        ],
+        { scope: 'shell', agent: 'claude', archiveIndex }
+      );
+      assert.equal(pullRes.valid.length, 1);
+      assert.deepEqual(pullRes.valid[0].params.ids, ['w-moby-dick']);
+      assert.ok(pullRes.refused.some((r) => /w-nonexistent/.test(r.reason)));
+
+      const listRes = validateDirectives(
+        [
+          {
+            verb: 'list.arrange',
+            target: { surface: 'notes' },
+            params: { view: 'folders', folder: 'essays', query: 'solitude', order: 'chronological' },
+            why: 'Show solitude notes oldest first.',
+          },
+          {
+            verb: 'list.arrange',
+            target: { surface: 'questions' },
+            params: { filter: 'open', order: 'recent', query: 'craft' },
+            why: 'Focus open questions on craft.',
+          },
+          {
+            verb: 'list.arrange',
+            target: { surface: 'sources' },
+            params: { filter: 'unfinished', order: 'year' },
+            why: 'Show unfinished sources by year.',
+          },
+        ],
+        { scope: 'shell', agent: 'antigravity', archiveIndex }
+      );
+      assert.equal(listRes.ok, true, `Refused: ${JSON.stringify(listRes.refused)}`);
+      assert.equal(listRes.valid.length, 3);
+
+      // thread.follow accepts book chapter (text) refs for "chapters where the argument turns"
+      const chapterThread = validateDirectives(
+        [
+          {
+            verb: 'thread.follow',
+            target: { surface: 'reader' },
+            params: {
+              title: 'Turning chapters',
+              stops: [
+                { ref: 't-walden-and-on-the-duty-of-civil-disobedience-2', why: 'First turn.' },
+                { ref: 't-frankenstein-1', why: 'Second turn.' },
+                { ref: 't-moby-dick-pre-2', why: 'Third turn.' },
+              ],
+            },
+            why: 'Trace three turning chapters.',
+          },
+        ],
+        { scope: 'shell', agent: 'claude', archiveIndex }
+      );
+      assert.equal(chapterThread.ok, true, `Refused: ${JSON.stringify(chapterThread.refused)}`);
+
+      // desk.set accepts a book chapter (text) as well as a manuscript chapter, still refusing whole works.
+      const bookDesk = validateDirectives(
+        [
+          {
+            verb: 'desk.set',
+            target: { surface: 'reader' },
+            params: {
+              chapter: 't-walden-and-on-the-duty-of-civil-disobedience-2',
+              beside: ['a-001'],
+            },
+            why: 'Put note beside Walden chapter.',
+          },
+          {
+            verb: 'desk.set',
+            target: { surface: 'reader' },
+            params: {
+              chapter: 'w-moby-dick',
+              beside: ['a-001'],
+            },
+            why: 'Whole work should still be refused.',
+          },
+        ],
+        { scope: 'shell', agent: 'claude', archiveIndex }
+      );
+      assert.equal(bookDesk.valid.length, 1);
+      assert.equal(bookDesk.valid[0].params.chapter, 't-walden-and-on-the-duty-of-civil-disobedience-2');
+      assert.ok(bookDesk.refused.some((r) => /w-moby-dick/.test(r.reason)));
+    });
+
+    await check('Partial supportedVerbs hides unadvertised archive verbs, and /api/arrange sanitizes excluded openText and logs outbound', async () => {
+      await setExclusion(tempArchive, 'w-frankenstein', true, { kind: 'work', label: 'Frankenstein' });
+      let seenPrompt = '';
+      setAgentRunner(async ({ prompt }) => {
+        seenPrompt = prompt;
+        return JSON.stringify({
+          say: 'Ordered by author.',
+          do: [{ verb: 'library.order', target: { surface: 'library' }, params: { by: 'author' }, why: 'Order by author.' }],
+        });
+      });
+
+      const res = await postArrange(
+        baseUrl,
+        {
+          agent: 'claude',
+          request: 'Order my library by author.',
+          place: 'library',
+          state: {
+            theme: 'mordant',
+            supportedVerbs: ['library.group'],
+            openText: { id: 't-frankenstein-1', workId: 'w-frankenstein', title: 'Letter 1', workTitle: 'Frankenstein' },
+            lastOpen: { book: { id: 'w-frankenstein', title: 'Frankenstein' } },
+          },
+        },
+        started.token
+      );
+      assert.equal(res.status, 200);
+      assert.ok(seenPrompt.includes('library.group'), 'Advertised verb must be present');
+      assert.ok(!seenPrompt.includes('passages.gather'), 'Unadvertised archive verb must be absent');
+      assert.ok(!seenPrompt.includes('gather passages side by side'), 'Description must not advertise unadvertised verbs');
+      assert.ok(!seenPrompt.includes('w-frankenstein'), 'Excluded openText/lastOpen must not leak into prompt');
+
+      const outbound = await listOutbound(tempArchive, { limit: 10 });
+      const arrangeLog = outbound.find((e) => e.purpose === 'arrange');
+      assert.ok(arrangeLog, 'Expected arrange outbound disclosure entry in privacy/outbound.jsonl');
+      assert.ok(arrangeLog.excluded.some((x) => /frankenstein/i.test(x.ref || x.label || '')), 'Expected excluded item noted');
+    });
+
+    await check('buildConversationPrompt includes compact graph vocabulary and live motifs on graph place', () => {
+      const prompt = buildConversationPrompt({
+        agent: 'codex',
+        prompt: 'Make it look like a winter sky.',
+        place: 'graph',
+        graph: 'murmuration',
+        allowRearrange: true,
+        state: {
+          theme: 'mordant',
+          light: 'day',
+          motifs: ['Solitude', 'Harbor Trade'],
+          lastOpen: { manuscript: { id: 'ms-field-notes', title: 'Field Notes' } },
+        },
+      });
+      assert.ok(prompt.includes('Solitude'), 'Must include live motif name');
+      assert.ok(prompt.includes('"frost"'), 'Must include murmuration graph light enum values');
+      assert.ok(prompt.includes('Field Notes'), 'Must include lastOpen state');
+      assert.ok(prompt.includes('OMIT the ```alexandria-actions block'), 'Must include words-vs-rearrange rule');
     });
   } finally {
     resetAgentRunner();

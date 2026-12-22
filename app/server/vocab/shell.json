@@ -137,8 +137,11 @@
                   "reader",
                   "studio",
                   "human-memory",
+                  "notes",
                   "agent-memory",
                   "discovery",
+                  "questions",
+                  "sources",
                   "graph"
                 ],
                 "description": "Optional surface context (typically 'reader' or 'studio')."
@@ -205,8 +208,11 @@
                   "reader",
                   "studio",
                   "human-memory",
+                  "notes",
                   "agent-memory",
                   "discovery",
+                  "questions",
+                  "sources",
                   "graph"
                 ],
                 "description": "Optional surface context (e.g. 'reader' for notes/glosses, 'studio' for chapters)."
@@ -311,13 +317,13 @@
         "by": {
           "type": "enum",
           "required": true,
-          "values": ["acquired", "author", "marked"],
-          "description": "Shelf ordering: by when acquired, author, or most marked."
+          "values": ["acquired", "author", "title", "year", "marked"],
+          "description": "Shelf ordering: as acquired, by author, by title, by year, or most marked first."
         }
       }
     },
     "library.pull": {
-      "description": "Pull forward books and manuscripts in the Library matching a subject or question, or clear an active pulled set.",
+      "description": "Pull forward books and manuscripts in the Library matching a subject, question, or explicit work/manuscript ids, or clear an active pulled set.",
       "targets": {
         "allowNull": true,
         "allowEmptyObject": true,
@@ -340,7 +346,22 @@
         "query": {
           "type": "string",
           "nonEmpty": true,
-          "description": "Non-empty subject, motif, or question to pull matching works forward (required unless clear is true)."
+          "description": "Non-empty subject, motif, or question to pull matching works forward."
+        },
+        "ids": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Explicit real work or manuscript ids to pull forward.",
+          "items": {
+            "type": "string",
+            "nonEmpty": true
+          }
+        },
+        "label": {
+          "type": "string",
+          "nonEmpty": true,
+          "maxLength": 80,
+          "description": "Optional short label for the pulled set (under 80 characters)."
         },
         "clear": {
           "type": "boolean",
@@ -349,7 +370,7 @@
       }
     },
     "list.arrange": {
-      "description": "Arrange the active list, agent filter, group filter, or sort order on human-memory (the person's journal), Agents' memory, or Discoveries.",
+      "description": "Arrange the active list, view, filter, query, or sort order on Notes (human-memory/notes), Agents' memory, Discoveries, Questions, or Sources.",
       "targets": {
         "description": "Object specifying which list surface to arrange.",
         "shapes": [
@@ -358,7 +379,7 @@
               "surface": {
                 "type": "enum",
                 "required": true,
-                "values": ["human-memory", "agent-memory", "discovery"],
+                "values": ["human-memory", "notes", "agent-memory", "discovery", "questions", "sources"],
                 "description": "Target list surface."
               }
             }
@@ -374,12 +395,59 @@
               "list": {
                 "type": "enum",
                 "values": ["entries", "notes"],
-                "description": "Show Journals/letters/conversations ('entries') or the notes in books ('notes')."
+                "description": "Show your daybook/entries ('entries') or notes beside books ('notes')."
+              },
+              "view": {
+                "type": "enum",
+                "values": ["daybook", "folders", "all"],
+                "description": "Show the daybook, folders, or all notes."
+              },
+              "folder": {
+                "type": "string",
+                "maxLength": 160,
+                "description": "Optional folder relative path to focus inside Notes (empty string for root)."
+              },
+              "query": {
+                "type": "string",
+                "nonEmpty": true,
+                "maxLength": 120,
+                "description": "Optional search or topic filter across your notes and daybook."
               },
               "order": {
                 "type": "enum",
-                "values": ["chronological", "reverse", "kind", "count", "title"],
-                "description": "Sort order for human-memory (the person's journal)."
+                "values": ["chronological", "reverse", "kind", "count", "title", "updated"],
+                "description": "Sort order for Notes (chronological = oldest first, reverse = newest first)."
+              }
+            }
+          },
+          "notes": {
+            "requiresAnyParam": true,
+            "params": {
+              "list": {
+                "type": "enum",
+                "values": ["entries", "notes"],
+                "description": "Show your daybook/entries ('entries') or notes beside books ('notes')."
+              },
+              "view": {
+                "type": "enum",
+                "values": ["daybook", "folders", "all"],
+                "description": "Show the daybook, folders, or all notes."
+              },
+              "folder": {
+                "type": "string",
+                "maxLength": 160,
+                "description": "Optional folder relative path to focus inside Notes (empty string for root)."
+              },
+              "query": {
+                "type": "string",
+                "nonEmpty": true,
+                "maxLength": 120,
+                "description": "Optional search or topic filter across your notes and daybook."
+              },
+              "order": {
+                "type": "enum",
+                "values": ["chronological", "reverse", "kind", "count", "title", "updated"],
+                "description": "Sort order for Notes (chronological = oldest first, reverse = newest first)."
               }
             }
           },
@@ -400,6 +468,12 @@
                 "type": "enum",
                 "values": ["default", "confidence", "recent"],
                 "description": "Sort order for Agents' memory."
+              },
+              "query": {
+                "type": "string",
+                "nonEmpty": true,
+                "maxLength": 120,
+                "description": "Optional topic or text filter on claims."
               }
             }
           },
@@ -415,6 +489,54 @@
                 "type": "enum",
                 "values": ["status", "strength", "recent", "agent"],
                 "description": "Sort order for Discoveries."
+              },
+              "query": {
+                "type": "string",
+                "nonEmpty": true,
+                "maxLength": 120,
+                "description": "Optional topic or book filter on discoveries."
+              }
+            }
+          },
+          "questions": {
+            "requiresAnyParam": true,
+            "params": {
+              "filter": {
+                "type": "enum",
+                "values": ["all", "open", "answered"],
+                "description": "Filter Questions by status."
+              },
+              "order": {
+                "type": "enum",
+                "values": ["recent", "title"],
+                "description": "Sort order for Questions."
+              },
+              "query": {
+                "type": "string",
+                "nonEmpty": true,
+                "maxLength": 120,
+                "description": "Optional text filter on questions and claims."
+              }
+            }
+          },
+          "sources": {
+            "requiresAnyParam": true,
+            "params": {
+              "filter": {
+                "type": "enum",
+                "values": ["all", "cited", "unfinished"],
+                "description": "Filter Sources to all, cited in the piece, or unfinished records missing details."
+              },
+              "order": {
+                "type": "enum",
+                "values": ["cited", "author", "year", "title"],
+                "description": "Sort order for Sources."
+              },
+              "query": {
+                "type": "string",
+                "nonEmpty": true,
+                "maxLength": 120,
+                "description": "Optional author, title, or keyword filter on sources."
               }
             }
           }
@@ -497,7 +619,7 @@
       }
     },
     "passages.gather": {
-      "description": "Lay 2 to 6 real passages side by side on one reading spread.",
+      "description": "Lay 2 to 6 real passages, book notes, linked notes, or memories side by side on one reading spread.",
       "targets": {
         "allowNull": true,
         "allowEmptyObject": true,
@@ -507,7 +629,7 @@
               "surface": {
                 "type": "enum",
                 "required": false,
-                "values": ["reader", "studio", "library", "human-memory", "agent-memory", "discovery", "graph"]
+                "values": ["reader", "studio", "library", "human-memory", "notes", "agent-memory", "discovery", "questions", "sources", "graph"]
               }
             }
           }
@@ -560,7 +682,7 @@
       }
     },
     "thread.follow": {
-      "description": "Trace one idea or character across 3 to 24 real passages in order, each stop opening the real page.",
+      "description": "Trace one idea, argument, or subject across 3 to 24 real chapters, passages, notes, or memories in order, each stop opening the real page.",
       "targets": {
         "allowNull": true,
         "allowEmptyObject": true,
@@ -570,7 +692,7 @@
               "surface": {
                 "type": "enum",
                 "required": false,
-                "values": ["reader", "studio", "library", "human-memory", "agent-memory", "discovery", "graph"]
+                "values": ["reader", "studio", "library", "human-memory", "notes", "agent-memory", "discovery", "questions", "sources", "graph"]
               }
             }
           }
@@ -599,7 +721,7 @@
                 "type": "string",
                 "required": true,
                 "nonEmpty": true,
-                "description": "Existing block, passage, footnote, chapter, note, or memory ref for this stop."
+                "description": "Existing book chapter (text), block, passage, footnote, manuscript chapter, note, linked note, or memory ref for this stop."
               },
               "start": {
                 "type": "number",
@@ -724,7 +846,7 @@
       }
     },
     "desk.set": {
-      "description": "Set the writing desk around a draft chapter with 1 to 5 real notes, passages, or memories open beside it.",
+      "description": "Set a chapter (draft or book chapter) with 1 to 5 real notes, passages, blocks, or memories open beside it.",
       "targets": {
         "allowNull": true,
         "allowEmptyObject": true,
@@ -734,26 +856,26 @@
               "surface": {
                 "type": "enum",
                 "required": false,
-                "values": ["studio"]
+                "values": ["studio", "reader"]
               }
             }
           }
         ],
-        "description": "Optional { surface: 'studio' }, empty object, or null."
+        "description": "Optional { surface: 'studio' | 'reader' }, empty object, or null."
       },
       "params": {
         "chapter": {
           "type": "string",
           "required": true,
           "nonEmpty": true,
-          "description": "Existing manuscript chapter id to open on the desk."
+          "description": "Existing manuscript chapter id or book chapter (text) id to open with reference material beside it."
         },
         "beside": {
           "type": "array",
           "required": true,
           "minItems": 1,
           "maxItems": 5,
-          "description": "1 to 5 real archive refs (notes, passages, blocks, memories) laid beside the draft.",
+          "description": "1 to 5 real archive refs (notes, linked notes, passages, blocks, footnotes, chapters, or memories) laid beside it.",
           "items": {
             "type": "string",
             "nonEmpty": true

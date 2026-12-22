@@ -32,7 +32,7 @@ import {
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
-const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph']);
+const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set']);
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
@@ -752,15 +752,42 @@ export async function runConversationTurn(
   const safeContextBlocks = ctx.blocks.filter((b) => allowedRefs.has(b.ref));
   const safeMemory = relevantMemory.filter((m) => allowedRefs.has(m.id));
 
-  // Build compact archive context if client advertises the five archive-ref rearranging verbs.
+  // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
+  let safeState = state;
+  if (state && typeof state === 'object') {
+    const exclusionsForState = await getExclusions(resolvedArchiveDir);
+    if (exclusionsForState.items.length > 0) {
+      const exclMap = await loadArchiveExclusionMap(resolvedArchiveDir);
+      const nextState = { ...state };
+      if (nextState.openText?.id && matchExclusion(exclusionsForState, nextState.openText.id, { textId: nextState.openText.id, workId: nextState.openText.workId, kind: 'text' }, exclMap)) {
+        delete nextState.openText;
+      }
+      if (nextState.lastOpen && typeof nextState.lastOpen === 'object') {
+        const lo = { ...nextState.lastOpen };
+        if (lo.book && (matchExclusion(exclusionsForState, lo.book.id, { workId: lo.book.workId || lo.book.id, textId: lo.book.textId }, exclMap) ||
+            (lo.book.textId && matchExclusion(exclusionsForState, lo.book.textId, { textId: lo.book.textId, workId: lo.book.workId }, exclMap)))) {
+          delete lo.book;
+        }
+        if (lo.manuscript && matchExclusion(exclusionsForState, lo.manuscript.id, { manuscriptId: lo.manuscript.id, kind: 'manuscript' }, exclMap)) {
+          delete lo.manuscript;
+        }
+        if (Object.keys(lo).length > 0) nextState.lastOpen = lo;
+        else delete nextState.lastOpen;
+      }
+      safeState = nextState;
+    }
+  }
+
+  // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
   let archiveContext = '';
   const clientAdvertisesArchiveVerbs = allowRearrange &&
-    Array.isArray(state?.supportedVerbs) &&
-    state.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
-  if (clientAdvertisesArchiveVerbs) {
+    Array.isArray(safeState?.supportedVerbs) &&
+    safeState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
+  const needsGraphLastOpenContext = allowRearrange && resolvedPlace === 'graph' && Boolean(safeState?.lastOpen);
+  if (clientAdvertisesArchiveVerbs || needsGraphLastOpenContext) {
     archiveContext = await buildArchivePromptContext(resolvedArchiveDir, {
       place: resolvedPlace,
-      state,
+      state: safeState,
     });
   }
 
@@ -947,7 +974,7 @@ export async function runConversationTurn(
     replyToTurn,
     askForCrux,
     allowRearrange,
-    state,
+    state: safeState,
     archiveContext,
     useMcp,
   });
@@ -1012,14 +1039,16 @@ export async function runConversationTurn(
         allowedCandidates.push(d);
       }
 
-      const needsArchive = allowedCandidates.some((d) => d && typeof d.verb === 'string' && ARCHIVE_REF_VERBS.has(d.verb));
+      const needsArchive = allowedCandidates.some(
+        (d) => d && typeof d.verb === 'string' && (ARCHIVE_REF_VERBS.has(d.verb) || (d.verb === 'library.pull' && Array.isArray(d.params?.ids)))
+      );
       const archiveIndex = needsArchive ? await loadArchiveRefIndex(resolvedArchiveDir) : null;
       const val = allowedCandidates.length > 0
         ? validateDirectives(allowedCandidates, {
             scope,
             graph: scope === 'graph' ? resolvedGraph : null,
             agent,
-            state,
+            state: safeState,
             archiveIndex,
           })
         : { valid: [], refused: [] };
