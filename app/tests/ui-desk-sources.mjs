@@ -106,6 +106,18 @@ const checks = [
     await c.p.close();
     await new Promise((r) => setTimeout(r, 150));
     equal(c.kept('plato-phaedrus')?.['publisher-place'], 'Oxford', 'Esc did not save reverted edit');
+
+    const WHO = { id: 'who', type: 'book', title: 'Guide\u00a0to Care', author: [{ literal: 'World Health\u00a0Organization' }], publisher: 'WHO ', 'publisher-place': 'Geneva', issued: y(2010) };
+    const d = await open([WHO, PLATO], '#sources/who');
+    await d.p.waitForSelector('.src.open [data-field=author]');
+    await d.p.click('.src.one:has-text("Phaedrus")');
+    await d.p.click('.src.one:has-text("Guide")');
+    await d.p.focus('[data-field=author]');
+    await d.p.close();
+    await new Promise((r) => setTimeout(r, 150));
+    equal(d.kept('who')?.author, WHO.author, 'untouched literal author with NBSP stays intact');
+    equal(d.kept('who')?.title, WHO.title, 'untouched title with NBSP stays intact');
+    equal(d.kept('who')?.publisher, WHO.publisher, 'untouched publisher with trailing space stays intact');
   }),
 ];
 try { await Promise.all([0, 1].map(async (k) => { for (let i = k; i < checks.length; i += 2) await checks[i](); })); await check('no errors on the page', () => equal(errors, [], 'errors')); }

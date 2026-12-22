@@ -108,7 +108,7 @@ export function makeSources(given) {
     } catch (e) {
       if ((dead || (owner && entry !== owner)) && f !== 'type') {
         const text = wordsOf({ ...one(), [f]: v }, f);
-        if (!dead && entry && entry.id === id) entry.write(f, text);
+        if (!dead && entry && entry.id === id) entry.write(f, text, true);
         else unsent.set(id, [...(unsent.get(id) || []).filter(([k]) => k !== f), [f, text]]);
       }
       o.say('It could not be changed. ' + e.message); return false;
