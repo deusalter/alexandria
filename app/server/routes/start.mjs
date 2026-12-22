@@ -3,22 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getState } from '../writes.mjs';
 import { wrapState } from '../http.mjs';
+import { THEME_IDS as THEME_ORDER, PLACE_CSS as PLACE_CSS_CANDIDATES, PLACE_CSS_ORDER } from '../../ui/js/manifest.js';
 
 const UI_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../ui');
-
-const THEME_ORDER = [
-  'mordant',
-  'zwischenraum',
-  'proof',
-  'habitus',
-  'engine',
-  'legenda',
-  'glossa',
-  'fairsheet',
-  'selvedge',
-  'tacet',
-  'lucubration',
-];
 
 const PLACE_ENTRY = {
   library: 'js/places/library.js',
@@ -33,45 +20,6 @@ const PLACE_ENTRY = {
   'bring-in': 'js/places/bring-in.js',
   sources: 'js/places/sources.js',
   questions: 'js/places/questions.js',
-};
-
-// Canonical cascade order of every place and overlay stylesheet (after css/places.css).
-// Single source of truth shared with ui/js/loader.js via window.__AX_BOOT.
-const PLACE_CSS_ORDER = [
-  'css/library.css',
-  'css/notes.css',
-  'css/adding.css',
-  'css/stand.css',
-  'css/details.css',
-  'css/studio.css',
-  'css/ask.css',
-  'css/arrange.css',
-  'css/graph.css',
-  'css/page.css',
-  'css/settings.css',
-  'css/agents-see.css',
-  'css/backup.css',
-  'css/mind.css',
-  'css/search.css',
-  'css/press.css',
-  'css/bringin.css',
-  'css/sources.css',
-  'css/questions.css',
-];
-
-const PLACE_CSS_CANDIDATES = {
-  library: ['css/library.css', 'css/adding.css', 'css/stand.css', 'css/details.css'],
-  reader: ['css/notes.css', 'css/adding.css', 'css/page.css'],
-  studio: ['css/notes.css', 'css/studio.css', 'css/page.css'],
-  'human-memory': ['css/notes.css', 'css/mind.css'],
-  'agent-memory': ['css/mind.css'],
-  discovery: ['css/mind.css'],
-  graph: ['css/graph.css', 'css/mind.css'],
-  settings: ['css/settings.css', 'css/agents-see.css', 'css/backup.css'],
-  export: ['css/press.css'],
-  'bring-in': ['css/bringin.css'],
-  sources: ['css/page.css', 'css/sources.css'],
-  questions: ['css/questions.css'],
 };
 
 const TOKEN_PROP_RE = /^(?:--f-[a-z-]+|--label-case|--bar-[a-z-]+|--ground|--ground-ink|--ground-soft|--ink|--ink-soft|--leaf|--rule|--accent|color-scheme)$/;

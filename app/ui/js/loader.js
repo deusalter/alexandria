@@ -1,45 +1,9 @@
 /* On-demand and idle loading for themes, places, and overlays.
    Preserves the exact stylesheet cascade order of index.html so no pixel differs. */
 import { places, registerPlace } from './places/index.js';
+import { THEME_IDS, PLACE_CSS, PLACE_CSS_ORDER } from './manifest.js';
 
-export const THEME_IDS = [
-  'mordant',
-  'zwischenraum',
-  'proof',
-  'habitus',
-  'engine',
-  'legenda',
-  'glossa',
-  'fairsheet',
-  'selvedge',
-  'tacet',
-  'lucubration',
-];
-
-// Canonical cascade order and per-place CSS come from server/routes/start.mjs via window.__AX_BOOT
-// so the server and client lists cannot drift apart; fallbacks apply only if __AX_BOOT is absent.
-const BOOT_INFO = (typeof window !== 'undefined' && window.__AX_BOOT) || {};
-const PLACE_CSS_ORDER = BOOT_INFO.cssOrder || [
-  'css/library.css',
-  'css/notes.css',
-  'css/adding.css',
-  'css/stand.css',
-  'css/details.css',
-  'css/studio.css',
-  'css/ask.css',
-  'css/arrange.css',
-  'css/graph.css',
-  'css/page.css',
-  'css/settings.css',
-  'css/agents-see.css',
-  'css/backup.css',
-  'css/mind.css',
-  'css/search.css',
-  'css/press.css',
-  'css/bringin.css',
-  'css/sources.css',
-  'css/questions.css',
-];
+export { THEME_IDS };
 
 const PLACE_LOADERS = {
   library: { load: () => import('./places/library.js') },
@@ -59,7 +23,7 @@ const PLACE_LOADERS = {
 const PLACE_SPECS = Object.fromEntries(
   Object.entries(PLACE_LOADERS).map(([surface, spec]) => [
     surface,
-    { ...spec, css: (BOOT_INFO.allPlaceCss && BOOT_INFO.allPlaceCss[surface]) || [] },
+    { ...spec, css: PLACE_CSS[surface] || [] },
   ])
 );
 
