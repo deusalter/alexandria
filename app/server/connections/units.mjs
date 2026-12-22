@@ -213,10 +213,12 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
   // 2. Annotations (your notes & questions on books; unannotated highlights keep book provenance!)
   for (const a of annotations) {
     if (!a || !a.id) continue;
+    const hasNoteProp = typeof a.note === 'string' && a.note.length > 0;
     const hasUserNote = Boolean(String(a.note || '').trim());
     // Match client-runtime.js: textOf(annotation) = a.note || a.quote (untrimmed!)
-    const rawText = String(hasUserNote ? a.note : (a.quote || ''));
+    const rawText = String(hasNoteProp ? a.note : (a.quote || ''));
     const trimmed = rawText.trim();
+    if (!trimmed) continue;
     if (isBoilerplateBlock(trimmed, { isHuman: hasUserNote })) continue;
     const leadWs = rawText.length - rawText.trimStart().length;
     const contextText = [trimmed, a.quote].filter(Boolean).join('\n');
@@ -283,10 +285,11 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
         cursor += rawPara.length + 2; // client-runtime joins paragraphs with '\n\n'
 
         const trimmed = rawPara.trim();
-        if (isBoilerplateBlock(trimmed, { isHuman: true })) continue;
+        if (!trimmed || isBoilerplateBlock(trimmed, { isHuman: true })) continue;
         const leadWs = rawPara.length - rawPara.trimStart().length;
         const { tokens, stems } = extractContentTokens(trimmed);
-        if (stems.length < 3) continue;
+        const minStems = mustInclude && mustInclude.has(ch.id) ? 1 : 3;
+        if (stems.length < minStems) continue;
 
         units.push({
           unitId: `${ch.id}#p${pi + 1}`,
@@ -362,12 +365,13 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
       cursor += seg.raw.length + 2; // client-runtime joins text.concat(turns) with '\n\n'
 
       const trimmed = seg.raw.trim();
-      if (isBoilerplateBlock(trimmed, { isHuman: true })) continue;
+      if (!trimmed || isBoilerplateBlock(trimmed, { isHuman: true })) continue;
       const leadWs = seg.raw.length - seg.raw.trimStart().length;
       const contextText = h.title ? `${h.title}. ${trimmed}` : trimmed;
       const own = extractContentTokens(trimmed);
       const ctxTok = contextText !== trimmed ? extractContentTokens(contextText) : own;
-      if (own.stems.length < 2) continue;
+      const minStems = mustInclude && mustInclude.has(h.id) ? 1 : 2;
+      if (own.stems.length < minStems) continue;
 
       const isCorr = seg.provenance === 'correspondent';
       const isAgent = Boolean(AGENT_NAMES[seg.provenance]);
@@ -481,20 +485,25 @@ export function resolveArchiveRefText(archive, ref) {
   for (const a of archive.annotations || []) {
     if (a.id === ref) {
       const w = workById.get(a.workId);
+      const hasNoteProp = typeof a.note === 'string' && a.note.length > 0;
       const hasUserNote = Boolean(String(a.note || '').trim());
       return {
         ref,
         type: 'annotation',
         provenance: hasUserNote ? 'human' : 'book',
-        workId: a.workId,
+        workId: hasUserNote ? `notes:${a.workId || 'archive'}` : (a.workId || 'notes:archive'),
+        sourceWorkId: a.workId || null,
+        targetRef: a.target || null,
         textId: a.textId || null,
         workTitle: hasUserNote
           ? (w ? `Your note on ${w.short || w.title}` : 'Your note')
           : (w ? `${w.short || w.title} (highlighted passage)` : 'Highlighted passage'),
         author: hasUserNote ? 'You' : (w?.author || 'Unknown'),
-        year: typeof a.date === 'string' ? parseInt(a.date.slice(0, 4), 10) || null : null,
+        year: hasUserNote
+          ? (typeof a.date === 'string' ? parseInt(a.date.slice(0, 4), 10) || null : null)
+          : (typeof w?.year === 'number' ? w.year : null),
         chapterTitle: w ? `${w.short || w.title} (${a.kind || 'note'})` : (a.kind || 'note'),
-        text: String(hasUserNote ? a.note : (a.quote || '')),
+        text: String(hasNoteProp ? a.note : (a.quote || '')),
       };
     }
   }
@@ -502,7 +511,11 @@ export function resolveArchiveRefText(archive, ref) {
   for (const ms of archive.manuscripts || []) {
     for (const ch of ms.chapters || []) {
       if (ch.id === ref) {
-        const arr = ch.text || ch.opening || (ch.summary ? [ch.summary] : []);
+        const arr = Array.isArray(ch.text) && ch.text.length > 0
+          ? ch.text
+          : (Array.isArray(ch.opening) && ch.opening.length > 0
+            ? ch.opening
+            : (ch.summary ? [ch.summary] : []));
         return {
           ref,
           type: 'chapter',
@@ -522,31 +535,53 @@ export function resolveArchiveRefText(archive, ref) {
   for (const h of archive.memories || []) {
     if (h.id === ref) {
       const base = Array.isArray(h.text) ? h.text.filter((x) => String(x || '').trim().length > 0) : [];
-      const turns = Array.isArray(h.turns) ? h.turns : [];
-      const arr = (h.text || []).concat(turns.map((t) => t.text || ''));
-      let provenance = h.voice === 'correspondent' ? 'correspondent' : 'human';
-      let author = provenance === 'correspondent' ? (h.with || 'Correspondent') : 'You';
+      const turns = Array.isArray(h.turns) ? h.turns.filter((t) => String(t?.text || '').trim().length > 0) : [];
+      const arr = (h.text || []).concat((Array.isArray(h.turns) ? h.turns : []).map((t) => t.text || ''));
+      const baseProv = h.voice === 'correspondent' ? 'correspondent' : 'human';
+      const baseAuthor = baseProv === 'correspondent' ? (h.with || 'Correspondent') : 'You';
 
-      // When a memory entry consists solely of turns (e.g. a preserved agent turn), attribute accurately!
-      if (base.length === 0 && turns.length > 0) {
-        const speakers = new Set(turns.map((t) => String(t?.who || '').trim().toLowerCase()).filter(Boolean));
-        if (speakers.size === 1) {
-          const only = [...speakers][0];
-          if (AGENT_NAMES[only]) {
-            provenance = only;
-            author = AGENT_NAMES[only];
-          } else if (!HUMAN_TURN_OWNERS.has(only)) {
-            provenance = 'correspondent';
-            author = String(turns[0].who).trim();
-          }
+      // Collect actual distinct speakers across base paragraphs and turns so agent/correspondent
+      // words are never falsely credited solely to "You".
+      const speakerEntries = [];
+      const seenLabels = new Set();
+      const addSpeaker = (prov, label) => {
+        if (!label || seenLabels.has(label)) return;
+        seenLabels.add(label);
+        speakerEntries.push({ provenance: prov, author: label });
+      };
+      if (base.length > 0) addSpeaker(baseProv, baseAuthor);
+      for (const t of turns) {
+        const whoRaw = String(t?.who || '').trim();
+        const whoLow = whoRaw.toLowerCase();
+        if (whoLow && AGENT_NAMES[whoLow]) {
+          addSpeaker(whoLow, AGENT_NAMES[whoLow]);
+        } else if (whoRaw && !HUMAN_TURN_OWNERS.has(whoLow)) {
+          addSpeaker('correspondent', whoRaw);
+        } else if (whoLow && HUMAN_TURN_OWNERS.has(whoLow)) {
+          addSpeaker('human', 'You');
+        } else {
+          addSpeaker(baseProv, baseAuthor);
         }
       }
 
-      const workTitle = AGENT_NAMES[provenance]
-        ? `${author} (${h.title || h.id})`
-        : provenance === 'correspondent'
-          ? (h.title ? `${author}: ${h.title}` : `Letter from ${author}`)
-          : (h.title ? `Memory: ${h.title}` : 'Your memory');
+      let provenance = baseProv;
+      let author = baseAuthor;
+      if (speakerEntries.length === 1) {
+        provenance = speakerEntries[0].provenance;
+        author = speakerEntries[0].author;
+      } else if (speakerEntries.length > 1) {
+        const nonHuman = speakerEntries.find((s) => s.provenance !== 'human');
+        provenance = nonHuman ? nonHuman.provenance : 'human';
+        author = speakerEntries.map((s) => s.author).join(' and ');
+      }
+
+      const workTitle = speakerEntries.length > 1
+        ? (h.title ? `Conversation: ${h.title}` : `Conversation (${author})`)
+        : AGENT_NAMES[provenance]
+          ? `${author} (${h.title || h.id})`
+          : provenance === 'correspondent'
+            ? (h.title ? `${author}: ${h.title}` : `Letter from ${author}`)
+            : (h.title ? `Memory: ${h.title}` : 'Your memory');
 
       return {
         ref,
