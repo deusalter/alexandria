@@ -317,7 +317,7 @@ async function run() {
       assert.equal(boot.headers['set-cookie'], undefined, 'Bootstrap must not set cookies');
       assert.equal(
         boot.headers.location,
-        `/ui/index.html?theme=mordant&nohint#alexandria-token=${encodeURIComponent(srv.token)}`
+        `/ui/index.html?nohint#alexandria-token=${encodeURIComponent(srv.token)}`
       );
 
       // Short-lived ticket works only for same-origin GET /api/corpus.js

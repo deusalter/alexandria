@@ -15,7 +15,7 @@ import {
 } from './security.mjs';
 
 const DEFAULT_UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ui');
-const START_PATH = '/ui/index.html?theme=mordant&nohint';
+const START_PATH = '/ui/index.html';
 const BOOT_SCRIPT_BUF = Buffer.from(BOOT_LOADER_SCRIPT, 'utf8');
 const SESSION_SCRIPT_BUF = Buffer.from(SESSION_CLIENT_SCRIPT, 'utf8');
 const LOADER_HTML_BUF = Buffer.from(
@@ -76,9 +76,7 @@ function buildTokenRedirectTarget(pathname, rawSearch, token) {
   const qs = params.toString();
   const base =
     pathname === '/'
-      ? qs
-        ? `/ui/index.html?${qs}`
-        : START_PATH
+      ? `${START_PATH}?${qs ? `${qs}&` : ''}nohint`
       : qs
         ? `${pathname}?${qs}`
         : pathname;
@@ -183,11 +181,12 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
     return true;
   }
 
-  // Root redirect
+  // Root redirect. It names no theme: a theme in the address would stand above the one the person chose.
   if (normalizedStaticPath === '/') {
+    const asked = rawSearch;
     res.writeHead(302, {
       ...STATIC_SECURITY_HEADERS,
-      Location: START_PATH,
+      Location: `${START_PATH}?${asked ? `${asked}&` : ''}nohint`,
       'Cache-Control': 'no-store',
     });
     res.end();
