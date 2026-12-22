@@ -8,6 +8,7 @@ import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
 import * as settings from './settings.js';
 import * as exporting from './export.js';
+import * as bringIn from './bring-in.js';
 
 export const places = {
   library,
@@ -19,4 +20,5 @@ export const places = {
   graph,
   settings,
   export: exporting,
+  'bring-in': bringIn,
 };
