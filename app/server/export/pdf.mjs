@@ -668,10 +668,12 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       if (firstOver >= kids.length) return { action: 'none' };
       const overEl = kids[firstOver];
       const trailing = kids.slice(firstOver + 1);
-      // Try splitting the overflowing child recursively (<p>, .verse, <ul>/<ol>, <pre>, nested <blockquote>)
+      // Try splitting the overflowing child recursively (<p>, .verse, <ul>/<ol>, <pre>, nested <blockquote>).
+      // Only force-split when firstOver === 0 (nothing precedes this child inside the quotation on this page).
+      const childForce = forceSplit && firstOver === 0;
       const subSplit = overEl.tagName === 'P'
-        ? splitParagraphToFit(overEl, maxBottom, forceSplit ? 1 : 2, forceSplit ? 1 : 2, 'cont-para')
-        : splitBlockToFit(overEl, maxBottom, forceSplit);
+        ? splitParagraphToFit(overEl, maxBottom, childForce ? 1 : 2, childForce ? 1 : 2, 'cont-para')
+        : splitBlockToFit(overEl, maxBottom, childForce);
       if (subSplit.action === 'split') {
         const restBq = document.createElement('blockquote');
         restBq.className = 'flow-block quote-cont';

@@ -267,6 +267,26 @@ try {
     assert.equal(res.chapterStarts[0].title, 'Chapter I', 'Untitled novel chapter running head should use Roman numerals');
     // Subtract `>` and `|` / `-` Markdown markers (2 per line * 140 lines = 280)
     assert.ok(res.placedWords >= res.wordCount - 280, `Lost words in quoted poem/list: placed ${res.placedWords} < expected ${res.wordCount - 280}`);
+
+    // Quoted paragraphs followed by a list of long 60-word items must not force-clip the first item at the page foot
+    const letterId = 'ms-letter-tail-list';
+    const letterDir = safeResolve(tmpDir, 'manuscripts', letterId);
+    const longItem = 'The harbour log records each sounding taken from the outer beacon across the shoal and back along the granite pier in winter weather when the tide stood high above the benchmark stone and every watch kept count of the drift and current with patient care along the frozen quay and headland. ';
+    const paras47 = Array.from({ length: 47 }, (_, i) => `> Short letter paragraph ${i + 1} notes the bearing.`).join('\n>\n');
+    const tailList = Array.from({ length: 4 }, (_, i) => `> - Entry ${i + 1}: ${longItem}`).join('\n');
+    await atomicWriteJson(safeResolve(letterDir, 'manuscript.json'), {
+      id: letterId,
+      title: 'Long Letter With Tail List',
+      kind: 'novel',
+      chapters: [{ n: 1, title: 'Letter', file: '01-letter.md' }],
+    });
+    await fs.writeFile(safeResolve(letterDir, '01-letter.md'), `${paras47}\n>\n${tailList}`, 'utf8');
+    for (const trimSize of ['6x9', '5x8']) {
+      const lRes = await exportManuscriptPdf(tmpDir, letterId, { trimSize, includeHalfTitle: false, rectoChapters: false });
+      assert.equal(lRes.overflowSheets, 0, `Expected 0 overflowing sheets at ${trimSize}, got ${lRes.overflowSheets}`);
+      // Subtract `>` on 47 paras + 47 blank `>` + 4 `> -` markers (= 102)
+      assert.ok(lRes.placedWords >= lRes.wordCount - 102, `Lost words in letter tail list at ${trimSize}: placed ${lRes.placedWords} < expected ${lRes.wordCount - 102}`);
+    }
   });
 
   await check('Print PDF rejects invalid path traversal manuscript id', async () => {
