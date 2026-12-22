@@ -43,6 +43,14 @@ try {
   const until = (what, arg) => page.waitForFunction(what, arg);
   // What the archive says comes a moment later, on a slow computer a second or more.
   const shown = n => until(n => document.querySelectorAll('.cl').length === n, n);
+  // And what the page shows at once reaches the archive a moment later.
+  const kept = async (id, is) => {
+    for (let i = 0; i < 400; i++) {
+      if (is(await stored(id))) return;
+      await new Promise(done => setTimeout(done, 50));
+    }
+    throw new Error(`the archive never heard of it: ${JSON.stringify(await stored(id))}`);
+  };
 
   await runner.check('with nothing kept there is one thing to do, and it says what would be sent before sending it', async () => {
     let asked = 0;
@@ -125,17 +133,17 @@ try {
     await page.keyboard.type('Only  when I drew it.');
     await page.keyboard.press('Enter');
     await until(() => document.querySelector('.cm-mid .cl-reply')?.textContent === 'Only  when I drew it.');
-    await until(async id => (await (await fetch('/api/agent-memory/' + id)).json()).item.reply?.stance === 'not-so', sure);
+    await kept(sure, c => c?.reply?.stance === 'not-so');
     must((await stored(sure)).reply.text === 'Only  when I drew it.', 'your words were changed');
     await page.click('text=All of it');
     await page.waitForSelector(`.cl[data-id=${sure}][data-status=contested] .cl-reply`);
     await page.click(`.cl[data-id=${guess}] .cl-say`);
     await page.click('text=That is right');
     await page.waitForSelector('.th-acts .on >> text=That is right');
-    await until(async id => (await (await fetch('/api/agent-memory/' + id)).json()).item.reply?.stance === 'right', guess);
+    await kept(guess, c => c?.reply?.stance === 'right');
     await page.click('text=That is right');
     await page.waitForSelector('.th-acts .on', { state: 'detached' });
-    await until(async id => !(await (await fetch('/api/agent-memory/' + id)).json()).item.reply, guess);
+    await kept(guess, c => c && !c.reply);
   });
 
   await runner.check('a list read before you answered does not take your answer back', async () => {
@@ -152,7 +160,7 @@ try {
     for (let i = 0; i < 100 && !lists; i++) await page.waitForTimeout(50);
     await page.click('text=That is right');
     await page.waitForSelector('.th-acts .on >> text=That is right');
-    await until(async id => (await (await fetch('/api/agent-memory/' + id)).json()).item.reply?.stance === 'right', guess);
+    await kept(guess, c => c?.reply?.stance === 'right');
     await page.evaluate(() => {
       window.takenBack = false;
       const look = () => (window.takenBack ||= !!document.querySelector('.claim .th-acts') && !document.querySelector('.claim .th-acts .on'));
@@ -166,16 +174,59 @@ try {
     await page.unroute(list);
     await page.click('text=That is right');
     await page.waitForSelector('.th-acts .on', { state: 'detached' });
-    await until(async id => !(await (await fetch('/api/agent-memory/' + id)).json()).item.reply, guess);
+    await kept(guess, c => c && !c.reply);
+  });
+
+  await runner.check('what changed while the list was being read is not missed', async () => {
+    await at('agent-memory');
+    await page.waitForSelector('.cl');
+    const before = await page.locator('.cl').count();
+    let free,
+      lists = 0;
+    const held = new Promise(done => (free = done)),
+      list = /\/api\/agent-memory$/,
+      changed = () => page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }));
+    await page.route(list, async r => {
+      const answer = await r.fetch();
+      if (++lists === 1) await held;
+      return r.fulfill({ response: answer });
+    });
+    await changed();
+    for (let i = 0; i < 100 && !lists; i++) await page.waitForTimeout(50);
+    const id = await add('codex', 'You read at night.', 0.5);
+    await changed();
+    free();
+    await shown(before + 1);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await sent('DELETE', '/api/agent-memory/' + id);
+    await at('agent-memory/claude/' + guess);
+    await page.waitForSelector('.claim');
+  });
+
+  await runner.check('answered twice while neither can be kept, a claim goes back to what the archive has', async () => {
+    await page.route(/\/(reply|restore)$/, async r => {
+      await new Promise(done => setTimeout(done, 300));
+      return r.abort();
+    });
+    // Right, and at once taken back, and right again.
+    await page.evaluate(async () => {
+      for (let i = 0; i < 3; i++) [...document.querySelectorAll('.claim .th-acts button')].find(b => b.textContent === 'That is right').click();
+    });
+    await page.waitForSelector('.th-acts .on');
+    await page.waitForSelector('.th-acts .on', { state: 'detached' });
+    await page.waitForTimeout(400);
+    must((await page.locator('.th-acts .on').count()) === 0, 'an answer nobody kept is shown');
+    must(!(await stored(guess)).reply, 'something was kept after all');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
   await runner.check('forgetting goes to the next one, and Undo brings it back', async () => {
     await page.click('text=Forget it');
     await until(id => document.querySelector('.claim')?.dataset.id === id, sure);
-    must(!(await stored(guess)), 'it is still kept');
+    await kept(guess, c => !c);
     await page.click('#toast >> text=Undo');
     await until(id => document.querySelector('.claim')?.dataset.id === id, guess);
-    must(await stored(guess), 'it is not back');
+    await kept(guess, c => !!c);
   });
 
   await runner.check('what it wrote besides the claim is there to read', async () => {
@@ -226,7 +277,7 @@ try {
     must(await inSight('.cm-slip .th-acts'), 'your answer cannot be saved');
     await page.fill('.cm-slip textarea', '');
     await page.click('text=Save');
-    await until(async id => !(await (await fetch('/api/agent-memory/' + id)).json()).item.reply, id);
+    await kept(id, c => c && !c.reply);
     await sent('DELETE', '/api/agent-memory/' + id);
   });
 
@@ -287,6 +338,7 @@ try {
     await page.waitForSelector('.cl[data-id=cl-u-77]');
     must(body.agent === 'claude', 'another agent was asked');
     await page.waitForSelector('.vc-reading', { state: 'detached' });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

@@ -25,14 +25,14 @@ const opened = new Set(); // agents whose further claims are showing
 const reading = new Map(); // agent → { ctrl, titles }, while it reads you
 let about = null; // the agent that will read you once you say so
 
-/* What you say goes to the archive one thing after another. A list read while something of yours was on its way may
-   not hold it yet: it is read again, so that nothing you just said goes back to what it was. */
+/* What you say goes to the archive one thing after another. A list read while something of yours was on its way, or
+   while the archive changed, may not hold it yet: it is read again, so that nothing goes back to what it was. */
 let line = Promise.resolve(),
   waiting = 0, // what is on its way
-  said = 0; // what you have said so far
-const latest = new Map(); // claim → the last thing you said to it
+  moved = 0; // how often something has changed since
+const latest = new Map(); // claim → what you said to it last, while that is on its way
 function send(...what) {
-  said++;
+  moved++;
   waiting++;
   const sent = line.then(() => api(...what)).finally(() => waiting--);
   line = sent.catch(() => {});
@@ -41,9 +41,9 @@ function send(...what) {
 async function readAll() {
   for (;;) {
     while (waiting) await line;
-    const at = said,
+    const at = moved,
       got = await api('GET', '/api/agent-memory');
-    if (at === said) return got;
+    if (at === moved) return got;
   }
 }
 function load() {
@@ -76,7 +76,10 @@ async function findAgents() {
 const here = () => state.route && state.route.surface === ID;
 /** Reads them again, and draws again only when an agent has changed something meanwhile. */
 const again = () => load().then(changed => changed && here() && !typing() && redraw());
-on('archive:changed', () => known.items && again());
+on('archive:changed', () => {
+  moved++;
+  if (known.items) again();
+});
 const typing = () => !!document.querySelector('.cm-slip textarea');
 
 const KIND = { understanding: 'understanding', hypotheses: 'hypothesis', interpretations: 'interpretation', research: 'research' };
@@ -106,25 +109,31 @@ const put = c => {
 /** What you said to it, whichever word it was sent with. */
 const stanceOf = c => c.reply && ({ confirmed: 'right', contested: 'not-so', rejected: 'not-so' }[c.reply.stance] || c.reply.stance);
 /** What you say to a claim: 'right', 'not-so', or null to take it back. */
-async function reply(c, stance, text = '') {
-  const was = { ...c },
-    mine = {}; // said again to the same claim meanwhile, only the last counts
-  latest.set(c.id, mine);
+async function reply({ id }, stance, text = '') {
+  const c = known.items.find(x => x.id === id);
+  if (!c) return;
+  // Said again to the same claim meanwhile, only the last counts; if that fails, what the archive has comes back.
+  const mine = { was: latest.get(id)?.was || { ...c } };
+  latest.set(id, mine);
+  const sent = stance
+    ? send('POST', `/api/agent-memory/${encodeURIComponent(id)}/reply`, { stance, text })
+    : send('POST', '/api/agent-memory/restore', { id, clearReply: true });
   Object.assign(c, {
     status: stance === 'not-so' ? 'contested' : 'held',
     reply: stance ? { stance, text } : null,
   });
   redraw();
+  const last = () => latest.get(id) === mine,
+    there = () => known.items.some(x => x.id === id); // you may have forgotten it since
   try {
-    const id = encodeURIComponent(c.id);
-    const { item } = await (stance
-      ? send('POST', `/api/agent-memory/${id}/reply`, { stance, text })
-      : send('POST', '/api/agent-memory/restore', { id: c.id, clearReply: true }));
-    if (latest.get(c.id) === mine) put(item);
+    const { item } = await sent;
+    if (!last()) Object.assign(latest.get(id) || {}, { was: item });
+    else if (there()) put(item);
   } catch (e) {
-    if (latest.get(c.id) === mine) put(was);
+    if (last() && there()) put(mine.was);
     failed(e);
   }
+  if (last()) latest.delete(id);
   if (here() && !typing()) redraw();
 }
 async function forget(c) {
