@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Where the books stand on Mordant's shelf, for no books, a few, a row, a case and a case that scrolls.
-import { plan, linesOf, beside } from '../ui/themes/mordant/shelf-plan.js';
+import { plan, linesOf, beside } from '../ui/js/shelf-plan.js';
 import { createRunner } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (c, m) => { if (!c) throw new Error(m); };

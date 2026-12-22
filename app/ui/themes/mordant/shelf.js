@@ -1,13 +1,14 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
-// shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { h } from '../../js/theme-kit.js';
+// js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
+import { h, picture } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { beside, plan } from './shelf-plan.js';
+import { beside, plan } from '../../js/shelf-plan.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } };
 const PIGMENT = { a: [.93, .66, .12], b: [.86, .24, .12], c: [.62, .28, .1], d: [.95, .5, .08], e: [.5, .42, .12] };
 const LIGHT = '#F6F0E2', DARK = '#1D1814';
+const LIFT = 12;            // the chosen book is drawn up from the shelf
 const HEAD = 30;            // room above a canvas for a plant that outgrows its row
 const SIDE = 70;            // and beside it for one that leans
 
@@ -106,11 +107,11 @@ function bundle(w, b, u) {
 function drawing(w, b, p, { u, night, small }) {
   const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
   const mine = w.id.startsWith('ms-'), offered = !!w.offered, full = offered ? 0 : w.filled ?? 1, cloth = mine ? { c: night ? [.36, .32, .26] : [.93, .88, .76], dark: !night } : clothOf(w.spineColor, night);
-  const edge = (...a) => strokes.push({ ...G.line(...a), a: offered ? .5 : 1 });
-  if (full > 0) blobs.push([W / 2, -H * full / 2, W / 2 - 2.2 * u, H * full / 2 - 2.4 * u, 5 * u, 0, 1, cloth.c]);
-  edge(j(), 0, j(), -H, 1.1 * u, .9 * u, 'type'); edge(W + j(), 0, W + j(), -H + j(), 1.1 * u, .9 * u, 'type');
-  edge(-u, -H + j(), W + u, -H + j(), u, .8 * u, 'type'); edge(-u, 0, W + u, 0, u, .8 * u, 'type');
-  const bare = full < 1, dark = bare ? null : cloth.dark, lettering = bare ? 'type' : dark ? DARK : '#f3eddd';
+  const line = offered && night ? 'earth' : 'type', edge = (...a) => strokes.push({ ...G.line(...a, night ? 'earth' : 'type'), a: offered ? .5 : night ? .62 : 1 });
+  if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? v * .3 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
+  edge(j(), 0, j(), -H, 1.1 * u, .9 * u); edge(W + j(), 0, W + j(), -H + j(), 1.1 * u, .9 * u);
+  edge(-u, -H + j(), W + u, -H + j(), u, .8 * u); edge(-u, 0, W + u, 0, u, .8 * u);
+  const bare = full < 1, dark = bare ? null : cloth.dark, lettering = bare ? line : dark ? DARK : '#f3eddd';
   if (mine && !b.face) strokes.push(...bundle(w, b, u));
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
   if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
@@ -148,7 +149,7 @@ function paint(canvas, { x, y, w, h: height, strokes, blobs, look, seed }) {
 }
 
 // ---------- the shelf ----------
-/** ctx: { all, groups: [{ name, ids }], selected, still, select(id), open(id), room() }. room() gives the height for
+/** ctx: { all, groups: [{ name, ids }], selected, still, bare, select(id), open(id), room() }. room() gives the height for
     one row and for a case: { row, case }. Without it the shelf has the height it was given. index(on) shows the letters or
     years beside a shelf that scrolls, and gives the width they take. first: the chosen book goes to the top.
     el gets _update(ctx), _beside(id, -1 or 1) for the arrow keys, and data-mode: faces, row or case. */
@@ -165,7 +166,7 @@ export function shelf(el, ctx) {
     const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
     const books = now.all.map((w) => ({ id: w.id, title: titleOf(w), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
     look = { u, night: night(), index: 0 };
-    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, chosen: now.selected, still: now.still, measure: widthOf });
+    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf });
     p = at(W);
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
     look.small = p.mode === 'case';
@@ -178,7 +179,7 @@ export function shelf(el, ctx) {
     const u = look.u, bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
     const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + bare + (w.offered ? ' offered' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
-    if (b.face && hasPicture(w)) it.append(h('img', { src: `/api/works/${encodeURIComponent(w.id)}/cover`, alt: '', draggable: 'false' }));
+    if (b.face && hasPicture(w)) it.append(picture(`/api/works/${encodeURIComponent(w.workId || w.id)}/cover`, { draggable: 'false' }));
     else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));
     else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, titleOf(w)));
     return it;
@@ -209,15 +210,16 @@ export function shelf(el, ctx) {
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
         s = { key, it, cv, side, head };
       }
-      s.cv.style.transform = `translate(${b.x - s.side}px, ${floor - s.head}px)`;
-      s.it.style.transform = `translate(${b.x}px, ${floor - b.h}px)`;
+      const at = floor - (b.id === now.selected ? LIFT * u : 0);
+      s.cv.style.transform = `translate(${b.x - s.side}px, ${at - s.head}px)`;
+      s.it.style.transform = `translate(${b.x}px, ${at - b.h}px)`;
       s.it.setAttribute('aria-selected', String(b.id === now.selected));
       keep.set(b.id, s);
     }
     for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); }
     shown = keep;
     const c = row.books.find((b) => b.id === now.selected);
-    under.hidden = !c || !!workOf(c.id).offered;
+    under.hidden = !c;
     if (c) { under.style.transform = `translate(${c.x}px, ${floor}px)`; under.style.width = c.w + 'px'; }
   }
 
@@ -226,7 +228,7 @@ export function shelf(el, ctx) {
     const { u } = look, edge = parseFloat(getComputedStyle(el).paddingLeft), floor = p.rowH - p.base, W = el.clientWidth - look.index, strokes = [], blobs = [], items = [];
     for (const b of row.plan.books) {
       const w = workOf(b.id); if (!w) continue;
-      const lift = b.id === now.selected ? 7 * u : 0, d = drawing(w, b, p, look), dx = edge + b.x, dy = floor - lift;
+      const lift = b.id === now.selected ? LIFT * u : 0, d = drawing(w, b, p, look), dx = edge + b.x, dy = floor - lift;
       for (const s of d.strokes) { const q = new Float32Array(s.p); for (let i = 0; i < q.length; i += 3) { q[i] += dx; q[i + 1] += dy; } strokes.push({ ...s, p: q }); }
       for (const o of d.blobs) blobs.push([o[0] + dx, o[1] + dy, ...o.slice(2)]);
       const it = buttonOf(w, b, d); it.style.transform = `translate(${b.x}px, ${dy - b.h}px)`; items.push(it);

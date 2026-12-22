@@ -926,6 +926,77 @@ async function run() {
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
       }
     });
+
+    await check('issue #38 markdown edge cases: lazy quote code, YAML quotes, unclosed list fence, linear ](, and tab list markers', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-md38-'));
+      try {
+        await createNote(sub, { path: 'Old.md', content: '# Old\n' });
+
+        // 1. Lazy blockquote continuation line inside inline code
+        await createNote(sub, {
+          path: 'lazyquote.md',
+          content: '> t `start\n[[Old]] end` z\n\nReal [[Old]]\n',
+        });
+
+        // 2. Exact YAML enclosing quote detection (plain, double-quoted, single-quoted, flow array)
+        await createNote(sub, {
+          path: 'yamlquotes.md',
+          content: [
+            '---',
+            "plain: Bob's [[Old]] and Al's",
+            'dbl: "Bob\'s [[Old]] and Al\'s"',
+            "sgl: 'See [[Old]]'",
+            "arr: ['[[Old]]', \"Al's [[Old]]\"]",
+            '---',
+            'Body [[Old]]',
+            '',
+          ].join('\n'),
+        });
+
+        // 3. Unclosed fence on a list marker line ends when the list item ends
+        await createNote(sub, {
+          path: 'unclosedlistfence.md',
+          content: '- ```\n  still code [[Old]]\n\nOutside [[Old]] #aftertag\n',
+        });
+
+        // 4. Tab-indented list marker computes 4-space tab stop (`-\titem` -> col 4; `\t  ` is col 6 < 8, prose not code!)
+        await createNote(sub, {
+          path: 'tablist.md',
+          content: '-\titem\n\n\t  [[Old]] prose\n\n\t    [[Old]] code\n',
+        });
+
+        await moveNoteOrFolder(sub, 'Old.md', "Bob's.md");
+
+        const lq = await getNote(sub, 'lazyquote.md');
+        assert.ok(lq.content.includes('> t `start\n[[Old]] end` z'), `Lazy quote inline code must stay untouched: ${lq.content}`);
+        assert.ok(lq.content.includes("Real [[Bob's]]"), `Real link after lazy quote must update: ${lq.content}`);
+
+        const yq = await getNote(sub, 'yamlquotes.md');
+        assert.ok(yq.content.includes("plain: Bob's [[Bob's]] and Al's"), `Plain YAML must not double apostrophe: ${yq.content}`);
+        assert.ok(yq.content.includes('dbl: "Bob\'s [[Bob\'s]] and Al\'s"'), `Double-quoted YAML must not double apostrophe: ${yq.content}`);
+        assert.ok(yq.content.includes("sgl: 'See [[Bob''s]]'"), `Single-quoted YAML must double apostrophe: ${yq.content}`);
+        assert.ok(yq.content.includes("arr: ['[[Bob''s]]', \"Al's [[Bob's]]\"]"), `Flow array quotes handled per element: ${yq.content}`);
+
+        const ulf = await getNote(sub, 'unclosedlistfence.md');
+        assert.ok(ulf.content.includes('  still code [[Old]]'), `Indented line inside unclosed list fence stays protected: ${ulf.content}`);
+        assert.ok(ulf.content.includes("Outside [[Bob's]] #aftertag"), `Unindented line after unclosed list fence must update: ${ulf.content}`);
+        assert.ok(ulf.tags.includes('aftertag'), 'Tag after unclosed list fence must be extracted');
+
+        const tl = await getNote(sub, 'tablist.md');
+        assert.ok(tl.content.includes("\t  [[Bob's]] prose"), `Col 6 continuation after tab list marker must update: ${tl.content}`);
+        assert.ok(tl.content.includes('\t    [[Old]] code'), `Col 8 indented code after tab list marker must stay untouched: ${tl.content}`);
+
+        // 5. Linear-time parse on adversarial long lines of `](` and `[](`
+        const t1 = Date.now();
+        parseMarkdown('a]('.repeat(40000));
+        parseMarkdown('[]('.repeat(40000));
+        const ms = Date.now() - t1;
+        assert.ok(ms < 500, `Expected linear parse <500ms on 40k a]( and [](, took ${ms}ms`);
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     closeNoteIndex(tmpArchive);
     await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
