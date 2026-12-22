@@ -5,7 +5,7 @@ import { authenticateContext, startRealServer, launchBrowser, createRunner, crea
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
-await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
+const { work: soundings } = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
 const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
 /** The real archive in memory, with copies of its one book under other names. */
 const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
@@ -108,6 +108,12 @@ try {
     await p.keyboard.press(']'); await p.waitForFunction((h) => location.hash !== h && document.querySelector('.page.reader .blk'), first); const second = await p.evaluate(() => location.hash);
     await p.click('#places a[href="#library"]'); await p.waitForSelector('.lib-go .primary'); ok(/^Continue/.test(await p.locator('.lib-go .primary').innerText()), await p.locator('.lib-go .primary').innerText());
     await p.keyboard.press('Enter'); await p.waitForFunction((h) => location.hash.split('?')[0] === h.split('?')[0], second); await p.close();
+  });
+  await runner.check('a book that faces you shows its picture', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGNo0jJo0jJgQKEAOCUFKfDJARcAAAAASUVORK5CYII=', 'base64'), headers = { ...srv.headers, 'Content-Type': 'image/png' };
+    ok((await fetch(`${srv.baseUrl}/api/works/${soundings.id}/cover`, { method: 'PUT', headers, body: png })).ok, 'the cover was refused');
+    const p = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(p.context(), srv); p.on('pageerror', (e) => pageErrors.push(e.message));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForFunction(() => { const i = document.querySelector('.m-book.face img'); return i && i.naturalWidth === 2; }); await p.close();
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
