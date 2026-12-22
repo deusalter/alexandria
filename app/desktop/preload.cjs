@@ -226,12 +226,12 @@ function readMarkState(mark) {
   return 'idle';
 }
 
-function flushDraftToMain(sync = false) {
+function flushDraftToMain(sync = false, force = false) {
   clearDraftTimers();
   const info = syncTrackedEditor();
   if (!info) return false;
 
-  if (!isEditorDirty(info)) {
+  if (!force && !isEditorDirty(info)) {
     return false;
   }
 
@@ -302,8 +302,14 @@ function scheduleDraftSync() {
 
   if (!isEditorDirty(info)) {
     clearDraftTimers();
-    // Never delete an earlier unsaved recovery copy (e.g. from a prior failed save before leaving & returning).
-    if (!hasDiskRecoveryDraft) {
+    if (hasDiskRecoveryDraft) {
+      // Keep the recovery file updated with the current text (so deleted characters do not come back)
+      // without erasing earlier failed-save words that are not yet on disk.
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        flushDraftToMain(false, true);
+      }, DRAFT_DEBOUNCE_MS);
+    } else {
       ipcRenderer.send('desktop:clear-draft', { key: info.key });
     }
     return;
@@ -326,10 +332,11 @@ function scheduleDraftSync() {
 
 const composerBaselines = new WeakMap();
 
+const COMPOSER_SELECTOR =
+  'textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"], .summon.composer textarea, input.ask-input';
+
 function captureComposerBaselines(root = document) {
-  const fields = root.querySelectorAll(
-    'textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"], .summon.composer textarea'
-  );
+  const fields = root.querySelectorAll(COMPOSER_SELECTOR);
   for (const el of fields) {
     if (el.matches('textarea.live-editor, textarea.manuscript, textarea.live-ch-title')) continue;
     if (!composerBaselines.has(el)) {
@@ -340,14 +347,20 @@ function captureComposerBaselines(root = document) {
 
 function findOpenUnsavedComposers() {
   const fields = [];
-  const candidates = document.querySelectorAll(
-    'textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"], .summon.composer textarea'
-  );
+  const candidates = document.querySelectorAll(COMPOSER_SELECTOR);
   for (const el of candidates) {
     if (el.matches('textarea.live-editor, textarea.manuscript, textarea.live-ch-title')) continue;
     if (el.disabled || el.hidden) continue;
     if (el.offsetParent === null) continue;
     const val = String(el.value || '');
+    if (el.matches('input.ask-input, .summon.composer input[type="text"]')) {
+      // Ignore an untouched Ask input that only holds the auto-filled "@agent " handle.
+      const withoutHandle = val.replace(/^@\S+\s*/, '').trim();
+      if (withoutHandle.length > 0) {
+        fields.push(el);
+      }
+      continue;
+    }
     const base = composerBaselines.has(el) ? composerBaselines.get(el) : String(el.defaultValue || '');
     // Ignore empty fields AND untouched pre-filled edit fields (e.g. opening an existing note without editing it).
     if (val.trim().length > 0 && val !== base) {
@@ -610,13 +623,13 @@ window.addEventListener('DOMContentLoaded', () => {
     attributeFilter: ['data-light', 'data-theme', 'data-surface', 'style'],
   });
 
-  const mainEl = document.getElementById('main') || document.body;
-  if (mainEl) {
+  const rootEl = document.body || document.getElementById('main');
+  if (rootEl) {
     const mountObserver = new MutationObserver(() => {
       syncTrackedEditor();
       captureComposerBaselines(document);
     });
-    mountObserver.observe(mainEl, {
+    mountObserver.observe(rootEl, {
       subtree: true,
       childList: true,
     });

@@ -165,6 +165,40 @@ try {
     assert.equal(Object.keys(reconciled.safeDrafts).length, 0, 'Must detect conflict instead of overwriting external edit');
     assert.equal(reconciled.conflicts.length, 1);
   });
+
+  await runner.check('recovery: words typed while an in-flight save succeeds re-anchor and recover cleanly', async () => {
+    const udDir = path.join(tempRoot, 'ud-inflight');
+    const archiveDir = path.join(tempRoot, 'arch-inflight');
+    await ensureArchiveLayout(archiveDir);
+    const { manuscript } = await createManuscript(archiveDir, { title: 'Novel', kind: 'novel' });
+    await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Chapter 1', text: 'Start.' });
+    const key = `studio:${manuscript.id}/01`;
+
+    const store = new RecoveryStore(udDir);
+    await store.init();
+    const tBeforePut = Date.now();
+    await store.saveDraft(archiveDir, key, { title: 'Chapter 1', text: 'Start. first', capturedAt: tBeforePut });
+
+    // Simulate PUT starting at tPutStart, while user types MORE WORDS at tAfterPutStart.
+    const tPutStart = tBeforePut + 10;
+    await store.saveDraft(archiveDir, key, {
+      title: 'Chapter 1',
+      text: 'Start. first MORE WORDS',
+      capturedAt: tPutStart + 50,
+    });
+
+    // App's own save completes writing 'Start. first' to disk, then clearOrReanchorAfterSave runs.
+    await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Chapter 1', text: 'Start. first' });
+    await store.clearOrReanchorAfterSave(archiveDir, key, tPutStart);
+
+    // Crash and restart -> MORE WORDS must hydrate cleanly into safeDrafts with 0 conflicts!
+    const store2 = new RecoveryStore(udDir);
+    await store2.init();
+    const rec = store2.reconcileDraftsForArchiveSync(archiveDir);
+    assert.equal(rec.conflicts.length, 0, 'In-flight app save must not cause a false external-edit conflict');
+    assert.ok(rec.safeDrafts[key], 'Newer words typed during in-flight save must recover into editor');
+    assert.equal(rec.safeDrafts[key].text, 'Start. first MORE WORDS');
+  });
 } finally {
   await fsp.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
 }

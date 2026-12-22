@@ -36,6 +36,20 @@ const APP_DIR = path.resolve(__dirname, '..');
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
 const WELCOME_PRELOAD_PATH = path.join(__dirname, 'welcome-preload.cjs');
 
+let PACKAGE_VERSION = '0.1.0';
+try {
+  const pkg = JSON.parse(fsSync.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8'));
+  if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
+    PACKAGE_VERSION = pkg.version.trim();
+  }
+} catch {
+  // Fall back to default version string.
+}
+
+function getAppVersion() {
+  return app.isPackaged ? app.getVersion() : PACKAGE_VERSION;
+}
+
 const FOCUS_MODE_CSS = `
 html.desktop-focus-mode #head { display: none !important; }
 html.desktop-focus-mode #main { top: 0 !important; }
@@ -211,9 +225,9 @@ function attachServerWriteObserver(serverInfo) {
             const rawN = decodeURIComponent(m[2]);
             const num = parseInt(rawN, 10);
             const padded = Number.isFinite(num) ? String(num).padStart(2, '0') : rawN;
-            void recoveryStore.clearDraftIfOlder(archivePath, `studio:${msId}/${padded}`, reqStartedAt);
+            void recoveryStore.clearOrReanchorAfterSave(archivePath, `studio:${msId}/${padded}`, reqStartedAt);
             if (padded !== rawN) {
-              void recoveryStore.clearDraftIfOlder(archivePath, `studio:${msId}/${rawN}`, reqStartedAt);
+              void recoveryStore.clearOrReanchorAfterSave(archivePath, `studio:${msId}/${rawN}`, reqStartedAt);
             }
           } catch {
             // Ignore malformed URL segments.
@@ -787,7 +801,7 @@ function rebuildMenu() {
         const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : setupWindow;
         if (!parentWin || parentWin.isDestroyed()) return;
         const res = await checkForUpdates({
-          currentVersion: app.getVersion(),
+          currentVersion: getAppVersion(),
           appDir: APP_DIR,
           desktopConfig,
         });
@@ -831,7 +845,7 @@ function rebuildMenu() {
         void dialog.showMessageBox(mainWindow, {
           type: 'info',
           title: 'About Alexandria',
-          message: `Alexandria ${app.getVersion()}`,
+          message: `Alexandria ${getAppVersion()}`,
           detail: 'A local-first desktop app for reading, long-form writing, research, and memory.',
         });
       },
@@ -887,7 +901,7 @@ function registerIpcHandlers() {
       light: currentLight,
       surface: currentSurface,
       archiveDir: started ? started.archiveDir : null,
-      version: app.getVersion(),
+      version: getAppVersion(),
     };
   });
 
