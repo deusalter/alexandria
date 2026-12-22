@@ -272,33 +272,43 @@ async function run() {
     // 4. Aged large archive (60 books x 100 chapters): saves, chapter reads, and full chapter lists stay fast (< 1 s) while worker indexes
     await check('large aged cold archive saves notes to disk and serves reads under 1 s without double-indexing on main thread', async () => {
       const oldTime = new Date(Date.now() - 3 * 86400e3);
-      for (let w = 1; w <= 60; w++) {
-        const wid = `w-b${w}`;
-        const bookDir = path.join(tmpBig, 'books', wid);
-        const textDir = path.join(bookDir, 'text');
-        await fs.mkdir(textDir, { recursive: true });
-        const metaPath = path.join(bookDir, 'meta.json');
-        await fs.writeFile(metaPath, JSON.stringify({ id: wid, title: `Book ${w}`, author: 'Author' }));
-        await fs.utimes(metaPath, oldTime, oldTime);
-        for (let c = 1; c <= 100; c++) {
-          const tid = `t-b${w}-${c}`;
-          const cp = path.join(textDir, `${String(c).padStart(3, '0')}.json`);
-          await fs.writeFile(
-            cp,
-            JSON.stringify({
-              id: tid,
-              n: c,
-              title: tid,
-              blocks: Array.from({ length: 8 }, (_, i) => ({
-                id: `${tid}:${i + 1}`,
-                n: i + 1,
-                type: 'p',
-                text: 'the quick brown fox jumps over the lazy dog '.repeat(3),
-              })),
-            })
-          );
-          await fs.utimes(cp, oldTime, oldTime);
-        }
+      const bookIds = Array.from({ length: 60 }, (_, i) => i + 1);
+      for (let bi = 0; bi < bookIds.length; bi += 10) {
+        await Promise.all(
+          bookIds.slice(bi, bi + 10).map(async (w) => {
+            const wid = `w-b${w}`;
+            const bookDir = path.join(tmpBig, 'books', wid);
+            const textDir = path.join(bookDir, 'text');
+            await fs.mkdir(textDir, { recursive: true });
+            const metaPath = path.join(bookDir, 'meta.json');
+            await fs.writeFile(metaPath, JSON.stringify({ id: wid, title: `Book ${w}`, author: 'Author' }));
+            await fs.utimes(metaPath, oldTime, oldTime);
+            const chBatch = Array.from({ length: 100 }, (_, ci) => ci + 1);
+            for (let ci = 0; ci < chBatch.length; ci += 20) {
+              await Promise.all(
+                chBatch.slice(ci, ci + 20).map(async (c) => {
+                  const tid = `t-b${w}-${c}`;
+                  const cp = path.join(textDir, `${String(c).padStart(3, '0')}.json`);
+                  await fs.writeFile(
+                    cp,
+                    JSON.stringify({
+                      id: tid,
+                      n: c,
+                      title: tid,
+                      blocks: Array.from({ length: 8 }, (_, i) => ({
+                        id: `${tid}:${i + 1}`,
+                        n: i + 1,
+                        type: 'p',
+                        text: 'the quick brown fox jumps over the lazy dog '.repeat(3),
+                      })),
+                    })
+                  );
+                  await fs.utimes(cp, oldTime, oldTime);
+                })
+              );
+            }
+          })
+        );
       }
 
       srv = await startServer({ archiveDir: tmpBig, port: 0, host: '127.0.0.1' });
