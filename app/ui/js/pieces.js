@@ -120,3 +120,21 @@ export function pick(name, options, chosen, choose) {
   button.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !list) { e.preventDefault(); e.stopPropagation(); open(); } });
   return root;
 }
+
+/** One of a few: a row of words, the chosen one marked. Arrows move among them. */
+export function choice(name, options, chosen, choose) {
+  const row = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': name }, options.map(([id, label]) =>
+    h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(id === chosen), tabindex: id === chosen ? 0 : -1, onclick: () => choose(id) }, label)));
+  roam(row, choose);
+  return row;
+}
+/** Arrows move among the radios of a row. */
+export function roam(row, choose) {
+  row.addEventListener('keydown', e => {
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!by) return;
+    e.preventDefault();
+    const all = [...row.querySelectorAll('[role=radio]')], next = all[(all.indexOf(document.activeElement) + by + all.length) % all.length];
+    next.focus({ preventScroll: true }); choose(next.dataset.id);
+  });
+}
+export function markChoice(row, id) { row.querySelectorAll('[role=radio]').forEach(b => { const is = b.dataset.id === id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; }); }
