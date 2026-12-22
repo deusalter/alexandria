@@ -4,6 +4,7 @@ import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atom
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { listTrashedChapterRevs } from './trash.mjs';
+import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 
 export const MAX_UNDO_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_CHAPTER_N = 999999;
@@ -383,6 +384,8 @@ export async function discoverUnlistedChapters(
   for (const fileName of mdFiles) {
     if (usedMdFiles.has(fileName) || usedFileNamesNfc.has(fileName.normalize('NFC'))) continue;
     if (/^readme\.md$/i.test(fileName)) continue;
+    if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName)) continue;
+    if (parseConflictFilename(fileName, mdFiles) !== null) continue;
     const ours = /^(\d+)(?:-.*)?\.md$/i.exec(fileName);
     if (ours && declaredNs.has(parseInt(ours[1], 10))) {
       // Leftover from an interrupted rename: this chapter number is already listed under another file.

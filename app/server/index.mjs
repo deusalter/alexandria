@@ -14,6 +14,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
+import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
@@ -60,6 +61,7 @@ function resolveServerToken(explicitToken) {
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
+  if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
   if (pathname === '/api/drafts' || pathname.startsWith('/api/drafts/')) return ['manuscripts'];
@@ -292,6 +294,13 @@ export async function startServer({
     throw err;
   }
   attachArchiveEvents(resolvedArchiveDir);
+  startSyncMonitor(resolvedArchiveDir, {
+    onAutoMerged: async () => {
+      if (!archiveIndex.closed) {
+        await archiveIndex.sync({ force: true }).catch(() => {});
+      }
+    },
+  });
   ensureBackupScheduler(resolvedArchiveDir);
   ensureDiscoveryScheduler(resolvedArchiveDir);
   let releasedIndex = false;
@@ -342,6 +351,7 @@ export async function startServer({
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
+          await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
           await archiveIndex.stopColdWorker().catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
         } finally {
