@@ -18,7 +18,7 @@ const REST = 2400, SAMPLE = 'the whole of that afternoon was spent by the window
 const TYPE = { size: 20, leading: 1.6, chars: 64, curl: true, held: false };
 export const two = (n) => String(n).padStart(2, '0');
 
-// ctx: { A, api, local, store, go(address), replace(address), furniture(P), remarks(id), ask(), scale(), tuned(), opened(P), quiet(yes), over(e), kept(manuscript), bring: an address, exported(id): an address }
+// ctx: { A, api, local, store, go(address), replace(address), furniture(P), remarks(id), ask(), scale(), tuned(), opened(P), quiet(yes), over(e), kept(manuscript), bring: an address, ways(id): [[name, address]] }
 export function mount(host, route, ctx) {
   const { store } = ctx, wanted = String(route.arg || store.get('last.studio', '') || '').split('/'), all = ctx.A.manuscripts || [];
   const ms = all.find((m) => m.id === wanted[0]) || (route.arg ? null : all[0]);
@@ -151,7 +151,7 @@ export function mount(host, route, ctx) {
     if (!sections(st()).some((s) => s.kind === 'chapter')) view.dispatch(add(st(), st().field(places).length - 1, 'chapter', draft.newN()));
     sides = makeSides({ view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)); if (r.empty) { const l = st().doc.lineAt(from), t = l.text, a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node; return { el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(st().sliceDoc(from, to)), block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
-    const room = { exported: ctx.exported?.(ms.id), host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, num, say, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
+    const room = { ways: ctx.ways?.(ms.id) || [], host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, num, say, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
     contents = makeContents({ ...room, onClose: (from) => { press(buttons.contents, false); refocus(from); } }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } }); versions = makeVersions({ ...room, onClose: (from) => { press(buttons.versions, false); refocus(from); } });
     await draft.start(st()); if (dead) return; day = store.get('day.' + ms.id, null); landing(route); sides.dress(); sides.place(); paint(); tell(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(); press(buttons.beside, true); view.focus(); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); if (draft.trouble) hush();
   }

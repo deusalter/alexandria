@@ -41,7 +41,7 @@ const checks = [
     await put(p, 'Nobody spoke.'); await p.keyboard.type(' 3 4'); await within(() => a.files()['01'].includes('Nobody spoke. 3 4'), 'numbers in the text');
   }),
   () => check('contents: chapters are added, named, moved, joined and taken away by keyboard', async () => {
-    const a = await t.archive(), p = await open(a, `/${t.MS}/01`), order = () => a.meta().chapters.map((c) => c.title); await here(p); await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); equal(await p.getAttribute('.pp-out', 'href'), '#export/' + t.MS, 'the way out');
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`), order = () => a.meta().chapters.map((c) => c.title); await here(p); await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); equal(await p.$eval('.pp-out a', (l) => l.map((x) => x.getAttribute('href'))), ['#questions/' + t.MS, '#export/' + t.MS], 'the ways out');
     await p.keyboard.press('Insert'); await p.keyboard.type('Bridge'); await p.keyboard.press('Enter'); await p.keyboard.type('On the bridge.'); await within(() => order().join() === 'The Weighbridge,Bridge,Toll,Sea', 'added'); await within(() => a.files()['04'] === 'On the bridge.', 'its words');
     await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); await p.keyboard.press('Alt+ArrowDown'); await within(() => order().join() === 'The Weighbridge,Toll,Bridge,Sea', 'moved');
     await p.click('.pp-acts button:has-text("Join")'); await within(() => order().join() === 'The Weighbridge,Toll,Sea', 'joined'); await p.keyboard.press('Escape'); ok((await words(p)).some((w) => /Third\.\n\nOn the bridge\.\s*$/.test(w)), 'its words with them');

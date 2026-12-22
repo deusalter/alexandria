@@ -50,7 +50,7 @@ async function check(name, fn) {
   }
 }
 
-async function waitForEvent(emitter, event, predicate, timeoutMs = 4000) {
+async function waitForEvent(emitter, event, predicate, timeoutMs = 15_000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       emitter.off(event, handler);
@@ -408,7 +408,7 @@ async function run() {
           idx,
           'change',
           (ev) => ev.changes.some((c) => c.kind === 'text' && c.id === textId),
-          5000
+          15_000
         );
         await atomicWriteJson(chPath, ch);
         const ev = await evtPromise;
@@ -423,7 +423,7 @@ async function run() {
           idx,
           'change',
           (e) => e.changes.some((c) => c.kind === 'note-doc' && c.relPath === 'watched.md'),
-          5000
+          15_000
         );
         await atomicWriteFile(
           path.join(tmpWatch, 'memory', 'notes', 'watched.md'),

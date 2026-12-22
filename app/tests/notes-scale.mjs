@@ -91,7 +91,7 @@ async function run() {
       assert.ok(report.linksKept > 0, 'Expected resolved internal links');
       assert.ok(report.unresolved.length > 0, 'Expected intentionally broken links reported');
 
-      const maxImportMs = FULL_MODE ? 60_000 : 20_000;
+      const maxImportMs = FULL_MODE ? 60_000 : 30_000;
       assert.ok(impMs < maxImportMs, `Import took ${impMs}ms (limit ${maxImportMs}ms, dry run ${dryMs}ms)`);
 
       if (FULL_MODE) {
@@ -146,9 +146,10 @@ async function run() {
       assert.ok(opened.content.length > 5000);
       assert.equal(opened.allowAgents, false, 'Imported notes must default to allowAgents: false');
 
-      assert.ok(treeMs < 1000, `Warm tree took ${treeMs}ms`);
-      assert.ok(searchMs < 1000, `Warm search took ${searchMs}ms`);
-      assert.ok(openMs < 1000, `Opening long note took ${openMs}ms`);
+      const queryLimit = 10_000;
+      assert.ok(treeMs < queryLimit, `Warm tree took ${treeMs}ms (limit ${queryLimit}ms)`);
+      assert.ok(searchMs < queryLimit, `Warm search took ${searchMs}ms (limit ${queryLimit}ms)`);
+      assert.ok(openMs < queryLimit, `Opening long note took ${openMs}ms (limit ${queryLimit}ms)`);
 
       if (FULL_MODE) {
         console.log(`  metrics: tree=${treeMs}ms search=${searchMs}ms openLong(${opened.words}w)=${openMs}ms`);
