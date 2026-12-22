@@ -581,10 +581,16 @@ const NAME_SUFFIX_RE = /^(?:jr|sr|ii|iii|iv|v|phd|md|esq)$/i;
 // Any volume, part, series, or number/ordinal indicator anywhere in a subtitle tail
 // prevents stripping so distinct volumes or sequels never collapse into a short title.
 const VOLUME_OR_SERIES_ANYWHERE_RE =
-  /\b(?:vol(?:ume)?s?|part|pt|book|bk|tome|series|trilogy|quartet|cycle|saga|sequel|episode|issue|no|number|num|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|\d+(?:st|nd|rd|th))\b|\d/i;
-// Only strip a colon/semicolon tail when it clearly introduces an alternative title or descriptive subtitle
-// (never a series sequel like "Mistborn: The Well of Ascension" or "Dune: Messiah").
-const DESCRIPTIVE_SUBTITLE_START_RE = /^(?:or\b|and\b|a\s+|an\s+|being\b)/i;
+  /\b(?:vol(?:ume)?s?|part|pt|book|bk|tome|series|trilogy|quartet|cycle|saga|sequel|prequel|episode|issue|no|number|num|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|\d+(?:st|nd|rd|th))\b|\d/i;
+// Any collection/anthology/adaptation indicator in a tail prevents collapsing a single work with a collection or adaptation.
+const COLLECTION_OR_ADAPTATION_RE =
+  /\b(?:other|stories|tales|writings|works|poems|poetry|plays|essays|letters|fables|novellas|sketches|fragments|selected|collected|complete|anthology|omnibus|companion|guide|graphic|manga|adaptation)\b/i;
+// Only strip trailing parentheses/brackets when they clearly name an edition or print imprint
+// (never a series title like "Mistborn (The Well of Ascension)" or "Dune [Messiah]").
+const EDITION_PAREN_RE =
+  /\b(?:edition|classics?|annotated|illustrated|unabridged|abridged|revised|expanded|reprint|translation|translated|penguin|oxford|modern\s+library|signet|dover|vintage|everyman|bantam|wordsworth|barnes\s*&\s*noble)\b/i;
+// Only strip a colon/semicolon tail when it clearly introduces an alternative title ("or, ...", "being ...").
+const ALT_TITLE_START_RE = /^(?:or\b|being\b)/i;
 
 function normMatchTitle(s) {
   return String(s || '')
@@ -599,24 +605,34 @@ function stripSubtitleForMatch(rawTitle) {
   let s = String(rawTitle || '').trim();
   if (!s) return '';
 
-  // Strip trailing parenthetical/bracketed edition labels (e.g. "(Penguin Classics)") unless they name a volume/series/number
+  // Strip trailing parenthetical/bracketed edition labels ONLY when explicitly recognized as an edition/imprint
   const parenMatch = /^(.+?)\s*[(\[]([^)\]]+)[)\]]\s*$/.exec(s);
-  if (parenMatch && !VOLUME_OR_SERIES_ANYWHERE_RE.test(parenMatch[2])) {
+  if (
+    parenMatch &&
+    EDITION_PAREN_RE.test(parenMatch[2]) &&
+    !VOLUME_OR_SERIES_ANYWHERE_RE.test(parenMatch[2]) &&
+    !COLLECTION_OR_ADAPTATION_RE.test(parenMatch[2])
+  ) {
     const head = parenMatch[1].trim();
     if (normMatchTitle(head).length >= 3) s = head;
   }
 
-  // 1. Comma-conjunction alternative/paired titles like "Walden, and On The Duty Of Civil Disobedience"
+  // 1. Comma-conjunction paired titles like "Walden, and On The Duty Of Civil Disobedience"
+  //    (never collections like "The Metamorphosis, and Other Stories")
   const commaConj = /,\s+(?:and|or)\s+/i.exec(s);
   if (commaConj) {
     const head = s.slice(0, commaConj.index).trim();
     const tail = s.slice(commaConj.index + commaConj[0].length).trim();
-    if (normMatchTitle(head).length >= 3 && !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail)) {
+    if (
+      normMatchTitle(head).length >= 3 &&
+      !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
+      !COLLECTION_OR_ADAPTATION_RE.test(tail)
+    ) {
       return head;
     }
   }
 
-  // 2. Colon or semicolon tails ONLY when the tail reads as an alternative title or descriptive subtitle
+  // 2. Colon or semicolon tails ONLY when the tail introduces an alternative title ("or ...", "being ...")
   const sepRe = /\s*[:;]\s*/;
   const m = sepRe.exec(s);
   if (m) {
@@ -624,8 +640,9 @@ function stripSubtitleForMatch(rawTitle) {
     const tail = s.slice(m.index + m[0].length).trim();
     if (
       normMatchTitle(head).length >= 3 &&
-      DESCRIPTIVE_SUBTITLE_START_RE.test(tail) &&
-      !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail)
+      ALT_TITLE_START_RE.test(tail) &&
+      !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
+      !COLLECTION_OR_ADAPTATION_RE.test(tail)
     ) {
       return head;
     }

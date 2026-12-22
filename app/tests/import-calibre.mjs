@@ -525,10 +525,16 @@ async function main() {
       await writeWorkMeta('w-essays', 'Essays', 'Ralph Waldo Emerson');
       await writeWorkMeta('w-chronicle', 'Chronicle', 'Elena Ward');
       await writeWorkMeta('w-mistborn-2', 'Mistborn: The Well of Ascension', 'Brandon Sanderson');
+      await writeWorkMeta('w-mistborn-p', 'Mistborn (The Well of Ascension)', 'Brandon Sanderson');
       await writeWorkMeta('w-dune-2', 'Dune: Messiah', 'Frank Herbert');
+      await writeWorkMeta('w-hyperion', 'Hyperion', 'Dan Simmons');
       await writeWorkMeta('w-lotr', 'The Lord of the Rings', 'J. R. R. Tolkien');
       await writeWorkMeta('w-foundation', 'Foundation', 'Isaac Asimov');
       await writeWorkMeta('w-beowulf', 'Beowulf', 'Anonymous');
+      await writeWorkMeta('w-metamorphosis', 'The Metamorphosis', 'Franz Kafka');
+      await writeWorkMeta('w-nightfall-coll', 'Nightfall, and Other Stories', 'Isaac Asimov');
+      await writeWorkMeta('w-coraline', 'Coraline', 'Neil Gaiman');
+      await writeWorkMeta('w-sherlock', 'Sherlock Holmes', 'Arthur Conan Doyle');
 
       const db = new DatabaseSync(path.join(subLib, 'metadata.db'));
       db.exec(`
@@ -544,26 +550,37 @@ async function main() {
         { id: 1, title: 'Walden', author: 'Henry David Thoreau', expectState: 'here', expectWorkId: 'w-walden' },
         { id: 2, title: 'Moby-Dick', author: 'Herman Melville', expectState: 'here', expectWorkId: 'w-moby-dick' },
         { id: 3, title: 'Frankenstein', author: 'Mary Shelley', expectState: 'here', expectWorkId: 'w-frankenstein' },
-        // Reverse direction: Calibre has descriptive subtitle, archive has short title
-        { id: 4, title: 'Chronicle: A Northern Study', author: 'Elena Ward', expectState: 'here', expectWorkId: 'w-chronicle' },
-        // Distinct series books / sequels by the same author must NEVER collapse
+        // Reverse direction: Calibre has alternative title or explicit edition parenthetical, archive has short title
+        { id: 4, title: 'Chronicle; or, A Northern Study', author: 'Elena Ward', expectState: 'here', expectWorkId: 'w-chronicle' },
+        { id: 19, title: 'Chronicle (Penguin Classics)', author: 'Elena Ward', expectState: 'here', expectWorkId: 'w-chronicle' },
+        // Distinct series books / sequels / parenthetical titles must NEVER collapse
         { id: 5, title: 'Mistborn', author: 'Brandon Sanderson', expectState: 'ready', expectWorkId: null },
         { id: 6, title: 'Dune', author: 'Frank Herbert', expectState: 'ready', expectWorkId: null },
         { id: 7, title: 'The Lord of the Rings: The Two Towers', author: 'J. R. R. Tolkien', expectState: 'ready', expectWorkId: null },
         { id: 8, title: 'Foundation - Second Foundation', author: 'Isaac Asimov', expectState: 'ready', expectWorkId: null },
-        // Volume / part / series markers must NEVER collapse
+        { id: 20, title: 'Hyperion [The Fall of Hyperion]', author: 'Dan Simmons', expectState: 'ready', expectWorkId: null },
+        { id: 21, title: 'Coraline (The Graphic Novel)', author: 'Neil Gaiman', expectState: 'ready', expectWorkId: null },
+        { id: 22, title: 'Sherlock Holmes: A Study in Scarlet', author: 'Arthur Conan Doyle', expectState: 'ready', expectWorkId: null },
+        // Collections ("and Other Stories", "and Other Writings") must NEVER collapse into single work
+        { id: 23, title: 'The Metamorphosis, and Other Stories', author: 'Franz Kafka', expectState: 'ready', expectWorkId: null },
+        { id: 24, title: 'The Metamorphosis: And Other Stories', author: 'Franz Kafka', expectState: 'ready', expectWorkId: null },
+        { id: 25, title: 'Nightfall', author: 'Isaac Asimov', expectState: 'ready', expectWorkId: null },
+        { id: 26, title: 'Walden: And Other Writings', author: 'Henry David Thoreau', expectState: 'ready', expectWorkId: null },
+        // Volume / part / series / prequel markers must NEVER collapse
         { id: 9, title: 'Chronicle: Volume 2', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
         { id: 10, title: 'Chronicle: The Second Volume', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
         { id: 11, title: 'Chronicle: Book the Second', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
         { id: 12, title: 'Chronicle: Volume Eleven', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
         { id: 13, title: 'Chronicle: 2. The Return', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
+        { id: 27, title: 'Chronicle: A Prequel', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
+        { id: 28, title: 'Chronicle: A Thirteenth Tale', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
         { id: 14, title: 'Essays: Series II', author: 'Ralph Waldo Emerson', expectState: 'ready', expectWorkId: null },
         { id: 15, title: 'Essays: Second Series', author: 'Ralph Waldo Emerson', expectState: 'ready', expectWorkId: null },
         // Same title, different author must NOT match
         { id: 16, title: 'Walden', author: 'Different Author', expectState: 'ready', expectWorkId: null },
         // Exact same title + Anonymous still matches as here, while subtitled Anonymous does NOT fuzzy-match
         { id: 17, title: 'Beowulf', author: 'Anonymous', expectState: 'here', expectWorkId: 'w-beowulf' },
-        { id: 18, title: 'Beowulf: A New Verse Translation', author: 'Anonymous', expectState: 'ready', expectWorkId: null },
+        { id: 18, title: 'Beowulf; or, The Dragon', author: 'Anonymous', expectState: 'ready', expectWorkId: null },
       ];
 
       for (const e of entries) {
