@@ -1,0 +1,212 @@
+#!/usr/bin/env node
+// UI test: Obsidian embeds — whole notes, headings, block IDs (paragraph, list item, standalone),
+// circular embed guard, images (width and WxH), PDFs (full and #page=N), and missing targets.
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+let srv = null,
+  browser = null;
+
+function makeTinyPng() {
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const crc32 = buf => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      c ^= buf[i];
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const t = Buffer.from(type, 'ascii');
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+    return Buffer.concat([len, t, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(2, 0);
+  ihdr.writeUInt32BE(2, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = Buffer.from([0, 200, 40, 40, 40, 200, 40, 0, 40, 40, 200, 200, 200, 40]);
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+function makeTwoPagePdf() {
+  const objects = [
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 240 120] /Contents 4 0 R >> endobj',
+    '4 0 obj << /Length 31 >> stream\nBT /F1 12 Tf 20 60 Td (Page One) Tj ET\nendstream endobj',
+    '5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 240 120] /Contents 6 0 R >> endobj',
+    '6 0 obj << /Length 31 >> stream\nBT /F1 12 Tf 20 60 Td (Page Two) Tj ET\nendstream endobj',
+  ];
+  let out = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(out, 'ascii'));
+    out += obj + '\n';
+  }
+  const xrefPos = Buffer.byteLength(out, 'ascii');
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    out += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  }
+  out += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(out, 'ascii');
+}
+
+const hostMd = [
+  '# Embeds Showcase',
+  '',
+  '![[Source Note]]',
+  '',
+  '![[Source Note#Second Section]]',
+  '',
+  '![[Source Note#^key-para]]',
+  '',
+  '![[Source Note#^list-item]]',
+  '',
+  '![[Loop A]]',
+  '',
+  '![[diagram.png|120]]',
+  '',
+  '![[diagram.png|120x80]]',
+  '',
+  '![[paper.pdf#page=2]]',
+  '',
+  '![[Missing Note]]',
+  '',
+].join('\n');
+
+const sourceMd = [
+  '---',
+  'author: Linnea',
+  '---',
+  '',
+  '# Source Note',
+  '',
+  'Intro of source note with [[Leaf]].',
+  '',
+  '## Second Section',
+  '',
+  'Only inside Second Section.',
+  '',
+  'Anchored paragraph for block transclusion. ^key-para',
+  '',
+  '- First bullet',
+  '- Targeted bullet ^list-item',
+  '  - Nested child under target',
+  '- Third bullet',
+  '',
+  '## Third Section',
+  '',
+  'Should stay out of Second Section embed.',
+  '',
+].join('\n');
+
+const loopAMd = '# Loop A\n\nAlpha body.\n\n![[Loop B]]\n';
+const loopBMd = '# Loop B\n\nBeta body.\n\n![[Loop A]]\n';
+
+try {
+  srv = await startRealServer();
+  const root = path.join(srv.archiveDir, 'memory', 'notes');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'Host.md'), hostMd, 'utf8');
+  fs.writeFileSync(path.join(root, 'Source Note.md'), sourceMd, 'utf8');
+  fs.writeFileSync(path.join(root, 'Leaf.md'), '# Leaf\n\nLeaf body.\n', 'utf8');
+  fs.writeFileSync(path.join(root, 'Loop A.md'), loopAMd, 'utf8');
+  fs.writeFileSync(path.join(root, 'Loop B.md'), loopBMd, 'utf8');
+  fs.writeFileSync(path.join(root, 'diagram.png'), makeTinyPng());
+  fs.writeFileSync(path.join(root, 'paper.pdf'), makeTwoPagePdf());
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 12000);
+  page.on('pageerror', e => errors.push(e.message));
+
+  await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Host.md`);
+  await page.waitForSelector('.md-embed[data-kind="note"] .md-embed-body p');
+
+  await runner.check('whole note embed transcludes body without front matter or duplicate H1 title', async () => {
+    const noteEmbed = page.locator('.md-embed[data-kind="note"]').first();
+    must((await noteEmbed.locator('.md-embed-from').textContent()) === 'Source Note', 'missing embed title link');
+    const bodyText = await noteEmbed.locator('.md-embed-body').textContent();
+    must(bodyText.includes('Intro of source note with Leaf.'), 'note embed body missing: ' + bodyText);
+    must(!bodyText.includes('author'), 'front matter leaked into note embed');
+    must((await noteEmbed.locator('.md-embed-body h2:has-text("Source Note")').count()) === 0, 'duplicate H1 title not stripped');
+    must((await noteEmbed.locator('.md-embed-body a.wl:has-text("Leaf")').count()) === 1, 'inner link missing');
+  });
+
+  await runner.check('heading embed transcludes only the matched heading section', async () => {
+    const headEmbed = page.locator('.md-embed[data-kind="heading"]');
+    must((await headEmbed.count()) === 1, 'heading embed missing');
+    must((await headEmbed.locator('.md-embed-from').textContent()).includes('Second Section'), 'heading embed label missing');
+    await headEmbed.locator('.md-embed-body p').first().waitFor();
+    const bodyText = await headEmbed.locator('.md-embed-body').textContent();
+    must(bodyText.includes('Only inside Second Section.'), 'heading section text missing: ' + bodyText);
+    must(!bodyText.includes('Intro of source note'), 'earlier section leaked into heading embed');
+    must(!bodyText.includes('Should stay out of Second Section'), 'following section leaked into heading embed');
+  });
+
+  await runner.check('block embeds transclude exact paragraph and single list item without siblings', async () => {
+    const blocks = page.locator('.md-embed[data-kind="block"]');
+    must((await blocks.count()) === 2, 'expected 2 block embeds');
+    const paraText = await blocks.nth(0).locator('.md-embed-body').textContent();
+    must(paraText.includes('Anchored paragraph for block transclusion.'), 'paragraph block embed wrong: ' + paraText);
+    must(!paraText.includes('Only inside Second Section'), 'other paragraphs leaked into block embed');
+
+    const listText = await blocks.nth(1).locator('.md-embed-body').textContent();
+    must(listText.includes('Targeted bullet') && listText.includes('Nested child under target'), 'list item block embed wrong: ' + listText);
+    must(!listText.includes('First bullet') && !listText.includes('Third bullet'), 'sibling list items leaked into block embed');
+  });
+
+  await runner.check('circular note embeds terminate cleanly without infinite recursion', async () => {
+    const loopEmbed = page.locator('.md-embed[data-kind="note"]', { hasText: 'Alpha body.' });
+    await loopEmbed.waitFor();
+    const text = await loopEmbed.textContent();
+    must(text.includes('Beta body.'), 'nested Loop B should render inside Loop A');
+    must((await loopEmbed.locator('.md-embed').count()) <= 3, 'circular embed did not terminate');
+  });
+
+  await runner.check('image embeds apply width and WxH sizing inside .md-embed[data-kind="image"]', async () => {
+    const imgs = page.locator('.md-embed[data-kind="image"] img');
+    must((await imgs.count()) === 2, 'expected 2 embedded images');
+    must((await imgs.nth(0).getAttribute('width')) === '120' && (await imgs.nth(0).getAttribute('height')) === null, 'width-only image wrong');
+    must((await imgs.nth(1).getAttribute('width')) === '120' && (await imgs.nth(1).getAttribute('height')) === '80', 'WxH image wrong');
+    await page.waitForFunction(() => [...document.querySelectorAll('.md-embed[data-kind="image"] img')].every(i => i.complete && i.naturalWidth === 2));
+  });
+
+  await runner.check('PDF embed renders only the requested page lazily via pdf.js', async () => {
+    const pdfEmbed = page.locator('.md-embed[data-kind="pdf"]');
+    must((await pdfEmbed.count()) === 1, 'PDF embed missing');
+    await pdfEmbed.scrollIntoViewIfNeeded();
+    await pdfEmbed.locator('.ns-page[data-page="2"] canvas').waitFor({ timeout: 15000 });
+    must((await pdfEmbed.locator('.ns-page').count()) === 1, '#page=2 should render only 1 page');
+  });
+
+  await runner.check('missing embed shows only its name and viewing embeds never rewrites source files', async () => {
+    const miss = page.locator('.md-embed[data-kind="missing"]');
+    must((await miss.count()) === 1, 'missing embed wrapper not found');
+    must((await miss.textContent()) === 'Missing Note', 'missing embed should show only its name');
+    must(fs.readFileSync(path.join(root, 'Host.md'), 'utf8') === hostMd, 'Host.md was modified');
+    must(fs.readFileSync(path.join(root, 'Source Note.md'), 'utf8') === sourceMd, 'Source Note.md was modified');
+  });
+
+  await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);
