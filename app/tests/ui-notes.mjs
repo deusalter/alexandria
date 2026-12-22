@@ -28,6 +28,8 @@ try {
   fs.mkdirSync(path.join(root, 'Cut'));
   put('Cut/word.md', 'The tide '.repeat(15) + 'uncovers the bar.\n');
   put('Cut/link.md', 'The tide '.repeat(15) + 'at [[The bar]] is out.\n');
+  put('Cut/stop.md', 'The tide '.repeat(14) + 'is out today. Tomorrow it is not.\n');
+  put('Cut/space.md', 'The tides '.repeat(14) + 'turn.\n');
   put('Cut/run.md', '潮'.repeat(200) + '\n');
   put('Cut/whole.md', 'Out by noon\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
@@ -59,11 +61,13 @@ try {
 
   await runner.check('how a note begins never stops inside a word', async () => {
     await at('/f/Cut');
-    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 4);
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 6);
     const says = async name => (await row('.fp-row', name).locator('.fp-opening').textContent()).trim();
     const whole = 'The tide '.repeat(15).trim();
     must((await says('word')) === whole + '…', await says('word'));
     must((await says('link')) === whole + ' at…', await says('link'));
+    must((await says('stop')) === 'The tide '.repeat(14) + 'is out today.', await says('stop'));
+    must((await says('space')) === 'The tides '.repeat(14).trim() + '…', await says('space'));
     must((await says('run')) === '潮'.repeat(140) + '…', await says('run'));
     must((await says('whole')) === 'Out by noon', await says('whole'));
     await at('/n/Garden/Diary.md');
