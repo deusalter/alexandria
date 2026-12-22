@@ -1,0 +1,133 @@
+/* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
+import { A, AGENTS, agentName, api } from '../archive.js';
+import { on } from '../bus.js';
+import { every, keyLabel, run } from '../commands.js';
+import { h } from '../dom.js';
+import { HELD, PLACE_KEYS } from '../everywhere.js';
+import { PLACES, lastText } from '../router.js';
+import { state } from '../state.js';
+import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
+
+const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
+const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what));
+const word = (label, onclick) => h('button', { type: 'button', class: 'word', onclick }, label);
+
+/** One of a few: a row of words, the chosen one marked. Arrows move among them. */
+function choice(name, options, chosen, choose) {
+  const row = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': name }, options.map(([id, label]) =>
+    h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(id === chosen), tabindex: id === chosen ? 0 : -1, onclick: () => choose(id) }, label)));
+  roam(row, choose);
+  return row;
+}
+function roam(row, choose) {
+  row.addEventListener('keydown', e => {
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!by) return;
+    e.preventDefault();
+    const all = [...row.querySelectorAll('[role=radio]')], next = all[(all.indexOf(document.activeElement) + by + all.length) % all.length];
+    next.focus({ preventScroll: true }); choose(next.dataset.id);
+  });
+}
+function mark(row, id) { row.querySelectorAll('[role=radio]').forEach(b => { const is = b.dataset.id === id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; }); }
+
+// ---------- look ----------
+/** A theme's own inks and faces, read from its own style sheet, so that nothing is written twice. */
+function skin(id, light) {
+  const own = {};
+  const day = `html[data-theme="${id}"]`, night = `${day}[data-light="night"]`;
+  const read = rules => { for (const r of rules) {
+    if (!r.selectorText) continue;
+    const said = r.selectorText.split(',').map(s => s.trim().replace(/=([\w-]+)\]/g, '="$1"]'));
+    if (said.includes(day) || (light !== 'day' && said.includes(night)) || said.includes(`${day}[data-light="${light}"]`)) for (const p of r.style) if (p.startsWith('--')) own[p] = r.style.getPropertyValue(p).trim();
+  } };
+  for (const s of document.styleSheets) if (s.href && s.href.includes('/themes/' + id + '/')) read(s.cssRules);
+  return own;
+}
+const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--f-text': 'serif', '--title-style': 'normal', '--title-weight': '400' };
+/** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
+    are, or from the start, that has a few lines of verse or a long enough paragraph. */
+function sample() {
+  const open = A.get(lastText('reader')), book = open ? A.texts.filter(t => t.workId === open.workId) : [], at = Math.max(0, book.indexOf(open));
+  for (const t of [...book.slice(at), ...book.slice(0, at)]) {
+    const verse = t.blocks.filter(b => b.kind === 'verse');
+    if (verse.length > t.blocks.length / 2) return verse.slice(0, 3).map(b => b.text).join('\n').split('\n').slice(0, 6).join('\n');
+    const long = t.blocks.find(b => (b.text || '').length > 200); if (!long) continue;
+    let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
+    return out.trim();
+  }
+  return '';
+}
+function look(host) {
+  const words = sample();
+  const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
+    h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
+    h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name), words ? h('span', { class: 'look-words' }, words) : null))));
+  const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
+  const draw = () => {
+    row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
+    mark(row, state.theme); mark(light, followsComputer() ? 'computer' : state.light);
+    light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
+  };
+  roam(row, id => userSetTheme(id, { quiet: true }));
+  draw();
+  host.append(row, lines(line('Light', light)));
+  return on('theme', draw);
+}
+
+// ---------- agents ----------
+function agents(host) {
+  const list = h('div', { class: 'set-lines' }); host.append(list);
+  const rows = AGENTS.map(id => {
+    const said = h('span', { class: 'set-soft' });
+    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, said)));
+    return { id, said };
+  });
+  list.append(line('Changes', word('Open the list', () => run('hand'))));
+  api('GET', '/api/agents').then(found => rows.forEach(({ id, said }) => {
+    const a = found.find(x => x.id === id);
+    said.textContent = a && a.installed ? (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed';
+  })).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
+}
+
+// ---------- archive ----------
+function archive(host) {
+  const where = h('span', { class: 'set-path' }), holds = h('span');
+  host.append(lines(line('Folder', where), line('Holds', holds)));
+  const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
+  api('GET', '/api/health').then(x => {
+    where.textContent = x.archive;
+    holds.textContent = [n(x.counts.works, 'book'), n(x.counts.manuscripts, 'manuscript'), n(x.counts.annotations, 'mark'), n(x.counts.memory, 'note'), n(x.counts.summons, 'answer')].filter(Boolean).join(', ') || 'Nothing yet';
+  }).catch(e => { where.textContent = e.message; });
+}
+
+// ---------- keys ----------
+function keys(host) {
+  const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', null, keyLabel(key))))));
+  const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
+  host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
+    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], ['Alt + key', 'While you type']]),
+    PLACES.filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
+}
+
+// ---------- about ----------
+function about(host) {
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(line('Version', (A.meta && A.meta.version) || '0.1.0')));
+}
+
+let inNav = false; // the focus was in the list of parts, and stays there
+const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['keys', 'Keys', keys], ['about', 'About', about]];
+
+export function mount(main, route, ctx) {
+  const to = p => { inNav = nav.contains(document.activeElement); ctx.go('#settings/' + p, { replace: true }); };
+  const [id, , draw] = PARTS.find(p => p[0] === route.arg) || PARTS[0];
+  const host = h('div', { class: 'set-part set-' + id });
+  const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
+    onclick: e => { e.preventDefault(); to(p); } }, name)));
+  main.append(h('div', { class: 'page settings even' }, nav, h('div', { class: 'scroller' }, host)));
+  const stop = draw(host);
+  if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
+  const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
+  nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
+  ctx.onKey([']'], () => step(1));
+  ctx.onKey(['['], () => step(-1));
+  return { destroy: () => { if (stop) stop(); }, focus: () => nav.querySelector('.on') };
+}
