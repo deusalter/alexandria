@@ -21,13 +21,16 @@ async function check(name, fn) {
   }
 }
 
+let activeToken = '';
+
 async function bootServer(archiveDir) {
   const srv = await startServer({ archiveDir, port: 0, host: '127.0.0.1' });
+  activeToken = srv.token || '';
   return { ...srv, baseUrl: `http://127.0.0.1:${srv.port}` };
 }
 
 async function apiJson(baseUrl, method, reqPath, body) {
-  const init = { method, headers: {} };
+  const init = { method, headers: activeToken ? { 'X-Alexandria-Token': activeToken } : {} };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
@@ -66,9 +69,11 @@ function buildEpub({ title, author, bodyParagraph, chapterTitle = 'Chapter One' 
 }
 
 async function importEpub(baseUrl, buffer, filename) {
+  const headers = { 'Content-Type': 'application/epub+zip', 'x-filename': filename };
+  if (activeToken) headers['X-Alexandria-Token'] = activeToken;
   const res = await fetch(`${baseUrl}/api/import`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': filename },
+    headers,
     body: buffer,
   });
   assert.equal(res.status, 200, `Expected 200 importing ${filename}, got ${res.status}`);
@@ -187,7 +192,7 @@ async function run() {
       // Restart server and verify persistence across reload
       await srv.close();
       srv = await bootServer(tmpArchive);
-      const A = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`)).text());
+      const A = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: { 'X-Alexandria-Token': srv.token } })).text());
       const reloaded = A.works.find((x) => x.id === work1Id);
       assert.ok(reloaded);
       assert.equal(reloaded.title, 'Moby-Dick; or, The Whale');
@@ -297,7 +302,7 @@ async function run() {
 
       assert.equal(await fs.readFile(notesPath1, 'utf8'), notesBefore, 'Notes JSONL must stay untouched');
 
-      const A = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`)).text());
+      const A = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: { 'X-Alexandria-Token': srv.token } })).text());
       assert.equal(A.works.some((w) => w.id === work1Id), false);
       assert.ok(A.works.some((w) => w.id === work2Id));
       assert.ok(Array.isArray(A.makeGraph({ nodes: 50, seed: 1 }).nodes));
@@ -333,7 +338,7 @@ async function run() {
       assert.equal(r2.status, 200);
       assert.deepEqual((await apiJson(srv.baseUrl, 'GET', '/api/trash')).json.items, []);
 
-      const A = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`)).text());
+      const A = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: { 'X-Alexandria-Token': srv.token } })).text());
       const restored = A.works.find((w) => w.id === work1Id);
       assert.ok(restored);
       assert.equal(restored.annotationCount, 1);
@@ -417,7 +422,7 @@ async function run() {
       assert.notEqual(kImp.work.id, dId, 'Keats must not reuse trashed Dickinson work id');
 
       // Keats must NOT show Dickinson's note
-      const A1 = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`)).text());
+      const A1 = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: { 'X-Alexandria-Token': srv.token } })).text());
       const keatsWork = A1.works.find((w) => w.id === kImp.work.id);
       assert.ok(keatsWork);
       assert.equal(keatsWork.annotationCount || 0, 0, 'Keats inherited Dickinson notes');
@@ -427,7 +432,7 @@ async function run() {
       assert.equal(dRestored.status, 200);
       assert.equal(dRestored.json.work.id, dId, 'Dickinson should restore to her original work id');
 
-      const A2 = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`)).text());
+      const A2 = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: { 'X-Alexandria-Token': srv.token } })).text());
       const restoredDickinson = A2.works.find((w) => w.id === dId);
       assert.ok(restoredDickinson);
       assert.equal(restoredDickinson.annotationCount, 1);

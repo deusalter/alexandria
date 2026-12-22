@@ -3,18 +3,20 @@
 // every command has one key and is listed, and what you choose in Settings is still chosen when you come back.
 import fs from 'node:fs';
 import path from 'node:path';
-import { startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const themes = fs.readdirSync(path.join(REPO_ROOT, 'app', 'ui', 'themes'));
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
 const open = async (page, hash, query = '') => { await page.goto(`${srv.baseUrl}/ui/index.html?nohint${query}${hash}`, { waitUntil: 'load' }); await page.waitForSelector('#main .page'); };
-const saved = async () => { const d = await (await fetch(`${srv.baseUrl}/api/state`)).json(); return d.state || d; };
+const saved = async () => { const d = await (await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers })).json(); return d.state || d; };
 const worn = (page) => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
 
 try {
   await importEpubApi(srv.baseUrl, createSampleEpub());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.on('pageerror', (e) => pageErrors.push(e.message));
   await open(page, '#library', '&theme=mordant&light=day');
 
@@ -59,6 +61,9 @@ try {
       }
     }
     await page.setViewportSize({ width: 1024, height: 800 });
+    for (let i = 0; i < 2; i++) { // held twice within a moment, it answers both times, and says so however little room there is
+      await page.keyboard.down('u'); await page.waitForFunction(() => document.getElementById('stamp').innerText === 'As it was', null, { timeout: 5000 }); await page.keyboard.up('u'); await page.locator('.st-back').waitFor();
+    }
     for (const some of steps) { await page.locator('.st-back').click(); await page.waitForTimeout(60); }
     ok(await page.locator('#stamp').isHidden(), 'something is left'); await page.setViewportSize({ width: 1280, height: 800 });
   });

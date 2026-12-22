@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-epub-'));
@@ -25,20 +25,20 @@ try {
   srv = await startRealServer();
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 
   // 1. Empty archive loads cleanly without errors or sample content
   await runner.check('empty archive renders Library empty state without sample content', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint`, { waitUntil: 'load' });
-    await page.waitForSelector('.live-empty', { timeout: 6000 });
+    await page.waitForSelector('[data-empty]', { timeout: 6000 });
     const txt = await page.locator('#main').innerText();
     if (/Moby-Dick|Ines Varley|The Unlit Coast/i.test(txt)) {
       throw new Error('Sample content leaked into empty real archive');
     }
-    if (!/No books on the shelf/i.test(txt)) throw new Error('Expected empty library line, got: ' + txt.slice(0, 120));
-    const detailHidden = await page.locator('.lib-detail').isHidden();
-    if (!detailHidden) throw new Error('Expected .lib-detail to be hidden when archive is empty');
+    if (!/No books yet/i.test(txt)) throw new Error('Expected empty library line, got: ' + txt.slice(0, 120));
+    if (await page.locator('.lib-hand').count()) throw new Error('Nothing can be in hand while the archive is empty');
   });
 
   // 2. Empty states on other places do not throw
@@ -54,11 +54,11 @@ try {
   // 3. Import EPUB via file input on Library without page reload losing place
   await runner.check('import EPUB via Library file control adds book to shelf in place', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
-    await page.waitForSelector('.live-import-input', { state: 'attached', timeout: 6000 });
+    await page.waitForSelector('.lib-picker', { state: 'attached', timeout: 6000 });
     await page.evaluate(() => { window.__noReloadSentinel = 'alive'; });
-    await page.locator('.live-import-input').setInputFiles(epub1);
-    await page.waitForSelector('.lib-detail .ld-title', { timeout: 10000 });
-    const title = await page.locator('.lib-detail .ld-title').innerText();
+    await page.locator('.lib-picker').setInputFiles(epub1);
+    await page.waitForSelector('.lib-title', { timeout: 10000 });
+    const title = await page.locator('.lib-title').innerText();
     if (!title.includes('Northern Soundings')) throw new Error('Expected Northern Soundings, got: ' + title);
     const sentinel = await page.evaluate(() => window.__noReloadSentinel);
     if (sentinel !== 'alive') throw new Error('Page reloaded during import');
@@ -75,7 +75,7 @@ try {
       lib.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
     }, bytes);
     await page.waitForFunction(() => {
-      const el = document.querySelector('.lib-detail .ld-title');
+      const el = document.querySelector('.lib-title');
       return el && el.textContent.includes('Second Voyage');
     }, { timeout: 10000 });
   });
@@ -83,7 +83,7 @@ try {
   // 5. Reload Library and confirm imported books persist
   await runner.check('imported books persist after full reload', async () => {
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.lib-detail .ld-title', { timeout: 6000 });
+    await page.waitForSelector('.lib-title', { timeout: 6000 });
     const count = await page.evaluate(() => window.ALEXANDRIA.works.length);
     if (count !== 2) throw new Error(`Expected 2 works after reload, got ${count}`);
   });

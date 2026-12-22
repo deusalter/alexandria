@@ -200,7 +200,15 @@ export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
 
   for (const fileName of files) {
     const filePath = path.join(dir, fileName);
-    const mod = await import(pathToFileURL(filePath).href);
+    let mod;
+    try {
+      mod = await import(pathToFileURL(filePath).href);
+    } catch (err) {
+      throw new Error(
+        `Failed to load route module ${fileName}: ${err?.message || err}`,
+        { cause: err }
+      );
+    }
     const defs = Array.isArray(mod.routes)
       ? mod.routes
       : Array.isArray(mod.default)

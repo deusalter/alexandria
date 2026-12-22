@@ -11,6 +11,7 @@ import {
   importEpubApi,
   pressShortcut,
   waitForCondition,
+  authenticateContext,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -33,7 +34,7 @@ try {
   // Create two annotations via HTTP API so "Notes in books" has notes to edit, delete, and jump to
   const ann1Res = await fetch(`${srv.baseUrl}/api/annotations`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...srv.headers },
     body: JSON.stringify({
       textId: ch1Id,
       block: `${ch1Id}:1`,
@@ -49,7 +50,7 @@ try {
 
   const ann2Res = await fetch(`${srv.baseUrl}/api/annotations`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...srv.headers },
     body: JSON.stringify({
       textId: ch1Id,
       block: `${ch1Id}:2`,
@@ -64,6 +65,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startRealServer, launchBrowser, createRunner, REPO_ROOT } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, REPO_ROOT } from './ui-harness.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const STILLS_DIR = path.join(__dir, 'stills');
@@ -37,12 +37,13 @@ try {
   // ---- Still 5: Empty state (mordant day 1280x800) ----
   {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, emptySrv);
     const page = await ctx.newPage();
     const errs = [];
     page.on('pageerror', e => errs.push(e.message));
     await runner.check('capture empty-state.png (mordant day 1280x800)', async () => {
       await page.goto(`${emptySrv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
-      await page.waitForSelector('.live-lib-empty', { timeout: 6000 });
+      await page.waitForSelector('[data-empty]', { timeout: 6000 });
       await page.waitForTimeout(400);
       await page.screenshot({ path: path.join(STILLS_DIR, 'empty-state.png') });
       if (errs.length) throw new Error(errs.join(' | '));
@@ -51,19 +52,19 @@ try {
   }
 
   // ---- Prepare real content in tempRealArchive: a saved note, a Studio chapter, and a real agent summon ----
-  const health = await (await fetch(`${realSrv.baseUrl}/api/health`)).json();
+  const health = await (await fetch(`${realSrv.baseUrl}/api/health`, { headers: realSrv.headers })).json();
   console.log('INFO real archive counts:', JSON.stringify(health.counts));
 
   // Create a manuscript & chapter for Studio still
   const msRes = await (await fetch(`${realSrv.baseUrl}/api/manuscripts`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...realSrv.headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({ title: 'Soundings in the Fog', kind: 'novel' }),
   })).json();
   const msId = msRes.manuscript.id;
   await fetch(`${realSrv.baseUrl}/api/manuscripts/${msId}/chapters/1`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...realSrv.headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       title: 'The Benchmark at Low Water',
       text: 'The iron bolt had been driven into the granite sill in 1857, four feet above the mean spring tide. Every chart of the Firth began from that inch of rust.\n\nIn the winter months the salt spray crusted the numerals until only the horizontal line remained clear.',
@@ -73,6 +74,7 @@ try {
   // ---- Main stills on real archive (1280x800 mordant day) ----
   {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, realSrv);
     const page = await ctx.newPage();
     const errs = [];
     page.on('pageerror', e => errs.push(e.message));
@@ -80,7 +82,7 @@ try {
     // Still 1: Library on real books
     await runner.check('capture library-real.png (mordant day 1280x800)', async () => {
       await page.goto(`${realSrv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
-      await page.waitForSelector('.lib-detail .ld-title', { timeout: 8000 });
+      await page.waitForSelector('.lib-title', { timeout: 8000 });
       await page.waitForTimeout(700);
       await page.screenshot({ path: path.join(STILLS_DIR, 'library-real.png') });
       if (errs.length) throw new Error(errs.join(' | '));
@@ -142,7 +144,7 @@ try {
 
     // Still 4: Real agent reply in place in Reader left margin
     await runner.check('capture summon-reply.png (real agent reply in place)', async () => {
-      const agents = await (await fetch(`${realSrv.baseUrl}/api/agents`)).json();
+      const agents = await (await fetch(`${realSrv.baseUrl}/api/agents`, { headers: realSrv.headers })).json();
       const installed = Array.isArray(agents) && agents.find(a => a.installed);
       if (!installed) throw new Error('No installed agent CLI found in /api/agents');
       await page.goto(`${realSrv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${targetTextId}`, { waitUntil: 'load' });
@@ -175,13 +177,14 @@ try {
       for (const [w, h] of sizes) {
         await runner.check(`matrix ${theme} ${light} ${w}x${h} (Library, Reader, Studio)`, async () => {
           const ctx = await browser.newContext({ viewport: { width: w, height: h } });
+          await authenticateContext(ctx, realSrv);
           const page = await ctx.newPage();
           const errs = [];
           page.on('pageerror', e => errs.push(e.message));
           try {
             // Library
             await page.goto(`${realSrv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { waitUntil: 'load' });
-            await page.waitForSelector('.lib-detail .ld-title', { timeout: 8000 });
+            await page.waitForSelector('.lib-title', { timeout: 8000 });
             await page.waitForTimeout(350);
             if (w === 1280 && light === 'day' || (theme === 'mordant' && light === 'night' && w === 1280) || (theme === 'zwischenraum' && light === 'night' && w === 1024) || (theme === 'tacet' && light === 'day' && w === 1024) || (theme === 'proof' && light === 'night' && w === 1280)) {
               await page.screenshot({ path: path.join(STILLS_DIR, `matrix-${theme}-${light}-${w}x${h}-library.png`) });
