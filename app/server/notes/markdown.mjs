@@ -377,12 +377,29 @@ function columnsAfterPrefix(str, startCol = 0) {
   return cols;
 }
 
+function matchYamlKeyValuePrefix(line) {
+  const seq = /^[ \t]*-[ \t]+/.exec(line);
+  if (seq) {
+    return { prefixLen: seq[0].length, keyIndent: leadingColumns(line), rest: line.slice(seq[0].length) };
+  }
+  const qk = /^[ \t]*(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*')[ \t]*:(?:[ \t]+|$)/.exec(line);
+  if (qk) {
+    return { prefixLen: qk[0].length, keyIndent: leadingColumns(line), rest: line.slice(qk[0].length) };
+  }
+  const uk = /^[ \t]*([^:\r\n'"[\]{}#][^:\r\n]*?)[ \t]*:(?:[ \t]+|$)/.exec(line);
+  if (uk) {
+    return { prefixLen: uk[0].length, keyIndent: leadingColumns(line), rest: line.slice(uk[0].length) };
+  }
+  return null;
+}
+
 /**
  * Determine whether `lineIdx` (0-based inside the front matter body lines, excluding opening `---`)
  * falls inside a YAML block scalar (`|`, `>`, `|-`, `>-`, `|+`, `>+`, `|2`, etc.).
  */
 function isYamlLineInsideBlockScalar(fmLines, targetLineIdx) {
   let inBlock = false;
+  let blockParentIndent = -1;
   let blockIndent = -1;
   for (let i = 0; i <= targetLineIdx && i < fmLines.length; i++) {
     const line = fmLines[i];
@@ -392,24 +409,26 @@ function isYamlLineInsideBlockScalar(fmLines, targetLineIdx) {
         continue;
       }
       const indent = leadingColumns(line);
-      if (indent > 0 && (blockIndent === -1 || indent >= blockIndent)) {
+      if (indent > blockParentIndent && (blockIndent === -1 || indent >= blockIndent)) {
         if (blockIndent === -1) blockIndent = indent;
         if (i === targetLineIdx) return true;
         continue;
       }
       inBlock = false;
+      blockParentIndent = -1;
       blockIndent = -1;
     }
     if (i === targetLineIdx) return false;
-    const kv = /^[ \t]*(?:[A-Za-z0-9_.-]+[ \t]*:[ \t]*|-[ \t]+)(.*)$/.exec(line);
+    const kv = matchYamlKeyValuePrefix(line);
     if (kv) {
-      let rest = kv[1].trim();
+      let rest = kv.rest.trim();
       // Strip optional YAML anchors/tags before a block scalar indicator
       while (/^(?:&[^\s,[\]{}]+|!(?:<[^>]*>|[^\s,[\]{}]*))[ \t]+/.test(rest)) {
         rest = rest.replace(/^(?:&[^\s,[\]{}]+|!(?:<[^>]*>|[^\s,[\]{}]*))[ \t]+/, '');
       }
       if (/^[|>][+-]?\d*[+-]?(?:[ \t]+#.*)?$/.test(rest)) {
         inBlock = true;
+        blockParentIndent = kv.keyIndent;
         blockIndent = -1;
       }
     }
@@ -422,8 +441,8 @@ function isYamlLineInsideBlockScalar(fmLines, targetLineIdx) {
  * or double-quoted scalar, returning `'`, `"`, or `null` (unquoted plain scalar).
  */
 function detectEnclosingYamlQuote(line, col) {
-  const valMatch = /^[ \t]*(?:[A-Za-z0-9_.-]+[ \t]*:[ \t]*|-[ \t]+)/.exec(line);
-  const start = valMatch ? valMatch[0].length : 0;
+  const kv = matchYamlKeyValuePrefix(line);
+  const start = kv && kv.prefixLen <= col ? kv.prefixLen : 0;
   let quote = null;
   let flowDepth = 0;
   let atScalarStart = true;
@@ -514,14 +533,19 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
   let prevCanStartIndented = true; // start of doc, blank line, heading, or thematic break
   let prevWasBlank = true;
   let prevQuoteDepth = 0;
-  let inList = false;
-  let listContentCol = 0;
+  const listStack = []; // stack of content columns for nested lists (outermost -> innermost)
   let inFootnoteDef = false;
   let inIndentedCode = false;
   let indentedStart = 0;
   let indentedStartLine = 1;
   let indentedQuoteDepth = 0;
   let indentedMinCols = 4;
+
+  const popListsAbove = (col) => {
+    while (listStack.length > 0 && col < listStack[listStack.length - 1]) {
+      listStack.pop();
+    }
+  };
 
   while (i < len) {
     const lineStart = i;
@@ -566,8 +590,7 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
         fenceInList = false;
         fenceListContentCol = 0;
         if (listEnded) {
-          inList = false;
-          listContentCol = 0;
+          popListsAbove(indentCols);
         }
         // Fall through to process this line outside the fence
       } else {
@@ -599,13 +622,11 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
 
     // Entering a deeper blockquote level starts a fresh block context inside the quote
     if (qDepth > prevQuoteDepth) {
-      inList = false;
-      listContentCol = 0;
+      listStack.length = 0;
       inFootnoteDef = false;
       prevCanStartIndented = true;
     } else if (qDepth < prevQuoteDepth && !isBlank) {
-      inList = false;
-      listContentCol = 0;
+      listStack.length = 0;
       inFootnoteDef = false;
     }
 
@@ -633,7 +654,7 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
     // Check for fenced code block at start of line, inside list/footnote continuation,
     // OR directly after a list marker on the same line (e.g. `- ``` ` or `1. ```js`)
     const listMarkerMatch = !restBlank ? /^((?:[-*+]|\d+[.)])[ \t]+)(.*)$/.exec(trimmed) : null;
-    const allowIndentedFence = inList || inFootnoteDef;
+    const allowIndentedFence = listStack.length > 0 || inFootnoteDef;
 
     let fenceCandidate = null;
     let fenceCols = indentCols;
@@ -644,9 +665,13 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
       if (openMatch) {
         fenceCandidate = openMatch;
         fenceCols = indentCols;
-        if (inList && indentCols >= listContentCol) {
-          openedInsideList = true;
-          openedListCol = listContentCol;
+        // Find deepest enclosing list item whose content column <= indentCols
+        for (let li = listStack.length - 1; li >= 0; li--) {
+          if (indentCols >= listStack[li]) {
+            openedInsideList = true;
+            openedListCol = listStack[li];
+            break;
+          }
         }
       }
     }
@@ -656,8 +681,8 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
       if (openAfterMarker) {
         fenceCandidate = openAfterMarker;
         fenceCols = columnsAfterPrefix(listMarkerMatch[1], indentCols);
-        inList = true;
-        listContentCol = fenceCols;
+        popListsAbove(indentCols);
+        listStack.push(fenceCols);
         openedInsideList = true;
         openedListCol = fenceCols;
         inFootnoteDef = false;
@@ -669,8 +694,9 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
       const info = fenceCandidate[2].trim();
       if (marker[0] === '~' || !info.includes('`')) {
         if (!openedInsideList) {
-          inList = false;
-          listContentCol = 0;
+          listStack.length = 0;
+        } else {
+          popListsAbove(indentCols);
         }
         inFence = true;
         fenceChar = marker[0];
@@ -692,8 +718,12 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
 
     // Indented code block:
     // - Outside lists/footnotes: 4+ columns after blank, heading, hr, or start of doc
-    // - Inside a list item: (listContentCol + 4)+ columns after a blank line
-    const neededIndentCols = inList ? listContentCol + 4 : 4;
+    // - Inside a list item: (active list item's contentCol + 4)+ columns after a blank line
+    if (!restBlank && prevWasBlank && listStack.length > 0) {
+      popListsAbove(indentCols);
+    }
+    const activeListCol = listStack.length > 0 ? listStack[listStack.length - 1] : 0;
+    const neededIndentCols = listStack.length > 0 ? activeListCol + 4 : 4;
     if (!restBlank && prevCanStartIndented && !inFootnoteDef && indentCols >= neededIndentCols) {
       inIndentedCode = true;
       indentedStart = lineStart;
@@ -715,17 +745,15 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
 
       if (isFnDef) {
         inFootnoteDef = true;
-        inList = false;
-        listContentCol = 0;
+        listStack.length = 0;
         prevCanStartIndented = false;
       } else if (isAtxHeading || isHr) {
-        inList = false;
-        listContentCol = 0;
+        listStack.length = 0;
         inFootnoteDef = false;
         prevCanStartIndented = true;
       } else if (listMarkerMatch) {
-        inList = true;
-        listContentCol = columnsAfterPrefix(listMarkerMatch[1], indentCols);
+        popListsAbove(indentCols);
+        listStack.push(columnsAfterPrefix(listMarkerMatch[1], indentCols));
         inFootnoteDef = false;
         prevCanStartIndented = false;
       } else if (inFootnoteDef) {
@@ -733,10 +761,9 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
           inFootnoteDef = false;
         }
         prevCanStartIndented = false;
-      } else if (inList) {
-        if (indentCols < listContentCol && prevWasBlank) {
-          inList = false;
-          listContentCol = 0;
+      } else if (listStack.length > 0) {
+        if (prevWasBlank) {
+          popListsAbove(indentCols);
         }
         prevCanStartIndented = false;
       } else {
@@ -1300,7 +1327,13 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
       continue;
     }
     if (ch === 92 /* \ */) {
-      mdPos += 2;
+      // Never step over `\n` or `\r` on a hard line break (`line one\\\n[see](Old.md)`),
+      // so the newline handler always updates `curLineStart` and `curLineEnd`.
+      if (mdPos + 1 < text.length && text.charCodeAt(mdPos + 1) !== 10 && text.charCodeAt(mdPos + 1) !== 13) {
+        mdPos += 2;
+      } else {
+        mdPos += 1;
+      }
       continue;
     }
     if (isProtected(mdPos)) {
