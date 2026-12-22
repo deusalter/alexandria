@@ -2,18 +2,14 @@ import crypto from 'node:crypto';
 import { slugify } from '../fs-atomic.mjs';
 import {
   escapeXml,
-  formatBibliographyInlines,
-  formatCitationInlines,
   inlinesToPlainText,
-  isNoteCitationStyle,
-  loadArchiveSources,
   loadManuscriptForExport,
   normalizeHref,
   parseInlines,
   parseMarkdown,
   smartenText,
-  surnameOf,
 } from './markdown-ast.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
 const LANGUAGE_MAP = {
@@ -470,19 +466,15 @@ ${bodyHtml}
 `;
 }
 
-function createChapterRenderContext({ citationStyle, sourcesMap, smartTypography, citedSources }) {
+function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null }) {
   const footnotes = []; // { num, blocks }
   const addFootnote = (blocks) => {
     const num = footnotes.length + 1;
     footnotes.push({ num, blocks });
     return num;
   };
-  const recordSource = (src) => {
-    if (!src) return;
-    const key = src.id || src.title;
-    if (key && !citedSources.has(key)) citedSources.set(key, src);
-  };
-  return { citationStyle, sourcesMap, smartTypography, footnotes, addFootnote, recordSource };
+  const getChapterCitation = (index) => (chapterCitations ? chapterCitations.get(index) : null);
+  return { citationStyle, smartTypography, footnotes, addFootnote, getChapterCitation };
 }
 
 function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true, inLink = false, deferredNotes = null) {
@@ -531,25 +523,25 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
       } else {
         out += escapeXml(`[${node.label}]`);
       }
-    } else if (node.type === 'citation') {
-      const { inlines: citeInlines, citedSources, resolvedCount } = formatCitationInlines(node, ctx.sourcesMap, ctx.citationStyle);
-      if (resolvedCount === 0) {
-        const fallback = parseInlines(node.raw, {
-          smartTypography: ctx.smartTypography,
-          disableCitations: true,
-        });
-        out += renderInlinesHtml(fallback, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes);
-        continue;
-      }
-      for (const s of citedSources) ctx.recordSource(s);
-      if (isNoteCitationStyle(ctx.citationStyle) && allowFootnotes) {
-        const num = ctx.addFootnote([{ type: 'paragraph', inlines: citeInlines }]);
+    } else if (node.type === 'scholarCitation') {
+      const cite = ctx.getChapterCitation(node.index);
+      if (!cite) continue;
+      if (cite.isNoteStyle && !cite.inFootnote && allowFootnotes) {
+        const noteInlines = cslRunsToInlines(cite.noteRuns || cite.runs || []);
+        const num = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }]);
         const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
         if (inLink && deferredNotes) deferredNotes.push(mark);
         else out += mark;
       } else {
-        out += renderInlinesHtml(citeInlines, ctx, chapterFootnotes, false, inLink, deferredNotes);
+        const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
+        out += renderInlinesHtml(inlineRuns, ctx, chapterFootnotes, false, inLink, deferredNotes);
       }
+    } else if (node.type === 'citation') {
+      const fallback = parseInlines(node.raw, {
+        smartTypography: ctx.smartTypography,
+        disableCitations: true,
+      });
+      out += renderInlinesHtml(fallback, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes);
     }
   }
   return out;
@@ -645,16 +637,14 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   const includeTitlePage = options.includeTitlePage !== false;
   const includeTocPage = options.includeTocPage !== false;
   const includeBibliography = options.includeBibliography !== false;
-  const citationStyle = options.citationStyle || 'chicago-note-bibliography';
+  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  const citationStyle = citePlan.styleId;
   const coverStyle = options.coverStyle || 'classic';
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
   const rights = typeof options.rights === 'string' ? options.rights.trim() : '';
   const displayTitle = smartTypography ? smartenText(ms.title) : ms.title;
   const displaySubtitle = ms.subtitle ? (smartTypography ? smartenText(ms.subtitle) : ms.subtitle) : '';
   const displayAuthor = ms.author ? (smartTypography ? smartenText(ms.author) : ms.author) : '';
-
-  const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
-  const citedSources = new Map();
 
   const manifest = [];
   const spine = [];
@@ -769,12 +759,20 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
     }
 
     const rawTitle = String(ch.title || '').trim();
-    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
+    const chPlan = citePlan.chapterPlans.get(ch);
+    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(
+      chPlan ? chPlan.splicedMarkdown : ch.rawText,
+      { smartTypography }
+    );
     const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, rawTitle, smartTypography);
     const chDisplayTitle = rawTitle ? (smartTypography ? smartenText(rawTitle) : rawTitle) : '';
     const tocLabel = chDisplayTitle || `Chapter ${chOrder}`;
 
-    const ctx = createChapterRenderContext({ citationStyle, sourcesMap, smartTypography, citedSources });
+    const ctx = createChapterRenderContext({
+      citationStyle,
+      smartTypography,
+      chapterCitations: chPlan ? chPlan.citationMap : null,
+    });
     const h1Html = headingInlines
       ? renderInlinesHtml(headingInlines, ctx, chapterFootnotes, true)
       : escapeXml(chDisplayTitle || `Chapter ${chOrder}`);
@@ -820,16 +818,14 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   }
 
   // 5. Bibliography (when sources were cited)
-  if (includeBibliography && citedSources.size > 0) {
-    const bibHeading = citationStyle === 'mla' ? 'Works Cited' : citationStyle === 'apa' ? 'References' : 'Bibliography';
-    const sorted = [...citedSources.values()].sort((a, b) => {
-      const sa = surnameOf(Array.isArray(a.author) ? a.author[0]?.family : a.author) || a.title || '';
-      const sb = surnameOf(Array.isArray(b.author) ? b.author[0]?.family : b.author) || b.title || '';
-      return sa.localeCompare(sb);
-    });
-    const bibCtx = createChapterRenderContext({ citationStyle, sourcesMap, smartTypography, citedSources });
-    const entriesHtml = sorted
-      .map((src) => `<p class="bib-entry">${renderInlinesHtml(formatBibliographyInlines(src, citationStyle), bibCtx, null, false)}</p>`)
+  if (includeBibliography && citePlan.works.length > 0) {
+    const bibHeading = citePlan.bibliographyHeading;
+    const bibCtx = createChapterRenderContext({ citationStyle, smartTypography });
+    const entriesHtml = citePlan.works
+      .map((work) => {
+        const inlines = cslRunsToInlines(work.runs || [{ text: work.text || '' }]);
+        return `<p class="bib-entry">${renderInlinesHtml(inlines, bibCtx, null, false)}</p>`;
+      })
       .join('\n');
     const bibXhtml = wrapXhtml({
       title: bibHeading,

@@ -1,17 +1,14 @@
 import { slugify } from '../fs-atomic.mjs';
 import {
   escapeXml,
-  formatBibliographyInlines,
-  formatCitationInlines,
-  isNoteCitationStyle,
   normalizeHref,
-  loadArchiveSources,
   loadManuscriptForExport,
   parseInlines,
   parseMarkdown,
   smartenText,
   surnameOf,
 } from './markdown-ast.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -124,17 +121,17 @@ function renderPageBreak() {
   return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 }
 
-function createDocxContext({ preset, font, citationStyle, sourcesMap, smartTypography }) {
+function createDocxContext({ preset, font, citationStyle, smartTypography }) {
   const footnotes = []; // { id, blocks }
   const hyperlinks = []; // { rId, href } in document.xml
   const hyperlinkByUrl = new Map();
   const footnoteHyperlinks = []; // { rId, href } in footnotes.xml
   const footnoteHyperlinkByUrl = new Map();
-  const citedSources = new Map();
   const orderedLists = []; // { numId, start }
   let nextDocRelId = 10; // rId1..rId9 reserved for standard document parts
   let nextFnRelId = 1;
   let nextOrderedNumId = 2; // numId 1 is bullet list
+  let chapterCitations = null;
 
   const addOrderedList = (start = 1) => {
     const numId = nextOrderedNumId++;
@@ -163,27 +160,20 @@ function createDocxContext({ preset, font, citationStyle, sourcesMap, smartTypog
     return rId;
   };
 
-  const recordSource = (src) => {
-    if (!src) return;
-    const key = src.id || src.title;
-    if (key && !citedSources.has(key)) citedSources.set(key, src);
-  };
-
   return {
     preset,
     font,
     citationStyle,
-    sourcesMap,
     smartTypography,
     footnotes,
     hyperlinks,
     footnoteHyperlinks,
-    citedSources,
     orderedLists,
+    setChapterCitations(map) { chapterCitations = map; },
+    getChapterCitation(index) { return chapterCitations ? chapterCitations.get(index) : null; },
     addFootnote,
     addHyperlink,
     addOrderedList,
-    recordSource,
   };
 }
 
@@ -227,24 +217,24 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
       } else {
         xml += renderTextRun(`[${node.label}]`, styleState);
       }
-    } else if (node.type === 'citation') {
-      const { inlines: citeInlines, citedSources, resolvedCount } = formatCitationInlines(node, ctx.sourcesMap, ctx.citationStyle);
-      if (resolvedCount === 0) {
-        // Parse unresolved bracketed @ text as ordinary inline Markdown so formatting, quotes, and footnotes work normally.
-        const fallbackNodes = parseInlines(node.raw, {
-          smartTypography: ctx.smartTypography,
-          disableCitations: true,
-        });
-        xml += renderInlines(fallbackNodes, ctx, chapterFootnotes, styleState, allowFootnotes);
-        continue;
-      }
-      for (const s of citedSources) ctx.recordSource(s);
-      if (isNoteCitationStyle(ctx.citationStyle) && allowFootnotes) {
-        const fnId = ctx.addFootnote([{ type: 'paragraph', inlines: citeInlines }]);
+    } else if (node.type === 'scholarCitation') {
+      const cite = ctx.getChapterCitation(node.index);
+      if (!cite) continue;
+      if (cite.isNoteStyle && !cite.inFootnote && allowFootnotes) {
+        const noteInlines = cslRunsToInlines(cite.noteRuns || cite.runs || []);
+        const fnId = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }]);
         xml += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
       } else {
-        xml += renderInlines(citeInlines, ctx, chapterFootnotes, styleState, false);
+        const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
+        xml += renderInlines(inlineRuns, ctx, chapterFootnotes, styleState, false);
       }
+    } else if (node.type === 'citation') {
+      // Unresolved bracketed @ text (left unspliced by Scholar): render as ordinary inline Markdown.
+      const fallbackNodes = parseInlines(node.raw, {
+        smartTypography: ctx.smartTypography,
+        disableCitations: true,
+      });
+      xml += renderInlines(fallbackNodes, ctx, chapterFootnotes, styleState, allowFootnotes);
     }
   }
   return xml;
@@ -807,6 +797,7 @@ function buildSettingsXml() {
   return `${XML_HEADER}<w:settings xmlns:w="${W_NS}">
   <w:defaultTabStop w:val="720"/>
   <w:footnotePr>
+    <w:numRestart w:val="eachSect"/>
     <w:footnote w:id="-1"/>
     <w:footnote w:id="0"/>
   </w:footnotePr>
@@ -1031,7 +1022,6 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   const sceneBreakGlyph = resolveSceneBreak(preset, options);
   const smartTypography = options.smartTypography !== false;
   const paper = PAPER_SIZES[options.paperSize] || PAPER_SIZES.letter;
-  const citationStyle = options.citationStyle || 'chicago-note-bibliography';
   const includeBibliography = options.includeBibliography !== false;
   const includeTitlePage =
     options.includeTitlePage === 'yes' || options.includeTitlePage === true
@@ -1043,8 +1033,21 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     ? Boolean(options.includeEndMark)
     : preset === 'manuscript';
 
-  const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
-  const ctx = createDocxContext({ preset, font, citationStyle, sourcesMap, smartTypography });
+  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  const citationStyle = citePlan.styleId;
+  const ctx = createDocxContext({ preset, font, citationStyle, smartTypography });
+
+  const sideMargin = preset === 'manuscript' ? 1440 : 1800; // 1in manuscript, 1.25in essay
+  const restartBodyPageNum = preset === 'manuscript' && includeTitlePage;
+  const buildBodySectPr = ({ isFirstSection = false, continuous = false } = {}) => `<w:sectPr>
+    <w:headerReference w:type="default" r:id="rId6"/>
+    <w:footerReference w:type="default" r:id="rId7"/>
+    ${continuous ? '<w:type w:val="continuous"/>' : (isFirstSection && restartBodyPageNum ? '<w:type w:val="nextPage"/>' : '')}
+    <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
+    <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
+    <w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>
+    ${isFirstSection ? (restartBodyPageNum ? '<w:pgNumType w:start="1"/>' : '<w:titlePg/>') : ''}
+  </w:sectPr>`;
 
   const bodyParas = [];
 
@@ -1063,7 +1066,16 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   let currentPart = null;
 
   ms.chapters.forEach((ch, idx) => {
-    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
+    if (idx > 0) {
+      // End the preceding chapter's section so Word restarts footnote numbering at 1 in each chapter.
+      bodyParas.push(`<w:p><w:pPr>${buildBodySectPr({ isFirstSection: idx === 1, continuous: idx > 1 })}</w:pPr></w:p>`);
+    }
+    const chPlan = citePlan.chapterPlans.get(ch);
+    ctx.setChapterCitations(chPlan ? chPlan.citationMap : null);
+    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(
+      chPlan ? chPlan.splicedMarkdown : ch.rawText,
+      { smartTypography }
+    );
     const blocks = stripDuplicateChapterHeading(rawBlocks, ch.title);
     const chTitle = smartTypography ? smartenText(ch.title) : ch.title;
 
@@ -1102,6 +1114,8 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     }));
   });
 
+  ctx.setChapterCitations(null);
+
   if (ms.chapters.length === 0) {
     bodyParas.push(renderParagraph('', { pStyle: 'FirstParagraph' }));
   }
@@ -1113,34 +1127,23 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     }));
   }
 
-  if (includeBibliography && ctx.citedSources.size > 0) {
-    const bibHeading = citationStyle === 'mla' ? 'Works Cited' : citationStyle === 'apa' ? 'References' : 'Bibliography';
+  if (includeBibliography && citePlan.works.length > 0) {
+    const bibHeading = citePlan.bibliographyHeading;
     bodyParas.push(renderParagraph(renderTextRun(bibHeading), {
       pStyle: 'Heading1',
       pageBreakBefore: true,
     }));
-    const sortedSources = [...ctx.citedSources.values()].sort((a, b) => {
-      const sa = surnameOf(Array.isArray(a.author) ? a.author[0]?.family : a.author) || a.title || '';
-      const sb = surnameOf(Array.isArray(b.author) ? b.author[0]?.family : b.author) || b.title || '';
-      return sa.localeCompare(sb);
-    });
-    for (const src of sortedSources) {
-      const bibInlines = formatBibliographyInlines(src, citationStyle);
+    for (const work of citePlan.works) {
+      const bibInlines = cslRunsToInlines(work.runs || [{ text: work.text || '' }]);
       const runs = renderInlines(bibInlines, ctx, null, {}, false);
       bodyParas.push(renderParagraph(runs, { pStyle: 'Bibliography' }));
     }
   }
 
-  const sideMargin = preset === 'manuscript' ? 1440 : 1800; // 1in manuscript, 1.25in essay
-  const restartBodyPageNum = preset === 'manuscript' && includeTitlePage;
-  const sectPr = `<w:sectPr>
-    <w:headerReference w:type="default" r:id="rId6"/>
-    <w:footerReference w:type="default" r:id="rId7"/>
-    ${restartBodyPageNum ? '<w:type w:val="nextPage"/>' : ''}
-    <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
-    <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
-    ${restartBodyPageNum ? '<w:pgNumType w:start="1"/>' : '<w:titlePg/>'}
-  </w:sectPr>`;
+  const sectPr = buildBodySectPr({
+    isFirstSection: ms.chapters.length <= 1,
+    continuous: ms.chapters.length > 1,
+  });
 
   const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}">\n<w:body>\n${bodyParas.join('\n')}\n${sectPr}\n</w:body>\n</w:document>\n`;
 

@@ -7,18 +7,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { slugify } from '../fs-atomic.mjs';
 import {
   escapeXml,
-  formatBibliographyInlines,
-  formatCitationInlines,
   inlinesToPlainText,
-  isNoteCitationStyle,
-  loadArchiveSources,
   loadManuscriptForExport,
   normalizeHref,
   parseInlines,
   parseMarkdown,
   smartenText,
-  surnameOf,
 } from './markdown-ast.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { hyphenateText } from './hyphenate.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
@@ -160,7 +156,7 @@ function toRoman(num) {
   return out;
 }
 
-function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources }) {
+function createChapterContext({ citationStyle, smartTypography, hyphenate, chapterCitations = null }) {
   const footnotes = []; // { id, num, html }
   const addFootnote = (blocks, renderBlocksFn) => {
     const num = footnotes.length + 1;
@@ -169,12 +165,8 @@ function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyph
     footnotes.push({ id, num, html });
     return { id, num };
   };
-  const recordSource = (src) => {
-    if (!src) return;
-    const key = src.id || src.title;
-    if (key && !citedSources.has(key)) citedSources.set(key, src);
-  };
-  return { citationStyle, sourcesMap, smartTypography, hyphenate, footnotes, addFootnote, recordSource };
+  const getChapterCitation = (index) => (chapterCitations ? chapterCitations.get(index) : null);
+  return { citationStyle, smartTypography, hyphenate, footnotes, addFootnote, getChapterCitation };
 }
 
 function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen = true) {
@@ -219,21 +211,21 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
       } else {
         out += escapeXml(`[${node.label}]`);
       }
-    } else if (node.type === 'citation') {
-      const { inlines: citeInlines, citedSources, resolvedCount } = formatCitationInlines(node, ctx.sourcesMap, ctx.citationStyle);
-      if (resolvedCount === 0) {
-        const fallback = parseInlines(node.raw, { smartTypography: ctx.smartTypography, disableCitations: true });
-        out += renderInlines(fallback, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen);
-        continue;
-      }
-      for (const s of citedSources) ctx.recordSource(s);
-      if (isNoteCitationStyle(ctx.citationStyle) && allowFootnotes) {
-        const { id, num } = ctx.addFootnote([{ type: 'paragraph', inlines: citeInlines }], renderBlocksFn);
+    } else if (node.type === 'scholarCitation') {
+      const cite = ctx.getChapterCitation(node.index);
+      if (!cite) continue;
+      if (cite.isNoteStyle && !cite.inFootnote && allowFootnotes) {
+        const noteInlines = cslRunsToInlines(cite.noteRuns || cite.runs || []);
+        const { id, num } = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }], renderBlocksFn);
         out = out.replace(/ +$/, '');
         out += `&#8288;<sup class="fn-ref" data-fn-id="${id}">${num}</sup>`;
       } else {
-        out += renderInlines(citeInlines, ctx, chapterFootnotes, false, renderBlocksFn, allowHyphen);
+        const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
+        out += renderInlines(inlineRuns, ctx, chapterFootnotes, false, renderBlocksFn, allowHyphen);
       }
+    } else if (node.type === 'citation') {
+      const fallback = parseInlines(node.raw, { smartTypography: ctx.smartTypography, disableCitations: true });
+      out += renderInlines(fallback, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen);
     }
   }
   return out;
@@ -1586,7 +1578,8 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
   const smallCapsLeadIn = options.smallCapsLeadIn !== false;
   const includeHalfTitle = options.includeHalfTitle !== false;
   const includeBibliography = options.includeBibliography !== false;
-  const citationStyle = options.citationStyle || 'chicago-note-bibliography';
+  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  const citationStyle = citePlan.styleId;
 
   const displayTitle = smartTypography ? smartenText(ms.title) : ms.title;
   const displaySubtitle = ms.subtitle ? (smartTypography ? smartenText(ms.subtitle) : ms.subtitle) : '';
@@ -1595,8 +1588,6 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
 
   const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
-  const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
-  const citedSources = new Map();
 
   const sections = [];
 
@@ -1644,14 +1635,23 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       );
     }
 
-    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
+    const chPlan = citePlan.chapterPlans.get(ch);
+    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(
+      chPlan ? chPlan.splicedMarkdown : ch.rawText,
+      { smartTypography }
+    );
     const blocks = stripDuplicateChapterHeading(rawBlocks, ch.title);
     const chDisplayTitle = ch.title ? (smartTypography ? smartenText(ch.title) : ch.title) : '';
     const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
     const untitledLabel = isNovel ? `Chapter ${toRoman(chOrder).toUpperCase()}` : `Chapter ${chOrder}`;
     const runningLabel = chDisplayTitle || untitledLabel;
 
-    const ctx = createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources });
+    const ctx = createChapterContext({
+      citationStyle,
+      smartTypography,
+      hyphenate,
+      chapterCitations: chPlan ? chPlan.citationMap : null,
+    });
     const flowHtml = renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn });
     totalFootnotes += ctx.footnotes.length;
 
@@ -1686,16 +1686,14 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
   }
 
   // 3. Bibliography
-  if (includeBibliography && citedSources.size > 0) {
-    const bibHeading = citationStyle === 'mla' ? 'Works Cited' : citationStyle === 'apa' ? 'References' : 'Bibliography';
-    const sorted = [...citedSources.values()].sort((a, b) => {
-      const sa = surnameOf(Array.isArray(a.author) ? a.author[0]?.family : a.author) || a.title || '';
-      const sb = surnameOf(Array.isArray(b.author) ? b.author[0]?.family : b.author) || b.title || '';
-      return sa.localeCompare(sb);
-    });
-    const bibCtx = createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate: false, citedSources });
-    const bibParas = sorted
-      .map((src) => `<p class="flow-block bib-entry">${renderInlines(formatBibliographyInlines(src, citationStyle), bibCtx, null, false, () => '')}</p>`)
+  if (includeBibliography && citePlan.works.length > 0) {
+    const bibHeading = citePlan.bibliographyHeading;
+    const bibCtx = createChapterContext({ citationStyle, smartTypography, hyphenate: false });
+    const bibParas = citePlan.works
+      .map((work) => {
+        const inlines = cslRunsToInlines(work.runs || [{ text: work.text || '' }]);
+        return `<p class="flow-block bib-entry">${renderInlines(inlines, bibCtx, null, false, () => '', false)}</p>`;
+      })
       .join('\n');
     sections.push(
       `<section data-kind="bibliography" data-running-head="${escapeXml(bibHeading)}">` +

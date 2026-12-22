@@ -319,6 +319,20 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
       }
     }
 
+    // Scholar citation placeholder spliced by prepareManuscriptCitations
+    if (ch === '\uE000' && s.startsWith('\uE000AXCITE:', i)) {
+      const endTok = s.indexOf('\uE001', i + 8);
+      if (endTok !== -1) {
+        const idxVal = Number(s.slice(i + 8, endTok));
+        if (Number.isInteger(idxVal) && idxVal >= 0) {
+          flush();
+          nodes.push({ type: 'scholarCitation', index: idxVal });
+          i = endTok + 1;
+          continue;
+        }
+      }
+    }
+
     // Footnote reference [^label]
     if (ch === '[' && s[i + 1] === '^') {
       const fnMatch = /^\[\^([^\s\]]+)\]/.exec(s.slice(i));
@@ -1491,6 +1505,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     kind: meta.kind || 'novel',
     author,
     language: options.language || meta.language || 'en',
+    style: typeof meta.style === 'string' && meta.style.trim() ? meta.style.trim() : '',
     epigraph: meta.epigraph || null,
     started: meta.started || todayIso(),
     parts,
