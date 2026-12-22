@@ -65,12 +65,14 @@ try {
 
   // Words that really are in the two books.
   const words = await page.evaluate(async () => {
-    const said = await Promise.all(ALEXANDRIA.works.map(async w => {
-      const t = await ALEXANDRIA.loadText(w.anchorTexts[0]),
-        b = t.blocks.find(b => b.kind !== 'head' && b.text && b.text.length > 40);
-      const quote = b.text.split(/(?<=\.)\s/)[0];
-      return { ref: b.id, start: b.text.indexOf(quote), end: b.text.indexOf(quote) + quote.length, quote };
-    }));
+    const said = await Promise.all(
+      ALEXANDRIA.works.map(async w => {
+        const t = await ALEXANDRIA.loadText(w.anchorTexts[0]),
+          b = t.blocks.find(b => b.kind !== 'head' && b.text && b.text.length > 40);
+        const quote = b.text.split(/(?<=\.)\s/)[0];
+        return { ref: b.id, start: b.text.indexOf(quote), end: b.text.indexOf(quote) + quote.length, quote };
+      }),
+    );
     return said;
   });
   must(words.length === 2, 'two books are needed');
@@ -133,6 +135,17 @@ try {
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
+    await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: one under the other, and no word cut off
+    await page.waitForFunction(() => {
+      const [above, say, below] = ['.leaf.l', '.th-say', '.leaf.r'].map(s => document.querySelector(s).getBoundingClientRect());
+      const whole = [...document.querySelectorAll('.lf-view')].every(v => v.scrollWidth <= v.clientWidth + 1);
+      return above.bottom <= say.top && say.bottom <= below.top && whole && document.querySelectorAll('.threads path').length === 2;
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.leaf.l').getBoundingClientRect().right <= document.querySelector('.th-say').getBoundingClientRect().left,
+    );
   });
 
   await runner.check('keep, undo, contest with a reason, dismiss', async () => {

@@ -214,6 +214,16 @@ try {
       await above();
       await page.addStyleTag({ content: '.pa-why { max-width: 12ch }' }); // a reason that takes more lines
       await above();
+      must(
+        await page.evaluate(() => getComputedStyle(document.querySelector('.read-thread')).visibility === 'hidden'),
+        'two lines, one over the other',
+      );
+      await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: the reason stands over the names
+      await page.waitForFunction(() => {
+        const [why, on] = ['.pa-why', '.pa-turn.on'].map(s => document.querySelector(s).getBoundingClientRect());
+        return why.bottom <= on.top && on.right <= innerWidth;
+      });
+      await page.setViewportSize({ width: 1280, height: 800 });
       await quiet();
       await page.keyboard.press(']');
       await why(stops[1].why);

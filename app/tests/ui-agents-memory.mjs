@@ -125,6 +125,14 @@ try {
     );
     must((await page.textContent('.cm-side.l .ev-note')) === 'You marked it twice.', 'its own words are missing');
     must((await page.locator('.claim .threads g').count()) === 3, 'three threads');
+    await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: under the claim
+    await page.waitForFunction(() => {
+      const [say, l, r] = ['.claim .th-say', '.cm-side.l q', '.cm-side.r q'].map(s => document.querySelector(s).getBoundingClientRect());
+      return (
+        Math.min(l.top, r.top) > say.bottom && l.width > 90 && r.width > 90 && document.querySelectorAll('.claim .threads g').length === 3
+      );
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
     must((await page.getAttribute('.cm-side.l a', 'href')).endsWith('?at=' + first.ref), 'it leads elsewhere');
   });
 
