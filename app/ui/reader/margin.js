@@ -12,7 +12,7 @@ const topOf = (it) => {
 };
 
 // What is folded can be opened by keyboard too.
-export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { it.el.tabIndex = 0; it.el.setAttribute('role', 'group'); it.el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : it.el.querySelector('.who')?.textContent || 'A note') + ', folded'); } else { it.el.tabIndex = -1; it.el.removeAttribute('role'); it.el.removeAttribute('aria-label'); } };
+export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { if (it._role === undefined) it._role = it.el.getAttribute('role'); it.el.tabIndex = 0; it.el.setAttribute('role', 'group'); it.el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : it.el.querySelector('.who')?.textContent || 'A note') + ', folded'); } else { it.el.tabIndex = -1; if (it._role) it.el.setAttribute('role', it._role); else it.el.removeAttribute('role'); it.el.removeAttribute('aria-label'); } };
 
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true } = {}) {

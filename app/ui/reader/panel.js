@@ -16,7 +16,8 @@ export function makePanel(o) {
 
   function draw() {
     rows = []; on = -1; const q = field.value.trim(), here = o.here(); list.replaceChildren(); count.textContent = '';
-    list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]); const kinds = ['contents', ...(o.bookmarks().length ? ['bookmarks'] : []), ...(o.notes().length ? ['notes'] : [])]; if (!kinds.includes(tab)) tab = 'contents';
+    const kinds = ['contents', ...(o.bookmarks().length ? ['bookmarks'] : []), ...(o.notes().length ? ['notes'] : [])]; if (!kinds.includes(tab)) tab = 'contents';
+    list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
     tabs.hidden = !!q || kinds.length < 2;
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; draw(); field.focus(); } }, NAMES[k])));
     if (q) find(q);

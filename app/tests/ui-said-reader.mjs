@@ -33,6 +33,12 @@ try {
     await page.evaluate(async () => { const { fold } = await import('/ui/reader/margin.js'), P = window.AX.state.page, it = P.items.right.find((x) => x.kind === 'yours'); it.open = false; fold(it, true); }); await page.locator('.book .note.folded').first().focus();
     const folded = await ear.said(); ok(folded.length === 1 && folded[0].startsWith('Your note, folded'), JSON.stringify(folded)); const opened = await ear.press('Enter'); ok(opened.some((l) => l.includes('Read twice')), 'opened: ' + JSON.stringify(opened));
   });
+  await runner.check('The list is named after what is in it, a long footnote is a footnote again, and a slow chapter leaves you where you are', async () => {
+    const named = () => page.evaluate(() => document.getElementById('pp-list').getAttribute('aria-label')); if (await page.evaluate(() => /Bookmarked/.test(document.querySelector('.read-foot').textContent))) await ear.press('Alt+b');
+    await ear.press('Alt+b'); await ear.press('Alt+c'); await page.locator('.pp-tabs button', { hasText: 'Bookmarks' }).click(); same(await named(), 'Bookmarks', 'the bookmarks'); await ear.press('Escape'); await ear.press('Alt+b'); await ear.press('Alt+c'); same(await named(), 'Chapters', 'with none left'); await ear.press('Escape');
+    same(await page.evaluate(async () => { const { fold } = await import('/ui/reader/margin.js'), el = document.createElement('div'), it = { el, kind: 'book' }; el.setAttribute('role', 'doc-footnote'); const seen = []; for (const yes of [true, true, false]) { fold(it, yes); seen.push(el.getAttribute('role')); } return seen; }), ['group', 'group', 'doc-footnote'], 'the role');
+    await page.evaluate(() => document.querySelector('.book .column').focus()); await page.keyboard.press('Alt+]'); await page.keyboard.press('/'); await page.waitForTimeout(600); ok(await page.evaluate(() => document.activeElement.matches('input')), 'the field in Search kept the focus');
+  });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));
 } finally { await browser.close(); await srv.stop(true); }
 process.exit(runner.finish() ? 1 : 0);
