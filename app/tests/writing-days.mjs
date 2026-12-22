@@ -69,6 +69,7 @@ await Promise.all([
   }),
   check('a scene carried to another chapter, a paragraph parted in two and a phrase moved are not writing', async () => {
     const scene = words(90, 'scene'), rest = words(40, 'rest'), b = await book({ 1: rest + '\n\n' + scene, 2: 'Here.' }); await b.write({ 1: rest, 2: 'Here.\n\n' + scene }, at('09:00')); await b.write({ 2: 'Here.\n\n' + scene.replace('scene45 ', 'scene45.\n\n') }, at('09:01'));
+    equal(tally(['Here.'], ['Here.\n\n![The yard at noon](pictures/the-old-yard-2.png)']).added, 4, 'what is written under a picture, and not where it lies');
     deepEqual((await b.days(at('10:00'))).days, []); deepEqual(tally(['one two three four five six seven eight nine ten'], ['six seven eight nine ten one two three four five']).added, 0);
   }),
   check('cut in one save and put back in another, even more than a page: nothing was written', async () => {

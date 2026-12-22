@@ -1,0 +1,368 @@
+{
+ "summary": {
+  "hits": 16,
+  "found": 14,
+  "rightPassage": 13,
+  "wrong": 0,
+  "missed": 2,
+  "empties": 24,
+  "falseAlarms": 0,
+  "trouble": 0,
+  "medianMs": 10140.35,
+  "maxMs": 20023.27
+ },
+ "rows": [
+  {
+   "id": "v2-01",
+   "expected": "empty",
+   "category": "dialogue",
+   "result": "quiet",
+   "tookMs": 20023.27
+  },
+  {
+   "id": "v2-02",
+   "expected": "empty",
+   "category": "unrelated-essay",
+   "result": "quiet",
+   "tookMs": 16201.62
+  },
+  {
+   "id": "v2-03",
+   "expected": "hit",
+   "category": "modern-paraphrase",
+   "result": "right passage",
+   "ref": "t-phaedrus-2:364",
+   "relation": "agrees",
+   "fit": 97,
+   "quote": "if you want to know anything and put a question to one of them, the speaker always gives one unvarying answer",
+   "target": "t-phaedrus-2:364",
+   "tookMs": 16508.26
+  },
+  {
+   "id": "v2-04",
+   "expected": "empty",
+   "category": "shared-words-unrelated",
+   "result": "quiet",
+   "tookMs": 2577.21
+  },
+  {
+   "id": "v2-05",
+   "expected": "hit",
+   "category": "topic-argument",
+   "result": "right passage",
+   "ref": "t-essays-by-ralph-waldo-emerson-3:19",
+   "relation": "agrees",
+   "fit": 96,
+   "quote": "They are for nothing but to inspire. I had better never see a book than to be warped by its attraction clean out of my own orbit, and made a satellite instead of a system.",
+   "target": "t-essays-by-ralph-waldo-emerson-3:19",
+   "tookMs": 16914.13
+  },
+  {
+   "id": "v2-06",
+   "expected": "empty",
+   "category": "transition",
+   "result": "quiet",
+   "tookMs": 2457.66
+  },
+  {
+   "id": "v2-07",
+   "expected": "empty",
+   "category": "mundane-description",
+   "result": "quiet",
+   "tookMs": 2367.12
+  },
+  {
+   "id": "v2-08",
+   "expected": "hit",
+   "category": "modern-paraphrase",
+   "result": "missed",
+   "target": "t-heart-of-darkness-1:26",
+   "tookMs": 17154.36
+  },
+  {
+   "id": "v2-09",
+   "expected": "empty",
+   "category": "dialogue",
+   "result": "quiet",
+   "tookMs": 2060.59
+  },
+  {
+   "id": "v2-10",
+   "expected": "hit",
+   "category": "modern-paraphrase",
+   "result": "right passage",
+   "ref": "t-frankenstein-28:10",
+   "relation": "agrees",
+   "fit": 95,
+   "quote": "my eyes were insensible to the charms of nature. And the same feelings which made me neglect the scenes around me caused me also to forget those friends who were so many miles absent",
+   "target": "t-frankenstein-28:10",
+   "tookMs": 14458.12
+  },
+  {
+   "id": "v2-11",
+   "expected": "empty",
+   "category": "unrelated-essay",
+   "result": "quiet",
+   "tookMs": 14527.57
+  },
+  {
+   "id": "v2-12",
+   "expected": "empty",
+   "category": "shared-words-unrelated",
+   "result": "quiet",
+   "tookMs": 3796.56
+  },
+  {
+   "id": "v2-13",
+   "expected": "hit",
+   "category": "counter-claim",
+   "result": "right passage",
+   "ref": "t-leaves-of-grass-210:1",
+   "relation": "contradicts",
+   "fit": 96,
+   "quote": "Or sit at table at dinner with the rest,\nOr look at strangers opposite me riding in the car,",
+   "target": "t-leaves-of-grass-210:1",
+   "tookMs": 15821.16
+  },
+  {
+   "id": "v2-14",
+   "expected": "empty",
+   "category": "transition",
+   "result": "quiet",
+   "tookMs": 2097.93
+  },
+  {
+   "id": "v2-15",
+   "expected": "hit",
+   "category": "echo",
+   "result": "right passage",
+   "ref": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:29",
+   "relation": "agrees",
+   "fit": 96,
+   "quote": "I think there be too many in the world; and could with patience behold the urn and ashes of the Vatican, could I, with a few others, recover the perished leaves of Solomon",
+   "target": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:29",
+   "tookMs": 12882.38
+  },
+  {
+   "id": "v2-16",
+   "expected": "empty",
+   "category": "outline",
+   "result": "quiet",
+   "tookMs": 2760.13
+  },
+  {
+   "id": "v2-17",
+   "expected": "empty",
+   "category": "dialogue",
+   "result": "quiet",
+   "tookMs": 2870.03
+  },
+  {
+   "id": "v2-18",
+   "expected": "hit",
+   "category": "echo",
+   "result": "right passage",
+   "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:44",
+   "relation": "agrees",
+   "fit": 97,
+   "quote": "Of two patterns which differ only by a few threads more or less of a particular color, the one will be sold readily, the other lie on the shelf",
+   "target": "t-walden-and-on-the-duty-of-civil-disobedience-2:44",
+   "tookMs": 11472.19
+  },
+  {
+   "id": "v2-19",
+   "expected": "empty",
+   "category": "shopping-list",
+   "result": "quiet",
+   "tookMs": 2941.8
+  },
+  {
+   "id": "v2-20",
+   "expected": "hit",
+   "category": "topic-argument",
+   "result": "right passage",
+   "ref": "t-phaedrus-2:346",
+   "relation": "agrees",
+   "fit": 93,
+   "quote": "unless a man estimates the various characters of his hearers and is able to divide all things into classes and to comprehend them under single ideas, he will never be a skilful rhetorician",
+   "target": "t-phaedrus-2:346",
+   "tookMs": 11123
+  },
+  {
+   "id": "v2-21",
+   "expected": "empty",
+   "category": "shared-words-unrelated",
+   "result": "quiet",
+   "tookMs": 3051.11
+  },
+  {
+   "id": "v2-22",
+   "expected": "empty",
+   "category": "memo",
+   "result": "quiet",
+   "tookMs": 4037.03
+  },
+  {
+   "id": "v2-23",
+   "expected": "hit",
+   "category": "modern-paraphrase",
+   "result": "right passage",
+   "ref": "t-moby-dick-86:5",
+   "relation": "agrees",
+   "fit": 96,
+   "quote": "Real strength never impairs beauty or harmony, but it often bestows it; and in everything imposingly beautiful, strength has much to do with the magic.",
+   "target": "t-moby-dick-86:5",
+   "tookMs": 13418.46
+  },
+  {
+   "id": "v2-24",
+   "expected": "empty",
+   "category": "work-note",
+   "result": "quiet",
+   "tookMs": 2797.07
+  },
+  {
+   "id": "v2-25",
+   "expected": "hit",
+   "category": "counter-claim",
+   "result": "right passage",
+   "ref": "t-divine-comedy-longfellow-s-translation-complete-26:40",
+   "relation": "contradicts",
+   "fit": 88,
+   "quote": "Ye were not made to live like unto brutes,\nBut for pursuit of virtue and of knowledge.",
+   "target": "t-divine-comedy-longfellow-s-translation-complete-26:40",
+   "tookMs": 10681.95
+  },
+  {
+   "id": "v2-26",
+   "expected": "empty",
+   "category": "unrelated-essay",
+   "result": "quiet",
+   "tookMs": 13199.28
+  },
+  {
+   "id": "v2-27",
+   "expected": "empty",
+   "category": "errand-list",
+   "result": "quiet",
+   "tookMs": 2160.36
+  },
+  {
+   "id": "v2-28",
+   "expected": "hit",
+   "category": "counter-claim",
+   "result": "right passage",
+   "ref": "t-essays-by-ralph-waldo-emerson-5:18",
+   "relation": "contradicts",
+   "fit": 96,
+   "quote": "Speak what you think now in hard words, and to-morrow speak what to-morrow thinks in hard words again, though it contradict everything you said to-day.",
+   "target": "t-essays-by-ralph-waldo-emerson-5:18",
+   "tookMs": 12788.96
+  },
+  {
+   "id": "v2-29",
+   "expected": "empty",
+   "category": "shared-words-unrelated",
+   "result": "quiet",
+   "tookMs": 2270.24
+  },
+  {
+   "id": "v2-30",
+   "expected": "hit",
+   "category": "modern-paraphrase",
+   "result": "right passage",
+   "ref": "t-on-the-origin-of-species-by-means-of-natural-selection-14:37",
+   "relation": "agrees",
+   "fit": 97,
+   "quote": "we are always slow in admitting any great change of which we do not see the intermediate steps",
+   "target": "t-on-the-origin-of-species-by-means-of-natural-selection-14:37",
+   "tookMs": 10140.35
+  },
+  {
+   "id": "v2-31",
+   "expected": "empty",
+   "category": "memo",
+   "result": "quiet",
+   "tookMs": 2280.17
+  },
+  {
+   "id": "v2-32",
+   "expected": "empty",
+   "category": "work-note",
+   "result": "quiet",
+   "tookMs": 3601.29
+  },
+  {
+   "id": "v2-33",
+   "expected": "hit",
+   "category": "counter-claim",
+   "result": "right book",
+   "ref": "t-frankenstein-28:12",
+   "relation": "contradicts",
+   "fit": 85,
+   "quote": "If the study to which you apply yourself has a tendency to weaken your affections and to destroy your taste for those simple pleasures in which no alloy can possibly mix, then that study is certainly unlawful",
+   "target": "t-frankenstein-28:6",
+   "tookMs": 11046.54
+  },
+  {
+   "id": "v2-34",
+   "expected": "empty",
+   "category": "unrelated-essay",
+   "result": "quiet",
+   "tookMs": 13218.35
+  },
+  {
+   "id": "v2-35",
+   "expected": "hit",
+   "category": "counter-claim",
+   "result": "right passage",
+   "ref": "t-walden-and-on-the-duty-of-civil-disobedience-20:4",
+   "relation": "contradicts",
+   "fit": 90,
+   "quote": "Must the citizen ever for a moment, or in the least degree, resign his conscience to the legislator? Why has every man a conscience, then?",
+   "target": "t-walden-and-on-the-duty-of-civil-disobedience-20:4",
+   "tookMs": 11139.72
+  },
+  {
+   "id": "v2-36",
+   "expected": "empty",
+   "category": "shared-words-unrelated",
+   "result": "quiet",
+   "tookMs": 2181.92
+  },
+  {
+   "id": "v2-37",
+   "expected": "empty",
+   "category": "shared-words-unrelated",
+   "result": "quiet",
+   "tookMs": 2304.13
+  },
+  {
+   "id": "v2-38",
+   "expected": "hit",
+   "category": "counter-claim",
+   "result": "right passage",
+   "ref": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:10",
+   "relation": "contradicts",
+   "fit": 95,
+   "quote": "But the iniquity of oblivion blindly scattereth her poppy, and deals with the memory of men without distinction to merit of perpetuity.",
+   "target": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:10",
+   "tookMs": 9593.53
+  },
+  {
+   "id": "v2-39",
+   "expected": "empty",
+   "category": "mundane-description",
+   "result": "quiet",
+   "tookMs": 2088.34
+  },
+  {
+   "id": "v2-40",
+   "expected": "hit",
+   "category": "topic-argument",
+   "result": "missed",
+   "target": "t-moby-dick-89:14",
+   "tookMs": 11735.7
+  }
+ ]
+}

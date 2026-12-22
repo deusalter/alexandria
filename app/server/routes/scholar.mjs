@@ -993,8 +993,10 @@ export const routes = [
     paramLabels: { projectId: 'project id' },
     async handler(req, res, { archiveDir, params, query, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
+      // The app takes either, and is told of each cell as it is filled; only who asks for JSON alone gets one answer at the end.
+      const accept = String(req.headers.accept || '').toLowerCase();
       const wantsSse = query.get('stream') !== '0'
-        && !String(req.headers.accept || '').toLowerCase().includes('application/json');
+        && (accept.includes('text/event-stream') || !accept.includes('application/json'));
 
       if (!wantsSse) {
         const abortController = new AbortController();

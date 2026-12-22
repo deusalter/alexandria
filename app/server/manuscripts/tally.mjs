@@ -1,6 +1,6 @@
 // Which words were added to a text and which were taken out, between two moments. A paragraph or a phrase that only
 // moved is neither, wherever in the manuscript it went.
-import { HIDDEN, WORD } from '../../ui/studio/count.js';
+import { WORD, plain } from '../../ui/studio/count.js';
 
 const PHRASE = 5;               // so many words in a row that stand in both are the same words, moved
 const MOST = 4_000_000;         // comparisons of single words for one sitting; beyond it only moved phrases are looked for
@@ -8,7 +8,7 @@ const PAIRS = 10_000;           // paragraphs against paragraphs; a sitting that
 const OPENING = 16;
 
 const wordsOf = (line) => (line.match(WORD) || []).map((w) => w.toLowerCase());
-const linesOf = (texts) => texts.flatMap((t) => t.replace(HIDDEN, ' ').split(/\r\n?|\n/)).filter((l) => l.trim());
+const linesOf = (texts) => texts.flatMap((t) => plain(t).split(/\r\n?|\n/)).filter((l) => l.trim());
 
 // What stands in one of the two only. -> [the words of each paragraph taken out, the words of each one added]
 function apart(before, after) {
