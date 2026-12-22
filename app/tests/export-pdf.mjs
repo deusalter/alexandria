@@ -289,6 +289,156 @@ try {
     }
   });
 
+  await check('Print PDF splits multi-page footnotes cleanly across pages with zero overlap and zero lost words', async () => {
+    const fnId = 'ms-long-footnotes';
+    const fnDir = safeResolve(tmpDir, 'manuscripts', fnId);
+    const fnPara = (n) =>
+      `Commentary paragraph ${n}: the archival surveys compiled between 1848 and 1892 record how each coastal observatory calibrated its brass meridian circle against the winter zenith stars and entered tidal heights into the bound folio ledger.`;
+    const hugeFn1 = [
+      `[^1]: ${fnPara(1)}`,
+      ...Array.from({ length: 14 }, (_, i) => `    ${fnPara(i + 2)}`),
+      '    > Quoted memorandum from the chief surveyor: every benchmark cut into granite must be verified at low spring tide.',
+      `    ${fnPara(16)}`,
+    ].join('\n\n');
+    const longFn2 = [
+      `[^2]: Secondary note A: ${fnPara(21)}`,
+      `    Secondary note B: ${fnPara(22)}`,
+      `    Secondary note C: ${fnPara(23)}`,
+    ].join('\n\n');
+    const bodyPara = (k) =>
+      `Body paragraph ${k}: Along the northern quay the lanterns burned through the mist while the harbour master compared the old charts with fresh soundings.`;
+    const chText = [
+      `${bodyPara(1)} Here begins the multi-page commentary[^1] on the nineteenth-century benchmarks.`,
+      bodyPara(2),
+      `${bodyPara(3)} A second long note[^2] follows, along with a short gloss[^3].`,
+      hugeFn1,
+      longFn2,
+      '[^3]: Short final footnote confirming the barometer scale.',
+    ].join('\n\n');
+
+    await atomicWriteJson(safeResolve(fnDir, 'manuscript.json'), {
+      id: fnId,
+      title: 'Long Footnote Study',
+      kind: 'essay',
+      chapters: [{ n: 1, title: 'Archival Benchmarks', file: '01-benchmarks.md' }],
+    });
+    await fs.writeFile(safeResolve(fnDir, '01-benchmarks.md'), chText, 'utf8');
+
+    for (const trimSize of ['6x9', '5x8']) {
+      const fRes = await exportManuscriptPdf(tmpDir, fnId, {
+        trimSize,
+        includeHalfTitle: false,
+        rectoChapters: false,
+      });
+      assert.equal(fRes.overflowSheets, 0, `Expected 0 overflowing sheets at ${trimSize}, got ${fRes.overflowSheets}`);
+      assert.equal(fRes.footnoteOverlaps, 0, `Expected 0 footnote/body overlaps at ${trimSize}, got ${fRes.footnoteOverlaps}`);
+      assert.ok(fRes.pageCount >= 3, `Expected >= 3 pages for >2-page footnote at ${trimSize}, got ${fRes.pageCount}`);
+      assert.equal(fRes.footnoteCount, 3);
+      assert.ok(fRes.placedFootnoteWords >= 500, `Expected all footnote words placed at ${trimSize}, got ${fRes.placedFootnoteWords}`);
+    }
+
+    // Regression: long paragraphs with an oversized note at paragraph 5 (Case A), multiple mixed notes across pages (Case B),
+    // and a tall nested list inside a footnote (Case C) must keep every body word and every footnote word without overflow.
+    const S = 'Along the northern quay the lanterns burned through the mist while the harbour master compared the old charts with fresh soundings taken before dawn. ';
+    const N = 'The archival surveys compiled between 1848 and 1892 record how each coastal observatory calibrated its brass circle against the winter stars. ';
+    const tok = (p, n, refs = {}) => Array.from({ length: n }, (_, i) => `${p}x${String(i).padStart(4, '0')}${refs[i] || ''}`).join(' ');
+
+    const regCases = [
+      {
+        id: 'ms-fn-case-a',
+        trimSize: '6x9',
+        more: {},
+        md: Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1} starts. ${S.repeat(6)}Paragraph ${i + 1} ends.${i === 4 ? '[^1]' : ''}`).join('\n\n')
+          + `\n\n[^1]: Note starts. ${N.repeat(20)}Note ends.`,
+        minBodyWords: 1180,
+        minFnWords: 410,
+        maxPages: 8,
+      },
+      {
+        id: 'ms-fn-case-b',
+        trimSize: '5x8',
+        more: { hyphenate: false },
+        md: [
+          tok('B0', 118, { 88: '[^1]' }),
+          tok('B1', 51, { 11: '[^2]' }),
+          tok('B2', 163, { 151: '[^3]' }),
+          tok('B3', 165, { 63: '[^4]' }),
+          '[^1]: ' + tok('N10', 45),
+          '[^2]: ' + tok('N20', 4),
+          '[^3]: ' + tok('N30', 56),
+          '    ' + tok('N31', 299),
+          '[^4]: ' + tok('N40', 7),
+        ].join('\n\n'),
+        minBodyWords: 495,
+        minFnWords: 410,
+        maxPages: 8,
+      },
+      {
+        id: 'ms-fn-case-c',
+        trimSize: '6x9',
+        more: {},
+        md: `${S}[^1]\n\n${S}\n\n[^1]: See the list.\n\n    - First\n        - ${N.repeat(26)}`,
+        minBodyWords: 48,
+        minFnWords: 500,
+        maxPages: 8,
+      },
+      {
+        id: 'ms-fn-newsreader',
+        trimSize: '6x9',
+        more: { font: 'Newsreader' },
+        md: [
+          S.repeat(5).trim(),
+          S.repeat(5).trim(),
+          S.repeat(5).trim(),
+          `${S.repeat(5).trim()}[^1]`,
+          S.repeat(5).trim(),
+          `[^1]: ${Array.from({ length: 600 }, (_, i) => `n${String(i).padStart(3, '0')}`).join(' ')}`,
+        ].join('\n\n'),
+        minBodyWords: 580,
+        minFnWords: 600,
+        maxPages: 8,
+      },
+      ...(() => {
+        const V = 'the of and quay lanterns harbour burned through mist while master compared old charts with fresh soundings taken before dawn observatory calibrated winter stars in his from which upon had been their more letters again'.split(' ');
+        const genWords = (n, seed) => Array.from({ length: n }, () => V[Math.floor((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296 * V.length)]).join(' ');
+        return [
+          ['Libre Caslon Text', 1],
+          ['Newsreader', 14],
+        ].map(([font, seed]) => ({
+          id: `ms-fn-1100-${font.toLowerCase().replace(/\s+/g, '-')}`,
+          trimSize: '6x9',
+          more: { font },
+          md: `${genWords(60, seed)}.[^1]\n\n[^1]: Note starts. ${genWords(1100, seed + 1)}. Note ends.`,
+          minBodyWords: 58,
+          minFnWords: 1100,
+          maxPages: 6,
+        }));
+      })(),
+    ];
+
+    for (const rc of regCases) {
+      const rcDir = safeResolve(tmpDir, 'manuscripts', rc.id);
+      await atomicWriteJson(safeResolve(rcDir, 'manuscript.json'), {
+        id: rc.id,
+        title: rc.id,
+        kind: 'essay',
+        chapters: [{ n: 1, title: 'One', file: '01.md' }],
+      });
+      await fs.writeFile(safeResolve(rcDir, '01.md'), rc.md, 'utf8');
+      const r = await exportManuscriptPdf(tmpDir, rc.id, {
+        trimSize: rc.trimSize,
+        includeHalfTitle: false,
+        rectoChapters: false,
+        ...rc.more,
+      });
+      assert.equal(r.overflowSheets, 0, `${rc.id}: expected 0 overflowSheets, got ${r.overflowSheets}`);
+      assert.equal(r.footnoteOverlaps, 0, `${rc.id}: expected 0 footnoteOverlaps, got ${r.footnoteOverlaps}`);
+      assert.ok(r.pageCount <= rc.maxPages, `${rc.id}: expected <= ${rc.maxPages} pages, got ${r.pageCount}`);
+      assert.ok(r.placedWords >= rc.minBodyWords, `${rc.id}: lost body words (${r.placedWords} < ${rc.minBodyWords})`);
+      assert.ok(r.placedFootnoteWords >= rc.minFnWords, `${rc.id}: lost footnote words (${r.placedFootnoteWords} < ${rc.minFnWords})`);
+    }
+  });
+
   await check('Print PDF preserves duplicate heading footnotes and reports warnings for unreferenced footnotes and images', async () => {
     const warnId = 'ms-pdf-warn';
     const warnDir = safeResolve(tmpDir, 'manuscripts', warnId);

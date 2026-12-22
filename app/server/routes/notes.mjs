@@ -31,6 +31,9 @@ import {
   listObsidianReports,
   stopObsidianImport,
   getObsidianImportProgress,
+  registerPendingObsidianImport,
+  releasePendingObsidianImport,
+  recordObsidianImportFailure,
 } from '../notes/obsidian.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
@@ -376,11 +379,20 @@ export const routes = [
     async handler(req, res, { archiveDir, query, readJsonBody, httpError, sendJson }) {
       const body = await readJsonBody(req);
       if (typeof body.vaultPath !== 'string' || !body.vaultPath.trim()) {
-        throw httpError(400, 'Vault path is required.');
+        const err = httpError(400, 'Vault path is required.');
+        recordObsidianImportFailure(archiveDir, err, '');
+        throw err;
       }
       const folders = body.folders ?? [];
-      await validateObsidianVaultPath(archiveDir, body.vaultPath);
-      validateFolderChoices(folders);
+      const runToken = registerPendingObsidianImport(archiveDir);
+      try {
+        await validateObsidianVaultPath(archiveDir, body.vaultPath);
+        validateFolderChoices(folders);
+      } catch (err) {
+        releasePendingObsidianImport(archiveDir, runToken);
+        recordObsidianImportFailure(archiveDir, err, body.vaultPath);
+        throw err;
+      }
 
       const accept = String(req.headers.accept || '').toLowerCase();
       const wantsStream = accept.includes('text/event-stream') || parseBoolParam(query.get('stream'), false);
@@ -389,6 +401,7 @@ export const routes = [
         const report = await importObsidianVault(archiveDir, {
           vaultPath: body.vaultPath,
           folders,
+          _runToken: runToken,
         });
         sendJson(res, 200, { report });
         return;
@@ -418,6 +431,7 @@ export const routes = [
           vaultPath: body.vaultPath,
           folders,
           onProgress: (progress) => sendSse('progress', progress),
+          _runToken: runToken,
         });
         sendSse('done', { report });
       } catch (err) {

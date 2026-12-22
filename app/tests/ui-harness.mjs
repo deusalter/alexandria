@@ -344,7 +344,7 @@ export const UI_SELECTORS = {
   saveMark: '.live-save-mark, .studio-foot [role="status"]',
   arrangeCard: '.live-arrange-card, .summon.answer[data-arrange], .summon.answer',
   arrangeStepBack: 'button:has-text("Step back")',
-  summonError: '.live-summon-err, .summon-err, .ans-body p',
+  summonError: '.live-summon-err, .dl-failed',
 };
 
 export const ALL_THEMES = [
