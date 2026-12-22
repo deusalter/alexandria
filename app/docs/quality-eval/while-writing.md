@@ -35,7 +35,7 @@ Without an agent only an earlier passage in nearly the same words is shown, whic
 
 Engine and threshold were committed in `be201ecb`; then `while-writing-blind-40-v2.json` was opened and run, once.
 
-**Found 14 of 16 (13 the very passage). Wrong 0. False alarms 0 of 24.** Half of the answers came within 10 seconds, the longest took 20. Each answer is in `while-writing-blind-40-v2.result.json`.
+**Found 14 of 16 (13 the very passage). Wrong 0. False alarms 0 of 24.** Half of the answers came within about 10 seconds, the longest took 20. Each answer is in `while-writing-blind-40-v2.result.json`.
 
 What these numbers don't say:
 
