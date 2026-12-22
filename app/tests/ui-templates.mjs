@@ -39,7 +39,7 @@ try {
     must((await focused()) === 'Notes', 'the focus is not on Notes: ' + await focused());
     await page.keyboard.press('Enter');
     await until(() => read(tpl, 'note', 'Field walk.md') === '---\ntags: [field]\n---\n\n## Seen\n\n\n## Heard\n', 'the template is not the page without its id');
-    must((await page.textContent('#toast')).includes('Field walk is a template'), await page.textContent('#toast'));
+    await page.locator('#toast', { hasText: 'Field walk is a template' }).waitFor();
     must(read(notes, 'Field walk.md').includes('id: n-1'), 'the note itself was changed');
   });
 
@@ -54,7 +54,7 @@ try {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await page.locator('.ns-body h3', { hasText: 'Heard' }).or(page.locator('.ns-body .md-edit')).first().waitFor();
-    must(!(await name('Field walk').isVisible()), 'the names stayed over a filled page');
+    await name('Field walk').waitFor({ state: 'hidden' }); // the page is filled
     must(list(notes).join() === 'Field walk.md', 'a file was made before you wrote: ' + list(notes));
     // Ctrl+Z takes it back, and the names return
     await page.keyboard.press('Control+z');
@@ -100,6 +100,7 @@ try {
 
   await runner.check('one template starts every note; the Templates page marks it', async () => {
     await at('/templates');
+    await page.locator('.tp-kind').nth(1).waitFor();
     must((await page.locator('.tp-kind').allTextContents()).join() === 'Notes,Days', 'kinds: ' + await page.locator('.tp-kind').allTextContents());
     await page.locator('a.fp-row', { hasText: 'Field walk' }).click();
     await page.locator('.ns-head .nc-more').press('Enter');
@@ -120,6 +121,7 @@ try {
     await page.locator('.ns-head .nc-more').press('Enter');
     await item('Move to the trash').press('Enter');
     await until(() => list(path.join(tpl, 'day')).join() === 'Morning.md', 'still there');
+    await page.waitForFunction(() => location.hash === '#human-memory/templates'); // the page leaves once the server has answered
     await at('/trash');
     await page.locator('.tr-row', { hasText: 'Log' }).getByRole('button', { name: 'Put back' }).click();
     await until(() => list(path.join(tpl, 'day')).join() === 'Log.md,Morning.md', 'not put back');
