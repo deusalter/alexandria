@@ -15,7 +15,7 @@
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
-import { generateCandidates } from '../connections/candidates.mjs';
+import { generateCandidates, isStrongLocalCandidate } from '../connections/candidates.mjs';
 import {
   assertIsolatedJudgeAgent,
   checkRefsPrivacy,
@@ -179,39 +179,53 @@ export const routes = [
         excludeKeys: profile.excludedKeys,
         preferences: profile.preferences,
         localModelName,
-        limit,
+        limit: Math.min(120, Math.max(limit * 3, 40)),
         useCache: true,
       });
 
+      const formatSide = (s) => ({
+        ref: s.ref,
+        workTitle: s.workTitle,
+        ...(s.folder !== undefined ? { folder: s.folder } : {}),
+        author: s.author,
+        quote: s.quote,
+        start: s.start,
+        end: s.end,
+      });
+
       const candidates = [];
+      const localOnly = [];
       for (const c of resCand.candidates) {
         if (profile.excludedRefPairs.has(canonicalPairKey(c.left.ref, c.right.ref))) continue;
         const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive });
-        if (!priv.allowed) continue;
-        candidates.push({
-          key: c.key,
-          signal: c.signal,
-          score: c.score,
-          whyLocal: c.whyLocal,
-          left: {
-            ref: c.left.ref,
-            workTitle: c.left.workTitle,
-            author: c.left.author,
-            quote: c.left.quote,
-            start: c.left.start,
-            end: c.left.end,
-          },
-          right: {
-            ref: c.right.ref,
-            workTitle: c.right.workTitle,
-            author: c.right.author,
-            quote: c.right.quote,
-            start: c.right.start,
-            end: c.right.end,
-          },
-        });
+        if (!priv.allowed) {
+          if (isStrongLocalCandidate(c) && localOnly.length < limit) {
+            localOnly.push({
+              key: c.key,
+              signal: c.signal,
+              score: c.score,
+              whyLocal: c.whyLocal,
+              unjudged: true,
+              localOnly: true,
+              privateRefs: priv.excluded.map((e) => e.ref).filter(Boolean),
+              left: formatSide(c.left),
+              right: formatSide(c.right),
+            });
+          }
+          continue;
+        }
+        if (candidates.length < limit) {
+          candidates.push({
+            key: c.key,
+            signal: c.signal,
+            score: c.score,
+            whyLocal: c.whyLocal,
+            left: formatSide(c.left),
+            right: formatSide(c.right),
+          });
+        }
       }
-      sendJson(res, 200, { candidates, stats: resCand.stats });
+      sendJson(res, 200, { candidates, localOnly, stats: resCand.stats });
     },
   },
   {
@@ -325,6 +339,8 @@ export const routes = [
             ...(result.duplicate ? { duplicate: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
             ...(result.alreadyContested ? { alreadyContested: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
             ...(result.alreadyDismissed ? { alreadyDismissed: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
+            ...(result.alreadyLinked ? { alreadyLinked: true } : {}),
+            ...(Array.isArray(result.localOnly) && result.localOnly.length > 0 ? { localOnly: result.localOnly } : {}),
           });
         }
       } catch (err) {
