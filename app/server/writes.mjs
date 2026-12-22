@@ -14,6 +14,7 @@ import {
   todayIso,
   wordCount,
 } from './fs-atomic.mjs';
+import { getActiveArchiveIndex } from './archive.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -185,14 +186,23 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
     throw httpError(400, 'Invalid textId.');
   }
 
-  const booksDir = safeResolve(archiveDir, 'books');
-  const entries = await listDirEntries(booksDir);
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const workDirName = entry.name;
-    if (!isSafeIdSegment(workDirName)) continue;
-    const workDir = safeResolve(booksDir, workDirName);
+  // Fast path 1: check active SQLite index (O(1) lookup)
+  try {
+    const idx = getActiveArchiveIndex(archiveDir);
+    if (idx && !idx.closed && idx.db) {
+      const row = idx.db.prepare('SELECT work_id FROM texts WHERE id = ? LIMIT 1').get(textId);
+      if (row && typeof row.work_id === 'string' && isSafeIdSegment(row.work_id)) {
+        return row.work_id;
+      }
+    }
+  } catch {
+    // Fall through to disk lookup if index is unavailable
+  }
 
+  const booksDir = safeResolve(archiveDir, 'books');
+  const checkBookDir = async (workDirName) => {
+    if (!isSafeIdSegment(workDirName)) return null;
+    const workDir = safeResolve(booksDir, workDirName);
     const meta = await readJsonIfExists(safeResolve(workDir, 'meta.json'), null);
     if (meta) {
       const textLists = [meta.textIds, meta.anchorTexts];
@@ -202,8 +212,15 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
         }
       }
     }
-
     const textDir = safeResolve(workDir, 'text');
+    const numMatch = /-(\d+)$/.exec(textId);
+    if (numMatch) {
+      const guessFile = `${String(Number(numMatch[1])).padStart(3, '0')}.json`;
+      const guessJson = await readJsonIfExists(safeResolve(textDir, guessFile), null);
+      if (guessJson && guessJson.id === textId) {
+        return meta && isSafeIdSegment(meta.id) ? meta.id : workDirName;
+      }
+    }
     const textFiles = await listDirEntries(textDir);
     for (const tf of textFiles) {
       if (!tf.isFile() || !tf.name.endsWith('.json')) continue;
@@ -212,6 +229,30 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
         return meta && isSafeIdSegment(meta.id) ? meta.id : workDirName;
       }
     }
+    return null;
+  };
+
+  // Fast path 2: check direct candidate book folder from `t-<slug>-<n>` before scanning every book
+  const checkedDirs = new Set();
+  if (textId.startsWith('t-')) {
+    const noT = textId.slice(2);
+    const lastDash = noT.lastIndexOf('-');
+    const stem = lastDash > 0 ? noT.slice(0, lastDash) : noT;
+    for (const cand of [`w-${stem}`, stem]) {
+      if (!isSafeIdSegment(cand) || checkedDirs.has(cand)) continue;
+      checkedDirs.add(cand);
+      const found = await checkBookDir(cand);
+      if (found) return found;
+    }
+  }
+
+  const entries = await listDirEntries(booksDir);
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const workDirName = entry.name;
+    if (checkedDirs.has(workDirName)) continue;
+    const found = await checkBookDir(workDirName);
+    if (found) return found;
   }
 
   throw httpError(404, 'Text not found.');
