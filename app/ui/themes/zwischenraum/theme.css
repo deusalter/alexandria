@@ -433,3 +433,6 @@ html[data-theme=zwischenraum][data-light=night] .z-print.z-you .z-photo { backgr
 .z-leaf { position: absolute; background: var(--leaf); box-shadow: 0 0 0 1px rgba(0,0,0,.4), 0 40px 120px rgba(0,0,0,.7); }
 html[data-light=night] .z-leaf { box-shadow: 0 0 0 1px #2a2927; }
 .z-lamp { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 70% at 50% 30%, rgba(255, 238, 200, .07), transparent 70%); }
+
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=zwischenraum] { --page-fade: 0px; }

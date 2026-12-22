@@ -9,7 +9,7 @@ const faces = ['EB Garamond', 'Libertinus Serif', 'Libre Caslon Text', 'Source S
 export const FORMATS = [
   { id: 'pdf', name: 'Book', asks: [['trimSize', 'Size', size], ['font', 'Face', faces], ['fontSizePt', 'Text', [['', 'Regular'], ['small', 'Small'], ['large', 'Large']]]] },
   { id: 'epub', name: 'E-book', asks: [['coverStyle', 'Cover', [['classic', 'Cloth'], ['paper', 'Paper'], ['night', 'Slate']]], ['includeTocPage', 'Contents', [[true, 'Shown'], [false, 'Left out']]]] },
-  { id: 'docx', name: 'Word', asks: [['preset', 'Layout', [['manuscript', 'Manuscript'], ['essay', 'Essay']]], ['paperSize', 'Paper', [['letter', 'Letter'], ['a4', 'A4']]], ['font', 'Face', [['auto', 'As usual'], ['Times New Roman', 'Times'], ['Courier Prime', 'Courier'], ['Georgia', 'Georgia'], ['Garamond', 'Garamond']]]] },
+  { id: 'docx', name: 'Word', asks: [['preset', 'Layout', [['manuscript', 'Manuscript'], ['essay', 'Essay']]], ['paperSize', 'Paper', [['letter', 'Letter'], ['a4', 'A4']]], ['font', 'Face', [['auto'], ['Times New Roman', 'Times'], ['Courier Prime', 'Courier'], ['Georgia', 'Georgia'], ['Garamond', 'Garamond']]]] },
   { id: 'markdown', name: 'Markdown', asks: [['layout', 'Files', [['single', 'One'], ['chapters', 'By chapter']]], ['frontMatter', 'Details', [[true, 'At the top'], [false, 'Left out']]]] },
 ];
 const TEXT = { '5x8': 10.2, '5.5x8.5': 10.6, '6x9': 11, 'trade-uk': 10.2, royal: 11, a5: 10.5 };
@@ -29,7 +29,7 @@ export function makePress(o) {
   const say = h('p', { class: 'press-say', role: 'status' });
   const hold = h('div', { class: 'press-hold', tabindex: '0', role: 'group', 'aria-label': 'Pages' }), wait = h('div', { class: 'press-wait', hidden: true });
   const track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
-  const nearer = h('button', { type: 'button', class: 'press-near', 'aria-pressed': 'false', onclick: () => look(!close) }, 'Closer');
+  const nearer = h('button', { type: 'button', class: 'press-near', 'aria-pressed': 'false', onclick: () => look(!close) }, 'Enlarge');
   const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, where, nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
   const kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map((f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name)));
@@ -39,7 +39,7 @@ export function makePress(o) {
   // ---- the choices ----
   function draw() {
     kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === kept.format; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
-    asks.replaceChildren(...form().asks.map(([key, name, options]) => { const now = wantedNow(key, options); return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; kept[kept.format] = { ...chosen(), [key]: v }; store.set('press', kept); draw(); load(); asks.querySelectorAll('.menu-word > button')[form().asks.findIndex((a) => a[0] === key)]?.focus(); })); }));
+    asks.replaceChildren(...form().asks.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; kept[kept.format] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); asks.querySelectorAll('.menu-word > button')[form().asks.findIndex((a) => a[0] === key)]?.focus(); })); }));
   }
   const wantedNow = (key, options) => key === 'preset' ? wanted('docx', chosen(), ms.kind).preset : options.some(([id]) => id === chosen()[key]) ? chosen()[key] : options[0][0];
   function become(id) { if (id === kept.format) return; kept.format = id; store.set('press', kept); draw(); info = null; say.textContent = ''; load(); }
@@ -66,12 +66,12 @@ export function makePress(o) {
     } catch (e) { if (dead || mine !== coming) return; next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
   const still = () => o.still() ? 0 : 420;
-  function turn(n, turned = still()) { if (!stage) return; n = Math.max(1, Math.min(info.count, n)); at = n; stage.show(n, { turn: turned }); tell(); }
+  function turn(n, turned = still()) { if (!stage) return; n = Math.max(1, Math.min(info.count, n)); at = n; stage.show(n, { turn: turned }); tell(); if (close && !lies(side)) look(true, 1 - side); }
   const step = (d) => { if (!stage) return; const open = stage.pair(at); turn(d > 0 ? open.at(-1) + 1 <= info.count ? open.at(-1) + 1 : at : open[0] - 1 >= 1 ? open[0] - 1 : at); };
   // Close up, one page is read at a time: the arrows go from the left page to the right one, then turn.
   let side = 1; const lies = (k) => { const n = stage.pair(at)[k]; return n >= 1 && n <= info.count; };
   const across = (d) => { if (!stage) return; const to = d > 0 ? 1 : 0; if (!close || info.single) return step(d); if (side !== to && lies(to)) { side = to; return look(true, side); } const was = at; step(d); if (at !== was) look(true, 1 - to); };
-  function look(yes, k = 1) { if (!stage) return; close = yes; side = lies(k) ? k : 1 - k; const x = info.single ? .5 : side ? .75 : .25, y = .2; stage.near(yes, x, y); nearer.setAttribute('aria-pressed', String(yes)); nearer.textContent = yes ? 'Whole' : 'Closer'; hold.classList.toggle('near', yes); }
+  function look(yes, k = 1) { if (!stage) return; close = yes; side = lies(k) ? k : 1 - k; const x = info.single ? .5 : side ? .75 : .25, y = .2; stage.near(yes, x, y); nearer.setAttribute('aria-pressed', String(yes)); nearer.textContent = yes ? 'Whole' : 'Enlarge'; hold.classList.toggle('near', yes); }
   function ruler() {
     track.replaceChildren(...info.starts.map((s) => h('i', { class: 'press-tick', style: { left: (s.page - 1) / Math.max(1, info.count - 1) * 100 + '%' }, title: s.title })), h('b', { class: 'press-at' })); track.setAttribute('aria-valuemax', String(info.count));
   }

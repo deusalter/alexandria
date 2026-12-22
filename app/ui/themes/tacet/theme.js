@@ -1055,9 +1055,12 @@ kit.registerTheme({
       }
       const brGap = Math.min(4 * z, Math.max(3, (bx - leftEdge) * 0.11));
       const maxBoxW = Math.max(16, (bx - leftEdge) - brGap - 8);
+      const bx0 = bx;
       blocks.forEach((blk, idx) => {
-        const br = blk.getBoundingClientRect();
-        if (br.height < 4) return;
+        // Turned pages: only what stands on the open page, and beside its own page.
+        const br = P.seen ? P.seen(blk) : blk.getBoundingClientRect();
+        if (!br || br.height < 4) return;
+        const bx = bx0 + (P.seen ? br.pageLeft - colR.left : 0);
         const y0 = br.top - pageR.top;
         const y1 = br.bottom - pageR.top;
         blockFracs.push((y0 - firstBlockY) / Math.max(1, lastBlockY - firstBlockY));
@@ -1071,7 +1074,7 @@ kit.registerTheme({
 
         const boxW = Math.min((numStr.length > 2 ? 26 : 22) * z, maxBoxW);
         const boxH = 20 * z;
-        const boxX = Math.max(leftEdge + 4, bx - boxW - brGap);
+        const boxX = Math.max((bx === bx0 ? leftEdge : 0) + 4, bx - boxW - brGap);
         const boxY = y0 + 2 * z;
         const barFont = Math.max(10.5, Math.min(12 * z, boxW * 0.62));
 
@@ -1089,7 +1092,7 @@ kit.registerTheme({
         // 3px mitered system bracket hugging the paragraph block
         const by0 = Math.min(y0 + 22 * z, y0 + 6 * z);
         const by1 = Math.max(y1 - 3 * z, by0 + 10 * z);
-        const arm = Math.max(3 * z, Math.min(6 * z, (isStudio ? firstBlkL - 4 * z : colLeft - 1) - bx));
+        const arm = Math.max(3 * z, Math.min(6 * z, (isStudio ? firstBlkL - 4 * z : colLeft - 1) - bx0));
         svg('path', {
           d: `M${bx + arm} ${by0 - 2 * z} L${bx} ${by0 + 2 * z} L${bx} ${by1 - 2 * z} L${bx + arm} ${by1 + 2 * z}`,
           fill: 'none', stroke: brStroke, 'stroke-width': (2.6 * Math.sqrt(z)).toFixed(2), 'stroke-linejoin': 'miter',

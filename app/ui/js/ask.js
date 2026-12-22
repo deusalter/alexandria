@@ -67,16 +67,18 @@ function thing() {
   return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || A.label(chosen.ref) || '' } : {};
 }
 
+/** Read on from chapter to chapter, several stand on the page at once: the one these words are in. */
+const pageAt = node => (node && state.place && state.place.pageAt && state.place.pageAt(node.nodeType === 1 ? node : node.parentElement)) || null;
+
 /** The passage a question is about: { P, range, quote, block, blockId, textId, place }. P is null where
     there is no margin to answer in. */
 function passage() {
-  const place = state.route.surface, P = marginPage();
+  const place = state.route.surface, s = getSelection(), P = (!s.isCollapsed && pageAt(s.anchorNode)) || marginPage();
   if (!P) return { P: null, range: null, quote: '', block: null, blockId: null, textId: null, place, ...thing() };
   const about = (block, quote, range, textId) => {
     const el = block.closest('[data-block]'), blockId = el ? el.dataset.block : null;
-    return { P, range, quote, block: el || block, blockId, textId: textId || openTextId(blockId), place };
+    return { P, range, quote, block: el || block, blockId, textId: textId || P.id || openTextId(blockId), place };
   };
-  const s = getSelection();
   if (!s.isCollapsed && P.col.contains(s.anchorNode)) {
     const range = s.getRangeAt(0), from = range.startContainer;
     const quote = s.toString().trim(), el = from.nodeType === 1 ? from : from.parentElement;
@@ -349,7 +351,7 @@ export function glossOf(s) {
 }
 /** Opens a conversation again beside what it was about. */
 function openThread(s, el) {
-  const P = marginPage(), item = P && P.items.left.find(i => i.el === el);
+  const P = pageAt(el) || marginPage(), item = P && P.items.left.find(i => i.el === el);
   closeAsk();
   const a = s.anchor || {}, saved = A.get(s.id) || s, known = item && item.anchor && item.anchor.closest('[data-block]');
   const blockId = known ? known.dataset.block : a.block || a.ref, block = P && blockIn(P.col, blockId);

@@ -70,6 +70,7 @@ function fitReading(P) {
   b.style.setProperty('--margin-w', Math.floor(m) + 'px'); b.style.setProperty('--measure', Math.floor(c) + 'px'); b.style.setProperty('--gutter', Math.floor(g) + 'px');
 }
 export function layoutMargins(P) {
+  if (P.lay) return P.lay(); // a page that lays out its own margins
   fitReading(P);
   // On a large monitor the page is drawn at --ax-scale (CSS zoom on .reading-body); rects come back scaled,
   // so every measure here is divided by it to work in the page's own units.

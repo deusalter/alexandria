@@ -26,6 +26,8 @@ export {
   getExclusions,
   setExclusion,
   setAllowance,
+  setUnisolatedAgentAllowance,
+  getArchiveSensitivity,
   matchExclusion,
   isMemoryEntryExcluded,
   isExcluded,

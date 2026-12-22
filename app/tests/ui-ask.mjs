@@ -258,7 +258,7 @@ try {
     await page.click('.dlg > .dl-close');
     await slip.waitFor({ state: 'detached' });
     come();
-    const gloss = page.locator('.margin.left .gloss', { hasText: 'It comes late' });
+    const gloss = page.locator('.margin.left .gloss', { hasText: 'It comes late' }); // that paragraph is in the next chapter: both stand on the page
     await gloss.waitFor();
     const [top, words] = await Promise.all([gloss, page.locator(`p[data-block="${block}"]`)].map(async l => (await l.boundingBox()).y));
     must(top > words - 40, `it stands ${Math.round(words - top)} px above its paragraph`);
