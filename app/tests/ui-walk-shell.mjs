@@ -8,6 +8,7 @@ import {
   importEpubApi,
   pressShortcut,
   waitForCondition,
+  authenticateContext,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -27,6 +28,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
   // ui-walk-graph checks that the graphs draw. Here a blank one stands in: without a graphics card,
@@ -133,7 +135,7 @@ try {
 
     // Wait for theme and light to be persisted before navigating so concurrent PUT /api/state calls do not race
     await waitForCondition(async () => {
-      const res = await fetch(`${srv.baseUrl}/api/state`);
+      const res = await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers });
       if (!res.ok) return false;
       const data = await res.json();
       const st = data.state || data;
@@ -146,7 +148,7 @@ try {
 
     // Wait for /api/state on server to reflect theme, light, and lastPlace
     await waitForCondition(async () => {
-      const res = await fetch(`${srv.baseUrl}/api/state`);
+      const res = await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers });
       if (!res.ok) return false;
       const data = await res.json();
       const st = data.state || data;
@@ -167,6 +169,7 @@ try {
 
     // Fresh browser context opened without hash or query params restores theme, light, and last place
     const freshCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(freshCtx, srv);
     try {
       const freshPage = await freshCtx.newPage();
       freshPage.on('pageerror', e => pageErrors.push(e.message));
@@ -211,7 +214,7 @@ try {
 
   await runner.check('Shell: Back returns to where you were in a list', async () => {
     for (let i = 1; i <= 40; i++) {
-      const res = await fetch(`${srv.baseUrl}/api/memory`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: `Entry ${i}`, body: 'The tide was out. '.repeat(120) }) });
+      const res = await fetch(`${srv.baseUrl}/api/memory`, { method: 'POST', headers: { 'content-type': 'application/json', ...srv.headers }, body: JSON.stringify({ title: `Entry ${i}`, body: 'The tide was out. '.repeat(120) }) });
       if (!res.ok) throw new Error('Could not write an entry: ' + res.status);
     }
     await page.goto('about:blank');

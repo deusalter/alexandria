@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The page starts without the words of any book, and brings a chapter's when it is opened.
-import { createSampleEpub, importEpubApi, launchBrowser, createRunner, selectSubstringInBlock, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, selectSubstringInBlock, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
 const equal = (got, want, what) => { if (got !== want) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
@@ -11,7 +11,9 @@ try {
   const book = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', chapters: [chapter('Benchmarks', 40), chapter('White Paper', 30), chapter('The Outer Skerries', 3), chapter('Fog', 3), chapter('Dusk', 3)] }), 'soundings.epub');
   const [one, two, , four] = book.texts;
   browser = await launchBrowser();
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(e.message));
   let corpus = [], brought = [];
   page.on('request', r => { const u = new URL(r.url()); if (u.pathname === '/api/corpus.js') corpus.push(u.search); if (u.pathname.startsWith('/api/texts')) brought.push(u.pathname + u.search); });
@@ -20,7 +22,7 @@ try {
   const words = text => page.waitForSelector(`.page.reader [data-block^="${text}:"]`);
   const title = () => page.locator('.text-title').innerText();
   const scrolled = () => inPage(() => Math.round(document.querySelector('#main .scroller').scrollTop));
-  const remembered = (key, value) => waitForCondition(async () => { const s = await (await fetch(srv.baseUrl + '/api/state')).json(); return (s.state || s)[key] === value; }, 'The server never kept ' + key);
+  const remembered = (key, value) => waitForCondition(async () => { const s = await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json(); return (s.state || s)[key] === value; }, 'The server never kept ' + key);
   // Holds back a chapter's words until let go.
   const hold = async id => { let go; const wait = new Promise(r => { go = r; }); await page.route('**/api/texts/' + id, async r => { await wait; await r.continue(); }); return async () => { go(); await words(id); await page.unroute('**/api/texts/' + id); }; };
 
@@ -124,7 +126,12 @@ try {
     const block = await inPage(() => window.ALEXANDRIA.annotations[0].target);
     equal(await inPage(ref => window.ALEXANDRIA.get(ref), block), null, 'The passage, before');
     // From the graph's own window, as a graph does it.
-    await inPage(ref => [...document.querySelectorAll('iframe')].find(f => f.contentWindow.graph).contentWindow.eval('parent.postMessage(' + JSON.stringify({ type: 'graph.select', node: { id: ref, ref, kind: 'passage', title: 'A passage', held: true, degree: 1 } }) + ', "*")'), block);
+    for (const f of page.frames()) {
+      if (f !== page.mainFrame() && await f.evaluate(() => !!window.graph).catch(() => false)) {
+        await f.evaluate(ref => parent.postMessage({ type: 'graph.select', node: { id: ref, ref, kind: 'passage', title: 'A passage', held: true, degree: 1 } }, '*'), block);
+        break;
+      }
+    }
     await page.waitForSelector('.graph-sel .gs-open', { timeout: 5000 });
     if (/null/.test(await page.locator('.graph-sel').innerText())) throw new Error('It says null');
     await page.locator('.graph-sel .gs-open').click();

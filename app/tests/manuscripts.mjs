@@ -17,6 +17,16 @@ import {
 } from '../server/manuscripts/index.mjs';
 
 let failed = 0;
+let activeToken = '';
+
+const rawFetch = globalThis.fetch;
+const fetch = (url, init = {}) => {
+  const headers = new Headers(init.headers || {});
+  if (activeToken && !headers.has('X-Alexandria-Token')) {
+    headers.set('X-Alexandria-Token', activeToken);
+  }
+  return rawFetch(url, { ...init, headers });
+};
 
 async function check(name, fn) {
   try {
@@ -35,6 +45,7 @@ async function bootServer(archiveDir) {
     port: 0,
     host: '127.0.0.1',
   });
+  activeToken = srv.token || '';
   return {
     ...srv,
     baseUrl: `http://127.0.0.1:${srv.port}`,
@@ -63,7 +74,8 @@ async function api(baseUrl, method, reqPath, body, headers = {}) {
 
 function rawRequest(port, method, rawPath) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method, path: rawPath }, (res) => {
+    const headers = activeToken ? { 'X-Alexandria-Token': activeToken } : {};
+    const req = http.request({ host: '127.0.0.1', port, method, path: rawPath, headers }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {

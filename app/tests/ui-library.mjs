@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // The Library at any size (docs/design/frame.md): 3, 10, 80 and 500 books stand in the window at two sizes, are
 // reached by keys, and the chosen one is always in sight with its way in below it.
-import { startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
 await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
-const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`)).text();
+const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
 /** The real archive in memory, with copies of its one book under other names. */
 const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
   const authors = 'Austen Borges Carson Dante Eliot Freud Goethe Homer Ibsen Joyce Kafka Lucretius Melville Nabokov Ovid Plato Quincey Rilke Sebald Tolstoy Undset Virgil Woolf Xenophon Yourcenar Zola'.split(' ');
@@ -15,6 +15,7 @@ const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0]
   A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
 const open = async (n, size, state = {}, query = '') => {
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, reducedMotion: 'reduce' });
+  await authenticateContext(page.context(), srv);
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
@@ -100,7 +101,9 @@ try {
   });
 
   await runner.check('a book opens again where you left it', async () => {
-    const p = await browser.newPage({ viewport: { width: 1280, height: 800 } }); p.on('pageerror', (e) => pageErrors.push(e.message));
+    const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(p.context(), srv);
+    p.on('pageerror', (e) => pageErrors.push(e.message));
     await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForSelector('.lib-go .primary'); ok(await p.locator('.lib-go .primary').innerText() === 'Read', 'a new book says ' + await p.locator('.lib-go .primary').innerText());
     await p.locator('.lib-go .primary').click(); await p.waitForSelector('.page.reader .blk'); const first = await p.evaluate(() => location.hash);
     await p.keyboard.press(']'); await p.waitForFunction((h) => location.hash !== h && document.querySelector('.page.reader .blk'), first); const second = await p.evaluate(() => location.hash);
