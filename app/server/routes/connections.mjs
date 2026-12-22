@@ -19,7 +19,6 @@ import { generateCandidates, isStrongLocalCandidate } from '../connections/candi
 import {
   assertIsolatedJudgeAgent,
   buildPrivacyChecker,
-  checkRefsPrivacy,
   JUDGE_AGENT_IDS,
   normalizeAgentId,
 } from '../connections/judge.mjs';
@@ -182,6 +181,7 @@ export const routes = [
         preferences: profile.preferences,
         localModelName,
         limit: Math.min(120, Math.max(limit * 2, 40)),
+        isRefExcluded: privacyChecker.hasExclusions ? privacyChecker.isExcluded : null,
         isCandidateExcluded: privacyChecker.hasExclusions
           ? (c) => privacyChecker.isExcluded(c.left) || privacyChecker.isExcluded(c.right)
           : null,
@@ -199,11 +199,12 @@ export const routes = [
         end: s.end,
       });
 
+      const postPrivacy = await buildPrivacyChecker(archiveDir, archive);
       const candidates = [];
       const localOnly = [];
       for (const c of resCand.candidates) {
         if (profile.excludedRefPairs.has(canonicalPairKey(c.left.ref, c.right.ref))) continue;
-        const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive });
+        const priv = postPrivacy.checkEntries([c.left, c.right]);
         if (!priv.allowed) {
           if (isStrongLocalCandidate(c) && localOnly.length < limit) {
             localOnly.push({
@@ -234,7 +235,7 @@ export const routes = [
       for (const c of resCand.localOnlyCandidates || []) {
         if (localOnly.length >= limit) break;
         if (profile.excludedRefPairs.has(canonicalPairKey(c.left.ref, c.right.ref))) continue;
-        const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive });
+        const priv = postPrivacy.checkEntries([c.left, c.right]);
         if (!priv.allowed && isStrongLocalCandidate(c)) {
           localOnly.push({
             key: c.key,

@@ -346,18 +346,20 @@ export async function lookForDiscovery(
       preferences: profile.preferences,
       localModelName,
       limit: Math.max(40, maxAttempts * 8),
+      isRefExcluded: privacyChecker.hasExclusions ? privacyChecker.isExcluded : null,
       isCandidateExcluded: privacyChecker.hasExclusions
         ? (c) => privacyChecker.isExcluded(c.left) || privacyChecker.isExcluded(c.right)
         : null,
       localOnlyLimit: 5,
       useCache: true,
     });
-    // Defense-in-depth privacy check on sendable candidates and separate localOnly pool
+    // Defense-in-depth privacy check (freshly loaded once after candidate generation)
+    const postPrivacy = await buildPrivacyChecker(archiveDir, loadedArchive);
     for (const c of candRes.candidates) {
       const refPair = canonicalPairKey(c.left.ref, c.right.ref);
       if (profile.excludedRefPairs.has(refPair)) continue;
       if (isInErrorCooldown(archiveDir, c.key)) continue;
-      const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive: loadedArchive });
+      const priv = postPrivacy.checkEntries([c.left, c.right]);
       if (!priv.allowed) {
         if (isStrongLocalCandidate(c) && localOnly.length < 5) {
           localOnly.push(formatLocalOnlyCandidate(c, priv.excluded));
@@ -371,7 +373,7 @@ export async function lookForDiscovery(
       if (localOnly.length >= 5) break;
       const refPair = canonicalPairKey(c.left.ref, c.right.ref);
       if (profile.excludedRefPairs.has(refPair)) continue;
-      const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive: loadedArchive });
+      const priv = postPrivacy.checkEntries([c.left, c.right]);
       if (!priv.allowed && isStrongLocalCandidate(c)) {
         localOnly.push(formatLocalOnlyCandidate(c, priv.excluded));
       }

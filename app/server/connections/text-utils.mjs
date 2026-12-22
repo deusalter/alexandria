@@ -256,8 +256,9 @@ export function isBoilerplateChapter(textObj, workAuthor = '') {
       const sample = blocks.slice(0, 5).map(blockText).join(' ');
       const firstLine = blockText(blocks[0]).trim();
       const explicitEditor =
-        /^(?:translated|edited|introduction)\s+by\b/i.test(firstLine) ||
-        /\b(?:this\s+(?:book|work|volume|edition|translation)\s+(?:is|was)\s+(?:translated|edited)\s+by|introduction\s+by\s+[A-Z]|prefatory\s+note\s+by|biographical\s+(?:note|sketch)|editor['’]s\s+note|translator['’]s\s+(?:note|preface))\b/i.test(sample);
+        /^(?:translated|edited|introduction|prefatory\s+note|biographical\s+(?:note|sketch))\s+by\b/i.test(firstLine) ||
+        /^(?:editor['’]s\s+note|translator['’]s\s+(?:note|preface))\b/i.test(firstLine) ||
+        /\b(?:this\s+(?:book|work|volume|edition|translation)\s+(?:is|was)\s+(?:translated|edited)\s+by|introduction\s+by\s+[A-Z]|in\s+this\s+edition|the\s+present\s+edition|our\s+notes\s+(?:explain|trace|give|provide)|biography\s+of\s+the|who\s+was\s+born\s+in\s+\d{3,4})\b/i.test(sample);
       if (explicitEditor) return true;
 
       const authorThirdPerson = authorReSingle ? authorReSingle.test(sample) : false;
@@ -635,4 +636,18 @@ export function canonicalPairKey(refA, refB) {
   const a = String(refA || '').trim();
   const b = String(refB || '').trim();
   return a <= b ? `${a}\0${b}` : `${b}\0${a}`;
+}
+
+/**
+ * Create a lightweight cooperative yielding helper for long-running archive passes
+ * so the Node.js event loop stays responsive to HTTP requests, timers, and aborts.
+ */
+export function createYieldBudget(sliceMs = 12) {
+  let last = performance.now();
+  return async () => {
+    if (performance.now() - last >= sliceMs) {
+      await new Promise((resolve) => setImmediate(resolve));
+      last = performance.now();
+    }
+  };
 }

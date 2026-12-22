@@ -151,31 +151,55 @@ export function verifyDiscoveryNodesInArchive(archive, discovery, archiveDir = n
  */
 export async function buildPrivacyChecker(archiveDir, archive = null) {
   if (!archiveDir) {
-    return { hasExclusions: false, isExcluded: () => false };
+    return {
+      hasExclusions: false,
+      isExcluded: () => false,
+      checkEntries: () => ({ allowed: true, excluded: [] }),
+    };
   }
   const exclusions = await getExclusions(archiveDir);
   if (!exclusions.items.length) {
-    return { hasExclusions: false, isExcluded: () => false };
+    return {
+      hasExclusions: false,
+      isExcluded: () => false,
+      checkEntries: () => ({ allowed: true, excluded: [] }),
+    };
   }
   const archiveMap = await loadArchiveExclusionMap(archiveDir);
   const memo = new Map();
 
-  const isExcluded = (entry) => {
-    if (!entry || !entry.ref) return false;
+  const inspectEntry = (entry) => {
+    if (!entry || !entry.ref) return null;
     const rawRef = String(entry.ref).trim();
     if (memo.has(rawRef)) return memo.get(rawRef);
 
-    let blocked = false;
+    let detail = null;
     if (isLinkedNoteRef(rawRef) || isLinkedNoteFolderRef(rawRef)) {
       const isFolder = isLinkedNoteFolderRef(rawRef);
       const rel = isFolder ? rawRef.slice('note-folder:'.length) : rawRef.slice('note:'.length);
+      let access;
       try {
-        blocked = !evaluateAgentAccess(exclusions, rel, { isFolder }).allowed;
+        access = evaluateAgentAccess(exclusions, rel, { isFolder });
       } catch {
-        blocked = true;
+        access = { allowed: false, matchedRule: rawRef };
+      }
+      if (!access.allowed) {
+        detail = {
+          ref: rawRef,
+          matchedExclusion: access.matchedRule || rawRef,
+          title: 'Private note',
+          reason: 'Note is marked never to be sent to agents.',
+        };
       }
     } else {
-      const resolved = archive ? resolveArchiveRefText(archive, rawRef, archiveDir) : null;
+      const hasInlineMeta = Boolean(
+        entry.type &&
+        entry.workId &&
+        (entry.type !== 'annotation' || (entry.sourceWorkId !== undefined && entry.targetRef !== undefined))
+      );
+      const resolved = (!hasInlineMeta && archive)
+        ? resolveArchiveRefText(archive, rawRef, archiveDir)
+        : null;
       const meta = exclusionMetaFor(entry, resolved);
       let hit = matchExclusion(exclusions, rawRef, meta, archiveMap);
       if (!hit) {
@@ -184,13 +208,30 @@ export async function buildPrivacyChecker(archiveDir, archive = null) {
           hit = matchExclusion(exclusions, targetRef, { workId: meta.workId, textId: meta.textId }, archiveMap);
         }
       }
-      blocked = Boolean(hit);
+      if (hit) {
+        detail = {
+          ref: rawRef,
+          matchedExclusion: hit.ref,
+          title: entry.workTitle || resolved?.workTitle || hit.label || rawRef,
+          reason: hit.reason || `Marked never to be sent (${hit.label || hit.ref}).`,
+        };
+      }
     }
-    memo.set(rawRef, blocked);
-    return blocked;
+    memo.set(rawRef, detail);
+    return detail;
   };
 
-  return { hasExclusions: true, isExcluded };
+  const isExcluded = (entry) => Boolean(inspectEntry(entry));
+  const checkEntries = (entries = []) => {
+    const excluded = [];
+    for (const entry of entries) {
+      const detail = inspectEntry(entry);
+      if (detail) excluded.push(detail);
+    }
+    return { allowed: excluded.length === 0, excluded };
+  };
+
+  return { hasExclusions: true, isExcluded, checkEntries };
 }
 
 /**
