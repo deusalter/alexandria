@@ -9,7 +9,7 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { join, leaf, readFor, settleLeaf } from '../mind/join.js';
-import { closeMenu, openMenu } from '../mind/menu.js';
+import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { state } from '../state.js';

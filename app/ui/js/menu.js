@@ -1,0 +1,67 @@
+/* The one menu: a short list at the button that opened it, the same by hand and by key in every place.
+   Its look is in css/pieces.css. */
+import { on } from './bus.js';
+import { h } from './dom.js';
+
+let open = null; // { el, button }
+export const menuOpen = () => !!open;
+
+/** Closes it and says whether one was open. The focus goes back to its button, unless focus is false. */
+export function closeMenu(focus = true) {
+  if (!open) return false;
+  const { el, button } = open;
+  open = null;
+  button.setAttribute('aria-expanded', 'false');
+  if (focus && button.isConnected) button.focus({ preventScroll: true });
+  el.remove();
+  return true;
+}
+
+/** Opens a menu at a button; the same button closes it again.
+    items: { label, act, on }, or null for a line between. on (true or false) makes it one of a few to choose from.
+    within: the element whose inks it takes; the page's own if there is none. label: its spoken name.
+    Arrows, Home, End and first letters move; Enter chooses; Esc, Tab or a press outside closes. */
+export function openMenu(button, items, { within = document.body, label = button.textContent.trim() } = {}) {
+  if (open && open.button === button) { closeMenu(); return; }
+  closeMenu(false);
+  const el = h('div', { class: 'menu-list mind-menu even', role: 'menu', popover: 'manual', 'aria-label': label }, items.map(i => (i
+    ? h('button', {
+      type: 'button', tabindex: -1, class: i.on ? 'on' : null, role: i.on == null ? 'menuitem' : 'menuitemradio', 'aria-checked': i.on == null ? null : String(!!i.on),
+      onclick: () => { closeMenu(); i.act(); },
+    }, i.label)
+    : h('hr'))));
+  const rows = [...el.querySelectorAll('button')];
+  el.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const at = rows.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, PageUp: 0, End: -1, PageDown: -1 }[e.key];
+    const starts = r => r.textContent.trim().toLowerCase().startsWith(e.key.toLowerCase());
+    if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); return; } // it presses the row, and nothing behind it
+    if (to != null) rows[(to + rows.length) % rows.length].focus();
+    else if (e.key === 'Escape' || e.key === 'Tab') closeMenu();
+    else if (/^\p{L}$/u.test(e.key)) [...rows.slice(at + 1), ...rows.slice(0, at + 1)].find(starts)?.focus();
+    else if (!e.key.startsWith('Arrow')) return; // letters and arrows are never keys of the page behind it
+    e.preventDefault(); e.stopPropagation();
+  });
+  // Something else took the focus (Search, by its key): the menu does not stay on top of it.
+  el.addEventListener('focusout', e => { if (open?.el === el && e.relatedTarget && e.relatedTarget !== button && !el.contains(e.relatedTarget)) closeMenu(false); });
+  within.append(el);
+  button.setAttribute('aria-haspopup', 'menu');
+  button.setAttribute('aria-expanded', 'true');
+  open = { el, button };
+  el.showPopover();
+  // Under the button; over it when there is more room there; always whole inside the window.
+  const b = button.getBoundingClientRect(), gap = 4, below = innerHeight - b.bottom - 2 * gap, above = b.top - 2 * gap;
+  const down = el.offsetHeight <= below || below >= above;
+  el.style.maxHeight = Math.max(down ? below : above, 80) + 'px';
+  el.style.left = Math.max(gap, Math.min(b.left, innerWidth - el.offsetWidth - gap)) + 'px';
+  el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
+  (rows.find(r => r.classList.contains('on')) || rows[0]).focus();
+}
+
+addEventListener('pointerdown', e => { if (open && !open.el.contains(e.target) && !open.button.contains(e.target)) closeMenu(false); }, true);
+// A press inside a graph's frame is not seen from here, but the window loses the focus to it.
+addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
+addEventListener('resize', () => closeMenu());
+addEventListener('hashchange', () => closeMenu(false));
+on('route', () => closeMenu(false));

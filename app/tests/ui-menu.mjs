@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// The one menu (ui/js/menu.js), by hand and by key, where the Library uses it and at the edges of the window.
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi } from './ui-harness.mjs';
+
+const runner = createRunner(), errors = [];
+const is = (got, want, what) => { if (got !== want) throw new Error(`${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`); };
+let srv = null, browser = null;
+try {
+  srv = await startRealServer(); browser = await launchBrowser();
+  await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(page.context(), srv);
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(`${srv.baseUrl}/ui/index.html#library`);
+  await page.waitForSelector('.shelf [role=option]');
+  const order = page.getByRole('button', { name: /^Order/ }), menus = page.locator('[role=menu]');
+  const focused = () => page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent.trim());
+  const rows = () => menus.locator('button').allTextContents();
+  const own = await order.getAttribute('aria-label');
+
+  await runner.check('arrows go round, Home and End go to the ends, and Esc gives the focus back', async () => {
+    await order.focus(); await page.keyboard.press('ArrowDown');
+    const all = await rows();
+    is(await focused(), all[0], 'the chosen one first'); is(own, 'Order: ' + all[0], 'the button');
+    await page.keyboard.press('ArrowUp'); is(await focused(), all.at(-1), 'up from the first');
+    await page.keyboard.press('ArrowDown'); is(await focused(), all[0], 'down from the last');
+    await page.keyboard.press('End'); is(await focused(), all.at(-1), 'End');
+    await page.keyboard.press('Home'); is(await focused(), all[0], 'Home');
+    await page.keyboard.press('Escape');
+    is(await menus.count(), 0, 'menus open'); is(await focused(), own, 'the focus');
+  });
+
+  await runner.check('a letter goes to a row that starts with it, and is never a key of the page behind', async () => {
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme + document.documentElement.dataset.light);
+    const was = await theme();
+    await page.keyboard.press('Enter');
+    const all = await rows(), last = all.at(-1), want = all.slice(1).find(r => r[0] === last[0]);
+    await page.keyboard.press(last[0].toLowerCase()); is(await focused(), want, 'the row');
+    await page.keyboard.press('t'); await page.waitForTimeout(450); // T waits a moment before it changes the theme
+    is(await theme(), was, 'the theme'); is(await menus.count(), 1, 'menus open');
+    await page.keyboard.press('Escape');
+  });
+
+  await runner.check('Enter chooses, and the word says so', async () => {
+    await order.click();
+    await page.keyboard.press('ArrowDown'); const name = await focused();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(want => document.querySelector('.lib-lead [aria-label^="Order"]')?.getAttribute('aria-label') === want, 'Order: ' + name);
+    is(await menus.count(), 0, 'menus open');
+    await order.click(); is(await page.locator('[role=menuitemradio][aria-checked=true]').textContent(), name, 'the marked one');
+    await page.keyboard.press('Escape');
+  });
+
+  await runner.check('its own button, a press outside, and Search each close it', async () => {
+    await order.click(); is(await menus.count(), 1, 'after its button');
+    await order.click(); is(await menus.count(), 0, 'after its button again');
+    await order.click(); await page.mouse.click(1000, 70); is(await menus.count(), 0, 'after a press outside');
+    await order.click(); await page.keyboard.press('Control+k'); await page.waitForSelector('#finder:not([hidden]) input');
+    is(await menus.count(), 0, 'behind Search'); await page.keyboard.press('Escape');
+  });
+
+  await runner.check('at any edge, and with more rows than fit, it stays whole inside the window', async () => {
+    const out = await page.evaluate(async () => {
+      const { openMenu, closeMenu } = await import('/ui/js/menu.js'), wrong = [];
+      for (const n of [3, 60]) for (const at of ['left:0;top:0', 'right:0;top:0', 'left:0;bottom:0', 'right:0;bottom:0', 'left:50%;top:50%']) {
+        const b = document.createElement('button'); b.textContent = 'Edge'; b.style.cssText = 'position:fixed;' + at; document.body.append(b);
+        openMenu(b, Array.from({ length: n }, (_, i) => ({ label: 'Row ' + i, act() {} })));
+        const m = document.querySelector('[role=menu]').getBoundingClientRect(), r = b.getBoundingClientRect();
+        if (m.left < 0 || m.top < 0 || m.right > innerWidth || m.bottom > innerHeight) wrong.push(`${n} rows at ${at}: outside`);
+        if (m.top < r.bottom && m.bottom > r.top) wrong.push(`${n} rows at ${at}: over its button`);
+        closeMenu(); b.remove();
+      }
+      return wrong.join('; ');
+    });
+    is(out, '', 'wrong');
+  });
+
+  await runner.check('no page errors', async () => is(errors.join(' | '), '', 'errors'));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);
