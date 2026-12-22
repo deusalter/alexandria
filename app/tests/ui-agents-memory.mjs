@@ -41,6 +41,8 @@ try {
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
   const pause = () => page.waitForTimeout(740); // a key pressed straight after another is taken for typing
   const until = (what, arg) => page.waitForFunction(what, arg);
+  // What the archive says comes a moment later, on a slow computer a second or more.
+  const shown = n => until(n => document.querySelectorAll('.cl').length === n, n);
 
   await runner.check('with nothing kept there is one thing to do, and it says what would be sent before sending it', async () => {
     let asked = 0;
@@ -200,10 +202,10 @@ try {
       ]),
     );
     await page.waitForSelector('.voices[data-front="2"]');
-    must((await page.locator('.cl').count()) === 1, 'more than the research is shown');
+    await shown(1); // only the research
     await page.click('.vc[data-agent=claude] h2 button');
     await page.waitForSelector('.voices[data-front="1"]');
-    must((await page.locator('.cl').count()) === 4, 'the arrangement did not end');
+    await shown(4); // the arrangement has ended
   });
 
   await runner.check('an agent reads you when you say so, and what it says is there as it comes', async () => {
