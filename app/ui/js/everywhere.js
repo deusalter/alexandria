@@ -33,13 +33,8 @@ export const PLACE_KEYS = {
   library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it']],
   reader: [['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note']],
   studio: [['[ ]', 'Chapter'], ['Enter', 'Write'], ['Esc', 'Leave the text']],
-<<<<<<< HEAD
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note']],
-  'agent-memory': [['[ ]', 'Agent'], ['↑ ↓', 'Thought']],
-=======
-  'human-memory': [['[ ]', 'Note']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
->>>>>>> notes-design/daybook
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
   graph: [['Shift D', 'Ornament']],
 };

@@ -160,6 +160,22 @@ try {
     await open('Garden/Planting plan.md');
   });
 
+  await runner.check('a picture is shown, and a file that is neither is saved as a copy', async () => {
+    const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    put('Garden/dot.png', Buffer.from(dot, 'base64'));
+    put('Garden/plan.pdf', '%PDF-1.4');
+    put('Garden/Seen.md', '![[dot.png]]\n\n![x](javascript:window.ran=1) [half](100%.md)\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Seen.md');
+    await page.waitForFunction(() => document.querySelector('.sheet img')?.naturalWidth === 1);
+    must(!(await page.locator('.sheet a[href^=javascript]').count()), 'an address that runs is a link');
+    await at('/n/Garden/dot.png');
+    await page.waitForFunction(() => document.querySelector('.ns-file img')?.naturalWidth === 1);
+    await at('/n/Garden/plan.pdf');
+    const [got] = await Promise.all([page.waitForEvent('download'), page.click('text=Save a copy')]);
+    must(got.suggestedFilename() === 'plan.pdf', got.suggestedFilename());
+  });
+
   await runner.check('a file that is not plain text is never opened for writing', async () => {
     await at('/n/Garden/old.md');
     await page.waitForSelector('.nt-leaf .mind-empty');
