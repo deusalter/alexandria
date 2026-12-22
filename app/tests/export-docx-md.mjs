@@ -738,6 +738,45 @@ try {
     assert.ok(md.content.includes('Kept quoted paragraph.'), 'Stray <!-- deleted text in Markdown');
     assert.ok(!md.content.includes('secret') && !md.content.includes('second private para'), 'Private comments leaked in Markdown');
   });
+
+  await check('no-words-lost: duplicate heading footnotes preserved in Word and export warnings for unreferenced footnotes and images', async () => {
+    const { manuscript: m5 } = await createManuscript(tmpDir, { title: 'No Words Lost', kind: 'essay' });
+    const body = [
+      "# Don't Look[^1]",
+      '',
+      '<!--',
+      '> PRIVATE quoted draft',
+      '-->',
+      '',
+      'He typed <!-- by mistake.',
+      '',
+      'KEEPME paragraph.',
+      '',
+      'The pipeline is input --> output.',
+      '',
+      'See ![harbour sketch](harbour.png) here.',
+      '',
+      '[^1]: Heading note kept.',
+      '',
+      '[^orphan]: Unreferenced note.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, m5.id, 1, { title: "Don't Look", text: body });
+
+    const docx = await exportManuscriptDocx(tmpDir, m5.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const fnXml = xmlText.get('word/footnotes.xml');
+
+    assert.ok(!docXml.includes('PRIVATE'), 'Commented-out quote leaked in Word');
+    assert.ok(docXml.includes('KEEPME paragraph.') && docXml.includes('input') && docXml.includes('output.'), 'Stray mid-line <!-- swallowed paragraph before arrow');
+    assert.ok(fnXml && fnXml.includes('Heading note kept.'), 'Duplicate chapter heading footnote dropped in Word');
+    assert.ok(Array.isArray(docx.warnings) && docx.warnings.some((w) => /never referenced/i.test(w)), `Missing unreferenced footnote warning: ${JSON.stringify(docx.warnings)}`);
+    assert.ok(docx.warnings.some((w) => /image/i.test(w)), `Missing image alt-text warning: ${JSON.stringify(docx.warnings)}`);
+
+    const md = await exportManuscriptMarkdown(tmpDir, m5.id);
+    assert.ok(!md.content.includes('PRIVATE'), 'Commented-out quote leaked in Markdown');
+    assert.ok(md.content.includes('KEEPME paragraph.'));
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }

@@ -20,7 +20,7 @@ try {
     { id: id(5), kind: 'letter', text: 'Dear Clara,' },
     { id: id(6), kind: 'table', caption: 'Soundings', headers: [['Day', 'Depth']], rows: [['Monday', '4']] },
     { id: id(7), kind: 'break', text: '' },
-    { id: id(8), kind: 'p', text: 'שלום', dir: 'rtl', lang: 'he' },
+    { id: id(8), kind: 'p', strong: null, em: null, refs: null, text: 'שלום', dir: 'rtl', lang: 'he' },
     { id: id(9), kind: 'image', alt: 'A chart', caption: 'The chart' },
   ];
   fs.writeFileSync(file, JSON.stringify(text));

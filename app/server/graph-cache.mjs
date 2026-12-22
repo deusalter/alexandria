@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { loadAllDiscoveries } from './connections/store.mjs';
 import {
   STOP_WORDS,
   BOILERPLATE_RE,
@@ -828,7 +830,19 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
     await idx.sync();
     ensureGraphTables(idx);
     const rev = idx.getRevision();
-    const cacheKey = sliceKey || (groupKey ? `group:${groupKey}` : 'default');
+    const discoveries = await loadAllDiscoveries(archiveDir);
+    const activeDiscSig = discoveries
+      .filter((d) => d && d.status !== 'dismissed')
+      .map((d) => `${d.id}:${d.status}:${d.title || ''}:${d.thesis || ''}:${(d.nodes || []).map((n) => n.ref).join(',')}`)
+      .join('|');
+    const discHash = activeDiscSig
+      ? crypto.createHash('sha1').update(activeDiscSig).digest('hex').slice(0, 12)
+      : '';
+    const defaultKey = discHash ? `default:d:${discHash}` : 'default';
+    const baseKey = sliceKey || (groupKey ? `group:${groupKey}` : '');
+    const cacheKey = baseKey
+      ? (discHash ? `${baseKey}:d:${discHash}` : baseKey)
+      : defaultKey;
 
     // 1. Warm cache hit
     const cached = readCachedJson(idx, cacheKey, rev);
@@ -837,32 +851,47 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
     }
 
     // 2. Ensure default graph is built
-    let defaultGraph = readCachedJson(idx, 'default', rev);
+    let defaultGraph = readCachedJson(idx, defaultKey, rev);
     let cachedRelations = readCachedJson(idx, 'relations', rev);
     let archiveData = null;
     let noteData = null;
 
     if (!defaultGraph || !cachedRelations) {
-      const prevDefault = readCachedJson(idx, 'default', null);
+      const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
       const prevPositions = extractPrevPositions(prevDefault);
-      const termSync = await syncGraphTerms(idx);
       archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: true });
+      archiveData.discoveries = discoveries;
       noteData = loadLinkedNotesForGraph(idx);
       const corpus = buildMinimalCorpusForGraph(archiveData, noteData.linkedNotes, noteData.noteLinks);
-      const rel = computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
-      const noteTermLinks = await computeNoteTermLinks(
-        idx,
-        noteData.linkedNotes,
-        noteData.noteLinks,
-        corpus.texts,
-        corpus.manuscripts,
-        termSync
-      );
-      cachedRelations = {
-        links: rel.links,
-        workKeywords: Object.fromEntries(rel.workKeywords),
-        noteTermLinks,
-      };
+      let rel;
+      let noteTermLinks;
+      let isLarge = false;
+      if (cachedRelations) {
+        rel = {
+          links: cachedRelations.links || [],
+          workKeywords: new Map(Object.entries(cachedRelations.workKeywords || {})),
+        };
+        noteTermLinks = Array.isArray(cachedRelations.noteTermLinks) ? cachedRelations.noteTermLinks : [];
+        isLarge = Boolean(cachedRelations.isLarge);
+      } else {
+        const termSync = await syncGraphTerms(idx);
+        isLarge = Boolean(termSync.isLarge);
+        rel = computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
+        noteTermLinks = await computeNoteTermLinks(
+          idx,
+          noteData.linkedNotes,
+          noteData.noteLinks,
+          corpus.texts,
+          corpus.manuscripts,
+          termSync
+        );
+        cachedRelations = {
+          links: rel.links,
+          workKeywords: Object.fromEntries(rel.workKeywords),
+          noteTermLinks,
+          isLarge,
+        };
+      }
       defaultGraph = buildRealGraph(corpus, {
         seed: 1,
         precomputedRelations: rel,
@@ -872,14 +901,15 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
         maxClusters: 36,
         maxNodes: 6000,
         maxEdges: 20000,
-        sampledPerWork: termSync.isLarge ? LARGE_SAMPLE_PER_WORK : null,
+        sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
       });
 
       if (!idx.readOnly) {
         try {
           idx.db.prepare("DELETE FROM graph_cache WHERE (cache_key LIKE 'group:%' OR cache_key LIKE 'notes:%') AND revision != ?").run(rev);
+          idx.db.prepare("DELETE FROM graph_cache WHERE cache_key LIKE 'default:d:%' AND cache_key != ?").run(defaultKey);
         } catch {}
-        writeCachedJson(idx, 'default', rev, defaultGraph);
+        writeCachedJson(idx, defaultKey, rev, defaultGraph);
         writeCachedJson(idx, 'relations', rev, cachedRelations);
       }
     }
@@ -890,6 +920,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
 
     if (!archiveData) {
       archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: true });
+      archiveData.discoveries = discoveries;
     }
     if (!noteData) {
       noteData = loadLinkedNotesForGraph(idx);
@@ -1348,6 +1379,7 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
     const rev = idx.getRevision();
     const rel = readCachedJson(idx, 'relations', rev) || { links: [] };
     const archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: false });
+    archiveData.discoveries = await loadAllDiscoveries(archiveDir);
 
     const targetTextId = targetRef.includes(':') ? targetRef.split(':')[0] : targetRef;
     const workTextRows = idx.db.prepare('SELECT id FROM texts WHERE work_id = ?').all(targetRef);
@@ -1426,8 +1458,9 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
       }
     }
 
-    // 3. Discoveries
+    // 3. Discoveries (skip dismissed; carry discovery id on out.discovery)
     for (const d of archiveData.discoveries || []) {
+      if (!d || d.status === 'dismissed') continue;
       const dNodes = Array.isArray(d.nodes) ? d.nodes : [];
       const matching = dNodes.filter((dn) => matchesRef(dn.ref));
       if (d.id === targetRef || matching.length > 0) {
@@ -1439,7 +1472,7 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
             kind: 'bridges',
             why: d.thesis || d.title || 'Discovery link',
             provenance: d.agent || 'claude',
-            discovery: true,
+            discovery: d.id,
             priority: 4,
             weight: d.strength != null ? d.strength : 0.85,
             hereRef: hereNode ? hereNode.ref : d.id,
@@ -1636,7 +1669,7 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
         here: resolveEndpoint(item.hereRef, item.herePreset, item.terms),
         there: resolveEndpoint(item.thereRef, item.therePreset, item.terms),
       };
-      if (item.discovery) out.discovery = true;
+      if (item.discovery) out.discovery = item.discovery;
       return out;
     });
   });
