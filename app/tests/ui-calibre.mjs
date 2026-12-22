@@ -111,7 +111,8 @@ try {
   await runner.check('a book that comes from elsewhere meanwhile does not take you away from it', async () => {
     await page.locator('.lib-picker').first().setInputFiles({ name: 'other.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub({ title: 'Another Shore', author: 'Ida Voss', year: '1900', chapters: [{ title: 'Chapter I', body: ['Nothing of this was in Calibre.'] }] }) });
     await until(async () => /another-shore/.test((await import('/ui/js/store.js')).store.get('libSel'))); // it has come, and is the one in hand in the Library
-    must(await page.evaluate(() => location.hash) === '#library/calibre' && await page.locator('.lib-go .primary').textContent() === 'Bring in 1 book', 'The choice is gone');
+    const left = await page.waitForFunction(() => location.hash !== '#library/calibre', null, { timeout: 1000 }).then(() => true, () => false);
+    must(!left && await page.locator('.lib-go .primary').textContent() === 'Bring in 1 book', 'The choice is gone');
   });
 
   await runner.check('the ones you took come, and the ones you left out do not', async () => {
