@@ -2,7 +2,7 @@
 // Search (docs/design/frame.md): what is found, by name and by the words inside, that every hit can be reached and
 // seen in its place, and that Enter opens exactly it.
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
-import { marked, termsOf } from '../ui/js/match.js';
+import { fold, marked, termsOf } from '../ui/js/match.js';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
@@ -10,6 +10,7 @@ const post = (path, body) => fetch(srv.baseUrl + path, { method: 'POST', headers
 const book = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
 await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Café Émigré', author: 'Zoë Müller', chapters: [{ title: 'One', body: ['The word anchorage is here once.', ...Array.from({ length: 150 }, (_, i) => `Paragraph ${i} speaks of a lantern on the quay, and says nothing more than that.`)] }, { title: 'Two', body: ['“Don’t,” she said, “touch the naïve heart.”'] }] }), 'cafe.epub');
 await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Lamps', author: 'Ada Wick', chapters: Array.from({ length: 230 }, (_, i) => ({ title: i === 220 ? 'The Lamps Go Out' : `Light ${i + 1}`, body: [`Lamp ${i + 1} is a lantern above the quay.`] })) }), 'lamps.epub');
+await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'World Scripts', author: 'N. Polyglot', chapters: [{ title: 'Four Scripts', body: ['Мой край родной и майский ветер.', '한국어 도서관과 바다.', '日本語の図書館とがっこうの本。', 'Ο λόγος και ἀλήθεια.'] }] }), 'scripts.epub');
 await post('/api/annotations', { textId: book.texts[0], block: `${book.texts[0]}:1`, start: 22, end: 41, quote: 'mark cut into stone', kind: 'note', note: 'A datum for the whole coast.' });
 await post('/api/memory', { title: 'Morning on the pier', body: 'Calm. The harbourmaster spoke of lanterns again.' });
 await post('/api/manuscripts', { title: 'Field Notes on Ice', kind: 'essay' });
@@ -98,6 +99,28 @@ try {
   await runner.check('a phrase is marked from its first letter to its last, whatever stands between', () => {
     const said = (text, typed) => marked(text, termsOf(typed)).filter((p) => p[1]).map((p) => p[0]).join('|');
     ok(said('See a, — b here.', '"a b"') === 'a, — b', said('See a, — b here.', '"a b"')); ok(said('See a b here.', '"a, — b"') === 'a b', said('See a b here.', '"a, — b"'));
+  });
+  await runner.check('Korean, Japanese, Cyrillic with й, and accented Greek are folded in step with length and found in Search', async () => {
+    for (const s of ['Café Émigré', 'İSTANBUL', 'край', 'КРАЙ', '한국어', 'がっこう', '図書館', 'λόγος', 'ΛΌΓΟΣ', 'ἀλήθεια']) {
+      ok(fold(s).length === s.length, `length drifted for ${s}: ${fold(s)}`);
+    }
+    ok(fold('край') === 'край' && fold('КРАЙ') === 'край', `Cyrillic mangled: ${fold('край')}`);
+    ok(fold('한국어') === '한국어', `Korean mangled: ${fold('한국어')}`);
+    ok(fold('がっこう') === 'がっこう', `Japanese mangled: ${fold('がっこう')}`);
+    ok(fold('ΛΌΓΟΣ') === 'λόγος' && fold('ἀλήθεια') === 'ἀλήθεια', `Greek mangled: ${fold('ΛΌΓΟΣ')}`);
+    const said = (text, q) => marked(text, termsOf(q)).filter((p) => p[1]).map((p) => p[0]).join('|');
+    ok(said('日本語の図書館とがっこうの本。', 'がっこう') === 'がっこう', said('日本語の図書館とがっこうの本。', 'がっこう'));
+    ok(marked('あ'.repeat(120) + '図書館' + 'い'.repeat(120), termsOf('図書館'), 150).some(([t, is]) => is && t === '図書館'), 'long unspaced CJK snippet dropped match');
+    ok(said('Мой край родной.', 'край') === 'край', said('Мой край родной.', 'край'));
+    ok(said('한국어 도서관과 바다.', '한국어') === '한국어', said('한국어 도서관과 바다.', '한국어'));
+    ok(said('Ο λόγος και ἀλήθεια.', 'ΛΌΓΟΣ') === 'λόγος', said('Ο λόγος και ἀλήθεια.', 'ΛΌΓΟΣ'));
+    for (const [q, expectMark] of [['край', 'край'], ['한국어', '한국어'], ['がっこう', 'がっこう'], ['λόγος', 'λόγος'], ['ΛΌΓΟΣ', 'λόγος']]) {
+      const hits = await type(q);
+      ok(hits.some((r) => r.includes(expectMark)), `Search missed ${q}: ${hits.join(' / ')}`);
+      const mark = await page.locator('.fi-hit mark').first().innerText();
+      ok(mark === expectMark, `Wrong highlight for ${q}: ${mark}`);
+    }
+    await page.keyboard.press('Escape');
   });
   await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^Reader · /.test(x)), r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
