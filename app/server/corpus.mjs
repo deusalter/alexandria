@@ -7,6 +7,7 @@ import { loadAllDiscoveries } from './connections/store.mjs';
 import { todayIso, wordCount } from './fs-atomic.mjs';
 import { buildClientGraphSource } from './graph-real.mjs';
 import { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts } from './graph-cache.mjs';
+import { VERSION } from './version.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATH = path.resolve(HERE, 'client-runtime.js');
@@ -245,7 +246,7 @@ export async function buildCorpusData(archiveDir, opts = {}) {
   return {
     meta: {
       name: 'Alexandria',
-      version: '0.1.0',
+      version: VERSION,
       live: true,
       textOnDemand: !includeBlocks,
       chaptersOnDemand: !includeTexts,
