@@ -43,7 +43,7 @@ try {
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`);
-  await page.waitForSelector('#main *');
+  await page.waitForSelector('#main *', { state: 'attached' });
   /** Puts a sheet with these words on the page. */
   const lay = text =>
     page.evaluate(async text => {
