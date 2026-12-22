@@ -54,7 +54,7 @@ export function around(marks, { x, y, R }, { wide, high, gap = 26, W = Infinity 
 
 /** The day whose leaves pass nearest to a point, or -1 beside the book. */
 export function dayAt(book, place, px, py) {
-  const r = Math.hypot(px - place.x, py - place.y) / place.R; if (!book.days.length || r < .12 || r > 1.2 || py > place.y + 4) return -1;
+  const r = Math.hypot(px - place.x, py - place.y) / place.R; if (!book.days.length || r < .12 || r > 1.1 || py > place.y + 4) return -1;
   let best = -1, near = Infinity; const t = Math.min(1, r);
   book.days.forEach((d, i) => { const l = leafAt(place, d.at); let a = 0, b = 1; for (let n = 0; n < 12; n++) { const m = (a + b) / 2, p = l.at(m); if (Math.hypot(p[0] - place.x, p[1] - place.y) < t * place.R) a = m; else b = m; } const p = l.at(a), off = Math.hypot(p[0] - px, p[1] - py) - (r > 1 ? (r - 1) * place.R : 0); if (off < near) { near = off; best = i; } });
   return best;

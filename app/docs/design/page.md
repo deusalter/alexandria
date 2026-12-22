@@ -70,6 +70,8 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 **Versions.** One is kept each time you sit down to write, and whenever you name one. *Versions* shows the list by day; choosing one sets it beside the present text with what changed marked in both. *Bring back* works for a chapter or the whole, and keeps what was there first.
 
+**Days** (`Alt D`) shows what you wrote as the manuscript itself, standing open and seen from its head: a leaf for every two hundred words, in the order you wrote them, with the months around the edge, or the years once there are several. A thin book stands half closed and opens as it grows. Where words were taken out a stub is left; words that came in whole are dotted leaves, and what stood there before the days began is fainter. The arrows go from day to day, and the first words of that day stand under the spine; *Enter* opens the manuscript as that day began. A length you set moves only the right-hand cover. Nothing is counted in a row, and a day without writing is a gap.
+
 **Agents** read the manuscript when asked and write in the left margin. No control exists that puts an agent's words into the text; a person can copy them.
 
 **Beside it** (`Alt B`): a book, a note or another chapter open in a second leaf, for the thing being written about. A passage dragged or sent from it arrives as a quotation with its citation.
