@@ -139,7 +139,7 @@ kit.registerTheme({
       const W = window.innerWidth;
       const H = Math.max(300, window.innerHeight - 52);
       const leftR = P.left.getBoundingClientRect();
-      const rightR = (P.right.offsetWidth ? P.right : P.col).getBoundingClientRect();
+      const rightR = P.right.getBoundingClientRect();
       const apL = Math.max(12, Math.floor(leftR.left - 18));
       const apR = Math.min(W - 12, Math.ceil(rightR.right + 18));
       const vis = Math.min(apL, W - apR);
