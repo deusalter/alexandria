@@ -716,6 +716,55 @@ async function main() {
         }),
         /list of links|readable text/i
       );
+
+      // 9. WordPress comments, share/related/menu lists, newsletter/cookie boxes, and inner #comments/#sidebar are stripped
+      const wpHtml = `<!doctype html><html><head><title>WordPress Post</title></head><body>
+        <main class="site-main">
+          <article>
+            <div class="entry-content">${repeatP(9)}</div>
+            <div id="comments">INNERCOMMENT</div>
+            <div id="sidebar">INNERSIDEBAR</div>
+            <ul class="related-posts"><li>RELATEDPOSTITEM</li></ul>
+            <ul class="share-buttons"><li>SHAREBTN</li></ul>
+            <ul class="menu"><li>MENULINK</li></ul>
+            <div class="post-navigation">PREVNEXTNAV</div>
+            <div class="newsletter-signup">NEWSLETTERPITCH</div>
+            <div class="cookie-banner-wrapper">COOKIEWRAPPER</div>
+          </article>
+          <div id="comments" class="comments-area">
+            <h2>3 thoughts</h2>
+            <ol class="comment-list"><li><article class="comment-body">${repeatP(3)} STRANGERCOMMENT</article></li></ol>
+            <div id="respond" class="comment-respond"><h3>LEAVEAREPLY</h3></div>
+          </div>
+        </main>
+      </body></html>`;
+      const rWp = await importWebPage(dir, 'https://example.org/wp-post', {
+        _prefetchedHtmlBuffer: Buffer.from(wpHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/wp-post',
+      });
+      const chWp = JSON.parse(await fs.readFile(path.join(dir, 'books', rWp.work.id, 'text', '001.json'), 'utf8'));
+      const txtWp = chWp.blocks.map((b) => b.text || '').join('\n');
+      for (const bad of ['STRANGERCOMMENT', 'LEAVEAREPLY', 'INNERCOMMENT', 'INNERSIDEBAR', 'RELATEDPOSTITEM', 'SHAREBTN', 'MENULINK', 'PREVNEXTNAV', 'NEWSLETTERPITCH', 'COOKIEWRAPPER']) {
+        assert.ok(!txtWp.includes(bad), `Chrome clutter "${bad}" leaked into saved article`);
+      }
+
+      // 10. Paywall teasers ~260 words (copy alone OR visible .paywall box alone) MUST be refused
+      const teaserCopyOnly = `<!doctype html><html><head><title>Teaser 1</title></head><body><article>${repeatP(8)}<p>Subscribe to continue reading.</p></article></body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/teaser-1', {
+          _prefetchedHtmlBuffer: Buffer.from(teaserCopyOnly, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/teaser-1',
+        }),
+        /signing in|subscription/i
+      );
+      const teaserClassOnly = `<!doctype html><html><head><title>Teaser 2</title></head><body><article>${repeatP(8)}<div class="paywall">This story is for members. Join today.</div></article></body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/teaser-2', {
+          _prefetchedHtmlBuffer: Buffer.from(teaserClassOnly, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/teaser-2',
+        }),
+        /signing in|subscription/i
+      );
     });
   } finally {
     await new Promise((resolve) => mockWeb.close(resolve));

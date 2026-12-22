@@ -540,7 +540,15 @@ export function resolveSafeCanonicalUrl(finalUrl, canonicalHref) {
 const LAYOUT_MODIFIER_TOKEN_RE = /^(?:has|no|with|without|is|layout|page|grid|col|cols|show|hide)-/i;
 
 const BOILERPLATE_TOKEN_RE =
-  /^(?:nav|navbar|navigation|site-nav|main-nav|top-nav|menu|menubar|sidebar|side-bar|right-sidebar|left-sidebar|breadcrumb|breadcrumbs|cookie|cookies|cookie-banner|cookie-notice|cookie-consent|consent-banner|gdpr|gdpr-banner|popup|modal|overlay|share-bar|share-buttons|share-links|social-share|social-links|social-buttons|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|comments?|comment-list|comment-section|disqus|respond|newsletter|newsletter-box|subscribe-box|subscription-box|signup-box|sign-up-box|paywall|promo|promo-box|advert|advertisement|ad-slot|ad-container|ad-banner|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list|legal|legal-notice|legal-footer|copyright|disclaimer|privacy-notice|terms-notice)$/i;
+  /^(?:nav|navbar|navigation|site-nav|main-nav|top-nav|post-nav|post-navigation|nav-links|menu|menubar|sidebar|side-bar|right-sidebar|left-sidebar|breadcrumb|breadcrumbs|cookie|cookies|cookie-banner|cookie-banner-wrapper|cookie-notice|cookie-consent|consent-banner|gdpr|gdpr-banner|popup|modal|overlay|share|sharing|share-bar|share-buttons|share-links|social-share|social-links|social-buttons|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|comments?|comment-list|comment-section|comments-area|comment-respond|comment-form|disqus|respond|newsletter|newsletter-box|newsletter-signup|subscribe-box|subscription-box|signup-box|sign-up-box|paywall|promo|promo-box|advert|advertisement|ad-slot|ad-container|ad-banner|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list|legal|legal-notice|legal-footer|copyright|disclaimer|privacy-notice|terms-notice)$/i;
+
+const BOILERPLATE_COMPOUND_RE =
+  /(?:^|[-_])(?:comments?-area|comment-list|comment-respond|comment-form|post-navigation|nav-links|related-posts|related-articles|related-stories|share-buttons|social-share|newsletter-signup|newsletter-box|cookie-banner|cookie-notice|cookie-consent|ad-slot|ad-container|site-footer|page-footer|site-header)(?:$|[-_])/i;
+
+const EXPLICIT_CHROME_NO_ARTICLE_WRAP_RE =
+  /\b(?:comments?|comments-area|comment-list|comment-respond|disqus|respond|related-posts|related-articles|related-stories|share-buttons|social-share|newsletter|cookie-banner|cookie-consent|sidebar|side-bar|post-navigation)\b/i;
+
+const COMMENT_OR_CARD_ARTICLE_RE = /\b(?:comment|comment-body|reply|related|card|teaser|promo)\b/i;
 
 const POSITIVE_CONTENT_RE =
   /\b(?:article|article-body|article-content|post-content|post-body|entry-content|entry-body|story-body|story-content|main-content|page-content|markdown-body|prose|reading-body|rich-text|text-body|blog-post)\b/i;
@@ -851,7 +859,8 @@ const PRUNE_TAGS = new Set([
   'dialog',
 ]);
 
-// Content-bearing tags must never be dropped solely by their id/class attributes
+// Content-bearing prose tags must never be dropped solely by their id/class attributes
+// (lists like <ul class="menu"> or <ul class="related-posts"> CAN still be dropped as boilerplate).
 const NEVER_BOILERPLATE_TAGS = new Set([
   'html',
   'body',
@@ -869,12 +878,6 @@ const NEVER_BOILERPLATE_TAGS = new Set([
   'table',
   'figure',
   'figcaption',
-  'ul',
-  'ol',
-  'li',
-  'dl',
-  'dt',
-  'dd',
 ]);
 
 function isHiddenElement(node) {
@@ -891,15 +894,19 @@ function containsProtectedArticle(node) {
   for (const ch of node.children) {
     if (!isElement(ch)) continue;
     const t = tagName(ch);
-    if (t === 'article' || t === 'main' || getAttr(ch, 'role').toLowerCase() === 'main') return true;
     const sig = `${getAttr(ch, 'id')} ${getAttr(ch, 'class')}`;
-    if (sig.trim() && POSITIVE_CONTENT_RE.test(sig)) return true;
+    if (t === 'article') {
+      if (!COMMENT_OR_CARD_ARTICLE_RE.test(sig)) return true;
+      continue;
+    }
+    if (t === 'main' || getAttr(ch, 'role').toLowerCase() === 'main') return true;
+    if (sig.trim() && POSITIVE_CONTENT_RE.test(sig) && !COMMENT_OR_CARD_ARTICLE_RE.test(sig)) return true;
     if (containsProtectedArticle(ch)) return true;
   }
   return false;
 }
 
-function isBoilerplateContainer(node, { insideArticle = false } = {}) {
+function isBoilerplateContainer(node) {
   if (!isElement(node)) return false;
   const t = tagName(node);
   if (NEVER_BOILERPLATE_TAGS.has(t)) return false;
@@ -907,31 +914,35 @@ function isBoilerplateContainer(node, { insideArticle = false } = {}) {
   if (role === 'navigation' || role === 'banner' || role === 'complementary' || role === 'contentinfo' || role === 'search' || role === 'dialog') {
     return true;
   }
-  // Never prune a <section> inside a chosen article unless it has an explicit chrome role or chrome class
   const rawClass = getAttr(node, 'class').trim();
   const rawId = getAttr(node, 'id').trim();
   const sig = `${rawId} ${rawClass}`.trim();
   if (!sig) return false;
-  if (POSITIVE_CONTENT_RE.test(sig)) return false;
+  if (POSITIVE_CONTENT_RE.test(sig) && !EXPLICIT_CHROME_NO_ARTICLE_WRAP_RE.test(sig)) return false;
 
-  // Check whole CSS class tokens (and id ONLY on non-section chrome divs, never on prose section anchors like id="related-work")
+  // Check CSS class tokens on any non-prose container, and check id on non-section containers
+  // (keeping <section id="related-work"> and <section id="share-of-income"> safe while stripping <div id="comments"> and <div id="sidebar">).
   const classTokens = rawClass ? rawClass.split(/\s+/).filter(Boolean) : [];
   const tokensToCheck = [...classTokens];
-  if (rawId && t !== 'section' && !insideArticle) {
+  if (rawId && t !== 'section') {
     tokensToCheck.push(rawId);
   }
 
   let matchedChrome = false;
   for (const tok of tokensToCheck) {
     if (LAYOUT_MODIFIER_TOKEN_RE.test(tok)) continue;
-    if (BOILERPLATE_TOKEN_RE.test(tok)) {
+    if (BOILERPLATE_TOKEN_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)) {
       matchedChrome = true;
       break;
     }
   }
   if (!matchedChrome) return false;
 
-  // Never discard a wrapper container that actually wraps an <article>, <main>, or .entry-content!
+  // Explicit comment/related/share/sidebar boxes are chrome even if they contain comment <article> cards
+  if (EXPLICIT_CHROME_NO_ARTICLE_WRAP_RE.test(tokensToCheck.join(' '))) {
+    return true;
+  }
+  // Never discard a generic layout wrapper that wraps the real <article>, <main>, or .entry-content
   if (containsProtectedArticle(node)) return false;
   return true;
 }
@@ -1203,9 +1214,12 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
   }
 
   let bodyInner = walk(rootNode, true, true);
-  // Split classic <br><br> essay paragraphs (e.g. legacy HTML essays) into real <p> blocks
+  // Split classic <br><br> essay paragraphs outside <pre> blocks into real <p> blocks
   if (/(?:<br\s*\/>\s*){2,}/i.test(bodyInner)) {
-    bodyInner = bodyInner.replace(/(?:<br\s*\/>\s*){2,}/gi, '</p><p>');
+    bodyInner = bodyInner
+      .split(/(<pre\b[\s\S]*?<\/pre>)/gi)
+      .map((part, idx) => (idx % 2 === 1 ? part : part.replace(/(?:<br\s*\/>\s*){2,}/gi, '</p><p>')))
+      .join('');
   }
   return `<!DOCTYPE html><html><body>${bodyInner}</body></html>`;
 }
@@ -1377,7 +1391,8 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
   const hasPaywallCopy = PAYWALL_TEXT_RE.test(fullExtractedText);
   const declaredPaywallTeaser =
     (meta.signals.jsonLdPaywalled && (hasPaywallCopy || meta.signals.hasVisiblePaywallClass || proseWords < 600)) ||
-    (meta.signals.hasVisiblePaywallClass && hasPaywallCopy);
+    (meta.signals.hasVisiblePaywallClass && hasPaywallCopy) ||
+    ((hasPaywallCopy || meta.signals.hasVisiblePaywallClass) && proseWords < 300);
 
   if (declaredPaywallTeaser) {
     throw httpError(422, 'This page appears to require signing in or a subscription to read.');
