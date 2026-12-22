@@ -117,7 +117,8 @@ try {
   });
 
   await check('a private note comes back private when its words changed since and a new note has its old name', async () => {
-    const dir = await archive('private-taken', { [note('Journal')]: JOURNAL, [note('Pins')]: 'pin 4821\nbank Ab\n', [note('Edited')]: 'One line.\n' });
+    const dir = await archive('private-taken', { [note('Journal')]: JOURNAL, [note('Pins')]: 'pin 4821\nbank Ab\n', [note('Edited')]: 'One line.\n',
+      [note('Shortened')]: '# Week\n\nThe garden wants water.\nCall the printer about the proofs.\nA line that went out since.\n' });
     const day = await captureArchiveSnapshot(dir, daysOf);
     await setFolderAgentAccess(dir, 'Private', false);
     for (const n of ['Journal', 'Pins']) await moveNoteOrFolder(dir, `${n}.md`, `Private/${n}.md`);
@@ -125,9 +126,11 @@ try {
     await write(dir, note('Private/Pins'), 'pin 4821\nbank Ab\ndoor 9\n');
     for (const n of ['Journal', 'Pins']) await write(dir, note(n), 'Shopping: bread and two lemons.\n');
     await write(dir, note('Edited'), 'One line.\nAnd another.\n');
+    await write(dir, note('Shortened'), '# Week\n\nThe garden wants water.\nCall the printer about the proofs.\n');
     const there = await restoreArchiveToDaySafe(dir, day.id);
     assert.deepEqual(there.madePrivate, [note('Journal'), note('Pins')]);
     assert.equal(await isNoteAllowedForAgents(dir, 'Edited.md'), true, 'A page that was only written on stays as open as it was');
+    assert.equal(await isNoteAllowedForAgents(dir, 'Shortened.md'), true, 'And so does one that lost a line');
   });
 
   const LETTER = 'The letter I never sent is under the stairs.';
@@ -150,6 +153,32 @@ try {
     'the line was cut out and put into a private note': {
       day: { Journal: `# Journal\n\nBread.\n${LETTER}\n`, 'Private/Diary': '# Diary\n\nRain all of Monday.\n' },
       now: { 'Private/Diary': `# Diary\n\nRain all of Monday.\n${LETTER}\n`, Journal: '# Journal\n\nBread.\n' },
+    },
+    'the new note is from the same template': {
+      day: { Journal: `Morning pages\n\nWhat went well today:\n${LETTER}\nWhat I am grateful for:\n` },
+      move: ['Journal', 'Private/Journal'],
+      now: {
+        'Private/Journal': 'Morning pages\n\nWhat went well today:\nSaid differently now, at more length.\nWhat I am grateful for:\n',
+        Journal: 'Morning pages\n\nWhat went well today:\nWhat I am grateful for:\n',
+      },
+    },
+    'the template stands in other open notes, and the private note was written anew': {
+      day: { Journal: `Morning pages\n${LETTER}\n`, Monday: 'Morning pages\nRain.\n' },
+      move: ['Journal', 'Private/Journal'],
+      now: { 'Private/Journal': 'Said differently now.\n', Journal: 'Morning pages\n' },
+    },
+    'the words are in its front matter': {
+      day: { Journal: `---\nsummary: ${LETTER}\n---\nshared line of the page here\n` },
+      move: ['Journal', 'Private/Journal'],
+      now: { Journal: 'shared line of the page here\n' },
+    },
+    'the words stood between two rules': {
+      day: { Journal: `---\n${LETTER}\n---\nshared line of the page here\n`, 'Private/Diary': 'x\n' },
+      now: { 'Private/Diary': `x\n${LETTER}\n`, Journal: 'shared line of the page here\n' },
+    },
+    'the line is in a list in the private note': {
+      day: { Journal: `Bread and lemons.\n${LETTER}\n`, 'Private/Diary': 'x\n' },
+      now: { 'Private/Diary': `x\n- ${LETTER}\n`, Journal: 'Bread and lemons.\n' },
     },
     'its words went into a private note and it was deleted': {
       day: { Journal: `${LETTER}\n`, 'Private/Diary': 'Rain all of Monday.\n' },
