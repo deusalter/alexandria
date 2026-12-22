@@ -67,6 +67,7 @@ function resolveServerToken(explicitToken) {
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
+  if (pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   // Templates are not indexed: saving or filling one in must not rescan the archive.
@@ -193,7 +194,8 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
         try {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
-            parsedUrl.pathname !== '/api/discoveries/activity';
+            parsedUrl.pathname !== '/api/discoveries/activity' &&
+            parsedUrl.pathname !== '/api/connections/while-writing';
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;

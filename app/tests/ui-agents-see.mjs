@@ -2,6 +2,7 @@
 // Settings, Agents: what they may read and what was sent to them, seen and changed where it stands.
 import fs from 'node:fs';
 import path from 'node:path';
+import { getDiscoverySettings, reserveUsageSlot } from '../server/connections/store.mjs';
 import { isExcluded, recordOutbound } from '../server/memory/privacy.mjs';
 import { isNoteAllowedForAgents, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, startRealServer, waitForCondition } from './ui-harness.mjs';
@@ -62,6 +63,21 @@ try {
     await page.locator('#toast', { hasText: 'The disk is full.' }).waitFor();
     await waitForCondition(async () => (await shown())[0]?.[2] === 'Agents may read', 'it says Private');
     await page.unroute('**/api/privacy/exclusions');
+  });
+
+  await check('while you write: unanswered at first, a yes with its own number a day, and a no', async () => {
+    const kept = async () => (await getDiscoverySettings(dir)).whileWriting, line = page.locator('.set-line').filter({ has: page.locator('.see-writing') });
+    await start(); await line.waitFor(); ok(/the paragraph you write and up to 40 short passages .* Not from private ones\./.test(await line.innerText()), 'it does not say what goes out');
+    equal(await line.locator('[aria-checked=true]').count(), 0, 'Answered for you'); equal(await line.locator('.see-day').count(), 0, 'A number before a yes');
+    await line.getByRole('radio', { name: 'No' }).focus(); await page.keyboard.press('ArrowRight');
+    await line.locator('.see-day', { hasText: '0 today' }).waitFor(); equal((await kept()).allowed, true, 'Kept');
+    await waitForCondition(() => page.evaluate(() => document.activeElement.textContent === 'Yes'), 'the keyboard is gone from it');
+    await reserveUsageSlot(dir, { agent: 'claude', purpose: 'while-writing' });
+    await start(); await line.locator('.see-day', { hasText: '1 today' }).waitFor();
+    await line.getByRole('button', { name: '60 a day' }).click(); await page.getByRole('menuitem', { name: '100 a day' }).or(page.getByRole('menuitemradio', { name: '100 a day' })).click();
+    await line.getByRole('button', { name: '100 a day' }).waitFor(); equal((await kept()).ceiling, 100, 'The number');
+    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); equal((await kept()).ceiling, 100, 'The number, after a no');
+    equal((await getDiscoverySettings(dir)).mode, 'off', 'Discoveries');
   });
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {
