@@ -2,6 +2,7 @@
 import { api, refresh } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
+import { toast } from '../pieces.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -29,7 +30,10 @@ export function moveIn(P) {
   if (S.report) report(P.page);
   else if (S.run) copying(P.page);
   else if (S.folders) table(P.page);
-  else where(P.page);
+  else {
+    where(P.page);
+    underWay();
+  }
 }
 /** Esc: one step back. A copy goes on until you stop it. */
 export function backOut() {
@@ -264,6 +268,7 @@ function copy() {
     S = { path: at.path, error: why };
     again();
   };
+  at.report = null;
   redraw();
   askServer(
     '/api/notes/import/obsidian/run?stream=1',
@@ -275,23 +280,47 @@ function copy() {
       ctrl: run.ctrl,
       otherwise: 'progress',
       onFail: stopped,
-      unfinished: () => stopped('It stopped before it was done. What was copied is here; look again to go on.'),
+      unfinished: async () => (await underWay(at)) || stopped('It stopped before it was done. What was copied is here; look again to go on.'),
       onEvent(kind, d) {
         if (kind === 'progress') {
           Object.assign(run, d);
           fill(run);
         }
         if (kind !== 'done') return false;
-        at.run = null;
-        at.report = d.report || d;
-        forget();
-        emit('archive:changed', { changes: [] });
-        refresh().catch(e => console.error(e));
-        again();
+        arrived(at, d.report || d);
         return true;
       },
     },
   );
+}
+function arrived(at, report) {
+  at.run = null;
+  at.report = report;
+  forget();
+  emit('archive:changed', { changes: [] });
+  refresh().catch(e => console.error(e));
+  again();
+}
+/** A copy goes on while the page is away: it is shown again, and says true when there was one. */
+async function underWay(at) {
+  const look = () => api('GET', '/api/notes/import/obsidian/progress').catch(() => null);
+  let now = await look();
+  if (!now?.running || (!at && (S?.run || S?.folders || S?.busy))) return false;
+  at = S = at || { path: store.get('movein.path', '') };
+  at.run = { ...now };
+  again();
+  while (S === at && now?.running) {
+    await new Promise(r => setTimeout(r, 500));
+    now = await look();
+    if (now?.running) fill(Object.assign(at.run, now));
+  }
+  if (S !== at) return true;
+  if (now?.lastReport) arrived(at, now.lastReport);
+  else {
+    S = { path: at.path };
+    again();
+  }
+  return true;
 }
 function fill(run) {
   const n = document.querySelector('.mv-now');
@@ -308,6 +337,20 @@ function copying(page) {
       h('b'),
       h('span', { class: 'mv-line' }, h('span', { class: 'mv-bar' })),
       h('i'),
+      b(
+        'Stop',
+        async e => {
+          const button = e.currentTarget;
+          button.disabled = true;
+          button.textContent = 'Stopping';
+          await api('POST', '/api/notes/import/obsidian/stop').catch(x => {
+            button.disabled = false;
+            button.textContent = 'Stop';
+            toast(x.message);
+          });
+        },
+        'big',
+      ),
     ),
   );
   fill(S.run);
@@ -345,7 +388,9 @@ function report(page) {
           ? R.notesImported
             ? `${num(R.notesImported)} ${R.notesImported === 1 ? 'note is' : 'notes are'} here`
             : 'They are here'
-          : 'Everything was here already',
+          : R.stopped
+            ? 'Nothing was copied'
+            : 'Everything was here already',
       ),
       h(
         'p',
@@ -355,12 +400,18 @@ function report(page) {
           count((R.manuscripts || []).length, 'manuscript', 'manuscripts'),
           count((R.sources || []).length, 'book', 'books'),
           count(R.attachments, 'other file', 'other files'),
+          R.stopped ? count(R.remaining, 'file still to come', 'files still to come') : null,
           count(R.linksKept, 'link kept', 'links kept'),
         ]
           .filter(Boolean)
           .join(' · '),
       ),
-      b('Open them', () => ((S = null), go(HOME)), 'main big'),
+      h(
+        'div',
+        { class: 'mv-acts' },
+        b('Open them', () => ((S = null), go(HOME)), 'main big'),
+        R.stopped && S.folders ? b('Go on', copy, 'big') : null,
+      ),
       some('file could not be read', 'files could not be read', R.errors, x => from(x, x.error)),
       some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
         isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : from(x),

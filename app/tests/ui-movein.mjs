@@ -123,6 +123,25 @@ try {
     must(look() === before, 'the vault was changed');
   });
 
+  await runner.check('a copy that is under way is shown again after a reload, and Stop stops it', async () => {
+    let state = { running: true, stopping: false, done: 40, total: 900, folder: 'Tides' };
+    await page.route('**/api/notes/import/obsidian/progress', r => r.fulfill({ json: state }));
+    await page.route('**/api/notes/import/obsidian/stop', r => {
+      state = { running: false, stopping: false, lastReport: { stopped: true, remaining: 860, copied: 40, notesImported: 40 } };
+      return r.fulfill({ json: { stopping: true, running: true } });
+    });
+    await at('human-memory/movein');
+    await page.reload();
+    await page.waitForSelector('.mv-now');
+    must((await page.textContent('.mv-now b')) === '40', await page.textContent('.mv-now'));
+    await page.click('.mv-now >> text=Stop');
+    await page.waitForSelector('.mv-report');
+    const said = await page.innerText('.mv-report');
+    must(/40 notes are here/.test(said) && /860 files still to come/.test(said), said);
+    await page.unroute('**/api/notes/import/obsidian/progress');
+    await page.unroute('**/api/notes/import/obsidian/stop');
+  });
+
   await runner.check('Settings leads there', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#settings/archive`);
     await page.click('a[href="#human-memory/movein"]');
