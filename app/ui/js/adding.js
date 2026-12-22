@@ -64,11 +64,12 @@ async function show() {
   if (shown === added.length && !hlDirty) return;
   const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
-  if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (state.route.surface === 'library' && state.route.arg && !/details$/.test(state.route.arg)) replace('#library/' + first); }
+  const leaves = first && state.route.surface === 'library' && state.route.arg && !/details$|^calibre$/.test(state.route.arg); // to the book that came; a choice you are in the middle of stays
+  if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word.
-  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = ['.shelf', '.lib-import', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead [aria-label^="Which books"]', '.lib-lead [aria-label^="Order"]'].find(x => on?.matches(x));
+  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves ? '.lib-hand .primary' : ['.shelf', '.lib-import', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead [aria-label^="Which books"]', '.lib-lead [aria-label^="Order"]'].find(x => on?.matches(x));
   redraw(); (at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same))?.focus({ preventScroll: true });
 }
 function highlightsLine(h) {

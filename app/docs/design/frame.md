@@ -158,12 +158,21 @@ An empty archive opens on the Library with ten classics in outline. *Add your ow
 
 ## Adding books
 
-*Add books*, or drop them anywhere on the Library. Several at once, or a folder.
+*Add books*, or drop them anywhere on the Library. Several at once. *Add from* is for what comes from elsewhere: a folder, a Calibre library, the highlights of a Kindle, a Kobo or Readwise.
 
 - You can go on reading while they are added. A book stands on the shelf as soon as it is ready.
 - What is being added is one line above the shelf: how many are left, and *Stop*. It opens to a list, a row for each: its file, and *Waiting*, *Reading*, or one sentence saying why it could not be added, with what can be done.
 - A book you have already is not added twice. Its row says so, with *Replace* and *Keep both*.
 - Nothing is asked before it is added. What the file got wrong is put right in Details, afterwards, or never.
+
+## A Calibre library
+
+Its books stand on your shelf as they will once they are here, in the cloth or the colour each will have, before anything is copied. The same shelf, the same strip, the same keys as the Library.
+
+- *To bring in*, *Here already* and *Cannot be read* are the choice of the first picker, and only those with a book in them are offered. One that cannot be read says why in the strip.
+- All are taken until you say otherwise. *Leave it out*, Space or Enter makes a book an outline, and again fills it; by series or by tag, a whole group at once.
+- *Bring in 43 books* is the only main act, and its number is the shelf's. Then you are in the Library, and they come as any others do.
+- It stays as you left it until you ask for a Calibre library again. Calibre's own files are never touched.
 
 ## Highlights that wait for their book
 
@@ -173,6 +182,7 @@ What you marked in another reader, in a book you do not have, waits on a page of
 - *Match a book* is for one that has another name here; the likeliest come first. If none of the words are in it, nothing changes.
 - A book you have, but in another edition, is drawn as yours.
 - *Leave out* asks nothing and can be undone. The last one out takes you back to the Library.
+- One that has its place looks like any mark of yours, and says *From Kindle* where its other words are: over the mark, or under your note.
 
 ## A book's details
 

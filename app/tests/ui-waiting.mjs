@@ -60,10 +60,14 @@ try {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Add the book' }).click()]);
     await chooser.setFiles(sea);
     await until(() => /^#library\/w-/.test(location.hash) && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
+    await until(() => document.activeElement.matches('.lib-hand .primary')); // so that Enter opens it
     const left = await waits();
     must(left.total === 3 && !left.books.some(b => /Soundings/.test(b.title)), 'It should wait no more: ' + left.books.map(b => b.title));
     const id = await page.evaluate(() => location.hash.split('/')[1]);
-    must(fs.readFileSync(path.join(srv.archiveDir, 'notes', id + '.jsonl'), 'utf8').includes(STONE), 'The highlight is not in the book');
+    const mark = JSON.parse(fs.readFileSync(path.join(srv.archiveDir, 'notes', id + '.jsonl'), 'utf8').trim().split('\n')[0]);
+    must(mark.quote === STONE, 'The highlight is not in the book: ' + mark.quote);
+    await open('#reader/' + mark.textId); await page.locator('mark.hl').first().click({ timeout: ms });
+    must(await page.locator('.selbar .came-from').textContent() === 'From Kindle', 'The mark does not say where it was made');
   });
 
   await runner.check('the Library offers the page among its books; a book of yours is matched by hand', async () => {
