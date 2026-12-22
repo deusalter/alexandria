@@ -5,6 +5,8 @@ import {
   computeCrux,
   getConversation,
   listConversations,
+  deleteConversation,
+  restoreConversation,
   previewConversationOutbound,
 } from '../agents.mjs';
 import {
@@ -101,11 +103,41 @@ export const routes = [
     },
   },
   {
+    method: 'POST',
+    path: '/api/conversations/restore',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      const id = typeof body?.id === 'string' ? body.id.trim() : '';
+      if (!id) throw httpError(400, 'id is required.');
+      const conversation = await restoreConversation(archiveDir, id);
+      sendJson(res, 200, { conversation });
+    },
+  },
+  {
     method: 'GET',
     path: '/api/conversations/:id',
     async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
       const conversation = await getConversation(archiveDir, params.id);
       if (!conversation) throw httpError(404, `Conversation "${params.id}" not found.`);
+      sendJson(res, 200, { conversation });
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/conversations/:id',
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await deleteConversation(archiveDir, params.id);
+      sendJson(res, 200, {
+        ok: true,
+        trashed: { id: result.id, trashPath: result.trashPath },
+      });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/conversations/:id/restore',
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const conversation = await restoreConversation(archiveDir, params.id);
       sendJson(res, 200, { conversation });
     },
   },
