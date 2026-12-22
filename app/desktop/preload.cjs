@@ -14,9 +14,11 @@ const ALLOWED_MENU_ACTIONS = new Set([
   'toggle-light',
   'open-goto',
   'open-help',
+  'open-settings',
   'new-manuscript',
   'focus-mode-changed',
   'import-status',
+  'command',
 ]);
 
 // Narrow, frozen API exposed to the page. Never exposes ipcRenderer, require, or Node APIs.
@@ -127,6 +129,7 @@ let trackedChId = null;
 let baseline = null; // { chId, title, text }
 let inFlightSnapshot = null; // { chId, title, text }
 let lastMarkState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
+let hasDiskRecoveryDraft = false;
 let markObserver = null;
 let watchedMarkEl = null;
 let debounceTimer = null;
@@ -175,6 +178,7 @@ function syncTrackedEditor() {
     baseline = null;
     inFlightSnapshot = null;
     lastMarkState = 'idle';
+    hasDiskRecoveryDraft = false;
     clearDraftTimers();
     if (markObserver) {
       markObserver.disconnect();
@@ -190,9 +194,12 @@ function syncTrackedEditor() {
     trackedChId = info.chId;
     inFlightSnapshot = null;
     lastMarkState = 'idle';
+    const existingDrafts = ipcRenderer.sendSync('desktop:has-recovery-draft-sync', info.key);
+    hasDiskRecoveryDraft = Boolean(existingDrafts);
     // Only record baseline from initial DOM value if Studio is NOT showing a recovered draft.
     if (document.querySelector('.live-recovery') || hydratedChIds.has(info.chId)) {
       hydratedChIds.delete(info.chId);
+      hasDiskRecoveryDraft = true;
       baseline = null;
     } else {
       baseline = { chId: info.chId, title: info.title, text: info.text };
@@ -239,9 +246,12 @@ function flushDraftToMain(sync = false) {
   };
 
   if (sync) {
-    return Boolean(ipcRenderer.sendSync('desktop:save-draft-sync', payload));
+    const ok = Boolean(ipcRenderer.sendSync('desktop:save-draft-sync', payload));
+    if (ok) hasDiskRecoveryDraft = true;
+    return ok;
   }
   ipcRenderer.send('desktop:save-draft', payload);
+  hasDiskRecoveryDraft = true;
   return true;
 }
 
@@ -269,6 +279,7 @@ function handleSaveMarkTransition(mark) {
     // Only clear recovery draft if the user did not type more while the save was in flight.
     if (!isEditorDirty(info)) {
       clearDraftTimers();
+      hasDiskRecoveryDraft = false;
       ipcRenderer.send('desktop:clear-draft', { key: info.key });
     } else {
       // More text was typed while saving: persist the newer diff immediately.
@@ -291,7 +302,10 @@ function scheduleDraftSync() {
 
   if (!isEditorDirty(info)) {
     clearDraftTimers();
-    ipcRenderer.send('desktop:clear-draft', { key: info.key });
+    // Never delete an earlier unsaved recovery copy (e.g. from a prior failed save before leaving & returning).
+    if (!hasDiskRecoveryDraft) {
+      ipcRenderer.send('desktop:clear-draft', { key: info.key });
+    }
     return;
   }
 
@@ -310,14 +324,33 @@ function scheduleDraftSync() {
   }
 }
 
+const composerBaselines = new WeakMap();
+
+function captureComposerBaselines(root = document) {
+  const fields = root.querySelectorAll(
+    'textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"], .summon.composer textarea'
+  );
+  for (const el of fields) {
+    if (el.matches('textarea.live-editor, textarea.manuscript, textarea.live-ch-title')) continue;
+    if (!composerBaselines.has(el)) {
+      composerBaselines.set(el, String(el.value || ''));
+    }
+  }
+}
+
 function findOpenUnsavedComposers() {
   const fields = [];
-  const candidates = document.querySelectorAll('textarea, form.live-mem-form input[type="text"]');
+  const candidates = document.querySelectorAll(
+    'textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"], .summon.composer textarea'
+  );
   for (const el of candidates) {
     if (el.matches('textarea.live-editor, textarea.manuscript, textarea.live-ch-title')) continue;
     if (el.disabled || el.hidden) continue;
     if (el.offsetParent === null) continue;
-    if (String(el.value || '').trim().length > 0) {
+    const val = String(el.value || '');
+    const base = composerBaselines.has(el) ? composerBaselines.get(el) : String(el.defaultValue || '');
+    // Ignore empty fields AND untouched pre-filled edit fields (e.g. opening an existing note without editing it).
+    if (val.trim().length > 0 && val !== base) {
       fields.push(el);
     }
   }
@@ -403,7 +436,7 @@ ipcRenderer.on('desktop:unfreeze-editor', () => {
     info.editor.readOnly = false;
     if (info.titleEl) info.titleEl.readOnly = false;
   }
-  for (const field of document.querySelectorAll('textarea, form.live-mem-form input[type="text"]')) {
+  for (const field of document.querySelectorAll('textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"]')) {
     field.readOnly = false;
   }
 });
@@ -513,13 +546,24 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
       break;
     }
     case 'open-goto': {
-      const btn = document.getElementById('goto-btn');
+      const btn = document.getElementById('to-search') || document.getElementById('goto-btn');
+      if (btn) btn.click();
+      break;
+    }
+    case 'open-settings': {
+      const btn = document.getElementById('to-settings');
       if (btn) btn.click();
       break;
     }
     case 'open-help': {
       const btn = document.getElementById('keys-btn');
       if (btn) btn.click();
+      break;
+    }
+    case 'command': {
+      if (typeof payload.id === 'string' && payload.id) {
+        window.dispatchEvent(new CustomEvent('alexandria:command', { detail: { id: payload.id } }));
+      }
       break;
     }
     case 'new-manuscript': {
@@ -570,12 +614,14 @@ window.addEventListener('DOMContentLoaded', () => {
   if (mainEl) {
     const mountObserver = new MutationObserver(() => {
       syncTrackedEditor();
+      captureComposerBaselines(document);
     });
     mountObserver.observe(mainEl, {
       subtree: true,
       childList: true,
     });
   }
+  captureComposerBaselines(document);
 
   document.addEventListener(
     'input',

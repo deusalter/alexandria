@@ -194,17 +194,18 @@ export class RecoveryStore {
   }
 
   _resolveBaseHashForDraft(archiveDir, key, draft, existingDraft) {
-    // Always anchor Studio recovery drafts to the real file on disk (never renderer DOM guesses),
-    // preserving the original baseHash if the file is still unchanged or if already anchored.
+    // Preserve an existing active draft's original baseHash so external disk edits made while
+    // the app is still open never get treated as the draft's starting point.
+    if (existingDraft && typeof existingDraft.baseHash === 'string' && existingDraft.baseHash) {
+      return existingDraft.baseHash;
+    }
+    // Otherwise anchor Studio recovery drafts to the real file on disk (never renderer DOM guesses).
     if (key.startsWith('studio:')) {
       const chId = key.slice('studio:'.length);
       const disk = readArchiveChapterSync(archiveDir, chId);
       if (disk) {
         return hashDraftContent(disk.title, disk.text);
       }
-    }
-    if (existingDraft && typeof existingDraft.baseHash === 'string' && existingDraft.baseHash) {
-      return existingDraft.baseHash;
     }
     if (typeof draft.baseHash === 'string' && draft.baseHash) {
       return draft.baseHash;
