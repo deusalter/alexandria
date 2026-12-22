@@ -40,29 +40,44 @@ const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () =>
 
 /* Chapters, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and are kept while the archive stays as it is. */
-const PART = 200, asked = new Map(); let wanted = false, asking = 0; // wanted: Enter was pressed before they came
+const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, inflight = null; // wanted: Enter was pressed before they came
 const hitOf = x => { const w = A.get(x.workId) || {}; return { group: 'words', line: x.snippet.map(s => s[0]).join('').replace(/…$/, ''), under: joined([w.short || w.title, x.subtitle !== w.title && x.subtitle]), hash: x.open, work: w, chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block }; };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^[\p{L}\p{N}]*$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
-const passages = (words, from) => api('GET', `/api/search?kind=passage&limit=${PART}&offset=${from}&q=${encodeURIComponent(asQuery(words))}`);
-async function chapters(words) {
-  const terms = termsOf(words).map(t => ({ ...t, whole: false })), { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')));
+const passages = (words, from, limit = PART, signal) => api('GET', `/api/search?kind=passage&limit=${limit}&offset=${from}&q=${encodeURIComponent(asQuery(words))}`, null, signal ? { signal } : {});
+async function chapters(words, signal) {
+  const terms = termsOf(words).map(t => ({ ...t, whole: false })), { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')), null, signal ? { signal } : {});
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
     .filter(({ w, name }) => w.chapterCount > 1 && terms.some(x => seek(fold(name), x) >= 0)) // not every chapter of a book that is called so
     .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: 0 }));
   all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
+function cancelAsking() {
+  clearTimeout(asking); asking = 0;
+  if (inflight) { inflight.abort(); inflight = null; }
+}
 function askFor(words) {
   if (asked.has(words)) return asked.get(words) || { chapters: [], words: [], total: 0 };
-  asked.set(words, null); clearTimeout(asking);
+  asked.set(words, null); cancelAsking();
   for (const [k, v] of asked) if (!v && k !== words) asked.delete(k); // typed over before it was asked
+  const delay = words.trim().length < 2 ? 40 : 12;
   asking = setTimeout(async () => {
+    const ctrl = new AbortController();
+    inflight = ctrl;
     let got;
-    try { const [names, found] = await Promise.all([chapters(words), passages(words, 0)]); got = { chapters: names, words: found.hits.map(hitOf), total: found.total }; } catch (e) { got = { chapters: [], words: [], total: 0, why: e.message }; }
+    try {
+      const [names, found] = await Promise.all([chapters(words, ctrl.signal), passages(words, 0, FIRST_PART, ctrl.signal)]);
+      got = { chapters: names, words: found.hits.map(hitOf), total: found.total };
+    } catch (e) {
+      if (ctrl.signal.aborted) { if (asked.get(words) === null) asked.delete(words); return; }
+      got = { chapters: [], words: [], total: 0, why: e.message };
+    } finally {
+      if (inflight === ctrl) inflight = null;
+    }
     if (!asked.has(words)) return;
     asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted) open(rows[chosen]); } wanted = false;
     if (got.why) asked.delete(words); // the next time it is asked again
-  }, 60);
+  }, delay);
   return askFor(words);
 }
 /** The next passages, when you are near the end of those that came. */
@@ -178,7 +193,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   if (show === !host.hidden) { if (show) field.select(); return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   host.hidden = !show;
-  if (!show) { host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   from = document.activeElement;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', 'aria-label': 'Search', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
@@ -187,7 +202,11 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   host.append(h('div', { class: 'fi-field' }, field, clear, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   look(); field.focus(); field.select();
 
-  field.addEventListener('input', () => { typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = setTimeout(upToDate, typed.length < 3 ? 90 : 30); });
+  field.addEventListener('input', () => {
+    typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
+    if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
+    else look();
+  });
   list.addEventListener('scroll', () => { if (shown < rows.length && list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
   let rest = 0;
@@ -210,4 +229,4 @@ host.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
 });
 // What is in the archive changed: it is gathered again when it is next asked.
-on('archive:changed', () => { things = null; asked.clear(); if (searching()) look(); });
+on('archive:changed', () => { cancelAsking(); things = null; asked.clear(); if (searching()) look(); });

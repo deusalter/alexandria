@@ -79,6 +79,32 @@ try {
     await lean.locator('#finder input').evaluate((i) => { i.value = 'lantern quay'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await waitForCondition(() => lean.evaluate(() => /^#reader\/.*\?at=/.test(location.hash)), 'Enter was lost'); await lean.close();
   });
+  await runner.check('first passage search asks for 60 hits and rapid typing settles cleanly on the final query', async () => {
+    const limits = [];
+    const onReq = (req) => {
+      if (req.url().includes('/api/search?')) {
+        const u = new URL(req.url());
+        limits.push({ q: u.searchParams.get('q'), limit: Number(u.searchParams.get('limit')), offset: Number(u.searchParams.get('offset')) });
+      }
+    };
+    page.on('request', onReq);
+    try {
+      await page.keyboard.press('Control+k');
+      const input = page.locator('#finder input');
+      await input.fill('grey');
+      await page.waitForTimeout(5);
+      await input.fill('channel');
+      await page.waitForTimeout(5);
+      await input.fill('skerries');
+      await page.waitForSelector('.fi-list[aria-busy=false]');
+      ok(/outer skerries/.test(await page.locator('.fi-hit').first().innerText()), 'final query did not win');
+      const initial = limits.filter((r) => r.offset === 0);
+      ok(initial.length > 0 && initial.every((r) => r.limit === 60), `expected initial limit=60, got ${JSON.stringify(initial)}`);
+    } finally {
+      page.off('request', onReq);
+      await page.keyboard.press('Escape');
+    }
+  });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
