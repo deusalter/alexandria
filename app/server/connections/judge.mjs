@@ -26,12 +26,10 @@ import { countWords, locateVerbatimQuote } from './text-utils.mjs';
 import { resolveArchiveRefText } from './units.mjs';
 
 export const VALID_AGENT_IDS = ['claude', 'codex', 'antigravity'];
-// Only CLIs that enforce true zero-tool, passage-only isolation are permitted for live judging.
-// Codex and Antigravity CLIs currently expose shell or file-reading tools even in sandbox/plan mode
-// and are rejected for live judging until their CLIs support disabling all tools.
+// Connection judging currently remains limited to Claude Code; contest replies use
+// CONTEST_ANSWER_AGENT_IDS below across every CLI marked isolated in agents/cli.mjs
+// (all run with useMcp: false and zero file or shell tools).
 export const JUDGE_AGENT_IDS = ['claude'];
-// Contest replies run through agents/cli.mjs with useMcp: false and zero file/shell tools
-// across all isolated CLIs, so whichever agent made a discovery can answer it.
 export const CONTEST_ANSWER_AGENT_IDS = VALID_AGENT_IDS.filter((id) => getAgentIsolation(id).isolated);
 export const VALID_DISCOVERY_KINDS = [
   'echo',

@@ -139,6 +139,39 @@ try {
     answers: [],
   });
 
+  const dDraft = await saveDiscovery(srv.archiveDir, {
+    agent: 'antigravity',
+    title: 'Third Measure',
+    kind: 'echo',
+    thesis: 'Both passages note the weather before taking a reading.',
+    explanation: 'Each records atmospheric conditions beside the measurement.',
+    strength: 0.72,
+    wrongIf: 'This fails if neither passage mentions weather.',
+    status: 'new',
+    nodes: nodes.map(({ workId: _w, ...n }) => n),
+    sourceWorks: nodes.map((n) => n.workId),
+    sourceRefs: nodes.map((n) => n.ref),
+    motifs: [],
+    answers: [],
+  });
+
+  const dStreaming = await saveDiscovery(srv.archiveDir, {
+    agent: 'claude',
+    title: 'Background Stream Thought',
+    kind: 'argument',
+    thesis: 'Both passages mention careful records.',
+    explanation: 'Both describe measuring twice.',
+    strength: 0.8,
+    wrongIf: 'This fails if neither passage mentions measurement.',
+    status: 'contested',
+    response: { date: '2026-12-22', verdict: 'contested', text: 'Not convinced by this one.' },
+    nodes: nodes.map(({ workId: _w, ...n }) => n),
+    sourceWorks: nodes.map((n) => n.workId),
+    sourceRefs: nodes.map((n) => n.ref),
+    motifs: [],
+    answers: [],
+  });
+
   await runner.check('contesting a Codex discovery streams Codex live in place, signed, and keeps your words verbatim across reload', async () => {
     const objection = 'These two passages  do not make the same point.\nCheck the second line.';
 
@@ -207,25 +240,35 @@ try {
     must(disk.answers.length === 1 && disk.answers[0].agent === 'codex', 'disk answer was not signed by codex');
   });
 
-  await runner.check('stopping a live contest reply aborts the stand-in agent and leaves your words untouched', async () => {
+  await runner.check('stopping a live contest reply aborts the stand-in agent, lets you ask again at once, and leaves your words untouched', async () => {
     const objection = 'Stop test: keep my exact objection.';
     let aborted = false;
+    let attempt = 0;
 
     runnerImpl = async ({ agent, signal, onDelta }) => {
       must(agent === 'claude', `expected claude, got ${agent}`);
-      onDelta('{"stance":"defend","text":"Let me look again at the first ');
-      return new Promise((resolve, reject) => {
-        signal.addEventListener(
-          'abort',
-          () => {
-            aborted = true;
-            const err = new Error('Stopped');
-            err.aborted = true;
-            reject(err);
-          },
-          { once: true }
-        );
-      });
+      attempt += 1;
+      if (attempt === 1) {
+        onDelta('{"stance":"defend","text":"Let me look again at the first ');
+        return new Promise((resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              aborted = true;
+              // Simulate a CLI taking ~150 ms to exit after abort
+              setTimeout(() => {
+                const err = new Error('Stopped');
+                err.aborted = true;
+                reject(err);
+              }, 150);
+            },
+            { once: true }
+          );
+        });
+      }
+      const full = '{"stance":"concede","text":"Fair point—retrying after Stop works cleanly without a conflict."}';
+      onDelta(full);
+      return full;
     };
 
     await at(`discovery/${dClaude.id}`);
@@ -244,16 +287,114 @@ try {
     await page.waitForSelector('.th-answer-live', { state: 'detached' });
     await page.waitForSelector('text=Let Claude Code answer');
 
+    // Verify abort fires and nothing was saved before asking again immediately
     const deadline = Date.now() + 4000;
     while (!aborted && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 25));
     }
     must(aborted, 'pressing Stop did not abort the stand-in agent');
     must((await page.textContent('.th-reply.mk-you')) === objection, 'your words changed after Stop');
+    const diskMid = await getDiscovery(srv.archiveDir, dClaude.id);
+    must((diskMid.answers || []).length === 0, 'stopped reply should not have been saved');
 
-    const disk = await getDiscovery(srv.archiveDir, dClaude.id);
-    must((disk.answers || []).length === 0, 'stopped reply should not have been saved');
-    must(disk.response?.text === objection, 'disk objection changed after Stop');
+    // Asking again right away waits past the brief server unwind (409 letGoBy) and succeeds
+    await page.click('text=Let Claude Code answer');
+    await page.waitForSelector('.th-answer.mk-agent[data-agent="claude"]');
+    must(
+      (await page.innerText('.th-answer.mk-agent[data-agent="claude"]')).trim() ===
+        'Claude Code Fair point—retrying after Stop works cleanly without a conflict.',
+      'immediate retry after Stop did not complete cleanly'
+    );
+    must((await page.textContent('.th-reply.mk-you')) === objection, 'your words changed after retry');
+  });
+
+  await runner.check('a streaming reply on another discovery does not wipe an objection you are typing or Find text', async () => {
+    let releaseChunks;
+    const chunkGate = new Promise((r) => { releaseChunks = r; });
+
+    runnerImpl = async ({ onDelta }) => {
+      await chunkGate;
+      const chunks = [
+        '{"stance":"concede","text":"First chunk arriving ',
+        'second chunk arriving ',
+        'and the final words of the reply."}',
+      ];
+      for (const c of chunks) {
+        onDelta(c);
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return chunks.join('');
+    };
+
+    await at(`discovery/${dStreaming.id}`);
+    await page.waitForSelector('text=Let Claude Code answer');
+    await page.click('text=Let Claude Code answer');
+
+    // Navigate to dDraft before the first chunk arrives and type a draft objection
+    await page.evaluate((id) => { location.hash = '#discovery/' + id; }, dDraft.id);
+    await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Third Measure');
+    await page.click('.th-acts >> text=Contest');
+    await page.waitForSelector('.th-slip textarea:visible');
+    const draftText = 'A careful objection I spent a while writing';
+    await page.fill('.th-slip textarea', draftText);
+
+    // Release all streaming chunks AND completion (which also broadcasts archive:changed)
+    releaseChunks();
+    // Wait until the background reply is saved on disk
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline) {
+      const saved = await getDiscovery(srv.archiveDir, dStreaming.id);
+      if ((saved.answers || []).length === 1) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    await page.waitForTimeout(250);
+
+    // The objection box on dDraft must still be open with every character intact!
+    must(await page.locator('.th-slip textarea').isVisible(), 'objection box closed while another discovery streamed');
+    must((await page.inputValue('.th-slip textarea')) === draftText, 'draft objection text was wiped');
+
+    // Submit dDraft, then verify Find on #discovery/contested also keeps typed text during a live reply on dDraft
+    await page.click('.th-slip .th-acts >> text=Contest');
+    await page.waitForSelector('.th-reply.mk-you');
+    must((await page.textContent('.th-reply.mk-you')) === draftText, 'submitted draft did not save verbatim');
+
+    let releaseFindChunks;
+    const findGate = new Promise((r) => { releaseFindChunks = r; });
+    runnerImpl = async ({ onDelta }) => {
+      await findGate;
+      const chunks = [
+        '{"stance":"defend","text":"Antigravity standing by the weather ',
+        'observation across both passages."}',
+      ];
+      for (const c of chunks) {
+        onDelta(c);
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return chunks.join('');
+    };
+
+    await page.waitForSelector('text=Let Antigravity answer');
+    await page.click('text=Let Antigravity answer');
+    await page.evaluate(() => { location.hash = '#discovery/contested'; });
+    await page.waitForSelector('.ix-find');
+    await page.fill('.ix-find', 'background');
+    releaseFindChunks();
+    const findDeadline = Date.now() + 6000;
+    while (Date.now() < findDeadline) {
+      const saved = await getDiscovery(srv.archiveDir, dDraft.id);
+      if ((saved.answers || []).length === 1) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    await page.waitForTimeout(250);
+    must((await page.inputValue('.ix-find')) === 'background', 'Find box was cleared while another discovery streamed');
+
+    // Navigate back to dStreaming and confirm its signed reply is rendered
+    await page.evaluate((id) => { location.hash = '#discovery/' + id; }, dStreaming.id);
+    await page.waitForSelector('.th-answer.mk-agent[data-agent="claude"]');
+    must(
+      (await page.innerText('.th-answer.mk-agent[data-agent="claude"]')).includes('First chunk arriving second chunk arriving'),
+      'background discovery answer was not saved and rendered on return'
+    );
   });
 
   await runner.check('no page errors', async () => {

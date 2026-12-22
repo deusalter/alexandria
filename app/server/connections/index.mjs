@@ -45,12 +45,12 @@ const VERDICT_SET = new Set(VALID_VERDICTS);
 const ERROR_COOLDOWN_MS = 10 * 60 * 1000;
 const inFlightPairs = new Set();
 const recentPairErrors = new Map();
-const activeLookControllers = new Map();
+const activeLookControllers = new Map(); // resolvedArchiveDir -> Set<{ ac, reason }>
 const activeContestAnswers = new Set();
 
 export function isContestAnswerInFlight(archiveDir, discoveryId) {
   return activeContestAnswers.has(`${path.resolve(archiveDir)}\0${discoveryId}`);
-} // resolvedArchiveDir -> Set<{ ac, reason }>
+}
 
 /**
  * Abort any active `lookForDiscovery` runs for an archive (for example when you turn mode Off).

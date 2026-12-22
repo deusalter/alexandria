@@ -78,6 +78,14 @@ const answerers = () => {
   return can ? AGENTS.filter(a => can.includes(a)) : AGENTS;
 };
 const here = () => state.route && state.route.surface === 'discovery';
+const writingHere = () => {
+  const a = document.activeElement;
+  return Boolean(
+    document.querySelector('.th-slip:not([hidden])') ||
+    (a && a.matches && a.matches('.th-slip textarea, .ix-find')) ||
+    document.querySelector('.ix-find')?.value,
+  );
+};
 /* Your notes say nothing when you change them or what agents may read: coming back here, they are looked at again. */
 let away = false;
 on('route', () => (away ||= !here()));
@@ -89,7 +97,7 @@ function comeBack() {
 }
 const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
 on('archive:changed', () => {
-  if (known.items) load().then(() => here() && !(looking && onLook()) && redraw());
+  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw());
 });
 
 async function answer(d, verdict, reason) {
@@ -108,14 +116,16 @@ async function answer(d, verdict, reason) {
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
 let answering = null; // { id, agent, text, ctrl }
+let answerLetGoBy = 0;
 async function hear(d) {
   if (answering) {
     if (answering.id !== d.id) toast(agentName(answering.agent) + ' is still answering another discovery.');
     return;
   }
+  const onThis = () => here() && state.route.arg === d.id;
   const ctrl = new AbortController();
   const run = (answering = { id: d.id, agent: d.agent, text: '', ctrl });
-  redraw();
+  if (onThis()) redraw();
   try {
     await lookWhenAsked();
     if (answering !== run || ctrl.signal.aborted) return;
@@ -125,15 +135,18 @@ async function hear(d) {
       {
         ctrl,
         otherwise: 'delta',
+        letGoBy: answerLetGoBy,
         onEvent(kind, data) {
           if (answering !== run) return true;
           if (kind === 'delta') {
             const chunk = typeof data === 'string' ? data : data?.text || '';
             if (chunk) {
               run.text += chunk;
-              const live = document.querySelector('.th-answer-live');
-              if (live) live.textContent = run.text;
-              else if (here()) redraw();
+              if (onThis()) {
+                const live = document.querySelector('.th-answer-live');
+                if (live) live.textContent = run.text;
+                else redraw();
+              }
             }
             return false;
           }
@@ -160,7 +173,7 @@ async function hear(d) {
   }
   if (answering === run) {
     answering = null;
-    if (here()) redraw();
+    if (onThis()) redraw();
   }
 }
 const whyNot = said =>
@@ -372,6 +385,7 @@ function one(page, d) {
             b('Stop', () => {
               const cur = answering;
               answering = null;
+              answerLetGoBy = performance.now() + 5000;
               cur?.ctrl.abort();
               redraw();
             }),
