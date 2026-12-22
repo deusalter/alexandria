@@ -1,0 +1,74 @@
+/* Your books lying in a pile, spines towards you, and your folders on top of them as sheets of paper: for choosing one
+   of them, or none. A book is as thick and as long as it is, in its own cloth. The one you choose slides out. */
+import { h } from '../dom.js';
+
+/** The ink a title is stamped in, on a cloth given as #rrggbb. */
+export function inkOn(cloth) {
+  const [r, g, b] = (cloth.match(/[\da-f]{2}/gi) || ['80', '80', '80']).map(x => (parseInt(x, 16) / 255) ** 2.2);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.2 ? '#f7efdd' : '#1d1812';
+}
+// How far a thing lies from the edge of the pile: always the same for the same thing.
+const lies = (id, most) => [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % (most + 1);
+
+/* side: 'l' or 'r'. things: [{ id, name, by?, cloth?, thick?, long? }], thick and long in millimetres; without a cloth it is
+   a folder of yours. any: what choosing none of them is called. on: the id chosen, or null. choose(id) is told of a change. */
+export function pile({ side, label, any, things, on, choose }) {
+  const lie = t => {
+    if (!t) return { class: 'any' };
+    if (!t.cloth) return { class: 'mk-you', style: { '--from': lies(t.id, 30), '--to': 24 + lies(t.id + '/', 40) } };
+    const short = Math.round((236 - Math.min(236, t.long || 210)) * 1.6);
+    return {
+      class: 'sp',
+      style: {
+        '--cloth': t.cloth,
+        '--on': inkOn(t.cloth),
+        '--thick': Math.round(24 + Math.min(60, Math.max(8, t.thick || 20)) * 0.45),
+        '--from': lies(t.id, 18),
+        '--to': short + lies(t.id + '/', 18),
+      },
+    };
+  };
+  const rows = [null, ...things].map(t => ({
+    id: t && t.id,
+    by: t && t.cloth && t.by,
+    el: h('button', { type: 'button', role: 'radio', onclick: () => take(t && t.id), ...lie(t) }, h('span', null, t ? t.name : any)),
+  }));
+  const el = h(
+    'div',
+    { class: `pick ${side}`, role: 'radiogroup', 'aria-label': label },
+    rows.map(r => r.el),
+  );
+  const mark = () => {
+    for (const r of rows) {
+      r.el.classList.toggle('on', r.id === on);
+      r.el.setAttribute('aria-checked', String(r.id === on));
+      r.el.tabIndex = r.id === on ? 0 : -1;
+    }
+    el.classList.toggle('one', on != null);
+  };
+  const now = () => rows.find(r => r.id === on).el;
+  function take(id) {
+    on = id;
+    mark();
+    now().focus({ preventScroll: true });
+    now().scrollIntoView({ block: 'nearest' });
+    choose(id);
+  }
+  el.addEventListener('keydown', e => {
+    const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!s) return;
+    e.preventDefault();
+    take(rows[(rows.findIndex(r => r.id === on) + s + rows.length) % rows.length].id);
+  });
+  mark();
+  return Object.assign(el, {
+    chosen: () => (on == null ? null : now()),
+    /** Once it is on the page: who wrote a book is said only where there is room for it. */
+    settle() {
+      const said = rows.filter(r => r.by);
+      for (const r of said) r.el.dataset.by = r.by;
+      const long = said.filter(r => r.el.scrollWidth > r.el.clientWidth);
+      for (const r of long) delete r.el.dataset.by;
+    },
+  });
+}
