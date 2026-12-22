@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { blocksOf } from '../ui/js/mind/markdown.js';
 import { createTempSyntheticVault } from './fixtures/generate-vault.mjs';
-import { createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -39,7 +39,9 @@ try {
 
   srv = await startRealServer();
   browser = await launchBrowser();
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`);
