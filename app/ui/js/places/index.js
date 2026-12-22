@@ -12,6 +12,7 @@ import * as exporting from './export.js';
 import * as bringIn from './bring-in.js';
 import * as sources from './sources.js';
 import * as questions from './questions.js';
+import * as versions from './versions.js';
 
 export const places = {
   library,
@@ -27,4 +28,5 @@ export const places = {
   'bring-in': bringIn,
   sources,
   questions,
+  versions, // two versions of one page: no place of its own in the bar
 };

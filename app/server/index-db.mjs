@@ -837,6 +837,7 @@ function isIgnoredWatchPath(relPosix) {
   if (relPosix === INDEX_DIR_NAME || relPosix.startsWith(`${INDEX_DIR_NAME}/`)) return true;
   if (relPosix === 'inbox' || relPosix.startsWith('inbox/')) return true;
   if (relPosix === 'trash' || relPosix.startsWith('trash/')) return true;
+  if (relPosix === 'history' || relPosix.startsWith('history/')) return true;
   if (relPosix === 'arrangements' || relPosix.startsWith('arrangements/')) return true;
   const base = path.posix.basename(relPosix);
   if (base.startsWith('.') || isSyncTempFile(base)) return true;
