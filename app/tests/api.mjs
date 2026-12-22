@@ -262,7 +262,7 @@ async function run() {
       );
       assert.equal(
         rootRes.headers.location,
-        '/ui/index.html?nohint',
+        '/ui/index.html',
         `Unexpected redirect location: ${rootRes.headers.location}`
       );
 
