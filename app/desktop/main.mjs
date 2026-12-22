@@ -22,10 +22,12 @@ import {
   saveDesktopConfig,
 } from './config.mjs';
 import { extractDocumentPathsFromArgv, importDocumentViaServer, isSupportedDocumentPath } from './file-open.mjs';
+import { resolveAppIconPath } from './icons.mjs';
 import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.mjs';
 import { RecoveryStore } from './recovery.mjs';
 import { getSecureWebPreferences, hardenSession, hardenWebContents } from './security.mjs';
 import { applySpellcheckSettings } from './spelling.mjs';
+import { checkForUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
@@ -33,6 +35,20 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
 const WELCOME_PRELOAD_PATH = path.join(__dirname, 'welcome-preload.cjs');
+
+let PACKAGE_VERSION = '0.1.0';
+try {
+  const pkg = JSON.parse(fsSync.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8'));
+  if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
+    PACKAGE_VERSION = pkg.version.trim();
+  }
+} catch {
+  // Fall back to default version string.
+}
+
+function getAppVersion() {
+  return app.isPackaged ? app.getVersion() : PACKAGE_VERSION;
+}
 
 const FOCUS_MODE_CSS = `
 html.desktop-focus-mode #head { display: none !important; }
@@ -209,9 +225,9 @@ function attachServerWriteObserver(serverInfo) {
             const rawN = decodeURIComponent(m[2]);
             const num = parseInt(rawN, 10);
             const padded = Number.isFinite(num) ? String(num).padStart(2, '0') : rawN;
-            void recoveryStore.clearDraftIfOlder(archivePath, `studio:${msId}/${padded}`, reqStartedAt);
+            void recoveryStore.clearOrReanchorAfterSave(archivePath, `studio:${msId}/${padded}`, reqStartedAt);
             if (padded !== rawN) {
-              void recoveryStore.clearDraftIfOlder(archivePath, `studio:${msId}/${rawN}`, reqStartedAt);
+              void recoveryStore.clearOrReanchorAfterSave(archivePath, `studio:${msId}/${rawN}`, reqStartedAt);
             }
           } catch {
             // Ignore malformed URL segments.
@@ -393,6 +409,7 @@ async function openSetupWindow({ canCancel = false } = {}) {
   const x = Math.round(wa.x + (wa.width - width) / 2);
   const y = Math.round(wa.y + (wa.height - height) / 2);
 
+  const appIcon = resolveAppIconPath({ appDir: APP_DIR });
   const win = new BrowserWindow({
     x,
     y,
@@ -401,6 +418,7 @@ async function openSetupWindow({ canCancel = false } = {}) {
     minWidth: 600,
     minHeight: 480,
     title: canCancel ? 'Switch Archive — Alexandria' : 'Alexandria',
+    ...(appIcon ? { icon: appIcon } : {}),
     backgroundColor: currentLight === 'night' ? '#100C0A' : '#F3EDDD',
     show: false,
     webPreferences: getSecureWebPreferences(WELCOME_PRELOAD_PATH),
@@ -454,11 +472,41 @@ function setFocusMode(next) {
   rebuildMenu();
 }
 
+function runPageCommand(commandId, fallbackAction) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  void mainWindow.webContents
+    .executeJavaScript(
+      `((id) => {
+        try {
+          if (window.AX && window.AX.commands && typeof window.AX.commands.run === 'function') {
+            return Boolean(window.AX.commands.run(id));
+          }
+          if (window.alexandriaCommands && typeof window.alexandriaCommands.run === 'function') {
+            return Boolean(window.alexandriaCommands.run(id));
+          }
+        } catch {}
+        return false;
+      })(${JSON.stringify(commandId)})`,
+      true
+    )
+    .then((handled) => {
+      if (!handled && fallbackAction) {
+        sendMenuAction(fallbackAction);
+      }
+    })
+    .catch(() => {
+      if (fallbackAction) sendMenuAction(fallbackAction);
+    });
+}
+
 function toggleLightInRenderer() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   void mainWindow.webContents
     .executeJavaScript(
       `(() => {
+        if (window.AX && window.AX.commands && typeof window.AX.commands.run === 'function') {
+          if (window.AX.commands.run('light')) return true;
+        }
         if (window.AX && typeof window.AX.toggleLight === 'function') {
           window.AX.toggleLight();
           return true;
@@ -473,10 +521,13 @@ function toggleLightInRenderer() {
 async function persistRecentFile(filePath) {
   if (!desktopConfig || !filePath) return;
   desktopConfig = recordRecentFile(desktopConfig, filePath);
-  try {
-    app.addRecentDocument(path.resolve(filePath));
-  } catch {
-    // Ignore on platforms/environments without OS recent documents support.
+  // Never pollute the owner's OS Recent Documents during automated or isolated test runs.
+  if (!smokeTest && !hideWindow && !userDataDir) {
+    try {
+      app.addRecentDocument(path.resolve(filePath));
+    } catch {
+      // Ignore on platforms/environments without OS recent documents support.
+    }
   }
   await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
   rebuildMenu();
@@ -709,33 +760,94 @@ function rebuildMenu() {
         const win = mainWindow;
         void (async () => {
           const flushResult = await flushRendererSaves(win);
-          lastCloseSaveFailed = Boolean(flushResult && flushResult.saved === false && flushResult.dirty === true);
+          if (flushResult && flushResult.reason === 'open-composer' && !smokeTest && !win.isDestroyed()) {
+            const res = dialog.showMessageBoxSync(win, {
+              type: 'warning',
+              title: 'Unsaved writing',
+              message: 'You have an unsaved note or entry open.',
+              detail: 'Stay to finish and save what you wrote, or reload anyway and discard it?',
+              buttons: ['Reload Anyway', 'Stay'],
+              defaultId: 1,
+              cancelId: 1,
+            });
+            if (res !== 0) return;
+          }
+          lastCloseSaveFailed = Boolean(
+            flushResult && flushResult.saved === false && flushResult.dirty === true && flushResult.reason !== 'open-composer'
+          );
           await waitForInFlightWrites(4000);
           if (!win.isDestroyed()) {
             win.webContents.reload();
           }
         })();
       },
-      goBack: () => sendMenuAction({ action: 'go-back' }),
+      goBack: () => runPageCommand('back', { action: 'go-back' }),
       goForward: () => sendMenuAction({ action: 'go-forward' }),
-      openGoto: () => sendMenuAction({ action: 'open-goto' }),
-      openHelp: () => sendMenuAction({ action: 'open-help' }),
-      navigate: (hash) => sendMenuAction({ action: 'navigate', hash }),
-      checkForUpdates: () => {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        void dialog.showMessageBox(mainWindow, {
-          type: 'info',
-          title: 'Check for Updates',
-          message: `Alexandria ${app.getVersion()}`,
-          detail: 'Automatic updates are not enabled while this repository is private.',
+      openGoto: () => runPageCommand('search', { action: 'open-goto' }),
+      openHelp: () => runPageCommand('keys', { action: 'open-help' }),
+      navigate: (hash) => {
+        const map = {
+          '#library': 'go.library',
+          '#reader': 'go.reader',
+          '#studio': 'go.studio',
+          '#human-memory': 'go.memory',
+          '#agent-memory': 'go.agent-memory',
+          '#discovery': 'go.discoveries',
+          '#graph': 'go.graph',
+        };
+        const cmdId = map[hash];
+        if (cmdId) runPageCommand(cmdId, { action: 'navigate', hash });
+        else sendMenuAction({ action: 'navigate', hash });
+      },
+      checkForUpdates: async () => {
+        const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : setupWindow;
+        if (!parentWin || parentWin.isDestroyed()) return;
+        const res = await checkForUpdates({
+          currentVersion: getAppVersion(),
+          appDir: APP_DIR,
+          desktopConfig,
         });
+        if (parentWin.isDestroyed()) return;
+        if (res.status === 'available') {
+          const choice = await dialog.showMessageBox(parentWin, {
+            type: 'info',
+            title: 'Update Available',
+            message: `Alexandria ${res.latestVersion} is available (you have ${res.currentVersion}).`,
+            detail: res.notes ? res.notes.slice(0, 600) : 'Download the new release from your browser.',
+            buttons: ['Open Download Page', 'Later'],
+            defaultId: 0,
+            cancelId: 1,
+          });
+          if (choice.response === 0 && res.releaseUrl) {
+            void shell.openExternal(res.releaseUrl);
+          }
+        } else if (res.status === 'up-to-date') {
+          await dialog.showMessageBox(parentWin, {
+            type: 'info',
+            title: 'Check for Updates',
+            message: `Alexandria ${res.currentVersion} is up to date.`,
+          });
+        } else if (res.status === 'disabled') {
+          await dialog.showMessageBox(parentWin, {
+            type: 'info',
+            title: 'Check for Updates',
+            message: `Alexandria ${res.currentVersion}`,
+            detail: `${res.message}\n\n${res.detail}`,
+          });
+        } else {
+          await dialog.showMessageBox(parentWin, {
+            type: 'warning',
+            title: 'Check for Updates',
+            message: res.message || 'Could not check for updates.',
+          });
+        }
       },
       about: () => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         void dialog.showMessageBox(mainWindow, {
           type: 'info',
           title: 'About Alexandria',
-          message: `Alexandria ${app.getVersion()}`,
+          message: `Alexandria ${getAppVersion()}`,
           detail: 'A local-first desktop app for reading, long-form writing, research, and memory.',
         });
       },
@@ -791,7 +903,7 @@ function registerIpcHandlers() {
       light: currentLight,
       surface: currentSurface,
       archiveDir: started ? started.archiveDir : null,
-      version: app.getVersion(),
+      version: getAppVersion(),
     };
   });
 
@@ -891,6 +1003,19 @@ function registerIpcHandlers() {
     syncThemeToChrome({ light: payload.light, ground: payload.ground });
   });
 
+  ipcMain.on('desktop:has-recovery-draft-sync', (event, draftKey) => {
+    if (!isMainSender(event) || !recoveryStore || !started || typeof draftKey !== 'string') {
+      event.returnValue = false;
+      return;
+    }
+    try {
+      const drafts = recoveryStore.getDraftsForArchiveSync(started.archiveDir);
+      event.returnValue = Boolean(drafts && Object.prototype.hasOwnProperty.call(drafts, draftKey));
+    } catch {
+      event.returnValue = false;
+    }
+  });
+
   ipcMain.on('desktop:get-recovery-drafts-sync', (event) => {
     if (!isMainSender(event) || !recoveryStore || !started) {
       event.returnValue = {};
@@ -961,6 +1086,7 @@ async function createMainWindow(serverInfo) {
     screen.getPrimaryDisplay()
   );
 
+  const appIcon = resolveAppIconPath({ appDir: APP_DIR });
   const win = new BrowserWindow({
     x: resolvedBounds.x,
     y: resolvedBounds.y,
@@ -969,6 +1095,7 @@ async function createMainWindow(serverInfo) {
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
     title: formatWindowTitle(serverInfo.archiveDir, getDefaultDocumentsArchive()),
+    ...(appIcon ? { icon: appIcon } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4',
     show: false,
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
