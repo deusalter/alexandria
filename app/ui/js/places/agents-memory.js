@@ -404,7 +404,13 @@ function one(page, c, ctx) {
           longer ? longer.split(/\n\s*\n/).map(p => h('p', null, p)) : null,
           (c.findings || []).map(f => h('p', { class: 'cm-found' }, f)),
           (c.sources || []).map(s =>
-            h('p', { class: 'cm-from' }, s.ref && hrefFor(s.ref) ? linkTo(s.ref) : [s.title, s.author, s.year].filter(Boolean).join(', ')),
+            h(
+              'p',
+              { class: 'cm-from' },
+              s.ref && A.typeOf(s.ref)
+                ? linkTo(s.ref)
+                : h(s.ref && hrefFor(s.ref) ? 'a' : 'span', { href: s.ref && hrefFor(s.ref) }, [s.title, s.author, s.year].filter(Boolean).join(', ')),
+            ),
           ),
         )
       : null,
