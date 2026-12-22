@@ -198,6 +198,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
+  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, 'Notes'));
   if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
@@ -440,7 +441,15 @@ function foreEdge(P, scroll, at) {
         each = Math.max(1, Math.ceil((at.length * 3.4) / room)),
         months = new Set(at.map(x => x.date.slice(0, 7))).size,
         named = at.length * 3.4 + months * 22 < room, // each month by its name, when there is room
-        jump = (cls, say, row) => h('button', { type: 'button', class: cls, onclick: () => (scroll.scrollTop = row.offsetTop - 60) }, say),
+        jump = (cls, say, row) =>
+          h('button', {
+            type: 'button',
+            class: cls,
+            onclick: e => {
+              scroll.scrollTop = row.offsetTop - 60;
+              if (!e.detail) (row.querySelector('a[href], button, textarea, [tabindex="0"]') || edge).focus({ preventScroll: true }); // by keyboard you go there too
+            },
+          }, say),
         most = Math.max(...at.map(x => x.size), 1);
       let year = '',
         mo = '';

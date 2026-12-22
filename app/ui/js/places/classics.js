@@ -5,6 +5,7 @@ import { A, api, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { openTarget, redraw, replace } from '../router.js';
+import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
@@ -34,7 +35,7 @@ async function add(books) {
 /** For a theme that cannot draw a book in outline: ten covers standing on a line. */
 function plain(el, ctx) {
   const row = h('div', { class: 'ten' });
-  el._update = c => { ctx = c; const held = row.contains(document.activeElement); row.replaceChildren(...ctx.all.map(b => h('button', { type: 'button', role: 'option', tabindex: '-1', class: b.offered ? '' : 'here', 'aria-selected': String(b.id === ctx.selected), style: { '--tall': b.heightMm / 236 },
+  el._update = c => { ctx = c; const held = row.contains(document.activeElement); row.replaceChildren(...ctx.all.map(b => h('button', { type: 'button', role: 'option', id: 'book-' + b.id, 'aria-label': `${b.title}, ${b.author}`, tabindex: '-1', class: b.offered ? '' : 'here', 'aria-selected': String(b.id === ctx.selected), style: { '--tall': b.heightMm / 236 },
     onclick: () => ctx.select(b.id), ondblclick: () => ctx.open(b.id) }, h('b', null, b.short), h('span', null, b.authorSort.split(',')[0])))); if (held) el.focus({ preventScroll: true }); };
   el._update(ctx); el.append(row);
 }
@@ -43,8 +44,8 @@ function plain(el, ctx) {
 export function mountClassics(page, app, fitTitle) {
   let books = [], ctx = null, gone = false, drawn = '';
   const all = h('button', { type: 'button', class: 'word', onclick: () => add(books) });
-  const shelf = h('div', { class: 'shelf', role: 'listbox', 'aria-label': 'Ten classics', tabindex: '0' });
-  const strip = h('section', { class: 'lib-hand lib-start', 'aria-live': 'polite' });
+  const shelf = h('div', { class: 'shelf' });
+  const strip = h('section', { class: 'lib-hand lib-start' });
   const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
   const line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el);
   page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, lead), shelf, strip);
@@ -64,21 +65,23 @@ export function mountClassics(page, app, fitTitle) {
     strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[1]) lead.append(...own('Add books', 'word').reverse());
     strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.yearLabel)),
-      h('div', { class: 'lib-go' }, h('button', { type: 'button', class: (here(b) || mine ? 'primary' : 'word') + ' lib-act', 'aria-disabled': busy ? 'true' : null, onclick: () => act(b.id) }, here(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
+      h('div', { class: 'lib-go' }, h('button', { type: 'button', class: (here(b) || mine ? 'primary' : 'word') + ' lib-act', 'aria-disabled': busy ? 'true' : null, 'aria-label': (here(b) ? 'Read ' : busy ? 'Adding ' : 'Add ') + b.title, onclick: () => act(b.id) }, here(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
       ...(mine ? [] : [h('div', { class: 'lib-own' }, own('Add your own', 'primary'))]));
     fitTitle(strip);
     if (held) (held === 'act' ? page.querySelector('.lib-act') : [...page.querySelectorAll('.lib-do > *, .lib-own > *')].find(x => x.textContent === held) || page.querySelector('.lib-import')).focus();
     const now = books.map(b => (b.offered ? 0 : here(b) ? 2 : 1)).join(''); if (now !== drawn) { drawn = now; ctx = { ...ctx, all: [...books], works: [...books] }; } // another list, so that a shelf draws its books again
     shelf._update(ctx);
+    said.point();
   }
   changed = draw;
+  const said = shelfSaid(shelf, 'Ten classics', () => ({ id: ctx?.selected, ids: books.map(b => b.id), more: ctx && [chosen().yearLabel, here(chosen()) ? 'in your books' : ''].filter(Boolean).join(', ') }));
 
   api('GET', '/api/starters').then(got => {
     if (gone) return;
     for (const b of got.books) if (!b.workId && !adding.has(b.name)) added.delete(b.name); // removed since
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
     ctx = { all: books, works: books, groups: [{ name: '', ids: books.map(b => b.id) }], selected: (books.find(b => b.id === last) || books[0]).id, still: true, bare: true, matches: null,
-      select(id) { ctx.selected = last = id; draw(); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
+      select(id) { const other = id !== ctx.selected; ctx.selected = last = id; draw(); if (other) said.told(chosen().title); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plain); else plain(shelf, ctx);
     draw();
   }).catch(e => { if (!gone) toast(e.message); });
@@ -92,5 +95,5 @@ export function mountClassics(page, app, fitTitle) {
   app.onKey(['Home'], () => { if (ctx) ctx.select(books[0].id); });
   app.onKey(['End'], () => { if (ctx) ctx.select(books.at(-1).id); });
   app.onKey(['Enter'], () => { if (ctx) act(ctx.selected); });
-  return { destroy: () => { gone = true; line.leave(); if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };
+  return { destroy: () => { gone = true; line.leave(); said.stop(); if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };
 }
