@@ -477,6 +477,14 @@ export async function createProject(archiveDir, input) {
         .filter((d) => d.isDirectory())
         .map((d) => d.name.toLowerCase())
     );
+    // Also reserve trashed project IDs so re-creating a project with the same title never reuses an old ID
+    const trashProjDir = safeResolve(archiveDir, 'trash', 'scholar', 'projects');
+    for (const d of await safeReadDir(trashProjDir)) {
+      const lower = d.name.toLowerCase();
+      existingDirs.add(lower);
+      const stripped = lower.replace(/^\d{4}-\d{2}-\d{2}t[\d-]+z-[a-f0-9]+-/, '');
+      if (stripped) existingDirs.add(stripped);
+    }
 
     let id;
     if (input.id != null && String(input.id).trim() !== '') {
@@ -782,6 +790,12 @@ function patchNoteMarkdown(rawText, patch, updatedNote) {
     }
 
     if (/^[ \t]*#/.test(line) && !/^[ \t]+/.test(line)) {
+      entries.push({ key: null, allowsBlock: false, lines: [line] });
+      continue;
+    }
+
+    // Indented comment directly below a single-line scalar (e.g. `status: open`) stays untouched
+    if (/^[ \t]+#/.test(line) && (!prev || !prev.allowsBlock)) {
       entries.push({ key: null, allowsBlock: false, lines: [line] });
       continue;
     }

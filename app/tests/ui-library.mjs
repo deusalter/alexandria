@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// The Library at any size (docs/design/frame.md): 3, 10, 80 and 500 books stand in the window at two sizes, are
+// reached by keys, and the chosen one is always in sight with its way in below it.
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
+await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
+const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+/** The real archive in memory, with copies of its one book under other names. */
+const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
+  const authors = 'Austen Borges Carson Dante Eliot Freud Goethe Homer Ibsen Joyce Kafka Lucretius Melville Nabokov Ovid Plato Quincey Rilke Sebald Tolstoy Undset Virgil Woolf Xenophon Yourcenar Zola'.split(' ');
+  const more = Array.from({ length: ${n} - 1 }, (_, i) => ({ ...one, id: 'w' + i, title: ['The Tides', 'A Short History of Fog and Other Weather', 'Soundings', 'On Lighthouses', 'Kelp'][i % 5] + ' ' + i, short: '', author: authors[i % 26], authorSort: authors[i % 26],
+    year: 1500 + i, spineMm: 10 + i % 40, heightMm: 170 + i % 90, annotationCount: i * 7 % 60, timesRead: i % 4, collections: i % 3 ? [] : ['Sea'] }));
+  A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
+const open = async (n, size, state = {}, query = '') => {
+  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, reducedMotion: 'reduce' });
+  await authenticateContext(page.context(), srv);
+  page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
+  await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
+  await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}#library`, { waitUntil: 'load' });
+  await page.waitForSelector('.shelf [role=option][aria-selected=true]');
+  return page;
+};
+/** What is wrong with the shelf as it stands, in words. */
+const wrong = (page) => page.evaluate(() => {
+  const out = [], box = (el) => el.getBoundingClientRect(), shelf = document.querySelector('.shelf'), S = box(shelf), hand = box(document.querySelector('.lib-hand')), act = box(document.querySelector('.lib-go .primary'));
+  if (hand.bottom > innerHeight + 1 || act.bottom > innerHeight || act.right > innerWidth || act.height < 40) out.push('the way in is out of sight');
+  if (S.bottom > hand.top + 1) out.push('the shelf runs into the book in hand');
+  if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window');
+  for (const el of document.querySelectorAll('.lib-hand p, .lib-hand h2, .lib-lead button')) { const r = box(el); if (r.bottom > innerHeight || r.top < 0) out.push('cut off: ' + el.textContent.slice(0, 40)); }
+  const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 1 || chosen.bottom > S.bottom + 1) out.push('the chosen book is out of sight');
+  const rows = new Map(); for (const b of shelf.querySelectorAll('[role=option]')) { const r = box(b), k = Math.round(r.bottom / 12); if (!rows.has(k)) rows.set(k, []); rows.get(k).push(r); }
+  for (const r of rows.values()) { r.sort((a, b) => a.left - b.left); r.forEach((x, i) => { if (i && x.left < r[i - 1].right - 1) out.push('two books overlap'); }); }
+  for (const t of shelf.querySelectorAll('.m-spine')) if (t.scrollWidth > t.clientWidth + 2 || t.scrollHeight > t.clientHeight + 2) out.push('a title is cut: ' + t.textContent);
+  for (const t of shelf.querySelectorAll('.m-title')) if (box(t).bottom > box(t.nextSibling).top + 1 || t.scrollWidth > t.clientWidth + 2) out.push('a title runs into the author: ' + t.textContent);
+  return out;
+});
+const title = (page) => page.locator('.lib-title').innerText();
+
+try {
+  const cases = [3, 10, 80, 500].flatMap((n) => [[1280, 800], [1920, 1080]].map((size) => [n, size]));
+  await Promise.all([0, 1].map(async (half) => { for (const [n, size] of cases.filter((_, i) => i % 2 === half)) await runner.check(`${n} books stand well at ${size.join('×')}`, async () => {
+    const page = await open(n, size, { libSort: 'author' }), said = await wrong(page); ok(!said.length, [...new Set(said)].slice(0, 4).join('; '));
+    ok(await page.evaluate(() => document.querySelector('.page.library').dataset.shelf) === (n === 3 ? 'faces' : n === 10 ? 'row' : 'case'), 'the wrong kind of shelf');
+    const scrolls = await page.locator('.shelf').evaluate((e) => e.scrollHeight > e.clientHeight + 4); ok(n !== 500 || scrolls, '500 books do not fit a window');
+    ok(await page.locator('.lib-index').isVisible() === scrolls, `the letters belong beside a shelf that scrolls, and only there: ${await page.locator('.shelf').evaluate((e) => [e.scrollHeight, e.clientHeight, e.querySelectorAll('.m-row').length].join())}`);
+    await page.close();
+  }); }));
+
+  const page = await open(500, [1280, 800], { libSort: 'author' });
+  await runner.check('End, Home and the arrows go through all 500, and the shelf follows', async () => {
+    await page.locator('.shelf').focus(); await page.keyboard.press('End'); const last = await title(page); ok(/Zola/.test(await page.locator('.lib-by').innerText()), last);
+    await waitForCondition(async () => !(await wrong(page)).length, 'the last book is not brought into sight');
+    await page.keyboard.press('ArrowLeft'); ok(await title(page) !== last, 'the arrow did nothing'); await page.keyboard.press('Home');
+    await waitForCondition(async () => !(await wrong(page)).length, 'the first book is not brought into sight');
+    const at = () => page.locator('.shelf [aria-selected=true]').evaluate((e) => e.getBoundingClientRect().top), before = await at();
+    await page.keyboard.press('ArrowDown'); await waitForCondition(async () => await at() > before + 60, 'down did not go down a row');
+  });
+  await runner.check('a letter beside the shelf goes to its first author, and Page Down to the next', async () => {
+    await page.locator('.lib-index button', { hasText: /^M$/ }).click(); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not Melville');
+    await waitForCondition(async () => !(await wrong(page)).length, 'Melville is not in sight'); ok(await page.locator('.lib-index .on').innerText() === 'M', 'M is not marked');
+    await page.keyboard.press('PageDown'); ok(/Nabokov/.test(await page.locator('.lib-by').innerText()), 'not the next letter'); await page.keyboard.press('PageUp'); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not back');
+  });
+  await page.close();
+
+  await runner.check('which books: all, or one of your collections, and the choice is kept', async () => {
+    const p = await open(10, [1280, 800]); await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('option', { name: 'Sea', exact: true }).click();
+    await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 3); ok(!(await wrong(p)).length, (await wrong(p)).join()); await p.close();
+    const q = await open(10, [1280, 800], { libShow: 'in:Sea' }); ok(await q.locator('.shelf [role=option]').count() === 3, 'not kept'); await q.close();
+  });
+
+  await runner.check('a book you ask for is shown, whatever the shelf was narrowed to; and once you go on, it stays behind', async () => {
+    const p = await open(10, [1280, 800], { libShow: 'in:Sea' }), chosen = () => p.locator('.shelf [aria-selected=true]').getAttribute('id');
+    await p.keyboard.press('/'); await p.keyboard.type('Soundings 7'); await p.waitForFunction(() => /Soundings 7/.test(document.querySelector('#goto, #finder').innerText)); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => location.hash !== '#library'); await p.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library/w7'); await p.reload(); await p.waitForSelector('#book-w7[aria-selected=true]');
+    ok(await p.locator('.shelf [role=option]').count() === 10, 'the others are still away');
+    await p.locator('.shelf').focus(); await p.keyboard.press('ArrowRight'); const next = await chosen(); ok(next !== 'book-w7', 'the arrow did nothing'); ok(await p.evaluate(() => location.hash) === '#library', 'the address still names it');
+    await p.getByRole('button', { name: /^Order/ }).click(); await p.keyboard.press('ArrowRight'); ok(await chosen() === next, 'an arrow in a menu moved the shelf'); await p.getByRole('option', { name: 'by title' }).click();
+    await p.waitForFunction((id) => document.getElementById(id).getAttribute('aria-selected') === 'true', next); await p.close();
+  });
+
+  await runner.check('yours stand after the books with no author, and a menu with one choice is a word', async () => {
+    const p = await open(3, [1280, 800], { libSort: 'author' });
+    const said = await p.evaluate(async () => { const { redraw } = await import('./js/router.js'), A = ALEXANDRIA, ms = (id, title) => ({ id, title, chapters: [], characters: [] }), get = A.get;
+      A.manuscripts.push(ms('ms-a', 'Alpha'), ms('ms-z', 'Zebra')); A.get = (id) => A.manuscripts.find((m) => m.id === id) || get(id); Object.assign(A.works[1], { title: 'Middle', author: '', authorSort: '' }); redraw(); return [...document.querySelectorAll('.shelf [role=option]')].map((e) => e.id); });
+    await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 5); const ids = await p.locator('.shelf [role=option]').evaluateAll((all) => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((e) => e.id));
+    ok(ids.slice(-3).join() === 'book-w0,book-ms-a,book-ms-z', ids.join() + said); await p.close();
+    const q = await open(3, [1280, 800]); await q.evaluate(async () => { ALEXANDRIA.works.forEach((w) => Object.assign(w, { annotationCount: 0, collections: [], status: '', lastOpened: null })); (await import('./js/router.js')).redraw(); });
+    ok(await q.getByRole('button', { name: /^Which books/ }).count() === 0 && /^All books/.test(await q.locator('.lib-lead h1').innerText()), 'a menu of one'); await q.close();
+  });
+
+  await runner.check('a long title and a long note stay inside the strip', async () => {
+    const p = await open(10, [1280, 800]);
+    await p.evaluate(() => { const w = ALEXANDRIA.get('w3'); w.title = 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery'; w.note = 'A sentence about it. '.repeat(60); });
+    await p.locator('#book-w3').click(); await p.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); await waitForCondition(async () => !(await wrong(p)).length, 'something is cut').catch(async () => ok(false, (await wrong(p)).join('; '))); await p.close();
+    const q = await open(200, [1280, 800]); await q.evaluate(() => { Object.assign(ALEXANDRIA.get('w3'), { title: 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); }); await q.locator('#book-w3').click();
+    await q.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); ok(await q.locator('.lib-book').evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'the title is cut in the low strip'); ok(await q.locator('.lib-title').evaluate((e) => e.getBoundingClientRect().height <= document.querySelector('.lib-hand').clientHeight), 'the title is taller than the strip'); await q.close();
+  });
+
+  await runner.check('a book opens again where you left it', async () => {
+    const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(p.context(), srv);
+    p.on('pageerror', (e) => pageErrors.push(e.message));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`); await p.waitForSelector('.lib-go .primary'); ok(await p.locator('.lib-go .primary').innerText() === 'Read', 'a new book says something else');
+    await p.locator('.lib-go .primary').click(); await p.waitForSelector('.page.reader .blk'); const first = await p.evaluate(() => location.hash);
+    await p.keyboard.press(']'); await p.waitForFunction((h) => location.hash !== h && document.querySelector('.page.reader .blk'), first); const second = await p.evaluate(() => location.hash);
+    await p.click('#places a[href="#library"]'); await p.waitForSelector('.lib-go .primary'); ok(/^Continue/.test(await p.locator('.lib-go .primary').innerText()), await p.locator('.lib-go .primary').innerText());
+    await p.keyboard.press('Enter'); await p.waitForFunction((h) => location.hash.split('?')[0] === h.split('?')[0], second); await p.close();
+  });
+  await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
+} finally { await browser.close(); await srv.stop(); }
+process.exit(runner.finish() ? 1 : 0);

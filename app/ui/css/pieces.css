@@ -12,12 +12,12 @@
 .choice [aria-checked=true] { color: inherit; }
 .choice [aria-checked=true]::after { content: ""; position: absolute; left: var(--s-3); right: var(--s-3); bottom: calc(2 * var(--u)); height: calc(2 * var(--u)); background: var(--accent); }
 /* A word that opens a short list of others to put in its place. */
-.pick { position: relative; display: inline-block; }
-.pick > button { white-space: nowrap; border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); transition: background-color var(--m-1); }
-.pick > button:hover, .pick > button[aria-expanded=true] { background: var(--wash-1); border-color: var(--accent); }
-.pick svg { width: calc(9 * var(--u)); height: calc(9 * var(--u)); margin-left: var(--s-2); fill: none; stroke: currentColor; stroke-width: 1.1; vertical-align: .08em; }
-.pick-list { position: absolute; z-index: 20; top: calc(100% + var(--s-1)); left: calc(var(--s-3) * -1); min-width: calc(200 * var(--u)); max-height: 60vh; overflow: auto; padding: var(--s-2) 0; background: var(--ground) var(--paper, none); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); font: normal 400 var(--t-3)/var(--l-3) var(--f-label); letter-spacing: 0; }
-.pick-list [role=option] { display: flex; align-items: center; min-height: var(--control-h); padding: 0 var(--s-5) 0 var(--s-3); cursor: pointer; white-space: nowrap; }
-.pick-list [role=option]:hover, .pick-list [role=option].at { background: var(--wash-1); }
-.pick-list [aria-selected=true] { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
-.pick-list:focus-visible { outline: none !important; box-shadow: none !important; } /* the word it stands on is marked */
+.menu-word { position: relative; display: inline-block; }
+.menu-word > button { white-space: nowrap; border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); transition: background-color var(--m-1); }
+.menu-word > button:hover, .menu-word > button[aria-expanded=true] { background: var(--wash-1); border-color: var(--accent); }
+.menu-word svg { width: calc(9 * var(--u)); height: calc(9 * var(--u)); margin-left: var(--s-2); fill: none; stroke: currentColor; stroke-width: 1.1; vertical-align: .08em; }
+.menu-list { position: absolute; z-index: 20; top: calc(100% + var(--s-1)); left: calc(var(--s-3) * -1); min-width: calc(200 * var(--u)); max-height: 60vh; overflow: auto; padding: var(--s-2) 0; background: var(--ground) var(--paper, none); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); font: normal 400 var(--t-3)/var(--l-3) var(--f-label); letter-spacing: 0; }
+.menu-list [role=option] { display: flex; align-items: center; min-height: var(--control-h); padding: 0 var(--s-5) 0 var(--s-3); cursor: pointer; white-space: nowrap; }
+.menu-list [role=option]:hover, .menu-list [role=option].at { background: var(--wash-1); }
+.menu-list [aria-selected=true] { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
+.menu-list:focus-visible { outline: none !important; box-shadow: none !important; } /* the word it stands on is marked */

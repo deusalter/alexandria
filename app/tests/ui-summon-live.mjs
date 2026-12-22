@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-summon-'));
@@ -19,19 +19,20 @@ try {
   srv = await startRealServer();
   const importRes = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'northern-soundings.epub' },
+    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'northern-soundings.epub' },
     body: fs.readFileSync(epubPath),
   });
   if (!importRes.ok) throw new Error('Setup import failed: ' + await importRes.text());
   const imported = await importRes.json();
 
   // Check which agents are actually installed on this machine
-  const agentsRes = await fetch(`${srv.baseUrl}/api/agents`);
+  const agentsRes = await fetch(`${srv.baseUrl}/api/agents`, { headers: srv.headers });
   const realAgents = await agentsRes.json();
   console.log('INFO /api/agents:', JSON.stringify(realAgents));
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 

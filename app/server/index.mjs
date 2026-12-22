@@ -12,13 +12,34 @@ import {
   endArchiveMutation,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
-import { httpError, sendJson } from './http.mjs';
+import { enterArchiveRequest } from './archive-gate.mjs';
+import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
+import {
+  API_SECURITY_HEADERS,
+  createTicketStore,
+  generateToken,
+  isValidConfiguredToken,
+  isAllowedHost,
+  isAllowedOrigin,
+  checkSecFetchSite,
+  validateApiAuth,
+} from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
 const BIND_HOST = '127.0.0.1';
+
+function resolveServerToken(explicitToken) {
+  if (explicitToken !== undefined && explicitToken !== null) {
+    if (!isValidConfiguredToken(explicitToken)) {
+      throw httpError(400, 'Server token must be 32-256 URL-safe characters.');
+    }
+    return explicitToken;
+  }
+  return generateToken();
+}
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return ['arrangements'];
@@ -36,8 +57,10 @@ function mutationScopeForPath(pathname) {
   return null;
 }
 
-export function createAppServer({ archiveDir, routesDir, routes } = {}) {
+export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   const resolvedArchiveDir = path.resolve(archiveDir || DEFAULT_ARCHIVE);
+  const serverToken = resolveServerToken(token);
+  const ticketStore = createTicketStore();
   let loadedRoutes = routes || null;
   let routesPromise = null;
   const inFlightMutations = new Set();
@@ -62,14 +85,38 @@ export function createAppServer({ archiveDir, routesDir, routes } = {}) {
   const server = http.createServer((req, res) => {
     (async () => {
       const rawUrl = req.url || '/';
+      if (rawUrl.length > MAX_URL_LENGTH) {
+        sendJson(res, 414, { error: 'Request URL is too long.' });
+        return;
+      }
+
+      const addr = server.address();
+      const listeningPort = typeof addr === 'object' && addr ? addr.port : null;
+
+      if (!isAllowedHost(req.headers.host, listeningPort)) {
+        sendJson(res, 403, { error: 'Forbidden host.' });
+        return;
+      }
+
+      if (!isAllowedOrigin(req.headers.origin, listeningPort)) {
+        sendJson(res, 403, { error: 'Forbidden origin.' });
+        return;
+      }
+
       const qIdx = rawUrl.indexOf('?');
       const hashIdx = rawUrl.indexOf('#');
       let endIdx = rawUrl.length;
       if (qIdx !== -1 && qIdx < endIdx) endIdx = qIdx;
       if (hashIdx !== -1 && hashIdx < endIdx) endIdx = hashIdx;
       const rawPath = rawUrl.slice(0, endIdx) || '/';
+      const isApi = rawPath === '/api' || rawPath.startsWith('/api/');
 
-      if (rawPath === '/api' || rawPath.startsWith('/api/')) {
+      if (!checkSecFetchSite(req, { isApi })) {
+        sendJson(res, 403, { error: 'Cross-site request blocked.' });
+        return;
+      }
+
+      if (isApi) {
         let parsedUrl;
         try {
           parsedUrl = new URL(rawUrl, 'http://127.0.0.1');
@@ -81,38 +128,65 @@ export function createAppServer({ archiveDir, routesDir, routes } = {}) {
           sendJson(res, 403, { error: 'Invalid API path.' });
           return;
         }
+        if (!validateApiAuth(req, parsedUrl, serverToken, ticketStore)) {
+          sendJson(res, 403, { error: 'Missing or invalid access token.' });
+          return;
+        }
+        for (const [k, v] of Object.entries(API_SECURITY_HEADERS)) {
+          res.setHeader(k, v);
+        }
+        if (parsedUrl.pathname === '/api/session/ticket') {
+          const method = (req.method || 'GET').toUpperCase();
+          if (method !== 'POST') {
+            sendJson(res, 405, { error: 'Method not allowed.' }, { Allow: 'POST' });
+            return;
+          }
+          const target = parsedUrl.searchParams.get('target') === 'events' ? '/api/events' : '/api/corpus.js';
+          const ticket = ticketStore.issue({ pathname: target, uses: target === '/api/events' ? 1 : 4 });
+          sendJson(res, 200, { ticket });
+          return;
+        }
         const activeRoutes = await getRoutes();
         const method = (req.method || 'GET').toUpperCase();
-        const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
-        const rawClientId = req.headers['x-alexandria-client'];
-        const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
-        const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
-        if (isMutation) {
-          await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-          beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
-        }
-        let settleMutation = null;
-        let mutationToken = null;
-        if (isMutation) {
-          mutationToken = new Promise((resolve) => { settleMutation = resolve; });
-          inFlightMutations.add(mutationToken);
-        }
+        const bypassGate =
+          parsedUrl.pathname === '/api/events' ||
+          parsedUrl.pathname === '/api/backup/restore' ||
+          parsedUrl.pathname === '/api/backup/recover';
+        const releaseGate = bypassGate ? null : await enterArchiveRequest(resolvedArchiveDir);
         try {
-          await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-        } finally {
+          const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+          const rawClientId = req.headers['x-alexandria-client'];
+          const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
+          const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation) {
-            try {
-              await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
-            } finally {
-              inFlightMutations.delete(mutationToken);
-              settleMutation();
+            await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
+            beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
+          }
+          let settleMutation = null;
+          let mutationToken = null;
+          if (isMutation) {
+            mutationToken = new Promise((resolve) => { settleMutation = resolve; });
+            inFlightMutations.add(mutationToken);
+          }
+          try {
+            await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+          } finally {
+            if (isMutation) {
+              try {
+                await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
+              } finally {
+                inFlightMutations.delete(mutationToken);
+                settleMutation();
+              }
             }
           }
+        } finally {
+          if (releaseGate) releaseGate();
         }
         return;
       }
 
-      const handled = await serveStatic(req, res);
+      const handled = await serveStatic(req, res, { token: serverToken, ticketStore });
       if (!handled && !res.headersSent) {
         sendJson(res, 404, { error: 'Not found.' });
       }
@@ -134,6 +208,11 @@ export function createAppServer({ archiveDir, routesDir, routes } = {}) {
     });
   });
 
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 30_000;
+  server.maxHeadersCount = 100;
+  server.alexandriaToken = serverToken;
+
   server._waitForMutations = async () => {
     while (inFlightMutations.size > 0) {
       await Promise.allSettled([...inFlightMutations]);
@@ -148,6 +227,7 @@ export async function startServer({
   port = DEFAULT_PORT,
   host = BIND_HOST,
   routesDir,
+  token,
 } = {}) {
   const resolvedArchiveDir = path.resolve(archiveDir || DEFAULT_ARCHIVE);
   const bindHost = BIND_HOST;
@@ -155,6 +235,7 @@ export async function startServer({
     throw httpError(400, 'Alexandria server only binds to 127.0.0.1.');
   }
 
+  const serverToken = resolveServerToken(token);
   await ensureArchiveLayout(resolvedArchiveDir);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   await archiveIndex.warmStart({ watch: true });
@@ -180,6 +261,7 @@ export async function startServer({
   const server = createAppServer({
     archiveDir: resolvedArchiveDir,
     routes,
+    token: serverToken,
   });
 
   try {
@@ -229,6 +311,7 @@ export async function startServer({
     port: actualPort,
     host: bindHost,
     archiveDir: resolvedArchiveDir,
+    token: serverToken,
     close,
   };
 }
@@ -278,9 +361,13 @@ function isDirectEntry() {
 if (isDirectEntry()) {
   (async () => {
     const { archiveDir, port } = parseCliArgs(process.argv.slice(2));
-    const started = await startServer({ archiveDir, port });
+    const envToken = process.env.ALEXANDRIA_TOKEN ? process.env.ALEXANDRIA_TOKEN.trim() : undefined;
+    const started = await startServer({ archiveDir, port, token: envToken });
     console.log(
       `Alexandria server listening at http://${started.host}:${started.port}/ (archive: ${started.archiveDir})`
+    );
+    console.log(
+      `Open http://${started.host}:${started.port}/?token=${started.token}`
     );
   })().catch((err) => {
     console.error(`Failed to start Alexandria server: ${err?.message || err}`);
