@@ -54,7 +54,7 @@ kit.registerTheme({
       const T = bodyR.top - pageR.top + Math.round(22 * z);
       const H = Math.ceil(bodyR.height + 30 * z);
       Object.assign(leaf.style, { left: L + 'px', width: (R - L) + 'px', top: T + 'px', height: H + 'px' });
-      el.append(leaf);
+      el.append(leaf); P.page.style.setProperty('--z-l', L + 'px'); P.page.style.setProperty('--z-t', T + 'px'); P.page.style.setProperty('--z-b', Math.max(0, Math.floor(T + H - (bodyR.bottom - pageR.top))) + 'px'); P.page.style.setProperty('--z-w', R - L + 'px');
       for (const x of [L + 13 * k, R - 18 * k]) { const p = document.createElement('i'); p.className = 'z-tack'; p.style.left = x + 'px'; p.style.top = T + 13 * k + 'px'; el.append(p); }
     },
   },

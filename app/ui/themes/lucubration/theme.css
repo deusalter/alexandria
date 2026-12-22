@@ -609,7 +609,7 @@ html[data-theme=lucubration] .mk-agent[data-agent=codex] {
   font-size: 12.8px;
   line-height: 1.62;
   letter-spacing: -.01em;
-  border-left: 2.5px solid var(--p-codex);
+  border-left: 2px solid color-mix(in srgb, var(--p-codex) 55%, transparent);
   box-shadow:
     -6px 6px 10px rgba(5, 5, 11, .92),
     0 0 0 1px color-mix(in srgb, var(--p-codex) 20%, transparent);
@@ -622,7 +622,7 @@ html[data-theme=lucubration] .mk-agent[data-agent=codex]:not(.am-badge)::before 
   top: -3px;
   height: 3px;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(236, 130, 122, .65), rgba(242, 240, 252, .92), rgba(132, 166, 246, .62));
+  background: linear-gradient(180deg, rgba(236, 130, 122, .5), rgba(203, 198, 220, .5), rgba(132, 166, 246, .5));
 }
 html[data-theme=lucubration][data-light=day] .mk-agent[data-agent=codex] {
   box-shadow: -4px 4px 0 rgba(70, 60, 99, .14), 0 0 0 1px rgba(70, 60, 99, .22);

@@ -51,8 +51,9 @@ kit.registerTheme({
       const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z;
       const g = svg('svg', { class: 'm-vine', width: pageR.width, height: top + H + 40 });
       const R = rnd(42);
-      let d = `M${x0},${top}`; const step = 140 * z;
-      for (let y = top; y < top + H; y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
+      // in a book it grows down from its flower, which stands at the head of each chapter
+      const head = top + (ctx.surface === 'reader' ? 66 * z : 0), step = 140 * z; let d = `M${x0},${head}`;
+      for (let y = head; y < top + H; y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
       const night = ctx.light === 'night';
       g.append(svg('path', { d, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1.6 * z, fill: 'none', opacity: .8 }));
       const vine = x0, leaves = (into, notes, x0, top) => notes.forEach((it, i) => {
@@ -69,12 +70,12 @@ kit.registerTheme({
       } else leaves(g, P.items.right || [], vine, top);
       // the crown at the head of the reading: one flower per reading of this book, kept clear of the window edge
       const n = 5;
-      const cMax = pageR.width - 18 * z;
+      const cMax = pageR.width - 24 * z;
       const cSpan = Math.min(72 * z, Math.max(36 * z, room * .95));
       const cStart = Math.min(x0 - cSpan * .55, cMax - cSpan);
       for (let k = 0; k < n; k++) {
-        const cx = cStart + k * (cSpan / (n - 1)), cy = top + (28 - (k % 2) * 16) * z;
-        g.append(svg('path', { d: `M${x0},${top + 58 * z} Q${x0 - 6 * z},${top + 38 * z} ${cx},${cy}`, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1 * z, fill: 'none' }));
+        const cx = cStart + k * (cSpan / (n - 1)), cy = top + (40 - (k % 2) * 16) * z;
+        g.append(svg('path', { d: `M${x0},${top + 70 * z} Q${x0 - 6 * z},${top + 50 * z} ${cx},${cy}`, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1 * z, fill: 'none' }));
         g.append(svg('circle', { cx, cy, r: (6 + (k % 3) * 2) * z, fill: PIG[k], opacity: .75 }));
       }
       el.append(g);

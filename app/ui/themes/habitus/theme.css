@@ -646,6 +646,12 @@ html[data-theme=habitus] .mk-agent[data-agent=claude]::after {
     var(--g-claude);
 }
 
+html[data-theme=habitus][data-light=night] .mk-agent[data-agent=claude]::after {
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--p-claude) 62%, var(--g-claude)) 0 1px, transparent 1px 4px) 0 0 / 8px 100% no-repeat,
+    var(--g-claude);
+}
+
 /* --- Codex: Commit Mono, torn serrated top edge, punched vertical perforation --- */
 html[data-theme=habitus] .mk-agent[data-agent=codex] {
   font-family: var(--f-codex);

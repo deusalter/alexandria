@@ -441,6 +441,7 @@ html[data-theme=tacet] .tether.you {
   opacity: 0.65;
 }
 
+html[data-theme=tacet] .book:not(.narrow, .turned) .margin.left > * { margin-right: 14px; }   /* room for the line to a number */
 html[data-theme=tacet] .writing-page .tethers { z-index: 2; }   /* over the sheet, which is wider than the text */
 
 html[data-theme=tacet] .tether.agent {
