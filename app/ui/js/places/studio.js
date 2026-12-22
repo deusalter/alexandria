@@ -7,7 +7,7 @@ import { searching } from '../search.js';
 import { hand } from '../hand.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
-import { scale } from '../scale.js';
+import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
@@ -29,8 +29,8 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const context = shell => ({
   A, store, local: window.localStorage, api, remarks, go,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale, empty() {} },
-  scale: () => scale,
+  reader: { A, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), empty() {} },
+  scale: () => scale * textZoom(),
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
