@@ -51,6 +51,7 @@ export function beside(o) {
       lines = [...page.words.getClientRects()]
         .filter((l, i) => !i || l.bottom < seen.bottom)
         .map(l => ({ left: l.left, right: l.right, y: l.top + l.height / 2 }));
+    if (!lines.length) return;
     spread.dataset.agent = answer.dataset.agent;
     canvas.setAttribute('width', all.width);
     canvas.setAttribute('height', all.height);

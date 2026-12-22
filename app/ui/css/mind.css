@@ -532,7 +532,7 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-out > .dl-close { opacity: 1; right: var(--s-3); top: var(--s-3); height: var(--control-h); color: var(--ground-soft); z-index: 3; }
 .dl-out .dlg > .dl-close { display: none; }
 .dl-spread { position: relative; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: calc(64 * var(--u)); width: 100%; max-width: calc(1400 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
-.dl-talk { padding: calc(48 * var(--u)) 0 var(--s-6); overflow: auto; }
+.dl-talk { --over: calc(48 * var(--u)); padding: var(--over) 0 var(--s-6); overflow: auto; scrollbar-width: none; mask-image: linear-gradient(transparent 0, #000 var(--over)); }
 .dl-out .dlg { position: relative; inset: auto; top: auto !important; gap: var(--s-4); }
 .dl-talk > .dlg { margin-top: var(--down, 0); }
 .dl-out .dl-q { font-size: var(--t-5); line-height: 1.25; }
@@ -553,7 +553,8 @@ html .dl-out .dl-side .summon.mk-agent[data-agent] { font-size: var(--t-4); line
 @media (max-width: 859px) {
   .dl-spread { grid-template: minmax(calc(190 * var(--u)), 2fr) minmax(0, 3fr) / minmax(0, 1fr); gap: var(--s-3); padding-inline: calc(var(--edge) + 10 * var(--u)); }
   .dl-spread > .leaf { order: -1; margin: calc(36 * var(--u)) 0 var(--s-3); }
-  .dl-talk { padding: var(--s-4) var(--s-5) var(--s-4); }
+  .dl-talk { --over: var(--s-4); padding: var(--s-4) var(--s-5) var(--s-4); }
+  html[data-hangs] .dl-out > .dl-close { top: calc(44 * var(--u)); }
   .dl-apart { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-5) var(--s-3); }
   .dl-apart > .dl-between { grid-area: 1 / 1 / 2 / 3; gap: var(--s-3); padding: 0 var(--s-6); }
   .dl-side .summon { padding: var(--s-4); justify-content: start; }
@@ -722,9 +723,10 @@ html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(
   /* Passages lie one under the other. */
   .ga-row, .ga-row:is([data-count="5"], [data-count="6"]) { grid-auto-flow: row; grid-template: none; grid-auto-rows: minmax(calc(210 * var(--u)), 1fr); gap: calc(12 * var(--u)); overflow: hidden auto; scrollbar-width: none; padding-right: calc(10 * var(--u)); }
   /* A claim stands over what speaks for it and against it, and the threads go round by the margins. */
-  .claim, .claim.unopposed { grid-template: auto minmax(0, max-content) / minmax(0, 1fr) minmax(0, 1fr); align-content: center; align-items: start; gap: var(--s-3) var(--s-5); }
-  .cm-mid { grid-area: 1 / 1 / 2 / 3; max-height: none; }
-  .cm-side { grid-row: 2; padding: 0; }
+  .claim, .claim.unopposed { grid-template: max-content max-content / minmax(0, 1fr) minmax(0, 1fr); align-content: safe center; align-items: start; gap: var(--s-3) var(--s-5); overflow: hidden auto; scrollbar-width: none; padding-block: var(--s-3); }
+  .cm-mid { grid-area: 1 / 1 / 2 / 3; max-height: none; overflow: visible; }
+  .cm-side { grid-row: 2; padding: 0; max-height: none; }
+  .cm-side > .ev { overflow: visible; }
   .cm-side.l { text-align: start; }
   .cm-side.l .ev-of { justify-items: start; }
   .cm-side.r { text-align: end; }

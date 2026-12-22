@@ -28,7 +28,8 @@ export function passageOf({ ref, start, end, quote }) {
     type = A.typeOf(ref);
   if (type === 'annotation')
     return { ref: x.target, start: x.start, end: x.end, quote: quote || x.quote || '', note: x.note || '', href: hrefFor(ref) };
-  const block = type === 'text' && (x.blocks || []).find(b => A.textOf(b.id).length > 40),
+  const blocks = type === 'text' ? x.blocks || [] : [],
+    block = (quote && blocks.find(b => A.textOf(b.id).includes(quote))) || blocks.find(b => A.textOf(b.id).length > 40),
     own = A.textOf(block ? block.id : ref) || '';
   // Words the agent named are shown only if they are there; until the chapter has come, they are what there is.
   const all = type === 'text' && x.blocks ? x.blocks.map(b => A.textOf(b.id)).join('\n\n') : own;

@@ -132,6 +132,15 @@ try {
         Math.min(l.top, r.top) > say.bottom && l.width > 90 && r.width > 90 && document.querySelectorAll('.claim .threads g').length === 3
       );
     });
+    await page.setViewportSize({ width: 620, height: 420 }); // and one too low for all of it: it scrolls, and nothing lies over anything
+    await page.waitForFunction(() => {
+      const claim = document.querySelector('.claim'),
+        foot = document.querySelector('.cm-mid').getBoundingClientRect().bottom;
+      const apart = [...document.querySelectorAll('.ev-of, .ev-note')].every(e => e.getBoundingClientRect().top >= foot - 1);
+      claim.scrollTop = claim.scrollHeight;
+      const last = Math.max(...[...document.querySelectorAll('.ev-of, .ev-note')].map(e => e.getBoundingClientRect().bottom));
+      return apart && claim.scrollHeight > claim.clientHeight + 40 && last <= claim.getBoundingClientRect().bottom + 1;
+    });
     const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.claim .th-say p')).fontSize));
     await page.setViewportSize({ width: 1280, height: 800 });
     const usual = await size();

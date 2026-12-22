@@ -533,7 +533,8 @@ function choose(page) {
     canvas.setAttribute('width', all.width);
     canvas.setAttribute('height', all.height);
     canvas.replaceChildren();
-    const below = m.top > left.getBoundingClientRect().bottom; // in a narrow window
+    const below = m.top > left.getBoundingClientRect().bottom, // in a narrow window
+      centre = m.left + m.width / 2;
     for (const p of [left, right]) {
       const r = p.chosen() && p.chosen().getBoundingClientRect(),
         box = p.getBoundingClientRect(),
@@ -542,12 +543,12 @@ function choose(page) {
       if (below)
         thread(
           canvas,
-          p === left ? r.right + 9 : r.left - 9,
+          p === left ? Math.min(r.right + 9, centre - 8) : Math.max(r.left - 9, centre + 8), // each on its own side
           y,
-          m.left + m.width / 2,
+          centre,
           m.top - 4,
           p === left ? 'l' : 'r',
-          m.left + m.width / 2,
+          centre,
         );
       else if (p === left) thread(canvas, r.right + 9, y, m.left - 2, m.top + m.height / 2, 'l');
       else thread(canvas, r.left - 9, y, m.right + 2, m.top + m.height / 2, 'r');
