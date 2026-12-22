@@ -5,7 +5,7 @@ import { authenticateContext, startRealServer, launchBrowser, createRunner, crea
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
-await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
+const { work: soundings } = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
 const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
 /** The real archive in memory, with copies of its one book under other names. */
 const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
@@ -19,6 +19,7 @@ const open = async (n, size, state = {}, query = '') => {
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
+  await page.route('**/api/start.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: 'window.ALEXANDRIA_STATE = ' + JSON.stringify(state) }));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}#library`, { waitUntil: 'load' });
   await page.waitForSelector('.shelf [role=option][aria-selected=true]');
   return page;
@@ -66,7 +67,7 @@ try {
   await page.close();
 
   await runner.check('which books: all, or one of your collections, and the choice is kept', async () => {
-    const p = await open(10, [1280, 800]); await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('option', { name: 'Sea', exact: true }).click();
+    const p = await open(10, [1280, 800]); await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Sea', exact: true }).click();
     await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 3); ok(!(await wrong(p)).length, (await wrong(p)).join()); await p.close();
     const q = await open(10, [1280, 800], { libShow: 'in:Sea' }); ok(await q.locator('.shelf [role=option]').count() === 3, 'not kept'); await q.close();
   });
@@ -76,9 +77,9 @@ try {
     await p.keyboard.press('/'); await p.keyboard.type('Soundings 7'); await p.waitForFunction(() => /Soundings 7/.test(document.querySelector('#goto, #finder').innerText)); await p.keyboard.press('Enter');
     await p.waitForFunction(() => location.hash !== '#library'); await p.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library/w7'); await p.reload(); await p.waitForSelector('#book-w7[aria-selected=true]');
     ok(await p.locator('.shelf [role=option]').count() === 10, 'the others are still away');
-    await p.getByRole('button', { name: /^Order/ }).click(); await p.getByRole('option', { name: 'by author' }).click(); await p.waitForFunction(() => location.hash === '#library'); ok(await chosen() === 'book-w7', 'another order let go of it');
+    await p.getByRole('button', { name: /^Order/ }).click(); await p.getByRole('menuitemradio', { name: 'by author' }).click(); await p.waitForFunction(() => location.hash === '#library'); ok(await chosen() === 'book-w7', 'another order let go of it');
     await p.locator('.shelf').focus(); await p.keyboard.press('ArrowRight'); const next = await chosen(); ok(next !== 'book-w7', 'the arrow did nothing'); ok(await p.evaluate(() => location.hash) === '#library', 'the address still names it');
-    await p.getByRole('button', { name: /^Order/ }).click(); await p.keyboard.press('ArrowRight'); ok(await chosen() === next, 'an arrow in a menu moved the shelf'); await p.getByRole('option', { name: 'by title' }).click();
+    await p.getByRole('button', { name: /^Order/ }).click(); await p.keyboard.press('ArrowRight'); ok(await chosen() === next, 'an arrow in a menu moved the shelf'); await p.getByRole('menuitemradio', { name: 'by title' }).click();
     await p.waitForFunction((id) => document.getElementById(id).getAttribute('aria-selected') === 'true', next); await p.close();
   });
 
@@ -109,6 +110,12 @@ try {
     await p.keyboard.press(']'); await p.waitForFunction((h) => location.hash !== h && document.querySelector('.page.reader .blk'), first); const second = await p.evaluate(() => location.hash);
     await p.click('#places a[href="#library"]'); await p.waitForSelector('.lib-go .primary'); ok(/^Continue/.test(await p.locator('.lib-go .primary').innerText()), await p.locator('.lib-go .primary').innerText());
     await p.keyboard.press('Enter'); await p.waitForFunction((h) => location.hash.split('?')[0] === h.split('?')[0], second); await p.close();
+  });
+  await runner.check('a book that faces you shows its picture', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGNo0jJo0jJgQKEAOCUFKfDJARcAAAAASUVORK5CYII=', 'base64'), headers = { ...srv.headers, 'Content-Type': 'image/png' };
+    ok((await fetch(`${srv.baseUrl}/api/works/${soundings.id}/cover`, { method: 'PUT', headers, body: png })).ok, 'the cover was refused');
+    const p = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(p.context(), srv); p.on('pageerror', (e) => pageErrors.push(e.message));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForFunction(() => { const i = document.querySelector('.m-book.face img'); return i && i.naturalWidth === 2; }); await p.close();
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }

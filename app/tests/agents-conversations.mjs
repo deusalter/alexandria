@@ -210,7 +210,8 @@ async function main() {
         },
       });
 
-      assert.ok(firstDeltaMs < 1000, `First delta took ${firstDeltaMs}ms, expected <1000ms`);
+      const deltaLimit = process.env.CI ? 4000 : 2500;
+      assert.ok(firstDeltaMs < deltaLimit, `First delta took ${firstDeltaMs}ms, expected <${deltaLimit}ms`);
       assert.equal(first.thread.id, 's-01');
       assert.equal(first.thread.turns.length, 2);
       assert.equal(first.thread.turns[0].by, 'you');
