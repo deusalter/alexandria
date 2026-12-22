@@ -61,7 +61,7 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
     });
     // A name for each month where there is room for it: the open one first, then where a year begins, then from the top.
     const taken = [], put1 = i => {
-      const y = i === open ? places[i].y + BIG / 2 : places[i].y + Math.min(places[i].tall, ROW) / 2, s = names[i], year = days[i].d.getFullYear();
+      const y = Math.max(8, Math.min(height() - 8, places[i].y + (i === open ? BIG : Math.min(places[i].tall, ROW)) / 2)), s = names[i], year = days[i].d.getFullYear();
       if (taken.some(t => Math.abs(t - y) < 17)) { s.hidden = true; return; }
       taken.push(y); s.hidden = false; s.style.top = y * u + 'px';
       s.textContent = begins(i) ? String(year) : MONTHS[days[i].d.getMonth()].slice(0, 3); s.classList.toggle('year', begins(i));

@@ -29,5 +29,5 @@
 .dy-ask { border-top: 2px solid var(--accent); padding-top: var(--s-3); font: var(--t-3)/1.45 var(--f-text); color: var(--ground-ink); }
 .dy-ask p { margin: 0 0 var(--s-2); } .dy-ask .mbt:first-of-type { margin-left: calc(-1 * var(--s-3)); }
 .ed-list:focus-visible { outline: none !important; box-shadow: none !important; }
-.ed-list:focus-visible .ed-row[aria-selected=true] { outline: 2px solid var(--focus, var(--accent)); outline-offset: calc(-3 * var(--u)); }
+.ed-list:focus-visible .ed-row.open[aria-selected=true] { outline: 2px solid var(--focus, var(--accent)); outline-offset: calc(-3 * var(--u)); }
 .page.days.alone .tw-same { color: var(--ground-ink); }
