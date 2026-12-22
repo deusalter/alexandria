@@ -31,7 +31,7 @@ if (process.argv.includes('--list')) { console.log(suites.join('\n')); process.e
 // gone, or older than a suite may take, is free, so a wait always ends.
 const LONGEST = 300000;
 const PLACES = path.join(os.tmpdir(), 'alexandria-test-places');
-const places = Number(process.env.ALEX_TEST_PLACES) || Math.max(4, Math.round(os.cpus().length / 4));
+const places = Math.max(1, Number(process.env.ALEX_TEST_PLACES) || Math.max(4, Math.round(os.cpus().length / 4)));
 const mine = new Set(); let told = false;
 process.on('exit', () => { for (const file of mine) leave(file); });
 function leave(file) { mine.delete(file); try { if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file); } catch { /* already gone */ } }
@@ -77,8 +77,8 @@ const run = (file) => new Promise((resolve) => {
 const queue = suites.slice(); let failed = 0;
 const worker = async () => {
   while (queue.length) {
-    const place = await takePlace(); const file = queue.shift();
-    if (file && !(await run(file))) failed++;
+    const file = queue.shift(); const place = await takePlace(); // the suite first: with none left there is nothing to wait for
+    if (!(await run(file))) failed++;
     if (place) leave(place);
   }
 };
