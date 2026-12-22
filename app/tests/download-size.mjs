@@ -69,7 +69,7 @@ check('every declared font family is used and installer excludes tests, dev-arch
   assert.deepEqual(unused, [], `unused font families in fonts.css: ${unused.join(', ')}`);
 
   const yml = fs.readFileSync(path.join(APP, 'electron-builder.yml'), 'utf8');
-  for (const pat of ['!tests/**', '!dev-archive/**', '!docs/**', '!scripts/**', '!starter-library/**']) {
+  for (const pat of ['!tests/**', '!dev-archive/**', '!docs/**', '!scripts/**', '!starter-library/**', '!node_modules/@napi-rs/**']) {
     assert.ok(yml.includes(pat), `electron-builder.yml must exclude ${pat} from app.asar`);
   }
 });
