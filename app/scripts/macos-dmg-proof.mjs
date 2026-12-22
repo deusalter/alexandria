@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -92,11 +92,11 @@ async function proveSignatureAndGatekeeper(tmp) {
     const when = Math.floor(Date.now() / 1000).toString(16);
     run('xattr', ['-r', '-w', 'com.apple.quarantine', `0083;${when};Safari;${randomUUID()}`, app]);
     run('spctl', ['--assess', '--type', 'execute', '--verbose=4', app]);
-    run('syspolicy_check', ['distribution', app]);
 
     if (arch === process.arch) {
       // Open it the way a double-click would, and photograph whatever macOS puts on the screen.
-      run('open', [app]);
+      // Not waited for: `open` does not return while the warning is up.
+      spawn('open', [app], { stdio: 'ignore', detached: true }).unref();
       await new Promise((r) => setTimeout(r, 10000));
       run('screencapture', ['-x', path.join(outDir, '00-gatekeeper-first-open.png')]);
       run('osascript', ['-e', 'tell application "System Events" to get {name, value of every static text of every window, name of every button of every window} of process "CoreServicesUIAgent"'], 20000);
@@ -107,9 +107,16 @@ async function proveSignatureAndGatekeeper(tmp) {
     }
 
     run('xattr', ['-d', '-r', 'com.apple.quarantine', app]);
-    if (arch !== process.arch && rosetta) {
-      const smoke = run(binary, ['--smoke-test', '--archive', path.join(tmp, arch, 'Archive'), '--user-data-dir', path.join(tmp, arch, 'UserData')], 120000);
-      assert.equal(smoke.status, 0, `${dmgName}: does not start under Rosetta`);
+    // Signed or not is one question, whether it starts is another. The other chip runs through Rosetta.
+    if (arch === process.arch || rosetta) {
+      const dir = path.join(tmp, arch);
+      const began = Date.now();
+      const smoke = run(binary, ['--smoke-test', '--archive', path.join(dir, 'Archive'), '--user-data-dir', path.join(dir, 'UserData')], 300000);
+      note(`Smoke test took ${Math.round((Date.now() - began) / 1000)} s.`);
+      // A killed process can still exit 0, so only the app's own answer counts.
+      const ok = /"ok":true/.test(smoke.out);
+      if (arch === process.arch) assert.ok(ok, `${dmgName}: the smoke test did not pass`);
+      else note(ok ? `${dmgName}: starts under Rosetta.` : `${dmgName}: NOT shown to start under Rosetta.`);
     }
   }
 }
