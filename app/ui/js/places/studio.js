@@ -30,7 +30,7 @@ const context = shell => ({
   reader: { A, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale, empty() {} },
   scale: () => scale,
   bring: '#bring-in',
-  ways: id => [['Questions', '#questions/' + id], ['Export', '#export/' + id]],
+  ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
