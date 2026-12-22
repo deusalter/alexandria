@@ -20,7 +20,8 @@ const wrong = (text, at) => {
 };
 
 /* ---- reading ---- */
-const TOKEN = /\s*(?:(\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|(#[0-9a-fA-F]{6}\b)|([A-Za-z_]\w*)|(<=|>=|==|!=|[-+*/%^()?:,<>]))/y;
+const TOKEN =
+  /\s*(?:(\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|(#[0-9a-fA-F]{6}\b)|([A-Za-z_]\w*)|(<=|>=|==|!=|[-+*/%^()?:,<>]))/y;
 const LONGEST = 1200;
 
 /** The tree of a formula: ['number', 2], ['colour', '#ff8800'], ['name', 'age'], or [function, ...parts]. */
@@ -29,7 +30,7 @@ export function read(text) {
   if (typeof text !== 'string' || !text.trim()) wrong('A formula is a line of text');
   if (text.length > LONGEST) wrong(`A formula has at most ${LONGEST} characters`);
   const tokens = [];
-  for (TOKEN.lastIndex = 0; TOKEN.lastIndex < text.trimEnd().length; ) {
+  for (TOKEN.lastIndex = 0; TOKEN.lastIndex < text.trimEnd().length;) {
     const at = TOKEN.lastIndex,
       m = TOKEN.exec(text);
     if (!m) wrong(`“${text.slice(at).trim().slice(0, 12)}” cannot be read`, at);
@@ -41,7 +42,7 @@ export function read(text) {
   const need = s => sign(s) || wrong(`“${s}” is missing`, tokens[i]?.at ?? text.length);
   const left = (next, signs) => () => {
     let tree = next();
-    for (let s; signs.includes((s = tokens[i]?.sign)); ) {
+    for (let s; signs.includes((s = tokens[i]?.sign));) {
       i++;
       tree = [s, tree, next()];
     }
@@ -62,7 +63,8 @@ export function read(text) {
   const single = () => {
     const t = tokens[i++];
     if (!t) wrong('It ends too early');
-    if (t.number) return ['number', Number(t.number)];
+    if (t.number)
+      return Number(t.number) <= 1e6 ? ['number', Number(t.number)] : wrong(`${t.number} is too large: at most a million`, t.at);
     if (t.colour) return ['colour', t.colour.toLowerCase()];
     if (t.name === 'not' && tokens[i]?.sign !== '(') return ['not', single()];
     if (t.name && sign('(')) {
@@ -92,16 +94,17 @@ export function read(text) {
   const compare = left(plus, ['<', '<=', '>', '>=', '==', '!=']);
   const both = () => {
     let tree = compare();
-    while (tokens[i]?.name === 'and') i++, (tree = ['and', tree, compare()]);
+    while (tokens[i]?.name === 'and') (i++, (tree = ['and', tree, compare()]));
     return tree;
   };
   const either = () => {
     let tree = both();
-    while (tokens[i]?.name === 'or') i++, (tree = ['or', tree, both()]);
+    while (tokens[i]?.name === 'or') (i++, (tree = ['or', tree, both()]));
     return tree;
   };
   const tree = choice();
-  if (i < tokens.length) wrong(`“${tokens[i].number || tokens[i].colour || tokens[i].name || tokens[i].sign}” is not expected here`, tokens[i].at);
+  if (i < tokens.length)
+    wrong(`“${tokens[i].number || tokens[i].colour || tokens[i].name || tokens[i].sign}” is not expected here`, tokens[i].at);
   return tree;
 }
 
@@ -136,8 +139,8 @@ export const ofHex = hex =>
 
 /* ---- the functions ----
    takes: what goes in, n a number, c a colour, ? it may be left out, * more of the same; gives; cost, where 1 is an
-   addition; turns: how often it beats when what goes in grows by one; and the two ways it is written. */
-const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)),
+   addition; turns: how often it goes up and down when what goes in grows by one; and the two ways it is written. */
+const clamp = (v, a = 0, b = 1) => Math.min(Math.max(a, b), Math.max(a, v)),
   mixed = (a, b, t) => (Array.isArray(a) ? a.map((v, i) => v + (b[i] - v) * clamp(t)) : a + (b - a) * t),
   fract = v => v - Math.floor(v);
 const hash = (x, y, z) => {
@@ -179,31 +182,79 @@ const smooth = (a, b, x) => {
 const TAU = Math.PI * 2;
 const n = (takes, cost, js, gl, turns = 0) => ({ takes, gives: 'number', cost, js, gl, turns });
 const c = (takes, cost, js, gl) => ({ takes, gives: 'colour', cost, js, gl, turns: 0 });
-const call = name => (...parts) => `${name}(${parts.join(', ')})`;
+const call =
+  name =>
+  (...parts) =>
+    `${name}(${parts.join(', ')})`;
 
 export const FUNCTIONS = {
-  '<': n('nn', 1, (a, b) => +(a < b), (a, b) => `float(${a} < ${b})`),
-  '<=': n('nn', 1, (a, b) => +(a <= b), (a, b) => `float(${a} <= ${b})`),
-  '>': n('nn', 1, (a, b) => +(a > b), (a, b) => `float(${a} > ${b})`),
-  '>=': n('nn', 1, (a, b) => +(a >= b), (a, b) => `float(${a} >= ${b})`),
-  '==': n('nn', 1, (a, b) => +(Math.abs(a - b) < 1e-3), (a, b) => `float(abs(${a} - ${b}) < 1e-3)`),
-  '!=': n('nn', 1, (a, b) => +(Math.abs(a - b) >= 1e-3), (a, b) => `float(abs(${a} - ${b}) >= 1e-3)`),
+  '<': n(
+    'nn',
+    1,
+    (a, b) => +(a < b),
+    (a, b) => `float(${a} < ${b})`,
+  ),
+  '<=': n(
+    'nn',
+    1,
+    (a, b) => +(a <= b),
+    (a, b) => `float(${a} <= ${b})`,
+  ),
+  '>': n(
+    'nn',
+    1,
+    (a, b) => +(a > b),
+    (a, b) => `float(${a} > ${b})`,
+  ),
+  '>=': n(
+    'nn',
+    1,
+    (a, b) => +(a >= b),
+    (a, b) => `float(${a} >= ${b})`,
+  ),
+  '==': n(
+    'nn',
+    1,
+    (a, b) => +(Math.abs(a - b) < 1e-3),
+    (a, b) => `float(abs(${a} - ${b}) < 1e-3)`,
+  ),
+  '!=': n(
+    'nn',
+    1,
+    (a, b) => +(Math.abs(a - b) >= 1e-3),
+    (a, b) => `float(abs(${a} - ${b}) >= 1e-3)`,
+  ),
   '%': n('nn', 2, (a, b) => (b ? a - b * Math.floor(a / b) : 0), call('f_mod'), 1),
   and: n('nn', 1, Math.min, call('min')),
   or: n('nn', 1, Math.max, call('max')),
-  not: n('n', 1, a => 1 - a, a => `(1.0 - ${a})`),
+  not: n(
+    'n',
+    1,
+    a => 1 - a,
+    a => `(1.0 - ${a})`,
+  ),
   sin: n('n', 2, Math.sin, call('sin'), 1 / TAU),
   cos: n('n', 2, Math.cos, call('cos'), 1 / TAU),
   wave: n('n', 2, a => 0.5 + 0.5 * Math.sin(a * TAU), call('f_wave'), 1),
   abs: n('n', 1, Math.abs, call('abs')),
   floor: n('n', 1, Math.floor, call('floor'), 1),
   fract: n('n', 1, fract, call('fract'), 1),
-  sqrt: n('n', 2, a => Math.sqrt(Math.max(0, a)), a => `sqrt(max(${a}, 0.0))`),
-  exp: n('n', 3, a => Math.exp(Math.min(a, 20)), a => `exp(min(${a}, 20.0))`),
+  sqrt: n(
+    'n',
+    2,
+    a => Math.sqrt(Math.max(0, a)),
+    a => `sqrt(max(${a}, 0.0))`,
+  ),
+  exp: n(
+    'n',
+    3,
+    a => Math.exp(Math.min(a, 20)),
+    a => `exp(min(${a}, 20.0))`,
+  ),
   pow: n('nn', 3, (a, b) => (a <= 0 ? 0 : a ** b), call('f_pow')),
   min: n('nn*', 1, Math.min, (...p) => p.reduce((a, b) => `min(${a}, ${b})`)),
   max: n('nn*', 1, Math.max, (...p) => p.reduce((a, b) => `max(${a}, ${b})`)),
-  clamp: n('nn?n?', 2, clamp, (a, lo = '0.0', hi = '1.0') => `clamp(${a}, ${lo}, max(${lo}, ${hi}))`),
+  clamp: n('nn?n?', 2, clamp, (a, lo = '0.0', hi = '1.0') => `f_clamp(${a}, ${lo}, ${hi})`),
   step: n('nn', 1, (edge, x) => +(x >= edge), call('step')),
   smoothstep: n('nnn', 3, smooth, call('f_smooth')),
   hump: n('nnn', 3, (x, at, wide) => Math.exp(-(((x - at) / Math.max(1e-4, Math.abs(wide))) ** 2)), call('f_hump')),
@@ -214,14 +265,34 @@ export const FUNCTIONS = {
   clouds: n(
     'nnn?',
     40,
-    (x, y, z = 0) => 0.53 * noise(x, y, z) + 0.27 * noise(x * 2.03 + 17, y * 2.03 + 5, z * 1.4) + 0.2 * noise(x * 4.1 + 3, y * 4.1 + 31, z * 1.9),
+    (x, y, z = 0) =>
+      0.53 * noise(x, y, z) + 0.27 * noise(x * 2.03 + 17, y * 2.03 + 5, z * 1.4) + 0.2 * noise(x * 4.1 + 3, y * 4.1 + 31, z * 1.9),
     (x, y, z = '0.0') => `f_clouds(vec3(${x}, ${y}, ${z}))`,
     2,
   ),
-  random: n('n', 2, a => hash(Math.floor(a * 1024), 7, 3), a => `f_hash(vec3(floor(${a} * 1024.0), 7.0, 3.0))`, 1024),
-  lightness: n('c', 1, a => a[0], a => `${a}.x`),
+  random: n(
+    'n',
+    2,
+    a => hash(Math.floor(a * 1024), 7, 3),
+    a => `f_hash(vec3(floor(${a} * 1024.0), 7.0, 3.0))`,
+    1024,
+  ),
+  lightness: n(
+    'c',
+    1,
+    a => a[0],
+    a => `${a}.x`,
+  ),
 
-  mix: { takes: 'ssn', gives: 's', cost: 2, turns: 0, js: mixed, gl: (a, b, t) => `mix(${a}, ${b}, ${t})`, glc: (a, b, t) => `mix(${a}, ${b}, clamp(${t}, 0.0, 1.0))` },
+  mix: {
+    takes: 'ssn',
+    gives: 's',
+    cost: 2,
+    turns: 0,
+    js: mixed,
+    gl: (a, b, t) => `mix(${a}, ${b}, ${t})`,
+    glc: (a, b, t) => `mix(${a}, ${b}, clamp(${t}, 0.0, 1.0))`,
+  },
   if: { takes: 'nss', gives: 's', cost: 1, turns: 0, js: (a, b, d) => (a > 0.5 ? b : d), gl: (a, b, d) => `(${a} > 0.5 ? ${b} : ${d})` },
   ramp: c(
     'ncc*',
@@ -231,19 +302,30 @@ export const FUNCTIONS = {
         i = Math.min(all.length - 2, Math.floor(at));
       return mixed(all[i], all[i + 1], at - i);
     },
-    (t, ...all) => all.slice(1).reduce((a, b, i) => `mix(${a}, ${b}, clamp(${t} * ${all.length - 1}.0 - ${i}.0, 0.0, 1.0))`, all[0]),
+    call('f_ramp'),
   ),
-  pick: c('ncc*', 4, (t, ...all) => all[((Math.floor(t + 0.001) % all.length) + all.length) % all.length], (t, ...all) =>
-    all.slice(1).reduce((a, b, i) => `mix(${a}, ${b}, step(${i + 1}.0, f_mod(floor(${t} + 0.001), ${all.length}.0)))`, all[0]),
-  ),
+  pick: c('ncc*', 4, (t, ...all) => all[((Math.floor(t + 0.001) % all.length) + all.length) % all.length], call('f_pick')),
   lch: c('nnn', 4, (l, ch, h) => [clamp(l), clamp(ch, 0, 0.4) * Math.cos(h * TAU), clamp(ch, 0, 0.4) * Math.sin(h * TAU)], call('f_lch')),
-  light: c('cn', 1, (a, l) => [clamp(l), a[1], a[2]], (a, l) => `vec3(clamp(${l}, 0.0, 1.0), ${a}.yz)`),
-  colourful: c('cn', 1, (a, k) => [a[0], a[1] * clamp(k, 0, 3), a[2] * clamp(k, 0, 3)], (a, k) => `(${a} * vec3(1.0, vec2(clamp(${k}, 0.0, 3.0))))`),
+  light: c(
+    'cn',
+    1,
+    (a, l) => [clamp(l), a[1], a[2]],
+    (a, l) => `vec3(clamp(${l}, 0.0, 1.0), ${a}.yz)`,
+  ),
+  colourful: c(
+    'cn',
+    1,
+    (a, k) => [a[0], a[1] * clamp(k, 0, 3), a[2] * clamp(k, 0, 3)],
+    (a, k) => `(${a} * vec3(1.0, vec2(clamp(${k}, 0.0, 3.0))))`,
+  ),
 };
 /* + - * / know numbers and colours. */
 const plusLight = (a, b) => fromLight(toLight(a).map((v, i) => v + toLight(b)[i]));
 const OPERATORS = {
-  '+': { 'number number': ['number', (a, b) => a + b, (a, b) => `(${a} + ${b})`, 1], 'colour colour': ['colour', plusLight, call('f_add'), 12] },
+  '+': {
+    'number number': ['number', (a, b) => a + b, (a, b) => `(${a} + ${b})`, 1],
+    'colour colour': ['colour', plusLight, call('f_add'), 12],
+  },
   '-': { 'number number': ['number', (a, b) => a - b, (a, b) => `(${a} - ${b})`, 1] },
   '*': {
     'number number': ['number', (a, b) => a * b, (a, b) => `(${a} * ${b})`, 1],
@@ -256,6 +338,23 @@ const OPERATORS = {
   },
 };
 
+/* Nothing is written twice, or a formula of a few lines could become a shader of millions: ramp and pick are functions,
+   one for each number of colours. */
+const MOST_COLOURS = 16;
+const several = Array.from({ length: MOST_COLOURS - 1 }, (_, i) => i + 2)
+  .map(n => {
+    const all = Array.from({ length: n }, (_, i) => i),
+      takes = all.map(i => `vec3 c${i}`).join(', ');
+    return `vec3 f_ramp(float t, ${takes}){ t = clamp(t, 0.0, 1.0) * ${n - 1}.0; vec3 c = c0; ${all
+      .slice(1)
+      .map(i => `c = mix(c, c${i}, clamp(t - ${i - 1}.0, 0.0, 1.0));`)
+      .join(' ')} return c; }
+vec3 f_pick(float t, ${takes}){ t = f_mod(floor(t + 0.001), ${n}.0); return ${all
+      .slice(1)
+      .map(i => `t < ${i - 1}.5 ? c${i - 1} :`)
+      .join(' ')} c${n - 1}; }`;
+  })
+  .join('\n');
 /** What the functions need. The place it is written into says whether F_LINE can measure a pixel (F_PIXELS). */
 export const GLSL = `
 float f_hash(vec3 p){ p = fract(p * vec3(0.1031, 0.103, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
@@ -266,6 +365,7 @@ float f_noise(vec3 p){ p.z += 0.37; vec3 i = floor(p), f = p - i, u = f * f * f 
                 mix(mix(F_AT(0,0,1), F_AT(1,0,1), u.x), mix(F_AT(0,1,1), F_AT(1,1,1), u.x), u.y), u.z);
   return clamp(0.5 + n, 0.0, 1.0); }
 float f_clouds(vec3 p){ return 0.53 * f_noise(p) + 0.27 * f_noise(p * vec3(2.03, 2.03, 1.4) + vec3(17.0, 5.0, 0.0)) + 0.2 * f_noise(p * vec3(4.1, 4.1, 1.9) + vec3(3.0, 31.0, 0.0)); }
+float f_clamp(float x, float lo, float hi){ return clamp(x, lo, max(lo, hi)); }
 float f_wave(float x){ return 0.5 + 0.5 * sin(x * 6.2831853); }
 float f_mod(float a, float b){ return b == 0.0 ? 0.0 : a - b * floor(a / b); }
 float f_pow(float a, float b){ return a <= 0.0 ? 0.0 : pow(a, b); }
@@ -285,6 +385,7 @@ vec3 f_light(vec3 c){ float l = c.x + 0.3963377774 * c.y + 0.2158037573 * c.z, m
 vec3 f_lab(vec3 c){ c = max(c, 0.0); vec3 k = pow(vec3(0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b, 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b, 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b), vec3(1.0 / 3.0));
   return vec3(0.2104542553 * k.x + 0.793617785 * k.y - 0.0040720468 * k.z, 1.9779984951 * k.x - 2.428592205 * k.y + 0.4505937099 * k.z, 0.0259040371 * k.x + 0.7827717662 * k.y - 0.808675766 * k.z); }
 vec3 f_add(vec3 a, vec3 b){ return f_lab(f_light(a) + f_light(b)); }
+${several}
 `;
 
 /* ---- checking ---- */
@@ -296,61 +397,135 @@ function shape(name, takes, given) {
     if (m[2] === '*') while (want.length < given.length) want.push(m[1]);
     else if (m[2] !== '?' || want.length < given.length) want.push(m[1]);
   }
+  if (given.length > MOST_COLOURS + 1 && takes.startsWith('nc')) wrong(`${name} takes at most ${MOST_COLOURS} colours`);
   if (want.length !== given.length) wrong(`${name} takes ${want.length} parts, not ${given.length}`);
   const same = want.map((w, i) => w === 's' && given[i]).filter(Boolean);
   if (same.length && same.some(k => k !== same[0])) wrong(`${name} needs two numbers or two colours`);
-  want.forEach((w, i) => w !== 's' && LETTERS[w] !== given[i] && wrong(`Part ${i + 1} of ${name} is a ${given[i]}, and should be a ${LETTERS[w]}`));
+  want.forEach(
+    (w, i) => w !== 's' && LETTERS[w] !== given[i] && wrong(`Part ${i + 1} of ${name} is a ${given[i]}, and should be a ${LETTERS[w]}`),
+  );
   return same[0];
 }
-/* Nothing may flash, so how often a formula can beat is found before it is drawn, for the worst case. Each part of the
-   tree carries its rate, the most it can change in a second, and its beat, how often in a second it can go up and down.
-   What repeats (a sine, a remainder, noise) turns the one into the other; what is multiplied beats as often as both
-   together; what folds (a hump, a colour ramp with several colours) beats several times for once. */
-const FOLDS = { hump: () => 2, abs: () => 2, dist: () => 2, '==': () => 2, '!=': () => 2, ramp: n => n - 2, pick: () => 1 };
-const BOUNDED = new Set(['step', 'smoothstep', 'hump', 'angle', 'not', 'and', 'or', '<', '>', '<=', '>=', '==', '!=', 'lightness']);
-const STEEP = { exp: 8, pow: 4, smoothstep: 20, hump: 20 };
+/* Nothing may flash, so how often a formula can go up and down in a second is found before it is drawn, for the worst
+   case. Each part of the tree carries
+     beat   how often it goes up and down in a second
+     rate   how far it can move within any one second, jumps not counted
+     most   how large it can be
+   What repeats (a sine, a remainder, noise, picking one after another) turns a rate into a beat. Beats add up, whatever
+   joins them: two lamps that take turns blink twice as often as one. What folds (a hump, a ramp of several colours)
+   beats several times for once. */
+const TURNS = { pick: 0.5, lch: 1 }; // besides those that say so themselves
+const FOLDS = {
+  hump: () => 2,
+  abs: () => 2,
+  dist: () => 2,
+  angle: () => 2,
+  '==': () => 2,
+  '!=': () => 2,
+  line: () => 2,
+  ramp: n => Math.max(1, n - 2),
+};
+const JUMPS = new Set(['step', '<', '<=', '>', '>=', '==', '!=', 'random', 'pick']); // between two jumps they stand still
+const WITHIN_ONE = new Set([
+  'wave',
+  'fract',
+  'noise',
+  'clouds',
+  'line',
+  'smoothstep',
+  'hump',
+  'angle',
+  'random',
+  'step',
+  '<',
+  '<=',
+  '>',
+  '>=',
+  '==',
+  '!=',
+  'lightness',
+  'sin',
+  'cos',
+  'ramp',
+  'pick',
+  'lch',
+  'light',
+  'colourful',
+]);
+const known = (t, otherwise) => (t?.[0] === 'number' ? Math.max(1e-5, Math.abs(t[1])) : otherwise);
+const STEEP = {
+  // how far it moves when what goes in moves by one
+  wave: () => 3.15,
+  noise: () => 2,
+  clouds: () => 5,
+  smoothstep: p => 1.5 / (p[0][0] === 'number' && p[1][0] === 'number' ? Math.max(1e-5, Math.abs(p[1][1] - p[0][1])) : 1e-3),
+  hump: p => 0.86 / known(p[2], 1e-3),
+  ramp: p => p.length - 2,
+  exp: (p, most) => Math.exp(Math.min(20, most[0])),
+  pow: (p, most) => (p[1][0] === 'number' && p[1][1] >= 1 ? p[1][1] * Math.max(1, most[0]) ** (p[1][1] - 1) : 1e3),
+  sqrt: () => 1e3,
+  angle: () => 1e3,
+  line: () => 1e3,
+};
+const LARGEST = {
+  exp: (p, most) => Math.exp(Math.min(20, most[0])),
+  pow: (p, most) => Math.max(1, most[0]) ** known(p[1], most[1]),
+  '%': (p, most) => most[1],
+  sqrt: (p, most) => Math.sqrt(most[0]),
+  dist: (p, most) => most[0] + most[1],
+};
 export function check(tree, names) {
   let cost = 0;
   const still = kind => ({ kind, rate: 0, beat: 0, most: 1 });
-  const number = t => (t[0] === 'number' ? Math.max(1e-5, Math.abs(t[1])) : 0.05); // what something is divided by
   const walk = t => {
     const [f, ...parts] = t;
     if (f === 'number') return { ...still('number'), most: Math.abs(t[1]) };
     if (f === 'colour') return still('colour');
     if (f === 'name') {
-      const known = Object.hasOwn(names, t[1]) && names[t[1]];
-      if (!known) wrong(`There is no “${t[1]}” here. There is: ${Object.keys(names).join(', ')}`);
-      return typeof known === 'string' ? still(known) : { ...still(known.kind), ...known };
+      const is = Object.hasOwn(names, t[1]) && names[t[1]];
+      if (!is) wrong(`There is no “${t[1]}” here. There is: ${Object.keys(names).join(', ')}`);
+      return typeof is === 'string' ? still(is) : { ...still(is.kind), ...is };
     }
     const got = parts.map(walk),
       kinds = got.map(g => g.kind),
-      fastest = Math.max(0, ...got.map(g => g.rate)),
-      often = Math.max(0, ...got.map(g => g.beat)),
-      most = got.map(g => g.most);
+      most = got.map(g => g.most),
+      sum = k => got.reduce((n, g) => n + g[k], 0);
     if (Object.hasOwn(OPERATORS, f)) {
       const how = OPERATORS[f][kinds.join(' ')],
-        [a, b] = got;
+        [a, b] = got,
+        by = known(parts[1], 0.05); // what it is divided by
       if (!how) wrong(`A ${kinds[0]} ${f} a ${kinds[1]} means nothing`);
       cost += how[3];
-      if (f === '*') return { kind: how[0], rate: a.rate * b.most + b.rate * a.most, beat: a.beat + b.beat, most: a.most * b.most };
-      if (f === '/') return { kind: how[0], rate: b.rate ? Infinity : a.rate / number(parts[1]), beat: a.beat + b.beat, most: a.most / number(parts[1]) };
-      return { kind: how[0], rate: a.rate + b.rate, beat: often, most: a.most + b.most };
+      if (f === '*') return { kind: how[0], rate: a.rate * b.most + b.rate * a.most, beat: sum('beat'), most: a.most * b.most };
+      if (f === '/') return { kind: how[0], rate: b.rate ? Infinity : a.rate / by, beat: sum('beat'), most: a.most / by };
+      return { kind: how[0], rate: sum('rate'), beat: sum('beat'), most: sum('most') };
     }
-    if (!Object.hasOwn(FUNCTIONS, f)) wrong(`There is no function “${f}”. There is: ${Object.keys(FUNCTIONS).filter(k => /^[a-z]/.test(k)).join(', ')}`);
+    if (!Object.hasOwn(FUNCTIONS, f))
+      wrong(
+        `There is no function “${f}”. There is: ${Object.keys(FUNCTIONS)
+          .filter(k => /^[a-z]/.test(k))
+          .join(', ')}`,
+      );
     const how = FUNCTIONS[f],
-      same = shape(f, how.takes, kinds);
+      same = shape(f, how.takes, kinds),
+      moves = sum('rate');
     cost += how.cost * (f === 'ramp' || f === 'pick' ? parts.length / 2 : 1);
-    const turns = how.turns && fastest ? (f === '%' ? fastest / number(parts[1]) : fastest) * how.turns : 0;
-    const beat = f === 'mix' ? Math.max(got[0].beat, got[1].beat) + got[2].beat : f === 'if' ? Math.max(got[1].beat, got[2].beat) + got[0].beat : often * (FOLDS[f]?.(parts.length) || 1);
+    const turns = (how.turns || TURNS[f] || 0) / (f === '%' ? known(parts[1], 0.05) : 1),
+      beat = sum('beat') * (FOLDS[f]?.(parts.length) || 1) + (moves ? moves * turns : 0);
+    let rate = !moves || JUMPS.has(f) ? 0 : moves * (STEEP[f]?.(parts, most) ?? 1);
+    if (f === 'mix' && moves) rate = (got[0].rate + got[1].rate) * Math.max(1, most[2]) + got[2].rate * (most[0] + most[1]);
+    if (WITHIN_ONE.has(f)) rate = Math.min(rate, 2 * (beat + 1)); // up and down between 0 and 1, and once more at most
     return {
       kind: how.gives === 's' ? same : how.gives,
-      rate: fastest * (STEEP[f] || (how.turns ? 6.3 * how.turns : 1)),
-      beat: Math.max(beat, turns),
-      most: how.turns || BOUNDED.has(f) ? 1 : f === 'pow' ? Math.max(1, most[0] ** (parts[1][0] === 'number' ? parts[1][1] : 1)) : f === 'exp' ? Math.exp(Math.min(20, most[0])) : Math.max(...most),
+      rate,
+      beat,
+      most:
+        LARGEST[f]?.(parts, most) ??
+        (WITHIN_ONE.has(f) ? 1 : f === 'mix' ? (most[0] + most[1]) * Math.max(1, most[2]) : Math.max(1, ...most)),
     };
   };
   const all = walk(tree);
-  return { ...all, cost: Math.round(cost) };
+  return { ...all, beat: Number.isNaN(all.beat) ? Infinity : all.beat, cost: Math.round(cost) };
 }
 
 /* ---- the two ways it is written ---- */

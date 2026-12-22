@@ -50,7 +50,9 @@ export function things(graph) {
   const first = f.of(0),
     same = kept.filter(k => graph.nodes.every((_, i) => Math.abs(f.of(i)[k] - first[k]) < 1e-6));
   return `${graph.nodes.length} things in ${lines.length} groups, ${graph.edges.length} ties. Group, title, and the middle of its things:\n${lines.join('\n')}${
-    same.length ? `\nThe same for everything in this graph, so it will show nothing: ${same.map(k => `${k} (${digits(first[k])})`).join(', ')}.` : ''
+    same.length
+      ? `\nThe same for everything in this graph, so it will show nothing: ${same.map(k => `${k} (${digits(first[k])})`).join(', ')}.`
+      : ''
   }`;
 }
 
@@ -68,7 +70,9 @@ export function vocabulary(name) {
           said.add(text);
           return `    ${text}`;
         });
-      const again = Object.entries(p.knows).filter(([k, v]) => !known.includes(`    ${k}: ${v[0]}`)).map(([k]) => k);
+      const again = Object.entries(p.knows)
+        .filter(([k, v]) => !known.includes(`    ${k}: ${v[0]}`))
+        .map(([k]) => k);
       return `"${part}": ${p.about}\n  gives\n${gives.join('\n')}\n  knows\n${known.filter(Boolean).join('\n')}${again.length ? `\n    and, as above: ${again.join(', ')}` : ''}`;
     })
     .join('\n\n');
@@ -84,7 +88,9 @@ The picture attached shows it as it looks when nobody has changed it. Do not mak
 WHAT YOU WRITE
 One JSON object:
 { "graph": "${name}", "title": "two to six words, as a painter would name it", "colours": { "yourname": "#rrggbb", … up to 16 }, "names": { "yourname": "formula", … up to 24 },
-  ${Object.keys(PARTS[name]).map(p => `"${p}": { … }`).join(', ')}, "reason": "one short sentence to the person: what they see and what it shows about their things" }
+  ${Object.keys(PARTS[name])
+    .map(p => `"${p}": { … }`)
+    .join(', ')}, "reason": "one short sentence to the person: what they see and what it shows about their things" }
 Each part holds formulas, one for each thing it gives. Leave out a part, or a thing it gives, and the app draws it as it does now.
 
 ${WRITING}
@@ -111,7 +117,9 @@ Answer with the JSON object alone.`;
 
 /** After it was drawn: the picture goes back to the agent that made it. */
 export function again(name, graph, made, { round, rounds, refused = null, notes = [] }) {
-  return `${ask(name, graph).replace(/The picture attached shows[^\n]*\n/, 'The picture attached is yours, as the person would see it now.\n').replace(/\n\nAnswer with the JSON object alone\.$/, '')}
+  return `${ask(name, graph)
+    .replace(/The picture attached shows[^\n]*\n/, 'The picture attached is yours, as the person would see it now.\n')
+    .replace(/\n\nAnswer with the JSON object alone\.$/, '')}
 
 WHAT YOU HAVE MADE
 ${JSON.stringify(made)}

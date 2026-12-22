@@ -10,8 +10,9 @@
    shader for each part; the graph puts it where its own drawing says MADE_BIRD, MADE_SKY and so on. */
 import { read, check, glsl, value, fromLight, toLight, GLSL, FormulaError } from './formula.js';
 
-const FASTEST = 3; // beats a second: more than that flashes
-const time = { kind: 'number', rate: 1, most: 1000 };
+const FASTEST = 3, // beats a second: more than that flashes
+  DEAREST = 900; // for one part, where an addition is 1
+const time = { kind: 'number', rate: 1, most: 1e5 };
 /* name: [what it means, its place in the shader, its most when that is not 1] */
 const THING = {
   age: ['how old it is among the person’s things: 0 the newest, 1 the oldest', 'fact(who, 0).x'],
@@ -30,7 +31,7 @@ const { whole, ...GROUP } = THING;
 const PLACE = {
   x: ['across the picture, 0 in the middle, 1 as far to the right as the picture is half high', 'here.x', 2],
   y: ['up the picture, -1 the bottom, 1 the top', 'here.y', 1],
-  time: ['seconds', 'uClock', 1000],
+  time: ['seconds', 'uClock', 1e5],
 };
 const GLOBE = {
   gx: ['a place on the globe, for patterns that do not slide when it turns: gx, gy and gz, each -1 to 1', 'd.x'],
@@ -93,7 +94,8 @@ export const PARTS = {
   planet: {
     land: {
       at: 'MADE_LAND',
-      about: 'the ground the person’s things have raised; the sun models it by itself. What is true of a thing is told here for its whole group: the middle of all its things',
+      about:
+        'the ground the person’s things have raised; the sun models it by itself. What is true of a thing is told here for its whole group: the middle of all its things',
       knows: {
         ...GROUP,
         ...PLACE,
@@ -152,13 +154,19 @@ export const PARTS = {
       at: 'MADE_PANE',
       about: 'every thing is a pane of glass; its grain says whose it is',
       knows: { ...THING, ...PLACE, ...PANE },
-      gives: { colour: ['colour', 'the colour of the glass', 'madeColour'], light: ['number', 'light of its own: 0 to 2', 'madeLight', 0, 2] },
+      gives: {
+        colour: ['colour', 'the colour of the glass', 'madeColour'],
+        light: ['number', 'light of its own: 0 to 2', 'madeLight', 0, 2],
+      },
     },
     ground: {
       at: 'MADE_GROUND',
       about: 'the plain glass between the groups',
       knows: { ...PLACE, ...PANE, one: ['a number of its own between 0 and 1, always the same', 'h3.w'] },
-      gives: { colour: ['colour', 'the colour of the glass', 'madeColour'], light: ['number', 'light of its own: 0 to 2', 'madeLight', 0, 2] },
+      gives: {
+        colour: ['colour', 'the colour of the glass', 'madeColour'],
+        light: ['number', 'light of its own: 0 to 2', 'madeLight', 0, 2],
+      },
     },
     behind: {
       at: 'MADE_BEHIND',
@@ -188,23 +196,33 @@ ${GLSL}`;
 const problem = (where, text) => {
   throw new FormulaError(`${where}: ${text}`);
 };
-const kindsOf = knows => Object.fromEntries(Object.entries(knows).map(([k, v]) => [k, k === 'time' ? time : { kind: 'number', rate: 0, most: v[2] || 1 }]));
+const kindsOf = knows =>
+  Object.fromEntries(Object.entries(knows).map(([k, v]) => [k, k === 'time' ? time : { kind: 'number', rate: 0, most: v[2] || 1 }]));
 const NAME = /^[A-Za-z_]\w{0,23}$/;
+
+/* What a composition holds besides its parts. */
+const BESIDES = ['graph', 'title', 'reason', 'colours', 'names', 'agent', 'made', 'id'];
+const object = (v, where) =>
+  v === undefined ? {} : v && typeof v === 'object' && !Array.isArray(v) ? v : problem(where, 'write it as { "name": … }');
+const line = (v, most) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, most) : '');
 
 /** Reads a composition. { graph, title, parts: { bird: { code, value } } }; throws a FormulaError in words. */
 export function compose(made) {
-  const parts = PARTS[made?.graph];
-  if (!parts) problem('graph', `one of ${Object.keys(PARTS).join(', ')}`);
-  const colours = Object.entries(made.colours || {}),
-    names = Object.entries(made.names || {});
+  object(made ?? null, 'composition');
+  if (!Object.hasOwn(PARTS, made.graph)) problem('graph', `one of ${Object.keys(PARTS).join(', ')}`);
+  const parts = PARTS[made.graph],
+    colours = Object.entries(object(made.colours, 'colours')),
+    names = Object.entries(object(made.names, 'names'));
   if (colours.length > 16) problem('colours', 'at most 16');
   if (names.length > 24) problem('names', 'at most 24');
   for (const [k, v] of colours) {
-    if (!NAME.test(k)) problem('colours', `“${k}” is not a name`);
-    if (!/^#[0-9a-fA-F]{6}$/.test(v)) problem(`colours.${k}`, 'write it as #rrggbb');
+    if (!NAME.test(k)) problem('colours', `“${k.slice(0, 40)}” is not a name`);
+    if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) problem(`colours.${k}`, 'write it as #rrggbb');
   }
+  const own = Object.fromEntries(colours);
   const trees = names.map(([k, text]) => {
-    if (!NAME.test(k)) problem('names', `“${k}” is not a name`);
+    if (!NAME.test(k)) problem('names', `“${k.slice(0, 40)}” is not a name`);
+    if (Object.hasOwn(own, k)) problem(`names.${k}`, 'a colour has that name');
     try {
       return [k, read(text)];
     } catch (e) {
@@ -213,77 +231,104 @@ export function compose(made) {
   });
   const out = {};
   for (const [part, said] of Object.entries(made)) {
-    if (['graph', 'title', 'colours', 'names', 'reason', 'agent', 'id', 'made', 'still'].includes(part)) continue;
-    const known = parts[part];
-    if (!known) problem(part, `${made.graph} has no such part. It has ${Object.keys(parts).join(', ')}`);
-    const kinds = { ...kindsOf(known.knows), ...Object.fromEntries(colours.map(([k]) => [k, { kind: 'colour', rate: 0, most: 1 }])) };
-    const places = {
-      ...Object.fromEntries(Object.entries(known.knows).map(([k, v]) => [k, v[1]])),
-      ...Object.fromEntries(colours.map(([k, v]) => [k, glsl(['colour', v.toLowerCase()])])),
-    };
-    // a name may use what is true in another part only: then it is not known here
-    const unknown = {},
-      own = [];
-    for (const [k, tree] of trees) {
-      if (known.knows[k] || made.colours?.[k]) problem(`names.${k}`, 'that name has a meaning already');
+    if (BESIDES.includes(part)) continue;
+    if (!Object.hasOwn(parts, part)) problem(part.slice(0, 40), `${made.graph} has no such part. It has ${Object.keys(parts).join(', ')}`);
+    out[part] = partOf(part, object(said, part), parts[part], colours, trees);
+  }
+  if (!Object.keys(out).length) problem('composition', `it says nothing about ${Object.keys(parts).join(', ')}`);
+  return { graph: made.graph, title: line(made.title, 80), reason: line(made.reason, 240), parts: out };
+}
+
+function partOf(part, said, known, colours, trees) {
+  const kinds = { ...kindsOf(known.knows), ...Object.fromEntries(colours.map(([k]) => [k, 'colour'])) };
+  const places = {
+    ...Object.fromEntries(Object.entries(known.knows).map(([k, v]) => [k, v[1]])),
+    ...Object.fromEntries(colours.map(([k, v]) => [k, glsl(['colour', v.toLowerCase()])])),
+  };
+  for (const [k] of [...colours, ...trees])
+    if (Object.hasOwn(known.knows, k)) problem(k, `that name has a meaning already: ${known.knows[k][0]}`);
+  // The names stand in any order, and one may be about what is true in another part only: it is not known here.
+  const mine = new Map(),
+    why = {};
+  for (let left = trees, before = -1; left.length && left.length !== before;) {
+    before = left.length;
+    left = left.filter(([k, tree]) => {
       try {
         const is = check(tree, kinds);
-        own.push({ k, tree, kind: is.kind, cost: is.cost, code: glsl(tree, places, kinds), uses: usesOf(tree) });
-        kinds[k] = { ...is };
+        mine.set(k, { tree, is, code: glsl(tree, places, kinds), uses: usesOf(tree) });
+        kinds[k] = is;
         places[k] = 'n_' + k;
+        return false;
       } catch (e) {
-        unknown[k] = e.message;
+        why[k] = e.message;
+        return true;
       }
-    }
-    let cost = 0,
-      code = '';
-    const used = new Set(),
-      gives = [];
-    const use = k => {
-      const it = own.find(o => o.k === k);
-      if (!it || used.has(k)) return;
-      it.uses.forEach(use);
+    });
+  }
+  /** The name that is wrong itself, not one that only leans on it. */
+  const blame = (k, seen = new Set([k])) => {
+    const on = [...usesOf(trees.find(([name]) => name === k)[1])].filter(u => !mine.has(u) && Object.hasOwn(why, u));
+    if (on.some(u => seen.has(u))) problem(`in “${k}”`, 'it leans on itself');
+    if (on.length) blame(on[0], seen.add(on[0]));
+    problem(`in “${k}”`, why[k]);
+  };
+  const used = new Set(),
+    needs = k => {
+      if (used.has(k) || !mine.has(k)) return;
+      mine.get(k).uses.forEach(needs);
       used.add(k);
     };
-    for (const [channel, text] of Object.entries(said)) {
-      const to = known.gives[channel];
-      if (!to) problem(`${part}.${channel}`, `there is no such thing here. There is ${Object.keys(known.gives).join(', ')}`);
-      try {
-        const tree = read(text),
-          uses = usesOf(tree);
-        uses.forEach(k => unknown[k] && problem(k, unknown[k]));
-        const is = check(tree, kinds);
-        if (is.kind !== to[0]) problem('it', `gives a ${is.kind}, and should give a ${to[0]}`);
-        if (is.beat > FASTEST) problem('it', `beats ${is.beat.toFixed(1)} times a second; at most ${FASTEST}`);
-        uses.forEach(use);
-        cost += is.cost;
-        const g = glsl(tree, places, kinds);
-        gives.push({ channel, tree, line: `  ${to[2]} = ${to[0] === 'number' ? `clamp(${g}, ${to[3].toFixed(2)}, ${to[4].toFixed(2)})` : g};\n` });
-      } catch (e) {
-        problem(`${part}.${channel}`, e.message.replace(/^it: it/, 'it').replace(/^it: /, 'it '));
-      }
+  let cost = 0;
+  const gives = Object.entries(said).map(([channel, text]) => {
+    if (!Object.hasOwn(known.gives, channel))
+      problem(`${part}.${channel.slice(0, 40)}`, `there is no such thing here. There is ${Object.keys(known.gives).join(', ')}`);
+    const [kind, , place, lo, hi] = known.gives[channel];
+    try {
+      const tree = read(text),
+        uses = usesOf(tree);
+      for (const k of uses) if (!mine.has(k) && Object.hasOwn(why, k)) blame(k);
+      const is = check(tree, kinds);
+      if (is.kind !== kind) throw new FormulaError(`it gives a ${is.kind}, and should give a ${kind}`);
+      if (is.beat > FASTEST)
+        throw new FormulaError(
+          `it beats ${Number.isFinite(is.beat) ? is.beat.toFixed(1) : 'more and more'} times a second; at most ${FASTEST}`,
+        );
+      uses.forEach(needs);
+      cost += is.cost;
+      const code = glsl(tree, places, kinds);
+      return {
+        channel,
+        tree,
+        uses,
+        line: `  ${place} = ${kind === 'number' ? `clamp(${code}, ${lo.toFixed(2)}, ${hi.toFixed(2)})` : code};\n`,
+      };
+    } catch (e) {
+      if (!(e instanceof FormulaError)) throw e;
+      return problem(`${part}.${channel}`, e.message);
     }
-    for (const o of own) if (used.has(o.k)) (cost += o.cost), (code += `  ${o.kind === 'colour' ? 'vec3' : 'float'} n_${o.k} = ${o.code};\n`);
-    code += gives.map(g => g.line).join('');
-    const uses = new Set([...gives.flatMap(g => [...usesOf(g.tree)]), ...own.filter(o => used.has(o.k)).flatMap(o => [...o.uses])]);
-    out[part] = {
-      at: known.at,
-      code,
-      cost,
-      uses,
-      /** What a channel comes to where these things are true: a number, or [r, g, b] of light. */
-      value(channel, truths) {
-        const give = gives.find(g => g.channel === channel);
-        if (!give) return null;
-        const all = { ...truths };
-        for (const [k, v] of colours) all[k] = value(['colour', v.toLowerCase()]);
-        for (const o of own) if (used.has(o.k)) all[o.k] = value(o.tree, all);
-        const v = value(give.tree, all);
-        return Array.isArray(v) ? toLight(v) : v;
-      },
-    };
-  }
-  return { graph: made.graph, title: made.title || '', parts: out };
+  });
+  for (const k of used) cost += mine.get(k).is.cost;
+  if (cost > DEAREST) problem(part, `it is too much to draw: ${cost}, at most ${DEAREST}. clouds costs 40, noise 12, most others 1 to 4`);
+  const code =
+    [...used].map(k => `  ${mine.get(k).is.kind === 'colour' ? 'vec3' : 'float'} n_${k} = ${mine.get(k).code};\n`).join('') +
+    gives.map(g => g.line).join('');
+  return {
+    at: known.at,
+    code,
+    cost,
+    uses: new Set([...gives, ...[...used].map(k => mine.get(k))].flatMap(g => [...g.uses])),
+    /** What a channel comes to where these things are true: a number, or [r, g, b] of light. */
+    value(channel, truths) {
+      const give = gives.find(g => g.channel === channel);
+      if (!give) return null;
+      const all = { ...truths };
+      for (const [k, v] of colours) all[k] = value(['colour', v.toLowerCase()]);
+      for (const k of used) all[k] = value(mine.get(k).tree, all);
+      const v = value(give.tree, all),
+        [kind, , , lo, hi] = known.gives[channel];
+      return kind === 'colour' ? toLight(v) : Math.min(hi, Math.max(lo, v));
+    },
+  };
 }
 function usesOf(tree, set = new Set()) {
   if (tree[0] === 'name') set.add(tree[1]);
@@ -294,11 +339,14 @@ function usesOf(tree, set = new Set()) {
 /** A graph's shader with the composition written into it. pixels: it is a fragment shader, and can measure a pixel. */
 export function into(source, composed, pixels = false) {
   const defines = ['#define MADE', pixels && '#define F_PIXELS'];
-  for (const [name, p] of Object.entries(composed.parts)) if (p.code && source.includes(p.at)) defines.push(`#define HAS_${name.toUpperCase()}`);
-  for (const p of Object.values(composed.parts)) for (const k of p.uses) if (source.includes(p.at)) defines.push(`#define USES_${k.toUpperCase()}`);
+  for (const [name, p] of Object.entries(composed.parts))
+    if (p.code && source.includes(p.at)) defines.push(`#define HAS_${name.toUpperCase()}`);
+  for (const p of Object.values(composed.parts))
+    for (const k of p.uses) if (source.includes(p.at)) defines.push(`#define USES_${k.toUpperCase()}`);
   let out = source.replace(/^(#version 300 es\r?\n)/, `$1${defines.filter(Boolean).join('\n')}\n`).replace('MADE_TOOLS', () => TOOLS);
   for (const [graph, parts] of Object.entries(PARTS))
-    if (graph === composed.graph) for (const [name, p] of Object.entries(parts)) if (p.at) out = out.replace(p.at, () => `{\n${composed.parts[name]?.code || ''}  }`);
+    if (graph === composed.graph)
+      for (const [name, p] of Object.entries(parts)) if (p.at) out = out.replace(p.at, () => `{\n${composed.parts[name]?.code || ''}  }`);
   return out;
 }
 
@@ -318,7 +366,7 @@ export function facts(graph, readAt = null) {
     return v => (sorted[0] === sorted.at(-1) ? 0.5 : (at.get(v)[0] + at.get(v)[1]) / 2 / (sorted.length - 1));
   };
   const ties = new Uint32Array(nodes.length);
-  for (const e of edges) ties[e.source]++, ties[e.target]++;
+  for (const e of edges) (ties[e.source]++, ties[e.target]++);
   const year = nodes.map(n => n.year || 0),
     byYear = rank(year),
     byTies = spread(ties),
@@ -369,7 +417,13 @@ export function facts(graph, readAt = null) {
 export function factsTexture(gl, f) {
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
-  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  for (const [k, v] of [
+    [gl.TEXTURE_MIN_FILTER, gl.NEAREST],
+    [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+    [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+    [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+  ])
+    gl.texParameteri(gl.TEXTURE_2D, k, v);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, f.width, f.rows, 0, gl.RGBA, gl.FLOAT, f.data);
   return t;
@@ -385,7 +439,11 @@ export const shade = (light, most) => {
 /** How names are written over a picture whose light there is one of these: ink, halo, and whether the ground is dark. */
 export function lettering(grounds) {
   const bright = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b,
-    hex = c => '#' + written(c).map(v => v.toString(16).padStart(2, '0')).join('');
+    hex = c =>
+      '#' +
+      written(c)
+        .map(v => v.toString(16).padStart(2, '0'))
+        .join('');
   const all = grounds.map(bright).sort((a, b) => a - b),
     dark = all[all.length >> 1] < 0.2,
     [l, a, b] = fromLight([0, 1, 2].map(i => grounds.reduce((n, g) => n + g[i], 0) / grounds.length));
