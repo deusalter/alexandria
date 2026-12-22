@@ -44,6 +44,9 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FO
 DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
 OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
 
+// Packages known to publish no licence file. Any other that lacks one stops the build.
+const NO_LICENCE_FILE = { '@nodable/entities': true };
+
 /** Every package the app depends on at run time, whether or not all of its files are packed. */
 export function programs() {
   const lock = readJson(inApp('package-lock.json'));
@@ -62,11 +65,11 @@ export function programs() {
     // With several licence files (pdfjs has a dozen), each says which part of the package it is for.
     let text = files.map((f) => (files.length > 1 ? `${path.relative(dir, f).split(path.sep).join('/')}\n\n` : '') + read(f)).join('\n\n');
     if (!text) {
-      if (licence !== 'MIT') throw new Error(`${name} (${licence}) has no licence file: add its notice to scripts/licences.mjs`);
+      if (!(name in NO_LICENCE_FILE) || licence !== 'MIT') throw new Error(`${name} (${licence}) has no licence file: add its notice to scripts/licences.mjs`);
       const author = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name;
       text = `This package publishes no licence file. Its package.json says it is under the MIT licence${author ? `, by ${author}` : ''}.\n\n${MIT_TERMS}`;
     }
-    out.push({ name, version: entry.version, licence, text });
+    out.push({ name, version: entry.version, licence: files.length > 1 ? `${licence} and others` : licence, text });
   }
   return out.sort((a, b) => byName(`${a.name} ${a.version}`, `${b.name} ${b.version}`));
 }
@@ -210,12 +213,29 @@ export function dictionaries(markdown) {
   });
 }
 
+/**
+ * One entry for packages that share a version and a notice word for word (Mermaid comes as dozens),
+ * named after the one without a scope, with the others named at the head of the notice.
+ */
+export function families(packages) {
+  const same = new Map();
+  for (const p of packages) {
+    const key = `${p.version}\n${p.licence}\n${squeeze(p.text)}`;
+    same.set(key, [...(same.get(key) || []), p]);
+  }
+  return [...same.values()].map((members) => {
+    const [head, ...rest] = [...members].sort((a, b) => a.name.startsWith('@') - b.name.startsWith('@') || a.name.length - b.name.length);
+    const also = rest.length ? `Also ${rest.map((p) => p.name).sort(byName).join(', ')}.\n\n` : '';
+    return { group: 'program', name: head.name, version: head.version, licence: head.licence, notice: also + head.text };
+  });
+}
+
 /** Everything that ships, one entry a part. What a person knows stands first; the small parts follow by name. */
 export function parts() {
   const electron = readJson(inApp('package-lock.json')).packages['node_modules/electron'].version;
   const out = [{ group: 'electron', name: 'Electron', version: electron, licence: 'MIT', notice: `${OF_ELECTRON}\n\n${read(inApp('node_modules', 'electron', 'LICENSE'))}` }];
   const packages = programs();
-  for (const p of packages) out.push({ group: 'program', name: p.name, version: p.version, licence: p.licence, notice: p.text });
+  out.push(...families(packages));
   for (const v of vendored()) {
     // A package that is also copied into the interface is listed once.
     if (packages.some((p) => p.name === v.name && squeeze(p.text) === squeeze(v.text))) continue;
@@ -229,9 +249,9 @@ export function parts() {
   const words = inApp('server', 'dictionary', 'LICENSES.md');
   if (fs.existsSync(words)) out.push(...dictionaries(read(words)));
   else if (fs.existsSync(inApp('server', 'dictionary', 'english.bin'))) throw new Error('the dictionary has no licence: add app/server/dictionary/LICENSES.md');
-  for (const f of fonts()) out.push({ group: 'font', name: f.family, licence: f.licence, notice: f.copyrights.join('\n'), terms: f.licence });
+  for (const f of fonts()) out.push({ group: 'font', name: f.family, licence: f.licence, notice: f.copyrights.join('\n\n'), terms: f.licence, asIs: true });
   const books = starterBooks();
-  out.push({ group: 'books', name: `${books.length} books from Project Gutenberg`, licence: 'public domain in the USA', notice: `${OF_BOOKS}\n\n${books.join('\n')}` });
+  out.push({ group: 'books', name: `${books.length} books from Project Gutenberg`, licence: 'public domain in the USA', notice: `${OF_BOOKS}\n\n${books.join('\n\n')}`, asIs: true });
   const rank = { electron: 0, font: 1, dictionary: 2, vectors: 2, books: 3, program: 4, copied: 4 };
   return out.sort((a, b) => rank[a.group] - rank[b.group] || a.name.localeCompare(b.name, 'en') || byName(a.version || '', b.version || ''));
 }
@@ -257,9 +277,9 @@ export function buildLicences(list = parts()) {
     ...(of('dictionary').length ? [heading('DICTIONARIES'), ...of('dictionary').map(set)] : []),
     ...(of('vectors').length ? [heading('WORD VECTORS'), ...of('vectors').map(set)] : []),
     heading('FONTS'),
-    of('font').map((p) => `${p.name} (${p.licence})\n${p.notice.split('\n').map((c) => `  ${c}`).join('\n')}`).join('\n\n'),
+    of('font').map((p) => `${p.name} (${p.licence})\n${p.notice.split('\n\n').map((c) => `  ${c}`).join('\n')}`).join('\n\n'),
     heading('BOOKS THAT COME WITH THE APP'),
-    ...of('books').map((p) => p.notice),
+    ...of('books').map((p) => p.notice.split('\n\n').join('\n')),
   ];
   const terms = sharedTerms();
   out.push(heading('SIL OPEN FONT LICENSE 1.1'), terms['OFL-1.1'], heading('APACHE LICENSE 2.0'), terms['Apache-2.0']);

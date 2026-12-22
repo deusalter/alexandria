@@ -108,7 +108,7 @@ await runner.check('packaging: the third-party notices name every program, vendo
   const text = buildLicences(list);
   const pkg = JSON.parse(await fsp.readFile(path.join(APP_DIR, 'package.json'), 'utf8'));
   for (const name of Object.keys(pkg.dependencies)) assert.ok(list.some((p) => p.name === name), `${name} missing`);
-  for (const p of programs()) assert.ok(text.includes(`\n${p.name} ${p.version} (`) && p.text.length > 200, `${p.name}: no notice`);
+  for (const p of programs()) assert.ok(text.includes(p.name) && p.text.length > 200, `${p.name}: no notice`);
   for (const v of vendored()) assert.ok(text.includes(v.text), `ui/vendor/${v.name} missing`);
   const folders = (await fsp.readdir(path.join(APP_DIR, 'ui', 'fonts'), { withFileTypes: true })).filter((e) => e.isDirectory());
   const faces = list.filter((p) => p.terms);
@@ -137,6 +137,22 @@ await runner.check('packaging: the dictionaries are listed from their own licenc
   assert.match(list[0].notice, /CC BY \(https:\/\/creativecommons/);
   assert.match(list[0].notice, /Princeton University/);
   assert.ok(!list[0].notice.includes('`'));
+});
+
+await runner.check('packaging: a notice is set as prose without running separate things together', async () => {
+  const { paragraphs } = await import('../ui/js/places/notice.js');
+  const { families } = await import('../scripts/licences.mjs');
+  // A sentence wrapped before a word that looks like the start of a line of its own.
+  assert.deepEqual(paragraphs('The fonts may not be sold without the written permission of the corresponding\nCopyright Holder.'), ['The fonts may not be sold without the written permission of the corresponding Copyright Holder.']);
+  assert.deepEqual(paragraphs('%%Redistribution and use in source and binary forms, with or\n%%without modification, are permitted.'), ['Redistribution and use in source and binary forms, with or without modification, are permitted.']);
+  assert.deepEqual(paragraphs('// Redistributions must reproduce the above\n// copyright notice and this list.'), ['Redistributions must reproduce the above copyright notice and this list.']);
+  assert.deepEqual(paragraphs('/*\n * A fast noise.\n *\n * Copyright (c) 2024 Somebody\n */'), ['A fast noise.', 'Copyright (c) 2024 Somebody']);
+  assert.deepEqual(paragraphs('Copyright (c) Electron contributors\nCopyright (c) 2013-2020 GitHub Inc.\n====\n'), ['Copyright (c) Electron contributors\nCopyright (c) 2013-2020 GitHub Inc.']);
+  assert.equal(paragraphs('* Redistributions of source code must retain the above notice, this\n  list of conditions.\n* Redistributions in binary form must reproduce it.')[0].split('\n').length, 2);
+  // Packages that are one thing under many names take one row.
+  const one = families([{ name: '@m/core', version: '1.0.0', licence: 'MIT', text: 'T' }, { name: 'm', version: '1.0.0', licence: 'MIT', text: 'T' }, { name: 'n', version: '2.0.0', licence: 'MIT', text: 'T' }]);
+  assert.deepEqual(one.map((p) => p.name), ['m', 'n']);
+  assert.match(one[0].notice, /^Also @m\/core\./);
 });
 
 await runner.check('packaging: About lists what the app is built with, a line each, opening by keyboard in the page', async () => {
