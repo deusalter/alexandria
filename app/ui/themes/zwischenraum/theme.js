@@ -50,7 +50,7 @@ kit.registerTheme({
       const leaf = document.createElement('div'); leaf.className = 'z-leaf';
       // the leaf lies wholly on the table and follows .reading-body's zoomed height at 1920 and 2560
       const L = Math.max(10, colR.left - pageR.left - Math.round(48 * z));
-      const R = Math.min(pageR.width - 10, rightR.right - pageR.left + Math.round(28 * z));
+      const R = Math.min(pageR.width - 10, (rightR.width ? rightR.right + 28 * z : colR.right + 48 * z) - pageR.left); // without a margin it ends as far from the text as it begins
       const T = bodyR.top - pageR.top + Math.round(22 * z);
       const H = Math.ceil(bodyR.height + 30 * z);
       Object.assign(leaf.style, { left: L + 'px', width: (R - L) + 'px', top: T + 'px', height: H + 'px' });
