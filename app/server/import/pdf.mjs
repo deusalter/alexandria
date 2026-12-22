@@ -377,12 +377,8 @@ function buildPageSegments(items) {
   return cleanBands;
 }
 
-// Detect 2-column or 3-column layout by finding clear vertical whitespace gutters in body bands.
-// Detect 2-column or 3-column layout by finding clear vertical whitespace gutters across body segments.
-// Works for both aligned and vertically staggered columns (e.g. IRS 3-column publications).
-function detectColumnGutters(bands, pageW, pageH) {
-  const bodyBands = bands.filter((b) => b.y > pageH * 0.08 && b.y < pageH * 0.92);
-  if (bodyBands.length < 6) return [];
+function detectColumnGuttersInSubset(bodyBands, pageW) {
+  if (bodyBands.length < 5) return [];
 
   const bodySegs = [];
   for (const b of bodyBands) {
@@ -390,7 +386,7 @@ function detectColumnGutters(bands, pageW, pageH) {
       if (seg.x1 > seg.x0 + 1) bodySegs.push(seg);
     }
   }
-  if (bodySegs.length < 10) return [];
+  if (bodySegs.length < 8) return [];
 
   const evalGutterX = (gx) => {
     let leftCount = 0;
@@ -433,8 +429,8 @@ function detectColumnGutters(bands, pageW, pageH) {
     let best = null;
     for (let gx = Math.round(minX); gx <= Math.round(maxX); gx += 2) {
       const st = evalGutterX(gx);
-      if (st.leftCount < 4 || st.rightCount < 4) continue;
-      if (st.overlapRatio < 0.25) continue;
+      if (st.leftCount < 3 || st.rightCount < 3) continue;
+      if (st.overlapRatio < 0.20) continue;
       const sideMin = Math.min(st.leftCount, st.rightCount);
       const score = sideMin * 2 - st.crossing * 3;
       if (
@@ -446,7 +442,6 @@ function detectColumnGutters(bands, pageW, pageH) {
       }
     }
     if (!best) return null;
-    // Refine to midpoint of the clearest whitespace corridor around best.gx
     let start = best.gx;
     let end = best.gx;
     for (let x = best.gx - 10; x <= best.gx + 10; x += 1) {
@@ -503,8 +498,8 @@ function detectColumnGutters(bands, pageW, pageH) {
     const ySpan = Math.max(1, Math.max(c0MaxY, c1MaxY, c2MaxY) - Math.min(c0MinY, c1MinY, c2MinY));
 
     if (
-      c0 >= 4 && c1 >= 4 && c2 >= 4 &&
-      totalNonCross >= 14 &&
+      c0 >= 3 && c1 >= 3 && c2 >= 3 &&
+      totalNonCross >= 10 &&
       crossRatio <= 0.45 &&
       (gapA >= 5 || g3a.corridorW >= 6) &&
       (gapB >= 5 || g3b.corridorW >= 6) &&
@@ -519,12 +514,12 @@ function detectColumnGutters(bands, pageW, pageH) {
   const g2 = findBestGutter(pageW * 0.34, pageW * 0.66);
   if (
     g2 &&
-    g2.leftCount >= 4 &&
-    g2.rightCount >= 4 &&
+    g2.leftCount >= 3 &&
+    g2.rightCount >= 3 &&
     g2.crossing / Math.max(1, bodySegs.length) <= 0.35 &&
     g2.leftWidthMax >= pageW * 0.16 &&
     g2.rightWidthMax >= pageW * 0.16 &&
-    g2.overlapRatio >= 0.25
+    g2.overlapRatio >= 0.20
   ) {
     const gaps = [];
     for (const band of bodyBands) {
@@ -545,6 +540,57 @@ function detectColumnGutters(bands, pageW, pageH) {
       return [g2.gx];
     }
   }
+
+  return [];
+}
+
+// Detect 2-column or 3-column layout across body segments.
+// Also checks narrow-segment sub-regions so pages mixing a full-width table/box with 2- or 3-column prose still detect columns.
+function detectColumnGutters(bands, pageW, pageH) {
+  const bodyBands = bands.filter((b) => b.y > pageH * 0.055 && b.y < pageH * 0.945);
+  if (bodyBands.length < 5) return [];
+
+  const whole = detectColumnGuttersInSubset(bodyBands, pageW);
+  if (whole.length === 2) return whole;
+
+  const findInNarrowRegions = (maxSegWidthRatio, wantCols) => {
+    const isWide = (b) => b.segments.some((s) => s.x1 - s.x0 > pageW * maxSegWidthRatio);
+    let bestG = [];
+    let bestLen = 0;
+    let cur = [];
+
+    const flush = () => {
+      if (cur.length >= 5) {
+        const g = detectColumnGuttersInSubset(cur, pageW);
+        if (g.length === wantCols - 1 && cur.length > bestLen) {
+          bestG = g;
+          bestLen = cur.length;
+        }
+      }
+      cur = [];
+    };
+
+    for (const b of bodyBands) {
+      if (isWide(b)) flush();
+      else cur.push(b);
+    }
+    flush();
+    if (bestG.length) return bestG;
+
+    const allNarrow = bodyBands.filter((b) => !isWide(b));
+    if (allNarrow.length >= 6) {
+      const g = detectColumnGuttersInSubset(allNarrow, pageW);
+      if (g.length === wantCols - 1) return g;
+    }
+    return [];
+  };
+
+  // Prefer 3-column layout if narrow-segment regions clearly have 3 columns (even if a wide table crossed one gutter)
+  const g3 = findInNarrowRegions(0.36, 3);
+  if (g3.length === 2) return g3;
+  if (whole.length) return whole;
+  const g2 = findInNarrowRegions(0.50, 2);
+  if (g2.length) return g2;
 
   return [];
 }

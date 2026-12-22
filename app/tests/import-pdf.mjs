@@ -972,6 +972,27 @@ try {
     ].map((g) => ({ ...g, x1: g.x + 5.5, width: 5.5, y: 120, height: 12, fontName: 'f1', dir: 'rtl' }));
     const rtlLine = buildLineFromItems(visualGlyphs, new Map(), 1, 0, [0, 612]);
     assert.equal(rtlLine.text, 'وقرأ كتابا جديدا', `Arabic RTL line came out wrong: ${rtlLine.text}`);
+
+    // 10e. Mixed page: wide 2-col table occupying top 60% + 3-column prose in bottom 40% (IRS p501 p.5/p.12 pattern)
+    const mixedOps = [];
+    for (let i = 0; i < 12; i++) {
+      // Wide table rows spanning across column 2 and column 3 (x=42..550)
+      mixedOps.push({ text: `Table row ${i} spanning across the full width of the page for filing rules and thresholds`, x: 42, yTop: 60 + i * 28, size: 9 });
+    }
+    for (let i = 0; i < 8; i++) {
+      mixedOps.push({ text: `LeftCol line ${i} alpha`, x: 42, yTop: 460 + i * 14, size: 8 });
+      mixedOps.push({ text: `MidCol line ${i} beta`, x: 222, yTop: 463 + i * 14, size: 8 });
+      mixedOps.push({ text: `RightCol line ${i} gamma`, x: 402, yTop: 460 + i * 14, size: 8 });
+    }
+    const mixedPdf = buildPdf({ info: { title: 'Mixed Table and Three Columns' }, pages: [{ ops: mixedOps }] });
+    const mixedRes = await importPdfBuffer(tmpDir, mixedPdf, 'mixed-table-3col.pdf');
+    const mixedCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', mixedRes.work.id, 'text', '001.json'), 'utf8'));
+    const mixedText = mixedCh.blocks.map((b) => b.text).join('\n');
+    const lEnd = mixedText.indexOf('LeftCol line 7');
+    const mStart = mixedText.indexOf('MidCol line 0');
+    const mEnd = mixedText.indexOf('MidCol line 7');
+    const rStart = mixedText.indexOf('RightCol line 0');
+    assert.ok(lEnd > 0 && mStart > lEnd && mEnd > mStart && rStart > mEnd, `Mixed table + 3-col interleaved: ${mixedText}`);
   });
 } finally {
   closeArchiveIndex(tmpDir);
