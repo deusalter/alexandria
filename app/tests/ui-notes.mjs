@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
-import { createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -27,9 +27,11 @@ try {
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
-  must((await fetch(`${srv.baseUrl}/api/notes/tree`)).ok, 'the folders cannot be read');
+  must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
   browser = await launchBrowser();
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`).then(() => page.reload());
@@ -81,7 +83,7 @@ try {
 
   await runner.check('the headings of a long note unfold in the column, and what was written last is on the first page', async () => {
     put('Garden/Long.md', '# Long\n\n## One\n\nA.\n\n## Two\n\nB.\n\n## Three\n\nC.\n');
-    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`);
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await at('/n/Garden/Long.md');
     await page.waitForSelector('.nc-heads');
     must((await page.locator('.nc-heads button').allTextContents()).join() === 'One,Two,Three', 'the headings are not those');
@@ -183,6 +185,22 @@ try {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await open('Garden/Planting plan.md');
+  });
+
+  await runner.check('a picture is shown, and a file that is neither is saved as a copy', async () => {
+    const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    put('Garden/dot.png', Buffer.from(dot, 'base64'));
+    put('Garden/plan.pdf', '%PDF-1.4');
+    put('Garden/Seen.md', '![[dot.png]]\n\n![x](javascript:window.ran=1) [half](100%.md)\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Seen.md');
+    await page.waitForFunction(() => document.querySelector('.sheet img')?.naturalWidth === 1);
+    must(!(await page.locator('.sheet a[href^=javascript]').count()), 'an address that runs is a link');
+    await at('/n/Garden/dot.png');
+    await page.waitForFunction(() => document.querySelector('.ns-file img')?.naturalWidth === 1);
+    await at('/n/Garden/plan.pdf');
+    const [got] = await Promise.all([page.waitForEvent('download'), page.click('text=Save a copy')]);
+    must(got.suggestedFilename() === 'plan.pdf', got.suggestedFilename());
   });
 
   await runner.check('a file that is not plain text is never opened for writing', async () => {
