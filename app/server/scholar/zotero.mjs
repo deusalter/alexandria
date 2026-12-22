@@ -535,6 +535,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
     // Read and validate replacement attachment files BEFORE touching any existing attachments on disk.
     const loadedAttachments = [];
     const usedNames = new Set();
+    const missingNames = new Set();
 
     for (const att of rawAttachments) {
       const rel = normalizeRelativeAttachmentPath(att.path);
@@ -548,10 +549,12 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
         buf = await readAttachmentFn(rel);
       } catch (err) {
         warnings.push(`Could not read attachment "${rel}" for "${saved.id}": ${err?.message || err}`);
+        missingNames.add(sanitizeAttachmentFilename(rel).toLowerCase());
         continue;
       }
       if (!buf) {
         warnings.push(`Attachment "${rel}" referenced by "${saved.id}" was not found in the export.`);
+        missingNames.add(sanitizeAttachmentFilename(rel).toLowerCase());
         continue;
       }
       if (buf.length > MAX_SINGLE_FILE_BYTES) {
@@ -576,6 +579,26 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
     }
 
     if (loadedAttachments.length > 0) {
+      // On partial overwrite, retain any previously saved attachment whose replacement file was missing.
+      if (replacedId && missingNames.size > 0 && Array.isArray(saved['x-alexandria']?.attachments)) {
+        for (const prevAtt of saved['x-alexandria'].attachments) {
+          const prevName = prevAtt?.filename;
+          if (!prevName || usedNames.has(prevName) || !missingNames.has(prevName.toLowerCase())) continue;
+          const prevPath = safeResolve(archiveDir, 'scholar', 'files', saved.id, prevName);
+          try {
+            const prevBuf = await fs.readFile(prevPath);
+            usedNames.add(prevName);
+            loadedAttachments.push({
+              filename: prevName,
+              buf: prevBuf,
+              att: { mimeType: prevAtt.mimeType, ...(prevAtt.title ? { title: prevAtt.title } : {}) },
+            });
+          } catch {
+            // Skip if missing on disk
+          }
+        }
+      }
+
       if (replacedId) {
         const oldFilesDir = safeResolve(archiveDir, 'scholar', 'files', saved.id);
         if (await pathExists(oldFilesDir)) {
