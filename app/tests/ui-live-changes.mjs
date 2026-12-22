@@ -112,6 +112,47 @@ try {
     await marks(2);
   });
 
+  await check('what you write in the Studio is there when you come back to it, whatever came from elsewhere meanwhile', async () => {
+    const { manuscript } = await send('POST', '/api/manuscripts', { title: 'Salt', kind: 'novel' }), put = (n, text) => send('PUT', `/api/manuscripts/${manuscript.id}/chapters/${n}`, { title: 'Chapter ' + n, text });
+    await put('01', 'The tide was out.'); await put('02', 'The second day.');
+    const first = manuscript.id + '/01', second = manuscript.id + '/02', words = page.locator('#main textarea:not(.live-ch-title)');
+    const open = async (id, title) => { await page.evaluate(to => { location.hash = '#studio/' + to; }, id); await page.waitForFunction(t => document.querySelector('.live-ch-title')?.value === t, title); };
+    const dir = path.join(srv.archiveDir, 'manuscripts', manuscript.id), kept = () => fs.readdirSync(dir, { recursive: true }).filter(f => /01\.md$/.test(f)).map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join();
+    const onDisk = async text => { try { await waitForCondition(() => kept().includes(text), ''); } catch { throw new Error(`The archive never had "${text}", but: ${kept()}`); } };
+    const other = n => elsewhere(() => send('POST', '/api/memory', { title: 'Meanwhile ' + n, body: 'Words.' }));
+    await start('#studio/' + first);
+    await words.waitFor();
+    await other(1);
+    await words.press('End'); await words.pressSequentially(' Nobody came.');
+    await onDisk('Nobody came');
+    await page.waitForFunction(() => /^Saved$/.test(document.querySelector('.is-saved')?.textContent || ''));
+    await open(second, 'Chapter 02'); await open(first, 'Chapter 01'); // nothing else was read since you wrote
+    equal(await words.inputValue(), 'The tide was out. Nobody came.', 'What you wrote, at once');
+    await other(2);
+    await elsewhere(() => put('02', 'The second day, told by another hand.'));
+    await open(second, 'Chapter 02');
+    equal(await words.inputValue(), 'The second day, told by another hand.', 'The other chapter');
+    await open(first, 'Chapter 01');
+    equal(await words.inputValue(), 'The tide was out. Nobody came.', 'What you wrote');
+    // Leaving before the server has your last words, while something else is read.
+    let hold = true;
+    await page.route('**/chapters/01', async r => { while (hold) await new Promise(done => setTimeout(done, 50)); await r.continue(); });
+    await words.press('End'); await words.pressSequentially(' Then a boat.');
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForSelector('.page.library');
+    await other(3);
+    await open(first, 'Chapter 01');
+    equal(await words.inputValue(), 'The tide was out. Nobody came. Then a boat.', 'Your last words, still on their way');
+    hold = false;
+    await onDisk('Then a boat');
+    await page.unroute('**/chapters/01');
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForSelector('.page.library');
+    await other(4);
+    await open(first, 'Chapter 01');
+    equal(await words.inputValue(), 'The tide was out. Nobody came. Then a boat.', 'Your last words, once saved');
+  });
+
   await check('an objection you are writing in Discoveries stays, and what became of the others is there after it', async () => {
     const node = n => ({ ref: `${one}:${n}`, quote: 'twelve fathoms' });
     for (const n of [1, 2]) await saveDiscovery(srv.archiveDir, { agent: 'claude', kind: 'resonance', title: 'Thought ' + n, thesis: 'What joins them.', explanation: 'Because.', wrongIf: 'If not.', strength: n / 10, nodes: [node(n), node(n + 5)] });

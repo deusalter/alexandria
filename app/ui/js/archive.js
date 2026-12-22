@@ -87,7 +87,8 @@ export function known(id) {
 }
 
 // ---------- reading it again ----------
-let writes = 0;                  // notes changed here
+let writes = 0;                  // notes and chapters changed here
+const onTheirWay = new Map();    // chapters whose last words the server has not confirmed yet: id → what was written
 let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
 
 /** Reads the archive again into the same A, so everything holding A sees what is new.
@@ -135,8 +136,21 @@ async function readAgain(changes, unless) {
     else Object.defineProperty(A, key, descs[key]);
   }
   window.ALEXANDRIA = A;
+  for (const [id, words] of onTheirWay) Object.assign(A.get(id) || {}, words); // what came back may be older than these
   emit('archive:changed', { changes });
   return A;
+}
+
+/** Puts the words you wrote in a chapter into A, so that nothing opens it with older ones. saved: the server has them;
+    else they are put back after every reading, until chapterSaved is told of the same words. */
+export function putChapter(id, words, { saved = false } = {}) {
+  writes++;
+  if (saved) onTheirWay.delete(id); else onTheirWay.set(id, words);
+  Object.assign(A.get(id) || {}, words);
+}
+export function chapterSaved(id, words) {
+  writes++; // a reading under way began before they were there
+  if (onTheirWay.get(id) === words) onTheirWay.delete(id);
 }
 
 /** Puts a note the server has just written, or with null takes one it has removed, without reading the archive again. */

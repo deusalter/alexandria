@@ -1,6 +1,6 @@
 /* Studio: your manuscripts, saved as you write. Your words are backed up in this window before every save,
    and offered back if a save never reached the archive. */
-import { A, WINDOW, api, defaultChapter, firstChapterOf, refresh } from '../archive.js';
+import { A, WINDOW, api, chapterSaved, defaultChapter, firstChapterOf, putChapter, refresh } from '../archive.js';
 import { openAsk } from '../ask.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
@@ -536,6 +536,14 @@ export function mount(main, r, ctx) {
     }
   }
 
+  // The archive may have been read again since this page was drawn: then A holds another object for this chapter.
+  let left = null; // your last words, when you left before the server had them
+  function took(words, opts) {
+    Object.assign(ch, words);
+    putChapter(ch.id, words, opts);
+    for (const m of new Set([ms, A.get(ms.id)])) if (m && Array.isArray(m.chapters)) m.words = m.chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0);
+  }
+
   async function saveNow(reason) {
     clearTimeout(saveTimer);
     saveTimer = null;
@@ -565,19 +573,13 @@ export function mount(main, r, ctx) {
       const res = await api('PUT', chapterUrl(ms, chN), { title: snapTitle, text: snapText });
       saving = false;
       inFlightVersion = -1;
-      if (tornDown) { confirmed(ch.id, snapRawTitle, snapText); return; }
+      if (tornDown) { confirmed(ch.id, snapRawTitle, snapText); if (editVersion === snapVersion) chapterSaved(ch.id, left); return; }
 
       if (editVersion === snapVersion && !saveQueued) {
         // Update in-memory corpus object without re-rendering or moving cursor
         const savedTitle = (res && res.chapter && res.chapter.title) || snapTitle;
         const savedWords = (res && typeof res.words === 'number') ? res.words : countWords(snapText);
-        ch.title = savedTitle;
-        ch.text = splitParagraphs(snapText);
-        ch.hasFullText = true;
-        ch.words = savedWords;
-        if (Array.isArray(ms.chapters)) {
-          ms.words = ms.chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0);
-        }
+        took({ title: savedTitle, text: splitParagraphs(snapText), hasFullText: true, words: savedWords }, { saved: true });
         if (chLinkTitleById[ch.id]) {
           chLinkTitleById[ch.id].textContent = savedTitle;
         }
@@ -639,10 +641,7 @@ export function mount(main, r, ctx) {
     unconfirmed.add(ch.id);
 
     // Optimistically update in-memory chapter so immediate navigation keeps latest words
-    ch.title = snapTitle;
-    ch.text = splitParagraphs(snapText);
-    ch.hasFullText = true;
-    ch.words = countWords(snapText);
+    took(left = { title: snapTitle, text: splitParagraphs(snapText), hasFullText: true, words: countWords(snapText) });
     emit('archive:changed', { changes: [{ kind: 'chapter', action: 'change', id: ch.id }] });
 
     // Skip duplicate PUT if the exact same version is already in flight
@@ -657,7 +656,7 @@ export function mount(main, r, ctx) {
         keepalive: payload.length <= 60000,
         cache: 'no-store',
       }).then(res => {
-        if (res.ok) confirmed(ch.id, snapRawTitle, snapText);
+        if (res.ok) { confirmed(ch.id, snapRawTitle, snapText); chapterSaved(ch.id, left); }
       }).catch(() => {});
     } catch (e) {}
   }

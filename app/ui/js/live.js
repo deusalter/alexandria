@@ -20,11 +20,11 @@ let timer = null, revision = null, reached = false; // reached: the server is th
 function busy() {
   if (askOpen() || searching()) return true;
   const { surface } = state.route;
-  if (surface === 'studio') return false; // it holds what you are writing, and is never drawn again from here
+  if (surface === 'studio') return false; // it is never drawn again from here, and its words are safe from a reading (putChapter)
   if (surface === 'graph') return true;   // it would begin again from nothing: it is drawn afresh when you come back
   const sel = getSelection();
   return !!(sel && !sel.isCollapsed)
-    || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, [role=menu]:not([hidden]), #main .menu-list')
+    || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
     || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility());
 }
 /** Shows what came. Discoveries and Agents' memory have seen to themselves when the archive was read, and the Reader
