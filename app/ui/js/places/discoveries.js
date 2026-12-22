@@ -398,7 +398,7 @@ function one(page, d) {
               h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
             ),
           ),
-          answering?.id === d.id
+          answering?.id === d.id && answering.text
             ? h(
                 'div',
                 { class: 'th-answer mk-agent', 'data-agent': d.agent, 'aria-live': 'polite' },
