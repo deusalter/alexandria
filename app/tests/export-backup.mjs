@@ -1413,7 +1413,8 @@ try {
     })();
 
     try {
-      for (let i = 0; i < 4; i++) {
+      // On a fast machine four rounds can be over before the first write: go on until some fell in between.
+      for (let i = 0; i < 4 || (tick < 4 && i < 400); i++) {
         const memBk = await createArchiveBackup(liveArch);
         const memInspect = await inspectBackup(memBk.buffer);
         assert.equal(memInspect.ok, true);
@@ -1426,7 +1427,7 @@ try {
       stop = true;
       await hammer;
     }
-    assert.ok(tick >= 2, 'Expected concurrent state writes during backup');
+    assert.ok(tick >= 4, 'Expected concurrent state writes during backup');
   });
 
   await check('interrupted mid-step-4 rollback recovers cleanly without sweeping already-restored files into interrupted-restore', async () => {
