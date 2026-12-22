@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
+import { readJsonBody, readRawBody } from '../server/http.mjs';
 import { startServer } from '../server/index.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -604,6 +607,64 @@ async function run() {
       assert.equal(stateRes.status, 200);
       assert.equal(stateRes.json?.state?.theme, 'mordant', 'State theme lost after restart');
       assert.equal(stateRes.json?.state?.lastPlace, '#library', 'State lastPlace lost after restart');
+    });
+
+    // 14. Aborted or truncated mutation body settles cleanly, writes nothing, and never deadlocks server shutdown
+    await check('aborted or half-sent mutation leaves disk untouched and srv.close() returns quickly', async () => {
+      for (const reader of [readRawBody, readJsonBody]) {
+        const alreadyDead = Object.assign(new EventEmitter(), { headers: {}, aborted: false, destroyed: true, complete: false, readableEnded: false });
+        await assert.rejects(() => reader(alreadyDead), (e) => e && e.statusCode === 400);
+
+        const destroyedComplete = Object.assign(new EventEmitter(), { headers: {}, aborted: false, destroyed: true, complete: true, readableEnded: false });
+        await assert.rejects(() => reader(destroyedComplete), (e) => e && e.statusCode === 400);
+
+        const closesMidBody = Object.assign(new EventEmitter(), { headers: { 'content-length': '64' }, aborted: false, destroyed: false, complete: false, readableEnded: false });
+        const pending = reader(closesMidBody);
+        closesMidBody.emit('data', Buffer.from('{"partial":'));
+        closesMidBody.emit('close');
+        await assert.rejects(() => pending, (e) => e && e.statusCode === 400);
+      }
+
+      const statePath = path.join(tmpArchive, 'state.json');
+      const beforeDisk = await fs.readFile(statePath, 'utf8');
+
+      // Case A: client cuts off a PUT /api/state mid-body; nothing on disk changes.
+      const cutSock = await new Promise((resolve, reject) => {
+        const s = net.connect({ host: '127.0.0.1', port: srv.port }, () => resolve(s));
+        s.on('error', reject);
+      });
+      cutSock.on('error', () => {});
+      cutSock.write(
+        `PUT /api/state HTTP/1.1\r\nHost: 127.0.0.1:${srv.port}\r\nX-Alexandria-Token: ${srv.token}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"state":{"theme":"cut-off"}`
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      cutSock.destroy();
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(await fs.readFile(statePath, 'utf8'), beforeDisk, 'Cut-off PUT modified state.json on disk');
+
+      // Case B: hold a half-sent PUT /api/state open while closing the server;
+      // srv.close() must return within 2 s and leave state.json untouched.
+      const openSock = await new Promise((resolve, reject) => {
+        const s = net.connect({ host: '127.0.0.1', port: srv.port }, () => resolve(s));
+        s.on('error', reject);
+      });
+      openSock.on('error', () => {});
+      openSock.write(
+        `PUT /api/state HTTP/1.1\r\nHost: 127.0.0.1:${srv.port}\r\nX-Alexandria-Token: ${srv.token}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"state":{"theme":"half-sent"}`
+      );
+      await new Promise((r) => setTimeout(r, 60));
+
+      const t0 = performance.now();
+      const closed = await Promise.race([
+        srv.close().then(() => 'closed'),
+        new Promise((r) => setTimeout(() => r('timeout'), 4000)),
+      ]);
+      const closeMs = performance.now() - t0;
+      openSock.destroy();
+      srv = null;
+      assert.equal(closed, 'closed', 'srv.close() deadlocked waiting on a half-sent mutation request');
+      assert.ok(closeMs < 2000, `srv.close() took ${Math.round(closeMs)} ms with a half-sent request open (expected < 2000 ms)`);
+      assert.equal(await fs.readFile(statePath, 'utf8'), beforeDisk, 'Half-sent PUT during srv.close() modified state.json on disk');
     });
   } finally {
     if (srv) {
