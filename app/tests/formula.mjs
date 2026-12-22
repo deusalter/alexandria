@@ -175,6 +175,9 @@ test('a short formula never becomes a long shader', () => {
       (chosen = `(${chosen} ? age : one)`));
   for (const text of [ramp, held, chosen]) assert.ok(glsl(read(text), PLACES, NAMES).length < 60 * text.length, text.slice(0, 40));
   refused(`ramp(age${', #000000'.repeat(17)})`, /at most 16 colours/);
+  refused(`max(age${', one'.repeat(17)})`, /at most 16 numbers/);
+  refused('age' + ' + one'.repeat(60), /too long a chain/);
+  refused('-'.repeat(900) + 'age', /too long a chain/);
 });
 
 test('whatever is sent, it is read or refused in words', () => {

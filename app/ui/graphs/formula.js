@@ -11,7 +11,7 @@
 
      read(text)                          the tree; throws a FormulaError that says what is wrong and where
      check(tree, names)                  { kind, cost, beat }; names: { age: 'number', ember: 'colour' }
-     glsl(tree, names)                   the same in GLSL; names: { age: 'facts.x' }. GLSL is what it calls
+     glsl(tree, names, kinds)            the same in GLSL; names: { age: 'facts.x' }, kinds: as for check. GLSL is what it calls
      value(tree, names)                  the same as a number or [L, a, b]; names: { age: 0.4 } */
 
 export class FormulaError extends Error {}
@@ -22,7 +22,8 @@ const wrong = (text, at) => {
 /* ---- reading ---- */
 const TOKEN =
   /\s*(?:(\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|(#[0-9a-fA-F]{6}\b)|([A-Za-z_]\w*)|(<=|>=|==|!=|[-+*/%^()?:,<>]))/y;
-const LONGEST = 1200;
+const LONGEST = 1200,
+  DEEPEST = 60; // a browser refuses a shader whose brackets go 256 deep, and a level here may be two or three there
 
 /** The tree of a formula: ['number', 2], ['colour', '#ff8800'], ['name', 'age'], or [function, ...parts]. */
 export function read(text) {
@@ -49,7 +50,7 @@ export function read(text) {
     return tree;
   };
   const choice = () => {
-    if (++deep > 40) wrong('It is nested too deep');
+    if (++deep > DEEPEST) wrong('It is nested too deep');
     const tree = either();
     let whole = tree;
     if (sign('?')) {
@@ -105,7 +106,11 @@ export function read(text) {
   const tree = choice();
   if (i < tokens.length)
     wrong(`“${tokens[i].number || tokens[i].colour || tokens[i].name || tokens[i].sign}” is not expected here`, tokens[i].at);
+  if (depth(tree) > DEEPEST) wrong(`It is nested too deep, or too long a chain of signs: at most ${DEEPEST}, one within the other`);
   return tree;
+}
+function depth(tree) {
+  return 1 + tree.slice(1).reduce((most, part) => (Array.isArray(part) ? Math.max(most, depth(part)) : most), 0);
 }
 
 /* ---- colours ---- */
@@ -397,7 +402,7 @@ function shape(name, takes, given) {
     if (m[2] === '*') while (want.length < given.length) want.push(m[1]);
     else if (m[2] !== '?' || want.length < given.length) want.push(m[1]);
   }
-  if (given.length > MOST_COLOURS + 1 && takes.startsWith('nc')) wrong(`${name} takes at most ${MOST_COLOURS} colours`);
+  if (given.length > MOST_COLOURS + 1) wrong(`${name} takes at most ${MOST_COLOURS} ${takes.includes('c') ? 'colours' : 'numbers'}`);
   if (want.length !== given.length) wrong(`${name} takes ${want.length} parts, not ${given.length}`);
   const same = want.map((w, i) => w === 's' && given[i]).filter(Boolean);
   if (same.length && same.some(k => k !== same[0])) wrong(`${name} needs two numbers or two colours`);

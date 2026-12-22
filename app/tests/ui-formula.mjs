@@ -13,6 +13,9 @@ const FORMULAS = [
   ...'noise(age * 7, ties * 5, 1.3)|noise(age * 40 - 20, 3)|clouds(age * 3, ties * 3, 0.2)|random(age)|1 / (age - 0.5)|1 % 0'.split('|'),
   ...'lightness(light(red, age))|age == ties|mix(2, 5, age)'.split('|'),
   ...'red|mix(red, blue, age)|ramp(age, red, #ffffff, blue, #000000)|pick(age * 9, red, #ffffff, blue)|lch(age, 0.2, ties)'.split('|'),
+  'age' + ' + ties * 0.1'.repeat(58), // as deep as it may be
+  `ramp(age${', red, blue'.repeat(8)})`,
+  `pick(age * 40${', red, #ffffff, blue, #808080'.repeat(4)})`,
   ...'light(red, age)|colourful(blue, age * 2)|red * age|blue / (0.5 + age)|red * 0.4 + blue * 0.4|age > 0.5 ? red : blue'.split('|'),
 ];
 const runner = createRunner();
