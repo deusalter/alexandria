@@ -910,7 +910,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       let overflowBlocks = null;
 
       for (let bi = 0; bi < blocks.length; bi++) {
-        const blk = blocks[bi];
+        let blk = blocks[bi];
         // Normalize plain footnote <p> to participate in splitParagraphToFit if needed
         itemEl.appendChild(blk);
         if (blk.getBoundingClientRect().bottom <= maxBottom + 0.5) {
@@ -918,27 +918,41 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           continue;
         }
 
-        // Block exceeds maxBottom: try splitting cleanly (paragraphs, quotes, lists, verse, code)
+        // Block exceeds maxBottom: snapshot before mutating so a rejected split can never lose split.restEl.
+        const beforeBlk = blk.cloneNode(true);
         const isFirstBlockInBox = placedItems.length === 0 && keptBlocks.length === 0;
-        let split = { action: 'moveAll' };
-        if (blk.tagName === 'P') {
-          const pLines = getLineRects(blk).length;
-          const minW = pLines >= 3 ? 2 : 1;
-          split = splitParagraphToFit(blk, maxBottom, isFirstBlockInBox ? 1 : 2, minW, 'fn-cont-para');
-        } else {
-          split = splitBlockToFit(blk, maxBottom, isFirstBlockInBox);
+        const attemptSplit = (targetEl, limitBottom) => {
+          if (targetEl.tagName === 'P') {
+            const pLines = getLineRects(targetEl).length;
+            const minW = pLines >= 3 ? 2 : 1;
+            return splitParagraphToFit(targetEl, limitBottom, isFirstBlockInBox ? 1 : 2, minW, 'fn-cont-para');
+          }
+          return splitBlockToFit(targetEl, limitBottom, isFirstBlockInBox);
+        };
+
+        let split = attemptSplit(blk, maxBottom);
+        if (split.action === 'split' && blk.getBoundingClientRect().bottom > maxBottom + 1.5) {
+          // Box height (descenders/line-box) exceeded inline line rects by a few px:
+          // retry once from the unsplit snapshot with the measured overshoot subtracted.
+          const overshoot = blk.getBoundingClientRect().bottom - maxBottom;
+          const retryEl = beforeBlk.cloneNode(true);
+          itemEl.replaceChild(retryEl, blk);
+          blk = retryEl;
+          split = attemptSplit(blk, maxBottom - overshoot - 1);
         }
 
         if (split.action === 'split' && blk.getBoundingClientRect().bottom <= maxBottom + 1.5) {
           keptBlocks.push(blk.cloneNode(true));
           overflowBlocks = [split.restEl, ...blocks.slice(bi + 1)];
         } else if (isFirstBlockInBox && allowForceUnsplittable) {
-          // On a fresh footnote-only page, keep an indivisible block so we always make forward progress and never lose text.
-          keptBlocks.push(blk.cloneNode(true));
+          // On a fresh footnote-only page, keep the full unsplit block so we always make forward progress and never lose text.
+          const restored = beforeBlk.cloneNode(true);
+          itemEl.replaceChild(restored, blk);
+          keptBlocks.push(restored.cloneNode(true));
           overflowBlocks = blocks.slice(bi + 1);
         } else {
           itemEl.removeChild(blk);
-          overflowBlocks = blocks.slice(bi);
+          overflowBlocks = [beforeBlk, ...blocks.slice(bi + 1)];
         }
         break;
       }

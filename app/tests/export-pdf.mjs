@@ -382,6 +382,22 @@ try {
         minFnWords: 500,
         maxPages: 8,
       },
+      {
+        id: 'ms-fn-newsreader',
+        trimSize: '6x9',
+        more: { font: 'Newsreader' },
+        md: [
+          S.repeat(5).trim(),
+          S.repeat(5).trim(),
+          S.repeat(5).trim(),
+          `${S.repeat(5).trim()}[^1]`,
+          S.repeat(5).trim(),
+          `[^1]: ${Array.from({ length: 600 }, (_, i) => `n${String(i).padStart(3, '0')}`).join(' ')}`,
+        ].join('\n\n'),
+        minBodyWords: 580,
+        minFnWords: 600,
+        maxPages: 8,
+      },
     ];
 
     for (const rc of regCases) {
