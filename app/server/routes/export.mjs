@@ -25,6 +25,7 @@ import {
 import {
   MAX_BACKUP_UNCOMPRESSED_BYTES,
   createArchiveBackup,
+  inspectBackup,
   restoreArchiveBackup,
   recoverInterruptedRestore,
   getBackupSettings,
@@ -552,6 +553,18 @@ export const routes = [
       const listAll = query.get('all') === 'true' || query.get('all') === '1';
       const backups = await listBackups(folder, listAll ? {} : { archiveDir });
       sendJson(res, 200, { folder, backups });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/backup/inspect',
+    async handler(req, res, { archiveDir, query, httpError, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      const { folder } = await getBackupSettings(archiveDir), file = query.get('file') || '';
+      const found = folder && (await listBackups(folder, { archiveDir })).find((b) => b.filename === file);
+      if (!found) throw httpError(404, 'That backup is not in the folder any more.');
+      const { manifest } = await inspectBackup(found.path);
+      sendJson(res, 200, { counts: manifest.counts, createdAt: manifest.createdAt });
     },
   },
   {

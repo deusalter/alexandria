@@ -146,6 +146,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/backup` | `{ save?: boolean, destDir?, includeTrash?, thin?: boolean }` (optional) | `.zip` binary download, or `{ ok, path, filename, size, fileCount, totalBytes, manifest, thinned? }` when saving to a folder |
 | `GET /api/backup/settings`, `PUT /api/backup/settings` | `{ enabled?, folder?, keepDaily?, keepWeekly?, keepMonthly?, runNow? }` | `{ settings, interruptedRestore? }` (stored locally in `backup-settings.json`, excluded from backups) |
 | `GET /api/backup/list` | optional `?dir=<folder>` | `{ folder, backups }` |
+| `GET /api/backup/inspect?file=<filename>` | | `{ counts, createdAt }` of one backup in the chosen folder |
 | `POST /api/backup/restore` | raw `.zip` upload or `{ path }` | `{ ok, restoredFiles, preservedAt, manifest }` (verifies checksums first and preserves prior archive under `.trash/pre-restore-.../`) |
 | `POST /api/backup/recover` | | `{ recovered, restoredFrom?, movedInterruptedTo?, restoredEntries? }` |
 | `GET /api/sources`, `GET /api/styles`, `POST /api/works/:id/source` | optional `?q=` | Studio shortcuts: picker rows `[{ id, key, title, author, year, type, workId }]`, styles `[{ id, name, class, builtin }]`, and `{ source, created }` for a Library book |
