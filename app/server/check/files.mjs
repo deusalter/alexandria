@@ -59,12 +59,13 @@ export async function weighUnfinished(file, { synced = false, ageMs = UNFINISHED
   const target = path.join(path.dirname(file), match[1]);
   const out = { file, target, stat, pid: Number(match[2]) };
   if (ageMs > 0 && now - stat.mtimeMs < ageMs) return { ...out, kind: 'young' };
-  if (isOnlineOnly(stat, synced)) return { ...out, kind: 'away' };
   const there = await statOrNull(target);
   if (stat.size === 0) return { ...out, kind: 'spare' };
   if (!there) return { ...out, kind: 'alone' };
-  if (!there.isFile() || isOnlineOnly(there, synced)) return { ...out, kind: 'away' };
+  if (!there.isFile()) return { ...out, kind: 'away' };
+  // A size is known without opening; only two of the same size have to be read, and only if both are here.
   if (there.size === stat.size) {
+    if (isOnlineOnly(stat, synced) || isOnlineOnly(there, synced)) return { ...out, kind: 'away' };
     const [a, b] = await Promise.all([fs.readFile(file), fs.readFile(target)]);
     if (a.equals(b)) return { ...out, kind: 'spare' };
   }

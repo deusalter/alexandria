@@ -12,10 +12,12 @@ import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, processIsGone, statOrNull,
 
 export const STATE_REL = ['.alexandria', 'check.json'];
 const RESTORE_MARKER = ['.trash', '.restore-in-progress.json'];
+// Where an unfinished save goes when you set it aside. Nothing in the app reads this folder.
+export const UNFINISHED_DIR = 'unfinished';
 const MOST_BYTES = 32 * 1024 * 1024;
 const RETRY_MS = 4000;
 const ARRIVING_MS = 10 * 60 * 1000;
-const SKIP_TOP = new Set(['.alexandria', '.trash', 'history']);
+const SKIP_TOP = new Set(['.alexandria', '.trash', 'history', UNFINISHED_DIR]);
 const TEXT = new Set(['.md', '.markdown', '.txt']);
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
 const BLANK = Buffer.alloc(4);
@@ -29,7 +31,7 @@ export const KINDS = {
   part: { rank: 2, problem: 'Part of it cannot be read.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
   empty: { rank: 2, problem: 'It is empty.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
   blank: { rank: 2, problem: 'Part of it is blank, as if the writing stopped.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  differs: { rank: 3, problem: 'A second version of it was never finished saving.', fix: { kind: 'keep', label: 'Keep both' } },
+  differs: { rank: 3, problem: 'A second version of it was never finished saving.', fix: { kind: 'keep', label: 'Set it aside' } },
 };
 
 export const byRisk = (a, b) => KINDS[a.code].rank - KINDS[b.code].rank || a.file.localeCompare(b.file);
@@ -100,16 +102,21 @@ export function databaseIsSound(file) {
   }
 }
 
-async function checkCaches(base, databases) {
+async function checkCaches(base, databases, inCloud) {
   const bad = { databases: [], files: [] };
   const sound = [];
+  // A cache that is only in the cloud is left there: asking it anything would fetch it.
+  const here = async (file) => {
+    const stat = await statOrNull(file);
+    return Boolean(stat) && !isOnlineOnly(stat, inCloud);
+  };
   for (const file of databases) {
-    if (!(await statOrNull(file))) continue;
+    if (!(await here(file))) continue;
     (databaseIsSound(file) ? sound : bad.databases).push(file);
   }
   for (const name of CACHES) {
     const file = path.join(base, '.alexandria', name);
-    if (!(await statOrNull(file))) continue;
+    if (!(await here(file))) continue;
     try {
       JSON.parse(await fs.readFile(file, 'utf8'));
       sound.push(file);
@@ -202,7 +209,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   const since = new Map(before.items.map((i) => [i.id, i.since]));
   const items = found.map((i) => ({ ...i, since: since.get(i.id) || new Date(now).toISOString() })).sort(byRisk);
 
-  const caches = full ? await checkCaches(base, databases) : { databases: [], files: [] };
+  const caches = full ? await checkCaches(base, databases, inCloud) : { databases: [], files: [] };
   const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items };
   await writeState(base, state);
   return { items, fullAt: state.fullAt, checkedAt: now, changed: items.map((i) => i.id).join() !== before.items.map((i) => i.id).join(), caches };
