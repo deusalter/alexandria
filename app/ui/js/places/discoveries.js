@@ -73,7 +73,20 @@ const lookers = () => {
   const can = known.settings?.supportedAgents;
   return can ? AGENTS.filter(a => can.includes(a)) : AGENTS;
 };
+/** The agents that can answer when you contest their thought. */
+const answerers = () => {
+  const can = known.settings?.answerAgents || known.settings?.supportedAgents;
+  return can ? AGENTS.filter(a => can.includes(a)) : AGENTS;
+};
 const here = () => state.route && state.route.surface === 'discovery';
+const writingHere = () => {
+  const a = document.activeElement;
+  return Boolean(
+    document.querySelector('.th-slip:not([hidden])') ||
+    (a && a.matches && a.matches('.th-slip textarea, .ix-find')) ||
+    document.querySelector('.ix-find')?.value,
+  );
+};
 /* Your notes say nothing when you change them or what agents may read: coming back here, they are looked at again. */
 let away = false;
 on('route', () => (away ||= !here()));
@@ -85,38 +98,104 @@ function comeBack() {
 }
 const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
 on('archive:changed', () => {
-  if (known.items) load().then(() => here() && !(looking && onLook()) && redraw());
+  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw());
 });
 
+const current = d => known.items?.find(x => x.id === d.id) || d;
+let saving = Promise.resolve();
+
 async function answer(d, verdict, reason) {
+  d = current(d);
   const was = { status: d.status, response: d.response };
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   redraw();
+  const req = api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
+  saving = saving.then(() => req).catch(() => {});
   try {
-    const saved = await api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
-    if (saved && saved.discovery) Object.assign(d, saved.discovery);
+    const saved = await req;
+    if (saved && saved.discovery) {
+      Object.assign(d, saved.discovery);
+      const cur = current(d);
+      if (cur !== d) Object.assign(cur, saved.discovery);
+    }
   } catch (e) {
     Object.assign(d, was);
+    const cur = current(d);
+    if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
   if (here()) redraw();
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
-let answering = null;
+let answering = null; // { id, agent, text, ctrl }
+let answerLetGoBy = 0;
 async function hear(d) {
-  answering = d.id;
-  redraw();
-  try {
-    await lookWhenAsked();
-    const said = await api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/answer`, { agent: d.agent });
-    if (said.answer && said.discovery) Object.assign(d, said.discovery);
-    else toast(whyNot(said));
-  } catch (e) {
-    toast(e.data?.reason || e.data?.ceilingReached ? whyNot(e.data) : agentName(d.agent) + ' could not answer. Try again.');
+  d = current(d);
+  if (answering) {
+    if (answering.id !== d.id) toast(agentName(answering.agent) + ' is still answering another discovery.');
+    return;
   }
-  answering = null;
-  if (here()) redraw();
+  const onThis = () => here() && state.route.arg === d.id;
+  const ctrl = new AbortController();
+  const run = (answering = { id: d.id, agent: d.agent, text: '', ctrl });
+  if (onThis()) redraw();
+  try {
+    await saving;
+    await lookWhenAsked();
+    if (answering !== run || ctrl.signal.aborted || current(d).status !== 'contested') return;
+    await askServer(
+      `/api/discoveries/${encodeURIComponent(d.id)}/answer`,
+      { agent: d.agent },
+      {
+        ctrl,
+        otherwise: 'delta',
+        letGoBy: answerLetGoBy,
+        onEvent(kind, data) {
+          if (answering !== run) return true;
+          if (kind === 'delta') {
+            const chunk = typeof data === 'string' ? data : data?.text || '';
+            if (chunk) {
+              run.text += chunk;
+              if (onThis()) {
+                const live = document.querySelector('.th-answer-live');
+                if (live) {
+                  live.textContent = run.text;
+                  const box = live.closest('.th-talk');
+                  if (box) {
+                    box.style.setProperty('--all', box.scrollHeight + 'px');
+                    box.scrollTop = box.scrollHeight;
+                  }
+                } else redraw();
+              }
+            }
+            return false;
+          }
+          if (kind === 'done') {
+            if (data?.answer && data?.discovery) {
+              Object.assign(d, data.discovery);
+              const cur = known.items?.find(x => x.id === d.id);
+              if (cur && cur !== d) Object.assign(cur, data.discovery);
+            } else if (!data?.aborted) toast(whyNot(data || {}));
+            return true;
+          }
+          return false;
+        },
+        onFail(msg) {
+          if (answering === run) toast(msg || agentName(d.agent) + ' could not answer. Try again.');
+        },
+        unfinished() {
+          if (answering === run && !ctrl.signal.aborted) toast(agentName(d.agent) + ' stopped before finishing.');
+        },
+      },
+    );
+  } catch (e) {
+    if (!ctrl.signal.aborted) toast(agentName(d.agent) + ' could not answer. Try again.');
+  }
+  if (answering === run) {
+    answering = null;
+    if (onThis()) redraw();
+  }
 }
 const whyNot = said =>
   said.ceilingReached
@@ -321,8 +400,17 @@ function one(page, d) {
     acts = h(
       'div',
       { class: 'th-acts' },
-      answering === d.id
-        ? h('span', { class: 'th-verdict', role: 'status' }, agentName(d.agent) + ' is answering')
+      answering?.id === d.id
+        ? [
+            h('span', { class: 'th-verdict', role: 'status' }, agentName(d.agent) + ' is answering'),
+            b('Stop', () => {
+              const cur = answering;
+              answering = null;
+              answerLetGoBy = performance.now() + 5000;
+              cur?.ctrl.abort();
+              redraw();
+            }),
+          ]
         : [h('span', { class: 'th-verdict', role: 'status' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
@@ -339,10 +427,17 @@ function one(page, d) {
               h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
             ),
           ),
+          answering?.id === d.id && answering.text
+            ? h(
+                'div',
+                { class: 'th-answer mk-agent', 'data-agent': d.agent, 'aria-live': 'polite' },
+                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, answering.text)),
+              )
+            : null,
         ]
       : null;
   const ask =
-    talk && d.status === 'contested' && !theirs.length && lookers().includes(d.agent) && answering !== d.id
+    talk && d.status === 'contested' && !theirs.length && answerers().includes(d.agent) && answering?.id !== d.id
       ? h(
           'div',
           { class: 'th-acts' },
