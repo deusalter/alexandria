@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { loadArchive } from './archive.mjs';
 import { todayIso, wordCount } from './fs-atomic.mjs';
 import { buildClientGraphSource } from './graph-real.mjs';
+import { getCachedGraph } from './graph-cache.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATH = path.resolve(HERE, 'client-runtime.js');
@@ -265,7 +266,8 @@ function serializeSafeJson(data) {
 export async function buildCorpusScript(archiveDir, opts = {}) {
   const data = await buildCorpusData(archiveDir, opts);
   const runtime = getRuntimeSource();
-  const graphSource = buildClientGraphSource(data);
+  const precomputed = await getCachedGraph(archiveDir, { seed: 1 });
+  const graphSource = buildClientGraphSource(data, { precomputed });
   const json = serializeSafeJson(data);
 
   return `(function (root) {

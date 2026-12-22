@@ -55,6 +55,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/texts/:id` | | One chapter in full: metadata, `blocks`, `footnotes`, `annotations` on that chapter, and `prevId`/`nextId`. |
 | `GET /api/texts?ids=a,b` | | Batch fetch of up to 20 chapters (`{ texts: [...] }`) for neighbour prefetching. |
 | `GET /api/works/:id/texts` | | Ordered chapter list for a work (`{ workId, texts: [...] }`), without chapter text unless `?include=blocks`. |
+| `GET /api/graph` | | Cached real-archive graph (<= 36 groups, <= 6,000 nodes, <= 20,000 edges, `rule`, `left: { chapters }`). Pass `?group=<id>` for full unthinned contents of one group, or `?seed=<n>` for a deterministic rotation. |
+| `GET /api/links?ref=<id>` | | Up to 50 non-`"chapter of"` links touching `ref`, best first: `[{ id, kind, why, provenance, discovery?, here: { ref, start, end, quote }, there: { ref, start, end, quote } }]`. |
 | `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
 | `GET /api/works/:id/cover` | | Cover image bytes for the work |
 | `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |

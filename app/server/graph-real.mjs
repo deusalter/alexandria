@@ -40,7 +40,7 @@ const KIND_SET = new Set(GRAPH_EDGE_KINDS);
 const PROV_SET = new Set(GRAPH_PROVENANCES);
 
 // Common English words, archaic function words, contraction stems, and EPUB / Project Gutenberg boilerplate.
-const STOP_WORDS = new Set(
+export const STOP_WORDS = new Set(
   (
     'about above across after again against almost alone along already also although always among amongst another ' +
     'anyone anything anywhere around became because become becomes been before began begin behind being below ' +
@@ -85,7 +85,85 @@ const STOP_WORDS = new Set(
   ).split(/\s+/)
 );
 
-const BOILERPLATE_RE = /project gutenberg|gutenberg\.org|gutenberg-tm|pglaf|distributed proofreading/i;
+export const BOILERPLATE_RE = /project gutenberg|gutenberg\.org|gutenberg-tm|pglaf|distributed proofreading/i;
+
+function fnv1aHash(str) {
+  let h = 2166136261;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Extract distinctive word counts and the densest block id for each word in a chapter's blocks.
+ * Returns top `maxTerms` entries as `[word, count, bestBlockId]`.
+ */
+export function extractChapterTerms(blocks, textId = '', maxTerms = 80) {
+  const tf = new Map();
+  const bestBlock = new Map(); // word -> [maxBlockCount, blockId]
+  const list = Array.isArray(blocks) ? blocks : [];
+
+  for (let bi = 0; bi < list.length; bi++) {
+    const b = list[bi];
+    const raw = b && b.lines ? b.lines.map((l) => (l && l.text) || '').join(' ') : ((b && b.text) || '');
+    if (!raw || BOILERPLATE_RE.test(raw)) continue;
+    const cleaned = raw.toLowerCase().replace(/['’][a-z]+/g, ' ');
+    const matches = cleaned.match(/[a-z]{5,}/g);
+    if (!matches) continue;
+    const blockId = (b && b.id) || (textId ? `${textId}:${(b && b.n) || bi + 1}` : String(bi + 1));
+    const local = new Map();
+    for (let mi = 0; mi < matches.length; mi++) {
+      const w = matches[mi];
+      if (STOP_WORDS.has(w)) continue;
+      local.set(w, (local.get(w) || 0) + 1);
+    }
+    for (const [w, c] of local) {
+      tf.set(w, (tf.get(w) || 0) + c);
+      const prev = bestBlock.get(w);
+      if (!prev || c > prev[0]) {
+        bestBlock.set(w, [c, blockId]);
+      }
+    }
+  }
+
+  if (tf.size === 0) return [];
+  const entries = [];
+  for (const [w, count] of tf) {
+    const bb = bestBlock.get(w);
+    entries.push([w, count, bb ? bb[1] : '']);
+  }
+  entries.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  return entries.length > maxTerms ? entries.slice(0, maxTerms) : entries;
+}
+
+/**
+ * Deterministically rotate a graph's cluster and node coordinates for seed !== 1.
+ */
+export function applySeedRotation(graph, seed) {
+  if (!graph || seed === 1 || !Array.isArray(graph.clusters) || graph.clusters.length === 0) {
+    return graph;
+  }
+  const ang = (((seed * 2654435761) >>> 0) / 4294967296) * Math.PI * 2;
+  const ca = Math.cos(ang);
+  const sa = Math.sin(ang);
+  return {
+    ...graph,
+    clusters: graph.clusters.map((c) => ({
+      ...c,
+      x: Math.round((c.x * ca - c.y * sa) * 1000) / 1000,
+      y: Math.round((c.x * sa + c.y * ca) * 1000) / 1000,
+    })),
+    nodes: graph.nodes.map((n) => ({
+      ...n,
+      x: Math.round((n.x * ca - n.y * sa) * 10000) / 10000,
+      y: Math.round((n.x * sa + n.y * ca) * 10000) / 10000,
+    })),
+    stats: { ...graph.stats, seed },
+  };
+}
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -322,15 +400,192 @@ function computeTextualRelations(works, texts) {
 }
 
 /**
+ * Group works into at most `maxBookClusters` groups when an archive has more books than the
+ * graph drawing palette supports (<= 36 total clusters).
+ * Rule: group by cross-work links first, falling back to shared author, then shared subject;
+ * name each multi-work group after its shared author or best-connected book (never invented themes).
+ */
+function groupLargeWorks(works, texts, textualLinks, maxBookClusters) {
+  const W = works.length;
+  const workIdxById = new Map();
+  for (let i = 0; i < W; i++) workIdxById.set(works[i].id, i);
+
+  const textWorkIdx = new Map();
+  for (let i = 0; i < texts.length; i++) {
+    const wi = workIdxById.get(texts[i].workId);
+    if (wi !== undefined) textWorkIdx.set(texts[i].id, wi);
+  }
+
+  // Compute work-level link strengths and per-work connection degree
+  const pairWeight = new Map();
+  const workDegree = new Float64Array(W);
+  for (let i = 0; i < textualLinks.length; i++) {
+    const lnk = textualLinks[i];
+    const a = textWorkIdx.get(lnk.fromId);
+    const b = textWorkIdx.get(lnk.toId);
+    if (a === undefined || b === undefined || a === b) continue;
+    const lo = a < b ? a : b;
+    const hi = a < b ? b : a;
+    const k = lo * W + hi;
+    const w = lnk.weight || 0.5;
+    pairWeight.set(k, (pairWeight.get(k) || 0) + w);
+    workDegree[a] += w;
+    workDegree[b] += w;
+  }
+
+  // Union-Find with size cap so groups stay legible
+  const parent = Array.from({ length: W }, (_, i) => i);
+  const compSize = new Int32Array(W).fill(1);
+  const find = (x) => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  let numGroups = W;
+  const softCap = Math.max(4, Math.ceil(W / maxBookClusters) + 2);
+  const tryUnion = (a, b, cap) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return false;
+    if (compSize[ra] + compSize[rb] > cap) return false;
+    if (compSize[ra] < compSize[rb]) {
+      parent[ra] = rb;
+      compSize[rb] += compSize[ra];
+    } else {
+      parent[rb] = ra;
+      compSize[ra] += compSize[rb];
+    }
+    numGroups -= 1;
+    return true;
+  };
+
+  // Pass 1: merge by strongest cross-work vocabulary links
+  const linkPairs = [];
+  for (const [k, score] of pairWeight) {
+    const lo = Math.floor(k / W);
+    const hi = k - lo * W;
+    linkPairs.push([lo, hi, score]);
+  }
+  linkPairs.sort((a, b) => b[2] - a[2] || a[0] - b[0] || a[1] - b[1]);
+  for (let i = 0; i < linkPairs.length && numGroups > maxBookClusters; i++) {
+    tryUnion(linkPairs[i][0], linkPairs[i][1], softCap);
+  }
+
+  // Pass 2: fallback to shared author
+  if (numGroups > maxBookClusters) {
+    const byAuthor = new Map();
+    for (let i = 0; i < W; i++) {
+      const a = String(works[i].author || '').trim().toLowerCase();
+      if (!a || a === 'unknown' || a === 'anonymous') continue;
+      if (!byAuthor.has(a)) byAuthor.set(a, []);
+      byAuthor.get(a).push(i);
+    }
+    for (const list of byAuthor.values()) {
+      for (let i = 1; i < list.length && numGroups > maxBookClusters; i++) {
+        tryUnion(list[0], list[i], softCap);
+      }
+    }
+  }
+
+  // Pass 3: fallback to shared subject
+  if (numGroups > maxBookClusters) {
+    const bySubject = new Map();
+    for (let i = 0; i < W; i++) {
+      const subs = Array.isArray(works[i].subjects) ? works[i].subjects : [];
+      for (const s of subs) {
+        const key = String(s || '').trim().toLowerCase();
+        if (!key) continue;
+        if (!bySubject.has(key)) bySubject.set(key, []);
+        bySubject.get(key).push(i);
+      }
+    }
+    for (const list of bySubject.values()) {
+      for (let i = 1; i < list.length && numGroups > maxBookClusters; i++) {
+        tryUnion(list[0], list[i], softCap);
+      }
+    }
+  }
+
+  // Pass 4: merge smallest remaining groups until <= maxBookClusters
+  let hardCap = softCap;
+  while (numGroups > maxBookClusters) {
+    const roots = [];
+    for (let i = 0; i < W; i++) if (find(i) === i) roots.push(i);
+    roots.sort((a, b) => compSize[a] - compSize[b] || a - b);
+    let mergedAny = false;
+    for (let i = 0; i + 1 < roots.length && numGroups > maxBookClusters; i += 2) {
+      if (tryUnion(roots[i], roots[i + 1], hardCap)) mergedAny = true;
+    }
+    if (!mergedAny) hardCap = Math.ceil(hardCap * 1.5) + 2;
+  }
+
+  // Collect final groups deterministically
+  const groupMembers = new Map();
+  for (let i = 0; i < W; i++) {
+    const r = find(i);
+    if (!groupMembers.has(r)) groupMembers.set(r, []);
+    groupMembers.get(r).push(i);
+  }
+
+  const groups = [];
+  const usedNames = new Set();
+  for (const idxs of groupMembers.values()) {
+    // Pick best-connected book as anchor (deterministic tie-break by id)
+    idxs.sort((a, b) => workDegree[b] - workDegree[a] || (works[a].id < works[b].id ? -1 : 1));
+    const anchor = works[idxs[0]];
+    const anchorShort = anchor.short || cleanShortTitle(anchor.title);
+
+    // Name after shared author if every book in the group has the same real author, else best-connected book
+    const authors = new Set(
+      idxs.map((i) => String(works[i].author || '').trim()).filter((a) => a && a.toLowerCase() !== 'unknown')
+    );
+    let name = idxs.length === 1
+      ? anchorShort
+      : (authors.size === 1 ? [...authors][0] : anchorShort);
+    if (usedNames.has(name)) {
+      name = anchorShort;
+      let suffix = 2;
+      while (usedNames.has(name)) {
+        name = `${anchorShort} (${suffix++})`;
+      }
+    }
+    usedNames.add(name);
+
+    groups.push({
+      id: idxs.length === 1 ? `c-${anchor.id}` : `c-grp-${anchor.id}`,
+      name,
+      anchorWorkId: anchor.id,
+      workIds: idxs.map((i) => works[i].id),
+    });
+  }
+
+  groups.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return groups;
+}
+
+/**
  * Deterministic cluster disc-packing and node layout in roughly [-1, 1].
  * Notes pull the passages they touch closer together.
+ * When `prevPositions` is supplied, existing clusters and nodes keep their positions so adding
+ * a book leaves things where you remember them.
  */
-function layoutRealGraph(clusters, nodes, edges, members, degree, seed) {
+function layoutRealGraph(clusters, nodes, edges, members, degree, seed, prevPositions = null) {
   const N = nodes.length;
   const K = clusters.length;
   if (K === 0) return;
 
   for (let ci = 0; ci < K; ci++) clusters[ci].size = members[ci].length;
+
+  const prevClusters = prevPositions && prevPositions.clusters ? prevPositions.clusters : null;
+  const prevNodes = prevPositions && prevPositions.nodes ? prevPositions.nodes : null;
+  let reusedClusterCount = 0;
+  if (prevClusters) {
+    for (let ci = 0; ci < K; ci++) {
+      if (prevClusters.has(clusters[ci].id)) reusedClusterCount++;
+    }
+  }
 
   // Order clusters largest-first for packing while preserving cluster index ids.
   const order = Array.from({ length: K }, (_, i) => i).sort(
@@ -354,29 +609,28 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed) {
 
   const GOLD = Math.PI * (3 - Math.sqrt(5));
   const placed = [];
-  if (K === 1) {
-    clusters[0].x = 0;
-    clusters[0].y = 0;
-    clusters[0].r = radii[0];
-  } else if (K === 2) {
-    const a = order[0];
-    const b = order[1];
-    const sep = (radii[a] + radii[b]) * 0.62 + 0.06;
-    clusters[a].x = -sep * 0.5;
-    clusters[a].y = 0;
-    clusters[a].r = radii[a];
-    clusters[b].x = sep * 0.5;
-    clusters[b].y = 0;
-    clusters[b].r = radii[b];
-  } else {
+
+  if (reusedClusterCount > 0) {
+    // Keep existing cluster centres right where they were; place only new clusters around them.
+    for (let ci = 0; ci < K; ci++) {
+      const prev = prevClusters.get(clusters[ci].id);
+      if (prev) {
+        clusters[ci].x = prev.x;
+        clusters[ci].y = prev.y;
+        clusters[ci].r = prev.r > 0 ? prev.r : Math.max(0.06, Math.min(0.45, radii[ci]));
+        placed.push(ci);
+      }
+    }
     for (let oi = 0; oi < K; oi++) {
       const ci = order[oi];
-      const r = radii[ci];
+      if (prevClusters.has(clusters[ci].id)) continue;
+      const r = Math.max(0.05, Math.min(0.32, radii[ci] * 0.85));
+      const baseAng = (fnv1aHash(clusters[ci].id) / 4294967296) * Math.PI * 2;
       let cx = 0;
       let cy = 0;
-      for (let t = oi === 0 ? 0 : 1; t < 24000; t++) {
-        const rad = 0.014 * Math.sqrt(t);
-        const ang = t * GOLD + seed * 1.13;
+      for (let t = 1; t < 24000; t++) {
+        const rad = 0.015 * Math.sqrt(t);
+        const ang = baseAng + t * GOLD;
         cx = rad * Math.cos(ang);
         cy = rad * Math.sin(ang);
         let fits = true;
@@ -384,7 +638,7 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed) {
           const other = clusters[placed[pj]];
           const dx = cx - other.x;
           const dy = cy - other.y;
-          const need = r + other.r + 0.045;
+          const need = r + other.r + 0.035;
           if (dx * dx + dy * dy < need * need) {
             fits = false;
             break;
@@ -392,94 +646,144 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed) {
         }
         if (fits) break;
       }
-      clusters[ci].x = cx;
-      clusters[ci].y = cy;
-      clusters[ci].r = r;
+      clusters[ci].x = Math.round(cx * 1000) / 1000;
+      clusters[ci].y = Math.round(cy * 1000) / 1000;
+      clusters[ci].r = Math.round(r * 1000) / 1000;
       placed.push(ci);
     }
-  }
-
-  // Gently nudge clusters connected by human notes or cross-work bridges slightly closer, keeping separation.
-  const clusterAffinity = new Float64Array(K * K);
-  for (let ei = 0; ei < edges.length; ei++) {
-    const e = edges[ei];
-    const ca = nodes[e.source].cluster;
-    const cb = nodes[e.target].cluster;
-    if (ca === cb) continue;
-    const boost = e.provenance === 'human' ? 2.5 : e.kind === 'bridges' ? 1.5 : 0.6;
-    clusterAffinity[ca * K + cb] += boost;
-    clusterAffinity[cb * K + ca] += boost;
-  }
-  if (K > 2) {
-    for (let it = 0; it < 30; it++) {
-      const alpha = (1 - it / 30) * 0.03;
-      for (let a = 0; a < K; a++) {
-        for (let b = a + 1; b < K; b++) {
-          const dx = clusters[b].x - clusters[a].x;
-          const dy = clusters[b].y - clusters[a].y;
-          const d = Math.hypot(dx, dy) || 1e-6;
-          const min = clusters[a].r + clusters[b].r + 0.045;
-          let f = 0;
-          if (d < min) {
-            f = -(min - d) * 0.45;
-          } else {
-            const aff = clusterAffinity[a * K + b];
-            if (aff > 0) f = Math.min(0.18, aff * 0.025) * alpha * (d - min);
+  } else {
+    if (K === 1) {
+      clusters[0].x = 0;
+      clusters[0].y = 0;
+      clusters[0].r = radii[0];
+    } else if (K === 2) {
+      const a = order[0];
+      const b = order[1];
+      const sep = (radii[a] + radii[b]) * 0.62 + 0.06;
+      clusters[a].x = -sep * 0.5;
+      clusters[a].y = 0;
+      clusters[a].r = radii[a];
+      clusters[b].x = sep * 0.5;
+      clusters[b].y = 0;
+      clusters[b].r = radii[b];
+    } else {
+      for (let oi = 0; oi < K; oi++) {
+        const ci = order[oi];
+        const r = radii[ci];
+        let cx = 0;
+        let cy = 0;
+        for (let t = oi === 0 ? 0 : 1; t < 24000; t++) {
+          const rad = 0.014 * Math.sqrt(t);
+          const ang = t * GOLD + seed * 1.13;
+          cx = rad * Math.cos(ang);
+          cy = rad * Math.sin(ang);
+          let fits = true;
+          for (let pj = 0; pj < placed.length; pj++) {
+            const other = clusters[placed[pj]];
+            const dx = cx - other.x;
+            const dy = cy - other.y;
+            const need = r + other.r + 0.045;
+            if (dx * dx + dy * dy < need * need) {
+              fits = false;
+              break;
+            }
           }
-          if (f !== 0) {
-            const ux = dx / d;
-            const uy = dy / d;
-            clusters[a].x += ux * f * 0.5;
-            clusters[a].y += uy * f * 0.5;
-            clusters[b].x -= ux * f * 0.5;
-            clusters[b].y -= uy * f * 0.5;
+          if (fits) break;
+        }
+        clusters[ci].x = cx;
+        clusters[ci].y = cy;
+        clusters[ci].r = r;
+        placed.push(ci);
+      }
+    }
+
+    // Gently nudge clusters connected by human notes or cross-work bridges slightly closer, keeping separation.
+    const clusterAffinity = new Float64Array(K * K);
+    for (let ei = 0; ei < edges.length; ei++) {
+      const e = edges[ei];
+      const ca = nodes[e.source].cluster;
+      const cb = nodes[e.target].cluster;
+      if (ca === cb) continue;
+      const boost = e.provenance === 'human' ? 2.5 : e.kind === 'bridges' ? 1.5 : 0.6;
+      clusterAffinity[ca * K + cb] += boost;
+      clusterAffinity[cb * K + ca] += boost;
+    }
+    if (K > 2) {
+      for (let it = 0; it < 30; it++) {
+        const alpha = (1 - it / 30) * 0.03;
+        for (let a = 0; a < K; a++) {
+          for (let b = a + 1; b < K; b++) {
+            const dx = clusters[b].x - clusters[a].x;
+            const dy = clusters[b].y - clusters[a].y;
+            const d = Math.hypot(dx, dy) || 1e-6;
+            const min = clusters[a].r + clusters[b].r + 0.045;
+            let f = 0;
+            if (d < min) {
+              f = -(min - d) * 0.45;
+            } else {
+              const aff = clusterAffinity[a * K + b];
+              if (aff > 0) f = Math.min(0.18, aff * 0.025) * alpha * (d - min);
+            }
+            if (f !== 0) {
+              const ux = dx / d;
+              const uy = dy / d;
+              clusters[a].x += ux * f * 0.5;
+              clusters[a].y += uy * f * 0.5;
+              clusters[b].x -= ux * f * 0.5;
+              clusters[b].y -= uy * f * 0.5;
+            }
           }
         }
       }
     }
-  }
 
-  // Center and normalise cluster coordinates into [-0.95, 0.95]
-  let cxMean = 0;
-  let cyMean = 0;
-  for (let ci = 0; ci < K; ci++) {
-    cxMean += clusters[ci].x;
-    cyMean += clusters[ci].y;
-  }
-  cxMean /= K;
-  cyMean /= K;
-  let extent = 0;
-  for (let ci = 0; ci < K; ci++) {
-    clusters[ci].x -= cxMean;
-    clusters[ci].y -= cyMean;
-    const ed = Math.hypot(clusters[ci].x, clusters[ci].y) + clusters[ci].r;
-    if (ed > extent) extent = ed;
-  }
-  if (extent <= 0 || !Number.isFinite(extent)) extent = 1;
-  const scale = 0.95 / extent;
-  for (let ci = 0; ci < K; ci++) {
-    clusters[ci].x = Math.round(clusters[ci].x * scale * 1000) / 1000;
-    clusters[ci].y = Math.round(clusters[ci].y * scale * 1000) / 1000;
-    clusters[ci].r = Math.round(clusters[ci].r * scale * 1000) / 1000;
+    // Center and normalise cluster coordinates into [-0.95, 0.95]
+    let cxMean = 0;
+    let cyMean = 0;
+    for (let ci = 0; ci < K; ci++) {
+      cxMean += clusters[ci].x;
+      cyMean += clusters[ci].y;
+    }
+    cxMean /= K;
+    cyMean /= K;
+    let extent = 0;
+    for (let ci = 0; ci < K; ci++) {
+      clusters[ci].x -= cxMean;
+      clusters[ci].y -= cyMean;
+      const ed = Math.hypot(clusters[ci].x, clusters[ci].y) + clusters[ci].r;
+      if (ed > extent) extent = ed;
+    }
+    if (extent <= 0 || !Number.isFinite(extent)) extent = 1;
+    const scale = 0.95 / extent;
+    for (let ci = 0; ci < K; ci++) {
+      clusters[ci].x = Math.round(clusters[ci].x * scale * 1000) / 1000;
+      clusters[ci].y = Math.round(clusters[ci].y * scale * 1000) / 1000;
+      clusters[ci].r = Math.round(clusters[ci].r * scale * 1000) / 1000;
+    }
   }
 
   // Weights and initial node positions inside each cluster (phyllotaxis spiral, hubs near centre).
   let maxDeg = 0;
   for (let i = 0; i < N; i++) if (degree[i] > maxDeg) maxDeg = degree[i];
   const denom = Math.log(1 + Math.max(1, maxDeg));
-  const lay = mulberry32(seed ^ 0x9e3779b9);
+  const pinnedNodes = new Uint8Array(N);
 
   for (let ci = 0; ci < K; ci++) {
     const cl = clusters[ci];
     const mem = members[ci].slice().sort((a, b) => degree[b] - degree[a] || a - b);
     const M = mem.length;
-    const rot = lay() * Math.PI * 2;
+    const rot = ((fnv1aHash(cl.id) ^ (seed * 2654435761)) >>> 0) / 4294967296 * Math.PI * 2;
     for (let k = 0; k < M; k++) {
       const ni = mem[k];
       const nd = nodes[ni];
       nd.degree = degree[ni];
       nd.weight = Math.round((0.12 + 0.88 * (Math.log(1 + degree[ni]) / denom)) * 1000) / 1000;
-      if (k === 0) {
+      const prevNd = prevNodes && prevNodes.get(nd.id);
+      if (prevNd && prevNd.clusterId === cl.id) {
+        nd.x = prevNd.x;
+        nd.y = prevNd.y;
+        pinnedNodes[ni] = 1;
+      } else if (k === 0) {
         nd.x = cl.x;
         nd.y = cl.y;
       } else {
@@ -492,7 +796,7 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed) {
     }
   }
 
-  // Notes pull the passages they touch toward each other (and cross-work edges gently tug endpoints toward each other).
+  // Notes pull the passages they touch toward each other (pinned nodes stay put).
   const notePullEdges = [];
   for (let ei = 0; ei < edges.length; ei++) {
     const e = edges[ei];
@@ -510,19 +814,26 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed) {
       const kPull = 0.16 * (1 - it / 14);
       for (let i = 0; i < notePullEdges.length; i++) {
         const e = notePullEdges[i];
+        const aPinned = pinnedNodes[e.source] === 1;
+        const bPinned = pinnedNodes[e.target] === 1;
+        if (aPinned && bPinned) continue;
         const a = nodes[e.source];
         const b = nodes[e.target];
         const same = a.cluster === b.cluster;
         const pull = same ? kPull : kPull * 0.35;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        a.x += dx * pull;
-        a.y += dy * pull;
-        b.x -= dx * pull;
-        b.y -= dy * pull;
+        if (!aPinned) {
+          a.x += dx * pull;
+          a.y += dy * pull;
+        }
+        if (!bPinned) {
+          b.x -= dx * pull;
+          b.y -= dy * pull;
+        }
       }
-      // Keep each node within its cluster radius (+ small slack for cross-work notes)
       for (let i = 0; i < N; i++) {
+        if (pinnedNodes[i] === 1) continue;
         const nd = nodes[i];
         const cl = clusters[nd.cluster];
         const dx = nd.x - cl.x;
@@ -552,6 +863,10 @@ export function buildRealGraph(corpusData, opts = {}) {
   const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   const A = corpusData || {};
   const seed = (opts.seed != null ? opts.seed : 1) | 0;
+  const maxClusters = opts.maxClusters != null ? Math.max(4, Math.min(255, opts.maxClusters)) : 36;
+  const maxNodes = opts.maxNodes != null ? Math.max(200, opts.maxNodes) : 6000;
+  const maxEdges = opts.maxEdges != null ? Math.max(500, opts.maxEdges) : 20000;
+  const prevPositions = opts.prevPositions || null;
   const todayYear = yearFrom(A.meta && A.meta.today, new Date().getFullYear());
 
   const works = Array.isArray(A.works) ? A.works : [];
@@ -567,17 +882,19 @@ export function buildRealGraph(corpusData, opts = {}) {
   const workById = new Map();
   for (let i = 0; i < works.length; i++) workById.set(works[i].id, works[i]);
 
-  // Compute cross-work distinctive vocabulary relations and per-work keywords.
-  const { links: textualLinks, workKeywords } = computeTextualRelations(works, texts);
+  // Compute cross-work distinctive vocabulary relations and per-work keywords (or reuse precomputed).
+  const { links: textualLinks, workKeywords } = opts.precomputedRelations
+    ? opts.precomputedRelations
+    : computeTextualRelations(works, texts);
 
   const clusters = [];
   const clusterById = Object.create(null);
   const members = [];
 
-  function ensureCluster(id, name, motif, keywords) {
+  function ensureCluster(id, name, motif, keywords, workIds = null) {
     if (clusterById[id] !== undefined) return clusterById[id];
     const idx = clusters.length;
-    clusters.push({
+    const cl = {
       id,
       index: idx,
       name: name || id,
@@ -587,7 +904,9 @@ export function buildRealGraph(corpusData, opts = {}) {
       x: 0,
       y: 0,
       r: 0.2,
-    });
+    };
+    if (Array.isArray(workIds) && workIds.length > 0) cl.workIds = workIds.slice();
+    clusters.push(cl);
     members.push([]);
     clusterById[id] = idx;
     return idx;
@@ -669,15 +988,46 @@ export function buildRealGraph(corpusData, opts = {}) {
     return null;
   }
 
-  // 2. Works & their passages (one cluster per work)
+  // 2. Works & their passages (one cluster per work up to maxClusters, grouped above that)
+  const specialSlots =
+    (manuscripts.length > 0 ? 1 : 0) +
+    (memories.length > 0 ? 1 : 0) +
+    (agents.some((a) => {
+      const m = a.memory || {};
+      return (m.understanding && m.understanding.length) || (m.interpretations && m.interpretations.length) ||
+        (m.hypotheses && m.hypotheses.length) || (m.research && m.research.length);
+    }) || summons.length > 0 || discoveries.length > 0 ? 1 : 0) +
+    (annotations.some((a) => !a.workId) ? 1 : 0);
+  const maxBookClusters = Math.max(1, maxClusters - specialSlots);
   const workCluster = Object.create(null);
+  let groupedBooksCount = 0;
+  let bookClusterCount = 0;
+
+  if (!hasMotifs && works.length > maxBookClusters) {
+    const groups = groupLargeWorks(works, texts, textualLinks, maxBookClusters);
+    groupedBooksCount = works.length;
+    bookClusterCount = groups.length;
+    for (const grp of groups) {
+      const kwSet = [];
+      for (const wid of grp.workIds) {
+        for (const kw of workKeywords.get(wid) || []) {
+          if (!kwSet.includes(kw) && kwSet.length < 8) kwSet.push(kw);
+        }
+      }
+      const ci = ensureCluster(grp.id, grp.name, null, kwSet, grp.workIds);
+      for (const wid of grp.workIds) {
+        workCluster[wid] = ci;
+      }
+    }
+  }
+
   for (const w of works) {
     const shortName = w.short || cleanShortTitle(w.title);
     const kws = (workKeywords.get(w.id) && workKeywords.get(w.id).length)
       ? workKeywords.get(w.id)
       : (Array.isArray(w.subjects) ? w.subjects.slice(0, 8) : []);
-    let ci = clusterForMotifs(w.motifs);
-    if (ci === null) ci = ensureCluster('c-' + w.id, shortName, null, kws);
+    let ci = workCluster[w.id] !== undefined ? workCluster[w.id] : clusterForMotifs(w.motifs);
+    if (ci === null) ci = ensureCluster('c-' + w.id, shortName, null, kws, [w.id]);
     workCluster[w.id] = ci;
     const yr = workYear(w, todayYear);
     const wi = addNode(w.id, shortName, 'work', ci, yr, 'book');
@@ -719,14 +1069,98 @@ export function buildRealGraph(corpusData, opts = {}) {
     for (const dn of d.nodes || []) if (dn.ref) referencedBlocks[dn.ref] = 1;
   }
 
+  // Determine which chapters to keep when thinning large archives (never drop notes, drafts, memories, or discoveries)
+  const priorityTextIds = new Set();
+  for (const a of annotations) {
+    if (a.textId) priorityTextIds.add(a.textId);
+    if (a.target && a.target.includes(':')) priorityTextIds.add(a.target.split(':')[0]);
+  }
+  for (const s of summons) {
+    const r = s.anchor && s.anchor.ref;
+    if (r) priorityTextIds.add(r.includes(':') ? r.split(':')[0] : r);
+  }
+  for (const d of discoveries) {
+    for (const dn of d.nodes || []) {
+      if (dn.ref) priorityTextIds.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
+    }
+  }
+  for (const lnk of textualLinks) {
+    priorityTextIds.add(lnk.fromId);
+    priorityTextIds.add(lnk.toId);
+  }
+
+  let fixedNonChapterCount = works.length + annotations.length + memories.length + summons.length + discoveries.length;
+  for (const ms of manuscripts) {
+    fixedNonChapterCount += 1 + (ms.chapters ? ms.chapters.length : 0) + (ms.characters ? ms.characters.length : 0);
+  }
+  for (const ag of agents) {
+    const m = ag.memory || {};
+    fixedNonChapterCount += (m.understanding?.length || 0) + (m.interpretations?.length || 0) +
+      (m.hypotheses?.length || 0) + (m.research?.length || 0);
+  }
+  fixedNonChapterCount += Object.keys(referencedBlocks).length;
+
+  let keptTextIds = null;
+  let omittedChapters = 0;
+  const chapterBudget = Math.max(0, maxNodes - fixedNonChapterCount);
+  if (texts.length > chapterBudget) {
+    keptTextIds = new Set();
+    const byWorkAll = new Map();
+    for (const t of texts) {
+      if (!byWorkAll.has(t.workId)) byWorkAll.set(t.workId, []);
+      byWorkAll.get(t.workId).push(t);
+    }
+    // Pass 1: keep chapters with annotations/discoveries/summons first, then cross-work links
+    const humanPriority = new Set();
+    for (const a of annotations) {
+      if (a.textId) humanPriority.add(a.textId);
+      if (a.target && a.target.includes(':')) humanPriority.add(a.target.split(':')[0]);
+    }
+    for (const s of summons) {
+      const r = s.anchor && s.anchor.ref;
+      if (r) humanPriority.add(r.includes(':') ? r.split(':')[0] : r);
+    }
+    for (const d of discoveries) {
+      for (const dn of d.nodes || []) {
+        if (dn.ref) humanPriority.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
+      }
+    }
+    for (const t of texts) {
+      if (humanPriority.has(t.id)) keptTextIds.add(t.id);
+    }
+    for (const t of texts) {
+      if (keptTextIds.size >= chapterBudget) break;
+      if (priorityTextIds.has(t.id)) keptTextIds.add(t.id);
+    }
+    // Pass 2: distribute remaining chapter slots evenly across works in reading order
+    if (keptTextIds.size < chapterBudget && byWorkAll.size > 0) {
+      const remaining = chapterBudget - keptTextIds.size;
+      const perWork = Math.max(1, Math.floor(remaining / byWorkAll.size));
+      for (const list of byWorkAll.values()) {
+        if (keptTextIds.size >= chapterBudget) break;
+        let added = 0;
+        const step = list.length > perWork ? list.length / perWork : 1;
+        for (let k = 0; k < list.length && added < perWork && keptTextIds.size < chapterBudget; k = Math.floor((added + 1) * step)) {
+          const cand = list[Math.min(list.length - 1, k)];
+          if (!keptTextIds.has(cand.id)) {
+            keptTextIds.add(cand.id);
+          }
+          added += 1;
+        }
+      }
+    }
+    omittedChapters = texts.length - keptTextIds.size;
+  }
+
   // 3. Chapters (texts) + marked/referenced blocks & footnotes + sequential chapter edges
   const textsByWork = new Map();
   for (const t of texts) {
+    if (keptTextIds && !keptTextIds.has(t.id)) continue;
     const w = workById.get(t.workId);
     const shortName = w ? (w.short || cleanShortTitle(w.title)) : cleanShortTitle(t.short || t.title);
     const ci = workCluster[t.workId] !== undefined
       ? workCluster[t.workId]
-      : ensureCluster('c-' + t.workId, shortName, null, []);
+      : ensureCluster('c-' + t.workId, shortName, null, [], [t.workId]);
     const yr = workYear(w, todayYear);
     const tLabel = `${shortName} · ${t.short || t.title}`;
     const ti = addNode(t.id, tLabel, 'passage', ci, yr, 'book');
@@ -746,6 +1180,16 @@ export function buildRealGraph(corpusData, opts = {}) {
       if (referencedBlocks[fn.id]) {
         const fi = addNode(fn.id, `${tLabel} · note ${fn.mark}`, 'passage', ci, yr, 'book');
         addEdge(ti, fi, 'contains', 0.65, 'book', 1, `Footnote in ${tLabel}`);
+      }
+    }
+    // When texts are lean (blocks: []), still create marked block nodes for referenced block ids of this chapter
+    if ((!t.blocks || t.blocks.length === 0) && priorityTextIds.has(t.id)) {
+      const prefix = `${t.id}:`;
+      for (const refId of Object.keys(referencedBlocks)) {
+        if (!refId.startsWith(prefix) || byId[refId] !== undefined) continue;
+        const suffix = refId.slice(prefix.length);
+        const bi = addNode(refId, `${tLabel} · ${suffix.startsWith('fn') ? 'note ' + suffix.slice(2) : '¶' + suffix}`, 'passage', ci, yr, 'book');
+        addEdge(ti, bi, 'contains', 0.75, 'book', 1, `Marked passage in ${tLabel}`);
       }
     }
   }
@@ -983,8 +1427,26 @@ export function buildRealGraph(corpusData, opts = {}) {
     addEdge(aIdx, bIdx, lnk.kind, lnk.weight, 'book', 1, lnk.why);
   }
 
-  // Layout clusters and nodes (notes pull touched passages together)
-  layoutRealGraph(clusters, nodes, edges, members, degree, seed);
+  // Cap total edges when large (keep human, discovery, and cross-work links first; thin sequential/contains last)
+  if (edges.length > maxEdges) {
+    const priorityScore = (e) => {
+      if (e.provenance === 'human' || e.kind === 'annotates') return 4;
+      if (e.kind === 'bridges' || e.kind === 'inferred' || e.kind === 'cites' || e.kind === 'recalls' || e.kind === 'drafts') return 3;
+      if (e.kind === 'echoes' && (!e.why || !e.why.startsWith('Sequential chapters'))) return 2;
+      if (e.kind === 'contains') return 1;
+      return 0;
+    };
+    edges.sort((a, b) => priorityScore(b) - priorityScore(a) || b.weight - a.weight);
+    edges.length = maxEdges;
+    degree.fill(0);
+    for (let i = 0; i < edges.length; i++) {
+      degree[edges[i].source]++;
+      degree[edges[i].target]++;
+    }
+  }
+
+  // Layout clusters and nodes (notes pull touched passages together; existing positions stay put)
+  layoutRealGraph(clusters, nodes, edges, members, degree, seed, prevPositions);
 
   // Stats (strictly finite, no NaN/Infinity even when N === 0 or E === 0)
   const N = nodes.length;
@@ -1055,6 +1517,15 @@ export function buildRealGraph(corpusData, opts = {}) {
     ms: Math.round((nowMs - t0) * 10) / 10,
   };
 
+  let rule = null;
+  if (groupedBooksCount > 0 && omittedChapters > 0) {
+    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by shared links, author, and subject, named after each group's shared author or best-connected book; ${omittedChapters} unannotated chapters thinned to stay under ${maxNodes.toLocaleString()} nodes.`;
+  } else if (groupedBooksCount > 0) {
+    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by shared links, author, and subject, named after each group's shared author or best-connected book.`;
+  } else if (omittedChapters > 0) {
+    rule = `${omittedChapters} unannotated chapters thinned to keep the graph under ${maxNodes.toLocaleString()} nodes; all notes, drafts, memories, and discoveries are kept.`;
+  }
+
   return {
     nodes,
     edges,
@@ -1062,6 +1533,8 @@ export function buildRealGraph(corpusData, opts = {}) {
     types: GRAPH_TYPES.slice(),
     edgeKinds: GRAPH_EDGE_KINDS.slice(),
     provenances: GRAPH_PROVENANCES.slice(),
+    rule,
+    left: { chapters: omittedChapters },
     stats,
   };
 }
@@ -1164,8 +1637,8 @@ function serializeSafeJson(data) {
  * Emit browser-side ALEXANDRIA.makeGraph and ALEXANDRIA.graphToTyped backed by the
  * server-computed real graph (instant in the browser and in Web Workers, deterministic per seed).
  */
-export function buildClientGraphSource(corpusData) {
-  const precomputed = buildRealGraph(corpusData, { seed: 1 });
+export function buildClientGraphSource(corpusData, opts = {}) {
+  const precomputed = opts && opts.precomputed ? opts.precomputed : buildRealGraph(corpusData, { seed: 1 });
   const graphJson = serializeSafeJson(precomputed);
   return `
   // ---------------------------------------------------------------------------------------------
@@ -1194,10 +1667,12 @@ export function buildClientGraphSource(corpusData) {
       return o;
     });
     var clusters = src.clusters.map(function (c) {
-      return {
+      var o = {
         id: c.id, index: c.index, name: c.name, motif: c.motif, size: c.size,
         keywords: c.keywords.slice(), x: c.x, y: c.y, r: c.r,
       };
+      if (Array.isArray(c.workIds)) o.workIds = c.workIds.slice();
+      return o;
     });
     // Deterministic rotation when a caller asks for a seed other than 1.
     if (seed !== 1 && clusters.length > 0) {
@@ -1228,6 +1703,8 @@ export function buildClientGraphSource(corpusData) {
       types: GRAPH_TYPES.slice(),
       edgeKinds: GRAPH_EDGE_KINDS.slice(),
       provenances: GRAPH_PROVENANCES.slice(),
+      rule: src.rule || null,
+      left: src.left ? { chapters: src.left.chapters || 0 } : { chapters: 0 },
       stats: stats,
     };
   }
