@@ -66,25 +66,28 @@ try {
   await ensureArchiveLayout(tmpArchive);
   const workDir = path.join(tmpArchive, 'books', 'w-harbour');
   await fs.mkdir(path.join(workDir, 'text'), { recursive: true });
+  const textIds = ['t-harbour-1', 't-harbour-2', 't-harbour-3', 't-harbour-4', 't-harbour-5'];
   await atomicWriteJson(path.join(workDir, 'meta.json'), {
     id: 'w-harbour',
     title: 'Harbour Ledger',
     short: 'Harbour Ledger',
     author: 'M. Lindholm',
     year: 1912,
-    textIds: ['t-harbour-1'],
-    anchorTexts: ['t-harbour-1'],
+    textIds,
+    anchorTexts: textIds,
   });
-  await atomicWriteJson(path.join(workDir, 'text', '001.json'), {
-    id: 't-harbour-1',
-    n: 1,
-    title: 'Chapter I',
-    blocks: [
-      { id: 't-harbour-1:1', kind: 'p', text: 'Every stone along the northern quay carried a shallow mark cut above the spring tide.' },
-      { id: 't-harbour-1:2', kind: 'p', text: 'By midnight the bells answered each other from opposite sides of the strait.' },
-    ],
-    footnotes: [],
-  });
+  for (let i = 1; i <= 5; i++) {
+    await atomicWriteJson(path.join(workDir, 'text', `${String(i).padStart(3, '0')}.json`), {
+      id: `t-harbour-${i}`,
+      n: i,
+      title: `Chapter ${i}`,
+      blocks: [
+        { id: `t-harbour-${i}:1`, kind: 'p', text: i === 1 ? 'Every stone along the northern quay carried a shallow mark cut above the spring tide.' : `Chapter ${i} opening lines along the breakwater and outer lantern.` },
+        { id: `t-harbour-${i}:2`, kind: 'p', text: i === 1 ? 'By midnight the bells answered each other from opposite sides of the strait.' : `Chapter ${i} second paragraph with tide tables and soundings.` },
+      ],
+      footnotes: [],
+    });
+  }
 
   srv = await startServer({ archiveDir: tmpArchive, port: 0 });
   srv.baseUrl = `http://${srv.host}:${srv.port}`;
@@ -186,6 +189,8 @@ try {
     assert.ok(handAnn && handAnn.rev, `Handwritten annotation should have rev (got ${JSON.stringify(handAnn)})`);
     const handPatch = await api(srv, 'PATCH', '/api/annotations/a-777', { note: 'Updated handwritten', rev: handAnn.rev });
     assert.equal(handPatch.status, 200, `Handwritten row rev must match on PATCH, got ${handPatch.status}`);
+    const handDel = await api(srv, 'DELETE', `/api/annotations/a-777?rev=${encodeURIComponent(handPatch.json.annotation.rev)}`);
+    assert.equal(handDel.status, 200);
   });
 
   // 2. Linked notes: hash-based expectedRev catches same-mtime / clock-back external edits; deep paths & unconfirmed writes trash first
@@ -260,6 +265,22 @@ try {
       expectedRev: deepUnconfirmed.json.note.rev,
     });
     assert.equal(deepConfirmed.status, 200);
+
+    // Long multi-byte (CJK) path produces a .trash/ filename strictly <= 255 UTF-8 bytes
+    const cjkRel = [
+      '北方港湾記録集第一巻',
+      '冬季観測記録簿',
+      '潮汐表と灯台日誌',
+      '長文日本語ファイル名確認用ノート記録ファイル.md',
+    ].join('/');
+    const trashBeforeCjk = await listTrash(tmpArchive);
+    const cjkCreated = await api(srv, 'POST', '/api/notes/file', { path: cjkRel, content: '日本語メモ初版\n' });
+    assert.equal(cjkCreated.status, 201);
+    const cjkUnconfirmed = await api(srv, 'PUT', '/api/notes/file', { path: cjkRel, content: '日本語メモ改訂\n' });
+    assert.equal(cjkUnconfirmed.status, 200);
+    const cjkAdded = (await listTrash(tmpArchive)).filter((f) => !trashBeforeCjk.includes(f));
+    assert.equal(cjkAdded.length, 1);
+    assert.ok(Buffer.byteLength(cjkAdded[0], 'utf8') <= 255, `Trash name must stay <= 255 UTF-8 bytes, got ${Buffer.byteLength(cjkAdded[0], 'utf8')}`);
   });
 
   // 3. Browser UI: two Reader windows edit the same note -> 409 keeps both versions across reload/leave, never clobbers!
@@ -330,14 +351,90 @@ try {
     assert.ok(diskAfterReturn.includes('Window one revision'));
     assert.ok(!diskAfterReturn.includes('Window two revision'));
 
-    // Click "Keep both" -> both revisions end up safely on disk!
-    await p2.locator(`.note[data-a="${annId}"] .note-conflict button:has-text("Keep both")`).click();
+    // Jumping to a distant chapter (unmounting ch 1) and returning MUST keep the conflict!
+    await p2.evaluate(() => window.AX.go('#reader/t-harbour-5'));
+    await p2.waitForSelector('.book[data-text="t-harbour-5"]');
+    await p2.evaluate(() => window.AX.go('#reader/t-harbour-1'));
+    await p2.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 5000 });
+    assert.equal((await p2.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim(), 'Window two revision');
+
+    // Reloading while in another chapter and navigating back MUST still show the conflict!
+    await p2.evaluate(() => window.AX.go('#reader/t-harbour-5'));
+    await p2.waitForSelector('.book[data-text="t-harbour-5"]');
+    await p2.reload({ waitUntil: 'load' });
+    await p2.waitForSelector('.book[data-text="t-harbour-5"]');
+    await p2.evaluate(() => window.AX.go('#reader/t-harbour-1'));
+    await p2.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 5000 });
+    assert.equal((await p2.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim(), 'Window two revision');
+
+    // Reloading directly on ch 1 and typing IMMEDIATELY must keep the conflict and extend the kept words!
+    await p2.reload({ waitUntil: 'load' });
+    await p2.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 1500 });
+    await p2.locator(`.note[data-a="${annId}"] .nt`).click();
+    await p2.keyboard.press('End');
+    await p2.keyboard.type(' extra');
+    await p2.keyboard.press('Escape');
+    await p2.waitForTimeout(300);
+    const diskAfterFastType = await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8');
+    assert.ok(diskAfterFastType.includes('Window one revision'), 'Typing straight after reload must not overwrite newer disk text');
+    assert.ok(!diskAfterFastType.includes('Window two revision extra'));
+    assert.equal((await p2.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim(), 'Window two revision extra');
+
+    // Close Window 2 and reopen in a BRAND-NEW window (new sessionStorage id, same localStorage)!
+    await p2.close();
+    const p2Reopened = await ctx2.newPage();
+    await p2Reopened.goto(`${srv.baseUrl}/ui/index.html#reader/t-harbour-1`, { waitUntil: 'load' });
+    await p2Reopened.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 2500 });
+    assert.equal((await p2Reopened.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim(), 'Window two revision extra');
+
+    // Click "Keep both" in the new window -> both revisions saved AND conflict stays permanently settled!
+    await p2Reopened.locator(`.note[data-a="${annId}"] .note-conflict button:has-text("Keep both")`).click();
     const bothOnDisk = await waitFor(async () => {
       const raw = await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8');
-      return raw.includes('Window one revision') && raw.includes('Window two revision');
+      return raw.includes('Window one revision') && raw.includes('Window two revision extra');
     });
     assert.ok(bothOnDisk, 'Clicking Keep both must save both versions on disk');
-    assert.equal(await p2.locator(`.note[data-a="${annId}"] .note-conflict`).count(), 0);
+    assert.equal(await p2Reopened.locator(`.note[data-a="${annId}"] .note-conflict`).count(), 0);
+
+    // Reopen again in another new window -> conflict MUST NOT return and count stays 2!
+    await p2Reopened.close();
+    const p2AfterBoth = await ctx2.newPage();
+    await p2AfterBoth.goto(`${srv.baseUrl}/ui/index.html#reader/t-harbour-1`, { waitUntil: 'load' });
+    await p2AfterBoth.waitForSelector(`.note[data-a="${annId}"] .nt`);
+    await p2AfterBoth.waitForTimeout(400);
+    assert.equal(await p2AfterBoth.locator('.note-conflict').count(), 0, 'Keep both must permanently settle the conflict across new windows');
+    const linesAfterBoth = (await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8')).trim().split('\n').filter(Boolean);
+    assert.equal(linesAfterBoth.length, 2, 'Keep both must not duplicate notes when reopening');
+
+    // Also verify "Use newer" settles permanently across a closed-and-reopened window
+    await p1.reload({ waitUntil: 'load' });
+    await p1.waitForSelector(`.note[data-a="${annId}"] .nt`);
+    await p1.locator(`.note[data-a="${annId}"] .nt`).click();
+    await p1.keyboard.press('Control+A');
+    await p1.keyboard.type('Window one second edit');
+    await p1.keyboard.press('Escape');
+    assert.ok(await waitFor(async () => (await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8')).includes('Window one second edit')));
+
+    await p2AfterBoth.locator(`.note[data-a="${annId}"] .nt`).click();
+    await p2AfterBoth.keyboard.press('Control+A');
+    await p2AfterBoth.keyboard.type('Window two discarded draft');
+    await p2AfterBoth.keyboard.press('Escape');
+    await p2AfterBoth.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 5000 });
+
+    await p2AfterBoth.close();
+    const p2UseNewer = await ctx2.newPage();
+    await p2UseNewer.goto(`${srv.baseUrl}/ui/index.html#reader/t-harbour-1`, { waitUntil: 'load' });
+    await p2UseNewer.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 2500 });
+    await p2UseNewer.locator(`.note[data-a="${annId}"] .note-conflict button:has-text("Use newer")`).click();
+    assert.equal(await p2UseNewer.locator(`.note[data-a="${annId}"] .note-conflict`).count(), 0);
+    assert.equal((await p2UseNewer.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim(), 'Window one second edit');
+
+    await p2UseNewer.evaluate(() => window.AX.go('#library'));
+    await p2UseNewer.waitForSelector('.page.library');
+    await p2UseNewer.evaluate(() => window.AX.go('#reader/t-harbour-1'));
+    await p2UseNewer.waitForSelector(`.note[data-a="${annId}"] .nt`);
+    await p2UseNewer.waitForTimeout(300);
+    assert.equal(await p2UseNewer.locator('.note-conflict').count(), 0, 'Use newer must stay settled after returning');
 
     await ctx1.close();
     await ctx2.close();

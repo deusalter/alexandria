@@ -382,21 +382,34 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
   }
 }
 
-const MAX_TRASH_REL_LEN = 96;
+const MAX_TRASH_REL_BYTES = 96;
+
+function truncateUtf8(str, maxBytes) {
+  if (Buffer.byteLength(str, 'utf8') <= maxBytes) return str;
+  let out = '';
+  let bytes = 0;
+  for (const ch of str) {
+    const len = Buffer.byteLength(ch, 'utf8');
+    if (bytes + len > maxBytes) break;
+    out += ch;
+    bytes += len;
+  }
+  return out;
+}
 
 function buildTrashFileName(rel) {
   const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
   const unique = crypto.randomBytes(4).toString('hex');
   const flatRel = rel.replace(/[\\/]+/g, '__');
-  if (flatRel.length <= MAX_TRASH_REL_LEN) {
+  if (Buffer.byteLength(flatRel, 'utf8') <= MAX_TRASH_REL_BYTES) {
     return `${timestamp}-${unique}-${flatRel}`;
   }
   const pathHash = crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
   const rawExt = path.extname(rel);
-  const ext = rawExt.length <= 16 ? rawExt : '';
+  const ext = Buffer.byteLength(rawExt, 'utf8') <= 16 ? rawExt : '';
   const rawBase = path.basename(rel, ext).replace(/[\\/]+/g, '_');
-  const maxBase = Math.max(12, MAX_TRASH_REL_LEN - 12 - ext.length);
-  const shortBase = rawBase.length > maxBase ? rawBase.slice(0, maxBase) : rawBase;
+  const maxBaseBytes = Math.max(12, MAX_TRASH_REL_BYTES - 12 - Buffer.byteLength(ext, 'utf8'));
+  const shortBase = truncateUtf8(rawBase, maxBaseBytes);
   return `${timestamp}-${unique}-${pathHash}-${shortBase}${ext}`;
 }
 

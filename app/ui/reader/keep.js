@@ -11,8 +11,41 @@ export function makeKeep(ctx) {
   let me = 'w'; try { me = session.getItem(KEY) || Math.random().toString(36).slice(2); session.setItem(KEY, me); } catch { /* no storage */ }
   const name = (id) => me + ' ' + id, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  function put(id, words) { if (!local) return; const all = read(); known.add(name(id)); all[name(id)] = { ...words, id, from: me, at: Date.now() }; write(all); }
-  function drop(id) { if (!local) return; const all = read(); if (name(id) in all) { delete all[name(id)]; write(all); } }
+  function put(id, words, replaceKey) {
+    if (!local) return name(id);
+    const all = read(), k = name(id);
+    if (replaceKey && replaceKey !== k) delete all[replaceKey];
+    known.add(k);
+    all[k] = { ...words, id, from: me, at: Date.now() };
+    write(all);
+    return k;
+  }
+  function drop(id, extraKey, clearConflicts = false) {
+    if (!local) return;
+    const all = read(), k = name(id);
+    let changed = false;
+    if (k in all) { delete all[k]; changed = true; }
+    if (extraKey && extraKey in all) { delete all[extraKey]; changed = true; }
+    if (clearConflicts) {
+      for (const [ek, w] of Object.entries(all)) {
+        if (w && w.id === id && (w.conflict || w.from === me)) { delete all[ek]; changed = true; }
+      }
+    }
+    if (changed) write(all);
+  }
+  // Finds a kept entry for an existing note: prefers this window's entry, then any unresolved conflict (or quiet orphan) from another window.
+  function find(id, currentRev) {
+    if (!local) return null;
+    const all = read(), own = name(id);
+    if (own in all) return { key: own, entry: all[own] };
+    let fallback = null;
+    for (const [key, w] of Object.entries(all)) {
+      if (!w || w.id !== id) continue;
+      if (w.conflict || (w.rev && currentRev && w.rev !== currentRev)) return { key, entry: w };
+      if (!fallback && Date.now() - w.at >= QUIET) fallback = { key, entry: w };
+    }
+    return fallback;
+  }
   function during(job) { sending.add(job); job.finally(() => sending.delete(job)).catch(() => {}); return job; }
 
   // Puts into the archive what was left behind here, or in a window that is no longer open. Gives the notes back.
@@ -20,11 +53,11 @@ export function makeKeep(ctx) {
     const left = local ? Object.entries(read()) : [], done = []; if (!left.length) return done;
     await Promise.allSettled([...sending]); let there = ctx.A.annotations;
     // A page that was closed may have sent its last words without hearing back. Look again before sending them twice.
-    const late = left.filter(([k, w]) => !known.has(k) && w.from === me); if (late.length) { await wait(Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now()))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return done; } }
+    const late = left.filter(([k, w]) => !known.has(k) && w.from === me && !w.conflict); if (late.length) { await wait(Math.max(0, ...late.map(([, w]) => w.at + ARRIVES - Date.now()))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return done; } }
     for (const [key, w] of left) {
       const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
-      if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a) done.push(a); continue; }   // it arrived while we waited
-      if (w.from !== me && Date.now() - w.at < QUIET) continue;
+      if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
+      if (w.from !== me && !w.conflict && Date.now() - w.at < QUIET) continue;
       const was = same(there);
       try {
         let a = was;
@@ -37,11 +70,15 @@ export function makeKeep(ctx) {
         ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push(a);
         const all = read(); if (all[key]?.at === w.at) { delete all[key]; write(all); }
       } catch (e) {
-        if (e.status === 409 && e.data?.annotation) done.push({ conflict: true, id: was?.id || w.id, textId: w.textId, note: w.note, rev: w.rev || null, current: e.data.annotation });
+        if (e.status === 409 && e.data?.annotation) {
+          const all = read();
+          if (all[key]?.at === w.at && !all[key].conflict) { all[key] = { ...all[key], conflict: true }; write(all); }
+          done.push({ conflict: true, key, id: was?.id || w.id, textId: w.textId, note: w.note, rev: w.rev || null, current: e.data.annotation });
+        }
         /* still kept; tried again when a book is opened or resolved */
       }
     }
     return done;
   }
-  return { put, drop, during, recover, name };
+  return { put, drop, find, during, recover, name };
 }
