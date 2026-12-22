@@ -1,6 +1,7 @@
 // What stands at the desk, brought to the Studio as one object: citing as you write, the works at the end, the sources
 // beside the page, and what an agent would change.
 import { makeCiting, nameOfStyle } from './citing.js';
+import { makeNear } from './near.js';
 import { makePictures } from './pictures.js';
 import { makeQuoting } from './quoting.js';
 import { makeSources } from './sources.js';
@@ -22,10 +23,11 @@ export function makeDesk(room) {
     works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), changed: citing.again,
   });
   const suggesting = makeSuggesting(room);
+  const popped = () => citing.open || quoting.open || suggesting.strip.open, near = makeNear({ ...room, quote: quoting.take, busy: popped });
   // What a citation prints as: printed(pos), and all those that print as notes.
   const printed = Object.assign((pos) => citing.at(pos), { notes: citing.notes, all: citing.all });
   return {
-    extensions: [citing.extensions, pictures.extensions, quoting.extensions, suggesting.extensions], start() { citing.start(); quoting.start(); suggesting.start(); }, quote: quoting.take, sources, suggest: suggesting.strip, pictures, printed, press: (pos) => { const c = citing.at(pos); if (c) citing.enter(c); },
-    get open() { return citing.open || quoting.open || suggesting.strip.open; }, destroy() { pictures.destroy(); sources.destroy(); citing.destroy(); quoting.destroy(); suggesting.destroy(); },
+    extensions: [citing.extensions, pictures.extensions, quoting.extensions, suggesting.extensions, near.extensions], start() { citing.start(); quoting.start(); suggesting.start(); }, quote: quoting.take, sources, suggest: suggesting.strip, pictures, near: { open: near.open, retune: near.retune, hush: (target) => !popped() && near.hush(target) }, printed, press: (pos) => { const c = citing.at(pos); if (c) citing.enter(c); },
+    get open() { return popped() || near.whole; }, destroy() { near.destroy(); pictures.destroy(); sources.destroy(); citing.destroy(); quoting.destroy(); suggesting.destroy(); },
   };
 }
