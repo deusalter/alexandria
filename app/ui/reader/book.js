@@ -46,7 +46,7 @@ export function openBook(ctx, id) {
       const block = a.target && byId.has(a.target) ? a.target : byId.has(a.block) ? a.block : null; if (!block || !a.quote) continue;
       const text = byId.get(block); let { start, end } = a;
       if (text.slice(start, end) !== a.quote) { start = text.indexOf(a.quote); end = start + a.quote.length; if (start < 0) continue; }
-      out.push({ id: a.id, block, start, end, kind: a.kind, note: a.note || '', date: a.date });
+      out.push({ id: a.id, block, start, end, quote: a.quote, kind: a.kind, note: a.note || '', date: a.date });
     }
     return out;
   }
