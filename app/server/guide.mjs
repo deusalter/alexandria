@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { importEpubBuffer } from './epub.mjs';
 import { buildZip } from './export/zip.mjs';
 import { atomicWriteJson, readJsonIfExists } from './fs-atomic.mjs';
+import { trashWork } from './import/works.mjs';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'guide');
 /** What stands on its spine. Its cloth is no other starter book's. */
@@ -60,16 +61,19 @@ async function there(archiveDir) {
 }
 
 const under = new Map(); // asked for twice at once, it is added once
-/** Puts it on the shelf unless it is there: { work }. */
+/** Puts it on the shelf unless it is there: { work }. A newer edition takes the place of one you have written nothing in. */
 export function addGuide(archiveDir) {
   if (!under.has(archiveDir)) under.set(archiveDir, add(archiveDir).finally(() => under.delete(archiveDir)));
   return under.get(archiveDir);
 }
+const marked = async (archiveDir, id) => (await fs.readFile(path.join(archiveDir, 'notes', id + '.jsonl'), 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; })).trim() !== '';
 async function add(archiveDir) {
   const have = await there(archiveDir), metaOf = (id) => path.join(archiveDir, 'books', id, 'meta.json');
-  if (have) return { work: await readJsonIfExists(metaOf(have.id), null) };
-  const bytes = await buildGuide(), { work } = await importEpubBuffer(archiveDir, bytes, 'the-guide.epub');
-  const meta = { ...await readJsonIfExists(metaOf(work.id), {}), ...BOOK, guide: createHash('sha256').update(bytes).digest('hex').slice(0, 12) };
+  const bytes = await buildGuide(), edition = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+  if (have && (have.edition === edition || await marked(archiveDir, have.id))) return { work: await readJsonIfExists(metaOf(have.id), null) };
+  if (have) await trashWork(archiveDir, have.id);
+  const { work } = await importEpubBuffer(archiveDir, bytes, 'the-guide.epub');
+  const meta = { ...await readJsonIfExists(metaOf(work.id), {}), ...BOOK, guide: edition };
   await atomicWriteJson(metaOf(work.id), meta);
   return { work: meta };
 }

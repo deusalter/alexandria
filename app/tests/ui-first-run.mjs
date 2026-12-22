@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// An empty archive: the Library offers ten classics in outline, and your own books and writing beside them.
+// An empty archive: the Library offers the guide, ten classics in outline, and your own books and writing beside them.
 import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -14,8 +14,8 @@ const ten = async (page) => { await page.waitForSelector('.shelf [role=option][a
 const act = (page) => page.locator('.lib-act');
 
 try {
-  for (const [theme, size] of [['mordant', [1280, 800]], ['proof', [1280, 800]], ['tacet', [1920, 1080]]]) await runner.check(`ten books in outline, all in sight, in ${theme} at ${size.join('×')}`, async () => {
-    const page = await open(theme, size), books = await ten(page); ok(await books.count() === 10, `${await books.count()} books`);
+  for (const [theme, size] of [['mordant', [1280, 800]], ['proof', [1280, 800]], ['tacet', [1920, 1080]]]) await runner.check(`the guide and ten books in outline, all in sight, in ${theme} at ${size.join('×')}`, async () => {
+    const page = await open(theme, size), books = await ten(page); ok(await books.count() === 11, `${await books.count()} books`); ok(/^The Guide/.test(await page.locator('.lib-title').innerText()) && await act(page).innerText() === 'Read', 'the guide does not come first');
     const bad = await page.evaluate(() => { const S = document.querySelector('.shelf').getBoundingClientRect(), out = [];
       for (const b of document.querySelectorAll('.shelf [role=option]')) { const r = b.getBoundingClientRect(); if (r.top < S.top - 1 || r.bottom > S.bottom + 1 || r.right > innerWidth) out.push(b.textContent); if (b.scrollWidth > b.clientWidth + 2 && !b.querySelector('.m-spine')) out.push('cut: ' + b.textContent); }
       for (const b of document.querySelectorAll('.lib-hand button, .lib-hand a')) if (b.getBoundingClientRect().bottom > innerHeight) out.push('out of sight: ' + b.textContent);
@@ -25,10 +25,10 @@ try {
 
   const page = await open('mordant', [1280, 800]); await ten(page);
   await runner.check('the arrows choose and Enter adds; the book is then there to be read, and the others stay', async () => {
-    await page.locator('.shelf').focus(); await page.keyboard.press('ArrowLeft'); // from the first round to the last
+    await page.locator('.shelf').focus(); await page.keyboard.press('ArrowLeft'); // from the guide round to the last
     const title = await page.locator('.lib-title').innerText(); ok(title === 'Heart of Darkness', title);
     await page.keyboard.press('Enter'); await waitForCondition(async () => await act(page).innerText() === 'Read', 'it was not added');
-    ok(await page.locator('.shelf [role=option]').count() === 10 && await page.locator('.m-book.offered').count() === 9, 'the others have gone'); ok(await page.evaluate(() => location.hash) === '#library/classics', 'the address does not say where you are');
+    ok(await page.locator('.shelf [role=option]').count() === 11 && await page.locator('.m-book.offered').count() === 9, 'the others have gone'); ok(await page.evaluate(() => location.hash) === '#library/classics', 'the address does not say where you are');
     ok(await page.locator('.lib-title').innerText() === title, 'another book is chosen');
     ok(await page.locator('.lib-do .lib-import').innerText() === 'Add books' && await page.locator('.lib-hand .lib-own').count() === 0 && await page.locator('.primary').count() === 1, 'not where they stand in the Library');
   });
@@ -49,14 +49,14 @@ try {
   await Promise.all(['habitus', 'glossa', 'proof'].map((theme) => runner.check(`one you add is drawn as yours where it stands, and the arrows go every way, in ${theme}`, async () => {
     const one = await startRealServer(), other = await browser.newPage({ viewport: { width: 1280, height: 800 } }); let last = '';
     try {
-      await authenticateContext(other.context(), one); await other.route('**/api/starters', async (r) => { const { books } = await (await r.fetch()).json(); await r.fulfill({ json: { books: books.slice(0, 6) } }); last = books[5].title; }); // two rows are enough here
+      await authenticateContext(other.context(), one); await other.route('**/api/starters', async (r) => { const { books, guide } = await (await r.fetch()).json(); await r.fulfill({ json: { books: books.slice(0, 6), guide } }); last = books[5].title; }); // two rows are enough here
       await other.goto(`${one.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#library`); await ten(other);
       const yet = () => other.locator('.shelf .offered, .ten button:not(.here)').count(), title = () => other.locator('.lib-title').innerText(); ok(await yet() === 6, 'not all in outline');
-      await other.locator('.shelf').focus(); await other.keyboard.press('End'); ok(await title() === last, 'End'); await other.keyboard.press('Home'); ok(/^Phaedrus/.test(await title()), 'Home');
+      await other.locator('.shelf').focus(); await other.keyboard.press('End'); ok(await title() === last, 'End'); await other.keyboard.press('Home'); ok(await title() === 'The Guide', 'Home'); await other.keyboard.press('ArrowRight'); ok(/^Phaedrus/.test(await title()), 'the ten come after it');
       if (theme === 'habitus') { await other.keyboard.press('ArrowDown'); ok(await title() !== 'Phaedrus', 'down does nothing'); await other.keyboard.press('ArrowUp'); ok(await title() === 'Phaedrus', 'up does not come back'); }
       await act(other).click(); await waitForCondition(async () => await act(other).innerText() === 'Read' && await yet() === 5, 'it is still an outline', 30000); ok(await other.evaluate(() => document.activeElement.classList.contains('lib-act')), 'the keyboard is left nowhere');
       await other.getByRole('button', { name: 'Add the rest' }).click(); await other.keyboard.press('d'); // the page is drawn anew while they come
-      await waitForCondition(async () => await other.locator('.shelf [role=option]').count() === 6 && await yet() === 0, 'some are still outlines', 60000); await other.keyboard.press('End');
+      await waitForCondition(async () => await other.locator('.shelf [role=option]').count() === 7 && await yet() === 0, 'some are still outlines', 60000); await other.keyboard.press('End');
       await waitForCondition(async () => await act(other).innerText() === 'Read' && !await other.getByRole('button', { name: 'Add the rest' }).isVisible(), 'they are there, and it still offers to add them', 30000);
     } finally { await other.close(); await one.stop(); }
   })));
@@ -70,6 +70,14 @@ try {
     await other.route('**/api/starters/phaedrus', (r) => (refuse ? r.fulfill({ status: 507, json: { error: 'There is no room left on this disk.' } }) : r.continue()));
     await other.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library/classics`); await ten(other); await act(other).click();
     await waitForCondition(async () => /no room left/.test(await other.locator('#toast').innerText()), 'it does not say why'); ok(await act(other).innerText() === 'Add' && await act(other).isEnabled(), 'it cannot be tried again'); await other.close();
+  });
+  await runner.check('the guide opens from the first shelf, and the ten are still offered after it', async () => {
+    const one = await startRealServer(), other = await browser.newPage({ viewport: { width: 1280, height: 800 } }); other.on('pageerror', (e) => pageErrors.push(e.message));
+    try {
+      await authenticateContext(other.context(), one); await other.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint#library`); await ten(other); await act(other).click(); await other.waitForSelector('.page.reader .blk'); ok(await other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), await other.evaluate(() => location.hash));
+      await other.keyboard.press('1'); await ten(other); ok(await other.locator('.shelf .offered').count() === 10 && await other.locator('.lib-own .primary').innerText() === 'Add your own', 'the first shelf has gone');
+      await other.keyboard.press('/'); await other.keyboard.type('the guide'); await other.keyboard.press('Enter'); await other.waitForSelector('.page.reader .blk'); ok(await other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), 'Search does not open it');
+    } finally { await other.close(); await one.stop(); }
   });
   await runner.check('no page errors', () => ok(!pageErrors.length, pageErrors.join('; ')));
 } finally { await browser.close(); await srv.stop(); }

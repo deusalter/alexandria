@@ -20,6 +20,7 @@ files:
   - "!desktop/icons/*.icns"
   - "!desktop/icons/book.ico"
   - server/**/*
+  - guide/**/*
   - ui/**/*
   - node_modules/**/*
   - "!node_modules/hyphen/*"
