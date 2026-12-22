@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -27,6 +28,74 @@ const MAC_HELPER_PATH = path.join(__dirname, 'ocr-macos.js');
 const OCR_STATE_REL = 'ocr-state.json';
 const PAGE_TIMEOUT_MS = 60_000;
 const CAPABILITIES_TIMEOUT_MS = 15_000;
+
+class BookDeletedError extends Error {
+  constructor() {
+    super('Book was removed during optical recognition.');
+    this.name = 'BookDeletedError';
+  }
+}
+
+const materializedHelpers = new Map();
+
+/**
+ * Resolve an external OS helper script path so PowerShell and osascript can execute it
+ * both in development and inside a packaged Electron app (`app.asar` / `app.asar.unpacked`).
+ */
+export async function resolveOcrHelperPath(sourcePath) {
+  const isAsar = /(?:^|[\\/])app\.asar(?:[\\/]|$)/i.test(sourcePath);
+  if (!isAsar) {
+    return sourcePath;
+  }
+  const unpacked = sourcePath.replace(/app\.asar(?=[\\/])/i, 'app.asar.unpacked');
+  try {
+    const st = await fs.stat(unpacked);
+    if (st.isFile()) return unpacked;
+  } catch {
+    // Fall back to materializing a real file on disk from Electron's patched fs
+  }
+  if (materializedHelpers.has(sourcePath)) {
+    const cached = materializedHelpers.get(sourcePath);
+    try {
+      const st = await fs.stat(cached);
+      if (st.isFile()) return cached;
+    } catch {
+      materializedHelpers.delete(sourcePath);
+    }
+  }
+  const content = await fs.readFile(sourcePath);
+  const hash = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
+  const dir = path.join(os.tmpdir(), 'alexandria-ocr-helpers');
+  await ensureDir(dir);
+  const target = path.join(dir, `${hash}-${path.basename(sourcePath)}`);
+  try {
+    await fs.stat(target);
+  } catch {
+    await atomicWriteFile(target, content);
+  }
+  materializedHelpers.set(sourcePath, target);
+  return target;
+}
+
+async function dirExists(p) {
+  try {
+    const st = await fs.stat(p);
+    return st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function writeStateIfBookExists(bookDir, statePath, stateObj) {
+  if (!(await dirExists(bookDir))) return false;
+  try {
+    await fs.stat(safeResolve(bookDir, 'meta.json'));
+  } catch {
+    return false;
+  }
+  await atomicWriteJson(statePath, stateObj);
+  return true;
+}
 
 // Track every spawned OS OCR helper so nothing is ever left behind on stop or app exit.
 const liveChildren = new Set();
@@ -302,13 +371,14 @@ export async function getOcrCapabilities({ forceRefresh = false, _provider = nul
 
   if (platform === 'win32') {
     try {
+      const winHelper = await resolveOcrHelperPath(WIN_HELPER_PATH);
       const proc = await runArgProcess('powershell.exe', [
         '-NoProfile',
         '-NonInteractive',
         '-ExecutionPolicy',
         'Bypass',
         '-File',
-        WIN_HELPER_PATH,
+        winHelper,
         '-Capabilities',
       ]);
       if (proc.code !== 0) {
@@ -336,10 +406,11 @@ export async function getOcrCapabilities({ forceRefresh = false, _provider = nul
     }
   } else if (platform === 'darwin') {
     try {
+      const macHelper = await resolveOcrHelperPath(MAC_HELPER_PATH);
       const proc = await runArgProcess('osascript', [
         '-l',
         'JavaScript',
-        MAC_HELPER_PATH,
+        macHelper,
         'capabilities',
       ]);
       if (proc.code !== 0) {
@@ -427,6 +498,7 @@ class WindowsOcrSession {
 
   async start() {
     if (this.child) return;
+    const winHelper = await resolveOcrHelperPath(WIN_HELPER_PATH);
     this.child = trackChild(
       spawn(
         'powershell.exe',
@@ -436,7 +508,7 @@ class WindowsOcrSession {
           '-ExecutionPolicy',
           'Bypass',
           '-File',
-          WIN_HELPER_PATH,
+          winHelper,
           '-Worker',
         ],
         {
@@ -574,9 +646,10 @@ class MacOsOcrSession {
       err.name = 'AbortError';
       throw err;
     }
+    const macHelper = await resolveOcrHelperPath(MAC_HELPER_PATH);
     const proc = await runArgProcess(
       'osascript',
-      ['-l', 'JavaScript', MAC_HELPER_PATH, 'page', path.resolve(pdfPath), String(pageNum), String(langTag), String(dpiScale)],
+      ['-l', 'JavaScript', macHelper, 'page', path.resolve(pdfPath), String(pageNum), String(langTag), String(dpiScale)],
       { timeoutMs: PAGE_TIMEOUT_MS, lowPriority: true }
     );
     if (proc.code !== 0) {
@@ -596,9 +669,10 @@ class MacOsOcrSession {
       err.name = 'AbortError';
       throw err;
     }
+    const macHelper = await resolveOcrHelperPath(MAC_HELPER_PATH);
     const proc = await runArgProcess(
       'osascript',
-      ['-l', 'JavaScript', MAC_HELPER_PATH, 'image', path.resolve(imagePath), String(langTag)],
+      ['-l', 'JavaScript', macHelper, 'image', path.resolve(imagePath), String(langTag)],
       { timeoutMs: PAGE_TIMEOUT_MS, lowPriority: true }
     );
     if (proc.code !== 0) {
@@ -890,7 +964,8 @@ async function preserveMarksForRecognisedPage(archiveDir, workId, oldPageBlocks,
 
 // ---------- Page-by-Page Resumable OCR Job Manager ----------
 
-const activeJobs = new Map(); // `${archiveDir}::${workId}` -> OcrJob
+const activeJobs = new Map();   // `${archiveDir}::${workId}` -> OcrJob
+const startingJobs = new Map(); // `${archiveDir}::${workId}` -> Promise (prevents concurrent double-start races)
 
 function jobKey(archiveDir, workId) {
   return `${path.resolve(archiveDir)}::${workId}`;
@@ -917,15 +992,26 @@ async function applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, st
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const metaPath = safeResolve(bookDir, 'meta.json');
   const chPath = safeResolve(bookDir, 'text', '001.json');
+  const pdfPath = safeResolve(bookDir, 'source.pdf');
   const statePath = safeResolve(bookDir, OCR_STATE_REL);
 
   let oldPageBlocks = [];
 
   await enqueueWrite(archiveQueueKey(archiveDir, `book:${workId}`), async () => {
+    // If the book was deleted or trashed mid-OCR, abort cleanly without ever recreating its folder!
+    if (!(await dirExists(bookDir))) {
+      throw new BookDeletedError();
+    }
+    try {
+      const pdfStat = await fs.stat(pdfPath);
+      if (!pdfStat.isFile()) throw new BookDeletedError();
+    } catch {
+      throw new BookDeletedError();
+    }
     const meta = await readJsonIfExists(metaPath, null);
     const ch = await readJsonIfExists(chPath, null);
     if (!meta || !ch || !Array.isArray(ch.blocks)) {
-      throw httpError(404, 'Book files could not be found.');
+      throw new BookDeletedError();
     }
 
     const existingBlocks = ch.blocks;
@@ -1009,203 +1095,234 @@ async function applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, st
   await notifyArchiveChanged(archiveDir, ['books', 'notes']).catch(() => {});
 }
 
-export async function startWorkOcr(
+export function startWorkOcr(
   archiveDir,
   workId,
   { language = null, force = false, dpiScale = 2.0, _provider = null } = {}
 ) {
-  const bookDir = safeResolve(archiveDir, 'books', workId);
-  const meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
-  if (!meta || typeof meta !== 'object') {
-    throw httpError(404, 'Book not found.');
-  }
-
-  // Requirement 1: NEVER recognise over a PDF that already has a text layer!
-  if (meta.sourceFormat !== 'pdf') {
-    throw httpError(400, 'Optical recognition is only for scanned PDF books.');
-  }
-  if (meta.hasTextLayer === true || meta.scanned !== true) {
-    throw httpError(400, 'This PDF already has a text layer and does not need optical recognition.');
-  }
-
-  const pdfPath = safeResolve(bookDir, 'source.pdf');
-  try {
-    const st = await fs.stat(pdfPath);
-    if (!st.isFile()) throw new Error('missing');
-  } catch {
-    throw httpError(404, 'The original PDF file could not be found in this book folder.');
-  }
-
-  // Check OS OCR capabilities & strict language match (NEVER fall back French -> English!)
-  const caps = await getOcrCapabilities({ _provider });
-  if (!caps.available) {
-    throw httpError(503, caps.unavailableReason || 'Optical recognition is not available on this computer.');
-  }
-
-  const requestedLang = language || meta.language || 'en';
-  const langMatch = matchInstalledLanguage(requestedLang, caps.languages, caps.platform);
-  if (!langMatch.ok) {
-    throw httpError(400, langMatch.error);
-  }
-
   const key = jobKey(archiveDir, workId);
-  const existing = activeJobs.get(key);
-  if (existing && existing.status === 'running') {
-    return existing.snapshot();
+  const running = activeJobs.get(key);
+  if (running && running.status === 'running') {
+    return Promise.resolve({ ...running.snapshot(), _job: running });
+  }
+  const inFlight = startingJobs.get(key);
+  if (inFlight) {
+    return inFlight;
   }
 
-  const totalPages = Math.max(1, Number(meta.pageCount || 1));
-  const statePath = safeResolve(bookDir, OCR_STATE_REL);
-  const prevState = !force ? await readJsonIfExists(statePath, null) : null;
-  const completedSet = new Set(
-    Array.isArray(prevState?.completedPages)
-      ? prevState.completedPages.filter((p) => Number.isInteger(p) && p >= 1 && p <= totalPages)
-      : []
-  );
-
-  // If already completed and not forced, return immediately
-  if (!force && completedSet.size >= totalPages) {
-    return {
-      workId,
-      status: 'done',
-      engine: prevState?.engine || caps.engine,
-      language: prevState?.language || langMatch.tag,
-      done: totalPages,
-      total: totalPages,
-      completedPages: [...completedSet].sort((a, b) => a - b),
-      error: null,
-    };
-  }
-
-  const textId = (Array.isArray(meta.textIds) && meta.textIds[0]) || meta.startTextId || `t-${workId.replace(/^w-/, '')}-1`;
-  const chExisting = await readJsonIfExists(safeResolve(bookDir, 'text', '001.json'), null);
-  const pageLabels = new Map();
-  if (chExisting && Array.isArray(chExisting.blocks)) {
-    for (const b of chExisting.blocks) {
-      if (b.page && b.pageLabel && !pageLabels.has(b.page)) {
-        pageLabels.set(b.page, b.pageLabel);
-      }
+  const startPromise = (async () => {
+    const bookDir = safeResolve(archiveDir, 'books', workId);
+    const meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
+    if (!meta || typeof meta !== 'object') {
+      throw httpError(404, 'Book not found.');
     }
-  }
 
-  const emitter = new EventEmitter();
-  const job = {
-    workId,
-    archiveDir,
-    status: 'running',
-    engine: caps.engine,
-    language: langMatch.tag,
-    totalPages,
-    completedSet,
-    error: null,
-    stopped: false,
-    session: null,
-    emitter,
-    donePromise: null,
-    snapshot() {
-      const completedPages = [...this.completedSet].sort((a, b) => a - b);
-      return {
-        workId: this.workId,
-        status: this.status,
-        engine: this.engine,
-        language: this.language,
-        done: completedPages.length,
-        total: this.totalPages,
-        completedPages,
-        error: this.error,
-      };
-    },
-    stop() {
-      this.stopped = true;
-      if (this.status === 'running') {
-        this.status = 'paused';
-      }
-      if (this.session) {
-        this.session.close();
-      }
-    },
-  };
+    // Requirement 1: NEVER recognise over a PDF that already has a text layer!
+    if (meta.sourceFormat !== 'pdf') {
+      throw httpError(400, 'Optical recognition is only for scanned PDF books.');
+    }
+    if (meta.hasTextLayer === true || meta.scanned !== true) {
+      throw httpError(400, 'This PDF already has a text layer and does not need optical recognition.');
+    }
 
-  activeJobs.set(key, job);
-
-  // Persist initial running state immediately so progress survives a crash from page 1
-  await atomicWriteJson(statePath, job.snapshot());
-
-  job.donePromise = (async () => {
-    const session = createOcrSession(caps.platform, _provider);
-    job.session = session;
+    const pdfPath = safeResolve(bookDir, 'source.pdf');
     try {
-      for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-        if (job.stopped) {
-          job.status = 'paused';
-          await atomicWriteJson(statePath, job.snapshot());
-          break;
-        }
-        if (job.completedSet.has(pageNum)) continue;
-
-        // Yield between pages so reading & HTTP requests stay responsive
-        await new Promise((r) => setImmediate(r));
-        if (job.stopped) {
-          job.status = 'paused';
-          await atomicWriteJson(statePath, job.snapshot());
-          break;
-        }
-
-        const rawPage = await session.recognizePdfPage(pdfPath, pageNum, langMatch.tag, { dpiScale });
-        if (job.stopped) {
-          job.status = 'paused';
-          await atomicWriteJson(statePath, job.snapshot());
-          break;
-        }
-
-        const pageBlocks = buildBlocksFromOcrPage(rawPage, {
-          textId,
-          pageNum,
-          pageLabel: pageLabels.get(pageNum) || String(pageNum),
-          engine: caps.engine,
-          language: langMatch.tag,
-        });
-
-        job.completedSet.add(pageNum);
-        if (job.completedSet.size >= totalPages) {
-          job.status = 'done';
-        }
-        const snap = job.snapshot();
-        await applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, snap);
-        emitter.emit('progress', snap);
-      }
-
-      if (!job.stopped && job.completedSet.size >= totalPages) {
-        job.status = 'done';
-        await atomicWriteJson(statePath, job.snapshot());
-      }
-    } catch (err) {
-      if (job.stopped || (err && err.name === 'AbortError')) {
-        job.status = 'paused';
-        await atomicWriteJson(statePath, job.snapshot()).catch(() => {});
-      } else {
-        job.status = 'failed';
-        job.error = err?.message || 'Optical recognition failed.';
-        await atomicWriteJson(statePath, job.snapshot()).catch(() => {});
-      }
-    } finally {
-      session.close();
-      job.session = null;
-      if (activeJobs.get(key) === job) {
-        activeJobs.delete(key);
-      }
-      emitter.emit('end', job.snapshot());
+      const st = await fs.stat(pdfPath);
+      if (!st.isFile()) throw new Error('missing');
+    } catch {
+      throw httpError(404, 'The original PDF file could not be found in this book folder.');
     }
-  })();
 
-  return {
-    ...job.snapshot(),
-    _job: job,
-  };
+    // Check OS OCR capabilities & strict language match (NEVER fall back French -> English!)
+    const caps = await getOcrCapabilities({ _provider });
+    if (!caps.available) {
+      throw httpError(503, caps.unavailableReason || 'Optical recognition is not available on this computer.');
+    }
+
+    const requestedLang = language || meta.language || 'en';
+    const langMatch = matchInstalledLanguage(requestedLang, caps.languages, caps.platform);
+    if (!langMatch.ok) {
+      throw httpError(400, langMatch.error);
+    }
+
+    const existing = activeJobs.get(key);
+    if (existing && existing.status === 'running') {
+      return { ...existing.snapshot(), _job: existing };
+    }
+
+    const totalPages = Math.max(1, Number(meta.pageCount || 1));
+    const statePath = safeResolve(bookDir, OCR_STATE_REL);
+    const prevState = !force ? await readJsonIfExists(statePath, null) : null;
+    const completedSet = new Set(
+      Array.isArray(prevState?.completedPages)
+        ? prevState.completedPages.filter((p) => Number.isInteger(p) && p >= 1 && p <= totalPages)
+        : []
+    );
+
+    // If already completed and not forced, return immediately
+    if (!force && completedSet.size >= totalPages) {
+      return {
+        workId,
+        status: 'done',
+        engine: prevState?.engine || caps.engine,
+        language: prevState?.language || langMatch.tag,
+        done: totalPages,
+        total: totalPages,
+        completedPages: [...completedSet].sort((a, b) => a - b),
+        error: null,
+      };
+    }
+
+    const textId = (Array.isArray(meta.textIds) && meta.textIds[0]) || meta.startTextId || `t-${workId.replace(/^w-/, '')}-1`;
+    const chExisting = await readJsonIfExists(safeResolve(bookDir, 'text', '001.json'), null);
+    const pageLabels = new Map();
+    if (chExisting && Array.isArray(chExisting.blocks)) {
+      for (const b of chExisting.blocks) {
+        if (b.page && b.pageLabel && !pageLabels.has(b.page)) {
+          pageLabels.set(b.page, b.pageLabel);
+        }
+      }
+    }
+
+    const emitter = new EventEmitter();
+    const job = {
+      workId,
+      archiveDir,
+      status: 'running',
+      engine: caps.engine,
+      language: langMatch.tag,
+      totalPages,
+      completedSet,
+      error: null,
+      stopped: false,
+      session: null,
+      emitter,
+      donePromise: null,
+      snapshot() {
+        const completedPages = [...this.completedSet].sort((a, b) => a - b);
+        return {
+          workId: this.workId,
+          status: this.status,
+          engine: this.engine,
+          language: this.language,
+          done: completedPages.length,
+          total: this.totalPages,
+          completedPages,
+          error: this.error,
+        };
+      },
+      stop() {
+        this.stopped = true;
+        if (this.status === 'running') {
+          this.status = 'paused';
+        }
+        if (this.session) {
+          this.session.close();
+        }
+      },
+    };
+
+    activeJobs.set(key, job);
+
+    // Persist initial running state only if the book still exists
+    if (!(await writeStateIfBookExists(bookDir, statePath, job.snapshot()))) {
+      activeJobs.delete(key);
+      throw httpError(404, 'Book not found.');
+    }
+
+    job.donePromise = (async () => {
+      const session = createOcrSession(caps.platform, _provider);
+      job.session = session;
+      try {
+        for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+          if (job.stopped) {
+            job.status = 'paused';
+            await writeStateIfBookExists(bookDir, statePath, job.snapshot());
+            break;
+          }
+          if (job.completedSet.has(pageNum)) continue;
+
+          // Yield between pages so reading & HTTP requests stay responsive
+          await new Promise((r) => setImmediate(r));
+          if (job.stopped) {
+            job.status = 'paused';
+            await writeStateIfBookExists(bookDir, statePath, job.snapshot());
+            break;
+          }
+          if (!(await dirExists(bookDir))) {
+            throw new BookDeletedError();
+          }
+
+          const rawPage = await session.recognizePdfPage(pdfPath, pageNum, langMatch.tag, { dpiScale });
+          if (job.stopped) {
+            job.status = 'paused';
+            await writeStateIfBookExists(bookDir, statePath, job.snapshot());
+            break;
+          }
+
+          const pageBlocks = buildBlocksFromOcrPage(rawPage, {
+            textId,
+            pageNum,
+            pageLabel: pageLabels.get(pageNum) || String(pageNum),
+            engine: caps.engine,
+            language: langMatch.tag,
+          });
+
+          job.completedSet.add(pageNum);
+          if (job.completedSet.size >= totalPages) {
+            job.status = 'done';
+          }
+          const snap = job.snapshot();
+          await applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, snap);
+          emitter.emit('progress', snap);
+        }
+
+        if (!job.stopped && job.completedSet.size >= totalPages) {
+          job.status = 'done';
+          await writeStateIfBookExists(bookDir, statePath, job.snapshot());
+        }
+      } catch (err) {
+        if (err instanceof BookDeletedError) {
+          // Book was trashed/deleted: stop silently and never recreate its folder!
+          job.status = 'paused';
+        } else if (job.stopped || (err && err.name === 'AbortError')) {
+          job.status = 'paused';
+          await writeStateIfBookExists(bookDir, statePath, job.snapshot()).catch(() => {});
+        } else {
+          job.status = 'failed';
+          job.error = err?.message || 'Optical recognition failed.';
+          await writeStateIfBookExists(bookDir, statePath, job.snapshot()).catch(() => {});
+        }
+      } finally {
+        session.close();
+        job.session = null;
+        if (activeJobs.get(key) === job) {
+          activeJobs.delete(key);
+        }
+        emitter.emit('end', job.snapshot());
+      }
+    })();
+
+    return {
+      ...job.snapshot(),
+      _job: job,
+    };
+  })().finally(() => {
+    if (startingJobs.get(key) === startPromise) {
+      startingJobs.delete(key);
+    }
+  });
+
+  startingJobs.set(key, startPromise);
+  return startPromise;
 }
 
 export async function stopWorkOcr(archiveDir, workId) {
   const key = jobKey(archiveDir, workId);
+  const pendingStart = startingJobs.get(key);
+  if (pendingStart) {
+    await pendingStart.catch(() => {});
+  }
   const job = activeJobs.get(key);
   if (job) {
     job.stop();
@@ -1219,7 +1336,7 @@ export async function stopWorkOcr(archiveDir, workId) {
   const state = await readJsonIfExists(statePath, null);
   if (state && state.status === 'running') {
     state.status = 'paused';
-    await atomicWriteJson(statePath, state);
+    await writeStateIfBookExists(bookDir, statePath, state);
   }
   return state || { workId, status: 'idle', done: 0, total: 0, completedPages: [], error: null };
 }

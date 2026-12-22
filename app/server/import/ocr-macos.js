@@ -43,7 +43,7 @@ function recognizeCgImage(cgImg, width, height, langTag) {
     req.recognitionLanguages = ObjC.wrap([String(langTag)]);
   }
 
-  var handler = $.VNImageRequestHandler.alloc.initWithCGImageOptions(cgImg, $({}));
+  var handler = $.VNImageRequestHandler.alloc.initWithCGImageOptions(cgImg, $.NSDictionary.dictionary);
   var err = Ref();
   var ok = handler.performRequestsError(ObjC.wrap([req]), err);
   if (!ok) {
@@ -112,7 +112,7 @@ function renderPdfPageToCgImage(pdfPath, pageNum, dpiScale) {
   if (!nsImg || nsImg.isNil()) {
     throw new Error('Could not render PDF page ' + pageNum + '.');
   }
-  var cgImg = nsImg.CGImageForProposedRectContextHints(null, null, null);
+  var cgImg = nsImg.CGImageForProposedRectContextHints($(), $(), $());
   if (!cgImg) {
     throw new Error('Could not obtain image for PDF page ' + pageNum + '.');
   }
@@ -151,7 +151,7 @@ function run(argv) {
         throw new Error('Could not read image file.');
       }
       var size = img.size;
-      var cg = img.CGImageForProposedRectContextHints(null, null, null);
+      var cg = img.CGImageForProposedRectContextHints($(), $(), $());
       var resImg = recognizeCgImage(cg, Number(size.width), Number(size.height), imgLang);
       return out({ ok: true, result: resImg });
     }

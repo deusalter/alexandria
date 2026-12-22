@@ -5,10 +5,12 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { startServer } from '../server/index.mjs';
 import { importPdfBuffer } from '../server/import/pdf.mjs';
+import { trashWork } from '../server/import/works.mjs';
 import {
   getOcrCapabilities,
   matchInstalledLanguage,
   buildBlocksFromOcrPage,
+  resolveOcrHelperPath,
   getWorkOcrStatus,
   startWorkOcr,
   stopWorkOcr,
@@ -378,6 +380,76 @@ async function main() {
       );
       assert.equal(heurBlocks[0].ocr.uncertain, true);
       assert.ok(heurBlocks[0].ocr.uncertainSpans.length >= 2);
+    });
+
+    await test('double concurrent start creates only one job, and trashing mid-OCR never recreates the deleted book folder', async () => {
+      const dir = await makeTmp('alex-ocr-races-');
+      const scannedPdf = buildScannedImagePdf([['ONE'], ['TWO'], ['THREE']], { title: 'Race Guard Scan' });
+      const imp = await importPdfBuffer(dir, scannedPdf, 'race-scan.pdf');
+
+      let sessionsCreated = 0;
+      const slowProvider = {
+        getCapabilities: async () => {
+          await new Promise((r) => setTimeout(r, 30));
+          return {
+            available: true,
+            engine: 'mock-ocr',
+            platform: process.platform,
+            languages: [{ tag: 'en-US', name: 'English (United States)' }],
+            unavailableReason: null,
+          };
+        },
+        createSession: () => {
+          sessionsCreated++;
+          let closed = false;
+          return {
+            async recognizePdfPage(_pdf, pageNum) {
+              await new Promise((r) => setTimeout(r, 60));
+              if (closed) {
+                const e = new Error('stopped');
+                e.name = 'AbortError';
+                throw e;
+              }
+              return { lines: [{ text: `Page ${pageNum} recognised.`, x: 10, y: 10, w: 200, h: 16, confidence: 0.95 }] };
+            },
+            close() {
+              closed = true;
+            },
+          };
+        },
+      };
+
+      // 1. Fire two concurrent starts before capabilities resolve -> strictly ONE session created
+      const [s1, s2] = await Promise.all([
+        startWorkOcr(dir, imp.work.id, { _provider: slowProvider }),
+        startWorkOcr(dir, imp.work.id, { _provider: slowProvider }),
+      ]);
+      assert.equal(s1._job, s2._job, 'Concurrent starts must coalesce onto the same single OCR job');
+      await stopWorkOcr(dir, imp.work.id);
+      assert.equal(sessionsCreated, 1, `Expected 1 OCR session, saw ${sessionsCreated}`);
+      const stAfterStop = await getWorkOcrStatus(dir, imp.work.id);
+      assert.equal(stAfterStop.active, false);
+      assert.equal(stAfterStop.ocr.status, 'paused');
+
+      // 2. Start again and trash the book while OCR is actively running -> folder stays deleted and re-import reclaims ID
+      const runAgain = await startWorkOcr(dir, imp.work.id, { _provider: slowProvider });
+      await trashWork(dir, imp.work.id);
+      if (runAgain._job && runAgain._job.donePromise) {
+        await runAgain._job.donePromise.catch(() => {});
+      }
+      const existsAfterTrash = await fs.stat(path.join(dir, 'books', imp.work.id)).then(() => true, () => false);
+      assert.equal(existsAfterTrash, false, 'Deleted book folder must never be recreated by an active OCR job');
+
+      const reimp = await importPdfBuffer(dir, scannedPdf, 'race-scan.pdf');
+      assert.equal(reimp.work.id, imp.work.id, 'Re-importing trashed PDF must reclaim its original workId');
+
+      // 3. Packaged app.asar helper resolution picks app.asar.unpacked when present
+      const fakeBase = await makeTmp('alex-asar-sim-');
+      const unpackedFile = path.join(fakeBase, 'app.asar.unpacked', 'server', 'import', 'ocr-win.ps1');
+      await fs.mkdir(path.dirname(unpackedFile), { recursive: true });
+      await fs.writeFile(unpackedFile, '# helper\n', 'utf8');
+      const resolved = await resolveOcrHelperPath(path.join(fakeBase, 'app.asar', 'server', 'import', 'ocr-win.ps1'));
+      assert.equal(resolved, unpackedFile, 'Packaged helper path must resolve to app.asar.unpacked');
     });
 
     await test('real OS OCR end-to-end on Windows (WinRT) and macOS (Apple Vision) over HTTP routes', async () => {
