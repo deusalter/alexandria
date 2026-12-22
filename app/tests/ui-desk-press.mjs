@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 
 const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-press-')), browser = await launchBrowser(), { check, finish } = createRunner(), errors = [], servers = [];
@@ -10,12 +10,12 @@ const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'al
 async function archive(ms) {
   const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS), file = (c) => `${String(c.n).padStart(2, '0')}.md`; fs.mkdirSync(at, { recursive: true }); for (const c of ms.chapters) fs.writeFileSync(path.join(at, file(c)), c.text);
   fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: ms.title, kind: 'novel', parts: [], chapters: ms.chapters.map((c) => ({ id: `${MS}/${String(c.n).padStart(2, '0')}`, n: c.n, title: c.title, file: file(c) })) }));
-  const server = await startRealServer({ archiveDir: dir, keepArchive: true }); servers.push(server); return { base: server.baseUrl, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')) };
+  const server = await startRealServer({ archiveDir: dir, keepArchive: true }); servers.push(server); return { server, base: server.baseUrl, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')) };
 }
 const TEXT = 'The river ran on past the mill, and nobody at the mill was awake to hear it go. '.repeat(9);
 const LONG = { title: 'The Long Water', chapters: ['Rain', 'Mill', 'Weir'].map((title, i) => ({ n: i + 1, title, text: Array.from({ length: 14 }, () => TEXT).join('\n\n') })) };
 const ready = (p, format) => p.waitForFunction((f) => { const x = document.querySelector('.press-frame:not(.coming)'); return x && !document.querySelector('.press-frame.coming') && x.src.includes('format=' + f) && AX.state.place.press.info; }, format);
-async function open(ms = LONG, how = {}, hash) { const a = await archive(ms), p = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', ...how })).newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint${hash || '#export/' + MS}`, { timeout: 45000 }); return { a, p }; }
+async function open(ms = LONG, how = {}, hash) { const a = await archive(ms), c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', ...how }); await authenticateContext(c, a.server); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint${hash || '#export/' + MS}`, { timeout: 45000 }); return { a, p }; }
 const press = (p) => p.evaluate(() => { const { at, info } = AX.state.place.press; return { at, count: info.count, starts: info.starts.map((s) => s.title), over: info.over }; });
 const saved = async (p) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('.press-do .primary')]); return { name: d.suggestedFilename(), head: fs.readFileSync(await d.path()).subarray(0, 5).toString('latin1') }; };
 
@@ -42,6 +42,21 @@ const checks = [
   () => check('a server that cannot: it says so, and the choices stay; a piece that is not there leads back', async () => {
     const { p } = await open(LONG, {}, '#export/ms-none'); await p.waitForSelector('.live-empty a[href="#studio"]'); await p.route('**/api/export/manuscript/**', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })); await p.evaluate((id) => { location.hash = '#export/' + id; }, MS); await ready(p, 'pdf');
     await p.click('.press-do .primary'); await p.waitForFunction(() => /could not be saved\. The disk is full\./.test(document.querySelector('.press-say').textContent)); ok(await p.isEnabled('.press-do .primary'), 'again'); await p.route('**/api/export/preview/**', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No."}' })); await p.click('.press-kinds [data-id=epub]'); await p.waitForFunction(() => /could not be drawn/.test(document.querySelector('.press-say').textContent)); equal(await p.locator('.press-kinds button').count(), 4, 'the choices');
+  }),
+  () => check('a list of choices opens inside the column, and choosing gives the focus back', async () => {
+    const { p } = await open(); await ready(p, 'pdf'); for (const name of ['Size', 'Face']) {
+      const word = p.locator(`.press-ask:has-text("${name}") button`); ok((await word.boundingBox()).height >= 28, name + ' is tall enough to press'); await word.click();
+      const x = await p.evaluate(() => { const s = document.querySelector('.press-side'), l = s.querySelector('[role=listbox]').getBoundingClientRect(), r = s.getBoundingClientRect(); return { slid: s.scrollLeft, wide: s.scrollWidth - s.clientWidth, over: Math.max(l.right - r.right, r.left - l.left) }; }); equal([x.slid, x.wide], [0, 0], name + ' keeps the column still'); ok(x.over <= 0, name + ' is whole');
+      await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); ok((await p.evaluate(() => document.activeElement.getAttribute('aria-label') || '')).startsWith(name), name + ' has the focus again');
+    }
+  }),
+  () => check('close up, the arrows read the left page, then the right, then turn', async () => {
+    const { p } = await open(); await ready(p, 'pdf'); await p.keyboard.press('ArrowRight'); const at = (await press(p)).at, x = () => p.evaluate(() => { const r = document.querySelector('.press-frame:not(.coming)').contentDocument.querySelector('#open .left').getBoundingClientRect(); return r.right > r.width * .5; });
+    await p.keyboard.press('z'); equal(await x(), false, 'the right page first'); await p.keyboard.press('ArrowLeft'); equal([await x(), (await press(p)).at], [true, at], 'then the left, on the same opening'); await p.keyboard.press('ArrowRight'); equal([await x(), (await press(p)).at], [false, at], 'and back'); await p.keyboard.press('ArrowRight'); equal(await x(), true, 'the next opening begins at its left'); ok((await press(p)).at > at, 'turned');
+  }),
+  () => check('a name that could not be kept is said, once, and nothing is saved without it', async () => {
+    const { p } = await open(); await ready(p, 'pdf'); let asked = 0, made = 0; await p.route('**/api/manuscripts/**', (r) => r.request().method() === 'PATCH' ? (asked++, r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })) : r.continue()); p.on('request', (r) => { if (r.url().includes('/api/export/manuscript/')) made++; });
+    await p.fill('.press-by', 'Ada Marsh'); await p.click('.press-do .primary'); await p.waitForFunction(() => /name could not be kept\. The disk is full/.test(document.querySelector('.press-say').textContent)); await p.waitForTimeout(200); equal([asked, made], [1, 0], 'asked once, nothing saved');
   }),
 ];
 await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));

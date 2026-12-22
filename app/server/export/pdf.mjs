@@ -1619,7 +1619,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     const year = new Date().getFullYear();
     const colophonHtml = epiText
       ? `<div class="front-epigraph"><p>${escapeXml(smartTypography ? smartenText(epiText) : epiText)}</p>${epiSrc ? `<p class="epi-src">\u2014 ${escapeXml(smartTypography ? smartenText(epiSrc) : epiSrc)}</p>` : ''}</div>`
-      : `<div class="front-colophon"><p>${escapeXml(displayTitle)}${displayAuthor ? ` \u00B7 ${escapeXml(displayAuthor)}` : ''}</p><p>Set in ${escapeXml(fontFamily)} \u00B7 ${escapeXml(trim.label.replace(/^(\S+) \((.*)\)$|\s*\(.*\)$/, '$1'))}</p><p>${year}</p></div>`;
+      : `<div class="front-colophon"><p>${escapeXml(displayTitle)}${displayAuthor ? ` \u00B7 ${escapeXml(displayAuthor)}` : ''}</p><p>Set in ${escapeXml(fontFamily)}</p><p>${year}</p></div>`;
     sections.push(`<section data-kind="colophon">${colophonHtml}</section>`);
   }
 

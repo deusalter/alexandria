@@ -39,12 +39,13 @@ export function makePress(o) {
   // ---- the choices ----
   function draw() {
     kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === kept.format; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
-    asks.replaceChildren(...form().asks.map(([key, name, options]) => { const now = wantedNow(key, options); return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; kept[kept.format] = { ...chosen(), [key]: v }; store.set('press', kept); draw(); load(); asks.querySelectorAll('.pick > button')[form().asks.findIndex((a) => a[0] === key)]?.focus(); })); }));
+    asks.replaceChildren(...form().asks.map(([key, name, options]) => { const now = wantedNow(key, options); return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; kept[kept.format] = { ...chosen(), [key]: v }; store.set('press', kept); draw(); load(); asks.querySelectorAll('.menu-word > button')[form().asks.findIndex((a) => a[0] === key)]?.focus(); })); }));
   }
   const wantedNow = (key, options) => key === 'preset' ? wanted('docx', chosen(), ms.kind).preset : options.some(([id]) => id === chosen()[key]) ? chosen()[key] : options[0][0];
   function become(id) { if (id === kept.format) return; kept.format = id; store.set('press', kept); draw(); info = null; say.textContent = ''; load(); }
   kinds.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = (FORMATS.indexOf(form()) + d + FORMATS.length) % FORMATS.length; become(FORMATS[i].id); kinds.children[i].focus(); });
-  async function signed() { const name = by.value.trim(); if (name === (ms.byline || '')) return; try { await o.sign(name); ms.byline = name; if (!dead) load(); } catch (e) { say.textContent = 'The name could not be kept. ' + e.message; } }
+  let signing = null; // true once the name is kept; Save waits for it, and does not go on without it
+  function signed() { const name = by.value.trim(); if (signing) return signing; if (name === (ms.byline || '')) return Promise.resolve(true); signing = (async () => { try { await o.sign(name); ms.byline = name; if (!dead) load(); return true; } catch (e) { say.textContent = 'The name could not be kept. ' + e.message; return false; } finally { signing = null; } })(); return signing; }
   by.addEventListener('blur', signed); by.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); by.blur(); } else if (e.key === 'Escape') { e.preventDefault(); by.value = ms.byline || ''; by.blur(); } });
 
   // ---- the pages ----
@@ -56,17 +57,21 @@ export function makePress(o) {
     const q = new URLSearchParams({ format: kept.format, ...wanted(kept.format, chosen(), ms.kind), ...(o.light() === 'night' ? { night: 1 } : {}) });
     hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
     try {
+      const lost = 'Alexandria did not answer.', let_in = await fetch('/api/session/ticket?target=preview', { method: 'POST' }).then((r) => r.json(), () => { throw new Error(lost); }); if (dead || mine !== coming) return; q.set('ticket', let_in.ticket);
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
-      const s = next.contentWindow.stage; if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || 'The server did not answer.'); }
+      let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
       const got = await s.ready; if (dead || mine !== coming) return; frame?.remove(); frame = next; stage = s; info = got; next.classList.remove('coming'); root.classList.remove('failed');
-      at = Math.max(1, Math.min(info.count, was ? back(was) : kept.format === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); if (close) s.near(true, got.single ? .5 : .75, .2); s.show(at); ruler(); tell(); under.hidden = false;
+      at = Math.max(1, Math.min(info.count, was ? back(was) : kept.format === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (close) look(true); ruler(); tell(); under.hidden = false;
       if (/^The pages/.test(say.textContent)) say.textContent = '';
     } catch (e) { if (dead || mine !== coming) return; next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
   const still = () => o.still() ? 0 : 420;
   function turn(n, turned = still()) { if (!stage) return; n = Math.max(1, Math.min(info.count, n)); at = n; stage.show(n, { turn: turned }); tell(); }
   const step = (d) => { if (!stage) return; const open = stage.pair(at); turn(d > 0 ? open.at(-1) + 1 <= info.count ? open.at(-1) + 1 : at : open[0] - 1 >= 1 ? open[0] - 1 : at); };
-  function look(yes, x = info?.single ? .5 : .75, y = .2) { if (!stage) return; close = yes; stage.near(yes, x, y); nearer.setAttribute('aria-pressed', String(yes)); nearer.textContent = yes ? 'Whole' : 'Closer'; hold.classList.toggle('near', yes); }
+  // Close up, one page is read at a time: the arrows go from the left page to the right one, then turn.
+  let side = 1; const lies = (k) => { const n = stage.pair(at)[k]; return n >= 1 && n <= info.count; };
+  const across = (d) => { if (!stage) return; const to = d > 0 ? 1 : 0; if (!close || info.single) return step(d); if (side !== to && lies(to)) { side = to; return look(true, side); } const was = at; step(d); if (at !== was) look(true, 1 - to); };
+  function look(yes, k = 1) { if (!stage) return; close = yes; side = lies(k) ? k : 1 - k; const x = info.single ? .5 : side ? .75 : .25, y = .2; stage.near(yes, x, y); nearer.setAttribute('aria-pressed', String(yes)); nearer.textContent = yes ? 'Whole' : 'Closer'; hold.classList.toggle('near', yes); }
   function ruler() {
     track.replaceChildren(...info.starts.map((s) => h('i', { class: 'press-tick', style: { left: (s.page - 1) / Math.max(1, info.count - 1) * 100 + '%' }, title: s.title })), h('b', { class: 'press-at' })); track.setAttribute('aria-valuemax', String(info.count));
   }
@@ -80,16 +85,16 @@ export function makePress(o) {
   hold.addEventListener('pointermove', (e) => { if (!from) { const r = hold.getBoundingClientRect(); hold.dataset.side = e.clientX < r.left + r.width / 2 ? 'back' : 'on'; return; } if (close) stage.pan(from.x - e.clientX, from.y - e.clientY); from.far += Math.abs(e.clientX - from.x) + Math.abs(e.clientY - from.y); from.x = e.clientX; from.y = e.clientY; });
   hold.addEventListener('pointerup', (e) => { if (!from) return; const far = from.far; from = null; if (far > 6 || close) return; const r = hold.getBoundingClientRect(); step(e.clientX < r.left + r.width / 2 ? -1 : 1); }); hold.addEventListener('pointercancel', () => { from = null; });
   let wheeled = 0; hold.addEventListener('wheel', (e) => { if (!stage) return; e.preventDefault(); if (close) return stage.pan(e.deltaX, e.deltaY); const now = performance.now(); if (now - wheeled < 260 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 8) return; wheeled = now; step((e.deltaY || e.deltaX) > 0 ? 1 : -1); }, { passive: false });
-  const KEYS = { ArrowRight: () => step(1), ArrowLeft: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), Home: () => turn(1, 0), End: () => turn(info?.count, 0) };
+  const KEYS = { ArrowRight: () => across(1), ArrowLeft: () => across(-1), PageDown: () => step(1), PageUp: () => step(-1), Home: () => turn(1, 0), End: () => turn(info?.count, 0) };
   function key(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, [role=radiogroup], .pick')) return false; if (!stage) return false;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, [role=radiogroup], .menu-word')) return false; if (!stage) return false;
     if (close && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { stage.pan(0, e.key === 'ArrowDown' ? 90 : -90); return true; } if (e.key === 'Escape' && close) { look(false); return true; } if (/^z$/i.test(e.key)) { look(!close); return true; }
     if (!KEYS[e.key]) return false; KEYS[e.key](); return true;
   }
 
   // ---- saving ----
   async function keep() {
-    if (making) return; await signed(); const form = kept.format; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
+    if (making || !await signed() || making) return; const form = kept.format; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
     try {
       const r = await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: form, ...wanted(form, chosen(), ms.kind) }), signal: ctl.signal });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(), name = nameIn(r), url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); say.textContent = name;

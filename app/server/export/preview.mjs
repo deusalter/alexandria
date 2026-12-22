@@ -138,10 +138,10 @@ async function word(archiveDir, msId, options, night) {
     return out && css && !pageNo ? `<span class="${look(css)}">${out}</span>` : out;
   };
   const inside = (p) => p.kids.map((k) => k.name === 'w:r' ? run(k) : k.name === 'w:hyperlink' ? k.kids.filter((x) => x.name === 'w:r').map((x) => run(x)).join('') : '').join('');
-  const numbers = new Map();
+  const starts = new Map(kids(read('numbering.xml'), 'w:num').map((n) => [n.at['w:numId'], +(kid(kid(n, 'w:lvlOverride'), 'w:startOverride')?.at['w:val'] ?? 1)])), numbers = new Map();
   const para = (p, cls = '') => {
     const pPr = kid(p, 'w:pPr'), s = style(val(pPr, 'w:pStyle') || 'Normal'), num = kid(pPr, 'w:numPr'), tabs = kid(pPr, 'w:tabs'); let mark = '';
-    if (num) { const id = val(num, 'w:numId'); if (id === '1') mark = '•'; else { numbers.set(id, (numbers.get(id) || 0) + 1); mark = numbers.get(id) + '.'; } mark = `<span class="mark">${mark}</span>`; }
+    if (num) { const id = val(num, 'w:numId'); if (id === '1') mark = '•'; else { numbers.set(id, (numbers.get(id) ?? (starts.get(id) ?? 1) - 1) + 1); mark = numbers.get(id) + '.'; } mark = `<span class="mark">${mark}</span>`; }
     const is = look(paraCss({ ...s.p, ...paraOf(pPr) }) + ';' + runCss(s.r));
     return `<p class="${cls} ${is}${tabs ? ' tabbed' : ''}" data-look="${is}">${mark}${inside(p) || '&#8203;'}</p>`;
   };
