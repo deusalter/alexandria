@@ -30,6 +30,7 @@ let about = null; // the agent that will read you once you say so
 let line = Promise.resolve(),
   waiting = 0, // what is on its way
   said = 0; // what you have said so far
+const latest = new Map(); // claim → the last thing you said to it
 function send(...what) {
   said++;
   waiting++;
@@ -107,7 +108,8 @@ const stanceOf = c => c.reply && ({ confirmed: 'right', contested: 'not-so', rej
 /** What you say to a claim: 'right', 'not-so', or null to take it back. */
 async function reply(c, stance, text = '') {
   const was = { ...c },
-    mine = said + 1; // said again meanwhile, only the last counts
+    mine = {}; // said again to the same claim meanwhile, only the last counts
+  latest.set(c.id, mine);
   Object.assign(c, {
     status: stance === 'not-so' ? 'contested' : 'held',
     reply: stance ? { stance, text } : null,
@@ -118,9 +120,9 @@ async function reply(c, stance, text = '') {
     const { item } = await (stance
       ? send('POST', `/api/agent-memory/${id}/reply`, { stance, text })
       : send('POST', '/api/agent-memory/restore', { id: c.id, clearReply: true }));
-    if (mine === said) put(item);
+    if (latest.get(c.id) === mine) put(item);
   } catch (e) {
-    if (mine === said) put(was);
+    if (latest.get(c.id) === mine) put(was);
     failed(e);
   }
   if (here() && !typing()) redraw();
