@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadArchive } from './archive.mjs';
+import { loadAllDiscoveries } from './connections/store.mjs';
 import { todayIso, wordCount } from './fs-atomic.mjs';
 import { buildClientGraphSource } from './graph-real.mjs';
 import { getCachedGraph, loadGraphNodeTexts } from './graph-cache.mjs';
@@ -166,10 +167,10 @@ export async function buildCorpusData(archiveDir, opts = {}) {
   const { works, texts, annotations, manuscripts, memories, agentMemory, summons } = archive;
 
   const today = todayIso();
-  const earliest = collectEarliestDate(archive, today);
+  const discoveries = await loadAllDiscoveries(archiveDir);
+  const earliest = collectEarliestDate({ ...archive, discoveries }, today);
   const defaults = resolveDefaults(archive);
   const motifs = [];
-  const discoveries = [];
   const agents = buildAgents(agentMemory, earliest);
 
   const allChapters = manuscripts.flatMap((ms) => ms.chapters || []);
