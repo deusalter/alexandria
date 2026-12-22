@@ -131,6 +131,11 @@ try {
 
   await check('the table of Latin forms knows what a form may be of, and is small', async () => {
     for (const [form, head] of [['amauit', 'amo'], ['uirum', 'uir'], ['fato', 'fatum'], ['fuerunt', 'sum'], ['cecini', 'cano'], ['regibus', 'rex'], ['armis', 'arma'],
+      // Adjectives go under the masculine of the plain degree, whatever form of them is asked.
+      ['fortem', 'fortis'], ['grauem', 'grauis'], ['felicem', 'felix'], ['facilem', 'facilis'], ['acrem', 'acer'], ['pulchrae', 'pulcher'], ['nostra', 'noster'],
+      ['nigrum', 'niger'], ['nullam', 'nullus'], ['totam', 'totus'], ['solius', 'solus'], ['alterius', 'alter'], ['bonarum', 'bonus'], ['fortiorem', 'fortis'],
+      // The short perfects.
+      ['petiit', 'peto'], ['audierunt', 'audio'], ['iit', 'eo'], ['amasse', 'amo'], ['amarunt', 'amo'], ['audisse', 'audio'],
       ['hortatur', 'hortor'], ['eius', 'is'], ['cuius', 'qui'], ['tulit', 'fero'], ['potest', 'possum'], ['duobus', 'duo'], ['tribus', 'tres'], ['eunt', 'eo']]) {
       assert.ok(headwords(form).includes(head), `${form}: ${headwords(form)}`);
     }

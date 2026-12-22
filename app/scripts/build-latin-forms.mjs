@@ -80,6 +80,23 @@ function stemOf(entry, k) {
   return stem === '' && k > 1 && entry.tail[2] !== 'TO_BE' ? null : stem;
 }
 
+/**
+ * The shorter perfects that prose and verse use as often as the long ones: a "v" after i may fall out (petiit,
+ * audierunt), and after a, e, i or o it may take the next vowel with it (amasse, delerunt, nosti, audisse).
+ */
+function shortened(stem, { ending, freq }) {
+  if (!/[aeio]v$/.test(stem)) return [];
+  const bare = stem.slice(0, -1);
+  return [
+    ...(bare.endsWith('i') ? [[bare + ending, freq]] : []),
+    ...(/^(is|er)/.test(ending) ? [[bare + ending.slice(1), freq]] : []),
+  ];
+}
+
+// Which nominative a dictionary lists a word under: the usual ending before a Greek or an old one, and of the usual
+// ones the masculine before the feminine and the neuter.
+const LISTED = { M: 0, C: 1, X: 2, F: 3, N: 4 };
+
 /** Every form of a declined or conjugated entry, and the headwords it goes under. */
 function inflect(entry) {
   const forms = [];
@@ -88,6 +105,7 @@ function inflect(entry) {
     const stem = stemOf(entry, ending.stem);
     if (stem === null) return null;
     forms.push([stem + ending.ending, ending.freq]);
+    if (entry.pos === 'V' && ending.part === 'V' && ending.stem === 3) forms.push(...shortened(stem, ending));
     return stem + ending.ending;
   };
 
@@ -108,6 +126,7 @@ function inflect(entry) {
     heads.push(found['PRES 1'] || found['PRES 3'] || found['PERF 1'] || forms[0]?.[0]);
   } else {
     const nominative = {};
+    const best = {};
     for (const ending of endings[entry.pos === 'PACK' ? 'PRON' : entry.pos] || []) {
       if (!fits(ending, entry)) continue;
       if (entry.pos === 'N') {
@@ -115,8 +134,14 @@ function inflect(entry) {
         if (!(gender === 'X' || gender === entry.tail[2] || (gender === 'C' && /[MFC]/.test(entry.tail[2])))) continue;
       }
       const made = form(ending);
-      const [, , wanted, number] = ending.fits;
-      if (made && wanted === 'NOM') nominative[number] ||= made;
+      const [, , wanted, number, gender, degree] = ending.fits;
+      if (!made || wanted !== 'NOM') continue;
+      // And an adjective under its plain degree: fortis, never fortior, unless "bolder" is all there is of it.
+      const rank = (degree === 'COMP' || degree === 'SUPER' ? 1000 : 0) + ending.freq * 10 + LISTED[gender];
+      if (!(best[number] <= rank)) {
+        best[number] = rank;
+        nominative[number] = made;
+      }
     }
     // A word met only in the plural (arma, castra) is listed under it.
     if (nominative.S) heads.push(nominative.S);
@@ -136,7 +161,8 @@ function numerals(entry) {
       const stem = stemOf(entry, ending.stem);
       if (stem === null) continue;
       forms.push([stem + ending.ending, ending.freq]);
-      if (ending.fits[2] === 'NOM') nominative[ending.fits[3]] ||= stem + ending.ending;
+      const [, , wanted, number, gender] = ending.fits;
+      if (wanted === 'NOM' && (!nominative[number] || gender === 'M')) nominative[number] = stem + ending.ending;
     }
     return { forms, heads: [nominative.S || nominative.P || forms[0]?.[0]] };
   });

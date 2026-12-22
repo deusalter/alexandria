@@ -37,7 +37,7 @@ node tests/run.mjs dictionary
 
 The two files are pinned to one commit of <https://github.com/mk270/whitakers-words> and by their sha256, and the same files give the same bytes. As with the English one, a rebuild is a request of its own.
 
-What it does not know: most proper names (`Troiae`), contracted perfects (`amasse`), and the other words that can be joined to the end of one (`-ne`, `-ve`, `-cum`).
+What it does not know: most proper names (`Troiae`), the pronouns with an ending after their ending (`quendam`, `eiusdem`), the odd plurals of `deus` (`di`, `dis`), and the other words that can be joined to the end of one (`-ne`, `-ve`, `-cum`).
 
 Nothing as free was found for Greek. Morpheus, which Perseus uses, is published share-alike (CC BY-SA) in one place and under MPL with Perseus's data in another, so no Greek table is shipped.
 
@@ -58,6 +58,6 @@ Two formats are read:
 - **StarDict:** `name.ifo`, `name.idx` (or `.idx.gz`), `name.dict` or `name.dict.dz`, and `name.syn` if it has one. Lewis and Short and Liddell and Scott are published in this form.
 - **Tab-separated:** `name.tsv` or `name.tab`, UTF-8, one entry to a line: the word, a tab, the meaning. Other forms of the word may follow it after `|`, and `\n` in the meaning starts a new line.
 
-An inflected word is found through the dictionary's own list of forms (`.syn`, or the words after `|`), and a Latin one through the table below too: nothing here parses a language. Greek has no table, so a Greek form is found only if your dictionary lists it. Accents, breathings and macrons do not matter, and in Latin neither does i against j or u against v. Markup in an entry is shown as plain text: no links, pictures or scripts.
+An inflected word is found through the dictionary's own list of forms (`.syn`, or the words after `|`), and a Latin one through the table above too: nothing here parses a language. Greek has no table, so a Greek form is found only if your dictionary lists it. Accents, breathings and macrons do not matter, and in Latin neither does i against j or u against v. Markup in an entry is shown as plain text: no links, pictures or scripts.
 
 A file that cannot be read is left out and named, with why, in `GET /api/dictionary/list`; the others still answer. Links (symlinks) are not followed. A list of words over 64 MB is not opened.
