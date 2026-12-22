@@ -85,7 +85,7 @@ export function mountDetails(page, app, w) {
       const value = id === 'note' ? box.value : box.value.trim(); if (value === kept) return true;
       const patch = patchOf(value); if (!patch) return true; // emptied: it is put back when you leave it
       const before = kept; kept = value;
-      try { await write(patch, opts); if (undone) say('Undone'); else say('Saved', 'Undo', () => { box.value = was; keep({ undone: true }); box.focus(); }); return true; }
+      try { await write(patch, opts); if (undone) say('Undone'); else say('Saved', 'Undo', () => { box.value = was; box.dispatchEvent(new Event('input')); keep({ undone: true }); box.focus(); }); return true; }
       catch (e) { if (kept === value) kept = before; if (said.isConnected) say('Not saved.', 'Try again', () => keep()); else toast(e.message, 6000); return false; }
     }
     // One line stays one line, whatever is pasted.
@@ -104,9 +104,11 @@ export function mountDetails(page, app, w) {
       empty: () => !box.value.trim(),
       vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
       give: (text, at) => {
-        given = box.value = text;
+        box.value = text;
+        given = box.value; // as the field holds it, which has one kind of line end
         box.focus();
-        box.setSelectionRange(at, at);
+        const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
+        box.setSelectionRange(to, to);
         box.dispatchEvent(new Event('input'));
       },
       back: () => box.focus(),

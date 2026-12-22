@@ -136,6 +136,16 @@ try {
     await page.waitForFunction(() => /Heard/.test(document.querySelector('.ns-body')?.innerText || document.querySelector('.md-edit')?.value || ''));
     await at('');
     must(list(notes).length === before, 'a note was kept that nobody wrote');
+    // it leaves you at the name, and going into the page goes to the place it left for you
+    fs.writeFileSync(path.join(tpl, 'note', 'Field walk.md'), '---\ndefault: true\n---\n\n## Seen\n\n{{cursor}}\n');
+    await at('/new');
+    await page.waitForFunction(() => /Seen/.test(document.querySelector('.ns-body')?.innerText || ''));
+    await page.locator('textarea.ns-title').focus();
+    await page.keyboard.type('Gulls');
+    await page.keyboard.press('Enter');
+    await page.locator('.ns-body textarea.md-edit').waitFor();
+    await page.keyboard.type('gulls');
+    await until(() => list(notes).includes('Gulls.md') && read(notes, 'Gulls.md').includes('## Seen\n\ngulls'), 'the words went elsewhere: ' + (list(notes).includes('Gulls.md') && JSON.stringify(read(notes, 'Gulls.md'))));
   });
 
   await runner.check('a template goes to the trash and comes back to its own kind', async () => {
@@ -181,12 +191,20 @@ try {
     await until(() => list(ms).some(f => f.startsWith('03') && chapter('03').startsWith('Where:')), 'a new chapter did not start with it: ' + list(ms));
     const who = await page.evaluate(() => document.activeElement.className);
     must(who.includes('pp-name'), 'the chapter’s name is not ready to type: ' + who);
+    await page.keyboard.type('Bay');
+    await page.keyboard.press('Enter'); // into the page, at the place the template left for you
+    await page.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    await page.keyboard.type('XX');
+    await until(() => chapter('03').replaceAll('\r', '').startsWith('Where: \nXX'), 'the words went elsewhere: ' + JSON.stringify(chapter('03')));
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Control+Enter'); // a chapter begun where you write has it too
+    await until(() => list(ms).some(f => f.startsWith('04') && chapter('04').startsWith('Where:')), 'Ctrl+Enter made an empty chapter: ' + list(ms));
   });
 
   await runner.check('an empty note on a book shows the book templates only once you are in it', async () => {
     const { work } = await importEpubApi(srv.baseUrl, createSampleEpub());
     fs.mkdirSync(path.join(tpl, 'book'), { recursive: true });
-    fs.writeFileSync(path.join(tpl, 'book', 'Verdict.md'), '{{book}}, by {{author}}: {{cursor}}');
+    fs.writeFileSync(path.join(tpl, 'book', 'Verdict.md'), '{{book}}, by {{author}}:\r\n{{cursor}}');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library/${work.id}/details`).then(() => page.reload());
     const box = page.locator('#det-note');
     await box.waitFor();
@@ -200,15 +218,15 @@ try {
     await page.keyboard.press('ArrowDown');
     must((await focused()) === 'Verdict', 'Down did not reach the names: ' + await focused());
     await page.keyboard.press('Enter');
-    await page.waitForFunction(t => document.querySelector('#det-note').value === `${t[0]}, by ${t[1]}: `, [work.title, work.author]);
+    await page.waitForFunction(t => document.querySelector('#det-note').value === `${t[0]}, by ${t[1]}:\n`, [work.title, work.author]);
     await page.keyboard.press('Control+z');
     must((await box.inputValue()) === '', 'Ctrl+Z did not take it back');
     await name('Verdict').click();
-    await page.waitForFunction(() => /, by .*: $/.test(document.querySelector('#det-note').value));
+    await page.waitForFunction(() => /, by .*:\n$/.test(document.querySelector('#det-note').value));
     await page.keyboard.type('slow');
     const note = () => JSON.parse(read(srv.archiveDir, 'books', work.id, 'meta.json')).note || '';
     await page.locator('#det-title').focus(); // leaving the note keeps it
-    await until(() => note().endsWith(': slow'), 'the note was not kept');
+    await until(() => note().endsWith(':\nslow'), 'the note was not kept: ' + JSON.stringify(note()));
   });
 
   await runner.check('words on a template that cannot be saved keep the window waiting, and today has its menu once it has a file', async () => {

@@ -385,23 +385,32 @@ export function sheet({ text, ctx, onChange, complete }) {
     edit({ start: at, end: at, kind: 'text' }, 0, room);
   }
 
+  let next = null; // where to begin in a page that was written for you, while it is as it was written
+
   paint();
   return {
     el,
     close,
-    /** Writes a whole text in for you, so that Ctrl+Z takes it back; the cursor at `at`, or nowhere. */
-    fill(t, at) {
+    /** Writes a whole text in for you, so that Ctrl+Z takes it back; the cursor at `at`, or nowhere.
+        `stay`: you are busy elsewhere, so it is where you begin when you come into the page. */
+    fill(t, at, stay) {
       close();
       remember();
       src = plain(t);
       crlf = ends(t);
       paint();
       change();
-      if (at != null) write(plain(t.slice(0, at)).length);
+      if (at == null) return;
+      const to = plain(t.slice(0, at)).length;
+      if (stay) next = { to, src };
+      else write(to);
     },
     isOpen: () => !!open,
     text: words,
     start() {
+      const begin = next?.src === src ? next.to : null;
+      next = null;
+      if (begin != null) return write(begin);
       const i = blocks.findIndex(b => b.kind !== 'front');
       if (i < 0) atEnd();
       else edit(blocks[i], blocks[i].end - blocks[i].start, el.children[i]);

@@ -438,10 +438,12 @@ function writeToday(P, has) {
     vars: () => ({ date: today }),
     give: (text, at, own) => {
       hold();
-      f.given = box.value = text;
+      box.value = text;
+      f.given = box.value; // as the field holds it, which has one kind of line end
       fit();
       names.sync();
-      box.setSelectionRange(at, at);
+      const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
+      box.setSelectionRange(to, to);
       if (!own) box.focus({ preventScroll: true });
     },
     back: () => box.focus(),
