@@ -2,7 +2,7 @@
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
 import { h } from './set.js';
-import { rangeOf } from './offsets.js';
+import { rangeOf, sentences } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { makeNotes } from './notes.js';
 import { makePanel } from './panel.js';
@@ -151,9 +151,50 @@ export function mount(host, route, ctx) {
   document.addEventListener('pointermove', onMove, { passive: true });
 
   // ---- keys ----
-  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), m: () => { if (notes.held) return; const s = notes.current(); if (s) notes.mark(s); }, n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
+  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), j: () => choose(1), k: () => choose(-1), m: markChosen, n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }); };
   function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
+  // ---- a sentence chosen by the keyboard: selected as with the mouse, so whatever can be done with words can be done with it ----
+  let lately = null, choosing = false;                  // the last one, which the next is counted from when its selection has gone
+  const worded = (P) => [...P.blocks.values()].map((x) => x.el).filter((el) => el._text?.trim());
+  function inView(range) {
+    const rects = range ? [...range.getClientRects()].filter((q) => q.width) : [], a = rects[0], z = rects.at(-1); if (!a) return false;
+    const s = scroller.getBoundingClientRect(), c = flow.active.col.getBoundingClientRect();
+    return flow.type.turned ? a.left >= c.left - 9 && a.left < c.right : a.top >= s.top && a.bottom < foot.getBoundingClientRect().top && (z.bottom <= foot.getBoundingClientRect().top || a.top < s.top + s.height / 3);
+  }
+  async function choose(d) {
+    if (choosing || !flow.active) return; choosing = true;
+    try {
+      const sel = notes.current(), gone = !sel && lately && flow.pageOf(lately.textId)?.blocks.get(lately.block)?.el, was = sel ? (d < 0 ? sel.parts[0] : sel.parts.at(-1)) : gone && inView(rangeOf(gone, lately.start, lately.end)) ? { ...lately, el: gone } : null;
+      let P = was ? pageAt(was.el) : flow.active, el = was?.el, hit = null; if (!P) return;
+      let all = worded(P);
+      if (was) hit = d > 0 ? sentences(el._text).find((s) => s.start >= was.end) : sentences(el._text).findLast((s) => s.end <= was.start);
+      else {                                         // the first that begins on the page
+        const p = flow.place(), ids = [...P.blocks.keys()], from = ids.indexOf(p.block); el = all.find((x) => ids.indexOf(x.dataset.block) >= from) || all.at(-1);
+        if (el) hit = sentences(el._text).find((s) => s.start >= (el.dataset.block === p.block ? p.at - 2 : 0));
+      }
+      const step = was ? d : 1;
+      for (let i = all.indexOf(el); !hit;) {
+        el = all[i += step];
+        if (!el) { const id = flow.near(P.id, step); if (!id || !await go({ textId: id }) || dead) return; P = flow.active; if (P.id !== id) return; all = worded(P); el = step > 0 ? all[0] : all.at(-1); i = all.indexOf(el); if (!el) return; }
+        hit = step > 0 ? sentences(el._text)[0] : sentences(el._text).at(-1);
+      }
+      if (!inView(rangeOf(el, hit.start, hit.end)) && (!await go({ textId: P.id, block: el.dataset.block, start: hit.start, end: hit.end }) || dead)) return;
+      take(el, hit); const m = notes.marked(notes.current());
+      ctx.announce?.(el._text.slice(hit.start, hit.end) + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
+    } finally { choosing = false; }
+  }
+  const pageAt = (el) => flow.pageOf(el.closest('.book').dataset.text);
+  function take(el, { start, end }) { lately = { textId: pageAt(el).id, block: el.dataset.block, start, end }; const r = rangeOf(el, start, end), s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  // M marks what is chosen, and takes that mark away again. With nothing chosen it chooses, and the next M marks.
+  function markChosen() {
+    if (notes.held) return; const s = notes.current(); if (!s) return choose(1);
+    const part = s.parts[0], P = pageAt(part.el), old = notes.marked(s), mine = lately && lately.textId === P.id && lately.block === part.block && lately.start === part.start && lately.end === part.end;
+    if (old?.note) return ctx.announce?.('There is a note on it.');
+    if (old) notes.unmark(P, old); else { notes.mark(s); ctx.announce?.('Marked.'); }
+    if (mine) take(P.blocks.get(part.block).el, part);   // the paragraph has been set again
+  }
+
   // True when the key was the Reader's.
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
   function keys(e, done) {

@@ -347,7 +347,7 @@ export function makeNotes(o) {
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
-  return { items, follow, mark, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
+  return { items, follow, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; },
     // What was left behind by a closed window goes into the archive, and stands on its page.
     async recover() {

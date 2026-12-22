@@ -83,10 +83,19 @@ export function selected(root) {
 
 // The sentence around an offset: what a note is about when it is begun in the margin with nothing selected.
 export function sentenceAt(text, at) {
-  const seg = new Intl.Segmenter('en', { granularity: 'sentence' });
-  let hit = null;
-  for (const s of seg.segment(text)) { if (s.index > at && hit) break; hit = s; }
-  if (!hit) return { start: 0, end: text.length };
-  const lead = hit.segment.length - hit.segment.trimStart().length;
-  return { start: hit.index + lead, end: hit.index + hit.segment.trimEnd().length };
+  const all = sentences(text); let hit = all[0];
+  for (const s of all) { if (s.from > at) break; hit = s; }
+  return hit ? { start: hit.start, end: hit.end } : { start: 0, end: text.length };
+}
+
+// The sentences of a block, in order. "Mr." and an initial do not end one, nor does “Here?” when "he asked" follows. from: where the space before it begins.
+const SHORT = /(?:^|[\s(“‘"'—-])(?:Mrs?|Ms|Messrs|Mme|Mlle|Dr|St|Prof|Rev|Hon|Capt|Col|Gen|Lt|Sgt|[A-HJ-Z])\.\s*$/;
+export function sentences(text) {
+  const out = []; let joined = false;
+  for (const { index, segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text)) {
+    const start = index + segment.length - segment.trimStart().length, end = index + segment.trimEnd().length;
+    if (out.length && (joined || /^\p{Ll}/u.test(segment.trimStart()))) out.at(-1).end = Math.max(end, out.at(-1).end); else if (end > start) out.push({ from: index, start, end });
+    joined = !!out.length && SHORT.test(segment);
+  }
+  return out;
 }

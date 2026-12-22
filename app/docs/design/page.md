@@ -46,6 +46,8 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 **Marking.** Select words: four words stand over them: *Mark*, *Note*, *Ask*, *Copy* (`M`, `N`, `A`, `Ctrl C`). *Note* puts the caret in the right margin at that line; there is no box and no Save. Pressing in the empty right margin starts a note on that line's sentence; pressing in the left asks an agent about it. Pressing a mark opens its note, or offers *Note* and *Remove*. Copying takes the words with their citation if *Copy with source* is on.
 
+By keyboard `J` and `K` choose the next sentence and the one before, from the first that begins on the page. It is an ordinary selection: the same words stand over it, `Shift` with the arrows makes it longer or shorter, and `Esc` lets go. A sentence that is not on the page is brought there, also from the next chapter. `M` marks it and takes the mark away again, and the sentence stays chosen; with nothing chosen it chooses first. The sentence is said aloud to a screen reader, and whether it is marked.
+
 **Bookmarks** (`B`) hang as a ribbon from the head of the page. They are kept in the archive's `state.json` as `bookmarks.<work-id>`: `[{ textId, block, at, quote, frac, date }]`, where `at` is a place in the block's text and `quote` the words there. They are not notes, so they are not in `notes/` and no agent reads them. The place in each book is kept beside them as `place.<work-id>`.
 
 **Type** (`Y`, because `T` is the next theme everywhere): size, leading, measure, *Even* or *Ragged*, *Scroll* or *Turn*, paragraph numbers. One line of controls above the foot; the page changes as you do, and the panel covers none of the text.
