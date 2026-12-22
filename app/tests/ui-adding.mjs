@@ -24,7 +24,7 @@ try {
     await files.setInputFiles([path.join(dir, 'soundings.epub'), put('broken.epub', 'this is not a book'), put('Third.md', words('Third'))]);
     await reads(/^2 not added$/, 'the line'); ok((await works()).length === 4, 'the third is not there'); await page.locator('.adding > .word').first().click();
     const said = await rows.allInnerTexts(); ok(said.length === 2 && /soundings\.epub\s+You have this already\.\s+Leave it\s+Replace\s+Keep both/.test(said[0]) && /broken\.epub\s+\S.*\s+Leave it\s+Try again/s.test(said[1]), said.join(' | '));
-    const b = await page.locator('.adding-list').boundingBox(); ok(b.x >= 0 && b.x + b.width <= 1280 && b.y + b.height <= 800, 'the list leaves the window');
+    let b; await waitForCondition(async () => (b = await page.locator('.adding-list').boundingBox()), 'the list is not there'); ok(b.x >= 0 && b.x + b.width <= 1280 && b.y + b.height <= 800, 'the list leaves the window');
   });
   await runner.check('Keep both adds it beside the other; Leave it lets it go; Esc closes the list', async () => {
     await page.keyboard.press('Escape'); ok(await page.locator('.adding-list').isHidden() && await page.evaluate(() => document.activeElement.closest('.adding') !== null), 'Esc'); await page.locator('.adding > .word').first().click();
