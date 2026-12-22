@@ -58,8 +58,8 @@ try {
   });
 
   // Words that really are in the book.
-  const [first, second] = await page.evaluate(() => {
-    const t = ALEXANDRIA.get(ALEXANDRIA.works[0].anchorTexts[0]);
+  const [first, second] = await page.evaluate(async () => {
+    const t = await ALEXANDRIA.loadText(ALEXANDRIA.works[0].anchorTexts[0]);
     return t.blocks.filter(b => b.text && b.text.length > 30).map(b => ({ ref: b.id, quote: b.text.split(/(?<=\.)\s/)[0] }));
   });
   must(first && second, 'two passages are needed');
