@@ -93,6 +93,12 @@ async function readDates(archiveDir, idx, memo, rels, pick) {
   return out;
 }
 
+/** A chapter by its number, which it keeps when a new title gives its file a new name; null for other files. */
+function chapterKey(rel) {
+  const m = /^(manuscripts\/[^/]+\/)(\d+)-[^/]*\.md$/i.exec(rel);
+  return m && `${m[1]}#${Number(m[2])}`;
+}
+
 /**
  * The first day each wanted file is in a daily copy. What is already in the oldest copy was there
  * before the history begins, so its day is not known; the same goes for the copy after one that
@@ -127,7 +133,9 @@ async function firstDaysInHistory(archiveDir, wanted) {
     const known = day !== null && !afterGap && name.slice(0, 10) !== beginning;
     for (const f of rec.files) {
       const rel = f && typeof f.path === 'string' ? f.path.normalize('NFC') : '';
-      if (left.delete(rel) && known) first.set(rel, day);
+      for (const key of [rel, chapterKey(rel)]) {
+        if (key && left.delete(key) && known) first.set(key, day);
+      }
     }
     afterGap = false;
     await new Promise((resolve) => setImmediate(resolve));
@@ -144,6 +152,7 @@ async function datesTakenFromFiles(archiveDir) {
       if (f && f.dateFromFile) taken.set(f.destRelPath, f.dateFromFile);
       if (f && f.copyDateFromFile) taken.set(f.lastConflictCopy, f.copyDateFromFile);
     }
+    for (const [rel, date] of Object.entries((vault && vault.datesFromFiles) || {})) taken.set(rel, date);
   }
   return taken;
 }
@@ -245,9 +254,14 @@ async function loadKnownDays(archiveDir, idx) {
     const started = firstDay(draftDates.get(rel));
     set(r.id, started, rel);
     for (const c of (parse(r.data_json) || {}).characters || []) if (c) set(c.id, started, rel);
-    for (const c of chaptersOf.all(r.dir_name)) {
+    const chapters = chaptersOf.all(r.dir_name).map((c) => {
+      const file = c.file_name ? `manuscripts/${r.dir_name}/${c.file_name}` : null;
+      return { id: c.id, file, key: file && chapterKey(file) };
+    });
+    for (const c of chapters) {
       // Nothing in a draft says when a chapter was begun, only when it was last written: go by the copies.
-      set(c.id, null, c.file_name ? `manuscripts/${r.dir_name}/${c.file_name}` : rel);
+      const numbered = c.key && chapters.filter((x) => x.key === c.key).length === 1;
+      set(c.id, null, (numbered && c.key) || c.file || rel);
     }
   }
 

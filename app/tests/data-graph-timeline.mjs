@@ -187,6 +187,21 @@ try {
     assert.equal(chapter.day, null);
   });
 
+  await check('a chapter keeps its day when it gets a new title', async () => {
+    const res = await fetch(`http://127.0.0.1:${srv.port}/api/manuscripts/ms-one/chapters/1`, {
+      method: 'PUT',
+      headers: { 'X-Alexandria-Token': srv.token, Origin: `http://127.0.0.1:${srv.port}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Another Name', text: 'Words.\n' }),
+    });
+    assert.ok(res.ok, `rename: ${res.status}`);
+    const names = await fs.readdir(path.join(dir, 'manuscripts', 'ms-one'));
+    assert.ok(names.includes('01-another-name.md') && !names.includes('01-a.md'), `renamed: ${names}`);
+    await copy('2025-02-17-aa', '2025-02-17', ['manuscripts/ms-one/01-another-name.md']);
+    const next = await (await get('/api/graph/timeline')).json();
+    const chapter = next.nodes.find((n) => n.type === 'scene' && /Another Name/.test(n.label));
+    assert.equal(chapter && chapter.day, '2025-02-14');
+  });
+
   await check('an entry from Obsidian without a date does not pass off its file time as one', async () => {
     const vault = path.join(dir, '..', `${path.basename(dir)}-vault`);
     try {
@@ -194,12 +209,15 @@ try {
       await fs.writeFile(path.join(vault, 'Daily', 'a stroll.md'), 'I went for a stroll.\n');
       await fs.utimes(path.join(vault, 'Daily', 'a stroll.md'), new Date('2023-05-05T12:00:00Z'), new Date('2023-05-05T12:00:00Z'));
       await fs.writeFile(path.join(vault, 'Daily', 'dated.md'), '---\ndate: 2023-06-06\n---\n\nThis one says when.\n');
-      const res = await fetch(`http://127.0.0.1:${srv.port}/api/notes/import/obsidian/run`, {
-        method: 'POST',
-        headers: { 'X-Alexandria-Token': srv.token, Origin: `http://127.0.0.1:${srv.port}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vaultPath: vault, folders: [{ path: 'Daily', action: 'daybook' }] }),
-      });
-      assert.ok(res.ok, `import: ${res.status}`);
+      const bringIn = async (action) => {
+        const res = await fetch(`http://127.0.0.1:${srv.port}/api/notes/import/obsidian/run`, {
+          method: 'POST',
+          headers: { 'X-Alexandria-Token': srv.token, Origin: `http://127.0.0.1:${srv.port}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vaultPath: vault, folders: [{ path: 'Daily', action }] }),
+        });
+        assert.ok(res.ok, `import: ${res.status}`);
+      };
+      await bringIn('daybook');
       const until = Date.now() + 10000;
       let found = [];
       while (Date.now() < until && found.length < 2) {
@@ -208,6 +226,28 @@ try {
         if (found.length < 2) await new Promise((r) => setTimeout(r, 100));
       }
       assert.deepEqual(Object.fromEntries(found.map((n) => [n.label.toLowerCase(), n.day])), { 'a stroll': null, dated: '2023-06-06' });
+
+      // Changed here and there, twice, and then brought in once more as linked notes.
+      const yours = path.join(dir, 'memory', 'yours');
+      const entry = (await fs.readdir(yours)).find((n) => /stroll/.test(n));
+      await fs.appendFile(path.join(yours, entry), 'And I came home.\n');
+      for (const [i, day] of ['2023-05-06', '2023-05-07'].entries()) {
+        const file = path.join(vault, 'Daily', 'a stroll.md');
+        await fs.writeFile(file, `I went for a stroll, ${i + 2} times.\n`);
+        await fs.utimes(file, new Date(`${day}T12:00:00Z`), new Date(`${day}T12:00:00Z`));
+        await bringIn('daybook');
+      }
+      const strolls = async () => (await fs.readdir(yours)).filter((n) => /stroll/.test(n)).length;
+      assert.equal(await strolls(), 3, 'The entry and two copies kept beside it');
+      await bringIn('notes');
+      // The newest copy ends in " 2", which the app takes for a sync program's copy and leaves out.
+      const later = Date.now() + 10000;
+      do {
+        const next = await (await get('/api/graph/timeline')).json();
+        found = next.nodes.filter((n) => n.type === 'memory' && /^a stroll/i.test(n.label));
+        if (found.length < 2) await new Promise((r) => setTimeout(r, 100));
+      } while (Date.now() < later && found.length < 2);
+      assert.deepEqual(found.map((n) => [n.id, n.day]), [['h-2023-05-05', null], ['h-2023-05-06', null]]);
     } finally {
       await fs.rm(vault, { recursive: true, force: true });
     }
