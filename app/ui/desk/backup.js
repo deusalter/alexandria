@@ -51,7 +51,7 @@ export function backup(host, o) {
   }
   // A backup opened: what it holds, and the way back to it.
   function inside(b) {
-    const what = h('span', { class: 'back-holds' }, b.holds || ''), bringer = h('button', { type: 'button', class: 'primary', disabled: broken || busy, onclick: () => bring(b) }, 'Bring back');
+    const what = h('span', { class: 'back-holds' }, b.holds || ''), bringer = h('button', { type: 'button', class: 'word', disabled: broken || busy, onclick: () => bring(b) }, 'Bring back');
     if (!b.holds) o.api('GET', '/api/backup/inspect?file=' + encodeURIComponent(b.filename)).then((x) => { b.holds = holds(x.counts); what.textContent = b.holds; }, (e) => { b.holds = 'It cannot be read. ' + e.message; what.textContent = b.holds; bringer.disabled = true; });
     return h('div', { class: 'back-open' }, what, h('div', { class: 'back-acts' }, bringer, h('button', { type: 'button', class: 'word', onclick: () => turn(b) }, 'Close')));
   }
