@@ -81,6 +81,10 @@ const checks = [
     const undo = () => p.evaluate(() => { const e = new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true }); document.querySelector('.margin.right .nt').dispatchEvent(e); return e.defaultPrevented; });
     const full = await one(); await p.evaluate(() => document.activeElement.blur()); await settle(p); ok(await undo(), 'not the browser’s'); equal(await one(), full, 'nothing changes out of sight'); await p.focus('.margin.right .nt'); ok(await undo(), 'the manuscript’s'); ok((await one()) !== full, 'undone where you are');
   }),
+  () => check('the foot of the contents stays inside its panel, also in themes with wide letters', async () => {
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.keyboard.press('Alt+c'); await p.waitForSelector('.pp-foot');
+    for (const theme of ['habitus', 'proof', 'engine']) for (const [width, height] of [[1280, 800], [1920, 1080]]) { await p.setViewportSize({ width, height }); await p.evaluate((x) => AX.userSetTheme(x), theme); await p.evaluate(() => document.fonts.ready); await settle(p); equal(await p.evaluate(() => { const f = document.querySelector('.pp-foot'); f.closest('.desk-panel').style.width = 320 * (innerWidth > 1600 ? 1.166 : 1) + 'px'; return [...f.children].filter((x) => x.getBoundingClientRect().right > f.getBoundingClientRect().right + 1).map((x) => x.textContent); }), [], theme + ' at ' + width); }
+  }),
   () => check('a version is kept, compared and brought back, and the present is not lost by it', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.keyboard.press('Alt+v'); await p.fill('.pp-new input', 'First draft'); await p.keyboard.press('Enter'); await p.waitForSelector('.pp-row.then'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
     await p.evaluate(() => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf('Nobody'); v.dispatch({ changes: { from: at, to: at + 6, insert: 'No one at all' }, userEvent: 'input.type' }); }); await within(() => a.files()['01'].includes('No one at all'), 'saved');
