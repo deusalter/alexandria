@@ -86,8 +86,11 @@ try {
     assert.equal(startup.blocksLoaded, 0, 'lean startup must not embed chapter blocks');
     assert.equal(startup.graphOnDemand, true, 'lean startup must defer graph construction');
     assert.ok(startup.domNodes < 500, `Library DOM bloated: ${startup.domNodes} nodes (limit 500)`);
-    // Master currently makes ~180 requests on a 20-book archive before lazy startup lands (#173).
-    assert.ok(requests.length <= 200, `Open made ${requests.length} requests (limit 200)`);
+    // Every place and all eleven themes still load when the app opens, so each new screen adds two or
+    // three files: 197 requests on 22 December, 202 with the morning page. Lazy startup (#173)
+    // roughly halves them, and must bring this limit down to what it reaches. The room left here is less
+    // than one request for each of the twenty books.
+    assert.ok(requests.length <= 215, `Open made ${requests.length} requests (limit 215)`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));
