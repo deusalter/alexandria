@@ -25,14 +25,36 @@ const opened = new Set(); // agents whose further claims are showing
 const reading = new Map(); // agent → { ctrl, titles }, while it reads you
 let about = null; // the agent that will read you once you say so
 
+/* What you say goes to the archive one thing after another. A list read while something of yours was on its way, or
+   while the archive changed, may not hold it yet: it is read again, so that nothing goes back to what it was. */
+let line = Promise.resolve(),
+  waiting = 0, // what is on its way
+  moved = 0; // how often something has changed since
+const latest = new Map(); // claim → what you said to it last, while that is on its way
+function send(...what) {
+  moved++;
+  waiting++;
+  const sent = line.then(() => api(...what)).finally(() => waiting--);
+  line = sent.catch(() => {});
+  return sent;
+}
+async function readAll() {
+  for (;;) {
+    while (waiting) await line;
+    const at = moved,
+      got = await api('GET', '/api/agent-memory');
+    if (at === moved) return got;
+  }
+}
 function load() {
-  known.loading ||= api('GET', '/api/agent-memory')
+  known.loading ||= readAll()
     .then(
       got => {
-        const was = known.items && JSON.stringify(known.items);
-        known.items = got.items;
+        const first = !known.items,
+          changed = first || JSON.stringify(known.items) !== JSON.stringify(got.items);
+        if (changed) known.items = got.items; // else what is on the page stays the thing you answer
         known.failed = false;
-        return was !== null && was !== JSON.stringify(got.items);
+        return changed && !first;
       },
       () => {
         known.failed = true;
@@ -52,9 +74,22 @@ async function findAgents() {
   if (here() && !typing() && known.items && known.installed.size < AGENTS.length) redraw();
 }
 const here = () => state.route && state.route.surface === ID;
+let justRead = false; // while the page is drawn because they have been read
 /** Reads them again, and draws again only when an agent has changed something meanwhile. */
-const again = () => load().then(changed => changed && here() && !typing() && redraw());
-on('archive:changed', () => known.items && again());
+function again() {
+  if (justRead) return;
+  if (known.loading) moved++; // what is on its way may be from before you came here
+  load().then(changed => changed && here() && !typing() && drawRead());
+}
+function drawRead() {
+  justRead = true;
+  redraw();
+  justRead = false;
+}
+on('archive:changed', () => {
+  moved++;
+  if (known.items) again();
+});
 const typing = () => !!document.querySelector('.cm-slip textarea');
 
 const KIND = { understanding: 'understanding', hypotheses: 'hypothesis', interpretations: 'interpretation', research: 'research' };
@@ -84,37 +119,42 @@ const put = c => {
 /** What you said to it, whichever word it was sent with. */
 const stanceOf = c => c.reply && ({ confirmed: 'right', contested: 'not-so', rejected: 'not-so' }[c.reply.stance] || c.reply.stance);
 /** What you say to a claim: 'right', 'not-so', or null to take it back. */
-async function reply(c, stance, text = '') {
-  const was = { ...c };
+async function reply({ id }, stance, text = '') {
+  const c = known.items.find(x => x.id === id);
+  if (!c) return;
+  // Said again to the same claim meanwhile, only the last counts; if that fails, what the archive has comes back.
+  const mine = { was: latest.get(id)?.was || { ...c } };
+  latest.set(id, mine);
+  const sent = stance
+    ? send('POST', `/api/agent-memory/${encodeURIComponent(id)}/reply`, { stance, text })
+    : send('POST', '/api/agent-memory/restore', { id, clearReply: true });
   Object.assign(c, {
     status: stance === 'not-so' ? 'contested' : 'held',
     reply: stance ? { stance, text } : null,
   });
   redraw();
+  const last = () => latest.get(id) === mine,
+    there = () => known.items.some(x => x.id === id); // you may have forgotten it since
   try {
-    const id = encodeURIComponent(c.id);
-    put(
-      (
-        await (stance
-          ? api('POST', `/api/agent-memory/${id}/reply`, { stance, text })
-          : api('POST', '/api/agent-memory/restore', { id: c.id, clearReply: true }))
-      ).item,
-    );
+    const { item } = await sent;
+    if (!last()) Object.assign(latest.get(id) || {}, { was: item });
+    else if (there()) put(item);
   } catch (e) {
-    put(was);
+    if (last() && there()) put(mine.was);
     failed(e);
   }
+  if (last()) latest.delete(id);
   if (here() && !typing()) redraw();
 }
 async function forget(c) {
   const all = claimsOf(c.agent),
     next = all[all.indexOf(c) + 1] || all[all.indexOf(c) - 1];
   try {
-    const { trashed } = await api('DELETE', '/api/agent-memory/' + encodeURIComponent(c.id));
+    const { trashed } = await send('DELETE', '/api/agent-memory/' + encodeURIComponent(c.id));
     known.items = known.items.filter(x => x.id !== c.id);
     if (here()) go(next ? at(next) : HOME, { replace: true });
     sayUndo('Forgotten.', async () => {
-      put((await api('POST', '/api/agent-memory/restore', { id: trashed.id })).item);
+      put((await send('POST', '/api/agent-memory/restore', { id: trashed.id })).item);
       if (here()) go(at(c));
     });
   } catch (e) {
@@ -162,11 +202,14 @@ export function mount(main, r, ctx) {
   main.append(page);
   if (!known.installed) findAgents();
   if (!known.items) {
-    const slow = setTimeout(() => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))), 600);
+    const slow = setTimeout(
+      () => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))),
+      600,
+    );
     load().then(() => {
       clearTimeout(slow);
       if (!page.isConnected) return;
-      if (!known.failed) return redraw();
+      if (!known.failed) return drawRead();
       page.replaceChildren(
         h(
           'div',
@@ -326,7 +369,8 @@ function one(page, c, ctx) {
       const open = e.currentTarget.getAttribute('aria-expanded') !== 'true';
       why.textContent = open ? s.notes.join('\n') : '';
       why.hidden = !open;
-      for (const x of e.currentTarget.closest('ol').querySelectorAll('button')) x.setAttribute('aria-expanded', String(open && x === e.currentTarget));
+      for (const x of e.currentTarget.closest('ol').querySelectorAll('button'))
+        x.setAttribute('aria-expanded', String(open && x === e.currentTarget));
       settle();
     };
   const said = c.reply && c.reply.text ? h('p', { class: 'cl-reply mk-you' }, c.reply.text) : null;
@@ -401,7 +445,11 @@ function one(page, c, ctx) {
       'ol',
       { class: 'cm-sure', 'aria-label': 'How sure it has been' },
       steps.map(s =>
-        h('li', null, s.notes.length ? h('button', { type: 'button', 'aria-expanded': 'false', onclick: e => whyOf(s, e) }, s.word) : s.word),
+        h(
+          'li',
+          null,
+          s.notes.length ? h('button', { type: 'button', 'aria-expanded': 'false', onclick: e => whyOf(s, e) }, s.word) : s.word,
+        ),
       ),
     ),
     why,
@@ -417,7 +465,11 @@ function one(page, c, ctx) {
               { class: 'cm-from' },
               s.ref && A.typeOf(s.ref)
                 ? linkTo(s.ref)
-                : h(s.ref && hrefFor(s.ref) ? 'a' : 'span', { href: s.ref && hrefFor(s.ref) }, [s.title, s.author, s.year].filter(Boolean).join(', ')),
+                : h(
+                    s.ref && hrefFor(s.ref) ? 'a' : 'span',
+                    { href: s.ref && hrefFor(s.ref) },
+                    [s.title, s.author, s.year].filter(Boolean).join(', '),
+                  ),
             ),
           ),
         )

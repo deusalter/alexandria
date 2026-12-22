@@ -43,7 +43,7 @@ export async function makeQuestions(o) {
   // ---- what is written stands where it is read ----
   function words(n, cls, name, after) {
     const t = h('textarea', { class: 'ask-words ' + cls, rows: 1, 'aria-label': name, spellcheck: 'true', 'data-key': n.kind + ':' + n.id }); t.defaultValue = n.title; let was = n.title;
-    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v) { t.value = was; return; } const old = was; was = v; t.defaultValue = v; change(n, { title: v }).then(() => after?.(v), () => { was = old; t.defaultValue = old; if (dead) lost.set(t.dataset.key, v); }); };
+    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v) { t.value = was; return; } const old = was; was = v; after?.(v); change(n, { title: v }).then(() => { t.defaultValue = v; after?.(v); }, () => { was = old; t.defaultValue = old; if (dead) lost.set(t.dataset.key, v); else after?.(old); }); };
     t.addEventListener('blur', () => { if (!drawing) keep(); }); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); t.blur(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); t.value = was; t.blur(); } }); t.readOnly = !n.id; return t;
   }
   function field(name, make, cls = '') {
