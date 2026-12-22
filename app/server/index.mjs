@@ -46,6 +46,18 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/state' || pathname.startsWith('/api/state/')) return ['state.json'];
   if (pathname === '/api/summon' || pathname.startsWith('/api/summon/')) return ['summons'];
   if (pathname === '/api/agents' || pathname.startsWith('/api/agents/')) return ['memory/agents'];
+  if (pathname.startsWith('/api/works/')) {
+    const seg = pathname.slice('/api/works/'.length).split('/')[0];
+    let decoded = seg;
+    try { decoded = decodeURIComponent(seg); } catch {}
+    if (decoded && !decoded.includes('..') && !decoded.includes('/') && !decoded.includes('\\')) {
+      return ['books:meta', `books/${decoded}/meta.json`];
+    }
+    return ['books:meta'];
+  }
+  if (pathname === '/api/works' || pathname === '/api/import' || pathname.startsWith('/api/import/') || pathname === '/api/trash' || pathname.startsWith('/api/trash/')) {
+    return ['books:meta'];
+  }
   return null;
 }
 
@@ -55,6 +67,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   const ticketStore = createTicketStore();
   let loadedRoutes = routes || null;
   let routesPromise = null;
+  const inFlightMutations = new Set();
 
   async function getRoutes() {
     if (loadedRoutes) return loadedRoutes;
@@ -144,11 +157,22 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
         const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
         const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
         if (isMutation) beginArchiveMutation(resolvedArchiveDir, scope);
+        let settleMutation = null;
+        let mutationToken = null;
+        if (isMutation) {
+          mutationToken = new Promise((resolve) => { settleMutation = resolve; });
+          inFlightMutations.add(mutationToken);
+        }
         try {
           await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
         } finally {
           if (isMutation) {
-            await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
+            try {
+              await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
+            } finally {
+              inFlightMutations.delete(mutationToken);
+              settleMutation();
+            }
           }
         }
         return;
@@ -180,6 +204,12 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   server.keepAliveTimeout = 30_000;
   server.maxHeadersCount = 100;
   server.alexandriaToken = serverToken;
+
+  server._waitForMutations = async () => {
+    while (inFlightMutations.size > 0) {
+      await Promise.allSettled([...inFlightMutations]);
+    }
+  };
 
   return server;
 }
@@ -246,8 +276,15 @@ export async function startServer({
 
   const close = () =>
     new Promise((resolve, reject) => {
-      server.close((err) => {
-        releaseIndexOnce();
+      server.close(async (err) => {
+        try {
+          if (typeof server._waitForMutations === 'function') {
+            await server._waitForMutations();
+          }
+          await archiveIndex.flushPendingSync().catch(() => {});
+        } finally {
+          releaseIndexOnce();
+        }
         if (err) reject(err);
         else resolve();
       });

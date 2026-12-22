@@ -287,6 +287,19 @@ async function run() {
         after.manuscripts[0].chapters[0].rawText.includes('Second paragraph added while app was closed.'),
         'Offline manuscript edit was not immediately visible after warm restart'
       );
+
+      // Book meta.json edits via PATCH /api/works/:id survive immediate restart
+      const firstWorkId = after.works[0].id;
+      const patchRes = await fetch(`http://127.0.0.1:${srv.port}/api/works/${encodeURIComponent(firstWorkId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ short: 'Sample Short' }),
+      });
+      assert.equal(patchRes.status, 200);
+      await srv.close();
+      srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
+      const afterPatch = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`)).json();
+      assert.equal(afterPatch.works.find((w) => w.id === firstWorkId)?.short, 'Sample Short');
     });
 
     // 6. Closing servers releases index handles cleanly on Windows

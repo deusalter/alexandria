@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer } from '../server/index.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.stack ? err.stack : String(err);
+    console.log(`FAIL: ${name} — ${msg}`);
+  }
+}
+
+let activeToken = '';
+
+async function apiJson(baseUrl, method, reqPath, body, headers = {}) {
+  const init = {
+    method,
+    headers: { ...(activeToken ? { 'X-Alexandria-Token': activeToken } : {}), ...headers },
+  };
+  if (body !== undefined) {
+    init.headers['Content-Type'] = init.headers['Content-Type'] || 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(`${baseUrl}${reqPath}`, init);
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: res.status, headers: res.headers, json, text };
+}
+
+async function run() {
+  const tmpArchive = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-api-'));
+  let srv = null;
+
+  try {
+    srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
+    activeToken = srv.token || '';
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    // 1. Empty archive endpoints
+    await check('GET /api/notes/tree, list, tags, tasks, trash on empty archive', async () => {
+      const tree = await apiJson(base, 'GET', '/api/notes/tree');
+      assert.equal(tree.status, 200);
+      assert.deepEqual(tree.json.trail, []);
+      assert.deepEqual(tree.json.folders, []);
+      assert.deepEqual(tree.json.files, []);
+      assert.equal(tree.json.counts.notes, 0);
+
+      const list = await apiJson(base, 'GET', '/api/notes/list');
+      assert.equal(list.status, 200);
+      assert.equal(list.json.total, 0);
+      assert.deepEqual(list.json.notes, []);
+
+      const missing = await apiJson(base, 'GET', '/api/notes/file?path=Missing.md');
+      assert.equal(missing.status, 404);
+    });
+
+    // 2. Untitled note creation (`POST /api/notes/file` with only `{ folder }`)
+    await check('POST /api/notes/file with only folder creates Untitled, Untitled 2 with empty title', async () => {
+      const f = await apiJson(base, 'POST', '/api/notes/folder', { path: 'Inbox' });
+      assert.equal(f.status, 201);
+
+      const u1 = await apiJson(base, 'POST', '/api/notes/file', { folder: 'Inbox' });
+      assert.equal(u1.status, 201);
+      assert.equal(u1.json.note.path, 'Inbox/Untitled.md');
+      assert.equal(u1.json.note.title, '');
+      assert.ok(typeof u1.json.note.mtimeMs === 'number');
+
+      const u2 = await apiJson(base, 'POST', '/api/notes/file', { folder: 'Inbox' });
+      assert.equal(u2.status, 201);
+      assert.equal(u2.json.note.path, 'Inbox/Untitled 2.md');
+      assert.equal(u2.json.note.title, '');
+
+      // Clean up untitled notes via trash
+      const t1 = await apiJson(base, 'POST', '/api/notes/trash', { path: 'Inbox/Untitled.md' });
+      assert.equal(t1.status, 200);
+      assert.ok(t1.json.trashed?.id?.startsWith('tr-'));
+      await apiJson(base, 'DELETE', '/api/notes/file?path=' + encodeURIComponent('Inbox/Untitled 2.md'));
+    });
+
+    // 3. Create nested notes, verify one-level tree + trail + opening + sentence backlinks + q= search
+    await check('one-level tree, trail, opening, sentence backlinks, and title-first q= search work', async () => {
+      const targetMd = [
+        '---',
+        'title: "Sea Charts"',
+        'tags: [hydrography]',
+        '---',
+        '# Sea Charts',
+        '',
+        'First real sentence of prose after the front matter and heading, kept verbatim for opening preview.',
+        '',
+        '## Goals',
+        '- [ ] Verify 1857 soundings',
+        '',
+      ].join('\n');
+
+      const refMd = [
+        '# Field Notebook',
+        '',
+        'Earlier sentence unrelated. In Leith we compared [[Work/Sea Charts|the old charts]] against the new plate. Later sentence.',
+        '',
+        '- Checked ![[Work/Sea Charts#Goals]] before winter.',
+        '',
+      ].join('\n');
+
+      const c1 = await apiJson(base, 'POST', '/api/notes/file', { path: 'Work/Sea Charts.md', content: targetMd });
+      assert.equal(c1.status, 201);
+      assert.equal(c1.json.note.title, 'Sea Charts');
+      assert.ok(c1.json.note.opening.startsWith('First real sentence of prose'));
+
+      const c2 = await apiJson(base, 'POST', '/api/notes/file', { path: 'Work/Deep/Field Notebook.md', content: refMd });
+      assert.equal(c2.status, 201);
+
+      // One-level tree at root
+      const rootTree = await apiJson(base, 'GET', '/api/notes/tree');
+      assert.equal(rootTree.status, 200);
+      assert.deepEqual(rootTree.json.trail, []);
+      const workFolder = rootTree.json.folders.find((fl) => fl.path === 'Work');
+      assert.ok(workFolder, 'Expected Work folder at root');
+      assert.equal(workFolder.notes, 2, 'Expected recursive note count = 2');
+      assert.equal(workFolder.folders, 1, 'Expected 1 direct subfolder (Deep)');
+      assert.ok(workFolder.updated, 'Expected ISO updated timestamp');
+      assert.equal(workFolder.allowAgents, true);
+
+      // One-level tree inside Work/Deep
+      const deepTree = await apiJson(base, 'GET', '/api/notes/tree?folder=' + encodeURIComponent('Work/Deep'));
+      assert.equal(deepTree.status, 200);
+      assert.deepEqual(deepTree.json.trail, [
+        { path: 'Work', name: 'Work' },
+        { path: 'Work/Deep', name: 'Deep' },
+      ]);
+      assert.equal(deepTree.json.files.length, 1);
+      assert.equal(deepTree.json.files[0].path, 'Work/Deep/Field Notebook.md');
+
+      // Sentence backlinks with exact start/end offsets
+      const blRes = await apiJson(base, 'GET', '/api/notes/backlinks?path=' + encodeURIComponent('Work/Sea Charts.md'));
+      assert.equal(blRes.status, 200);
+      assert.equal(blRes.json.backlinks.length, 2);
+      const proseBl = blRes.json.backlinks[0];
+      assert.equal(proseBl.path, 'Work/Deep/Field Notebook.md');
+      assert.equal(proseBl.title, 'Field Notebook');
+      assert.equal(proseBl.folder, 'Work/Deep');
+      assert.equal(proseBl.text, 'In Leith we compared [[Work/Sea Charts|the old charts]] against the new plate.');
+      assert.equal(proseBl.text.slice(proseBl.start, proseBl.end), '[[Work/Sea Charts|the old charts]]');
+
+      // Title-first then body-words live list search (`q=`)
+      const qTitle = await apiJson(base, 'GET', '/api/notes/list?q=Sea');
+      assert.equal(qTitle.status, 200);
+      assert.equal(qTitle.json.notes[0].path, 'Work/Sea Charts.md', 'Title match must come first');
+
+      const qBody = await apiJson(base, 'GET', '/api/notes/list?q=Leith');
+      assert.equal(qBody.status, 200);
+      assert.equal(qBody.json.total, 1);
+      assert.equal(qBody.json.notes[0].path, 'Work/Deep/Field Notebook.md');
+      assert.ok(qBody.json.notes[0].match && typeof qBody.json.notes[0].match.text === 'string');
+      assert.ok(qBody.json.notes[0].match.end > qBody.json.notes[0].match.start);
+
+      // Tags & tasks
+      const tags = await apiJson(base, 'GET', '/api/notes/tags');
+      assert.ok(tags.json.tags.some((t) => t.tag === 'hydrography'));
+      const tasks = await apiJson(base, 'GET', '/api/notes/tasks?status=open');
+      assert.equal(tasks.json.tasks.length, 1);
+    });
+
+    // 4. Issue #38 blocking regression: moving a note into an existing folder with `#` or `[`
+    //    must keep path-style wiki-links working (bare stem when unique; skip without corrupting if colliding)
+    await check('issue #38 fix: moving note into existing C#/ or Papers [2024]/ folder never writes broken wiki-links', async () => {
+      const notesDir = path.join(tmpArchive, 'memory', 'notes');
+      await fsp.mkdir(path.join(notesDir, 'C#'), { recursive: true });
+      await fsp.mkdir(path.join(notesDir, 'Papers [2024]'), { recursive: true });
+
+      await apiJson(base, 'POST', '/api/notes/file', { path: 'Work/Plan.md', content: '## Goals\np\n' });
+      await apiJson(base, 'POST', '/api/notes/file', {
+        path: 'ref-plan.md',
+        content: 'See [[Work/Plan|the plan]] and ![[Work/Plan#Goals]].\n',
+      });
+
+      const mv1 = await apiJson(base, 'POST', '/api/notes/move', { from: 'Work/Plan.md', to: 'C#/Plan.md' });
+      assert.equal(mv1.status, 200);
+
+      const ref1 = await apiJson(base, 'GET', '/api/notes/file?path=ref-plan.md');
+      assert.equal(ref1.json.note.content, 'See [[Plan|the plan]] and ![[Plan#Goals]].\n');
+      assert.equal(ref1.json.note.outgoingLinks.length, 2);
+      assert.ok(ref1.json.note.outgoingLinks.every((l) => l.resolvedPath === 'C#/Plan.md' && l.status === 'resolved'));
+
+      // Moving it back still tracks and updates cleanly
+      const mvBack = await apiJson(base, 'POST', '/api/notes/move', { from: 'C#/Plan.md', to: 'Work/Plan.md' });
+      assert.equal(mvBack.status, 200);
+      const refBack = await apiJson(base, 'GET', '/api/notes/file?path=ref-plan.md');
+      assert.ok(refBack.json.note.outgoingLinks.every((l) => l.resolvedPath === 'Work/Plan.md' && l.status === 'resolved'));
+
+      // Collision case: another `Other/Plan.md` exists, so bare `[[Plan]]` is ambiguous and `[[Papers [2024]/Plan]]` is invalid
+      await apiJson(base, 'POST', '/api/notes/file', { path: 'Other/Plan.md', content: 'other\n' });
+      await apiJson(base, 'PUT', '/api/notes/file', {
+        path: 'ref-plan.md',
+        content: 'See [[Work/Plan|the plan]].\n',
+      });
+      const mvCol = await apiJson(base, 'POST', '/api/notes/move', { from: 'Work/Plan.md', to: 'Papers [2024]/Plan.md' });
+      assert.equal(mvCol.status, 200);
+      assert.ok(mvCol.json.skippedFiles?.some((s) => s.path === 'ref-plan.md' && s.reason === 'unrepresentable-wikilink-target'));
+      const refCol = await apiJson(base, 'GET', '/api/notes/file?path=ref-plan.md');
+      assert.equal(refCol.json.note.content, 'See [[Work/Plan|the plan]].\n', 'Must not write broken [[Papers [2024]/Plan]]');
+    });
+
+    // 5. Attachments, SVG sandboxing, trash & restore, privacy, and HTTP error codes
+    await check('attachments (nosniff + sandboxed SVG), privacy, trash restore, and error handling', async () => {
+      const svgBody = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+      const up = await fetch(`${base}/api/notes/attachment?path=${encodeURIComponent('Media/chart.svg')}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/svg+xml', 'X-Alexandria-Token': activeToken },
+        body: svgBody,
+      });
+      assert.equal(up.status, 201);
+
+      const raw = await fetch(`${base}/api/notes/raw?path=${encodeURIComponent('Media/chart.svg')}`, {
+        headers: { 'X-Alexandria-Token': activeToken },
+      });
+      assert.equal(raw.status, 200);
+      assert.equal(raw.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(raw.headers.get('content-security-policy') || '', /sandbox/i);
+
+      // Privacy toggle via PUT /api/notes/privacy
+      const priv = await apiJson(base, 'PUT', '/api/notes/privacy', { folder: 'Work', allowAgents: false });
+      assert.equal(priv.status, 200);
+      const noteCheck = await apiJson(base, 'GET', '/api/notes/file?path=' + encodeURIComponent('Work/Sea Charts.md'));
+      assert.equal(noteCheck.json.note.allowAgents, false);
+
+      // Trash and restore round-trip
+      const tr = await apiJson(base, 'POST', '/api/notes/trash', { path: 'Work/Sea Charts.md' });
+      assert.equal(tr.status, 200);
+      const trId = tr.json.trashed.id;
+      const gone = await apiJson(base, 'GET', '/api/notes/file?path=' + encodeURIComponent('Work/Sea Charts.md'));
+      assert.equal(gone.status, 404);
+
+      const rest = await apiJson(base, 'POST', '/api/notes/trash/restore', { id: trId });
+      assert.equal(rest.status, 200);
+      const back = await apiJson(base, 'GET', '/api/notes/file?path=' + encodeURIComponent('Work/Sea Charts.md'));
+      assert.equal(back.status, 200);
+
+      // Traversal & wrong HTTP method
+      const trav = await apiJson(base, 'GET', '/api/notes/file?path=..%2F..%2Fstate.json');
+      assert.equal(trav.status, 400);
+      const m405 = await apiJson(base, 'DELETE', '/api/notes/tree');
+      assert.equal(m405.status, 405);
+    });
+
+    // 6. Server restart persistence + regression for background sync racing with createNote
+    await check('server restart serves warm notes tree and concurrent create during startup sync never vanishes', async () => {
+      // Seed 300 notes across 10 folders so background sync has a measurable walk window
+      const notesDir = path.join(tmpArchive, 'memory', 'notes');
+      for (let f = 0; f < 10; f++) {
+        const fd = path.join(notesDir, `Batch${f}`);
+        await fsp.mkdir(fd, { recursive: true });
+        await Promise.all(
+          Array.from({ length: 30 }, (_, j) =>
+            fsp.writeFile(path.join(fd, `n-${j}.md`), `# Note ${f}-${j}\n\nBody text.\n`, 'utf8')
+          )
+        );
+      }
+      // Build warm index on disk
+      const warmSync = await apiJson(base, 'GET', '/api/notes/tree?sync=1');
+      assert.equal(warmSync.status, 200);
+
+      await srv.close();
+      closeNoteIndex(tmpArchive);
+      srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
+      activeToken = srv.token || '';
+      const newBase = `http://127.0.0.1:${srv.port}`;
+
+      // First GET triggers background sync; immediately create notes concurrently during the walk
+      const [tree, cA, cB] = await Promise.all([
+        apiJson(newBase, 'GET', '/api/notes/tree'),
+        apiJson(newBase, 'POST', '/api/notes/file', { folder: 'Batch1' }),
+        apiJson(newBase, 'POST', '/api/notes/file', { folder: 'Batch2', title: 'Fresh Note', content: 'Brand new note.\n' }),
+      ]);
+      assert.equal(tree.status, 200);
+      assert.equal(cA.status, 201);
+      assert.equal(cB.status, 201);
+
+      // Give background sync plenty of time to finish, then confirm both new notes stay indexed
+      await new Promise((r) => setTimeout(r, 400));
+      const b1Tree = await apiJson(newBase, 'GET', '/api/notes/tree?folder=Batch1');
+      assert.ok(b1Tree.json.files.some((f) => f.path === 'Batch1/Untitled.md'), 'New Untitled.md must not vanish after startup bgSync');
+      const b2List = await apiJson(newBase, 'GET', '/api/notes/list?folder=Batch2&q=Fresh');
+      assert.ok(b2List.json.notes.some((n) => n.path === 'Batch2/Fresh Note.md'), 'New Fresh Note.md must remain searchable after startup bgSync');
+
+      const priv = await apiJson(newBase, 'GET', '/api/notes/privacy');
+      assert.ok(priv.json.folders.some((f) => f.folder === 'Work' && f.allowAgents === false));
+    });
+
+    // 7. Regression: SQL LIKE wildcards (`_` and `%`) in folder names, bulk privacy validation, non-string title
+    await check('regression: _ and % folder names do not match wildcard folders; invalid privacy and non-string title return 400', async () => {
+      const curBase = `http://127.0.0.1:${srv.port}`;
+      await apiJson(curBase, 'POST', '/api/notes/file', { path: 'a_b/own.md', content: 'one\n' });
+      await apiJson(curBase, 'POST', '/api/notes/file', { path: 'a_b/sub/own2.md', content: 'two\n' });
+      await apiJson(curBase, 'POST', '/api/notes/file', { path: 'axb/sub/other.md', content: 'three\n' });
+
+      const listAb = await apiJson(curBase, 'GET', '/api/notes/list?folder=a_b');
+      assert.equal(listAb.status, 200);
+      assert.equal(listAb.json.total, 2, `Expected 2 notes in a_b (not axb), got ${listAb.json.total}`);
+
+      const treeAb = await apiJson(curBase, 'GET', '/api/notes/tree?folder=a_b');
+      assert.equal(treeAb.status, 200);
+      assert.equal(treeAb.json.counts.notes, 2, `Expected 2 notes in tree(a_b), got ${treeAb.json.counts.notes}`);
+
+      // Bulk privacy rejects string "false" and null entries
+      const badPriv1 = await apiJson(curBase, 'PUT', '/api/notes/privacy', {
+        folders: [{ folder: 'Work', allowAgents: 'false' }],
+      });
+      assert.equal(badPriv1.status, 400);
+      const badPriv2 = await apiJson(curBase, 'PUT', '/api/notes/privacy', {
+        folders: [null],
+      });
+      assert.equal(badPriv2.status, 400);
+
+      // Non-string title rejected with 400 instead of silently making Untitled.md
+      const badTitle = await apiJson(curBase, 'POST', '/api/notes/file', { title: 5 });
+      assert.equal(badTitle.status, 400);
+    });
+  } finally {
+    if (srv) await srv.close().catch(() => {});
+    closeNoteIndex(tmpArchive);
+    await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
+  }
+
+  console.log(`failed: ${failed}`);
+  process.exitCode = failed === 0 ? 0 : 1;
+}
+
+run().catch((err) => {
+  console.error(err);
+  failed += 1;
+  console.log(`failed: ${failed}`);
+  process.exitCode = 1;
+});

@@ -204,6 +204,8 @@ export async function authenticateContext(ctx, srv) {
   }
 }
 
+const serverTokensByBaseUrl = new Map();
+
 export async function startRealServer({ archiveDir, port = 0, keepArchive = false } = {}) {
   if (!fs.existsSync(SERVER_ENTRY)) {
     throw new Error('app/server/index.mjs does not exist yet');
@@ -236,6 +238,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   chosenPort = started.port;
   const token = started.token;
   const baseUrl = `http://127.0.0.1:${chosenPort}`;
+  serverTokensByBaseUrl.set(baseUrl, token);
   const authUrl = `${baseUrl}/?token=${encodeURIComponent(token)}`;
   const headers = { 'X-Alexandria-Token': token };
   const deadline = Date.now() + 8000;
@@ -301,4 +304,126 @@ export function createRunner() {
       return failed;
     },
   };
+}
+
+// One table of selectors and wording patterns for labels/classes currently in flux
+// (e.g. "Her ..." -> "Your ...", .mk-her -> .mk-you, .live-* prefixes).
+export const UI_SELECTORS = {
+  // Wording patterns (accept both current and renamed forms)
+  yourMemoryText: /(?:Her|Your) memory/i,
+  notesInBooksText: /(?:Her|Your) notes in books/i,
+  manuscriptsLabelText: /(?:Her )?manuscripts/i,
+  yourContraryText: /(?:her|your) contrary/i,
+
+  // Elements whose class names may lose the live- prefix or change mk-her -> mk-you
+  emptyState: '.live-empty, [data-empty], .empty-state',
+  fileInput: 'input[type="file"][accept*="epub"], .live-import-input',
+  humanMark: '.mk-her, .mk-you',
+  chapNav: 'nav[aria-label="Chapters"], .live-chap-nav',
+  editor: 'textarea[aria-label="Chapter text"], .live-editor',
+  chapterTitle: 'textarea[aria-label="Chapter title"], .live-ch-title',
+  saveMark: '.live-save-mark, .studio-foot [role="status"]',
+  arrangeCard: '.live-arrange-card, .summon.answer[data-arrange], .summon.answer',
+  arrangeStepBack: 'button:has-text("Step back")',
+  summonError: '.live-summon-err, .summon-err, .ans-body p',
+};
+
+export const ALL_THEMES = [
+  'mordant',
+  'zwischenraum',
+  'proof',
+  'habitus',
+  'engine',
+  'legenda',
+  'glossa',
+  'fairsheet',
+  'selvedge',
+  'tacet',
+  'lucubration',
+];
+
+export const ALL_PLACES = [
+  '#library',
+  '#reader',
+  '#studio',
+  '#human-memory',
+  '#agent-memory',
+  '#discovery',
+  '#graph',
+];
+
+export const MOCK_AGENTS = [
+  { id: 'claude', installed: true, version: '1.0.0' },
+  { id: 'codex', installed: true, version: '1.0.0' },
+  { id: 'antigravity', installed: true, version: '1.0.0' },
+];
+
+export function makeSse(events) {
+  return events
+    .map(({ event, data }) => `event: ${event}\ndata: ${JSON.stringify(data)}\n`)
+    .join('\n') + '\n';
+}
+
+export async function importEpubApi(baseUrl, epubBuf, filename = 'book.epub', token = serverTokensByBaseUrl.get(baseUrl)) {
+  const headers = { 'Content-Type': 'application/epub+zip', 'x-filename': filename };
+  if (token) headers['X-Alexandria-Token'] = token;
+  const res = await fetch(`${baseUrl}/api/import`, {
+    method: 'POST',
+    headers,
+    body: epubBuf,
+  });
+  if (!res.ok) throw new Error(`Import ${filename} failed (${res.status}): ${await res.text()}`);
+  return res.json();
+}
+
+export async function selectSubstringInBlock(page, blockSelector, needle) {
+  const ok = await page.evaluate(({ sel, needle }) => {
+    const blk = document.querySelector(sel);
+    if (!blk) return false;
+    const walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        if (n.parentElement && n.parentElement.closest('.pn, .speaker, .fnref, .fnmark')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let node;
+    while ((node = walker.nextNode())) {
+      const idx = node.data.indexOf(needle);
+      if (idx >= 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + needle.length);
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        return true;
+      }
+    }
+    return false;
+  }, { sel: blockSelector, needle });
+  if (!ok) throw new Error(`Could not select "${needle}" in ${blockSelector}`);
+}
+
+// The shell ignores printable keys pressed within 700ms of another printable key
+// (typing-burst guard). Wait out the guard before sending a single-letter shortcut.
+export async function pressShortcut(page, key, { waitGuard = true } = {}) {
+  if (waitGuard) await page.waitForTimeout(740);
+  await page.keyboard.press(key);
+}
+
+// Wait for a condition with a clear error message on timeout.
+export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs = 50) {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr = null;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fn();
+      if (res) return res;
+    } catch (e) {
+      lastErr = e;
+    }
+    await new Promise(r => setTimeout(r, intervalMs));
+  }
+  throw new Error(lastErr ? `${message} (${lastErr.message})` : message);
 }
