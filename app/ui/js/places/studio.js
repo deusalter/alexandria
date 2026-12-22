@@ -61,6 +61,7 @@ export function mount(main, route, shell) {
   const it = now;
   return {
     get page() { return it.page; },
+    get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     get arriving() { return it.studio.view ? null : it.studio.ready; },
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },

@@ -9,6 +9,7 @@ import { command } from './commands.js';
 import { h } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
+import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
 import { walk } from './mind/path.js';
 import { travel } from './mind/travel.js';
@@ -376,6 +377,7 @@ hand.applyLayout = function () {
   const pageAgent = by.page || by.notes || by.glosses || by.chapters;
   if (col && pageAgent && !hand.holding) col.dataset.arrangedBy = agentName(pageAgent); else if (col) delete col.dataset.arrangedBy;
   walk(hand.layout.laid.path);
+  lay(hand.layout.laid.desk);
   drawStamp();
 };
 

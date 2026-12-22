@@ -1,14 +1,17 @@
 /* What an agent may lay out for you beyond type and order, each a verb of the hand (hand.js): passages side by side,
-   a path through your books, a chapter folded to its argument, and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
+   a path through your books, a chapter folded to its argument, your desk with what you need for a chapter, and books
+   shelved by an idea. The server has checked every reference; they are looked at once more here, because
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
 import { A, chapterOf, isChapter } from '../archive.js';
 import { bookName, workOf } from './things.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
+import { atDesk } from './desk.js';
+import { isNote } from './note-leaf.js';
 
-const real = ref => typeof ref === 'string' && !!hrefFor(ref) && !!workOf(ref).id; // an address that opens, in a book you have
+const real = ref => typeof ref === 'string' && !!hrefFor(ref) && (isNote(ref) || !!workOf(ref).id); // an address that opens, in a book you have or among your notes
 const PAGE = ['text', 'chapter', 'memory', 'annotation']; // what has words of its own to show, and what is in one
-const aPage = ref => real(ref) && (!!chapterOf(ref) || PAGE.includes(A.typeOf(ref)) || isChapter(ref));
+const aPage = ref => real(ref) && (isNote(ref) || !!chapterOf(ref) || PAGE.includes(A.typeOf(ref)) || isChapter(ref));
 const refs = list => (Array.isArray(list) ? list.map(x => x?.ref) : list);
 /** Whether a list of refs is as long as it may be, and each of them opens a page. */
 const oneOf = (list, least, most, what) => {
@@ -53,6 +56,17 @@ export const LAID = {
     short: p => `folded to ${n(new Set(p.keep).size, 'paragraph')}`,
     goes: p => (here(p.text) ? null : hrefFor(p.text)),
     in: p => here(p.text),
+  },
+  'desk.set': {
+    as: 'desk',
+    check: p =>
+      !['text', 'chapter'].includes(A.typeOf(p.chapter)) && !isChapter(p.chapter)
+        ? `“${p.chapter}” is not a chapter in your archive.`
+        : oneOf(p.beside, 1, 5, 'things'),
+    said: p => `set your desk for “${A.get(p.chapter)?.title || bookName(p.chapter)}”`,
+    short: p => `${n(p.beside.length, 'leaf').replace('leafs', 'leaves')} on your desk`,
+    goes: p => (atDesk(p) ? null : hrefFor(p.chapter)),
+    in: atDesk,
   },
   'library.group': {
     as: 'shelves',

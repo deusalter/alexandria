@@ -54,7 +54,7 @@ try {
     });
     if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
   }
-  await post('/api/manuscripts', { title: 'On Being Counted', kind: 'essay' });
+  const draft = (await post('/api/manuscripts', { title: 'On Being Counted', kind: 'essay' })).manuscript.id;
   const mine = (await post('/api/memory', { title: 'Tolls', body: MINE })).entry?.id;
 
   browser = await launchBrowser();
@@ -252,6 +252,59 @@ try {
       );
     },
   );
+
+  await runner.check('your desk: what you need lies beside the chapter, opens beside it, and is quoted into it', async () => {
+    await at('studio/' + draft);
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.type('Who counts?');
+    await page.waitForFunction(id => window.ALEXANDRIA.get(id + '/01'), draft).catch(() => null);
+    const chapter = draft + '/01',
+      wide = await page.evaluate(() => document.querySelector('.reader-place').clientWidth);
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    const [no] = await direct('desk.set', { chapter: draft, beside: [road.id] });
+    must(no.status === 'refused', 'a whole manuscript is not a chapter');
+    const [r] = await direct('desk.set', { chapter, beside: [road.id, mine, tide.id, ledger.id] });
+    must(r.status === 'applied', r.why);
+    await is('#studio/' + chapter);
+    await page.waitForFunction(
+      () => document.querySelectorAll('.dk-pile .leaf').length === 4 && document.querySelector('.dk-pile .leaf.on .lf-words'),
+    );
+    const desk = await page.evaluate(() => ({
+      open: document.querySelectorAll('.dk-pile .leaf.on').length,
+      words: [...document.querySelectorAll('.dk-pile .lf-words')].map(w => w.textContent),
+      edge: document.querySelector('.reader-place').getBoundingClientRect().right,
+      left: document.querySelector('.dk').getBoundingClientRect().left,
+      foot: document.querySelector('.dk').getBoundingClientRect().bottom,
+    }));
+    must(desk.open === 1 && road.text.startsWith(desk.words[0]) && desk.words[1] === MINE, JSON.stringify(desk));
+    must(Math.abs(desk.edge - desk.left) < 1 && desk.edge < wide && desk.foot <= 801, 'the page and the desk are not side by side');
+    await signed();
+    // By keyboard along the leaves: the one you are at opens.
+    await page.focus('.dk-pile .leaf a');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(id => document.querySelector('.dk-pile .leaf.on').dataset.id === id, tide.id);
+    // Its book opens beside the draft, in place of the pile, and closing it brings the pile back.
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(`.desk-beside [data-block="${tide.id}"]`);
+    must((await hash()).startsWith('#studio/') && !(await page.isVisible('.dk')), 'you were taken from your draft');
+    await page.click('.beside-shut');
+    await page.waitForSelector('.dk', { state: 'visible' });
+    await page.click('.dk-pile .leaf.on >> text=Quote');
+    const said = await page.textContent('.dk-pile .leaf.on .lf-words');
+    await page.waitForFunction(said => document.querySelector('.cm-content').textContent.includes(said), said);
+    must((await page.textContent('.cm-content')).includes('Who counts?'), 'your words were changed');
+    await page.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    await page.evaluate(to => (location.hash = to), start); // it lies there for this draft alone
+    await page.waitForSelector('.dk', { state: 'detached' });
+    must((await page.evaluate(() => document.querySelector('.reader-place').clientWidth)) === wide, 'the page has not its room back');
+    await page.evaluate(() => window.alexandria.stepBack());
+    await is(start);
+    await page.evaluate(to => (location.hash = to), '#studio/' + chapter);
+    await page.waitForSelector('.cm-content');
+    must((await page.locator('.dk').count()) === 0, 'it was stepped back, and still lies there');
+  });
 
   await runner.check('a chapter folded to its argument: the words are all there, and any of them opens', async () => {
     const text = book('The Salt Road').texts[0];

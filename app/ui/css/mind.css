@@ -615,6 +615,30 @@ html .book.verse .stanza.shut[data-block] { margin-inline-start: var(--verse, 0p
 html .book .shut[data-block]:is(:hover, :focus-visible) { opacity: 1; color: var(--accent); }
 html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(--p-you); opacity: .9; }
 
+/* ---------- your desk ---------- */
+/* What you need for a chapter lies in a pile beside it, in the mark of the agent who laid it there. One leaf is open;
+   of the others you see the head and the first line. A book you open there takes the place of the pile. */
+#main { --desk-w: 0px; --desk-h: 0px; }
+body.on-desk #main { --desk-w: clamp(330 * var(--u), 30vw, 520 * var(--u)); }
+body.on-desk #main > .reader-place { width: calc(100% - var(--desk-w)); height: calc(100% - var(--path-h, 0px) - var(--desk-h)); }
+body.on-desk #main:has(.desk-beside:not([hidden])) { --desk-w: 0px; --desk-h: 0px; }
+body.on-desk #main:has(.desk-beside:not([hidden])) > .dk { display: none; }
+html .dk.mk-agent[data-agent] { position: absolute; inset: 0 0 var(--path-h, 0px) auto; width: var(--desk-w); margin: 0; box-sizing: border-box; display: flex; flex-direction: column; padding: var(--s-4) var(--s-5) var(--s-5) !important; font-size: var(--t-3); text-decoration: none; }
+.mind .dk-by.mk-name, .dk > .dk-by { margin: 0 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); }
+.dk-pile { position: relative; z-index: 0; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: calc(16 * var(--u)); padding-right: calc(10 * var(--u)); overflow: hidden auto; scrollbar-width: none; padding-block: calc(5 * var(--u)); }
+.dk-pile > .leaf { flex: 0 0 calc(94 * var(--u)); min-height: 0; margin: 0; text-align: start; grid-template-rows: auto minmax(0, 1fr) auto; font-style: normal; font-weight: 400; letter-spacing: normal; text-shadow: none; text-transform: none; transition: flex-grow var(--m-2) var(--ease, ease); }
+.dk-pile > .leaf.on { flex: 1 1 0; min-height: calc(190 * var(--u)); }
+.dk-pile .leaf .lf-head { flex-direction: row; padding: var(--s-3) var(--s-4) var(--s-2); }
+.dk-pile .leaf .lf-chapter { text-align: right; }
+.dk-pile .lf-view { margin: 0 var(--s-4) var(--s-2); }
+.dk-pile .lf-words { font-size: var(--t-4); line-height: 1.32; }
+.dk-pile > .leaf:not(.on) { cursor: pointer; }
+.dk-pile > .leaf:not(.on) :is(.ga-note, .dk-acts, .lf-chapter, .lf-title) { display: none; }
+.dk-pile > .leaf:focus-within { box-shadow: 0 0 0 1px var(--ink); }
+html .dk-pile .leaf p { text-decoration: none; }
+.dk-acts { display: flex; justify-content: flex-end; margin-top: calc(-1 * var(--s-2)); padding: 0 var(--s-2) var(--s-1); }
+.dk-acts .mbt { height: calc(28 * var(--u)); }
+
 /* a rearrangement is watched: what stays travels, what is new comes in */
 ::view-transition-group(*) { animation-duration: var(--m-3); animation-timing-function: cubic-bezier(.3, .7, .2, 1); }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--m-2); }
@@ -721,6 +745,12 @@ html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(
 @media (max-width: 859px) {
   /* Passages lie one under the other. */
   .ga-row, .ga-row:is([data-count="5"], [data-count="6"]) { grid-auto-flow: row; grid-template: none; grid-auto-rows: minmax(calc(210 * var(--u)), 1fr); gap: calc(12 * var(--u)); overflow: hidden auto; scrollbar-width: none; padding-right: calc(10 * var(--u)); }
+  /* The pile lies along the foot, its leaves one beside the other. */
+  body.on-desk #main { --desk-w: 0px; --desk-h: 38%; }
+  html .dk.mk-agent[data-agent] { inset: auto 0 var(--path-h, 0px); width: auto; height: var(--desk-h); padding: var(--s-3) var(--s-4) var(--s-4) !important; }
+  .dk > .dk-by { margin-bottom: var(--s-2); }
+  .dk-pile { flex-direction: row; overflow: auto hidden; scroll-snap-type: x proximity; padding-right: 0; }
+  .dk-pile > .leaf, .dk-pile > .leaf.on { flex: 1 0 min(78%, 340 * var(--u)); min-height: 0; scroll-snap-align: start; }
   /* A claim stands over what speaks for it and against it, and the threads go round by the margins. */
   .claim, .claim.unopposed { grid-template: auto minmax(0, max-content) / minmax(0, 1fr) minmax(0, 1fr); align-content: center; align-items: start; gap: var(--s-3) var(--s-5); }
   .cm-mid { grid-area: 1 / 1 / 2 / 3; max-height: none; }

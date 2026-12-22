@@ -3,7 +3,7 @@
 import { A, agentName } from '../archive.js';
 import { h } from '../dom.js';
 import { hrefFor } from '../router.js';
-import { isNote, noteAsPage, readNotes } from './note-leaf.js';
+import { isNote, noteAsPage, noteWords, readNotes } from './note-leaf.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 export const svg = (tag, attrs) => {
@@ -72,13 +72,14 @@ function pageOf(n) {
     blocks: found ? blocks : [],
     at,
     yours: !!(n.yours || (chapter && chapter.manuscriptId)),
+    draws: chapter && chapter.manuscriptId ? noteWords : null, // its marks are drawn, not shown
   };
 }
 
 /** A leaf of a book with n's words lifted out of it. side: 'l' or 'r'. */
 export function leaf(n, side) {
   const p = pageOf(n),
-    say = p.say || (text => text),
+    say = p.say || p.draws || (text => text),
     before = [],
     after = [];
   let count = 0,
@@ -144,9 +145,16 @@ export function keepSettled(el, settle) {
   room.observe(el);
 }
 
-/** Sets the leaf so its words stand at the given height, and shows whole lines only. */
-export function settleLeaf(el, height = HEIGHT) {
+/** Sets the leaf so its words stand at the given height, and shows whole lines only. On a small leaf many words may be
+    set smaller, lines and all, down to a part of their size, so that every one is there to read. */
+export function settleLeaf(el, height = HEIGHT, least = 1) {
   const { view, text, words } = el;
+  if (least < 1) {
+    const box = words.parentElement;
+    box.style.fontSize = '';
+    const whole = parseFloat(getComputedStyle(box).fontSize);
+    for (let size = whole; words.offsetHeight > view.clientHeight && size > whole * least;) box.style.fontSize = `${(size *= 0.94)}px`;
+  }
   text.style.transform = 'none';
   view.style.clipPath = 'none';
   const v = rect(view),
