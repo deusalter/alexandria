@@ -1,6 +1,6 @@
 /* What can stand on the morning page, and the page the app makes of it by itself. The page is places/morning.js;
    why it is as it is: docs/design/morning.md. Every word here is yours, a book's or an agent's, as it stands in the archive. */
-import { A, chapterOf, date, firstChapterOf } from './archive.js';
+import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
 import { workOf } from './mind/things.js';
@@ -14,15 +14,18 @@ export function dayOf(now = new Date()) {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
 }
 
+/** The page an agent made for a day while you were away, or null: { day, agent, do }. */
+export const madeFor = async day => (await api('GET', '/api/morning?day=' + day).catch(() => ({}))).page || null;
+
 /** Whether the app opens on this page: at the first start of a day, once you have read or written something, unless you would rather
-    go where you stopped, or it could only be yesterday's page again. Asked once, at the start. */
-export function opensHere(now = new Date()) {
+    go where you stopped, or it could only be yesterday's page again and no agent made another. Asked once, at the start. */
+export async function opensHere(now = new Date()) {
   const day = dayOf(now), again = store.get('opened', null) === day;
   if (!again) store.set('opened', day);
   const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length);
   if (again || !begun || store.get('opens', 'morning') !== 'morning') return false;
   const made = plan(now);
-  return !!made && !made.page.same;
+  return !!made && (!made.page.same || !!(await madeFor(day)));
 }
 
 // ---------- sentences ----------

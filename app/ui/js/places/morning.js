@@ -1,10 +1,10 @@
 /* The morning page: #morning. What leads has the page and gives it its form; the rest stands under a rule.
    What stands on it is in ../morning.js, how it looks in css/morning.css, and why in docs/design/morning.md. */
-import { agentName, api } from '../archive.js';
+import { agentName } from '../archive.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
-import { clause, dayOf, near, runs, today } from '../morning.js';
+import { clause, dayOf, madeFor, near, runs, today } from '../morning.js';
 import { leftOff } from '../router.js';
 import { currentTheme, slot } from '../themes.js';
 import { plainBook } from './details.js';
@@ -111,7 +111,7 @@ export function mount(main, route, ctx) {
   const lay = async () => {
     const day = dayOf(now);
     if (hand.log.some(e => e.d.verb === 'morning.compose' && e.d.params.day === day)) return;
-    const { page: made } = await api('GET', '/api/morning?day=' + day).catch(() => ({}));
+    const made = await madeFor(day);
     if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
   };
   lay().then(() => (gone ? null : today(now, hand.layout.laid.morning))).then(made => {

@@ -130,9 +130,10 @@ function wireHead() {
 }
 
 /** Starts the app: what it remembers, the theme, then the place you left. */
-export function start() {
+export async function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh');
   if (fresh) store.forget();
+  const first = (await opensHere()) ? '#morning' : null;
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
@@ -143,6 +144,6 @@ export function start() {
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
-  startRouter({ fresh, first: opensHere() ? '#morning' : null });
+  startRouter({ fresh, first });
   goOnAdding();
 }
