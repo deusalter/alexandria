@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: Cloisonné and Planet draw their first pictures with a program that leaves out what only an arrangement
 // needs. The whole program takes over later, or at once when something is arranged, and nobody can see the change.
+import fs from 'node:fs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 90000 : 40000;
@@ -62,6 +63,7 @@ try {
         [a.toString('base64'), b.toString('base64')],
       );
     await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&intro=0&hour=11`);
+    await page.addStyleTag({ content: 'body * { visibility: hidden } body #gl { visibility: visible }' }); // the drawing without its names
     await quiet();
     const first = await page.screenshot();
     if ((await page.evaluate(() => programs.gone)) !== 0) throw new Error('the first picture was drawn with the whole program');
@@ -75,7 +77,9 @@ try {
     await page.evaluate(() => window.graph.stepBack());
     await page.waitForTimeout(200);
     await quiet();
-    const most = await differ(first, await page.screenshot());
+    const again = await page.screenshot(),
+      most = await differ(first, again);
+    if (process.env.SHOT) [first, arranged, again].forEach((p, i) => fs.writeFileSync(`${process.env.SHOT}/${name}-${i}.png`, p));
     if (most > 3) throw new Error(`the two programs do not draw the same: ${most} of 255 apart`);
     if (errors.length) throw new Error(errors.join(' | '));
     await page.close();
