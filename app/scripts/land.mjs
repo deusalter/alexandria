@@ -57,9 +57,16 @@ async function readAll(route) {
 }
 const masterNow = async () => (await read('git/ref/heads/master')).object.sha;
 
-async function checksOf(sha) {
-  for (let i = 0; i < 120; i++, await wait(5)) {
-    const runs = (await read(`commits/${sha}/check-runs?per_page=100`)).check_runs;
+// GitHub checks a request by itself only when it is opened or marked ready, so for a later commit they are asked for here, once.
+async function checksOf({ sha, ref }) {
+  for (let i = 0, asked = false; i < 120; i++, await wait(5)) {
+    const latest = new Map();
+    for (const r of (await read(`commits/${sha}/check-runs?per_page=100`)).check_runs) if (!(latest.get(r.name)?.id > r.id)) latest.set(r.name, r);
+    const runs = [...latest.values()];
+    if (!runs.length && !asked && i >= 2) {
+      asked = true;
+      try { api('actions/workflows/ci.yml/dispatches', '-X', 'POST', '-f', `ref=${ref}`); } catch (e) { return [`GitHub would not start the checks: ${`${e.stderr || e.message}`.trim()}`]; }
+    }
     if (!runs.length || runs.some((r) => r.status !== 'completed')) continue;
     return runs.filter((r) => !['success', 'neutral', 'skipped'].includes(r.conclusion)).map((r) => `${r.name} ${r.html_url}`);
   }
@@ -97,7 +104,7 @@ for (let round = 0; round < 4; round++) {
     if (pr.head.sha === old) stop('the updated branch did not appear');
   }
   console.log(`waiting for the checks on ${pr.head.sha.slice(0, 7)}`);
-  const failed = await checksOf(pr.head.sha);
+  const failed = await checksOf(pr.head);
   if (failed.length) stop(`checks failed\n${failed.join('\n')}`);
   if (await masterNow() !== master) { console.log('master moved, going round again'); continue; }
   await approve(await read(`pulls/${number}`));
