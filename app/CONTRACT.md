@@ -266,3 +266,12 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - Covers books, marginal annotations, linked notes under `memory/notes/**` (`note:<path>`), manuscripts, and personal memory; enforces `privacy/exclusions.json` (including `note:` and `note-folder:` exclusions for text, titles, folder names, counts, and links), records outbound reads to `privacy/outbound.jsonl`, and fences all returned archival material inside `<archive-material>` blocks.
 - `GET /api/mcp/commands` returns one copyable registration command each for Claude Code (`claude mcp add`), Codex (`codex mcp add`), and Antigravity (`agy mcp add`).
 - `GET /api/agents` includes per-agent isolation fields (`isolated`, `canReadLocalFiles`, `isolationNote`, `allowedOnPrivateArchive`, `blockedOnArchive`, `blockedReason`). Any agent that can read other files on this computer is blocked (`403`) on archives with excluded items or Obsidian imports until allowed via `POST /api/privacy/agents` (`{ agent, allow: true|false }`).
+
+### Web pages as reading
+
+- **`POST /api/import/url`** (`{ url, collections? }`) — Validates an `http:` or `https:` address (blocking local/private networks, credentials, scripts, cookies, and oversized pages) and queues a single fetch through the import queue. Example `202` answer:
+  `{ "item": { "id": "imp-1734880000000-1-a1b2", "filename": "example.org/essays/memory", "state": "waiting", "sourceUrl": "https://example.org/essays/memory" }, "items": [{ "id": "imp-1734880000000-1-a1b2", "filename": "example.org/essays/memory", "state": "waiting", "sourceUrl": "https://example.org/essays/memory" }] }`
+- Completed queue item (`GET /api/import` or SSE `item` event):
+  `{ "id": "imp-1734880000000-1-a1b2", "filename": "example.org/essays/memory", "state": "done", "sourceUrl": "https://example.org/essays/memory", "work": { "id": "w-on-memory", "title": "On Memory", "author": "Clara Lin", "year": 2025, "sourceFormat": "web", "sourceUrl": "https://example.org/essays/memory", "siteName": "Example Review", "published": "2025-04-12" } }`
+- When the same page is fetched again and has changed, the existing book and its marks stay untouched and the item pauses in `state: "same"` so the person chooses `replace`, `keep-both`, or `dismiss` via `POST /api/import/:id`:
+  `{ "id": "imp-1734880000000-2-c3d4", "filename": "example.org/essays/memory", "state": "same", "sourceUrl": "https://example.org/essays/memory", "same": "w-on-memory", "sameReason": "changed" }`
