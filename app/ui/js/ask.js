@@ -1,6 +1,6 @@
 /* Asking an agent. A question is asked beside what it is about, the answer comes back there, and the two grow down
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
-import { A, AGENTS, agentName, api, refresh } from './archive.js';
+import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
 import { on } from './bus.js';
 import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
@@ -334,6 +334,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
         else turn.text = turn.text || answerOf(s);
         const asked = Array.isArray(data && data.do) ? data.do : [];
         if (asked.length) turn.directives = asked;
+        if (o.id && (s.id || Array.isArray(s.turns))) putSummons(o.id, summaryOf(o, s));
         ended(turn.text.trim() || asked.length ? 'done' : 'failed', 'The answer was empty.');
         if (asked.length && open === o) lay(o, turn); // else it waits in the answer until you press it
         return true;
@@ -387,13 +388,15 @@ function openThread(s, el) {
   closeAsk();
   const a = s.anchor || {}, saved = A.get(s.id) || s, known = item && item.anchor && item.anchor.closest('[data-block]');
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
+  // Closed a moment ago, it is what you saw: the archive may not have been read again since.
+  const had = s.turns && !s.turns.some(t => t.status === 'streaming') ? s : saved;
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
   const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
-    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(had).map(t => ({ ...t })), crux: had.crux || null });
   findWho(o);
   o.view.focus(draft);
-  if (!saved.turns) whole(o);
+  if (had === s || !saved.turns) whole(o);
   return o;
 }
 /** The conversation as it is kept: which answer was broken off, and what divides two of them. */
@@ -404,6 +407,32 @@ async function whole(o) {
     o.turns = c.turns; o.crux = c.crux;
     if (open === o) draw(o);
   } catch (e) { console.error(e); } // what the list had of it is there
+}
+
+/** Corpus-shaped summary of a server-saved conversation (no turns, so reopen still checks live state via whole()). */
+function summaryOf(o, s) {
+  const { about } = o, existing = A.get(o.id) || {};
+  const turns = Array.isArray(s.turns) && s.turns.length ? s.turns : o.turns;
+  const firstYou = turns.find(t => t.by === 'you');
+  const firstAgent = turns.find(t => t.by !== 'you' && t.text) || turns.find(t => t.by !== 'you');
+  const anchor = s.anchor || existing.anchor || (about.P
+    ? { textId: about.textId, block: about.blockId, quote: about.quote }
+    : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : {});
+  const residue = s.residue || existing.residue || { gloss: '', crossrefs: [], memory: [] };
+  const followups = Array.isArray(s.followups) ? s.followups : turns.slice(2).map(t => ({ who: t.by, text: t.text }));
+  const response = Array.isArray(s.response) ? s.response : (firstAgent && firstAgent.text ? firstAgent.text.split(/\n{2,}/) : (existing.response || []));
+  return {
+    ...existing,
+    id: o.id,
+    agent: s.agent || (firstAgent && firstAgent.by) || existing.agent || o.view.agent,
+    date: s.date || existing.date || new Date().toISOString().slice(0, 10),
+    anchor,
+    prompt: typeof s.prompt === 'string' ? s.prompt : (firstYou ? firstYou.text : (existing.prompt || '')),
+    response,
+    followups,
+    residue,
+    crux: s.crux !== undefined ? s.crux : (o.crux || null),
+  };
 }
 
 function remember(o) {

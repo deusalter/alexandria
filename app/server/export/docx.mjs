@@ -637,9 +637,9 @@ function buildStylesXml({ preset, font }) {
       <w:jc w:val="right"/>
     </w:pPr>
     <w:rPr>
+      ${isMs ? '' : '<w:color w:val="555555"/>'}
       <w:sz w:val="${isMs ? 24 : 19}"/>
       <w:szCs w:val="${isMs ? 24 : 19}"/>
-      ${isMs ? '' : '<w:color w:val="555555"/>'}
     </w:rPr>
   </w:style>
 
@@ -652,9 +652,9 @@ function buildStylesXml({ preset, font }) {
       <w:jc w:val="center"/>
     </w:pPr>
     <w:rPr>
+      <w:color w:val="555555"/>
       <w:sz w:val="19"/>
       <w:szCs w:val="19"/>
-      <w:color w:val="555555"/>
     </w:rPr>
   </w:style>
 
@@ -1112,10 +1112,10 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   const buildBodySectPr = ({ isFirstSection = false, continuous = false } = {}) => `<w:sectPr>
     <w:headerReference w:type="default" r:id="rId6"/>
     <w:footerReference w:type="default" r:id="rId7"/>
+    <w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>
     ${continuous ? '<w:type w:val="continuous"/>' : (isFirstSection && restartBodyPageNum ? '<w:type w:val="nextPage"/>' : '')}
     <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
     <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
-    <w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>
     ${isFirstSection ? (restartBodyPageNum ? '<w:pgNumType w:start="1"/>' : '<w:titlePg/>') : ''}
   </w:sectPr>`;
 

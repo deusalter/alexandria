@@ -940,6 +940,7 @@ export async function recordOutbound(
     const cleanExcluded = (Array.isArray(excluded) ? excluded : []).map((ex) => ({
       ref: ex.ref || null,
       matchedExclusion: ex.matchedExclusion || null,
+      ...(typeof ex.title === 'string' && ex.title.trim() ? { title: ex.title.trim() } : {}),
       reason: typeof ex.reason === 'string' ? ex.reason : 'Marked never to be sent.',
     }));
 

@@ -44,6 +44,22 @@ function isSameAnnotationAnchor(a, b) {
   );
 }
 
+/**
+ * Which note this is, whatever its id or words become: `uids` names every note it descends from.
+ * A new note gets one of its own. A note from before there were uids is known by its id and passage,
+ * which is why this is written down before its id changes.
+ */
+export function markUids(rec) {
+  if (Array.isArray(rec.uids) && rec.uids.length > 0) return rec.uids.map(String);
+  const passage = [rec.id, rec.target || '', Number(rec.start || 0), Number(rec.end || 0), rec.quote || ''];
+  return [`p-${crypto.createHash('sha256').update(JSON.stringify(passage)).digest('hex').slice(0, 16)}`];
+}
+
+/** One of two versions kept side by side: it keeps the past they share, and has its own from here on. */
+export function splitMark(rec) {
+  return { ...rec, uids: [...markUids(rec), `v-${crypto.createHash('sha256').update(stableCanonicalJson(rec)).digest('hex').slice(0, 16)}`] };
+}
+
 function mergeArrayUnion(arrA, arrB) {
   const out = [];
   const seen = new Set();
@@ -76,6 +92,7 @@ function mergeAnnotationPair(a, b) {
     kind: a.kind || b.kind,
     motifs: mergeArrayUnion(a.motifs, b.motifs),
     links: mergeArrayUnion(a.links, b.links),
+    ...(a.uids || b.uids ? { uids: mergeArrayUnion(markUids(a), markUids(b)).sort() } : {}),
   };
   return { conflict: false, merged };
 }
@@ -200,7 +217,7 @@ export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotatio
         while (usedIds.has(nextId)) {
           nextId = `${id}-${baseHash}-${n++}`;
         }
-        const reidObj = { ...rec.obj, id: nextId };
+        const reidObj = { ...rec.obj, id: nextId, uids: markUids(rec.obj) };
         const reidCanon = stableCanonicalJson(reidObj);
         const idx = out.length;
         out.push({ raw: JSON.stringify(reidObj), obj: reidObj, canon: reidCanon });

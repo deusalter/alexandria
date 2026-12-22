@@ -8,6 +8,7 @@ import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
 import { command, mayRead, sent } from './agents-see.js';
 import { putBack } from './details.js';
@@ -53,6 +54,7 @@ function look(host) {
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
   sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words))); }).catch(e => console.error(e));
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
+  const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const draw = () => {
     row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
     markChoice(row, state.theme); markChoice(light, followsComputer() ? 'computer' : state.light);
@@ -60,7 +62,7 @@ function look(host) {
   };
   roam(row, id => userSetTheme(id, { quiet: true }));
   draw();
-  host.append(row, lines(line('Light', light)));
+  host.append(row, lines(line('Light', light), line('Opens at', opens)));
   return on('theme', draw);
 }
 
@@ -103,18 +105,106 @@ function archive(host) {
 }
 
 // ---------- keys ----------
+function acceleratorFromEvent(e) {
+  if (e.getModifierState && e.getModifierState('AltGraph')) return null;
+  const k = e.key;
+  if (!k || k === 'Control' || k === 'Shift' || k === 'Alt' || k === 'Meta') return null;
+  const mods = [];
+  if (e.metaKey || e.ctrlKey) mods.push('CommandOrControl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (!mods.length || (mods.length === 1 && mods[0] === 'Shift')) return null;
+
+  let keyPart = null;
+  const code = e.code || '';
+  if (/^Key([A-Z])$/.test(code)) keyPart = code.slice(3);
+  else if (/^Digit([0-9])$/.test(code)) keyPart = code.slice(5);
+  else if (/^F([1-9]|1[0-2])$/.test(k)) keyPart = k.toUpperCase();
+  else if (k === ' ') keyPart = 'Space';
+  else if (k === 'ArrowUp') keyPart = 'Up';
+  else if (k === 'ArrowDown') keyPart = 'Down';
+  else if (k === 'ArrowLeft') keyPart = 'Left';
+  else if (k === 'ArrowRight') keyPart = 'Right';
+  else if (/^[a-zA-Z0-9,.;/'[\]\\`=-]$/.test(k)) keyPart = k.length === 1 ? k.toUpperCase() : k;
+  if (!keyPart) return null;
+  return [...mods, keyPart].join('+');
+}
+
 function keys(host) {
+  const desktop = window.alexandriaDesktop;
+  let stopCapture = null;
+  if (desktop && typeof desktop.getQuickNoteShortcut === 'function') {
+    let listening = false;
+    let current = { enabled: false, label: 'Off', taken: false, error: null };
+    const valueBtn = word('…', () => {
+      if (listening) return;
+      listening = true;
+      valueBtn.textContent = 'Press keys…';
+      valueBtn.setAttribute('aria-pressed', 'true');
+      note.textContent = '';
+    });
+    const note = h('span', { class: 'set-soft', role: 'status', 'aria-live': 'polite' });
+
+    const renderState = (st) => {
+      current = st || current;
+      listening = false;
+      valueBtn.setAttribute('aria-pressed', 'false');
+      valueBtn.textContent = current.enabled && current.label ? current.label : 'Off';
+      note.textContent = current.taken ? (current.error || 'Taken by another program.') : '';
+    };
+
+    const onKeyDown = async (e) => {
+      if (!listening) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        renderState(current);
+        return;
+      }
+      if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const res = await desktop.setQuickNoteShortcut({ enabled: false, accelerator: '' });
+        renderState(res);
+        return;
+      }
+      const acc = acceleratorFromEvent(e);
+      if (!acc) return;
+      const res = await desktop.setQuickNoteShortcut({ enabled: true, accelerator: acc });
+      renderState(res);
+    };
+
+    const onBlur = () => {
+      if (listening) renderState(current);
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    valueBtn.addEventListener('blur', onBlur);
+    stopCapture = () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      valueBtn.removeEventListener('blur', onBlur);
+    };
+
+    desktop
+      .getQuickNoteShortcut()
+      .then((st) => {
+        current = st || current;
+        if (!listening) renderState(current);
+      })
+      .catch(() => {});
+    host.append(lines(line('Note from anywhere', valueBtn, note)));
+  }
+
   const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', null, keyLabel(key))))));
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
     group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], ['Alt + key', 'While you type']]),
     PLACES.filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
+  return stopCapture;
 }
 
 // ---------- about ----------
 function about(host) {
   const desktop = window.alexandriaDesktop;
-  const rows = [line('Version', (A.meta && A.meta.version) || '0.1.0')];
+  const rows = A.meta && A.meta.version ? [line('Version', A.meta.version)] : [];
   let stopProgress = null;
 
   if (desktop && typeof desktop.checkForUpdates === 'function') {

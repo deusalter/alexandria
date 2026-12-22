@@ -1,4 +1,5 @@
 import { getCachedGraph, getLinksForRef } from '../graph-cache.mjs';
+import { getGraphTimeline } from '../graph-days.mjs';
 
 export const routes = [
   {
@@ -15,6 +16,23 @@ export const routes = [
       const notesOffset = rawNotesOffset !== null && rawNotesOffset !== '' ? Number(rawNotesOffset) : null;
       const notesLimit = rawNotesLimit !== null && rawNotesLimit !== '' ? Number(rawNotesLimit) : null;
       const graph = await getCachedGraph(archiveDir, { seed, group, notesOffset, notesLimit });
+      if (!graph) {
+        sendJson(res, 404, { error: 'Graph group not found.' });
+        return;
+      }
+      sendJson(res, 200, graph);
+    },
+  },
+  {
+    // The same graph, with the day each node and tie came into the archive
+    method: 'GET',
+    path: '/api/graph/timeline',
+    async handler(_req, res, { archiveDir, url, sendJson }) {
+      const rawSeed = url.searchParams.get('seed');
+      const seed = rawSeed !== null && rawSeed !== '' && Number.isFinite(Number(rawSeed))
+        ? Math.trunc(Number(rawSeed))
+        : 1;
+      const graph = await getGraphTimeline(archiveDir, { seed, group: url.searchParams.get('group') || null });
       if (!graph) {
         sendJson(res, 404, { error: 'Graph group not found.' });
         return;
