@@ -109,6 +109,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       rows: 1,
       spellcheck: 'true',
       'aria-label': 'Your words',
+      'data-kept': 'yes',
     });
     box.value = src.slice(b.start, b.end);
     open = { box, start: b.start, end: b.end, first: box.value };

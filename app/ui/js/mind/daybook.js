@@ -5,6 +5,7 @@ import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
+import { keeps } from './keeping.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 
@@ -116,6 +117,16 @@ addEventListener('beforeunload', e => {
       !fresh.late &&
       safe;
   if (!safe) e.preventDefault();
+});
+
+const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && fresh.text.trim());
+keeps(async () => {
+  for (let i = 0; i < 30 && loose(); i++) {
+    if (fresh && !fresh.id) await begin();
+    await Promise.all([...new Set(kept.values())].map(send));
+    if (loose()) await new Promise(r => setTimeout(r, 50));
+  }
+  return !loose();
 });
 
 // ---------- the page ----------
@@ -336,7 +347,7 @@ function writeToday(P, has) {
   if (made) fresh = { date: today, text: '', id: made.id }; // everything in it was taken out again
   fresh ||= { date: today, text: '' };
   const f = fresh;
-  const box = h('textarea', { class: 'mk-you db-write', rows: 3, placeholder: 'Write', 'aria-label': 'Today', spellcheck: 'true' });
+  const box = h('textarea', { class: 'mk-you db-write', rows: 3, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
   box.value = f.text;
   const fit = () => {
     box.style.height = 'auto';

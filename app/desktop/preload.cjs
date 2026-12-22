@@ -351,6 +351,7 @@ function findOpenUnsavedComposers() {
   const candidates = document.querySelectorAll(COMPOSER_SELECTOR);
   for (const el of candidates) {
     if (el.matches('textarea.live-editor, textarea.manuscript, textarea.live-ch-title')) continue;
+    if (el.dataset.kept) continue; // it saves itself: see keepPageWords
     if (el.disabled || el.hidden) continue;
     if (el.offsetParent === null) continue;
     const val = String(el.value || '');
@@ -371,9 +372,27 @@ function findOpenUnsavedComposers() {
   return fields;
 }
 
+// Notes and days save themselves. Asks the page for the last of them, and says whether they are in their files.
+async function keepPageWords(freeze) {
+  if (freeze) for (const field of document.querySelectorAll('[data-kept]')) field.readOnly = true;
+  window.dispatchEvent(new CustomEvent('alexandria:keep'));
+  const page = document.documentElement.dataset;
+  const deadline = Date.now() + 2000;
+  while (page.keeping === 'yes' && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+  return !page.keeping;
+}
+
 // Flush pending saves cleanly before window closes or switches archive.
 ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
   const freeze = Boolean(opts && opts.freeze);
+  const pageWords = keepPageWords(freeze);
+  const ready = async (result) => {
+    const kept = await pageWords;
+    ipcRenderer.send(
+      'desktop:close-ready',
+      kept || result.dirty ? result : { saved: false, dirty: true, reason: 'open-composer' }
+    );
+  };
   const info = syncTrackedEditor();
   if (freeze && info) {
     info.editor.readOnly = true;
@@ -390,10 +409,10 @@ ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
 
   if (!studioDirty) {
     if (openComposers.length > 0) {
-      ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'open-composer' });
+      ready({ saved: false, dirty: true, reason: 'open-composer' });
       return;
     }
-    ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+    ready({ saved: true, dirty: false });
     return;
   }
 
@@ -416,20 +435,20 @@ ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
       if (st === 'saved' && (!currentInfo || !isEditorDirty(currentInfo))) {
         ipcRenderer.send('desktop:clear-draft', { key: info.key });
         if (openComposers.length > 0) {
-          ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'open-composer' });
+          ready({ saved: false, dirty: true, reason: 'open-composer' });
         } else {
-          ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+          ready({ saved: true, dirty: false });
         }
         return;
       }
       if (st === 'error' || Date.now() >= deadline) {
         // Keep recovery draft safely on disk; let main/will-prevent-unload notify the user.
-        ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'save-failed' });
+        ready({ saved: false, dirty: true, reason: 'save-failed' });
         return;
       }
       if (st !== 'saving' && !document.querySelector('.live-recovery')) {
         const stillDirty = isEditorDirty(currentInfo);
-        ipcRenderer.send('desktop:close-ready', {
+        ready({
           saved: !stillDirty && openComposers.length === 0,
           dirty: stillDirty || openComposers.length > 0,
           reason: stillDirty ? 'save-failed' : (openComposers.length > 0 ? 'open-composer' : undefined),
@@ -440,7 +459,7 @@ ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
     };
     setTimeout(waitFinish, 80);
   } catch {
-    ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'save-failed' });
+    ready({ saved: false, dirty: true, reason: 'save-failed' });
   }
 });
 
