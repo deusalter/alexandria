@@ -172,19 +172,18 @@ export function starterBooks() {
 
 export function buildLicences() {
   const electron = readJson(inApp('package-lock.json')).packages['node_modules/electron'].version;
-  const rule = '='.repeat(100);
+  const rule = '='.repeat(72);
   const part = (title) => `${rule}\n${title}\n${rule}`;
   const out = [
     'Alexandria is built from other people’s work as well as its own. These are their notices.',
     part('ELECTRON, CHROMIUM AND NODE.JS'),
-    `Alexandria runs on Electron ${electron}, which contains Chromium, Node.js and V8. Their many notices are in
-LICENSES.chromium.html: beside the program on Windows, and in Alexandria.app/Contents/Resources on a Mac.`,
+    `Alexandria runs on Electron ${electron}, which contains Chromium, Node.js and V8. Their many notices are in LICENSES.chromium.html: beside the program on Windows, and in Alexandria.app/Contents/Resources on a Mac.`,
     read(inApp('node_modules', 'electron', 'LICENSE')),
     part('PROGRAMS'),
   ];
-  for (const p of programs()) out.push(`${'-'.repeat(100)}\n${p.name} ${p.version} (${p.licence})\n\n${p.text}`);
+  for (const p of programs()) out.push(`${'-'.repeat(72)}\n${p.name} ${p.version} (${p.licence})\n\n${p.text}`);
   out.push(part('CODE COPIED INTO THE INTERFACE'));
-  for (const v of vendored()) out.push(`${'-'.repeat(100)}\n${v.name}\n\n${v.text}`);
+  for (const v of vendored()) out.push(`${'-'.repeat(72)}\n${v.name}\n\n${v.text}`);
 
   // The build fetches a word-vector model from the moment this script exists, and ships it.
   const models = inApp('models', 'LICENSE');
@@ -196,8 +195,7 @@ LICENSES.chromium.html: beside the program on Windows, and in Alexandria.app/Con
   out.push(families.map((f) => `${f.name} (${f.licence})\n${f.copyrights.map((c) => `  ${c}`).join('\n')}`).join('\n\n'));
 
   out.push(part('BOOKS THAT COME WITH THE APP'));
-  out.push(`Each is a Project Gutenberg edition, in the public domain in the USA, and carries Project Gutenberg’s
-licence inside the book.\n\n${starterBooks().map((b) => `  ${b}`).join('\n')}`);
+  out.push(`Each is a Project Gutenberg edition, in the public domain in the USA, and carries Project Gutenberg’s licence inside the book.\n\n${starterBooks().map((b) => `  ${b}`).join('\n')}`);
 
   out.push(part('SIL OPEN FONT LICENSE 1.1'), read(inApp('scripts', 'licence-texts', 'OFL-1.1.txt')));
   out.push(part('APACHE LICENSE 2.0'), read(inApp('scripts', 'licence-texts', 'Apache-2.0.txt')));
