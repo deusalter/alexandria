@@ -17,6 +17,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
+import { look } from './versions.js';
 
 // ---------- the bar ----------
 // Whatever a theme's faces do, the bar fits: it is measured as drawn and takes the first step that holds (bar.css).
@@ -168,4 +169,5 @@ export function start() {
   startRouter({ fresh });
   startUnsent();
   goOnAdding();
+  look();
 }
