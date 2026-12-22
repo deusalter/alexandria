@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { startServer } from '../server/index.mjs';
-import { closeSourceCache, listSources } from '../server/scholar/sources.mjs';
+import { closeSourceCache, createSource, listSources, updateSource } from '../server/scholar/sources.mjs';
+import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
 
 let failed = 0;
 
@@ -34,8 +35,8 @@ async function httpJson(base, urlPath, opts = {}, token = '') {
 const SOURCE_COUNT = 5000;
 const CHAPTER_COUNT = 10;
 const CITES_PER_CHAPTER = 60; // 600 citations total across ~100,000 words
-const SEARCH_BUDGET_MS = process.env.CI ? 100 : 50;
-const CITE_BUDGET_MS = process.env.CI ? 200 : 100;
+const SEARCH_BUDGET_MS = 50;
+const CITE_BUDGET_MS = 100;
 
 const SURNAMES = [
   'Alvarez', 'Bauer', 'Chen', 'Diallo', 'Evans', 'Fox', 'Gruber', 'Havelock',
@@ -309,7 +310,7 @@ async function run() {
       assert.equal(extFound.body.length, 1);
       assert.equal(extFound.body[0].id, 'hand-added-external');
 
-      // 3. External in-place edit to an existing file on disk -> watcher refreshes just that file
+      // 3. External in-place edit to an existing file on disk -> non-blocking stat sweep picks it up
       await fs.writeFile(
         externalFile,
         JSON.stringify({
@@ -321,19 +322,46 @@ async function run() {
         }),
         'utf8'
       );
-      // Wait briefly for OS fs.watch event delivery (poll up to 500 ms)
       let sawEdit = false;
-      for (let attempt = 0; attempt < 25; attempt++) {
+      for (let attempt = 0; attempt < 50; attempt++) {
         const res = await apiJson('/api/sources?q=updated+chronometer+tables');
         if (res.status === 200 && res.body.some((r) => r.id === 'hand-added-external')) {
           sawEdit = true;
           break;
         }
-        await new Promise((r) => setTimeout(r, 20));
+        await new Promise((r) => setTimeout(r, 60));
       }
       assert.equal(sawEdit, true, 'Expected external in-place file edit to refresh source cache');
 
-      // 4. API delete -> immediately gone from search
+      // 4. External file added right before an app write is NOT hidden by the app write
+      const preWriteExt = path.join(sourcesDir, 'hand-added-before-write.json');
+      await fs.writeFile(
+        preWriteExt,
+        JSON.stringify({
+          id: 'hand-added-before-write',
+          type: 'book',
+          title: 'Pre-Write Hand Added Source',
+          author: [{ family: 'Mercator', given: 'Gerardus' }],
+          issued: { 'date-parts': [[1570]] },
+        }),
+        'utf8'
+      );
+      await apiJson('/api/scholar/sources', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: 'app-write-after-hand-add',
+          type: 'book',
+          title: 'App Write Right After Hand Add',
+          author: [{ family: 'Ortelius', given: 'Abraham' }],
+          issued: { 'date-parts': [[1570]] },
+        }),
+      });
+      const sawHandBeforeWrite = await apiJson('/api/sources?q=pre-write+hand+added');
+      assert.equal(sawHandBeforeWrite.status, 200);
+      assert.equal(sawHandBeforeWrite.body.length, 1);
+      assert.equal(sawHandBeforeWrite.body[0].id, 'hand-added-before-write');
+
+      // 5. API delete -> immediately gone from search
       const del = await apiJson('/api/scholar/sources/brand-new-scale-source', { method: 'DELETE' });
       assert.equal(del.status, 200);
       const afterDel = await apiJson('/api/sources?q=zirconium');
@@ -342,7 +370,78 @@ async function run() {
 
       // Direct listSources consistency check
       const all = await listSources(archiveDir);
-      assert.equal(all.length, SOURCE_COUNT + 1); // 5,000 + hand-added-external
+      assert.equal(all.length, SOURCE_COUNT + 3); // 5,000 + hand-added-external + hand-added-before-write + app-write-after-hand-add
+    });
+
+    await check('backup restore succeeds after warm source cache (no directory handle locks) and concurrent writes never return empty', async () => {
+      // 1. Backup + warm source cache + restore (reproduces Windows EPERM if any watcher handle is held)
+      const restoreDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-scale-restore-'));
+      try {
+        await createSource(restoreDir, { id: 'keep', type: 'book', title: 'Keep Me' });
+        const backup = await createArchiveBackup(restoreDir);
+        const warmBefore = await listSources(restoreDir, { q: 'keep' });
+        assert.equal(warmBefore.length, 1);
+        await createSource(restoreDir, { id: 'extra', type: 'book', title: 'Extra Before Restore' });
+        await restoreArchiveBackup(restoreDir, backup.buffer ?? backup.data ?? backup.path ?? backup.filePath ?? backup);
+        const afterRestore = await listSources(restoreDir);
+        assert.equal(afterRestore.length, 1);
+        assert.equal(afterRestore[0].id, 'keep');
+      } finally {
+        closeSourceCache(restoreDir);
+        await fs.rm(restoreDir, { recursive: true, force: true }).catch(() => {});
+      }
+
+      // 2. Cold cache + continuous concurrent writes never drops sources or returns 0
+      closeSourceCache(archiveDir);
+      let stop = false;
+      let n = 0;
+      const writer = (async () => {
+        while (!stop) {
+          await updateSource(archiveDir, sourceIds[0], { note: `tick-${n++}` });
+        }
+      })();
+      try {
+        await new Promise((r) => setTimeout(r, 80));
+        const duringCold = await apiJson('/api/sources?q=study');
+        assert.equal(duringCold.status, 200);
+        assert.ok(duringCold.body.length >= 4900, `Expected >=4900 sources during concurrent cold load, got ${duringCold.body.length}`);
+
+        const duringWarm = await apiJson('/api/sources?q=study');
+        assert.equal(duringWarm.status, 200);
+        assert.ok(duringWarm.body.length >= 4900, `Expected >=4900 sources during concurrent warm load, got ${duringWarm.body.length}`);
+      } finally {
+        stop = true;
+        await writer;
+      }
+
+      // 3. Legacy <archive>/sources/*.json in-place edit refreshes both citation and bibliography
+      const legacyDir = path.join(archiveDir, 'sources');
+      await fs.mkdir(legacyDir, { recursive: true });
+      const legacyFile = path.join(legacyDir, 'legacy-one.json');
+      await fs.writeFile(
+        legacyFile,
+        JSON.stringify({ id: 'legacy-one', type: 'book', title: 'First Legacy Title', author: [{ family: 'Alpha', given: 'A.' }], issued: { 'date-parts': [[1990]] } }),
+        'utf8'
+      );
+      const leg1 = await apiJson('/api/scholar/citations/render', {
+        method: 'POST',
+        body: JSON.stringify({ markdown: 'See [@legacy-one].', style: 'chicago-author-date' }),
+      });
+      assert.equal(leg1.status, 200);
+      assert.ok(leg1.body.bibliography[0].text.includes('First Legacy Title'));
+
+      await fs.writeFile(
+        legacyFile,
+        JSON.stringify({ id: 'legacy-one', type: 'book', title: 'Edited Legacy Title', author: [{ family: 'Beta', given: 'B.' }], issued: { 'date-parts': [[1991]] } }),
+        'utf8'
+      );
+      const leg2 = await apiJson('/api/scholar/citations/render', {
+        method: 'POST',
+        body: JSON.stringify({ markdown: 'See [@legacy-one].', style: 'chicago-author-date' }),
+      });
+      assert.equal(leg2.status, 200);
+      assert.ok(leg2.body.citations[0].text.includes('Beta'));
+      assert.ok(leg2.body.bibliography[0].text.includes('Edited Legacy Title'), `Stale legacy bib: ${leg2.body.bibliography[0].text}`);
     });
   } finally {
     if (srv) await srv.close().catch(() => {});

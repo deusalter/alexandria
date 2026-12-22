@@ -356,8 +356,9 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
   let works = [];
   if (allManuscriptCitedIds.length > 0) {
     const styleHash = crypto.createHash('sha1').update(styleXml).digest('hex').slice(0, 12);
-    const bibKey = `${path.resolve(archiveDir).toLowerCase()}\0${sourcesVersion}\0${styleId}\0${styleHash}\0${allManuscriptCitedIds.join('\u001f')}`;
-    works = formatBibliographyCached(processor, allManuscriptCitedIds, bibKey);
+    const entryScope = `${path.resolve(archiveDir).toLowerCase()}\0${sourcesVersion}\0${styleId}\0${styleHash}`;
+    const bibKey = `${entryScope}\0${allManuscriptCitedIds.join('\u001f')}`;
+    works = formatBibliographyCached(processor, allManuscriptCitedIds, bibKey, entryScope);
   }
 
   const ms = Math.round((performance.now() - t0) * 100) / 100;

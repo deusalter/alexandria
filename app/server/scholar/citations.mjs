@@ -668,7 +668,7 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
 const MANUSCRIPT_BIB_CACHE = new Map();
 const MAX_MANUSCRIPT_BIB_CACHE = 32;
 
-export function formatBibliographyCached(processor, orderedIds, cacheKey = null) {
+export function formatBibliographyCached(processor, orderedIds, cacheKey = null, entryCacheScope = null) {
   if (!orderedIds.length) return [];
   if (cacheKey) {
     const hit = MANUSCRIPT_BIB_CACHE.get(cacheKey);
@@ -678,7 +678,7 @@ export function formatBibliographyCached(processor, orderedIds, cacheKey = null)
       return hit;
     }
   }
-  const bib = processor.formatBibliography(orderedIds);
+  const bib = processor.formatBibliography(orderedIds, { entryCacheScope });
   if (cacheKey) {
     if (MANUSCRIPT_BIB_CACHE.size >= MAX_MANUSCRIPT_BIB_CACHE) {
       MANUSCRIPT_BIB_CACHE.delete(MANUSCRIPT_BIB_CACHE.keys().next().value);
@@ -884,20 +884,22 @@ export function renderManuscriptCitationsSync(
   const renderedCitations = renderedByIndex;
   const allCitedOrdered = [...citedIds];
   let manuscriptBibCacheKey = null;
+  let entryCacheScope = null;
   if (bibCacheScope && allCitedOrdered.length > 0) {
     const styleHash = crypto.createHash('sha1').update(String(styleXml || '')).digest('hex').slice(0, 12);
-    manuscriptBibCacheKey = `${bibCacheScope}\0${styleId}\0${styleHash}\0${allCitedOrdered.join('\u001f')}`;
+    entryCacheScope = `${bibCacheScope}\0${styleId}\0${styleHash}`;
+    manuscriptBibCacheKey = `${entryCacheScope}\0${allCitedOrdered.join('\u001f')}`;
   }
 
   let bibliography;
   let manuscriptBibliography;
   if (priorClusters.length || allManuscriptCitedIds?.size) {
-    manuscriptBibliography = formatBibliographyCached(processor, allCitedOrdered, manuscriptBibCacheKey);
+    manuscriptBibliography = formatBibliographyCached(processor, allCitedOrdered, manuscriptBibCacheKey, entryCacheScope);
     bibliography = chapterCitedSet.size === allCitedOrdered.length
       ? manuscriptBibliography
       : manuscriptBibliography.filter((entry) => chapterCitedSet.has(entry.id));
   } else {
-    bibliography = formatBibliographyCached(processor, chapterCitedIds, manuscriptBibCacheKey);
+    bibliography = formatBibliographyCached(processor, chapterCitedIds, manuscriptBibCacheKey, entryCacheScope);
     manuscriptBibliography = bibliography;
   }
 
@@ -1099,10 +1101,13 @@ async function loadArchiveSourcesMapWithVersion(archiveDir) {
   }
 
   const map = new Map();
+  const legacySig = [];
   for (const d of legacyEntries) {
     if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
     try {
-      const data = await readJsonBomSafe(safeResolve(legacyDir, d.name));
+      const filePath = safeResolve(legacyDir, d.name);
+      const [st, data] = await Promise.all([fs.stat(filePath), readJsonBomSafe(filePath)]);
+      legacySig.push(`${d.name}:${st.mtimeMs}:${st.size}`);
       if (data && typeof data === 'object' && !Array.isArray(data)) {
         const id = data.id || path.basename(d.name, '.json');
         const record = { ...data, id };
@@ -1119,7 +1124,8 @@ async function loadArchiveSourcesMapWithVersion(archiveDir) {
     map.set(k, v);
   }
   map.__axCanonicalMap = true;
-  return { sourceMap: map, version: `${version}:legacy:${legacyEntries.length}` };
+  const legacyHash = crypto.createHash('sha1').update(legacySig.sort().join('\n')).digest('hex').slice(0, 12);
+  return { sourceMap: map, version: `${version}:legacy:${legacyHash}` };
 }
 
 /**
