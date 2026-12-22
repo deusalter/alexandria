@@ -13,18 +13,17 @@ const isPrivate = (doc, rel) => !evaluateAgentAccess(doc, inNotes(rel)).allowed;
 const LONG = 12; // characters: a line this long does not stand in two notes by chance
 const isHeading = (line) => /^#{1,6}\s/.test(line);
 
-/** The lines of a note with words in them, without its front matter. */
+/** The lines of a note with words in them, front matter too, without marks of lists, tasks and quotes. */
 function linesOf(buf) {
-  const body = buf.toString('utf8').replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '');
-  return new Set(body.split(/\r?\n/).map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l)));
+  const lines = buf.toString('utf8').split(/\r?\n/).map((l) => l.trim().replace(/^(?:(?:[-*+>]|\d+[.)]|\[[ xX]\])\s+)+/, ''));
+  return new Set(lines.filter((l) => /[\p{L}\p{N}]/u.test(l)));
 }
 
-/** Whether half of either note is in the other. A heading alone does not make two notes the same. */
-function areTheSameNote(a, b) {
-  const [x, y] = [a, b].map((lines) => [...lines].filter((l) => !isHeading(l)));
-  if (x.length === 0 && y.length === 0) return [...a].some((l) => b.has(l));
-  const shared = x.filter((l) => b.has(l)).length;
-  return shared > 0 && shared * 2 >= Math.min(x.length, y.length);
+/** Whether half of the shorter list is in the other one. */
+function halfShared(a, b) {
+  const inB = new Set(b);
+  const shared = a.filter((l) => inB.has(l)).length;
+  return shared > 0 && shared * 2 >= Math.min(a.length, b.length);
 }
 
 /**
@@ -33,8 +32,10 @@ function areTheSameNote(a, b) {
  * kept them out since:
  * - a note that is not here now, if it was private that day, or if any note was made private since. Which
  *   of the notes that was cannot be known once its words were edited, so all of them stay private;
- * - a note whose name now belongs to quite another one, if any note was made private since;
- * - a note that would open words again that now stand in a private note, and not in the open one.
+ * - a note whose name now belongs to quite another one, if any note was made private since. Only lines that
+ *   stand in no other note show that it is still the same one: not headings, nor the lines of a template;
+ * - a note that would open words again that now stand in a private note, and not in the open one;
+ * - a note that has half of its words in common with a private one.
  * A note you allowed by its own name stays allowed. `comingBack` is `[{ path, existedBefore, buf }]`.
  */
 export async function notesToKeepPrivate(base, record, comingBack) {
@@ -55,7 +56,8 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   const broughtByRestore = new Set((record.addedByRestore || []).map((x) => x.path));
   const inRecord = new Set(record.files.map((f) => f?.path));
 
-  const live = (await collectTrackedArchiveFiles(base)).filter((f) => isNote(f.path) && isPrivate(now, f.path));
+  const tracked = await collectTrackedArchiveFiles(base);
+  const live = tracked.filter((f) => isNote(f.path) && isPrivate(now, f.path));
   let then = { items: [], allow: [] };
   let doubt = false;
   const rulesFile = record.files.find((f) => f?.path === 'privacy/exclusions.json');
@@ -93,33 +95,48 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   for (const x of open) {
     if (!x.existedBefore && (isPrivate(then, x.path) || (await anyMadePrivate()))) keep.add(x.path);
   }
-  const read = (rel) => fs.readFile(safeResolve(base, ...rel.split('/'))).catch(() => Buffer.alloc(0));
-  const opened = []; // the words each note would show agents that it does not show them now
+  const read = async (rel) => linesOf(await fs.readFile(safeResolve(base, ...rel.split('/'))).catch(() => Buffer.alloc(0)));
+  const opened = []; // notes that would show agents lines that they do not show them now
   for (const x of open) {
     if (keep.has(x.path)) continue;
-    const thatDay = linesOf(x.buf);
-    const today = linesOf(x.existedBefore ? await read(x.path) : Buffer.alloc(0));
-    const lines = [...thatDay].filter((l) => !today.has(l));
-    if (lines.length === 0) continue;
-    if (x.existedBefore && !areTheSameNote(thatDay, today) && (await anyMadePrivate())) keep.add(x.path);
-    else opened.push({ path: x.path, lines });
+    const thatDay = [...linesOf(x.buf)];
+    const today = x.existedBefore ? await read(x.path) : new Set();
+    const lines = thatDay.filter((l) => !today.has(l));
+    if (lines.length > 0) opened.push({ path: x.path, existedBefore: x.existedBefore, thatDay, today: [...today], lines });
   }
-  if (opened.length > 0 && live.length > 0) {
-    const standsIn = new Map(); // line -> the private notes it stands in
-    await eachAtOnce(live, async (f, i) => {
-      for (const line of linesOf(await read(f.path))) {
-        if (!standsIn.has(line)) standsIn.set(line, []);
-        standsIn.get(line).push(i);
-      }
-    });
-    for (const x of opened) {
-      const short = x.lines.filter((l) => l.length < LONG && !isHeading(l));
-      const shared = new Map(); // private note -> how many of the short lines stand in it
-      for (const l of short) for (const i of standsIn.get(l) || []) shared.set(i, (shared.get(i) || 0) + 1);
-      const inPrivate =
-        x.lines.some((l) => l.length >= LONG && standsIn.has(l)) || [...shared.values()].some((n) => n * 2 >= short.length);
-      if (inPrivate) keep.add(x.path);
+  if (opened.length === 0) return [...keep].sort();
+
+  // The notes as they are now. The open ones are needed only to know the lines of a template.
+  const comparePages = opened.some((x) => x.existedBefore) && (await anyMadePrivate());
+  const notes = comparePages ? tracked.filter((f) => isNote(f.path) && /\.md$/i.test(f.path)) : live;
+  const standsIn = new Map(); // line -> the notes it stands in
+  const privateNotes = new Map(); // path -> its lines
+  await eachAtOnce(notes, async (f) => {
+    const lines = await read(f.path);
+    if (isPrivate(now, f.path)) privateNotes.set(f.path, lines);
+    for (const line of lines) {
+      if (!standsIn.has(line)) standsIn.set(line, []);
+      standsIn.get(line).push(f.path);
     }
+  });
+  const isLong = (l) => l.length >= LONG;
+  for (const x of opened) {
+    const itsOwn = (l) => !isHeading(l) && !(standsIn.get(l) || []).some((p) => p !== x.path);
+    if (x.existedBefore && comparePages && !halfShared(x.thatDay.filter(itsOwn), x.today.filter(itsOwn))) {
+      keep.add(x.path);
+      continue;
+    }
+    const near = new Set(x.thatDay.flatMap((l) => standsIn.get(l) || []).filter((p) => privateNotes.has(p)));
+    const short = x.lines.filter((l) => !isLong(l) && !isHeading(l));
+    const inPrivate = [...near].some((p) => {
+      const there = privateNotes.get(p);
+      return (
+        x.lines.some((l) => isLong(l) && there.has(l)) ||
+        (short.length > 0 && short.filter((l) => there.has(l)).length * 2 >= short.length) ||
+        halfShared(x.thatDay.filter(isLong), [...there].filter(isLong))
+      );
+    });
+    if (inPrivate) keep.add(x.path);
   }
   return [...keep].sort();
 }
