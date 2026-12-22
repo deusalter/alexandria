@@ -13,11 +13,14 @@ let timer = null;
 const seen = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN)) || []); } catch { return new Set(); } };
 const writing = () => state.route?.surface === 'studio' || !!document.activeElement?.closest?.('textarea, input, [contenteditable]');
 
+// Said only for what can lose words: an empty file of the app's own, beside yours, waits to be seen.
+const tells = i => i.code !== 'empty' || /^(memory|summons)\//.test(i.file);
+
 export async function announce() {
   clearTimeout(timer);
   let items;
   try { ({ items } = await api('GET', '/api/archive/check')); } catch { return; }
-  const known = seen(), fresh = items.filter(i => !known.has(i.id));
+  const known = seen(), fresh = items.filter(i => tells(i) && !known.has(i.id));
   if (!fresh.length) return;
   if (writing()) { timer = setTimeout(announce, LATER); return; }
   try { localStorage.setItem(SEEN, JSON.stringify(items.map(i => i.id))); } catch { /* said again next time */ }

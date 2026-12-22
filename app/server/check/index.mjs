@@ -5,12 +5,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 
-import { getActiveArchiveIndex } from '../archive.mjs';
+import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
+import { atomicWriteFile, copyToTrash, todayIso } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
 import { statOrNull } from './files.mjs';
-import { UNFINISHED_DIR, byRisk, readState, writeState } from './scan.mjs';
+import { dayName } from './names.mjs';
+import { ASIDE_DIRS, byRisk, readState, writeState } from './scan.mjs';
 
 const START_MS = 3000;
 const BUSY_MS = 2000;
@@ -110,7 +112,14 @@ export async function getCheck(archiveDir) {
   return { items: items.map(shown), checkedAt: state.checkedAt ? new Date(state.checkedAt).toISOString() : null, checking: a.running > 0 };
 }
 
-const shown = ({ stamp, ...item }) => item;
+// Which day an earlier copy is from is said as it is today, not as it was when the file was read.
+function shown({ stamp, ...item }) {
+  if (item.fix.kind !== 'restore') return item;
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const y = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+  const whose = item.fix.day === todayIso() ? 'today’s' : item.fix.day === y ? 'yesterday’s' : `${dayName(item.fix.day)}’s`;
+  return { ...item, fix: { kind: 'restore', label: `Bring back ${whose}` } };
+}
 
 /** Move a file without ever writing over another. */
 async function moveBeside(from, to) {
@@ -127,7 +136,10 @@ async function moveBeside(from, to) {
 
 // A place of its own, under the path the file has. Beside its file, the app would read it as one more.
 async function asideName(dir, rel) {
-  const to = path.join(dir, UNFINISHED_DIR, rel);
+  let aside = ASIDE_DIRS[0];
+  const own = await statOrNull(path.join(dir, aside));
+  if (own && !own.isDirectory()) aside = ASIDE_DIRS[1];
+  const to = path.join(dir, aside, rel);
   const { dir: folder, name, ext } = path.parse(to);
   await fs.mkdir(folder, { recursive: true });
   for (let n = 1; ; n++) {
@@ -136,37 +148,101 @@ async function asideName(dir, rel) {
   }
 }
 
-/** Do the one thing offered for an entry, or take back what was just done. */
+const DOABLE = new Set(['bring', 'keep', 'restore']);
+const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+
+// One entry's one thing, and what it takes to take it back. Null when the file is no longer as it was listed.
+async function act(a, item) {
+  const from = path.join(a.dir, item.file);
+  if (!unchanged(await statOrNull(from), item.stamp)) return null;
+  if (item.fix.kind === 'restore') {
+    const { loadPageVersionBytes } = await import('../history/engine.mjs');
+    const earlier = await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null);
+    if (!earlier) return null; // that day has since been let go: the next reading offers another
+    const kept = await copyToTrash(a.dir, from);
+    await atomicWriteFile(from, earlier.buf);
+    return { item, from, kept, put: sha(earlier.buf) };
+  }
+  const to = item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
+  try {
+    await moveBeside(from, to);
+  } catch (err) {
+    if (err.code === 'EEXIST') return null;
+    throw err;
+  }
+  return { item, from, to, dir: a.dir };
+}
+
+// The reverse, when nothing was written there since.
+async function unact(was) {
+  if (was.kept) {
+    const now = await fs.readFile(was.from).catch(() => null);
+    if (!now || sha(now) !== was.put) return null;
+    await atomicWriteFile(was.from, await fs.readFile(was.kept));
+    const stat = await fs.lstat(was.from);
+    return { ...was.item, stamp: [stat.size, stat.mtimeMs] };
+  }
+  if (!unchanged(await statOrNull(was.to), was.item.stamp)) return null;
+  await fs.mkdir(path.dirname(was.from), { recursive: true }); // its folder may have been removed since
+  await moveBeside(was.to, was.from);
+  return was.item;
+}
+
+// The rest of the app hears of a file that was written over.
+async function tell(a, done) {
+  const restored = done.filter((d) => d.kept);
+  if (!restored.length) return;
+  const index = getActiveArchiveIndex(a.dir);
+  if (index && !index.closed) await index.sync({ force: true }).catch(() => {});
+  notifyArchiveChanged(a.dir, { changes: restored.map((d) => ({ kind: 'history', action: 'restored-page', relPath: d.item.file, mode: 'replace' })) });
+}
+
+function said(done, asked) {
+  if (asked === 1) {
+    const [{ item, to, dir }] = done;
+    if (item.fix.kind === 'keep') return `It is in the ${path.relative(dir, to).split(path.sep)[0]} folder of your archive.`;
+    return item.fix.kind === 'restore' ? 'It is back. The broken one is in the trash.' : 'It is back.';
+  }
+  const left = asked - done.length;
+  return `${done.length.toLocaleString('en')} ${done.length === 1 ? 'file is' : 'files are'} back.${left ? ` ${left.toLocaleString('en')} changed meanwhile and ${left === 1 ? 'is' : 'are'} still listed.` : ''}`;
+}
+
+/** Do the one thing offered for an entry (or for several at once), or take back what was just done. */
 export async function resolveCheck(archiveDir, body) {
   const a = of(archiveDir);
-  if (!body || typeof body !== 'object' || (typeof body.id !== 'string' && typeof body.undo !== 'string')) throw httpError(400, 'Say which entry.');
+  const ids = Array.isArray(body?.ids) ? body.ids : typeof body?.id === 'string' ? [body.id] : [];
+  if (typeof body?.undo !== 'string' && (!ids.length || !ids.every((id) => typeof id === 'string'))) throw httpError(400, 'Say which entry.');
   return inTurn(a, async () => {
     const state = await readState(a.dir);
     if (typeof body.undo === 'string') {
-      const was = a.undo.get(body.undo);
-      if (!was || !unchanged(await statOrNull(was.to), was.item.stamp)) throw await changedSince(a, state);
-      await moveBeside(was.to, was.from);
+      const back = [];
+      const done = [];
+      for (const was of a.undo.get(body.undo) || []) {
+        const item = await unact(was);
+        if (item) { back.push(item); done.push(was); }
+      }
+      if (!back.length) throw await changedSince(a, state);
       a.undo.delete(body.undo);
-      state.items = [...state.items, was.item].sort(byRisk);
+      state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id)), ...back].sort(byRisk);
       await writeState(a.dir, state);
+      await tell(a, done);
       return { items: state.items.map(shown), done: 'Taken back.', undo: null };
     }
-    const item = state.items.find((i) => i.id === body.id);
-    if (!item || (item.fix.kind !== 'bring' && item.fix.kind !== 'keep')) throw httpError(404, 'There is nothing to do for that entry.');
-    const from = path.join(a.dir, item.file);
-    if (!unchanged(await statOrNull(from), item.stamp)) throw await changedSince(a, state);
-    const to = item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
-    try {
-      await moveBeside(from, to);
-    } catch (err) {
-      if (err.code === 'EEXIST') throw await changedSince(a, state);
-      throw err;
+    const wanted = new Set(ids);
+    const items = state.items.filter((i) => wanted.has(i.id) && DOABLE.has(i.fix.kind));
+    if (!items.length) throw httpError(404, 'There is nothing to do for that entry.');
+    const done = [];
+    for (const item of items) {
+      const did = await act(a, item);
+      if (did) done.push(did);
     }
+    if (!done.length) throw await changedSince(a, state);
     const token = crypto.randomBytes(8).toString('hex');
-    a.undo.set(token, { from, to, item });
-    state.items = state.items.filter((i) => i.id !== item.id);
+    a.undo.set(token, done);
+    state.items = state.items.filter((i) => !done.some((d) => d.item.id === i.id));
     await writeState(a.dir, state);
-    return { items: state.items.map(shown), done: item.fix.kind === 'bring' ? 'It is back.' : 'It is in the unfinished folder of your archive.', undo: token };
+    await tell(a, done);
+    return { items: state.items.map(shown), done: said(done, items.length), undo: token };
   });
 }
 

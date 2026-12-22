@@ -36,20 +36,25 @@ export function checkList(host) {
     : h('button', { type: 'button', class: 'word', onclick: e => send({ id: it.id }, e.currentTarget) }, it.fix.label));
 
   const line = (name, problem, where, what, title) => h('div', { class: 'set-line' }, name,
-    h('div', { class: 'set-what' }, h('div', { class: 'set-wrong-said', title }, h('span', null, problem), where ? h('span', { class: 'set-path set-soft' }, where) : null), what));
+    h('div', { class: 'set-what' }, h('div', { class: 'set-wrong-said', title }, problem ? h('span', null, problem) : null, where ? h('span', { class: 'set-path set-soft' }, where) : null), what));
 
-  const row = it => line(
+  // Under a line that has already said what is wrong, it is not said again.
+  const row = (it, said = true) => line(
     it.href && it.code !== 'alone' ? h('a', { class: 'set-name word', href: it.href }, it.name) : h('span', { class: 'set-name' }, it.name),
-    it.problem, it.code === 'restore' ? null : it.target || it.file, action(it), it.detail || null);
+    said ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, action(it), it.detail || null);
+
+  const all = group => (group.every(it => it.fix.kind === 'bring' || it.fix.kind === 'restore')
+    ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget) }, 'Bring all back')
+    : null);
 
   function rows() {
     const kinds = new Map();
     for (const it of items) kinds.set(it.code, [...(kinds.get(it.code) || []), it]);
     return [...kinds].flatMap(([code, group]) => {
-      if (group.length <= MANY) return group.map(row);
+      if (group.length <= MANY) return group.map(it => row(it));
       const shown = open.has(code);
       const more = h('button', { type: 'button', class: 'word', 'aria-expanded': String(shown), 'data-code': code, onclick: () => { if (!open.delete(code)) open.add(code); draw(items); } }, shown ? 'Fold away' : 'Show');
-      return [line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} files`), group[0].problem, null, more), ...(shown ? group.map(row) : [])];
+      return [line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} files`), group[0].problem, null, h('div', { class: 'set-wrong-acts' }, all(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
     });
   }
 

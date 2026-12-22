@@ -596,6 +596,30 @@ async function readAllSnapshotManifests(archiveDir) {
 }
 
 /**
+ * For each path, the newest day whose copy `sound` accepts, with the days read once for all of them. `here` says
+ * whether a stored copy may be opened (one that is only in the cloud is not).
+ */
+export async function findSoundVersions(archiveDir, relPaths, { sound, here }) {
+  const base = path.resolve(archiveDir);
+  const manifests = await readAllSnapshotManifests(base);
+  const found = new Map();
+  for (const relPath of relPaths) {
+    // A folder or a name the history does not know must not lose the offer for every other file.
+    const declared = await getDeclaredChapterInfo(base, relPath).catch(() => null);
+    for (const m of manifests) {
+      const entry = await findSnapshotEntryForPath(base, m, relPath, declared);
+      if (!entry?.obj || !entry.sha256) continue;
+      if (!(await here(safeResolve(historyObjectsDir(base), ...entry.obj.split('/'))))) continue;
+      const buf = await readHistoryObject(base, entry.obj, entry.sha256);
+      if (!buf || !sound(relPath, buf)) continue;
+      found.set(relPath, { versionId: `snap:${m.id}`, day: m.day });
+      break;
+    }
+  }
+  return found;
+}
+
+/**
  * Capture an incremental plain-file content-addressed snapshot of the archive.
  * - Reuses `sha256`, `obj`, and `words` from the previous snapshot whenever `size` and `mtimeMs`
  *   are unchanged (zero file reads for unchanged files!).
@@ -1528,13 +1552,13 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null }
   };
 }
 
-async function loadPageVersionBytes(archiveDir, relPath, versionId) {
+export async function loadPageVersionBytes(archiveDir, relPath, versionId) {
   const base = path.resolve(archiveDir);
   if (typeof versionId !== 'string' || !versionId.trim()) {
     throw httpError(400, 'versionId is required.');
   }
 
-  const declaredChapter = await getDeclaredChapterInfo(base, relPath);
+  const declaredChapter = await getDeclaredChapterInfo(base, relPath).catch(() => null);
 
   if (versionId.startsWith('snap:')) {
     const snapId = versionId.slice(5);

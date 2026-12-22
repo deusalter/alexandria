@@ -10,7 +10,7 @@ const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-check-list-'));
 const DAY = new Date(Date.now() - 25 * 60 * 60 * 1000);
 const put = async (rel, body) => { const file = path.join(dir, rel); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, body); await fs.utimes(file, DAY, DAY); return file; };
 const lost = await put('memory/notes/.Harbour.md.99999999.deadbeef0001.tmp', 'Only this is left.');
-for (let i = 1; i <= 5; i++) await put(`summons/s-${i}.json`, '{"half');
+for (let i = 1; i <= 5; i++) await put(`summons/s-${i}.json`, `{"id":"s-${i}"}`);
 const back = path.join(dir, 'memory/notes/Harbour.md');
 const there = (file) => fs.access(file).then(() => true, () => false);
 
@@ -23,12 +23,20 @@ const open = async (hash) => { await page.goto('about:blank'); await page.goto(`
 const rows = () => page.locator('.set-wrong .set-line').count();
 
 try {
+  // Yesterday they were whole.
+  const then = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const yesterday = [then.getFullYear(), String(then.getMonth() + 1).padStart(2, '0'), String(then.getDate()).padStart(2, '0')].join('-');
+  const taken = await fetch(`${srv.baseUrl}/api/history/snapshot`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ auto: true, day: yesterday }) });
+  ok(taken.ok, 'no snapshot');
+  for (let i = 1; i <= 5; i++) await put(`summons/s-${i}.json`, `{"id":"s-${i}","turns":[{"by":"you","text":"Question ${i} about the sea"`);
   await check();
   await runner.check('many of one kind stand as one line until you open it', async () => {
     await open('settings/archive'); await page.waitForSelector('.set-wrong .set-line');
     ok(await rows() === 2, 'one line for the lost page, one for the five');
     await page.getByRole('button', { name: 'Show' }).press('Enter');
     ok(await rows() === 7, 'opened');
+    ok(await page.locator('.set-wrong .set-wrong-said > span:not(.set-path)').count() === 2, 'said again under its own line');
+    ok((await page.locator('.set-wrong').textContent()).includes('“Question 3 about the sea”'), 'called by its number');
     ok(await page.evaluate(() => document.activeElement?.textContent) === 'Fold away', 'the keyboard stays on it');
   });
   await runner.check('bring it back does it, and Undo takes it back', async () => {
@@ -39,6 +47,16 @@ try {
     await waitForCondition(() => there(lost), 'not taken back');
     await page.waitForFunction(() => document.querySelector('.set-wrong').textContent.includes('Harbour'));
     ok(!(await there(back)), 'left behind');
+  });
+  await runner.check('all of them come back at once, and one Undo takes them all back', async () => {
+    const whole = async () => (await Promise.all([1, 2, 3, 4, 5].map((i) => fs.readFile(path.join(dir, `summons/s-${i}.json`), 'utf8')))).every((t) => t === `{"id":"s-${t.match(/s-(\d)/)[1]}"}`);
+    ok(await page.getByRole('button', { name: 'Bring back yesterday’s' }).count() === 5, 'no single way');
+    await page.getByRole('button', { name: 'Bring all back' }).click();
+    await waitForCondition(whole, 'not brought back');
+    await page.waitForFunction(() => !document.querySelector('.set-wrong').textContent.includes('Question'));
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.waitForFunction(() => document.querySelector('.set-wrong').textContent.includes('files'));
+    await waitForCondition(async () => !(await whole()), 'not taken back');
   });
   await runner.check('a finding is said once, and never twice', async () => {
     await page.evaluate(() => localStorage.removeItem('check.seen'));
@@ -55,6 +73,14 @@ try {
     await open('settings/archive'); await page.waitForSelector('.set-part .set-path');
     await page.waitForResponse((r) => r.url().endsWith('/api/archive/check'), { timeout: 3000 }).catch(() => {});
     ok(await page.locator('.set-wrong').isHidden(), 'something is said');
+  });
+  await runner.check('an empty file that holds no words is listed but not announced', async () => {
+    await put('books/w-gone/meta.json', '');
+    await check();
+    await open('library'); await page.waitForTimeout(7500);
+    ok(await page.locator('#toast:not([hidden]) >> text=a look').count() === 0, 'announced');
+    await open('settings/archive'); await page.waitForSelector('.set-wrong .set-line');
+    ok((await page.locator('.set-wrong').textContent()).includes('books/w-gone/meta.json'), 'not listed');
   });
   await runner.check('the page raised no errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {

@@ -8,16 +8,19 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { atomicWriteFile, moveToTrash } from '../fs-atomic.mjs';
 import { classifyArchiveFile, isSyncTempFile, parsePlaceholderFilename } from '../sync/names.mjs';
+import { nameFor } from './names.mjs';
 import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, processIsGone, statOrNull, weighUnfinished } from './files.mjs';
 
 export const STATE_REL = ['.alexandria', 'check.json'];
 const RESTORE_MARKER = ['.trash', '.restore-in-progress.json'];
 // Where an unfinished save goes when you set it aside. Nothing in the app reads this folder.
 export const UNFINISHED_DIR = 'unfinished';
+// The second name is for an archive that already has a file of yours called by the first.
+export const ASIDE_DIRS = [UNFINISHED_DIR, `${UNFINISHED_DIR} saves`];
 const MOST_BYTES = 32 * 1024 * 1024;
 const RETRY_MS = 4000;
 const ARRIVING_MS = 10 * 60 * 1000;
-const SKIP_TOP = new Set(['.alexandria', '.trash', 'history', UNFINISHED_DIR]);
+const SKIP_TOP = new Set(['.alexandria', '.trash', 'history', ...ASIDE_DIRS]);
 const TEXT = new Set(['.md', '.markdown', '.txt']);
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
 const BLANK = Buffer.alloc(4);
@@ -141,6 +144,23 @@ async function checkCaches(base, databases, inCloud) {
   return bad;
 }
 
+// A file that cannot be read is offered back from the last day it was whole, when the history has one.
+async function offerEarlier(base, found, inCloud) {
+  const broken = found.filter((i) => ['unreadable', 'part', 'empty', 'blank'].includes(i.code));
+  if (!broken.length) return;
+  const { findSoundVersions } = await import('../history/engine.mjs');
+  const here = async (file) => {
+    const stat = await statOrNull(file);
+    return Boolean(stat) && !isOnlineOnly(stat, inCloud);
+  };
+  const sound = (rel, buf) => buf.length > 0 && !faultOf(rel, buf);
+  const earlier = await findSoundVersions(base, broken.map((i) => i.file), { sound, here }).catch(() => new Map());
+  for (const item of broken) {
+    const was = earlier.get(item.file);
+    if (was) item.fix = { kind: 'restore', ...was };
+  }
+}
+
 /**
  * Read the archive. `full` reads every file and asks the databases; otherwise only what changed since the last time,
  * and what was wrong then.
@@ -219,14 +239,9 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
 
   if (restoring) found.push(makeItem('restore', RESTORE_MARKER.join('/'), { name: 'Your archive', href: '#settings/backup' }));
 
-  // A book's files are known by its title, not by their names.
-  await Promise.all(found.map(async (item) => {
-    const of = /^(notes|books)\/([^/]+?)(?:\.jsonl$|\/)/.exec(item.target || item.file);
-    if (!of) return;
-    try {
-      const { title } = JSON.parse(await fs.readFile(path.join(base, 'books', of[2], 'meta.json'), 'utf8'));
-      if (title) item.name = of[1] === 'notes' ? `Marks in ${title}` : title;
-    } catch { /* the file's own name stays */ }
+  await offerEarlier(base, found, inCloud);
+  await Promise.all(found.filter((i) => i.code !== 'restore').map(async (item) => {
+    item.name = (await nameFor(base, item, inCloud).catch(() => null)) || item.name;
   }));
 
   const since = new Map(before.items.map((i) => [i.id, i.since]));

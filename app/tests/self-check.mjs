@@ -8,6 +8,7 @@ import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { isOnlineOnly, isSyncedFolder } from '../server/check/files.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
+import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { startServer } from '../server/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 
@@ -75,7 +76,7 @@ await check('what cannot be read is listed, in plain words, what may be lost fir
     'empty state.json',
     'unreadable summons/s.json',
   ]);
-  assert.equal(items[0].name, '03-lost');
+  assert.equal(items[0].name, 'Chapter 3 of M');
   assert.equal(items[3].name, 'Marks in One Book');
   assert.equal(items[1].href, '#studio/m/01');
   for (const item of items) {
@@ -223,6 +224,56 @@ await check('setting an unfinished save aside brings nothing back into your mark
   await resolveCheck(dir, { undo: done.undo });
   assert.equal(await fs.readFile(save, 'utf8'), old);
   closeArchiveIndex(dir);
+});
+
+await check('a broken file is called what you call it, and brought back from the last day it was whole', async () => {
+  const good = {
+    'manuscripts/m/manuscript.json': '{"title":"The Harbour","chapters":[{"n":1,"title":"Tides"}]}',
+    'manuscripts/m/01-tides.md': 'The tide came in.',
+    'memory/yours/2026-03-04.json': '{"a":1}',
+    'summons/s-01.json': '{"id":"s-01","turns":[]}',
+    'summons/s-02.json': '{"id":"s-02"}',
+  };
+  const dir = await archive('earlier', good);
+  const then = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const yesterday = [then.getFullYear(), String(then.getMonth() + 1).padStart(2, '0'), String(then.getDate()).padStart(2, '0')].join('-');
+  await captureArchiveSnapshot(dir, { auto: true, day: yesterday });
+  const broken = {
+    'manuscripts/m/01-tides.md': 'The tide' + '\0'.repeat(64),
+    'memory/yours/2026-03-04.json': '',
+    'summons/s-01.json': '{"id":"s-01","turns":[{"by":"you","text":"Why does the whale matter so much to him","at"',
+    'summons/s-02.json': '{"id":"s-02","createdAt":"2026-01-12T10:00:00.000Z",',
+  };
+  for (const [rel, body] of Object.entries(broken)) await put(dir, rel, body);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const { items } = await getCheck(dir);
+  assert.deepEqual(items.map((i) => i.name).sort(), ['A conversation, 12 January', 'Tides, in The Harbour', 'Your notes of 4 March', '“Why does the whale matter so…”'].sort());
+  assert.deepEqual([...new Set(items.map((i) => `${i.fix.kind} ${i.fix.label}`))], ['restore Bring back yesterday’s']);
+  const back = await resolveCheck(dir, { ids: items.map((i) => i.id) });
+  assert.equal(back.done, '4 files are back.');
+  assert.deepEqual(back.items, []);
+  for (const rel of Object.keys(broken)) assert.equal(await fs.readFile(path.join(dir, rel), 'utf8'), good[rel], rel);
+  assert.ok((await fs.readdir(path.join(dir, '.trash'))).length >= 4, 'the broken ones are kept');
+  const undone = await resolveCheck(dir, { undo: back.undo });
+  assert.equal(undone.items.length, 4);
+  for (const [rel, body] of Object.entries(broken)) assert.equal(await fs.readFile(path.join(dir, rel), 'utf8'), body, rel);
+  assert.equal((await getCheck(dir)).items.length, 4, 'listed again, as before');
+  closeArchiveIndex(dir);
+});
+
+await check('setting aside works with a file of your own in the way, and is taken back though its folder has gone', async () => {
+  const dir = await archive('in-the-way', { unfinished: 'a file of yours', 'summons/s-1.json': '{"id":"s-1"}' });
+  const save = await put(dir, `summons/${tmp('s-1.json')}`, '{"id":"s-1","more":true}', DAY);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const [item] = (await getCheck(dir)).items;
+  const done = await resolveCheck(dir, { id: item.id });
+  assert.equal(done.done, 'It is in the unfinished saves folder of your archive.');
+  assert.equal(await fs.readFile(path.join(dir, 'unfinished'), 'utf8'), 'a file of yours');
+  assert.ok(await there(path.join(dir, 'unfinished saves/summons/s-1.json')));
+  assert.deepEqual((await look(dir, { full: true })).items, []);
+  await fs.rm(path.join(dir, 'summons'), { recursive: true });
+  await resolveCheck(dir, { undo: done.undo });
+  assert.equal(await fs.readFile(save, 'utf8'), '{"id":"s-1","more":true}');
 });
 
 await check('a broken cache is set aside, built again, and only then let go', async () => {
