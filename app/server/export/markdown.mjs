@@ -13,6 +13,7 @@ import {
   parseMarkdown,
   stripHtmlComments,
 } from './markdown-ast.mjs';
+import { isPartHeading } from './draft-import.mjs';
 import { buildZip } from './zip.mjs';
 
 function yamlScalar(value) {
@@ -386,7 +387,11 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   for (const ch of ms.chapters) {
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== lastPart) {
       lastPart = ch.part;
-      sections.push(`## Part ${ch.part}: ${partTitles.get(Number(ch.part))}`);
+      const rawPartTitle = partTitles.get(Number(ch.part));
+      const partLabel = isPartHeading(rawPartTitle)
+        ? rawPartTitle
+        : `Part ${ch.part}: ${rawPartTitle}`;
+      sections.push(`## ${partLabel}`);
     }
     const stripped = stripHtmlComments(ch.rawText || '', { keepScholar: true });
     let cleanBody = includeChapterHeadings && ch.title

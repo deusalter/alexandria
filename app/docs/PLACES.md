@@ -62,6 +62,8 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `commands.js`, `everywhere.js` | what you can do, by name and key; the list for every place |
 | `keys.js` | the keyboard: runs commands, then the open place's keys; Esc closes one thing |
 | `places/settings.js` | Settings: `#settings/<part>`, one entry of `PARTS` for each |
+| `places/export.js` | Export: `#export/<manuscript>`. The pages of what will be saved, and Save. The pages come from `ui/desk/press.js` |
+| `places/bring-in.js` | Bringing a draft in: `#bring-in`. The draft and its cuts, before any of it is kept, from `ui/desk/bringin.js` |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
 | `ui/reader/` | the Reader’s book: its page, margins, marks, contents, search and type. `places/reader.js` gives it the archive and an address |
 | `page.js` | the Studio’s page (column, margins, tethers), an agent’s words, the theme’s drawing around a page. A page with `lay()` lays out its own margins |
