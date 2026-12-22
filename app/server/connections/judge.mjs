@@ -537,7 +537,14 @@ function parseFiniteStrength(raw) {
 /**
  * Validate a parsed judgement JSON strictly against real archive text and contract rules.
  */
-export function validateJudgementOutput(parsed, candidate, archive, { agent, date = null, archiveDir = null, linkedNotePairs = null } = {}) {
+export function validateJudgementOutput(parsed, candidate, archive, {
+  agent,
+  date = null,
+  archiveDir = null,
+  linkedNotePairs = null,
+  sentLeftSlice = null,
+  sentRightSlice = null,
+} = {}) {
   if (!isPlainObject(parsed) || typeof parsed.connect !== 'boolean') {
     return { accepted: false, malformed: true, reason: 'Agent response did not include a boolean "connect" verdict.' };
   }
@@ -672,6 +679,18 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
   if (!rightLoc || rightSrc.text.slice(rightLoc.start, rightLoc.end) !== rightLoc.quote) {
     return { accepted: false, malformed: true, reason: 'Agent rightQuote did not appear verbatim in Passage B.' };
   }
+  // When a passage was windowed (> MAX_PASSAGE_CHARS) or stripped (linked-note front matter/comments),
+  // also verify the quote appeared in the exact text sent to the agent.
+  if (typeof sentLeftSlice === 'string' && (leftSrc.text.length > MAX_PASSAGE_CHARS || leftSrc.type === 'linked-note')) {
+    if (!locateVerbatimQuote(sentLeftSlice, leftQuoteRaw, { wholeWords: true })) {
+      return { accepted: false, malformed: true, reason: 'Agent leftQuote did not appear within the passage excerpt sent to the agent.' };
+    }
+  }
+  if (typeof sentRightSlice === 'string' && (rightSrc.text.length > MAX_PASSAGE_CHARS || rightSrc.type === 'linked-note')) {
+    if (!locateVerbatimQuote(sentRightSlice, rightQuoteRaw, { wholeWords: true })) {
+      return { accepted: false, malformed: true, reason: 'Agent rightQuote did not appear within the passage excerpt sent to the agent.' };
+    }
+  }
 
   const leftWc = countWords(leftLoc.quote);
   const rightWc = countWords(rightLoc.quote);
@@ -778,15 +797,20 @@ async function invokeAgentWithAudit({
 
   let outboundId = null;
   if (archiveDir) {
-    const rec = await recordOutbound(archiveDir, {
-      agent: agentId,
-      purpose,
-      place: 'discoveries',
-      items,
-      excluded: [],
-      promptChars: prompt.length,
-    });
-    outboundId = rec.id;
+    try {
+      const rec = await recordOutbound(archiveDir, {
+        agent: agentId,
+        purpose,
+        place: 'discoveries',
+        items,
+        excluded: [],
+        promptChars: prompt.length,
+      });
+      outboundId = rec.id;
+    } catch (err) {
+      if (err && typeof err === 'object') err.dispatched = false;
+      throw err;
+    }
   }
 
   let raw;
@@ -908,6 +932,10 @@ export async function judgeCandidate(
       if (tp.allowed) safeLines.push(entry.line.trim());
     }
     effectiveTaste = safeLines.join('\n');
+  } else if (effectiveTaste.trim() && archiveDir) {
+    // Drop unchecked plain-string taste summaries whenever privacy exclusions exist
+    const exclusions = await getExclusions(archiveDir);
+    if (exclusions.items.length > 0) effectiveTaste = '';
   }
 
   const built = buildJudgePrompt(candidate, {
@@ -974,7 +1002,13 @@ export async function judgeCandidate(
     };
   }
 
-  const validated = validateJudgementOutput(extracted.value, candidate, archive, { agent: agentId, date, archiveDir });
+  const validated = validateJudgementOutput(extracted.value, candidate, archive, {
+    agent: agentId,
+    date,
+    archiveDir,
+    sentLeftSlice: built.sliceA,
+    sentRightSlice: built.sliceB,
+  });
   return {
     ok: true,
     accepted: validated.accepted,
