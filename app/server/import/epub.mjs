@@ -2030,6 +2030,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     onBeforeWrite: options.onBeforeWrite,
     onCommit: options.onCommit,
     signal: options.signal,
+    builtOnly: options.builtOnly,
   });
 }
 
