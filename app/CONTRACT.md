@@ -377,3 +377,14 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
   `{ "ok": true, "id": "wh-001" }`
 - **`POST /api/import/highlights/waiting/:id/restore`** — Brings a trashed waiting highlight back. Example answer:
   `{ "ok": true, "item": { "id": "wh-001", "bookTitle": "Middlemarch", "bookAuthor": "George Eliot", "quote": "Miss Brooke had that kind of beauty..." } }`
+
+### Scanned PDF optical recognition (offline OS OCR)
+
+- **`GET /api/ocr/capabilities`** — Reports built-in OS OCR availability (`windows-ocr` via WinRT on Windows, `apple-vision` via Vision + PDFKit on macOS, optional `tesseract` on Linux) and installed language packs. Example answer:
+  `{ "available": true, "engine": "windows-ocr", "platform": "win32", "languages": [{ "tag": "en-US", "name": "English (United States)" }], "unavailableReason": null }`
+- **`GET /api/works/:id/ocr`** — Current machine-reading status and per-page progress for a book. Example answer:
+  `{ "workId": "w-parish-register", "scanned": true, "hasTextLayer": false, "machineReading": true, "ocr": { "workId": "w-parish-register", "status": "paused", "engine": "windows-ocr", "language": "en-US", "done": 12, "total": 300, "completedPages": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "error": null }, "active": false }`
+- **`POST /api/works/:id/ocr/start`** (`{ language?, force? }`) — Starts or resumes low-priority, one-page-at-a-time offline recognition for a scanned PDF. Refuses PDFs that already have a text layer (`400`) and refuses languages whose OS pack is not installed (`400`, naming the missing pack, never recognising another language with English). Every recognised block is marked `machineReading: true` with honest `ocr.uncertain` / `ocr.uncertainSpans` flags; `source.pdf` stays untouched so the Reader can show original pages beside the text; early pages become readable while remaining pages run; existing marks and notes stay anchored across re-recognition. Example `202` answer:
+  `{ "workId": "w-parish-register", "status": "running", "engine": "windows-ocr", "language": "en-US", "done": 0, "total": 12, "completedPages": [], "error": null }`
+- **`POST /api/works/:id/ocr/stop`** — Stops an active recognition run cleanly, terminates its OS helper process, and saves progress so a later `start` resumes where it stopped. Example answer:
+  `{ "workId": "w-parish-register", "status": "paused", "engine": "windows-ocr", "language": "en-US", "done": 4, "total": 12, "completedPages": [1, 2, 3, 4], "error": null }`
