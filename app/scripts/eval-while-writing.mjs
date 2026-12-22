@@ -2,7 +2,7 @@
 // How well does "While you write" find what bears on a paragraph, and how well does it keep quiet?
 // Runs the real engine and the person's own agent CLI on a throwaway copy of an archive.
 //
-//   node scripts/eval-while-writing.mjs --set <file.json> [--notes <notes.json>] [--local] [--at-once 6] [--out <file.json>]
+//   node scripts/eval-while-writing.mjs --set <file.json> [--notes <notes.json>] [--local] [--model <name>] [--at-once 6] [--out <file.json>]
 //
 // A set is { items: [{ id, expected: 'hit' | 'empty', paragraph, targetBlockId, targetWorkId }] }.
 // --notes adds [{ ref, textId, text }] as linked notes; a target is then the note's ref.
@@ -25,7 +25,7 @@ import { findWhileWriting } from '../server/connections/while-writing.mjs';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export async function evaluateWhileWriting({ setFile, notesFile = null, local = false, atOnce = 6, runner = null, archiveDir = path.join(APP, 'dev-archive') }) {
+export async function evaluateWhileWriting({ setFile, notesFile = null, local = false, atOnce = 6, model = null, runner = null, archiveDir = path.join(APP, 'dev-archive') }) {
   const set = JSON.parse(await fs.readFile(setFile, 'utf8'));
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-ww-eval-'));
   try {
@@ -56,7 +56,7 @@ export async function evaluateWhileWriting({ setFile, notesFile = null, local = 
           // The daily ceiling is the person's; here every paragraph is its own day.
           date: `2000-01-01#${lane}-${i}`,
           runner: async (call) => {
-            const raw = runner ? await runner({ ...call, item }) : await runIsolatedAgentPrompt({ ...call, archiveDir: tmp });
+            const raw = runner ? await runner({ ...call, item }) : await runIsolatedAgentPrompt({ ...call, ...(model ? { model } : {}), archiveDir: tmp });
             said.push(raw);
             return raw;
           },
@@ -109,13 +109,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
   if (!value('--set')) {
-    console.error('Usage: node scripts/eval-while-writing.mjs --set <file.json> [--notes <notes.json>] [--local] [--at-once 6] [--out <file.json>]');
+    console.error('Usage: node scripts/eval-while-writing.mjs --set <file.json> [--notes <notes.json>] [--local] [--model <name>] [--at-once 6] [--out <file.json>]');
     process.exit(2);
   }
   const report = await evaluateWhileWriting({
     setFile: value('--set'),
     notesFile: value('--notes'),
     local: args.includes('--local'),
+    model: value('--model'),
     atOnce: Number(value('--at-once') || 6),
   });
   if (value('--out')) await fs.writeFile(value('--out'), `${JSON.stringify(report, null, 2)}\n`);
