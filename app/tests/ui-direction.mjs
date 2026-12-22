@@ -47,6 +47,12 @@ const checks = [
     await p.click('.sheet > p.md-block'); await p.waitForSelector('.md-edit'); equal(await p.getAttribute('.md-edit', 'dir'), 'rtl', 'under your hands'); await p.keyboard.press('Control+a'); await p.keyboard.type('Now'); equal(await p.getAttribute('.md-edit', 'dir'), 'ltr', 'and as you change it');
     await p.keyboard.press('Control+a'); await p.keyboard.type(AR); await p.click('.sheet-end'); await p.waitForFunction(() => document.querySelector('.md-edit')?.value === ''); equal(await p.getAttribute('.md-edit', 'dir'), 'rtl', 'an empty one runs as the last that has words, not as the code');
   }),
+  () => check('the daybook and Search show each text its own way, a found line from its beginning, and names stay in their column', async () => {
+    const a = await t.archive(null), long = Array.from({ length: 12 }, () => AR).join('، ') + '.'; await a.api('POST', '/api/memory', { date: '2026-03-02', title: 'قراءة', body: AR + '\n\n' + EN }); await a.api('POST', '/api/notes/file', { folder: '', title: 'مكتبة', content: EN + '\n\n' + long + '\n' });
+    const p = await open(a, '#human-memory', '.db-text .md-block'); equal((await ways(p, '.db-text .md-block')).map((x) => x[1]).join(' '), 'rtl ltr', 'the day');
+    const left = (sel) => p.evaluate((sel) => { const e = document.querySelector(sel), r = document.createRange(); r.selectNodeContents(e); return Math.round(r.getBoundingClientRect().left - e.getBoundingClientRect().left); }, sel); await p.waitForSelector('.nc-list .nc-note'); ok(await left('.nc-list .nc-note') < 30, 'the name in the column');
+    await p.keyboard.press('Control+k'); await p.keyboard.type('بيتين'); await p.waitForSelector('.fi-line mark'); equal((await ways(p, '.fi-line'))[0][1], 'rtl', 'a found line'); ok(await p.evaluate(() => { const e = document.querySelector('.fi-line'), r = document.createRange(), n = document.createTreeWalker(e, NodeFilter.SHOW_TEXT).nextNode(); r.setStart(n, 0); r.setEnd(n, 1); const c = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return c.right <= b.right + 1 && c.left >= b.left; }), 'its beginning shows');
+  }),
 ];
 await Promise.all([0, 1].map(async () => { while (checks.length) await checks.shift()(); }));
 await t.finish();
