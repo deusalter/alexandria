@@ -530,7 +530,7 @@ function trimSpanToMaxWords(sourceText, spanStart, spanEnd, focusSet, maxWords) 
   return { quote: sourceText.slice(start, end), start, end };
 }
 
-const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+const WORD_CHAR_RE = /[\p{L}\p{N}\p{M}]/u;
 
 function isWordBoundaryMatch(src, start, end) {
   if (start > 0 && WORD_CHAR_RE.test(src[start - 1]) && WORD_CHAR_RE.test(src[start])) {
@@ -613,8 +613,8 @@ export function locateVerbatimQuote(sourceText, rawQuote, { wholeWords = false }
     const start = origOffsets[hit];
     const lastNormIdx = hit + normQ.length - 1;
     let end = origOffsets[lastNormIdx] + 1;
-    // Consume any trailing combining diacritic attached to the final char
-    while (end < src.length && /[\u0300-\u036f]/.test(src[end])) end++;
+    // Consume any trailing Unicode combining mark attached to the final char
+    while (end < src.length && /\p{M}/u.test(src[end])) end++;
 
     if (!wholeWords || isWordBoundaryMatch(src, start, end)) {
       return { start, end, quote: src.slice(start, end) };
