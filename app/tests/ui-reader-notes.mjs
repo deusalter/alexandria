@@ -38,7 +38,8 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
   }),
   () => check('a note from another day can be removed and brought back, whole', async () => {
     let p = await open(13); const w = await words(p, 13); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Bring me back'); await p.keyboard.press('Escape'); await until(() => kept(13).length === 1, 'kept'); await p.reload(); const n = p.locator('.book[data-text="t-moby-dick-13"] .note'); await n.waitFor();
-    await n.hover(); await n.getByRole('button', { name: 'Remove' }).click(); await until(() => kept(13).length === 0, 'removed'); await p.route('**/api/annotations', (r) => r.abort()); await p.click('.read-status >> text=Undo'); await p.waitForSelector('.saying .read-status >> text=could not be brought back'); await p.unroute('**/api/annotations');
+    // The button is there while the pointer is on the note, and a late face can still move the note from under it.
+    for (let i = 0; i < 12; i++) { await n.hover(); if (await n.getByRole('button', { name: 'Remove' }).click({ timeout: 700 }).then(() => true, () => false)) break; } await until(() => kept(13).length === 0, 'removed'); await p.route('**/api/annotations', (r) => r.abort()); await p.click('.read-status >> text=Undo'); await p.waitForSelector('.saying .read-status >> text=could not be brought back'); await p.unroute('**/api/annotations');
     await p.click('.read-status >> text=Try again'); await until(() => kept(13).length === 1, 'back'); equal([kept(13)[0].quote, kept(13)[0].note], [w, 'Bring me back']); await n.waitFor();
   }),
   () => check('leaving the book in the middle of a word saves the whole of it, once', async () => {

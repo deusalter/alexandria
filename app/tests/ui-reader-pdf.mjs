@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // A book that came as a PDF: its printed pages are numbered beside the words and can stand there themselves;
 // one that was only scanned is read as its pages (JBIG2 and JPX through the WebAssembly decoders of pdf.js).
+import fs from 'node:fs';
+import path from 'node:path';
 import { importPdfBuffer } from '../server/import/pdf.mjs';
 import { notifyArchiveChanged } from '../server/archive.mjs';
 import { startRealServer, launchBrowser, createRunner, authenticateContext, patient } from './ui-harness.mjs';
@@ -169,7 +171,9 @@ try {
   await runner.check('beside the printed page you mark and write as before, and it stays while you do', async () => {
     const block = await page.evaluate(() => [...document.querySelectorAll('.book .blk')].find((b) => b._text?.includes('outer reef')).dataset.block);
     await select(page, block, 'outer reef'); await page.waitForSelector('.selbar:not([hidden])'); await page.click('.selbar >> text=Note');
-    await page.waitForSelector('.note .nt:focus'); await page.keyboard.type('Beside the printed page.'); await kept(page, 'Beside the printed page.');
+    await page.waitForSelector('.note .nt:focus'); await page.keyboard.type('Beside the printed page.'); 
+    const file = path.join(srv.archiveDir, 'notes', textImp.work.id + '.jsonl'), saved = () => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('"Beside the printed page."');
+    for (const end = Date.now() + patient(8000); !saved() && Date.now() < end;) await page.waitForTimeout(50); ok(saved(), 'the note is in the archive');
     ok(await page.evaluate(() => { const n = document.activeElement.closest('.note'); return n.classList.contains('under') && n.getBoundingClientRect().right <= document.querySelector('.original').getBoundingClientRect().left; }), 'the note stands under its line');
     await page.keyboard.press('Escape'); ok(await page.isVisible('.orig-page'), 'the printed page is still there');
   });
@@ -186,7 +190,7 @@ try {
   });
 
   await runner.check('it is open again when you come back to the book, and takes the window when there is no room for both', async () => {
-    await page.keyboard.press('o'); await page.waitForSelector('.orig-page'); await page.waitForFunction((id) => fetch('/api/state').then((r) => r.json()).then((s) => JSON.stringify(s).includes('original.' + id)), textImp.work.id, { polling: 100 });
+    await page.keyboard.press('o'); await page.waitForSelector('.orig-page'); await kept(page, `"original.${textImp.work.id}":true`);
     await page.reload(); await page.waitForSelector('.orig-page'); await page.setViewportSize({ width: 820, height: 700 }); await page.waitForFunction(() => { const o = document.querySelector('.original').getBoundingClientRect(); return o.left === 0 && o.width === innerWidth; });
     await page.click('.orig-close'); await page.setViewportSize({ width: 1280, height: 800 });
   });
@@ -197,7 +201,7 @@ try {
     // JBIG2 is decoded by pdf.js in WebAssembly: a page that stayed blank would look the same to everything else here.
     const dark = await page.locator('.orig-page').evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 16) if (d[i] < 128 && d[i + 1] < 128 && d[i + 2] < 128) n++; return n; }); ok(dark > 50, 'blank page, dark samples: ' + dark);
     await page.keyboard.press('ArrowRight'); await drawn(2); equal(await page.locator('.scanned button[aria-current]').textContent(), '2', 'marked'); await page.locator('.scanned button').first().click(); await drawn(1); await page.keyboard.press('End'); await drawn(2);
-    await page.waitForFunction((id) => fetch('/api/state').then((r) => r.json()).then((s) => JSON.stringify(s).includes('leaf.' + id)), scannedImp.work.id, { polling: 100 }); await page.reload(); await drawn(2);
+    await kept(page, `"leaf.${scannedImp.work.id}":2`); await page.reload(); await drawn(2);
   });
 
   await runner.check('no page or console errors (including pdf.js WASM or cleanup)', async () => {
