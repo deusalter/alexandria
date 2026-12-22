@@ -4,7 +4,7 @@
 import { agentName, chapterOf } from '../archive.js';
 import { h, md } from '../dom.js';
 import { state } from '../state.js';
-import { keepSettled, leaf, readFor, settleLeaf } from './join.js';
+import { keepSettled, leaf, readFor, settleLeaf, wholeOf } from './join.js';
 import { chapterFor, passageOf, workOf } from './things.js';
 
 const LEAST = 210; // the height at which a leaf can be read without being the open one
@@ -38,8 +38,9 @@ export function lay(laid) {
   desk.el.settle();
 }
 
-function make({ beside, by }) {
-  const writing = state.route.surface === 'studio';
+function make({ chapter, beside, by }) {
+  const writing = state.route.surface === 'studio',
+    here = wholeOf(chapter);
   const pile = h('div', { class: 'dk-pile' });
   const el = h(
     'aside',
@@ -86,6 +87,7 @@ function make({ beside, by }) {
         l = leaf(p, 'r'),
         head = l.querySelector('a.lf-head'),
         work = chapterOf(p.ref) && workOf(p.ref);
+      l.classList.toggle('near', !!here && wholeOf(p.ref) === here && !!l.querySelector('.lf-chapter').textContent); // of what you are in: it goes by its chapter
       if (p.note) l.append(h('p', { class: 'ga-note mk-you', html: md(p.note) }));
       if (writing && work?.id && !p.yours) {
         const place = { text: chapterOf(p.ref), block: p.ref, start: p.start, end: p.end };
@@ -123,7 +125,7 @@ function make({ beside, by }) {
   queueMicrotask(() => {
     draw();
     keepSettled(pile, settle);
-    readFor(beside.map(ref => ({ ref: chapterFor(ref) || ref }))).then(came => came && el.isConnected && draw());
+    readFor(beside.map(ref => ({ ref: chapterFor(ref) || ref }))).then(came => came && desk?.el === el && draw());
   });
   return Object.assign(el, { settle });
 }

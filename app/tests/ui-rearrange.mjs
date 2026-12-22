@@ -279,6 +279,19 @@ try {
     }));
     must(desk.open === 1 && road.text.startsWith(desk.words[0]) && desk.words[1] === MINE, JSON.stringify(desk));
     must(Math.abs(desk.edge - desk.left) < 1 && desk.edge < wide && desk.foot <= 801, 'the page and the desk are not side by side');
+    // The archive is read again while their chapters are on the way, as after every answer: the words still come.
+    await page.evaluate(() => window.alexandria.stepBack());
+    await is(start);
+    await page.route(/\/api\/texts\//, async route => {
+      await new Promise(go => setTimeout(go, 400));
+      await route.continue();
+    });
+    await page.evaluate(() => import('/ui/js/archive.js').then(m => m.refresh())); // no chapter is in memory but the one on screen
+    await direct('desk.set', { chapter, beside: [road.id, mine, tide.id, ledger.id] });
+    await page.evaluate(() => import('/ui/js/archive.js').then(m => m.refresh()));
+    const said4 = () => [...document.querySelectorAll('.dk-pile .leaf')].filter(l => l.words.textContent.length > 20).length === 4;
+    must(await page.waitForFunction(said4, null, { timeout: 5000 }).catch(() => null), 'leaves without words');
+    await page.unroute(/\/api\/texts\//);
     // The open leaf shows every word, though the passage were as long as a page.
     for (const height of [560, 800]) {
       await page.evaluate(() => {

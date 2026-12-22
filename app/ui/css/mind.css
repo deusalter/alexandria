@@ -664,7 +664,8 @@ html[data-theme] .dk > .dk-by.mk-name { margin: 0 0 var(--s-3); font-size: var(-
 .dk-pile .lf-words { font-size: var(--t-4); line-height: 1.32; }
 .dk-pile > .leaf:not(.on) { cursor: pointer; }
 .dk-pile > .leaf:not(.on) .lf-words { line-height: 1.75; margin-top: 0; } /* its first line is cut clear of the second */
-.dk-pile > .leaf:not(.on) :is(.ga-note, .dk-acts, .lf-chapter, .lf-title) { display: none; }
+.dk-pile > .leaf:not(.on) :is(.ga-note, .dk-acts, .lf-title), .dk-pile > .leaf:not(.on, .near) .lf-chapter, .dk-pile > .leaf.near:not(.on) .lf-book { display: none; }
+.dk-pile > .leaf.near:not(.on) .lf-chapter { text-align: left; }
 .dk-pile > .leaf:focus-within { box-shadow: 0 0 0 1px var(--ink); }
 html .dk-pile .leaf p { text-decoration: none; }
 .dk-acts { display: flex; justify-content: flex-end; margin-top: calc(-1 * var(--s-2)); padding: 0 var(--s-2) var(--s-1); }

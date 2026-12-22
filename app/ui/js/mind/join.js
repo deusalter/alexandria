@@ -24,9 +24,16 @@ export async function readFor(nodes) {
   const notes = readNotes(nodes.map(n => n.ref));
   if (typeof A.loadText !== 'function') return notes;
   const read = id => (A.get(id)?.blocks || []).length > 0;
-  const missing = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(id => id.startsWith('t-') && !read(id));
-  await Promise.all(missing.map(id => A.loadText(id).catch(() => null)));
-  return (await notes) || missing.some(read);
+  const chapters = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(id => id.startsWith('t-'));
+  // The archive may be read again meanwhile, as it is after every answer. Then what was here and what came is gone, and is asked for once more.
+  let came = false;
+  for (let from = null; from !== A.loadText;) {
+    from = A.loadText;
+    const missing = chapters.filter(id => !read(id));
+    await Promise.all(missing.map(id => A.loadText(id).catch(() => null)));
+    came = came || missing.some(read);
+  }
+  return (await notes) || came;
 }
 
 /** The book or the draft some words are in. A chapter that was not read yet goes by an id made from its book's. */
