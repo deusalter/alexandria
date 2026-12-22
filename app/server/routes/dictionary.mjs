@@ -1,6 +1,7 @@
 // A word looked up, offline. See app/CONTRACT.md.
 import { sizes, sources } from '../dictionary/english.mjs';
-import { lookUp, spellings } from '../dictionary/lookup.mjs';
+import { languageOf, lookUp, spellings } from '../dictionary/lookup.mjs';
+import { listYours } from '../dictionary/yours.mjs';
 
 const LONGEST = 80;
 
@@ -26,13 +27,16 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/dictionary/list',
-    async handler(_req, res, { sendJson }) {
+    async handler(_req, res, { archiveDir, sendJson }) {
       const { wordnet, webster } = sources();
+      const yours = await listYours(archiveDir, languageOf);
       sendJson(res, 200, {
         dictionaries: [
           { ...wordnet, language: 'en', builtIn: true, words: sizes().wordnet },
           { ...webster, language: 'en', builtIn: true, words: sizes().webster },
+          ...yours.dictionaries,
         ],
+        skipped: yours.skipped,
       });
     },
   },
