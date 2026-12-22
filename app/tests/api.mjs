@@ -472,7 +472,7 @@ async function run() {
     });
 
     // 12. PUT /api/state and GET /api/state
-    await check('PUT /api/state and GET /api/state persist key/value and reject forbidden keys', async () => {
+    await check('PUT /api/state and GET /api/state persist key/value, reject forbidden keys, and ignore stale seq writes', async () => {
       const p1 = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'mordant' });
       assert.equal(p1.status, 200, `PUT theme failed: ${p1.status}`);
       const p2 = await apiJson(srv, 'PUT', '/api/state', { key: 'lastPlace', value: '#library' });
@@ -482,9 +482,61 @@ async function run() {
       assert.equal(g.status, 200, `GET state failed: ${g.status}`);
       assert.equal(g.json?.state?.theme, 'mordant');
       assert.equal(g.json?.state?.lastPlace, '#library');
+      assert.equal('_rev' in (g.json?.state || {}), false, 'GET /api/state must omit _rev metadata');
 
       const bad = await apiJson(srv, 'PUT', '/api/state', { key: '__proto__', value: 'nope' });
       assert.equal(bad.status, 400, `Expected 400 for __proto__ key, got ${bad.status}`);
+      const badRev = await apiJson(srv, 'PUT', '/api/state', { key: '_rev', value: {} });
+      assert.equal(badRev.status, 400, `Expected 400 for _rev key, got ${badRev.status}`);
+      const badSeq = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'proof', seq: 0 });
+      assert.equal(badSeq.status, 400, `Expected 400 for seq: 0, got ${badSeq.status}`);
+
+      // Newer seq wins and a late lower seq never overwrites it.
+      const baseSeq = Date.now() * 1000 + 10000;
+      const newer = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'tacet', seq: baseSeq + 10 });
+      assert.equal(newer.status, 200);
+      assert.equal(newer.json?.state?.theme, 'tacet');
+      const stale = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'proof', seq: baseSeq + 9 });
+      assert.equal(stale.status, 200);
+      assert.equal(stale.json?.state?.theme, 'tacet', 'Stale seq must not overwrite newer theme');
+
+      // Deleting a key records a tombstone in state.json._rev and blocks stale resurrection.
+      const cleared = await apiJson(srv, 'PUT', '/api/state', { key: 'tempFlag', value: 'yes', seq: baseSeq + 11 });
+      assert.equal(cleared.status, 200);
+      const removed = await apiJson(srv, 'PUT', '/api/state', { key: 'tempFlag', seq: baseSeq + 12 });
+      assert.equal(removed.status, 200);
+      assert.equal('tempFlag' in (removed.json?.state || {}), false, 'Deleted key should be absent from state');
+      const resurrect = await apiJson(srv, 'PUT', '/api/state', { key: 'tempFlag', value: 'old', seq: baseSeq + 11 });
+      assert.equal(resurrect.status, 200);
+      assert.equal('tempFlag' in (resurrect.json?.state || {}), false, 'Stale seq must not resurrect deleted key');
+
+      const rawState = JSON.parse(await fs.readFile(path.join(tmpArchive, 'state.json'), 'utf8'));
+      assert.equal(rawState._rev?.theme?.seq, baseSeq + 10);
+      assert.equal(typeof rawState._rev?.theme?.at, 'number');
+      assert.equal(rawState._rev?.tempFlag?.seq, baseSeq + 12);
+      assert.equal(rawState._rev?.tempFlag?.deleted, true);
+
+      // Unreadable state.json stays untouched on GET, and is copied verbatim into .trash/ before PUT replaces it.
+      const statePath = path.join(tmpArchive, 'state.json');
+      const corruptText = '<<<<<<< mine\n{"theme":"tacet","views":[{"name":"kept-before-conflict"}]}\n';
+      await fs.writeFile(statePath, corruptText, 'utf8');
+      const gCorrupt = await apiJson(srv, 'GET', '/api/state');
+      assert.equal(gCorrupt.status, 200);
+      assert.deepEqual(gCorrupt.json?.state, {});
+      assert.equal(await fs.readFile(statePath, 'utf8'), corruptText, 'GET must not overwrite unreadable state.json');
+
+      const afterCorrupt = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'mordant' });
+      assert.equal(afterCorrupt.status, 200);
+      assert.equal(afterCorrupt.json?.state?.theme, 'mordant');
+      const trashDir = path.join(tmpArchive, '.trash');
+      const trashFiles = (await fs.readdir(trashDir)).filter((f) => f.endsWith('state.json'));
+      assert.ok(trashFiles.length >= 1, 'Expected unreadable state.json to be backed up in .trash/');
+      const trashedTexts = await Promise.all(trashFiles.map((f) => fs.readFile(path.join(trashDir, f), 'utf8')));
+      assert.ok(trashedTexts.includes(corruptText), 'Expected exact unreadable state.json contents in .trash/');
+
+      // Restore lastPlace for subsequent checks.
+      const restorePlace = await apiJson(srv, 'PUT', '/api/state', { key: 'lastPlace', value: '#library' });
+      assert.equal(restorePlace.status, 200);
     });
 
     // 13. GET /api/agents
