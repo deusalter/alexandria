@@ -998,6 +998,136 @@ async function run() {
       closeNoteIndex(kArchive);
       closeArchiveIndex(kArchive);
     });
+
+    await check('regression r2 (N1, B2 title, B5 EPUB privacy-before-disk, B6 folder itself)', async () => {
+      // N1: inserting a new vault chapter keeps n and id aligned so Studio PUT saves the right chapter
+      const n1Archive = path.join(tmpRoot, 'n1-archive');
+      const n1Vault = path.join(tmpRoot, 'n1-vault');
+      await fsp.mkdir(n1Archive, { recursive: true });
+      await fsp.mkdir(n1Vault, { recursive: true });
+      await writeFixture(n1Vault, 'Novel/01 Door.md', '# Door\n\nDoor text.\n');
+      await writeFixture(n1Vault, 'Novel/03 Hall.md', '# Hall\n\nHall text.\n');
+
+      const n1r1 = await importObsidianVault(n1Archive, {
+        vaultPath: n1Vault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const n1MsId = n1r1.manuscripts[0].id;
+      await saveManuscriptChapter(n1Archive, n1MsId, 3, { title: 'Mine', text: 'Alexandria chapter Mine.\n' });
+
+      // Insert 02 Stair.md and re-import
+      await writeFixture(n1Vault, 'Novel/02 Stair.md', '# Stair\n\nStair text.\n');
+      await importObsidianVault(n1Archive, {
+        vaultPath: n1Vault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+
+      const metaBeforeSave = JSON.parse(await fsp.readFile(path.join(n1Archive, 'manuscripts', n1MsId, 'manuscript.json'), 'utf8'));
+      assert.deepEqual(
+        metaBeforeSave.chapters.map((c) => ({ n: c.n, id: c.id, title: c.title })),
+        [
+          { n: 1, id: `${n1MsId}/01`, title: 'Door' },
+          { n: 2, id: `${n1MsId}/02`, title: 'Stair' },
+          { n: 3, id: `${n1MsId}/03`, title: 'Hall' },
+          { n: 4, id: `${n1MsId}/04`, title: 'Mine' },
+        ]
+      );
+
+      // Save chapter 3 (Hall) and chapter 4 (Mine) through Studio saveManuscriptChapter
+      await saveManuscriptChapter(n1Archive, n1MsId, 3, { title: 'Hall', text: 'Edited Hall in Studio.\n' });
+      await saveManuscriptChapter(n1Archive, n1MsId, 4, { title: 'Mine', text: 'Edited Mine in Studio.\n' });
+      const metaAfterSave = JSON.parse(await fsp.readFile(path.join(n1Archive, 'manuscripts', n1MsId, 'manuscript.json'), 'utf8'));
+      assert.deepEqual(
+        metaAfterSave.chapters.map((c) => c.title),
+        ['Door', 'Stair', 'Hall', 'Mine'],
+        'N1: saving Hall and Mine must not overwrite Stair or drop any chapter'
+      );
+      const stairCh = metaAfterSave.chapters.find((c) => c.title === 'Stair');
+      assert.equal(
+        await fsp.readFile(path.join(n1Archive, 'manuscripts', n1MsId, stairCh.file), 'utf8'),
+        '# Stair\n\nStair text.\n'
+      );
+
+      // B2 (remaining): retitle in Studio with text unchanged -> re-import unchanged -> edit vault text -> title stays!
+      const b2Archive = path.join(tmpRoot, 'b2-title-archive');
+      const b2Vault = path.join(tmpRoot, 'b2-title-vault');
+      await fsp.mkdir(b2Archive, { recursive: true });
+      await fsp.mkdir(b2Vault, { recursive: true });
+      const doorBody = '# Door\n\nDoor prose.\n';
+      await writeFixture(b2Vault, 'Novel/01 Door.md', doorBody);
+      const b2r1 = await importObsidianVault(b2Archive, {
+        vaultPath: b2Vault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const b2MsId = b2r1.manuscripts[0].id;
+      await saveManuscriptChapter(b2Archive, b2MsId, 1, { title: 'The Red Door', text: doorBody });
+      await importObsidianVault(b2Archive, {
+        vaultPath: b2Vault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      await writeFixture(b2Vault, 'Novel/01 Door.md', '# Door\n\nDoor prose revised in vault.\n');
+      await importObsidianVault(b2Archive, {
+        vaultPath: b2Vault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const b2Meta = JSON.parse(await fsp.readFile(path.join(b2Archive, 'manuscripts', b2MsId, 'manuscript.json'), 'utf8'));
+      assert.equal(b2Meta.chapters[0].title, 'The Red Door', 'B2: Studio title must stay after subsequent vault edit');
+
+      // B5 (remaining): EPUB exclusion is written BEFORE the book appears in archiveDir/books/
+      const epubArchive = path.join(tmpRoot, 'b5-epub-archive');
+      const epubVault = path.join(tmpRoot, 'b5-epub-vault');
+      await fsp.mkdir(epubArchive, { recursive: true });
+      await fsp.mkdir(epubVault, { recursive: true });
+      await writeFixture(epubVault, 'Sources/ledger.epub', buildMinimalEpubBuffer('Private Ledger', 'A. Writer'));
+      const epubRep = await importObsidianVault(epubArchive, {
+        vaultPath: epubVault,
+        folders: [{ path: 'Sources', action: 'sources', allowAgents: false }],
+      });
+      assert.equal(epubRep.sources.length, 1);
+      const epubPriv = await readPrivacyDoc(epubArchive);
+      assert.ok(epubPriv.items.some((x) => x.ref === epubRep.sources[0].id), 'EPUB work excluded');
+      // Staging folder must be cleaned up
+      const dotAlex = await fsp.readdir(path.join(epubArchive, '.alexandria')).catch(() => []);
+      assert.ok(!dotAlex.some((n) => n.startsWith('.epub-stage-')), 'EPUB staging dir cleaned up');
+
+      // B6 (remaining): never-send mark on imported folder itself survives both empty-folders and repeated-folders re-import
+      const b6Archive = path.join(tmpRoot, 'b6-self-archive');
+      const b6Vault = path.join(tmpRoot, 'b6-self-vault');
+      await fsp.mkdir(b6Archive, { recursive: true });
+      await fsp.mkdir(b6Vault, { recursive: true });
+      await writeFixture(b6Vault, 'Work/a.md', '# A\n');
+      await writeFixture(b6Vault, 'Work/Secret/diary.md', '# Diary\n');
+      await importObsidianVault(b6Archive, {
+        vaultPath: b6Vault,
+        folders: [{ path: 'Work', action: 'notes', allowAgents: true }],
+      });
+      await setFolderAgentAccess(b6Archive, 'Work', false);
+      assert.equal(evaluateAgentAccess(await readPrivacyDoc(b6Archive), 'Work/Secret/diary.md').allowed, false);
+
+      // Re-run with no folders (replays saved folderConfigs)
+      await importObsidianVault(b6Archive, { vaultPath: b6Vault });
+      assert.equal(
+        evaluateAgentAccess(await readPrivacyDoc(b6Archive), 'Work/Secret/diary.md').allowed,
+        false,
+        'B6: re-running without folders must keep manual never-send mark on Work'
+      );
+
+      // Re-run repeating original folders payload
+      await importObsidianVault(b6Archive, {
+        vaultPath: b6Vault,
+        folders: [{ path: 'Work', action: 'notes', allowAgents: true }],
+      });
+      assert.equal(
+        evaluateAgentAccess(await readPrivacyDoc(b6Archive), 'Work/Secret/diary.md').allowed,
+        false,
+        'B6: re-running with original allowAgents:true must keep manual never-send mark on Work'
+      );
+
+      for (const d of [n1Archive, b2Archive, epubArchive, b6Archive]) {
+        closeNoteIndex(d);
+        closeArchiveIndex(d);
+      }
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(archiveDir);

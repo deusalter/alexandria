@@ -19,7 +19,7 @@ import { importEpubBuffer } from '../epub.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
-import { setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
@@ -626,8 +626,12 @@ export async function importObsidianVault(
     }
 
     // Sort shallowest-first so child allow overrides see ancestor exclusions.
-    // B6: only apply denials (`allowAgents: false`) or folders where the caller EXPLICITLY passed
-    // `allowAgents: true` — NEVER remove an existing user exclusion on an inherited subfolder!
+    // B6: NEVER remove an existing user exclusion in privacy/exclusions.json on re-import
+    // (neither on the imported folder itself nor on any subfolder). Only apply denials
+    // (`allowAgents: false`) or explicit `allowAgents: true` on folders not already excluded.
+    const existingPriv = await readPrivacyDoc(archiveDir);
+    const existingExcludedRefs = new Set(existingPriv.items.map((x) => x.ref.toLowerCase()));
+
     const notesPrivacyEntries = [...importedNotesFolders.entries()]
       .sort(([a], [b]) => {
         const da = a ? a.split('/').length : 0;
@@ -637,7 +641,9 @@ export async function importObsidianVault(
       .map(([folder, allowAgents]) => ({ folder, allowAgents }));
 
     const notesPrivacyToApply = notesPrivacyEntries.filter(
-      (e) => !e.allowAgents || explicitAllowFolders.has(e.folder)
+      (e) =>
+        !e.allowAgents ||
+        (explicitAllowFolders.has(e.folder) && !existingExcludedRefs.has(`note-folder:${e.folder}`.toLowerCase()))
     );
 
     if (notesPrivacyToApply.length > 0) {
@@ -1053,6 +1059,7 @@ export async function importObsidianVault(
       const handledExistingFiles = new Set();
       const handledExistingIds = new Set();
       const chapterMetaEntries = [];
+      const vaultChapterRelByEntry = new Map(); // chapterEntry -> { relPath, manifestRecord }
       let msWords = 0;
 
       for (let i = 0; i < ordered.length; i++) {
@@ -1099,17 +1106,22 @@ export async function importObsidianVault(
 
           const destAbs = safeResolve(msDir, destFile);
           const destRel = `manuscripts/${msId}/${destFile}`;
+          const prevImportedTitle = cls.prev?.importedTitle ?? null;
+          let nextManifestRec = null;
 
           if (cls.status === 'same') {
             unchanged += 1;
-            // If Studio retitled/moved this chapter while vault was unchanged, update tracked destRelPath
-            if (cls.prev && cls.prev.destRelPath !== destRel) {
-              await journalFile(ch.relPath, {
-                ...cls.prev,
-                destRelPath: destRel,
-                chapterId: chId,
-              });
-            }
+            nextManifestRec = {
+              ...(cls.prev || {
+                action: 'manuscript',
+                sourceSha256: ch.srcHash,
+                destSha256: ch.srcHash,
+                manuscriptId: msId,
+              }),
+              destRelPath: destRel,
+              chapterId: chId,
+              importedTitle: prevImportedTitle || ch.title,
+            };
           } else if (cls.status === 'conflict') {
             const siblingAbs = await pickConflictSiblingPath(destAbs, today);
             await atomicWriteFile(siblingAbs, ch.buf);
@@ -1120,14 +1132,15 @@ export async function importObsidianVault(
               kept: keptRel,
               reason: cls.conflictReason || 'edited-in-both',
             });
-            await journalFile(ch.relPath, {
+            nextManifestRec = {
               ...cls.prev,
               destRelPath: destRel,
               chapterId: chId,
+              importedTitle: prevImportedTitle || ch.title,
               sourceSha256: ch.srcHash,
               lastConflictCopy: keptRel,
               importedAt: new Date().toISOString(),
-            });
+            };
             totalWords += ch.words;
           } else {
             // Write exact chapter bytes verbatim
@@ -1136,7 +1149,7 @@ export async function importObsidianVault(
             else copied += 1;
             totalWords += ch.words;
             chapterWritten = true;
-            await journalFile(ch.relPath, {
+            nextManifestRec = {
               action: 'manuscript',
               sourceSha256: ch.srcHash,
               destRelPath: destRel,
@@ -1144,8 +1157,9 @@ export async function importObsidianVault(
               manuscriptId: msId,
               chapterId: chId,
               chapterN: chNum,
+              importedTitle: prevImportedTitle || ch.title,
               importedAt: new Date().toISOString(),
-            });
+            };
           }
 
           // Compute live word count of the chapter file on disk for manuscript.json
@@ -1159,13 +1173,17 @@ export async function importObsidianVault(
           handledExistingFiles.add(destFile.toLowerCase());
           handledExistingIds.add(chId);
 
-          // Never overwrite a Studio-retitled chapter title when vault file was unchanged or conflicted
+          // B2: never overwrite a Studio-customized chapter title even if the vault text later changes
+          const studioRenamedTitle = Boolean(
+            prevChMeta?.title &&
+            prevChMeta.title !== (prevImportedTitle || ch.title)
+          );
           const finalTitle =
-            (cls.status === 'same' || cls.status === 'conflict') && prevChMeta?.title
+            prevChMeta?.title && (cls.status === 'same' || cls.status === 'conflict' || cls.studioRetitled || studioRenamedTitle)
               ? prevChMeta.title
-              : (prevChMeta?.title && cls.studioRetitled ? prevChMeta.title : ch.title);
+              : ch.title;
 
-          chapterMetaEntries.push({
+          const entryObj = {
             ...(prevChMeta || {}),
             id: chId,
             manuscriptId: msId,
@@ -1178,7 +1196,9 @@ export async function importObsidianVault(
             lastEdited: chapterWritten ? today : (prevChMeta?.lastEdited || today),
             summary: prevChMeta?.summary || '',
             motifs: Array.isArray(prevChMeta?.motifs) ? prevChMeta.motifs : [],
-          });
+          };
+          chapterMetaEntries.push(entryObj);
+          vaultChapterRelByEntry.set(entryObj, { relPath: ch.relPath, manifestRecord: nextManifestRec });
         } catch (err) {
           errors.push({ path: ch.relPath, error: err?.message || String(err) });
         } finally {
@@ -1208,6 +1228,24 @@ export async function importObsidianVault(
           n: chapterMetaEntries.length + 1,
           words: diskWords,
         });
+      }
+
+      // N1: keep `n` and `id` (`<msId>/<nn>`) strictly consistent across all chapters so
+      // `PUT /api/manuscripts/:msId/chapters/:n` always resolves unambiguously to the chapter being edited.
+      for (let idx = 0; idx < chapterMetaEntries.length; idx++) {
+        const entryObj = chapterMetaEntries[idx];
+        const finalN = idx + 1;
+        const finalId = `${msId}/${String(finalN).padStart(2, '0')}`;
+        entryObj.n = finalN;
+        entryObj.id = finalId;
+        const tracked = vaultChapterRelByEntry.get(entryObj);
+        if (tracked) {
+          await journalFile(tracked.relPath, {
+            ...tracked.manifestRecord,
+            chapterId: finalId,
+            chapterN: finalN,
+          });
+        }
       }
 
       const nextMeta = {
@@ -1307,14 +1345,49 @@ export async function importObsidianVault(
           }
 
           if (file.ext === '.epub') {
-            const imported = await importEpubBuffer(archiveDir, buf, file.name);
-            const workId = imported.work.id;
-            reservedWorkIds.add(workId);
-            if (!allowAgents) {
-              const privItem = { ref: workId, kind: 'work', label: imported.work.title || file.stem, allowAgents: false };
-              await setEntityAgentAccess(archiveDir, [privItem]);
-              entityPrivacyEntries.push(privItem);
+            // B5: stage EPUB extraction inside `.alexandria/` (invisible to agents), write the
+            // exclusion to `privacy/exclusions.json` FIRST, then atomically move into `books/`.
+            const stageDir = safeResolve(archiveDir, '.alexandria', `.epub-stage-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+            let imported;
+            try {
+              const stageBooks = path.join(stageDir, 'books');
+              await ensureDir(stageBooks);
+              // Mirror existing book directory names so importEpubBuffer allocates a collision-free workId
+              for (const existingId of reservedWorkIds) {
+                await ensureDir(path.join(stageBooks, existingId));
+              }
+              imported = await importEpubBuffer(stageDir, buf, file.name);
+              const workId = imported.work.id;
+              reservedWorkIds.add(workId);
+              if (!allowAgents) {
+                const privItem = { ref: workId, kind: 'work', label: imported.work.title || file.stem, allowAgents: false };
+                await setEntityAgentAccess(archiveDir, [privItem]);
+                entityPrivacyEntries.push(privItem);
+              }
+              await ensureDir(booksRoot);
+              const stagedBookDir = path.join(stageBooks, workId);
+              const finalBookDir = safeResolve(booksRoot, workId);
+              let renameErr = null;
+              for (let attempt = 0; attempt < 6; attempt++) {
+                try {
+                  await fsp.rename(stagedBookDir, finalBookDir);
+                  renameErr = null;
+                  break;
+                } catch (err) {
+                  renameErr = err;
+                  if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+                    await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+                    continue;
+                  }
+                  throw err;
+                }
+              }
+              if (renameErr) throw renameErr;
+            } finally {
+              await fsp.rm(stageDir, { recursive: true, force: true }).catch(() => {});
             }
+
+            const workId = imported.work.id;
             const destRel = `books/${workId}/source.epub`;
             if (cls.status === 'changed') updated += 1;
             else copied += 1;
