@@ -23,11 +23,15 @@ const memory = new Map(); // which claim was open, for each piece
 export function focusQuestion(msId, qId, cId = null) { if (msId && qId) memory.set(msId, { q: qId, c: cId ?? null }); }
 const queues = new Map(), unsent = new Map(); // what is still being kept, and what could not be, when you have already left the page
 
-// o: { host, api, ms?: { id, title }, projectId?: string, bookOf(textId or workId) -> name }
+// o: { host, api, ms?: { id, title }, projectId?: string, bookOf(textId or workId) -> name, draftTitle?(msId) -> title|null }
 export async function makeQuestions(o) {
   const base = '/api/scholar/projects', scopeId = o.ms?.id || o.projectId || 'research';
-  let project = null, notes = [], open = memory.get(scopeId) || {}, gone = null, dead = false, drawing = false; const lost = unsent.get(scopeId) || new Map(); unsent.set(scopeId, lost);
+  let project = null, others = [], notes = [], open = memory.get(scopeId) || {}, gone = null, dead = false, drawing = false; const lost = unsent.get(scopeId) || new Map(); unsent.set(scopeId, lost);
   const heading = () => o.ms?.title || project?.title || 'Research';
+  const otherHref = (p) => '#questions/' + encodeURIComponent((p.manuscriptId && o.draftTitle?.(p.manuscriptId)) ? p.manuscriptId : p.id);
+  const otherLinks = () => others.length
+    ? h('nav', { class: 'ask-others', 'aria-label': 'Other questions' }, others.map((p) => h('a', { href: otherHref(p) }, (p.manuscriptId && o.draftTitle?.(p.manuscriptId)) || p.title)))
+    : null;
   const side = h('aside', { class: 'ask-side', 'aria-label': 'Questions' }), list = h('div', { class: 'ask-scroll' }), main = h('div', { class: 'ask-main scroller' }), say = h('p', { class: 'ask-say', role: 'status' }), root = h('div', { class: 'page asking even' }, side, main); o.host.append(root);
   const url = (id = '') => `${base}/${encodeURIComponent(project.id)}/notes${id ? '/' + encodeURIComponent(id) : ''}`;
   // One after another, so that what you write is kept in the order you wrote it, also when the page is drawn anew meanwhile.
@@ -90,10 +94,10 @@ export async function makeQuestions(o) {
     if (key) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(...sel); } }
   }
   function lay() {
-    const all = tree(notes); if (!all.length) { root.classList.add('empty'); side.replaceChildren(); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), newQuestion('big'), say)); return; } root.classList.remove('empty');
+    const all = tree(notes); if (!all.length) { root.classList.add('empty'); side.replaceChildren(); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), newQuestion('big'), otherLinks(), say)); return; } root.classList.remove('empty');
     const q = all.find((x) => x.id === open.q) || all[0], c = open.c === null && open.q === q.id ? null : q.claims.find((x) => x.id === open.c) || q.claims[0] || null; open = { q: q.id, c: c ? c.id : null };
     const most = Math.max(3, ...all.flatMap((x) => [x.supports.length, x.contradicts.length, ...x.claims.flatMap((y) => [y.supports.length, y.contradicts.length])])), top = list.scrollTop, on = (x) => ({ 'aria-current': x ? 'true' : null, tabindex: x ? '0' : '-1' });
-    list.replaceChildren(h('h1', null, heading()), h('div', { class: 'ask-list' }, all.map((x) => h('section', null, h('button', { type: 'button', class: 'ask-q' + (x === q && !c ? ' on' : ''), ...on(x === q && !c), 'data-id': x.id, onclick: () => goto(x, null) }, h('span', null, x.title || 'No question'), x.supports.length + x.contradicts.length ? balance(x, most) : null), x.claims.map((y) => h('button', { type: 'button', class: 'ask-c' + (y === c ? ' on' : ''), ...on(y === c), 'data-id': y.id, onclick: () => goto(x, y) }, h('span', null, y.title || 'No claim'), balance(y, most)))))), newQuestion('')); side.replaceChildren(list, say); list.scrollTop = top;
+    list.replaceChildren(h('h1', null, heading()), h('div', { class: 'ask-list' }, all.map((x) => h('section', null, h('button', { type: 'button', class: 'ask-q' + (x === q && !c ? ' on' : ''), ...on(x === q && !c), 'data-id': x.id, onclick: () => goto(x, null) }, h('span', null, x.title || 'No question'), x.supports.length + x.contradicts.length ? balance(x, most) : null), x.claims.map((y) => h('button', { type: 'button', class: 'ask-c' + (y === c ? ' on' : ''), ...on(y === c), 'data-id': y.id, onclick: () => goto(x, y) }, h('span', null, y.title || 'No claim'), balance(y, most)))))), newQuestion('')); side.replaceChildren(list, otherLinks(), say); list.scrollTop = top;
     const label = (v) => { const b = side.querySelector(`[data-id="${CSS.escape((c || q).id)}"]`); if (b) (b.querySelector('span') || b).textContent = v; };
     const both = (parent) => h('div', { class: 'ask-both' }, SIDES.map(([key, name]) => h('section', { class: 'ask-' + key, 'aria-label': name }, h('h2', null, name, h('span', null, parent[key].length ? String(parent[key].length) : '')), h('ul', null, parent[key].map((n) => evidence(n, name))), parent.id ? field(name === 'For' ? 'What speaks for it' : 'What speaks against it', async (title, stay) => { await add({ kind: 'evidence', title, parentId: parent.id, links: [{ ref: parent.id, relation: key }] }); again('.new-' + key, stay); }, 'new-' + key) : null)));
     if (!c) { main.replaceChildren(h('div', { class: 'ask-claim' }, words(q, 'big', 'Question', label), q.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(q) }, 'Remove')) : null), h('div', { class: 'ask-claims' }, q.claims.map((y) => h('button', { type: 'button', class: 'ask-c', onclick: () => goto(q, y) }, h('span', null, y.title || 'No claim'), balance(y, most))), newClaim(q)), q.supports.length || q.contradicts.length ? both(q) : null); return; }
@@ -106,6 +110,7 @@ export async function makeQuestions(o) {
     project = o.ms
       ? all.find((p) => p.manuscriptId === o.ms.id) || null
       : (o.projectId ? all.find((p) => p.id === o.projectId) : null) || all.find((p) => !p.manuscriptId) || all[0] || null;
+    others = all.filter((p) => p.id !== project?.id && p.noteCount > 0);
     if (project) notes = (await o.api('GET', url())).notes;
     if (!dead) draw();
   }

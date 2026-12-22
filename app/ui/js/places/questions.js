@@ -9,7 +9,7 @@ export function mount(main, route, ctx) {
   const ms = isMs ? A.get(arg) : null;
   const projectId = !isMs && /^[a-z0-9][a-z0-9._-]*$/i.test(arg) ? arg : null;
   if ((isMs && !ms?.title) || (arg && !ms?.title && !projectId)) { ctx.go('#studio', { replace: true }); return {}; }
-  let page = null, dead = false; makeQuestions({ host: main, api, ...(ms?.title ? { ms } : { projectId }), bookOf: bookName }).then((p) => { page = p; if (dead) p.destroy(); });
+  let page = null, dead = false; makeQuestions({ host: main, api, ...(ms?.title ? { ms } : { projectId }), bookOf: bookName, draftTitle: (id) => A.get(id)?.title || null }).then((p) => { page = p; if (dead) p.destroy(); });
   ctx.onKey(['Escape'], () => ctx.back());
   return { focus: () => page?.focus(), destroy() { dead = true; page?.destroy(); } };
 }

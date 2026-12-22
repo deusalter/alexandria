@@ -348,7 +348,7 @@ export function createEvidencePicker({ A, api, store, go }) {
     key(e, reader) {
       if (pop) {
         if (e.key === 'Escape') { e.preventDefault(); close(true); return true; }
-        return !e.ctrlKey && !e.metaKey && !e.altKey;
+        return false;
       }
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
       if (e.key.toLowerCase() !== 'e' || e.target?.closest?.(EDIT)) return false;

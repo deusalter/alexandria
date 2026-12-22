@@ -90,8 +90,19 @@ try {
 
     await p.waitForSelector('.ev-pick');
     equal(await p.getAttribute('.ev-side[data-side="supports"]', 'aria-checked'), 'true', 'defaults to For');
-    await p.fill('.ev-note', 'Thamus warns Theuth');
-    await p.click('.ev-row.ev-c:has-text("Writing weakens memory.")');
+    // Real keyboard typing, Backspace, Tab, Space on side radio, and Enter on a row
+    await p.click('.ev-note');
+    await p.keyboard.type('Thamus warns Theuthx');
+    await p.keyboard.press('Backspace');
+    equal(await p.inputValue('.ev-note'), 'Thamus warns Theuth', 'real typing and Backspace work in picker');
+    await p.focus('.ev-side[data-side="contradicts"]');
+    await p.keyboard.press('Space');
+    equal(await p.getAttribute('.ev-side[data-side="contradicts"]', 'aria-checked'), 'true', 'Space toggles Against');
+    await p.focus('.ev-side[data-side="supports"]');
+    await p.keyboard.press('Space');
+    equal(await p.getAttribute('.ev-side[data-side="supports"]', 'aria-checked'), 'true', 'Space toggles For');
+    await p.focus('.ev-row.ev-c:has-text("Writing weakens memory.")');
+    await p.keyboard.press('Enter');
     await p.waitForSelector('.ev-pick', { state: 'detached' });
     await p.waitForFunction(() => /Laid for\./.test(document.querySelector('.read-status')?.textContent || ''));
 
@@ -253,8 +264,9 @@ try {
       await selectInReader(p2, SECOND_BLOCK, SECOND_WORDS);
       await p2.keyboard.press('e');
       await p2.waitForSelector('.ev-pick');
-      await p2.fill('.ev-new', 'Standalone question?');
-      await p2.press('.ev-new', 'Enter');
+      await p2.click('.ev-new');
+      await p2.keyboard.type('Standalone question?');
+      await p2.keyboard.press('Enter');
       await p2.waitForSelector('.ev-pick', { state: 'detached' });
       await p2.waitForSelector('.read-status button:has-text("Questions")');
       await p2.click('.read-status button:has-text("Questions")');
@@ -272,6 +284,18 @@ try {
       await p2.locator('[role=option]:has-text("Questions")').first().click();
       await p2.waitForSelector('.ask-supports .ask-one blockquote');
       ok((await p2.textContent('.ask-side .on')).includes('Standalone question?'), 'reachable later via Ctrl+K');
+
+      // Now begin a draft ("Zeta essay"): Research stays reachable from the new draft's Questions screen
+      await p2.evaluate(async () => {
+        const { api, refresh } = await import('/ui/js/archive.js');
+        await api('POST', '/api/manuscripts', { title: 'Zeta essay', kind: 'essay' });
+        await refresh();
+      });
+      await p2.goto(`${s2.baseUrl}/ui/index.html?theme=mordant&nohint#questions/ms-zeta-essay`, { timeout: 45000 });
+      await p2.waitForSelector('.ask-others a:has-text("Research")');
+      await p2.click('.ask-others a:has-text("Research")');
+      await p2.waitForSelector('.ask-supports .ask-one blockquote');
+      ok((await p2.textContent('.ask-side .on')).includes('Standalone question?'), 'Research still reachable once a draft exists');
       await c2.close();
     } finally {
       await s2.stop(false);
