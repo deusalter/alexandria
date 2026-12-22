@@ -70,7 +70,7 @@ try {
     '#studio': '.page.studio',
     '#human-memory': '.page.memory.her, .page.memory.you',
     '#agent-memory': '.page.memory.agents',
-    '#discovery': '.page.discovery',
+    '#discovery': '.page.finds',
     '#graph': '.page.graph',
   };
 

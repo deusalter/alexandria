@@ -45,7 +45,7 @@ try {
       ['3', '#studio', '.page.studio'],
       ['4', '#human-memory', '.page.memory.her, .page.memory.you'],
       ['5', '#agent-memory', '.page.memory.agents'],
-      ['6', '#discovery', '.page.discovery'],
+      ['6', '#discovery', '.page.finds'],
       ['7', '#graph', '.page.graph'],
       ['1', '#library', '.page.library'],
     ];
@@ -191,7 +191,7 @@ try {
 
     // Reload same tab
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.page.discovery', { timeout: 6000 });
+    await page.waitForSelector('.page.finds', { timeout: 6000 });
     const reloaded = await page.evaluate(() => ({
       theme: document.documentElement.dataset.theme,
       light: document.documentElement.dataset.light,
