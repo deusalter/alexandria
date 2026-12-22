@@ -30,6 +30,7 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
+import { closeErrands } from './agents/errands.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
@@ -68,6 +69,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
+  if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
   if (pathname === '/api/drafts' || pathname.startsWith('/api/drafts/')) return ['manuscripts'];
@@ -361,8 +363,10 @@ export async function startServer({
     new Promise((resolve, reject) => {
       cancelDeferredTempCleanup(resolvedArchiveDir);
       closeEventStreams(resolvedArchiveDir);
+      const errandsClosed = closeErrands(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
+          await errandsClosed;
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }

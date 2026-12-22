@@ -49,6 +49,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   discoveries/judged.jsonl             append-only log of judged candidate pairs so refused pairs are not repeated
   discoveries/usage.jsonl              append-only log of agent calls enforcing the daily ceiling
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
+  errands/e-<nnn>.json                 an agent sent off with a question: the books and the parts they are cut into, the calls made, what it found with the exact words, and its answer
   trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
   history/days/<id>.json               plain-file day snapshots (`<YYYY-MM-DD>-<machine>.json`) and named checkpoints (`<YYYY-MM-DD>T<HH-MM-SS>Z-<machine>.json`); bounded by GFS retention and byte cap. Book source files (`books/*/source.*`) are recorded by path and hash only (never copied). Emptying the trash does not purge history; use `POST /api/history/forget` to remove a page from every earlier day for good.
   history/objects/<hh>/<sha256><ext>   content-addressed plain files shared across days and synced computers (each version stored once)
@@ -144,6 +145,13 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/privacy/agents` | `{ agent, allow: true\|false }` | `{ exclusions, agents }`: explicitly allow or disallow an unisolated agent (one that can read other files on this computer) on archives with exclusions or Obsidian imports. Off by default. |
 | `POST /api/privacy/preview` | `{ agent, prompt?, anchor?, threadId?, place? }` | `{ allowed, blockedReason?, willSend, excluded, summary }` before any agent call. |
 | `GET /api/privacy/outbound` | `?agent=&limit=` | `{ records }` from `privacy/outbound.jsonl` (exact passages sent + sha256). |
+| `GET /api/errands` | | `{ errands }`, newest first: `{ id, agent, question, asked, at, endedAt, state: 'waiting'\|'running'\|'stopped'\|'done', elsewhere?, problem, books: [{ id, title, author, chapters }], calls: { planned, made, ceiling }, reading: { workId, title, chapter, chapters } \| null, writing, found, claims, isNew }` |
+| `POST /api/errands/plan` | `{ agent, works: [id], ceiling? }` | What sending it would mean; no agent is called: `{ agent, books, calls: { planned, ceiling, willMake }, keptBack, unread, blockedReason }` |
+| `POST /api/errands` | `{ agent, question, works: [id], ceiling? }` | `202 { errand }`. One runs at a time, the others wait their turn. `ceiling` is the most calls it may make (40 if you do not say, at least 2) |
+| `GET /api/errands/:id` | | `{ errand }`: the above with `findings`, `answer: { at, claims: [{ id, text, evidence: [{ ref, workId, textId, title, quote, start, end }], supported, state: 'open'\|'taken'\|'left' }], findingsLeftOut? }`, `earlier` answers, and `unread: [{ workId, title, from, to, why: 'ceiling'\|'stopped'\|'private'\|'gone'\|'failed' }]` in chapters |
+| `POST /api/errands/:id/stop`, `POST /api/errands/:id/go-on` | / `{ ceiling? }` | `{ errand }`. Stop ends the agent's process; what was found stays. Going on reads only the parts that have not been read, and then answers |
+| `PUT /api/errands/:id/claims/:claim` | `{ state: 'taken'\|'left'\|'open' }` | `{ errand }`. A claim that is taken is kept in `proposals/notes.jsonl` in the agent's name; opening it again takes that back |
+| `POST /api/errands/:id/seen`, `DELETE /api/errands/:id`, `POST /api/errands/restore` | / / `{ id }` | You have looked at what it brought; move it to `trash/errands/`; bring it back |
 | `GET /api/proposals`, `PATCH/DELETE /api/proposals/:id` | `{ status }` | List, update status, or trash-delete agent-proposed notes in `proposals/notes.jsonl`. |
 | `GET /api/state`, `PUT /api/state` | `{ key, value, seq? }` | `{ state }` (`state.json` keeps per-key `_rev: { [key]: { seq, at, deleted? } }` on disk, omitted from `{ state }`; a `PUT` with a `seq` lower than `_rev[key].seq` is ignored so a late write never overwrites a newer one) |
 | `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` (merging any newer unconfirmed keys kept in `localStorage`) and `window.ALEXANDRIA_STATE_META`, and puts your theme on before the first paint |
@@ -268,6 +276,13 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - Cross-work and note-to-book textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters and linked notes, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); `[[wikilinks]]` between linked notes carry `kind: 'links'`; every non-`"chapter of"` edge stores its explanation on `edge.why`. Non-dismissed discovery links carry `edge.discovery` pointing to the discovery id.
 - The five graph pages in `app/ui/graphs/` load `/api/corpus.js?mode=graph`.
 - The Graph place (`app/ui/js/places/graph.js`) offers the five graphs, opens the one its theme names until you choose another, draws it again when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
+
+## Errands (`app/server/agents/errands.mjs`)
+
+- An errand starts only because you send it or let it go on. What was running or waiting when the app closed is `stopped` until you do.
+- The agent has no tools and no path. It gets the passages of one part, marked as data, and is asked for findings; each call is counted before it is made and recorded in `privacy/outbound.jsonl` with `purpose: 'errand'`. After every part the findings are saved. The last call writes the answer from the findings and nothing else, and one call is always kept for it.
+- Each part is taken from the books as they are when its turn comes: what was changed is read as it is now, what was made private or removed is not read. Before the answer is asked for, findings whose words no longer stand in a book, or are private now, are left out.
+- A quotation counts as word for word after folding three things (`app/server/agents/quotes.mjs`): a run of spaces of any kind or line breaks is one space, ‘ ’ ‚ ‛ are ', and “ ” „ ‟ are ". Nothing else is folded: case, dashes, ellipses, hyphens and accents have to be the same. It has at least three words, or sixteen characters, and begins and ends at the edge of a word. The words that are saved are the book's own. A quotation that is not there is thrown away; a claim with none left has `supported: false`.
 
 ## Archive MCP server (`app/server/mcp/server.mjs`)
 
