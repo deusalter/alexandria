@@ -206,37 +206,22 @@ html[data-theme=glossa] .gl-chase::after {
   content: "";
   position: absolute;
 }
-html[data-theme=glossa] .gl-chase.tl { left: 10px; top: 58px; border-top: 1px solid var(--rule); border-left: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.tl { left: 10px; top: calc(var(--bar-h) + 10px); border-top: 1px solid var(--rule); border-left: 1px solid var(--rule); }
 html[data-theme=glossa] .gl-chase.tl::after { left: 3px; top: 3px; right: 2px; bottom: 2px; border-top: 1px solid var(--gl-faint); border-left: 1px solid var(--gl-faint); }
-html[data-theme=glossa] .gl-chase.tr { right: 10px; top: 58px; border-top: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.tr { right: 10px; top: calc(var(--bar-h) + 10px); border-top: 1px solid var(--rule); border-right: 1px solid var(--rule); }
 html[data-theme=glossa] .gl-chase.tr::after { left: 2px; top: 3px; right: 3px; bottom: 2px; border-top: 1px solid var(--gl-faint); border-right: 1px solid var(--gl-faint); }
 html[data-theme=glossa] .gl-chase.bl { left: 10px; bottom: 10px; border-bottom: 1px solid var(--rule); border-left: 1px solid var(--rule); }
 html[data-theme=glossa] .gl-chase.bl::after { left: 3px; top: 2px; right: 2px; bottom: 3px; border-bottom: 1px solid var(--gl-faint); border-left: 1px solid var(--gl-faint); }
 html[data-theme=glossa] .gl-chase.br { right: 10px; bottom: 10px; border-bottom: 1px solid var(--rule); border-right: 1px solid var(--rule); }
 html[data-theme=glossa] .gl-chase.br::after { left: 2px; top: 2px; right: 3px; bottom: 3px; border-bottom: 1px solid var(--gl-faint); border-right: 1px solid var(--gl-faint); }
 
-/* ---------- SLOT: furniture — Talmudic ring hairlines, concentric emblem, progress rule ---------- */
+/* ---------- SLOT: furniture — Talmudic ring hairlines and the chapter numeral ---------- */
 html[data-theme=glossa] .gl-furn-svg {
   position: absolute;
   left: 0;
   top: 0;
   overflow: visible;
   pointer-events: none;
-}
-html[data-theme=glossa] .gl-prog-bar {
-  position: fixed;
-  top: var(--bar-h);
-  left: 0;
-  right: 0;
-  height: 2px;
-  z-index: 25;
-  pointer-events: none;
-}
-html[data-theme=glossa] .gl-prog-fill {
-  display: block;
-  height: 1.5px;
-  width: 0%;
-  background: var(--ink);
 }
 html[data-theme=glossa] .gl-chap-num {
   position: absolute;
@@ -534,6 +519,8 @@ html[data-theme=glossa] .mk-agent.mk-inferred {
 html[data-theme=glossa] .mk-agent[data-agent=antigravity].mk-inferred {
   padding-left: 12px;
 }
+/* What an agent says is read, so it is in ink; its sign, its name and its links keep its colour */
+html[data-theme=glossa] .gloss :is(.gt, .gx) { color: color-mix(in srgb, var(--ink) 90%, var(--a)); }
 html[data-theme=glossa] .gloss .gt {
   font-weight: 600;
   margin-bottom: 3px;

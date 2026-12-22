@@ -198,9 +198,11 @@ kit.registerTheme({
         const boxY = y0 + 2 * z;
         const barFont = Math.max(10.5, Math.min(12 * z, boxW * 0.62));
 
+        // a leader from the margin ends at the number
+        svg('rect', { x: boxX - 2, y: boxY - 1, width: Math.max(boxW, br.left - pageR.left - boxX - 2), height: boxH + 2, fill: boxFill }, g);
         svg('rect', {
           x: boxX, y: boxY, width: boxW, height: boxH,
-          fill: boxFill, stroke: brStroke, 'stroke-width': (1.6 * Math.sqrt(z)).toFixed(2),
+          fill: boxFill, stroke: brStroke, 'stroke-width': Math.sqrt(z).toFixed(2), 'stroke-opacity': '.5',
         }, g);
         const txt = svg('text', {
           x: boxX + boxW / 2, y: boxY + boxH * 0.72,
@@ -209,13 +211,13 @@ kit.registerTheme({
         }, g);
         txt.textContent = numStr;
 
-        // 3px mitered system bracket hugging the paragraph block
+        // the system bracket, a hairline beside the paragraph: seen when it is looked for
         const by0 = Math.min(y0 + 22 * z, y0 + 6 * z);
         const by1 = Math.max(y1 - 3 * z, by0 + 10 * z);
         const arm = Math.max(3 * z, Math.min(6 * z, (isStudio ? firstBlkL - 4 * z : colLeft - 1) - bx0));
         svg('path', {
           d: `M${bx + arm} ${by0 - 2 * z} L${bx} ${by0 + 2 * z} L${bx} ${by1 - 2 * z} L${bx + arm} ${by1 + 2 * z}`,
-          fill: 'none', stroke: brStroke, 'stroke-width': (2.6 * Math.sqrt(z)).toFixed(2), 'stroke-linejoin': 'miter',
+          class: 't-brace', fill: 'none', stroke: brStroke, 'stroke-width': (1.3 * Math.sqrt(z)).toFixed(2), 'stroke-linejoin': 'miter',
         }, g);
       });
 
@@ -244,11 +246,13 @@ kit.registerTheme({
         const pitch = (leftSpace >= 58 * z ? 14 : 12) * z;
         const rwL = 8 * z;
         const rx0 = Math.max(16 * z, leftSpace - pitch * 3 - 8 * z);
+        // a part has a ribbon when it plays: an empty stave says nothing
+        const plays = new Set((P.items?.left || []).map(it => it.agent));
         const agList = [
           ['claude', 'Cl', 0],
           ['codex', 'Cx', pitch],
           ['antigravity', 'Ag', pitch * 2],
-        ];
+        ].filter(([aid]) => plays.has(aid));
         const agX = {};
         agList.forEach(([aid, short, dx]) => {
           const x = rx0 + dx;

@@ -287,6 +287,8 @@ html[data-theme=selvedge] .page.reading {
   margin-left: var(--sv-warp-w);
   margin-right: calc(10px * var(--ax-scale, 1));
 }
+/* the page stands beside the warp, and the shuttle on the warp is still seen whole */
+html[data-theme=selvedge] .desk-host > .page.writing-page { -webkit-mask-clip: no-clip; mask-clip: no-clip; }
 html[data-theme=selvedge] .page.studio {
   --measure: 68ch;
 }
@@ -546,6 +548,8 @@ html[data-theme=selvedge] .mk-agent .gt {
   font-size: 14.5px;
   line-height: 1.32;
 }
+/* What an agent says is read, so it is in ink; its thread, its name and its links keep its colour */
+html[data-theme=selvedge] .gloss :is(.gt, .gx) { color: var(--ink); }
 html[data-theme=selvedge] .gloss,
 html[data-theme=selvedge] .summon {
   font-size: 14px;
@@ -651,7 +655,7 @@ html[data-theme=selvedge] .st-group { margin-top: calc(-4 * var(--u)); }
 .sv-orn-selvedge {
   position: fixed;
   right: 0;
-  top: var(--bar-h);
+  top: 0;
   bottom: 0;
   width: calc(10px * var(--ax-scale, 1));
   pointer-events: none;
@@ -673,7 +677,7 @@ html[data-theme=selvedge][data-light=night] .sv-orn-selvedge {
 .sv-orn-warp {
   position: fixed;
   left: 0;
-  top: var(--bar-h);
+  top: 0;
   bottom: 0;
   width: var(--sv-warp-w);
   pointer-events: none;
@@ -710,12 +714,6 @@ html[data-theme=selvedge][data-light=night] .sv-orn-warp {
 }
 .sv-orn-warp.warp-studio {
   background:
-    repeating-linear-gradient(
-      90deg,
-      #f5ead4 0 3px,
-      #d2c5bb 3px 4px,
-      #fffdf7 4px 8px
-    ) 0 58% / 100% 42px no-repeat,
     linear-gradient(
       90deg,
       rgba(83, 13, 52, .25) 0%,

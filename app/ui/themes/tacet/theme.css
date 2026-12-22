@@ -210,7 +210,7 @@ html[data-theme=tacet][data-light=night] .page.reader .column {
 
 /* The leaf you write on has a margin of its own on either side. */
 html[data-theme=tacet] .page.studio .desk-sides .column {
-  box-shadow: -22px 0 0 0 var(--t-studio-leaf), 22px 0 0 0 var(--t-studio-leaf);
+  box-shadow: -38px 0 0 0 var(--t-studio-leaf), 38px 0 0 0 var(--t-studio-leaf);
 }
 
 html[data-theme=tacet] .column {
@@ -441,6 +441,8 @@ html[data-theme=tacet] .tether.you {
   opacity: 0.65;
 }
 
+html[data-theme=tacet] .writing-page .tethers { z-index: 2; }   /* over the sheet, which is wider than the text */
+
 html[data-theme=tacet] .tether.agent {
   stroke-dasharray: 2 4;
   stroke-linecap: round;
@@ -584,6 +586,13 @@ html[data-theme=tacet] .summon.answer[data-agent=codex] {
   font-size: 12.5px;
   line-height: 1.56;
 }
+
+/* Beside a page one mark is enough: the part's own articulation (a slur, dots, a glissando). The bracket, the band behind it
+   and the rule under the name are for the wider places. */
+html[data-theme=tacet] .margin > .gloss::before { background-color: transparent; border-top: 0; }
+html[data-theme=tacet] .margin > .gloss::after { display: none; }
+html[data-theme=tacet] .margin > .gloss { padding-left: 22px; }
+html[data-theme=tacet] .margin > .gloss .who { padding-bottom: 0; margin-bottom: 4px; border-bottom: 0; }
 
 html[data-theme=tacet] .glosses-folded .gloss {
   padding: 4px 4px 4px 28px;
@@ -1179,6 +1188,8 @@ html[data-theme=tacet] .t-orn {
   pointer-events: none;
 }
 
+html[data-theme=tacet] .t-brace { opacity: .5; }
+html[data-theme=tacet][data-light=night] .t-brace { opacity: .4; }
 html[data-theme=tacet] .t-furn {
   position: absolute;
   left: 0;

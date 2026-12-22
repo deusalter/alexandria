@@ -19,7 +19,7 @@
 .writing-page [data-label]::before { content: attr(data-label); display: block; font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); font-style: normal; font-weight: 400; letter-spacing: var(--label-track, 0); text-transform: var(--label-case, none); color: var(--ink-soft); }
 .writing-page .unnamed[data-name]::after { content: attr(data-name); color: var(--ink-soft); opacity: .45; }
 .writing-page .ed-ref { font-family: var(--f-label); font-size: .68em; vertical-align: .5em; line-height: 0; color: var(--accent); padding-inline: .1em; cursor: pointer; font-variant-numeric: lining-nums; }
-.writing-page .ed-mark { display: inline-block; width: .5em; height: .5em; margin-inline: .12em; vertical-align: .12em; background: var(--p-you); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); cursor: pointer; }
+.writing-page .ed-mark { display: inline-block; width: .5em; height: .5em; margin-inline: .22em 0; vertical-align: .12em; background: var(--p-you); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); cursor: pointer; }
 
 /* The page in the place: the text in the middle, its margins beside it, and the leaf the theme lays under it. */
 html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - 48 * var(--u, 1px)); min-height: 0; padding: 0; zoom: 1; overflow: hidden; }

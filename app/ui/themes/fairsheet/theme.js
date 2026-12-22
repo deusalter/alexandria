@@ -149,7 +149,7 @@ kit.registerTheme({
       const mainEl = document.getElementById('main');
       const mainR = mainEl ? mainEl.getBoundingClientRect() : { right: window.innerWidth - 20 };
       const rightR = P.right ? P.right.getBoundingClientRect() : null;
-      const coastW = window.innerWidth > 1460 ? 48 * (kit.scale || 1) : window.innerWidth > 1180 ? 16 : 0;
+      const coastW = window.innerWidth > 1460 ? 48 * (kit.scale || 1) : window.innerWidth > 1180 ? 32 : 0;
       const outerEdge = Math.min(mainR.right, window.innerWidth - 20) - coastW - 8;
       const clearRight = rightR ? (outerEdge - rightR.right) : 0;
       const minGap = 24;
