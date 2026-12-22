@@ -16,7 +16,7 @@ export function makePeople(o) {
 
   // ---- what there is ----
   async function load() {
-    const mine = ++asked, fits = (d) => { if (mine !== asked || !open) return false; data = d; draw(); return true; };
+    const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; if (!drawn) draw(); return true; };
     try { const kept = await o.api('GET', url); if (!fits(kept)) return; await o.draft.save(); if (mine === asked && open) fits(await o.api('GET', url + '?now=1')); } catch { if (mine === asked && open && !data) { list.replaceChildren(h('p', { class: 'pl-none' }, 'The names could not be read.')); } }
   }
   // What you say is shown at once as far as it can be, and counted properly after.

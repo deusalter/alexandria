@@ -65,6 +65,8 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 **Contents** (`Alt C`) is the structure: parts, chapters, and the scenes of the open chapter by their first words, with their lengths drawn as lines, so that a long chapter looks long. Dragging, or `Alt` with the arrows, moves any of them; the text moves with it and one undo brings it back. A chapter can exist before it is written, with a line about what happens in it.
 
+**People** (`Alt P`) is who and what the text names: people, places and threads, each a line through the whole of it, from where it enters to where it is last seen, thick where it is much on the page, drawn in the theme's own thread. Those most on the page have lines; the rest stand after them as names, and any can be drawn out. Choosing one shows the place in its sentence, and Enter goes there. What is found is offered. That two names are one, that something is a place, or no name at all, is yours to say, and is kept in `people.json` beside the text.
+
 **Find and replace** (`Ctrl F`, `Ctrl H`) runs through the whole manuscript, shows each change in its line before it is made, and is undone in one step.
 
 **Targets** are off until set: for the book, for a day. They show in the foot as a number and in the line of the book, and never congratulate.
