@@ -57,7 +57,7 @@ export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
       reject(httpError(400, 'Request was aborted.'));
     };
 
-    if (req.aborted || (req.destroyed && !req.complete)) {
+    if (req.aborted || (req.destroyed && !req.readableEnded)) {
       finishAbort();
       return;
     }
@@ -91,7 +91,7 @@ export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
 
     req.on('close', () => {
       if (settled) return;
-      if (req.complete) finishEnd();
+      if (req.readableEnded) finishEnd();
       else finishAbort();
     });
   });
@@ -135,7 +135,7 @@ export async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
       reject(httpError(400, 'Request was aborted.'));
     };
 
-    if (req.aborted || (req.destroyed && !req.complete)) {
+    if (req.aborted || (req.destroyed && !req.readableEnded)) {
       finishAbort();
       return;
     }
@@ -169,7 +169,7 @@ export async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
 
     req.on('close', () => {
       if (settled) return;
-      if (req.complete) finishEnd();
+      if (req.readableEnded) finishEnd();
       else finishAbort();
     });
   });
