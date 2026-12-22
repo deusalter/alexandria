@@ -180,6 +180,7 @@ export function mount(host, route, ctx) {
 
   // ---- opening it ----
   async function show(r) {
+    named = r.arg;   // the address you came by says it already
     const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null;
     if (id && q) { const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q);   // a mark made just now is not in the index yet
        p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: 0, flash: q }; }
