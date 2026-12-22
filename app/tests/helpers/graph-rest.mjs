@@ -72,8 +72,13 @@ async function drawnShare(page) {
     const c = new OffscreenCanvas(img.width, img.height).getContext('2d');
     c.drawImage(img, 0, 0);
     const count = new Map(), px = new Uint32Array(c.getImageData(0, 0, img.width, img.height).data.buffer);
-    for (const v of px) count.set(v, (count.get(v) || 0) + 1);
-    return 1 - Math.max(...count.values()) / px.length;
+    let most = 0;
+    for (const v of px) {
+      const n = (count.get(v) || 0) + 1;
+      count.set(v, n);
+      if (n > most) most = n;
+    }
+    return 1 - most / px.length;
   }, png);
 }
 
