@@ -156,6 +156,23 @@ try {
     must((await said()).endsWith('[[Harvest]]'), JSON.stringify(await said()));
   });
 
+  await runner.check('the name you moved to stays chosen when more names come', async () => {
+    await lay('See ');
+    await page.click('.sheet-end');
+    await page.keyboard.type('[[h');
+    await page.waitForSelector('.sheet-links');
+    await page.evaluate(() => (window.slow = 300));
+    await page.keyboard.type('ar');
+    await page.keyboard.press('ArrowDown');
+    const before = await page.$('.sheet-links');
+    must((await page.textContent('.sheet-links .on')).includes('Harvest'), 'it was not chosen');
+    await page.waitForFunction(was => !was.isConnected && document.querySelector('.sheet-links'), before);
+    must((await page.textContent('.sheet-links .on')).includes('Harvest'), 'another one is chosen now');
+    await page.keyboard.press('Enter');
+    must((await said()).endsWith('[[Harvest]]'), JSON.stringify(await said()));
+    await page.evaluate(() => (window.slow = 0));
+  });
+
   await runner.check('names that come late are never those of something else', async () => {
     await lay('');
     await page.evaluate(() => (window.slow = 400));
