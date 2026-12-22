@@ -108,11 +108,13 @@ function make({ beside, by }) {
     leaves.forEach(l => sizes.observe(l));
     leaves[held]?.querySelector('a, button')?.focus({ preventScroll: true });
   };
-  // Along the leaves, and back to the writing.
+  // Along the leaves, down a pile taller than its place, and back to the writing.
   el.addEventListener('keydown', e => {
     const way = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key],
       at = leaves.findIndex(l => l.contains(document.activeElement));
     if (way && at >= 0) leaves[at + way]?.querySelector('a, button')?.focus();
+    else if (/^Page(Up|Down)$/.test(e.key) && pile.scrollHeight > pile.clientHeight + 1)
+      pile.scrollTop += (e.key === 'PageDown' ? 0.85 : -0.85) * pile.clientHeight;
     else if (e.key === 'Escape' && writing) draft()?.focus();
     else return;
     e.preventDefault();
