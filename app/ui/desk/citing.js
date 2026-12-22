@@ -98,9 +98,10 @@ export function makeCiting(room) {
   // ---- what is offered while you type ----
   let list = [], on = 0, at = null, above = false, shut = null, sample = 0, drew = ''; const TRY = new Map();
   const box = h('div', { class: 'cite-offer even', hidden: true, onpointerdown: (e) => { if (!e.target.closest('button')) e.preventDefault(); } }), options = h('div', { class: 'cite-rows', role: 'listbox', id: 'cite-rows', 'aria-label': 'Sources' }), foot = h('div', { class: 'cite-foot' }), print1 = h('div', { class: 'cite-print' }), acts = h('div', { class: 'cite-acts' }); foot.append(print1, acts); box.append(options, foot); room.root.append(box);
-  // The words being typed, or the citation the caret stands in.
+  // The words being typed, or the citation the caret stands in. Headings never take citations.
+  const inBody = (state, pos) => { const s = section(state, indexAt(state, pos)); return !!s && s.kind === 'chapter' && pos > s.head; };
   function look(state) {
-    const r = state.selection.main; if (!r.empty) return null; const line = state.doc.lineAt(r.head), pic = pictureIn(line.text), text = pic ? pic.caption : line.text, start = line.from + (pic ? pic.a : 0), t = r.head >= start && typed(text.slice(0, r.head - start)); if (!t) return null;   // in a caption, only its own words
+    const r = state.selection.main; if (!r.empty || !inBody(state, r.head)) return null; const line = state.doc.lineAt(r.head), pic = pictureIn(line.text), text = pic ? pic.caption : line.text, start = line.from + (pic ? pic.a : 0), t = r.head >= start && typed(text.slice(0, r.head - start)); if (!t) return null;   // in a caption, only its own words
     const from = start + t.at, rest = text.slice(r.head - start), within = /^[^[\]\n]*\]/.exec(rest), before = text.slice(0, t.at), opened = before.lastIndexOf('[') > before.lastIndexOf(']') && within;
     const tail = opened ? /^[^\];]*/.exec(rest)[0] : ''; let { query, place } = t; if (tail && place == null) { const c = (query + tail).indexOf(','); if (c < 0) query += tail; else { place = (query + tail).slice(c + 1).trim(); query = (query + tail).slice(0, c).trim(); } } else if (tail) place = (place + tail).trim();
     return { from, to: r.head + tail.length, query, place, inside: !!opened, end: opened ? r.head + within[0].length : null };
@@ -140,8 +141,8 @@ export function makeCiting(room) {
   function hide(keep) { if (!keep) at = null; if (box.hidden) return; box.hidden = true; const d = room.view()?.contentDOM; d?.removeAttribute('aria-activedescendant'); d?.removeAttribute('aria-controls'); }
   // Puts the one chosen in. A book from the Library becomes a source by being cited.
   async function take(view) {
-    const r = list[on], now = at; if (!r || !now) return; hide(); let key = r.key;
-    if (!key) { try { const { source } = await room.api('POST', '/api/works/' + encodeURIComponent(r.workId) + '/source'); key = source.id; known = null; sources().catch(() => {}); } catch (e) { return room.say('It could not be cited. ' + e.message); } if (dead || room.view().state.sliceDoc(now.from, now.from + 1) !== '@') return; }
+    const r = list[on], now = at; if (!r || !now) return; hide(); if (!inBody(view.state, now.from)) return; let key = r.key;
+    if (!key) { try { const { source } = await room.api('POST', '/api/works/' + encodeURIComponent(r.workId) + '/source'); key = source.id; known = null; sources().catch(() => {}); } catch (e) { return room.say('It could not be cited. ' + e.message); } if (dead || !inBody(room.view().state, now.from) || room.view().state.sliceDoc(now.from, now.from + 1) !== '@') return; }
     const insert = now.inside ? `@${key}${now.place ? ', ' + now.place : ''}` : citation(key, now.place), end = now.inside ? now.end - now.to : 0;
     view.dispatch({ changes: { from: now.from, to: now.to, insert }, selection: { anchor: now.from + insert.length + end }, userEvent: 'input.cite', scrollIntoView: true }); view.focus(); ask(0);
   }
@@ -166,7 +167,7 @@ export function makeCiting(room) {
     learnStyles: () => room.api('GET', '/api/styles').then((l) => { styles = l; const v = room.view(); if (v && !dead) v.dispatch({ effects: shown.of(null) }); room.onPrinted?.(); }).catch(() => {}), start() { api.learnStyles(); ask(0); },
     // Where a source is cited; and citing one where the caret is.
     uses: (key) => { const re = new RegExp('@\\{?' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_:-])', 'u'); return (room.view()?.state.field(all) || []).filter((c) => re.test(c.raw)); },
-    put(key) { const v = room.view(), at = v.state.selection.main.to, s = section(v.state, indexAt(v.state, at)); if (!s || s.kind !== 'chapter') return; const pos = Math.max(at, s.body), gap = pos > s.body && /[^\s[(]/.test(v.state.sliceDoc(pos - 1, pos)) ? ' ' : '', insert = gap + citation(key); v.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, userEvent: 'input.cite', scrollIntoView: true }); v.focus(); ask(0); },
+    put(key) { const v = room.view(), at = v.state.selection.main.to, s = section(v.state, indexAt(v.state, at)); if (!s || s.kind !== 'chapter' || s.body <= s.head) return; const pos = Math.max(at, s.body), gap = pos > s.body && /[^\s[(]/.test(v.state.sliceDoc(pos - 1, pos)) ? ' ' : '', insert = gap + citation(key); v.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, userEvent: 'input.cite', scrollIntoView: true }); v.focus(); ask(0); },
     // What prints as a note, for the margin; what a citation inside a footnote prints as.
     all: (state) => state.field(all, false) || null, notes: (state) => (state.field(all, false) || []).filter((c) => c.note), at: (pos) => room.view().state.field(all).find((c) => c.from === pos) || null,
     destroy() { dead = true; clearTimeout(timer); clearTimeout(sample); box.remove(); },

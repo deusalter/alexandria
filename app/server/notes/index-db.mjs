@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
+import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 
 const SCHEMA_VERSION = 4;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
@@ -484,11 +485,15 @@ export async function walkNotesRoot(archiveDir) {
       throw err;
     }
 
+    const siblingFileNames = entries.filter((e) => e.isFile()).map((e) => e.name);
     const subdirs = [];
     for (const entry of entries) {
       const name = entry.name;
-      if (name.startsWith('.') || name.endsWith('.tmp')) continue;
+      if (name.startsWith('.') || isSyncTempFile(name)) continue;
       if (entry.isSymbolicLink()) continue; // Never follow symlinks inside archive notes
+      if (entry.isFile() && (detectCloudPlaceholder(name) || parseConflictFilename(name, siblingFileNames) !== null)) {
+        continue;
+      }
       const absChild = path.join(absDir, name);
       const relChild = relPrefix ? `${relPrefix}/${name}` : name;
 
