@@ -9,7 +9,8 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
-import { join, leaf, readFor, settleLeaf } from '../mind/join.js';
+import { join, leaf, readFor, settleLeaf, wholeOf } from '../mind/join.js';
+import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
@@ -22,7 +23,7 @@ const MODES = { off: 'Off', ask: 'When you ask', daily: 'A few a day' };
 const PAGE = 200;
 
 // ---------- what the server knows ----------
-const known = { items: null, settings: null, failed: false, absent: false, loading: null };
+const known = { items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
 let looking = null; // { ctrl, left, right, say, ended }
 
 async function readAll() {
@@ -35,7 +36,7 @@ async function readAll() {
   return items;
 }
 function load() {
-  known.loading ||= Promise.all([readAll(), api('GET', '/api/discoveries/settings').catch(() => null)])
+  known.loading ||= Promise.all([readAll(), api('GET', '/api/discoveries/settings').catch(() => null), readFolders()])
     .then(
       ([items, settings]) => {
         known.items = A.discoveries = items;
@@ -54,7 +55,34 @@ function load() {
     });
   return known.loading;
 }
+/** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
+async function readFolders() {
+  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false').catch(() => null);
+  if (!tree) return false;
+  const was = JSON.stringify([known.notes, known.folders]),
+    may = x => x.allowAgents !== false;
+  const open = (tree.folders || []).filter(f => f.notes && may(f));
+  known.notes = open.reduce((n, f) => n + f.notes, (tree.files || []).filter(may).length);
+  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
+  if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
+  return was !== JSON.stringify([known.notes, known.folders]);
+}
+/** The agents that can look. */
+const lookers = () => {
+  const can = known.settings?.supportedAgents;
+  return can ? AGENTS.filter(a => can.includes(a)) : AGENTS;
+};
 const here = () => state.route && state.route.surface === 'discovery';
+/* Your notes say nothing when you change them or what agents may read: coming back here, they are looked at again. */
+let away = false;
+on('route', () => (away ||= !here()));
+function comeBack() {
+  if (!away) return;
+  away = false;
+  readAgain();
+  if (known.items) readFolders().then(other => other && here() && choosing() && redraw());
+}
+const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
 on('archive:changed', () => {
   if (known.items) load().then(() => here() && !(looking && onLook()) && redraw());
 });
@@ -73,6 +101,30 @@ async function answer(d, verdict, reason) {
   }
   if (here()) redraw();
 }
+/** An agent answers what you said against its thought. Only when you ask it to. */
+let answering = null;
+async function hear(d) {
+  answering = d.id;
+  redraw();
+  try {
+    await lookWhenAsked();
+    const said = await api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/answer`, { agent: d.agent });
+    if (said.answer && said.discovery) Object.assign(d, said.discovery);
+    else toast(whyNot(said));
+  } catch (e) {
+    toast(e.data?.reason || e.data?.ceilingReached ? whyNot(e.data) : agentName(d.agent) + ' could not answer. Try again.');
+  }
+  answering = null;
+  if (here()) redraw();
+}
+const whyNot = said =>
+  said.ceilingReached
+    ? 'That is all for today.'
+    : said.blocked && !said.modeOff
+      ? 'You keep these pages from the agents.'
+      : said.reason || 'Nothing worth your time between these two.';
+/** Asking is what turns it on: 'Off' is how an archive starts. */
+const lookWhenAsked = () => (known.settings?.mode === 'off' ? setMode({ mode: 'ask' }) : null);
 async function setMode(change) {
   const was = known.settings;
   known.settings = { ...was, ...change };
@@ -111,6 +163,7 @@ function openAt(arg) {
 }
 
 export function mount(main, r) {
+  comeBack();
   show(main, r);
   return { key: slashTo(() => main.querySelector('.ix-find')), destroy: () => closeMenu(false) };
 }
@@ -165,8 +218,9 @@ function foot(kind, middle, offered = false) {
         onclick: e =>
           openMenu(e.currentTarget, [
             ...Object.keys(MODES).map(m => ({ label: MODES[m], on: s.mode === m, act: () => setMode({ mode: m }) })),
-            null,
-            ...AGENTS.map(a => ({ label: agentName(a), on: s.agent === a, act: () => setMode({ agent: a }) })),
+            ...(lookers().length > 1
+              ? [null, ...lookers().map(a => ({ label: agentName(a), on: s.agent === a, act: () => setMode({ agent: a }) }))]
+              : []),
           ]),
       },
       MODES[s.mode],
@@ -266,8 +320,9 @@ function one(page, d) {
     acts = h(
       'div',
       { class: 'th-acts' },
-      h('span', { class: 'th-verdict', role: 'status' }, KINDS[d.status]),
-      b('Undo', () => answer(d, 'new')),
+      answering === d.id
+        ? h('span', { class: 'th-verdict', role: 'status' }, agentName(d.agent) + ' is answering')
+        : [h('span', { class: 'th-verdict', role: 'status' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
   }
@@ -275,7 +330,20 @@ function one(page, d) {
     d.response && d.response.text
       ? [
           h('p', { class: 'th-reply mk-you' }, d.response.text),
-          ...(d.answers || []).map(a => h('div', { class: 'th-answer mk-agent', 'data-agent': a.agent }, h('p', null, a.text))),
+          d.status === 'contested' && !(d.answers || []).length && lookers().includes(d.agent) && answering !== d.id
+            ? h(
+                'div',
+                { class: 'th-acts' },
+                b(`Let ${agentName(d.agent)} answer`, () => hear(d)),
+              )
+            : null,
+          ...(d.answers || []).map(a =>
+            h(
+              'div',
+              { class: 'th-answer mk-agent', 'data-agent': a.agent },
+              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
+            ),
+          ),
         ]
       : null;
   const el = join(d, { below: [said, acts].flat(), arriving });
@@ -335,8 +403,8 @@ function index(page, kind) {
     all.map(d => [
       d,
       d.nodes.map(n => {
-        const t = A.get(String(n.ref).split(':')[0]),
-          w = t && A.get(t.workId || t.manuscriptId);
+        if (isNote(n.ref)) return noteTitle(n);
+        const w = wholeOf(n.ref);
         return (w && (w.short || w.title)) || '';
       }),
     ]),
@@ -355,14 +423,20 @@ function index(page, kind) {
       draw();
     },
   });
+  const words = (n, side) =>
+    h(
+      'span',
+      { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}` },
+      h('bdi', null, isNote(n.ref) ? noteLine(n.quote) : n.quote),
+    );
   const row = (d, i) =>
     h(
       'a',
-      { class: 'ix-row', href: '#discovery/' + d.id, 'data-id': d.id, style: { top: i * height + 'px' } },
+      { class: 'ix-row', href: '#discovery/' + d.id, 'data-id': d.id, style: { top: i * height + 'px', height: height + 'px' } },
       h('span', { class: 'ix-book l' }, about.get(d)[0]),
-      h('span', { class: 'ix-words l mk-book' }, h('bdi', null, d.nodes[0].quote)),
+      words(d.nodes[0], 'l'),
       h('span', { class: 'ix-title', 'data-agent': d.agent }, d.title),
-      h('span', { class: 'ix-words mk-book' }, d.nodes[1].quote),
+      words(d.nodes[1], 'r'),
       h('span', { class: 'ix-book' }, about.get(d)[1]),
     );
   function draw() {
@@ -377,10 +451,16 @@ function index(page, kind) {
     }
   }
   const measure = () => {
-    const p = h('div', { style: { height: 'var(--row-h)' } });
-    view.append(p);
-    height = p.offsetHeight || 44;
-    p.remove();
+    // As high as the longest title wants, its own or a book's: no title is cut.
+    const p = h('div', { style: { height: 'var(--row-h)' } }),
+      most = long => [...all].sort((a, b) => long(b) - long(a)).slice(0, 12);
+    const longest = [
+      ...new Set([...most(d => d.title.length), ...most(d => about.get(d)[0].length), ...most(d => about.get(d)[1].length)]),
+    ].map(d => row(d, 0));
+    for (const r of longest) Object.assign(r.style, { height: 'auto', visibility: 'hidden' });
+    view.append(p, ...longest);
+    height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + 8));
+    for (const x of [p, ...longest]) x.remove();
     draw();
   };
   view.addEventListener('scroll', draw, { passive: true });
@@ -420,11 +500,13 @@ function index(page, kind) {
 
 // ---------- looking ----------
 const wanted = { l: null, r: null };
-const clothOf = id => (id && A.get(id) && A.get(id).spineColor) || null;
+const isFolder = id => String(id || '').startsWith('note-folder:');
+const clothOf = id => (isFolder(id) ? 'var(--p-you)' : (id && A.get(id) && A.get(id).spineColor) || null);
 /** Two leaves with your books on them: choose one on each side, or leave it open. */
 function choose(page) {
-  const books = A.works.filter(w => (w.anchorTexts || []).length);
-  if (books.length < 2) {
+  const books = A.works.filter(w => (w.anchorTexts || []).length),
+    sources = [...known.folders, ...books];
+  if (books.length + known.notes < 2) {
     page.append(
       h(
         'div',
@@ -436,15 +518,16 @@ function choose(page) {
     );
     return;
   }
-  for (const k in wanted) if (!books.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
-  const agent = (known.settings && known.settings.agent) || store.get('lastAgent', 'claude');
+  for (const k in wanted) if (!sources.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
+  const chosen = (known.settings && known.settings.agent) || store.get('lastAgent', 'claude'),
+    agent = lookers().includes(chosen) ? chosen : lookers()[0];
   const side = k => {
     const el = h('article', { class: 'leaf ' + k }),
-      list = h('div', { class: 'pick', role: 'radiogroup', 'aria-label': k === 'l' ? 'First book' : 'Second book' });
+      list = h('div', { class: 'pick', role: 'radiogroup', 'aria-label': k === 'l' ? 'On the left' : 'On the right' });
     const draw = focus => {
       el.style.setProperty('--cloth', clothOf(wanted[k]) || 'transparent');
       list.replaceChildren(
-        ...[null, ...books].map(w => {
+        ...[null, ...sources].map(w => {
           const id = w && w.id,
             on = id === wanted[k];
           return h(
@@ -454,13 +537,13 @@ function choose(page) {
               role: 'radio',
               'aria-checked': String(on),
               tabindex: on ? '0' : '-1',
-              class: on ? 'on' : null,
+              class: [on && 'on', isFolder(id) && 'mk-you'].filter(Boolean).join(' ') || null,
               onclick: () => {
                 wanted[k] = id;
                 draw(true);
               },
             },
-            w ? w.short || w.title : 'Any book',
+            w ? w.short || w.title : known.folders.length ? 'Anything' : 'Any book',
           );
         }),
       );
@@ -472,7 +555,7 @@ function choose(page) {
       const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
       if (!s) return;
       e.preventDefault();
-      const all = [null, ...books.map(w => w.id)];
+      const all = [null, ...sources.map(w => w.id)];
       wanted[k] = all[(all.indexOf(wanted[k]) + s + all.length) % all.length];
       draw(true);
     });
@@ -480,26 +563,28 @@ function choose(page) {
     draw();
     return el;
   };
-  const who = h(
-    'button',
-    {
-      type: 'button',
-      class: 'mbt',
-      'aria-haspopup': 'menu',
-      'aria-expanded': 'false',
-      onclick: e =>
-        openMenu(
-          e.currentTarget,
-          AGENTS.map(a => ({
-            label: agentName(a),
-            on: a === agent,
-            act: () => (known.settings ? setMode({ agent: a }) : (store.set('lastAgent', a), redraw())),
-          })),
-        ),
-    },
-    agentName(agent),
-    h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
-  );
+  const who =
+    lookers().length > 1 &&
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'mbt',
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
+        onclick: e =>
+          openMenu(
+            e.currentTarget,
+            lookers().map(a => ({
+              label: agentName(a),
+              on: a === agent,
+              act: () => (known.settings ? setMode({ agent: a }) : (store.set('lastAgent', a), redraw())),
+            })),
+          ),
+      },
+      agentName(agent),
+      h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+    );
   page.append(
     h(
       'section',
@@ -524,12 +609,13 @@ function choose(page) {
 }
 /** The looking itself is on screen, not another discovery. */
 const onLook = () => here() && (state.route.arg === 'look' || !known.items.length);
-function startLook(agent) {
+async function startLook(agent) {
   const between = [wanted.l, wanted.r].filter(Boolean);
   if (between.length === 2 && between[0] === between[1]) {
-    toast('Choose two different books.');
+    toast(isFolder(between[0]) ? 'Choose two different folders.' : 'Choose two different books.');
     return;
   }
+  await lookWhenAsked();
   looking = { ctrl: new AbortController(), agent, left: null, right: null, say: '' };
   const S = looking,
     end = say => {
@@ -567,7 +653,11 @@ function startLook(agent) {
         return true;
       }
       if (kind === 'none') {
-        end(data.reason || 'Nothing worth your time between these two.');
+        const before = known.items.find(d => d.id === data.existingDiscoveryId);
+        if (before && onLook()) {
+          looking = null;
+          go('#discovery/' + before.id);
+        } else end(whyNot(data));
         return true;
       }
       return false;
