@@ -198,14 +198,15 @@ try {
     await changed();
     free();
     await shown(before + 1);
-    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.unroute(list);
     await sent('DELETE', '/api/agent-memory/' + id);
     await at('agent-memory/claude/' + guess);
     await page.waitForSelector('.claim');
   });
 
   await runner.check('answered twice while neither can be kept, a claim goes back to what the archive has', async () => {
-    await page.route(/\/(reply|restore)$/, async r => {
+    const lost = /\/(reply|restore)$/;
+    await page.route(lost, async r => {
       await new Promise(done => setTimeout(done, 300));
       return r.abort();
     });
@@ -218,7 +219,7 @@ try {
     await page.waitForTimeout(400);
     must((await page.locator('.th-acts .on').count()) === 0, 'an answer nobody kept is shown');
     must(!(await stored(guess)).reply, 'something was kept after all');
-    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.unroute(lost);
   });
 
   await runner.check('forgetting goes to the next one, and Undo brings it back', async () => {
@@ -339,12 +340,14 @@ try {
     await page.waitForSelector('.cl[data-id=cl-u-77]');
     must(body.agent === 'claude', 'another agent was asked');
     await page.waitForSelector('.vc-reading', { state: 'detached' });
-    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
-  if (browser) await browser.close();
+  if (browser) {
+    for (const c of browser.contexts()) for (const p of c.pages()) await p.unrouteAll({ behavior: 'ignoreErrors' });
+    await browser.close();
+  }
   if (srv) await srv.stop();
 }
 process.exit(runner.finish() ? 1 : 0);
