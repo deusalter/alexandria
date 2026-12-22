@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -297,12 +298,23 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
 
   if (isGraphMode) {
     const resolvedDir = path.resolve(archiveDir);
-    const currentRev = await withArchiveIndex(archiveDir, async (idx) => {
-      await idx.sync();
-      return idx.getRevision();
-    });
+    const [currentRev, rawDiscoveries] = await Promise.all([
+      withArchiveIndex(archiveDir, async (idx) => {
+        await idx.sync();
+        return idx.getRevision();
+      }),
+      loadAllDiscoveries(archiveDir),
+    ]);
+    const activeDiscSig = (rawDiscoveries || [])
+      .filter((d) => d && d.status !== 'dismissed')
+      .map((d) => `${d.id}:${d.status}:${d.title || ''}:${d.thesis || ''}:${(d.nodes || []).map((n) => n.ref).join(',')}`)
+      .join('|');
+    const discHash = activeDiscSig
+      ? crypto.createHash('sha1').update(activeDiscSig).digest('hex').slice(0, 12)
+      : '';
+    const cacheSig = `${currentRev}:${discHash}`;
     const memHit = graphScriptCache.get(resolvedDir);
-    if (memHit && memHit.rev === currentRev) {
+    if (memHit && memHit.sig === cacheSig) {
       return memHit.script;
     }
     const data = await buildCorpusData(archiveDir, { includeBlocks: false, includeTexts: false });
@@ -336,7 +348,7 @@ ${graphSource}
       const oldestKey = graphScriptCache.keys().next().value;
       if (oldestKey !== undefined) graphScriptCache.delete(oldestKey);
     }
-    graphScriptCache.set(resolvedDir, { rev: currentRev, script });
+    graphScriptCache.set(resolvedDir, { sig: cacheSig, script });
     return script;
   }
 

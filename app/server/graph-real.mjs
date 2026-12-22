@@ -1016,11 +1016,19 @@ export function buildRealGraph(corpusData, opts = {}) {
     return slash >= 0 ? raw.slice(0, slash) : raw;
   };
   const folderSlug = (f) => {
-    const clean = String(f || '')
+    const raw = String(f || '').trim();
+    if (!raw) return 'notes';
+    const clean = raw
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '');
-    return clean || 'notes';
+    if (clean) return clean;
+    let h = 2166136261;
+    for (let i = 0; i < raw.length; i++) {
+      h ^= raw.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return 'f-' + (h >>> 0).toString(36);
   };
   const notesByFolder = new Map(); // topFolder ('' for root) -> note[]
   for (let i = 0; i < linkedNotes.length; i++) {

@@ -774,7 +774,7 @@ function designation(i) {
 }
 const SPECTRAL = ['A', 'G', 'K', 'B', 'M'];
 // the engraved line of each relation kind, as an SVG sample (the same language as EDGE_FS)
-const KIND_GLOSS = { contains: 'contains: a heavy rule', wrote: 'wrote: a beaded rule', annotates: 'annotates: ticked, like a ruled margin', echoes: 'echoes: a double hairline', cites: 'cites: chevrons towards what is cited', recalls: 'recalls: long dashes', drafts: 'drafts: dash and dot', inferred: 'inferred: dotted by confidence', bridges: 'bridges: a meteor, thin at the source' };
+const KIND_GLOSS = { contains: 'contains: a heavy rule', wrote: 'wrote: a beaded rule', annotates: 'annotates: ticked, like a ruled margin', echoes: 'echoes: a double hairline', cites: 'cites: chevrons towards what is cited', recalls: 'recalls: long dashes', drafts: 'drafts: dash and dot', inferred: 'inferred: dotted by confidence', bridges: 'bridges: a meteor, thin at the source', links: 'links: a direct tie between notes' };
 function kindSVG(kind, conf = 1, w = 44, col = 'var(--ink2)', h = 10) {
   const y = h / 2; let s = '';
   const L = (sw, extra = '') => `<line x1="1" y1="${y}" x2="${w - 1}" y2="${y}" stroke="${col}" stroke-width="${sw}" ${extra}/>`;
@@ -791,7 +791,7 @@ function kindSVG(kind, conf = 1, w = 44, col = 'var(--ink2)', h = 10) {
   return `<svg class="ks" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${s}</svg>`;
 }
 const PROV_NAME = ['the book’s', 'yours', 'Claude’s', 'Codex’s', 'Antigravity’s'];
-const KIND_VERB = { contains: 'contains', wrote: 'wrote', annotates: 'annotates', echoes: 'echoes', cites: 'cites', recalls: 'recalls', drafts: 'drafts', inferred: 'inferred', bridges: 'bridges' };
+const KIND_VERB = { contains: 'contains', wrote: 'wrote', annotates: 'annotates', echoes: 'echoes', cites: 'cites', recalls: 'recalls', drafts: 'drafts', inferred: 'inferred', bridges: 'bridges', links: 'links' };
 function realKindLabel(i) {
   const nd = g.nodes[i];
   if (nd.ref && A.typeOf) {
@@ -1075,7 +1075,7 @@ $('honesty').textContent = HONESTY;
   if (cmTgt) cmTgt.textContent = (sky.pole >= 0 && clusterName[sky.pole]) ? clusterName[sky.pole] : '—';
 }
 {
-  const KS = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges'];
+  const KS = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
   $('lg-kinds').innerHTML = KS.map((k) => `<div class="lg-row">${kindSVG(k, k === 'inferred' ? 0.7 : 1, 120, 'var(--ink)', 14)}<span>${KIND_GLOSS[k]}${k === 'inferred' ? '; the fainter and sparser, the less sure the agent was' : ''}</span></div>`).join('');
 }
 const legendBtn = $('legend-btn');
@@ -3153,7 +3153,7 @@ function drawSeal(agent, x, y, r, al = 1) {
   else { ctx.fillStyle = agentCss(agent, 1); ctx.font = `${Math.round(r * 1.2)}px "IM Fell English SC"`; const s = AGENTS[agent].short[0]; ctx.fillText(s, x - measure(ctx.font, s) / 2, y + r * 0.42); }
   ctx.restore();
 }
-const KIND_DASH = { contains: [], wrote: [1.2, 3.2], annotates: [2.5, 2.5], echoes: [7, 2, 1, 2], cites: [9, 3.5], recalls: [14, 6], drafts: [9, 3, 2, 3], inferred: [1, 4.5], bridges: [3, 3] };
+const KIND_DASH = { contains: [], wrote: [1.2, 3.2], annotates: [2.5, 2.5], echoes: [7, 2, 1, 2], cites: [9, 3.5], recalls: [14, 6], drafts: [9, 3, 2, 3], inferred: [1, 4.5], bridges: [3, 3], links: [6, 2] };
 function closedSmooth(P) {
   const out = []; const m = P.length;
   for (let i = 0; i < m; i++) {

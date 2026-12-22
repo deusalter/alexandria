@@ -10,6 +10,8 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 import { startServer } from '../server/index.mjs';
+import { saveDiscovery, updateDiscovery } from '../server/connections/store.mjs';
+import { buildRealGraph } from '../server/graph-real.mjs';
 import { seedNotesGraphFixture } from './helpers/notes-graph-fixture.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
@@ -133,16 +135,84 @@ async function run() {
       assert.equal(grpNotes.length, 9, `Expected all 9 Navigation notes in folder drill-down, got ${grpNotes.length}`);
       assert.equal(grp.left.notes, 0);
 
-      // GET /api/links?ref=note:... returns explicit links and quotes
+      // GET /api/links?ref=note:... returns explicit links and quotes with human-readable titles in why
       const lnkRes = await fetch(`${base}/api/links?ref=${encodeURIComponent(sampleNoteId)}`, { headers: auth });
       assert.equal(lnkRes.status, 200);
       const links = await lnkRes.json();
-      assert.ok(links.some((l) => l.kind === 'links' && l.here.ref === sampleNoteId && l.here.quote.length > 0), 'Expected explicit wikilinks with quotes from /api/links');
+      const wl = links.find((l) => l.kind === 'links' && l.here.ref === sampleNoteId && l.here.quote.length > 0);
+      assert.ok(wl, 'Expected explicit wikilinks with quotes from /api/links');
+      assert.ok(!wl.why.includes('note:'), `Expected human-readable note title in why, got: ${wl.why}`);
+
+      // Discovery save & dismiss must immediately invalidate /api/corpus.js?mode=graph in-memory cache
+      const evalGraphScript = async () => {
+        const res = await fetch(`${base}/api/corpus.js?mode=graph`, { headers: auth });
+        assert.equal(res.status, 200);
+        const script = await res.text();
+        const sandbox = {};
+        vm.runInNewContext(script, sandbox);
+        return sandbox.ALEXANDRIA;
+      };
+      const A0 = await evalGraphScript();
+      const chA = A0.texts.find((t) => t && t.workId);
+      const chB = A0.texts.find((t) => t && t.workId && chA && t.workId !== chA.workId);
+      assert.ok(chA && chB, 'Expected chapters from two works for discovery test');
+      const disc = {
+        id: 'disc-graph-cache-test',
+        status: 'new',
+        agent: 'claude',
+        title: 'Test sea bridge',
+        thesis: 'Two chapters linked by a test discovery.',
+        nodes: [{ ref: chA.id }, { ref: chB.id }],
+        edges: [{ src: chA.id, tgt: chB.id, kind: 'bridges', why: 'Test discovery bridge' }],
+      };
+      const savedDisc = await saveDiscovery(tmpFixture, disc);
+      const A1 = await evalGraphScript();
+      assert.ok(A1.discoveries.some((d) => d.id === savedDisc.id && d.status === 'new'), 'mode=graph script must include newly saved discovery immediately');
+      assert.ok(A1.makeGraph().edges.some((e) => e.discovery === savedDisc.id), 'mode=graph embedded graph must include newly saved discovery edges');
+
+      await updateDiscovery(tmpFixture, savedDisc.id, (d) => ({ ...d, status: 'dismissed' }));
+      const A2 = await evalGraphScript();
+      assert.ok(!A2.makeGraph().edges.some((e) => e.discovery === savedDisc.id), 'mode=graph embedded graph must drop dismissed discovery immediately');
+
+      // Non-Latin folder names must keep distinct stable cluster ids and positions when folder sizes change
+      const mkNotes = (counts) => {
+        const out = [];
+        for (const [folder, n] of counts) {
+          for (let i = 1; i <= n; i++) {
+            out.push({ id: `note:${folder}/n${i}.md`, relPath: `${folder}/n${i}.md`, folder, title: `${folder} ${i}`, updated: '2026-01-01' });
+          }
+        }
+        return out;
+      };
+      const gNL1 = buildRealGraph({ works: [], texts: [], annotations: [], manuscripts: [], memories: [], agents: [], summons: [], linkedNotes: mkNotes([['日記', 8], ['読書', 6], ['研究', 4]]), noteLinks: [] });
+      const pos1 = new Map(gNL1.clusters.map((c) => [c.name, { id: c.id, x: c.x, y: c.y }]));
+      const prevPos = { clusters: new Map(gNL1.clusters.map((c) => [c.id, { x: c.x, y: c.y }])), nodes: new Map() };
+      const gNL2 = buildRealGraph({ works: [], texts: [], annotations: [], manuscripts: [], memories: [], agents: [], summons: [], linkedNotes: mkNotes([['日記', 8], ['読書', 6], ['研究', 10]]), noteLinks: [] }, { prevPositions: prevPos });
+      for (const c of gNL2.clusters) {
+        const before = pos1.get(c.name);
+        assert.ok(before, `Missing previous non-Latin folder ${c.name}`);
+        assert.equal(c.id, before.id, `Non-Latin folder ${c.name} changed cluster id from ${before.id} to ${c.id}`);
+        assert.equal(c.x, before.x, `Non-Latin folder ${c.name} moved x position`);
+        assert.equal(c.y, before.y, `Non-Latin folder ${c.name} moved y position`);
+      }
+
+      // All graph drawings that maintain edge-kind tables must include 'links'
+      for (const rel of [
+        'ui/graphs/murmuration/js/main.js',
+        'ui/graphs/celestial/js/layout.js',
+        'ui/graphs/planet/js/layout.js',
+        'ui/graphs/cloisonne/js/build.js',
+      ]) {
+        const src = await fs.readFile(path.join(APP_DIR, rel), 'utf8');
+        assert.ok(src.includes('links'), `Expected ${rel} to include the 'links' edge kind`);
+      }
 
       await srv.close();
       srv = null;
       await fs.rm(tmpFixture, { recursive: true, force: false });
     });
+
+    if (srv) { await srv.close().catch(() => {}); srv = null; }
 
     // 2. Scale test: 16 folders + 3,000 linked notes + 45 books -> <= 12 folder clusters, <= 36 total,
     // <= 6,000 nodes, no folder disappears, left.notes > 0, and ?notesOffset=&notesLimit= pages the rest

@@ -1555,17 +1555,23 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
     try {
       const nlRows = idx.db
         .prepare(
-          `SELECT src_id, target_id, alias, line FROM note_links
-           WHERE status = 'resolved' AND target_id IS NOT NULL AND (src_id = ? OR target_id = ?)`
+          `SELECT l.src_id, l.target_id, l.alias, l.line,
+                  sn.title AS src_title, tn.title AS target_title
+           FROM note_links l
+           LEFT JOIN linked_notes sn ON sn.id = l.src_id
+           LEFT JOIN linked_notes tn ON tn.id = l.target_id
+           WHERE l.status = 'resolved' AND l.target_id IS NOT NULL AND (l.src_id = ? OR l.target_id = ?)`
         )
         .all(targetRef, targetRef);
       for (const r of nlRows) {
         if (!r.src_id || !r.target_id || r.src_id === r.target_id) continue;
         const isOut = r.src_id === targetRef;
+        const srcLabel = r.src_title || r.src_id;
+        const tgtLabel = r.alias || r.target_title || r.target_id;
         rawLinks.push({
           id: `nlink:${r.src_id}:${r.target_id}`,
           kind: 'links',
-          why: isOut ? `Links to ${r.alias || r.target_id}` : `Linked from ${r.src_id}`,
+          why: isOut ? `Links to ${tgtLabel}` : `Linked from ${srcLabel}`,
           provenance: 'human',
           discovery: false,
           priority: 3,
