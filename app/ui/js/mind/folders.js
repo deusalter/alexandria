@@ -126,7 +126,9 @@ export function column(P) {
         P.find,
         b('New', () => newNote(P), '', { title: 'New note (N)' }),
       );
-  P.col.append(top, list, h('div', { class: 'nc-foot' }, h('a', { class: 'mbt', href: HOME + '/movein' }, 'Move in'), h('a', { class: 'mbt', href: HOME + '/templates' }, 'Templates'), h('a', { class: 'mbt', href: HOME + '/trash' }, 'Trash')));
+  const here = (state.route.arg || '').split('/')[0],
+    foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
+  P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('movein', 'Move in'), foot('templates', 'Templates'), foot('trash', 'Trash')));
   const entry = n =>
     h(
       'a',

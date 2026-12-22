@@ -389,8 +389,8 @@ function inBook(a, alone) {
   return row;
 }
 
-/** What can be done with a day of yours: its weekday is the button. A second entry of a day has one that shows
-    when you are on it. */
+/** What can be done with a day of yours: its weekday is the button. A second entry of a day has no weekday, and
+    shows a mark when you are on it. */
 function dayMenu(row, id, weekday) {
   const copy = () =>
     opened(id).then(
@@ -410,7 +410,7 @@ function dayMenu(row, id, weekday) {
     { label: 'Use as a template', act: copy },
   ];
   const said = row.querySelector('.db-date > span'),
-    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': weekday + ', this day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, weekday);
+    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : '▾');
   if (said) said.replaceChildren(button);
   else row.firstChild.append(button);
 }
