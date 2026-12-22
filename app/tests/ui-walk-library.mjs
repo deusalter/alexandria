@@ -117,9 +117,9 @@ try {
   // 5. Find
   await runner.check('Library: / finds a book by its title', async () => {
     await pressShortcut(page, '/', { waitGuard: true });
-    const input = page.locator('#goto input'); await input.waitFor({ state: 'visible', timeout: 15000 });
+    const input = page.locator('#finder input'); await input.waitFor({ state: 'visible', timeout: 15000 });
     await input.fill('Almanac');
-    await page.waitForFunction(() => document.querySelector('#goto .go-item')?.textContent.includes('Almanac of Tides'), undefined, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('#finder .fi-hit')?.textContent.includes('Almanac of Tides'), undefined, { timeout: 15000 });
     await page.keyboard.press('Escape');
   });
 
