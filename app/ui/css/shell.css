@@ -243,13 +243,13 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 /* the one graph frame: outside #main, so it lives on between visits */
 #graph-host { position: fixed; z-index: 0; visibility: hidden; pointer-events: none; background: var(--ground); overflow: hidden; }
 #graph-host.on { visibility: visible; pointer-events: auto; }
-#graph-host .graph-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; opacity: 0; transition: opacity .5s ease; }
+#graph-host .graph-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; opacity: 0; transition: opacity .2s ease; }
 #graph-host[data-state=ready] .graph-frame { opacity: 1; }
 #graph-host .graph-frame[hidden] { display: block; visibility: hidden; }
 /* With the hand open, the graph gives it room instead of lying under it. */
 html[data-surface=graph] body.hand-open .graph-stage { margin-right: 380px; }
 html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 272px; }
-.graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .5s ease; }
+.graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .2s ease; }
 #graph-host[data-state=ready] .graph-veil { opacity: 0; }
 .gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; animation: gv-breathe 3.2s ease-in-out infinite; }
 @keyframes gv-breathe { 50% { opacity: .14; } }
