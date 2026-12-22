@@ -70,7 +70,7 @@ function archiveKey(archiveDir) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-async function withHistoryLock(archiveDir, fn) {
+export async function withHistoryLock(archiveDir, fn) {
   const key = archiveKey(archiveDir);
   const prev = historyOpLocks.get(key) || Promise.resolve();
   let release;
@@ -430,7 +430,7 @@ async function storeHistoryObject(archiveDir, relPath, buf) {
   return { sha256, objRel, written: true };
 }
 
-async function readHistoryObject(archiveDir, objRel, expectedSha256 = null) {
+export async function readHistoryObject(archiveDir, objRel, expectedSha256 = null) {
   if (!objRel || typeof objRel !== 'string' || hasPathTraversal(objRel)) return null;
   const objAbs = safeResolve(historyObjectsDir(archiveDir), ...objRel.split('/'));
   const buf = await safeReadBuf(objAbs);
@@ -443,7 +443,7 @@ async function readHistoryObject(archiveDir, objRel, expectedSha256 = null) {
  * Collect every tracked user-authored archive file, plus `books/<id>/meta.json` and
  * reference-only `books/<id>/source.<ext>` entries (EPUBs/PDFs are hashed by path and never copied).
  */
-async function collectTrackedArchiveFiles(archiveDir) {
+export async function collectTrackedArchiveFiles(archiveDir) {
   const base = path.resolve(archiveDir);
   const found = [];
 
@@ -498,7 +498,7 @@ async function collectTrackedArchiveFiles(archiveDir) {
   return found;
 }
 
-function assertValidSnapshotId(id) {
+export function assertValidSnapshotId(id) {
   if (
     typeof id !== 'string' ||
     !/^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[a-z0-9][a-z0-9_-]{0,40}|T[0-9]{2}-[0-9]{2}-[0-9]{2}Z(?:-[a-z0-9_-]{1,40})?)?$/i.test(id)
