@@ -6,6 +6,8 @@
 .mn-day { margin: 0; font: var(--title-style) var(--title-weight) var(--t-4)/var(--l-4) var(--f-display); }
 .mn-it { display: block; position: relative; color: inherit; text-decoration: none; }
 :where(.mn-it, .mn-text, .mn-end, .mn-thought) > span, .mn-p { display: block; }
+/* Everything stands on the bare ground here, so it is all in the ground's ink; the face says whose it is. */
+.morning .mn-words:not(.voice) { color: var(--ground-ink); }
 .mn-words.mk-you, .mn-writing .mn-words, .mn-writing .mn-before { font-family: var(--f-you); } .mn-words.mk-book { font-family: var(--f-text); }
 .mn-words { white-space: pre-line; text-wrap: pretty; } .mn-before { color: var(--ground-soft); }
 .mn-p + .mn-p { text-indent: 1.4em; }
@@ -52,3 +54,5 @@
 /* The theme's own drawing of the book, on a shelf larger than this, brought down to it by the script. */
 .mn-plate { position: relative; overflow: hidden; visibility: hidden; } .mn-plate.is-set { visibility: visible; }
 .mn-plate > .page { position: absolute; left: 0; top: 0; width: max(170%, calc(560 * var(--u))); height: max(170%, calc(700 * var(--u))); transform-origin: 0 0; background: none; }
+/* Its name stands beside it here, so the theme's own is left out where the picture can do without. */
+.mn-plate [role=option]:has(> [data-picture]) > :not([data-picture]) { visibility: hidden; }
