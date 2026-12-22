@@ -160,6 +160,15 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('.db-day.found .md-box').first().click();
     await file('2025-03-04-the-estuary.md', t => t === HEAD + BODY.replace('The ferry', 'Again: The ferry').replace('[ ]', '[x]'));
+    // The room at its end, with nothing left in it, is no change.
+    const whole = read('2025-03-04-the-estuary.md');
+    await page.click('.db-day.found .sheet-end');
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.type('x');
+    await page.keyboard.press('Backspace');
+    await page.waitForTimeout(1000);
+    must(read('2025-03-04-the-estuary.md') === whole, 'a line was added to it');
+    await page.keyboard.press('Escape');
   });
 
   await runner.check('a day changed somewhere else is kept, and so is what you wrote', async () => {
