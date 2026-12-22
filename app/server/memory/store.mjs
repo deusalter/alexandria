@@ -959,8 +959,9 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
       reply = { text, date: today, ...(replyStance ? { stance: replyStance } : {}) };
       existingReplies.push({ text, date: today, at: nowIso, ...(replyStance ? { stance: replyStance } : {}) });
     } else if (rawStance === 'right' || rawStance === 'not-so') {
+      // Prior replies remain preserved in existingReplies[]; active reply carries the new stance cleanly.
       reply = {
-        text: prevHydrated.reply?.text || '',
+        text: '',
         date: today,
         stance: rawStance,
       };

@@ -39,6 +39,22 @@ function parseBoolParam(val) {
   return val === '1' || val === 'true' || val === 'yes';
 }
 
+async function readOptionalJsonBody(req, readRawBody, httpError) {
+  const buf = await readRawBody(req);
+  const text = buf.toString('utf8').trim();
+  if (!text) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw httpError(400, 'Invalid JSON in request body.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw httpError(400, 'Request body must be a JSON object.');
+  }
+  return parsed;
+}
+
 export const routes = [
   // ---------- Agent discovery & MCP setup ----------
   {
@@ -128,9 +144,9 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/conversations/:id/crux',
-    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
-      const body = await readJsonBody(req);
-      const resCrux = await computeCrux(archiveDir, params.id, { agent: body?.agent || null });
+    async handler(req, res, { archiveDir, params, readRawBody, sendJson, httpError }) {
+      const body = await readOptionalJsonBody(req, readRawBody, httpError);
+      const resCrux = await computeCrux(archiveDir, params.id, { agent: body.agent || null });
       sendJson(res, 200, { crux: resCrux.crux, conversation: resCrux.thread });
     },
   },
@@ -285,11 +301,11 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/agent-memory/:id/restore',
-    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
-      const body = await readJsonBody(req);
+    async handler(req, res, { archiveDir, params, readRawBody, sendJson, httpError }) {
+      const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const item = await restoreMemoryEntry(archiveDir, params.id, {
-        clearReply: Boolean(body?.clearReply),
-        note: typeof body?.note === 'string' ? body.note : '',
+        clearReply: Boolean(body.clearReply),
+        note: typeof body.note === 'string' ? body.note : '',
       });
       const [enriched] = await enrichMemoryEvidenceTitles(archiveDir, [item]);
       sendJson(res, 200, { item: enriched });
@@ -344,11 +360,11 @@ export const routes = [
   {
     method: 'DELETE',
     path: '/api/privacy/exclusions',
-    async handler(req, res, { archiveDir, query, readJsonBody, sendJson, httpError }) {
-      const body = await readJsonBody(req).catch(() => ({}));
-      const ref = (query.get('ref') || (typeof body?.ref === 'string' ? body.ref : '')).trim();
+    async handler(req, res, { archiveDir, query, readRawBody, sendJson, httpError }) {
+      const body = await readOptionalJsonBody(req, readRawBody, httpError);
+      const ref = (query.get('ref') || (typeof body.ref === 'string' ? body.ref : '')).trim();
       if (!ref) throw httpError(400, 'ref is required.');
-      const exclusions = body?.allow === true || parseBoolParam(query.get('allow'))
+      const exclusions = body.allow === true || parseBoolParam(query.get('allow'))
         ? await setAllowance(archiveDir, ref, false)
         : await setExclusion(archiveDir, ref, false);
       sendJson(res, 200, { exclusions });
@@ -357,9 +373,12 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/privacy/preview',
-    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
       const body = await readJsonBody(req);
-      const preview = await previewConversationOutbound(archiveDir, body || {});
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw httpError(400, 'Request body must be a JSON object.');
+      }
+      const preview = await previewConversationOutbound(archiveDir, body);
       sendJson(res, 200, preview);
     },
   },

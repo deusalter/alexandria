@@ -194,6 +194,25 @@ async function main() {
       assert.equal(contested.reply.text, verbatim);
       assert.equal(contested.reply.stance, 'not-so');
 
+      // Re-confirming with "right" and empty text clears active contested text while keeping prior reply in replies[]
+      const reRightResp = await fetch(`${base}/api/agent-memory/${created.id}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stance: 'right', text: '' }),
+      });
+      assert.equal(reRightResp.status, 200);
+      const reConfirmed = (await reRightResp.json()).item;
+      assert.equal(reConfirmed.reply.stance, 'right');
+      assert.equal(reConfirmed.reply.text, '');
+      assert.ok(reConfirmed.replies.some((r) => r.text === verbatim), 'Prior reply must remain preserved in replies[]');
+
+      // Re-apply verbatim contested reply before testing delete + Undo restore
+      await fetch(`${base}/api/agent-memory/${created.id}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stance: 'not-so', text: verbatim }),
+      });
+
       // DELETE moves to archive trash and returns { trashed: { id } }
       const delResp = await fetch(`${base}/api/agent-memory/${created.id}`, { method: 'DELETE' });
       assert.equal(delResp.status, 200);
@@ -211,6 +230,10 @@ async function main() {
       const restored = (await undoResp.json()).item;
       assert.equal(restored.id, created.id);
       assert.equal(restored.reply.text, verbatim);
+
+      // POST /api/agent-memory/:id/restore accepts an empty body cleanly
+      const emptyRestoreResp = await fetch(`${base}/api/agent-memory/${created.id}/restore`, { method: 'POST' });
+      assert.equal(emptyRestoreResp.status, 200);
 
       // Withdrawn entry is omitted from default GET /api/agent-memory
       const wdResp = await fetch(`${base}/api/agent-memory/${created.id}`, {
