@@ -141,12 +141,37 @@ export function makeNotes(o) {
     if (entry.failed || dead) return false;
     const target = flow().pageOf?.(entry.kept.textId) || entry.page;
     const mounted = !!(target && target.col?.isConnected);
+    if (entry.trash && entry.id) {
+      let annotation;
+      try {
+        ({ annotation } = await ctx.api('POST', '/api/annotations/' + encodeURIComponent(entry.id) + '/restore', { trash: entry.trash, ...(entry.workId ? { workId: entry.workId } : {}) }));
+        if (entry.note && (annotation.note || '') !== entry.note) {
+          const patched = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note: entry.note, kind: 'note', ...(annotation.rev ? { rev: annotation.rev } : {}) });
+          annotation = patched.annotation || { ...annotation, note: entry.note, kind: 'note' };
+        }
+      } catch {
+        entry.done = false;
+        removed.push(entry);
+        o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) });
+        return false;
+      }
+      ctx.remember?.('add', annotation);
+      if (mounted) {
+        const back = { id: annotation.id, block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: annotation.quote || entry.kept.quote, kind: annotation.kind, note: annotation.note || '', date: annotation.date, rev: annotation.rev || null };
+        add(target, back);
+        if (back.note) flow().add(target, 'right', item(target, back));
+        flow().settle(target);
+      }
+      return true;
+    }
     entry.restoreId ||= 'undo-' + fresh();
-    const back = { id: entry.restoreId, draft: true, note: '', block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: entry.kept.quote, ...(entry.motifs ? { motifs: [...entry.motifs] } : {}), ...(entry.links ? { links: [...entry.links] } : {}) };
+    const back = { id: entry.restoreId, draft: true, note: '', block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: entry.kept.quote };
     if (mounted) add(target, back);
     try { await create(mounted ? target : { id: entry.kept.textId }, back, entry.note); } catch {
       if (mounted) discard(target, back);
-      o.say('It could not be brought back.', { word: 'Try again', fn: () => { entry.done = false; return restore(entry); } });
+      entry.done = false;
+      removed.push(entry);
+      o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) });
       return false;
     }
     if (mounted) { if (entry.note) flow().add(target, 'right', item(target, back)); flow().settle(target); }
@@ -162,18 +187,17 @@ export function makeNotes(o) {
     const live = m._words ? m._words.innerText.replace(/\n$/, '') : null;
     const note = live !== null && live.trim() ? live : (m.note || '');
     const kept = { ...text(m), textId: page.id };
-    const motifs = Array.isArray(m.motifs) && m.motifs.length ? [...m.motifs] : null;
-    const links = Array.isArray(m.links) && m.links.length ? [...m.links] : null;
     const had = !m.draft || !!note.trim();
     m.gone = true; discard(page, m); page.col.focus({ preventScroll: true });
-    const entry = had ? { page, kept, note, motifs, links, done: false, failed: false, pending: null } : null;
+    const entry = had ? { page, kept, note, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
     if (entry) removed.push(entry);
     const job = (async () => {
       try {
         await (m.chain || null);
         if (!m.draft) {
           const delUrl = m.rev ? `${url(m)}?rev=${encodeURIComponent(m.rev)}` : url(m);
-          await ctx.api('DELETE', delUrl);
+          const res = await ctx.api('DELETE', delUrl);
+          if (entry) { entry.id = m.id; entry.trash = res?.trash || null; entry.workId = res?.workId || null; }
           ctx.remember?.('remove', { id: m.id });
         }
       } catch (e) {

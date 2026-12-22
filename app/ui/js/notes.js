@@ -10,9 +10,13 @@ const put = res => { const a = res.annotation || res; putNote(a.id, a); return a
 /** Each of these writes to the archive, then shows it here. They fail with a sentence that can be shown. */
 export const addNote = fields => api('POST', '/api/annotations', fields).then(put);
 export const changeNote = (id, fields) => api('PATCH', url(id), fields).then(put);
-export const removeNote = (id, rev) => api('DELETE', url(id) + (rev ? '?rev=' + encodeURIComponent(rev) : '')).then(() => putNote(id, null));
+export const removeNote = (id, rev) => api('DELETE', url(id) + (rev ? '?rev=' + encodeURIComponent(rev) : '')).then(res => { putNote(id, null); return res; });
+export const restoreNote = (id, fields) => api('POST', url(id) + '/restore', fields).then(put);
 
 const removedNotes = [];
+window.addEventListener('hashchange', () => {
+  if (!location.hash.startsWith('#human-memory')) removedNotes.length = 0;
+});
 
 async function restoreRemoved(entry) {
   if (!entry || entry.restored) return false;
@@ -21,9 +25,13 @@ async function restoreRemoved(entry) {
   if (idx >= 0) removedNotes.splice(idx, 1);
   const t = document.getElementById('toast');
   if (t) t.hidden = true;
-  entry.key ||= 'undo-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
   try {
-    await addNote({ ...entry.kept, key: entry.key });
+    if (entry.trash && entry.id) {
+      await restoreNote(entry.id, { trash: entry.trash, ...(entry.workId ? { workId: entry.workId } : {}) });
+    } else {
+      entry.key ||= 'undo-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+      await addNote({ ...entry.kept, key: entry.key });
+    }
     entry.done?.();
     return true;
   } catch (e) {
@@ -115,21 +123,20 @@ export function noteActions(a, row, done) {
   });
   const del = noteButton('Delete', () => {
     row.append(error);
-    const kept = {
-      ...(a.workId ? { workId: a.workId } : {}),
-      ...(a.textId ? { textId: a.textId } : {}),
-      ...(a.target ? { block: a.target } : {}),
-      ...(typeof a.start === 'number' ? { start: a.start } : {}),
-      ...(typeof a.end === 'number' ? { end: a.end } : {}),
-      quote: a.quote ?? '',
-      kind: a.kind || (a.note ? 'note' : 'mark'),
-      note: a.note || '',
-      ...(Array.isArray(a.motifs) && a.motifs.length ? { motifs: [...a.motifs] } : {}),
-      ...(Array.isArray(a.links) && a.links.length ? { links: [...a.links] } : {}),
-    };
     whileBusy({ button: del, doing: 'Removing…', controls: [edit, del], error, changed: () => {} }, async () => {
-      await removeNote(a.id, a.rev);
-      const entry = { kept, done, restored: false };
+      let res;
+      try {
+        res = await removeNote(a.id, a.rev);
+      } catch (e) {
+        if (e && e.status === 409 && e.data?.annotation) {
+          putNote(a.id, e.data.annotation);
+          done();
+          toast('This note changed elsewhere. The newer version is shown.');
+          return;
+        }
+        throw e;
+      }
+      const entry = { id: a.id, trash: res?.trash || null, workId: res?.workId || a.workId || null, done, restored: false };
       removedNotes.push(entry);
       done();
       sayUndo(a.note ? 'Note removed.' : 'Mark removed.', () => restoreRemoved(entry));

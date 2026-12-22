@@ -55,7 +55,7 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
   () => check('a note from another day can be removed and brought back, whole', async () => {
     let p = await open(13); const w = await words(p, 13); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Bring me back'); await p.keyboard.press('Escape'); await until(() => kept(13).length === 1, 'kept'); await p.reload(); const n = p.locator('.book[data-text="t-moby-dick-13"] .note'); await n.waitFor();
     // The button is there while the pointer is on the note, and a late face can still move the note from under it.
-    for (let i = 0; i < 12; i++) { await n.hover(); if (await n.getByRole('button', { name: 'Remove' }).click({ timeout: 700 }).then(() => true, () => false)) break; } await until(() => kept(13).length === 0, 'removed'); await p.route('**/api/annotations', (r) => r.abort()); await p.click('.read-status >> text=Undo'); await p.waitForSelector('.saying .read-status >> text=could not be brought back'); await p.unroute('**/api/annotations');
+    for (let i = 0; i < 12; i++) { await n.hover(); if (await n.getByRole('button', { name: 'Remove' }).click({ timeout: 700 }).then(() => true, () => false)) break; } await until(() => kept(13).length === 0, 'removed'); await p.route('**/api/annotations/**', (r) => r.abort()); await p.click('.read-status >> text=Undo'); await p.waitForSelector('.saying .read-status >> text=could not be brought back'); await p.unroute('**/api/annotations/**');
     await p.click('.read-status >> text=Try again'); await until(() => kept(13).length === 1, 'back'); equal([kept(13)[0].quote, kept(13)[0].note], [w, 'Bring me back']); await n.waitFor();
   }),
   () => check('leaving the book in the middle of a word saves the whole of it, once', async () => {
@@ -68,7 +68,21 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
   }),
   () => check('Delete on a book note in Notes and daybook offers Undo and Ctrl+Z, restoring its words and place', async () => {
     const p = await open(6);
-    // 1. In the daybook (#human-memory): Delete -> Undo button brings it back
+    // Seed rich metadata (older date, motifs, links, custom field) + a work-level non-paragraph note directly on disk
+    const jsonlPath = path.join(first.dir, 'notes', 'w-moby-dick.jsonl');
+    const rawLines = fs.readFileSync(jsonlPath, 'utf8').trim().split('\n').filter(Boolean);
+    const origObj = JSON.parse(rawLines.find((l) => JSON.parse(l).target === B(6)));
+    const richObj = { ...origObj, date: '2024-03-10', motifs: ['whale', 'compass'], links: ['w-moby-dick'], author: 'reader-self' };
+    const workObj = { id: 'a-work-level', workId: 'w-moby-dick', target: 'w-moby-dick', quote: '', kind: 'note', note: 'Whole book reflection', date: '2024-03-11', author: 'reader-self' };
+    const richLine = JSON.stringify(richObj);
+    const workLine = JSON.stringify(workObj);
+    const updatedLines = rawLines.map((l) => (JSON.parse(l).id === origObj.id ? richLine : l));
+    updatedLines.push(workLine);
+    fs.writeFileSync(jsonlPath, updatedLines.join('\n') + '\n', 'utf8');
+    await p.reload();
+    const readRawLines = () => fs.readFileSync(jsonlPath, 'utf8').trim().split('\n').filter(Boolean);
+
+    // 1. In the daybook (#human-memory): Delete -> Undo button restores the exact original JSONL line (same id, date, motifs, links, author)
     await p.evaluate(() => AX.go('#human-memory'));
     await p.waitForSelector('.page.nts');
     const dayRow = p.locator('.db-note', { hasText: 'First line' }).first();
@@ -77,18 +91,18 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     await until(() => kept(6).length === 0, 'deleted from daybook');
     await p.waitForSelector('#toast >> text=Undo');
     await p.click('#toast >> text=Undo');
-    await until(() => kept(6).some((a) => a.note.startsWith('First line')), 'restored from daybook Undo');
+    await until(() => readRawLines().includes(richLine), 'restored exact original line from daybook Undo');
     await p.locator('.db-note', { hasText: 'First line' }).first().waitFor();
-    // 2. In book notes (#human-memory/notes/w-moby-dick): Delete -> Ctrl+Z brings it back
+    // 2. In book notes (#human-memory/notes/w-moby-dick): Delete -> Ctrl+Z restores a non-paragraph work-level note without corrupting target
     await p.evaluate(() => AX.go('#human-memory/notes/w-moby-dick'));
-    const bookRow = p.locator('.db-note', { hasText: 'First line' }).first();
-    await bookRow.waitFor();
-    await bookRow.getByRole('button', { name: 'Delete' }).click();
-    await until(() => kept(6).length === 0, 'deleted from book notes');
+    const workRow = p.locator('.db-note', { hasText: 'Whole book reflection' }).first();
+    await workRow.waitFor();
+    await workRow.getByRole('button', { name: 'Delete' }).click();
+    await until(() => !readRawLines().some((l) => JSON.parse(l).id === 'a-work-level'), 'work-level note deleted');
     await p.waitForSelector('#toast >> text=Undo');
     await p.keyboard.press('Control+z');
-    await until(() => kept(6).some((a) => a.note.startsWith('First line')), 'restored by Ctrl+Z in Notes');
-    await p.locator('.db-note', { hasText: 'First line' }).first().waitFor();
+    await until(() => readRawLines().includes(workLine), 'work-level note restored byte-for-byte by Ctrl+Z with target intact');
+    await p.locator('.db-note', { hasText: 'Whole book reflection' }).first().waitFor();
   }),
 ]), lane(second, ({ check, open, kept }) => [
   () => check('M marks the selected words; pressing the mark offers to remove it; undo brings it back', async () => {
@@ -135,6 +149,15 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     equal(kept(15)[0].quote, w15, 'mark restored at same quote');
     await p.waitForSelector('.book[data-text="t-moby-dick-15"] .nt >> text=Immediate remove words.');
 
+    // Enrich the saved Chapter 15 JSONL line with older date, motifs, links, and custom author, reload, then Remove -> Ctrl+Z
+    const secondJsonl = path.join(second.dir, 'notes', 'w-moby-dick.jsonl');
+    const secLines = fs.readFileSync(secondJsonl, 'utf8').trim().split('\n').filter(Boolean);
+    const ch15Orig = JSON.parse(secLines.find((l) => JSON.parse(l).target === B(15)));
+    const ch15RichLine = JSON.stringify({ ...ch15Orig, date: '2024-02-14', motifs: ['lantern'], links: ['w-moby-dick'], author: 'reader-self' });
+    fs.writeFileSync(secondJsonl, secLines.map((l) => (JSON.parse(l).id === ch15Orig.id ? ch15RichLine : l)).join('\n') + '\n', 'utf8');
+    await p.reload();
+    await p.waitForSelector('.book[data-text="t-moby-dick-15"] .nt >> text=Immediate remove words.');
+
     // Remove the saved Chapter 15 note -> removed line goes to .trash/ even while Chapter 14 note remains
     const beforeTrash = new Set(trashFiles());
     const n15 = p.locator('.book[data-text="t-moby-dick-15"] .note');
@@ -144,9 +167,9 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     const addedTrash = trashFiles().filter((f) => !beforeTrash.has(f));
     ok(addedTrash.some((f) => fs.readFileSync(path.join(second.dir, '.trash', f), 'utf8').includes('Immediate remove words.')), 'removed line backed up in .trash/');
 
-    // Ctrl+Z right after removal brings Chapter 15 note back AND leaves off-screen Chapter 14 note untouched
+    // Ctrl+Z right after removal brings Chapter 15 note back byte-for-byte (same id, date, motifs, links, author) AND leaves off-screen Chapter 14 note untouched
     await p.keyboard.press('Control+z');
-    await until(() => kept(15)[0]?.note === 'Immediate remove words.', 'Ctrl+Z restored ch15 note');
+    await until(() => fs.readFileSync(secondJsonl, 'utf8').trim().split('\n').includes(ch15RichLine), 'Ctrl+Z restored exact original ch15 JSONL line');
     await p.waitForSelector('.book[data-text="t-moby-dick-15"] .nt >> text=Immediate remove words.');
     equal(kept(14)[0]?.note, 'Chapter fourteen kept intact.', 'off-screen ch14 note untouched after Ctrl+Z restore');
     // A second Ctrl+Z with nothing left to restore must still never touch either note

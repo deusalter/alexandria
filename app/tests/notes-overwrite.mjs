@@ -185,6 +185,8 @@ try {
       `/api/annotations/${second.json.annotation.id}?rev=${encodeURIComponent(second.json.annotation.rev)}`
     );
     assert.equal(confirmedDel.status, 200);
+    assert.ok(confirmedDel.json.trash, 'DELETE must return trash filename for exact Undo restore');
+    assert.equal(confirmedDel.json.workId, 'w-harbour');
     const trashAfterConfirmedDel = await listTrash(tmpArchive);
     const addedConfirmedDelTrash = trashAfterConfirmedDel.filter((f) => !trashBeforeConfirmedDel.includes(f));
     assert.equal(addedConfirmedDelTrash.length, 1, 'Expected confirmed DELETE line backed up to .trash/');
@@ -202,6 +204,41 @@ try {
       `/api/annotations/${third.json.annotation.id}?rev=${encodeURIComponent(third.json.annotation.rev)}`
     );
     assert.equal(lastDel.status, 200);
+    assert.ok(lastDel.json.trash, 'Deleting last note must also return trash filename');
+
+    // Restoring from trash brings back the exact original line (id, date, motifs, links, extra fields, work-level target) and is idempotent
+    const richPath = path.join(tmpArchive, 'notes', 'w-harbour.jsonl');
+    const richRow = JSON.stringify({
+      id: 'a-rich',
+      workId: 'w-harbour',
+      target: 'w-harbour',
+      quote: 'Harbour overview',
+      kind: 'note',
+      note: 'Whole-book note with extras',
+      date: '2024-03-10',
+      motifs: ['tide', 'bell'],
+      links: ['w-harbour'],
+      author: 'archivist',
+    });
+    await fs.writeFile(richPath, richRow + '\n', 'utf8');
+    await notifyArchiveChanged(tmpArchive, ['notes']);
+    const delRich = await api(srv, 'DELETE', '/api/annotations/a-rich');
+    assert.equal(delRich.status, 200);
+    assert.ok(delRich.json.trash);
+    const restored1 = await api(srv, 'POST', '/api/annotations/a-rich/restore', { trash: delRich.json.trash, workId: delRich.json.workId });
+    assert.equal(restored1.status, 200);
+    assert.equal(restored1.json.annotation.id, 'a-rich');
+    assert.equal(restored1.json.annotation.target, 'w-harbour');
+    assert.equal(restored1.json.annotation.date, '2024-03-10');
+    assert.deepEqual(restored1.json.annotation.motifs, ['tide', 'bell']);
+    assert.deepEqual(restored1.json.annotation.links, ['w-harbour']);
+    assert.equal(restored1.json.annotation.author, 'archivist');
+    const restoredRaw = (await fs.readFile(richPath, 'utf8')).trim();
+    assert.equal(restoredRaw, richRow, 'Restored JSONL line must match original byte-for-byte');
+    // Second restore with the same trash reference is idempotent (no duplicate line)
+    const restored2 = await api(srv, 'POST', '/api/annotations/a-rich/restore', { trash: delRich.json.trash, workId: delRich.json.workId });
+    assert.equal(restored2.status, 200);
+    assert.equal((await fs.readFile(richPath, 'utf8')).trim().split('\n').filter(Boolean).length, 1);
 
     // Hand-written JSONL row missing target/kind/end gets identical rev from corpus GET and PATCH
     const handPath = path.join(tmpArchive, 'notes', 'w-harbour.jsonl');
