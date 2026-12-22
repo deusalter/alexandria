@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Count-based speed regression guard for `npm test`.
-// Asserts deterministic counts (requests, payload bytes, DOM nodes, rAF ticks) rather than
-// wall-clock seconds so an overloaded machine or CI runner never flakes on it.
+// Count- and task-budget speed regression guard for `npm test`.
+// Asserts deterministic counts (requests, uncompressed payload bytes, DOM nodes, rAF ticks)
+// and renderer-only task budgets (CDP TaskDuration) so a busy computer or CI runner stays green
+// while real regressions fail immediately.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,11 +15,16 @@ const tmpArchive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-speed-guard-'));
 let srv = null;
 let browser = null;
 
+const median = (vals) => {
+  const s = [...vals].sort((a, b) => a - b);
+  return s.length ? s[Math.floor(s.length / 2)] : 0;
+};
+
 try {
   await generateSyntheticArchive({
     archiveDir: tmpArchive,
     books: 20,
-    chapters: 4,
+    chapters: 8,
     notes: 30,
     manuscripts: 2,
     memories: 6,
@@ -32,31 +38,44 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const getTaskMs = async () => {
+    const { metrics } = await cdp.send('Performance.getMetrics');
+    return (metrics.find((m) => m.name === 'TaskDuration')?.value || 0) * 1000;
+  };
 
   const requests = [];
-  const responses = [];
+  let corpusBytes = 0;
+  const bodyReads = [];
   page.on('request', (req) => {
     const url = req.url();
     if (url.startsWith(srv.baseUrl)) requests.push(url.slice(srv.baseUrl.length));
   });
   page.on('response', (res) => {
     const url = res.url();
-    if (url.startsWith(srv.baseUrl)) {
-      responses.push({
-        path: url.slice(srv.baseUrl.length).split('?')[0],
-        bytes: Number(res.headers()['content-length'] || 0),
-        enc: res.headers()['content-encoding'] || '',
-      });
+    if (url.startsWith(srv.baseUrl) && url.slice(srv.baseUrl.length).split('?')[0] === '/api/corpus.js') {
+      bodyReads.push(
+        res
+          .body()
+          .then((buf) => {
+            corpusBytes = buf.length;
+          })
+          .catch(() => {})
+      );
     }
   });
 
+  const openTaskBefore = await getTaskMs();
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#library`, { waitUntil: 'load' });
   await page.waitForFunction(() => Boolean(document.querySelector('.page.library .lib-title')?.textContent?.trim()), null, {
     timeout: 15000,
   });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await Promise.all(bodyReads);
+  const openTaskMs = (await getTaskMs()) - openTaskBefore;
 
-  await runner.check('lean startup loads zero chapter blocks, zero graph, bounded requests and DOM nodes', async () => {
+  await runner.check('lean startup loads zero chapter blocks, zero graph, bounded requests, payload, DOM, and main-thread work', async () => {
     const startup = await page.evaluate(() => ({
       works: window.ALEXANDRIA.works.length,
       blocksLoaded: window.ALEXANDRIA.texts.filter((t) => Array.isArray(t.blocks) && t.blocks.length > 0).length,
@@ -66,82 +85,118 @@ try {
     assert.equal(startup.works, 20);
     assert.equal(startup.blocksLoaded, 0, 'lean startup must not embed chapter blocks');
     assert.equal(startup.graphOnDemand, true, 'lean startup must defer graph construction');
-    assert.ok(startup.domNodes < 1500, `Library DOM bloated: ${startup.domNodes} nodes (limit 1500)`);
+    assert.ok(startup.domNodes < 500, `Library DOM bloated: ${startup.domNodes} nodes (limit 500)`);
     // Master currently makes ~180 requests on a 20-book archive before lazy startup lands (#173).
     assert.ok(requests.length <= 200, `Open made ${requests.length} requests (limit 200)`);
+    assert.ok(openTaskMs < 1800, `Open blocked renderer main thread for ${Math.round(openTaskMs)} ms (limit 1800 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));
     assert.equal(textFetches.length, 0, `Open unexpectedly fetched chapters: ${textFetches.join(', ')}`);
 
-    const corpusRes = responses.find((r) => r.path === '/api/corpus.js');
-    assert.ok(corpusRes, 'expected /api/corpus.js response');
-    assert.ok(corpusRes.bytes < 120 * 1024, `lean corpus.js grew to ${Math.round(corpusRes.bytes / 1024)} KB (limit 120 KB)`);
+    assert.ok(corpusBytes > 0, 'expected non-empty /api/corpus.js response');
+    assert.ok(
+      corpusBytes < 220 * 1024,
+      `lean corpus.js grew to ${Math.round(corpusBytes / 1024)} KB uncompressed (limit 220 KB)`
+    );
   });
 
-  await runner.check('next chapter uses prefetched cache with zero blocking chapter fetches and bounded DOM', async () => {
+  await runner.check('next chapter prefetches neighbours and turns without blocking chapter fetches', async () => {
     const work = await page.evaluate(() => window.ALEXANDRIA.works[0].id);
     const chaptersRes = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(work)}/texts`, { headers: srv.headers });
     const { texts } = await chaptersRes.json();
-    assert.ok(texts.length >= 2, 'need at least 2 chapters');
+    assert.ok(texts.length >= 4, 'need at least 4 chapters');
 
+    // Open a middle chapter (chapter 2 of 8) so both neighbour prefetch (/api/texts?ids=)
+    // and bounded chapter fetching (<= 4 of 8 chapters) are genuinely exercised.
     const beforeOpen = requests.length;
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#reader/${encodeURIComponent(texts[0].id)}`, {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#reader/${encodeURIComponent(texts[1].id)}`, {
       waitUntil: 'load',
     });
     await page.waitForSelector('.book .blk, .page.reader .blk', { timeout: 15000 });
-    await page.waitForFunction((id) => Boolean(window.ALEXANDRIA.isTextLoaded(id)), texts[1].id, {
-      timeout: 6000,
-      polling: 20,
-    });
-
-    const openChapterFetches = requests.slice(beforeOpen).filter((r) => r.startsWith('/api/texts'));
-    assert.ok(openChapterFetches.length <= 4, `Opening one chapter fetched ${openChapterFetches.length} chapter endpoints (limit 4)`);
-
-    const beforeNext = requests.length;
-    const nextBtn = page.locator('.live-chap-nav button', { hasText: 'Next' });
-    if ((await nextBtn.count()) > 0) {
-      await nextBtn.click();
-    } else {
-      await page.keyboard.press(']');
-    }
     await page.waitForFunction(
-      (id) =>
-        (window.AX && window.AX.state && ((window.AX.state.page && window.AX.state.page.id === id) || (window.AX.state.route && window.AX.state.route.arg === id))) &&
-        Boolean(document.querySelector(`.book[data-text="${id}"] .blk, .page.reader .blk`)),
-      texts[1].id,
-      { timeout: 6000 }
+      ([prevId, nextId]) => Boolean(window.ALEXANDRIA.isTextLoaded(prevId) && window.ALEXANDRIA.isTextLoaded(nextId)),
+      [texts[0].id, texts[2].id],
+      { timeout: 6000, polling: 20 }
     );
-    const directFetchOfNext = requests
-      .slice(beforeNext)
-      .filter((r) => r.startsWith(`/api/texts/${encodeURIComponent(texts[1].id)}`));
-    assert.equal(directFetchOfNext.length, 0, 'Next chapter should already be prefetched');
+
+    const openReqs = requests.slice(beforeOpen);
+    const openChapterFetches = openReqs.filter((r) => r.startsWith('/api/texts'));
+    assert.ok(
+      openChapterFetches.length <= 4,
+      `Opening 1 chapter of an 8-chapter book made ${openChapterFetches.length} chapter fetches (limit 4)`
+    );
+    const prefetchCalls = openReqs.filter((r) => r.startsWith('/api/texts?ids='));
+    assert.ok(
+      prefetchCalls.length >= 1,
+      `Expected neighbour prefetch (/api/texts?ids=) when opening a middle chapter; saw: ${openChapterFetches.join(', ')}`
+    );
+
+    const turnTo = async (targetId, nextPrefetchId) => {
+      const beforeTurn = requests.length;
+      await page.keyboard.press(']');
+      await page.waitForFunction(
+        (id) =>
+          Boolean(
+            window.AX &&
+              window.AX.state &&
+              ((window.AX.state.page && window.AX.state.page.id === id) ||
+                (window.AX.state.route && window.AX.state.route.arg === id))
+          ) && Boolean(document.querySelector(`.book[data-text="${id}"] .blk, .page.reader .blk`)),
+        targetId,
+        { timeout: 6000 }
+      );
+      const directFetch = requests
+        .slice(beforeTurn)
+        .filter((r) => r.startsWith(`/api/texts/${encodeURIComponent(targetId)}`));
+      assert.equal(directFetch.length, 0, `Chapter ${targetId} should already be prefetched before turning to it`);
+      if (nextPrefetchId) {
+        await page.waitForFunction((id) => Boolean(window.ALEXANDRIA.isTextLoaded(id)), nextPrefetchId, {
+          timeout: 6000,
+          polling: 20,
+        });
+      }
+    };
+
+    // Turn chapter 2 -> 3, then chapter 3 -> 4: both turns must hit the prefetched cache.
+    await turnTo(texts[2].id, texts[3].id);
+    await turnTo(texts[3].id, null);
 
     const readerNodes = await page.evaluate(() => document.getElementsByTagName('*').length);
-    assert.ok(readerNodes < 2000, `Reader DOM bloated: ${readerNodes} nodes (limit 2000)`);
+    assert.ok(readerNodes < 1200, `Reader DOM bloated: ${readerNodes} nodes (limit 1200)`);
   });
 
-  await runner.check('switching places never refetches corpus.js and does not leak DOM nodes', async () => {
+  await runner.check('switching places never refetches corpus.js, keeps main thread responsive, and does not leak DOM nodes', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library', { timeout: 15000 });
     const baseNodes = await page.evaluate(() => document.getElementsByTagName('*').length);
     const beforeNav = requests.length;
+    const switchTaskMs = [];
 
     const places = ['reader', 'studio', 'human-memory', 'agent-memory', 'discovery', 'library'];
     for (let cycle = 0; cycle < 3; cycle++) {
       for (const surface of places) {
+        const tBefore = await getTaskMs();
         await page.locator(`#places a[href="#${surface}"]`).click();
         await page.waitForFunction(
           (s) => document.documentElement.dataset.surface === s && Boolean(document.querySelector('#main .page')),
           surface,
           { timeout: 8000 }
         );
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+        switchTaskMs.push((await getTaskMs()) - tBefore);
         const nodes = await page.evaluate(() => document.getElementsByTagName('*').length);
-        assert.ok(nodes < 2500, `Place #${surface} DOM bloated: ${nodes} nodes (limit 2500)`);
+        assert.ok(nodes < 1500, `Place #${surface} DOM bloated: ${nodes} nodes (limit 1500)`);
       }
     }
 
     const corpusReloads = requests.slice(beforeNav).filter((r) => r.startsWith('/api/corpus.js'));
     assert.equal(corpusReloads.length, 0, `Place switching refetched corpus.js ${corpusReloads.length} times`);
+
+    const medSwitch = median(switchTaskMs);
+    assert.ok(
+      medSwitch < 250,
+      `Median place-switch main-thread task work reached ${Math.round(medSwitch)} ms (limit 250 ms)`
+    );
 
     const endNodes = await page.evaluate(() => document.getElementsByTagName('*').length);
     assert.ok(
@@ -150,27 +205,32 @@ try {
     );
   });
 
-  await runner.check('search sends one query per typed term and renders bounded initial hits', async () => {
+  await runner.check('search debounces typed keystrokes and renders bounded initial hits', async () => {
     const beforeSearch = requests.length;
     await page.click('#to-search');
-    await page.waitForSelector('#finder input[role="combobox"]', { timeout: 5000 });
-    await page.fill('#finder input[role="combobox"]', 'the');
+    const input = page.locator('#finder input[role="combobox"]');
+    await input.waitFor({ state: 'visible', timeout: 5000 });
+    await input.pressSequentially('there', { delay: 0 });
     await page.waitForSelector('#finder .fi-list[aria-busy=false]', { timeout: 8000 });
 
     const searchReqs = requests.slice(beforeSearch).filter((r) => r.startsWith('/api/search?'));
     const textReqs = requests.slice(beforeSearch).filter((r) => r.startsWith('/api/texts?'));
-    assert.ok(searchReqs.length <= 1, `Expected at most 1 /api/search call, got ${searchReqs.length}`);
-    assert.ok(textReqs.length <= 1, `Expected at most 1 /api/texts?q= call, got ${textReqs.length}`);
+    assert.ok(
+      searchReqs.length >= 1 && searchReqs.length <= 2,
+      `Expected 1-2 debounced /api/search calls for 5 keystrokes, got ${searchReqs.length}`
+    );
+    assert.ok(textReqs.length <= 2, `Expected at most 2 /api/texts?q= calls for 5 keystrokes, got ${textReqs.length}`);
 
     const hitNodes = await page.locator('#finder .fi-hit').count();
     assert.ok(hitNodes <= 100, `Search rendered ${hitNodes} hit nodes at once (limit 100)`);
     await page.keyboard.press('Escape');
   });
 
-  await runner.check('idle Library schedules zero requestAnimationFrame ticks and zero background API polls', async () => {
+  await runner.check('idle Library schedules zero animation frames, zero API polls, and near-zero task work', async () => {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(700);
     const beforeIdle = requests.length;
+    const idleTaskBefore = await getTaskMs();
     const rafCount = await page.evaluate(
       () =>
         new Promise((resolve) => {
@@ -186,9 +246,11 @@ try {
           }, 1500);
         })
     );
-    const idleReqs = requests.slice(beforeIdle).filter((r) => r.startsWith('/api/') && !r.startsWith('/api/state'));
+    const idleTaskMs = (await getTaskMs()) - idleTaskBefore;
+    const idleReqs = requests.slice(beforeIdle).filter((r) => r.startsWith('/api/'));
     assert.equal(rafCount, 0, `Idle Library ran ${rafCount} rAF callbacks in 1.5 s`);
     assert.equal(idleReqs.length, 0, `Idle Library polled API: ${idleReqs.join(', ')}`);
+    assert.ok(idleTaskMs < 150, `Idle Library spent ${Math.round(idleTaskMs)} ms of main-thread task work in 1.5 s (limit 150 ms)`);
   });
 
   await ctx.close();
