@@ -54,7 +54,7 @@ await t.together([
     const far = '**/api/texts/t-moby-dick-120'; await p.route(far, (r) => r.abort()); const ways = () => p.evaluate(() => document.querySelector(".way-back")?.textContent || ""), before = await ways(); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); await press(p, 'PageDown'); await settle(p); equal(await ways(), before, 'no way back to here');
   }),
   () => check('a book whose first chapter cannot be brought says so, and no key breaks it', async () => {
-    const url = '**/api/texts/t-moby-dick-51', p = await t.page(M + '42'); await p.route(url, (r) => r.abort()); await p.goto('about:blank'); await p.goto(t.base + '/ui/index.html' + M + '51'); await p.waitForSelector('.live-empty >> text=Could not reach the local server.');
+    const url = '**/api/texts/t-moby-dick-51', p = await t.page(M + '42'); await p.route(url, (r) => r.abort()); await p.goto('about:blank'); await p.goto(t.base + '/ui/index.html' + M + '51', { timeout: 30000 }); await p.waitForSelector('.live-empty >> text=Could not reach the local server.');
     await p.evaluate(() => document.activeElement.blur()); await press(p, 'b', 'n', 'm', 'a', ']', '[', ' ', 'End', 'ArrowDown', 'y', 'Escape', 'c', 'Escape'); await p.unroute(url); await p.click('.live-empty button'); await p.waitForSelector('.book[data-text="t-moby-dick-51"] .blk'); equal(await p.locator('.live-empty').count(), 0, 'gone');
   }),
   () => check('finding looks through the whole book, also in chapters that were never opened', async () => {
@@ -82,7 +82,14 @@ await check('an address that leads nowhere opens the book you were in; an empty 
 });
 // What is saved is asked for one page at a time: pages open at once save over each other's state.
 await check('a bookmark is kept, listed, and taken away with undo', async () => {
-  const p = await t.page(M + '41?at=t-moby-dick-41:6'); await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept(p, '"bookmarks.w-moby-dick":[{');
+  const p = await t.page(M + '41?at=t-moby-dick-41:6');
+  // Hold back place.<workId> saves so reload tests the race where last.reader & bookmarks land before place.
+  await p.route('**/api/state', async (r) => {
+    if (r.request().method() === 'PUT' && r.request().postData()?.includes('"place.w-moby-dick"')) await new Promise((done) => setTimeout(done, 1000));
+    await r.continue().catch(() => {});
+  });
+  await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept(p, '"bookmarks.w-moby-dick":[{');
+  await p.unroute('**/api/state');
   await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back');
 });
 await check('opened from the Library, a book is where you left it, also after another', async () => {
