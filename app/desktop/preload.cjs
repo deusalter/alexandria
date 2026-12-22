@@ -438,10 +438,11 @@ function notesSettled() {
 
 // Flush pending saves cleanly before window closes or switches archive.
 ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
-  // A note in a margin is saved when it is left.
+  // A note in a margin is saved when it is left. One that was refused before is tried once more.
+  document.querySelectorAll('.nt[data-unsaved]').forEach((el) => el.removeAttribute('data-unsaved'));
   if (document.activeElement && document.activeElement.matches('.nt')) document.activeElement.blur();
   copyUnsaved('now');
-  const studio = studioSaved(), notes = document.querySelector('.nt') && notesSettled(), saved = await studio;
+  const studio = studioSaved(), notes = keptUnsaved.has('unsaved:-notes') && notesSettled(), saved = await studio;
   await notes;
   if (keptUnsaved.size) await copyUnsaved('last');
   if (studio) { ipcRenderer.send('desktop:close-ready', { saved, dirty: !saved }); return; }
