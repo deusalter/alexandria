@@ -245,6 +245,9 @@ export async function findCalibreLibraryPath(archiveDir, { configPath } = {}) {
   if (rawLibraryPath.startsWith('~/') || rawLibraryPath.startsWith('~\\')) {
     rawLibraryPath = path.join(os.homedir(), rawLibraryPath.slice(2));
   }
+  if (!path.isAbsolute(rawLibraryPath)) {
+    return { folder: null };
+  }
 
   try {
     const { folder } = await validateCalibreLibraryPath(archiveDir, rawLibraryPath);
@@ -575,8 +578,13 @@ async function locateCoverFile(calibreRealRoot, bookRelPath) {
 
 const UNKNOWN_AUTHOR_RE = /^(?:unknown|anonymous|anon|various|various authors|n\/a|none)$/i;
 const NAME_SUFFIX_RE = /^(?:jr|sr|ii|iii|iv|v|phd|md|esq)$/i;
-const VOLUME_TAIL_RE =
-  /^\s*(?:(?:vol(?:ume)?|part|pt|book|bk|tome|no|number|num)\.?\s*(?:\d+|[ivxlcdm]+\b|(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)|#\s*\d+|(?:first|second|third|fourth|fifth|sixth|1st|2nd|3rd|\d+(?:st|nd|rd|th))\s+(?:series|volume|vol|part|book|edition)\b|\d+\s*$|[ivxlcdm]+\s*$)/i;
+// Any volume, part, series, or number/ordinal indicator anywhere in a subtitle tail
+// prevents stripping so distinct volumes or sequels never collapse into a short title.
+const VOLUME_OR_SERIES_ANYWHERE_RE =
+  /\b(?:vol(?:ume)?s?|part|pt|book|bk|tome|series|trilogy|quartet|cycle|saga|sequel|episode|issue|no|number|num|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|\d+(?:st|nd|rd|th))\b|\d/i;
+// Only strip a colon/semicolon tail when it clearly introduces an alternative title or descriptive subtitle
+// (never a series sequel like "Mistborn: The Well of Ascension" or "Dune: Messiah").
+const DESCRIPTIVE_SUBTITLE_START_RE = /^(?:or\b|and\b|a\s+|an\s+|being\b)/i;
 
 function normMatchTitle(s) {
   return String(s || '')
@@ -591,20 +599,34 @@ function stripSubtitleForMatch(rawTitle) {
   let s = String(rawTitle || '').trim();
   if (!s) return '';
 
-  // Strip trailing parenthetical/bracketed edition labels (e.g. "(Penguin Classics)") unless they name a volume/part
+  // Strip trailing parenthetical/bracketed edition labels (e.g. "(Penguin Classics)") unless they name a volume/series/number
   const parenMatch = /^(.+?)\s*[(\[]([^)\]]+)[)\]]\s*$/.exec(s);
-  if (parenMatch && !VOLUME_TAIL_RE.test(parenMatch[2])) {
+  if (parenMatch && !VOLUME_OR_SERIES_ANYWHERE_RE.test(parenMatch[2])) {
     const head = parenMatch[1].trim();
     if (normMatchTitle(head).length >= 3) s = head;
   }
 
-  // Split at the earliest subtitle delimiter (`:`, `;`, `, and `, `, or `, or spaced dash)
-  const sepRe = /\s*(?::|;|\s+[\u2014\u2013-]\s+|,\s+(?:and|or)\s+)/i;
+  // 1. Comma-conjunction alternative/paired titles like "Walden, and On The Duty Of Civil Disobedience"
+  const commaConj = /,\s+(?:and|or)\s+/i.exec(s);
+  if (commaConj) {
+    const head = s.slice(0, commaConj.index).trim();
+    const tail = s.slice(commaConj.index + commaConj[0].length).trim();
+    if (normMatchTitle(head).length >= 3 && !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail)) {
+      return head;
+    }
+  }
+
+  // 2. Colon or semicolon tails ONLY when the tail reads as an alternative title or descriptive subtitle
+  const sepRe = /\s*[:;]\s*/;
   const m = sepRe.exec(s);
   if (m) {
     const head = s.slice(0, m.index).trim();
     const tail = s.slice(m.index + m[0].length).trim();
-    if (normMatchTitle(head).length >= 3 && !VOLUME_TAIL_RE.test(tail)) {
+    if (
+      normMatchTitle(head).length >= 3 &&
+      DESCRIPTIVE_SUBTITLE_START_RE.test(tail) &&
+      !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail)
+    ) {
       return head;
     }
   }
@@ -689,7 +711,7 @@ async function indexExistingWorks(archiveDir) {
     }
     const authorTokens = parseAuthorTokens(meta.author);
     const fp = meta.fingerprint || computeWorkFingerprint(meta.title, meta.author);
-    if (authorTokens && fp && fp !== '::' && !byFingerprint.has(fp)) {
+    if (fp && fp !== '::' && !byFingerprint.has(fp)) {
       byFingerprint.set(fp, wid);
     }
     const fullTitle = normMatchTitle(meta.title);
@@ -711,14 +733,14 @@ function findExistingWorkForCalibreBook(existing, book) {
   const byKey = existing.byCalibreKey.get(book.calibreKey);
   if (byKey) return byKey;
 
-  const authorTokens = parseAuthorTokens(book.author);
-  if (!authorTokens) return null;
-
   const fp = computeWorkFingerprint(book.title, book.author);
   if (fp && fp !== '::') {
     const exactFp = existing.byFingerprint.get(fp);
     if (exactFp) return exactFp;
   }
+
+  const authorTokens = parseAuthorTokens(book.author);
+  if (!authorTokens) return null;
 
   const fullTitle = normMatchTitle(book.title);
   if (!fullTitle) return null;

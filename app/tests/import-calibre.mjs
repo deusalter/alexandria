@@ -522,8 +522,13 @@ async function main() {
       await writeWorkMeta('w-moby-dick', 'Moby Dick; Or, The Whale', 'Herman Melville');
       await writeWorkMeta('w-frankenstein', 'Frankenstein; or, the modern prometheus', 'Mary Wollstonecraft Shelley');
       await writeWorkMeta('w-essays-1', 'Essays: First Series', 'Ralph Waldo Emerson');
+      await writeWorkMeta('w-essays', 'Essays', 'Ralph Waldo Emerson');
       await writeWorkMeta('w-chronicle', 'Chronicle', 'Elena Ward');
-      await writeWorkMeta('w-unknown', 'Notes', 'Unknown');
+      await writeWorkMeta('w-mistborn-2', 'Mistborn: The Well of Ascension', 'Brandon Sanderson');
+      await writeWorkMeta('w-dune-2', 'Dune: Messiah', 'Frank Herbert');
+      await writeWorkMeta('w-lotr', 'The Lord of the Rings', 'J. R. R. Tolkien');
+      await writeWorkMeta('w-foundation', 'Foundation', 'Isaac Asimov');
+      await writeWorkMeta('w-beowulf', 'Beowulf', 'Anonymous');
 
       const db = new DatabaseSync(path.join(subLib, 'metadata.db'));
       db.exec(`
@@ -539,16 +544,26 @@ async function main() {
         { id: 1, title: 'Walden', author: 'Henry David Thoreau', expectState: 'here', expectWorkId: 'w-walden' },
         { id: 2, title: 'Moby-Dick', author: 'Herman Melville', expectState: 'here', expectWorkId: 'w-moby-dick' },
         { id: 3, title: 'Frankenstein', author: 'Mary Shelley', expectState: 'here', expectWorkId: 'w-frankenstein' },
-        // Reverse direction: Calibre has subtitle, archive has short title
+        // Reverse direction: Calibre has descriptive subtitle, archive has short title
         { id: 4, title: 'Chronicle: A Northern Study', author: 'Elena Ward', expectState: 'here', expectWorkId: 'w-chronicle' },
-        // Distinct volume in subtitle must NOT collapse into short work
-        { id: 5, title: 'Chronicle: Volume 2', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
-        // Two different subtitled works by the same author (neither side's whole title is the short title) must NOT collapse
-        { id: 6, title: 'Essays: Second Series', author: 'Ralph Waldo Emerson', expectState: 'ready', expectWorkId: null },
+        // Distinct series books / sequels by the same author must NEVER collapse
+        { id: 5, title: 'Mistborn', author: 'Brandon Sanderson', expectState: 'ready', expectWorkId: null },
+        { id: 6, title: 'Dune', author: 'Frank Herbert', expectState: 'ready', expectWorkId: null },
+        { id: 7, title: 'The Lord of the Rings: The Two Towers', author: 'J. R. R. Tolkien', expectState: 'ready', expectWorkId: null },
+        { id: 8, title: 'Foundation - Second Foundation', author: 'Isaac Asimov', expectState: 'ready', expectWorkId: null },
+        // Volume / part / series markers must NEVER collapse
+        { id: 9, title: 'Chronicle: Volume 2', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
+        { id: 10, title: 'Chronicle: The Second Volume', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
+        { id: 11, title: 'Chronicle: Book the Second', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
+        { id: 12, title: 'Chronicle: Volume Eleven', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
+        { id: 13, title: 'Chronicle: 2. The Return', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
+        { id: 14, title: 'Essays: Series II', author: 'Ralph Waldo Emerson', expectState: 'ready', expectWorkId: null },
+        { id: 15, title: 'Essays: Second Series', author: 'Ralph Waldo Emerson', expectState: 'ready', expectWorkId: null },
         // Same title, different author must NOT match
-        { id: 7, title: 'Walden', author: 'Different Author', expectState: 'ready', expectWorkId: null },
-        // Unknown author must NOT collide on title alone
-        { id: 8, title: 'Notes', author: 'Unknown', expectState: 'ready', expectWorkId: null },
+        { id: 16, title: 'Walden', author: 'Different Author', expectState: 'ready', expectWorkId: null },
+        // Exact same title + Anonymous still matches as here, while subtitled Anonymous does NOT fuzzy-match
+        { id: 17, title: 'Beowulf', author: 'Anonymous', expectState: 'here', expectWorkId: 'w-beowulf' },
+        { id: 18, title: 'Beowulf: A New Verse Translation', author: 'Anonymous', expectState: 'ready', expectWorkId: null },
       ];
 
       for (const e of entries) {
@@ -595,6 +610,10 @@ async function main() {
       assert.deepEqual(Object.keys(found), ['folder']);
       assert.equal(found.folder, await fs.realpath(calibreDir));
 
+      // Relative library_path -> null (never resolved against server cwd)
+      await fs.writeFile(cfgFile, JSON.stringify({ library_path: '.' }), 'utf8');
+      assert.deepEqual(await findCalibreLibraryPath(archiveDir, { configPath: cfgFile }), { folder: null });
+
       // Points to folder without metadata.db -> null
       const noDbDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cal-nodb-'));
       cleanupDirs.push(noDbDir);
@@ -611,14 +630,29 @@ async function main() {
       await fs.writeFile(cfgFile, '{not valid json', 'utf8');
       assert.deepEqual(await findCalibreLibraryPath(archiveDir, { configPath: cfgFile }), { folder: null });
 
-      // HTTP endpoint returns 200 with ONLY `{ folder: string | null }`
-      const whereRes = await fetch(`http://127.0.0.1:${srv.port}/api/import/calibre/where`, {
-        headers: { 'X-Alexandria-Token': srv.token },
-      });
-      assert.equal(whereRes.status, 200);
-      const whereJson = await whereRes.json();
-      assert.deepEqual(Object.keys(whereJson), ['folder']);
-      assert.ok(whereJson.folder === null || typeof whereJson.folder === 'string');
+      // HTTP endpoint with isolated CALIBRE_CONFIG_DIRECTORY returns 200 with ONLY `{ folder }`
+      const prevCalibreCfg = process.env.CALIBRE_CONFIG_DIRECTORY;
+      try {
+        process.env.CALIBRE_CONFIG_DIRECTORY = cfgDir;
+        await fs.writeFile(cfgFile, JSON.stringify({ library_path: calibreDir }), 'utf8');
+        const whereRes = await fetch(`http://127.0.0.1:${srv.port}/api/import/calibre/where`, {
+          headers: { 'X-Alexandria-Token': srv.token },
+        });
+        assert.equal(whereRes.status, 200);
+        const whereJson = await whereRes.json();
+        assert.deepEqual(Object.keys(whereJson), ['folder']);
+        assert.equal(whereJson.folder, await fs.realpath(calibreDir));
+
+        await fs.rm(cfgFile, { force: true });
+        const whereMissing = await fetch(`http://127.0.0.1:${srv.port}/api/import/calibre/where`, {
+          headers: { 'X-Alexandria-Token': srv.token },
+        });
+        assert.equal(whereMissing.status, 200);
+        assert.deepEqual(await whereMissing.json(), { folder: null });
+      } finally {
+        if (prevCalibreCfg === undefined) delete process.env.CALIBRE_CONFIG_DIRECTORY;
+        else process.env.CALIBRE_CONFIG_DIRECTORY = prevCalibreCfg;
+      }
     });
   } finally {
     if (srv) await srv.close().catch(() => {});
