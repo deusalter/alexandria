@@ -11,7 +11,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { importPdfBuffer, importPdfFile } from '../server/import/pdf.mjs';
+import { importPdfBuffer, importPdfFile, buildLineFromItems } from '../server/import/pdf.mjs';
 import { startServer } from '../server/index.mjs';
 import { loadArchive, closeArchiveIndex } from '../server/archive.mjs';
 
@@ -894,6 +894,84 @@ try {
     assert.equal(encErr.statusCode, 400);
     assert.equal(encErr.message, 'This PDF is password-protected and cannot be read.');
     assert.ok(encErr.message.length < 90);
+  });
+
+  // 10. Regression tests: staggered 3-column with tight top margin, generous-margin running heads vs narrow-margin body prose, false footnotes, and Arabic RTL
+  await check('regressions: staggered 3-col, generous running heads, narrow-margin prose, false footnotes, and Arabic RTL', async () => {
+    // 10a. Staggered 3-column layout with tight top margin (~6.5% from top) and 12pt gutters
+    const stagOps = [];
+    for (let i = 0; i < 10; i++) {
+      stagOps.push({ text: `ColOne row ${i} alpha beta gamma`, x: 42, yTop: 52 + i * 11, size: 8 });
+      stagOps.push({ text: `ColTwo row ${i} delta epsilon zeta`, x: 222, yTop: 56 + i * 11, size: 8 });
+      stagOps.push({ text: `ColThree row ${i} eta theta iota`, x: 402, yTop: 50 + i * 11, size: 8 });
+    }
+    const stagPdf = buildPdf({ title: 'Staggered Three Column', pages: [{ ops: stagOps }] });
+    const stagRes = await importPdfBuffer(tmpDir, stagPdf, 'staggered3.pdf');
+    const stagCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', stagRes.work.id, 'text', '001.json'), 'utf8'));
+    const stagText = stagCh.blocks.map((b) => b.text).join('\n');
+    const i1End = stagText.indexOf('ColOne row 9');
+    const i2Start = stagText.indexOf('ColTwo row 0');
+    const i2End = stagText.indexOf('ColTwo row 9');
+    const i3Start = stagText.indexOf('ColThree row 0');
+    assert.ok(i1End > 0 && i2Start > i1End && i2End > i2Start && i3Start > i2End, `Staggered 3-column interleaved: ${stagText.slice(0, 300)}`);
+
+    // 10b. Generous-margin running head (15.5% from top) stripped cleanly, and false footnotes rejected
+    const scotusPages = [1, 2, 3].map((pNum) => ({
+      ops: [
+        { text: `Cite as: 603 U. S. ____ (2024) ${pNum}`, x: 244, yTop: 123, size: 9 },
+        { text: 'Syllabus', x: 288, yTop: 145, size: 9 },
+        { text: `Main opinion body paragraph on page ${pNum} discussing statutory construction.`, x: 140, yTop: 168, size: 10 },
+        { text: 'Continuation of the opinion body at regular line spacing.', x: 140, yTop: 181, size: 10 },
+        { text: '584 U. S. 497, 510 (2018). Or the agency reading controls.', x: 140, yTop: 620, size: 8 },
+        { text: '100 Bureau Drive (Mail Stop 2000) Gaithersburg MD.', x: 140, yTop: 640, size: 8 },
+        { text: '3 768 12 5.84 77.9 79.8 88.4', x: 140, yTop: 660, size: 8 },
+        { text: '200 400 600 800 Pre-training Steps', x: 140, yTop: 680, size: 8 },
+      ],
+    }));
+    const scPdf = buildPdf({ title: 'Opinion Test', pages: scotusPages });
+    const scRes = await importPdfBuffer(tmpDir, scPdf, 'opinion.pdf');
+    const scFiles = (await fs.readdir(path.join(tmpDir, 'books', scRes.work.id, 'text'))).sort();
+    let scAllText = '';
+    const scAllFns = [];
+    for (const f of scFiles) {
+      const ch = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', scRes.work.id, 'text', f), 'utf8'));
+      scAllText += ch.blocks.map((b) => b.text).join('\n') + '\n';
+      scAllFns.push(...(ch.footnotes || []));
+    }
+    assert.ok(!/Cite as:\s*603/i.test(scAllText), `Generous-margin running head leaked: ${scAllText}`);
+    assert.equal(scAllFns.length, 0, `False footnotes extracted: ${JSON.stringify(scAllFns)}`);
+    assert.ok(scAllText.includes('584 U. S. 497'), 'Legal citation was cut or lost');
+    assert.ok(scAllText.includes('100 Bureau Drive'), 'Street address was cut or lost');
+
+    // 10c. Narrow-margin repeated body prose ("I will not," said Anne.) and bare "II" / "1984" must NOT be deleted
+    const narrowPages = [0, 1, 2, 3, 4].map((idx) => ({
+      ops: [
+        { text: '"I will not," said Anne.', x: 36, yTop: 34, size: 11 },
+        { text: `Talk ${idx}. This is paragraph ${idx + 1}, immediately below at normal spacing.`, x: 36, yTop: 48, size: 11 },
+        { text: idx === 1 ? 'II' : idx === 2 ? '1984' : `Closing body line ${idx}.`, x: 36, yTop: 750, size: 11 },
+      ],
+    }));
+    const narrowPdf = buildPdf({ title: 'Narrow Margins', pages: narrowPages });
+    const narrowRes = await importPdfBuffer(tmpDir, narrowPdf, 'narrow.pdf');
+    const narrowFiles = (await fs.readdir(path.join(tmpDir, 'books', narrowRes.work.id, 'text'))).sort();
+    let narrowText = '';
+    for (const f of narrowFiles) {
+      const ch = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', narrowRes.work.id, 'text', f), 'utf8'));
+      narrowText += ch.blocks.map((b) => b.text).join('\n') + '\n';
+    }
+    const anneMatches = narrowText.match(/"I will not," said Anne\./g) || [];
+    assert.equal(anneMatches.length, 5, `Expected all 5 narrow-margin opening lines, got ${anneMatches.length}`);
+    assert.ok(/\bII\b/.test(narrowText), 'Bare Roman heading II was deleted');
+    assert.ok(/\b1984\b/.test(narrowText), 'Bare year 1984 was deleted');
+
+    // 10d. Arabic RTL glyph items (ascending visual x + presentation forms) join in logical right-to-left canonical Arabic
+    const visualGlyphs = [
+      { str: 'ا', x: 100 }, { str: 'ﺪ', x: 106 }, { str: 'ﻴ', x: 112 }, { str: 'ﺪ', x: 118 }, { str: 'ﺟ', x: 124 },
+      { str: 'ﺎ', x: 140 }, { str: 'ﺑ', x: 146 }, { str: 'ﺎ', x: 152 }, { str: 'ﺘ', x: 158 }, { str: 'ﻛ', x: 164 },
+      { str: 'أ', x: 180 }, { str: 'ﺮ', x: 186 }, { str: 'ﻗ', x: 192 }, { str: 'و', x: 198 },
+    ].map((g) => ({ ...g, x1: g.x + 5.5, width: 5.5, y: 120, height: 12, fontName: 'f1', dir: 'rtl' }));
+    const rtlLine = buildLineFromItems(visualGlyphs, new Map(), 1, 0, [0, 612]);
+    assert.equal(rtlLine.text, 'وقرأ كتابا جديدا', `Arabic RTL line came out wrong: ${rtlLine.text}`);
   });
 } finally {
   closeArchiveIndex(tmpDir);

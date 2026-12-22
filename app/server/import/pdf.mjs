@@ -358,8 +358,9 @@ function buildPageSegments(items) {
       }
       const gap = it.x - cur.x1;
       const refH = Math.max(cur.height, it.height, 8);
-      // Split across gutters (> 1.6 * font height, at least 11pt). Normal word spaces are ~0.2..0.6 * font height.
-      if (gap > Math.max(11, refH * 1.6)) {
+      // Split across wide horizontal gaps (column gutters / tabular columns > 0.9 * font height, at least 7.5pt).
+      // Normal word spaces are ~0.2..0.55 * font height (1.6..5.5pt).
+      if (gap > Math.max(7.5, refH * 0.9)) {
         cur = { x0: it.x, x1: it.x1, y: band.y, height: it.height, items: [it] };
         segments.push(cur);
       } else {
@@ -377,136 +378,233 @@ function buildPageSegments(items) {
 }
 
 // Detect 2-column or 3-column layout by finding clear vertical whitespace gutters in body bands.
+// Detect 2-column or 3-column layout by finding clear vertical whitespace gutters across body segments.
+// Works for both aligned and vertically staggered columns (e.g. IRS 3-column publications).
 function detectColumnGutters(bands, pageW, pageH) {
-  const bodyBands = bands.filter((b) => b.y > pageH * 0.095 && b.y < pageH * 0.905);
+  const bodyBands = bands.filter((b) => b.y > pageH * 0.08 && b.y < pageH * 0.92);
   if (bodyBands.length < 6) return [];
 
-  const evalSplit = (gx) => {
-    let dual = 0;
+  const bodySegs = [];
+  for (const b of bodyBands) {
+    for (const seg of b.segments) {
+      if (seg.x1 > seg.x0 + 1) bodySegs.push(seg);
+    }
+  }
+  if (bodySegs.length < 10) return [];
+
+  const evalGutterX = (gx) => {
+    let leftCount = 0;
+    let rightCount = 0;
     let crossing = 0;
     let leftWidthMax = 0;
     let rightWidthMax = 0;
+    let leftMinY = Infinity, leftMaxY = -Infinity;
+    let rightMinY = Infinity, rightMaxY = -Infinity;
+    let maxLeftX1 = -Infinity;
+    let minRightX0 = Infinity;
 
-    for (const band of bodyBands) {
-      let hasLeft = false;
-      let hasRight = false;
-      let crosses = false;
-      let lx0 = Infinity, lx1 = -Infinity, rx0 = Infinity, rx1 = -Infinity;
-
-      for (const seg of band.segments) {
-        if (seg.x0 < gx - 4 && seg.x1 > gx + 4) {
-          crosses = true;
-          break;
-        }
-        if (seg.x1 <= gx + 4) {
-          hasLeft = true;
-          if (seg.x0 < lx0) lx0 = seg.x0;
-          if (seg.x1 > lx1) lx1 = seg.x1;
-        } else if (seg.x0 >= gx - 4) {
-          hasRight = true;
-          if (seg.x0 < rx0) rx0 = seg.x0;
-          if (seg.x1 > rx1) rx1 = seg.x1;
-        }
-      }
-
-      if (crosses) {
+    for (const seg of bodySegs) {
+      if (seg.x0 < gx - 2 && seg.x1 > gx + 2) {
         crossing++;
-      } else if (hasLeft && hasRight) {
-        dual++;
-        leftWidthMax = Math.max(leftWidthMax, lx1 - lx0);
-        rightWidthMax = Math.max(rightWidthMax, rx1 - rx0);
+      } else if (seg.x1 <= gx + 2) {
+        leftCount++;
+        leftWidthMax = Math.max(leftWidthMax, seg.x1 - seg.x0);
+        if (seg.y < leftMinY) leftMinY = seg.y;
+        if (seg.y > leftMaxY) leftMaxY = seg.y;
+        if (seg.x1 > maxLeftX1) maxLeftX1 = seg.x1;
+      } else if (seg.x0 >= gx - 2) {
+        rightCount++;
+        rightWidthMax = Math.max(rightWidthMax, seg.x1 - seg.x0);
+        if (seg.y < rightMinY) rightMinY = seg.y;
+        if (seg.y > rightMaxY) rightMaxY = seg.y;
+        if (seg.x0 < minRightX0) minRightX0 = seg.x0;
       }
     }
-    return { dual, crossing, leftWidthMax, rightWidthMax };
+
+    const overlapY = Math.max(0, Math.min(leftMaxY, rightMaxY) - Math.max(leftMinY, rightMinY));
+    const spanY = Math.max(1, Math.max(leftMaxY, rightMaxY) - Math.min(leftMinY, rightMinY));
+    const overlapRatio = leftCount > 0 && rightCount > 0 ? overlapY / spanY : 0;
+    const gapWidth = maxLeftX1 > -Infinity && minRightX0 < Infinity ? minRightX0 - maxLeftX1 : 0;
+
+    return { leftCount, rightCount, crossing, leftWidthMax, rightWidthMax, overlapRatio, gapWidth };
   };
 
-  // First check 3-column layout: two gutters near 1/3 and 2/3 of page width.
-  const findBestGutterInRange = (minX, maxX) => {
+  const findBestGutter = (minX, maxX) => {
     let best = null;
-    const step = 3;
-    for (let gx = Math.round(minX); gx <= Math.round(maxX); gx += step) {
-      const st = evalSplit(gx);
-      if (st.dual < 4) continue;
-      const score = st.dual * 2 - st.crossing * 1.5;
-      if (!best || score > best.score || (score === best.score && Math.abs(gx - (minX + maxX) / 2) < Math.abs(best.gx - (minX + maxX) / 2))) {
+    for (let gx = Math.round(minX); gx <= Math.round(maxX); gx += 2) {
+      const st = evalGutterX(gx);
+      if (st.leftCount < 4 || st.rightCount < 4) continue;
+      if (st.overlapRatio < 0.25) continue;
+      const sideMin = Math.min(st.leftCount, st.rightCount);
+      const score = sideMin * 2 - st.crossing * 3;
+      if (
+        !best ||
+        score > best.score ||
+        (score === best.score && st.gapWidth > best.gapWidth)
+      ) {
         best = { gx, ...st, score };
       }
     }
-    return best;
+    if (!best) return null;
+    // Refine to midpoint of the clearest whitespace corridor around best.gx
+    let start = best.gx;
+    let end = best.gx;
+    for (let x = best.gx - 10; x <= best.gx + 10; x += 1) {
+      const st = evalGutterX(x);
+      if (st.crossing <= best.crossing && Math.min(st.leftCount, st.rightCount) >= Math.min(best.leftCount, best.rightCount) - 1) {
+        if (x < start) start = x;
+        if (x > end) end = x;
+      }
+    }
+    const center = (start + end) / 2;
+    return { gx: center, ...evalGutterX(center), corridorW: end - start };
   };
 
-  // Verify 3-column candidate
-  const g3a = findBestGutterInRange(pageW * 0.27, pageW * 0.41);
-  const g3b = findBestGutterInRange(pageW * 0.59, pageW * 0.73);
-  if (g3a && g3b && g3b.gx - g3a.gx >= pageW * 0.22) {
-    let tripleRows = 0;
-    let crossingAny = 0;
-    for (const band of bodyBands) {
-      let c0 = false, c1 = false, c2 = false, crosses = false;
-      for (const seg of band.segments) {
-        if ((seg.x0 < g3a.gx - 4 && seg.x1 > g3a.gx + 4) || (seg.x0 < g3b.gx - 4 && seg.x1 > g3b.gx + 4)) {
-          crosses = true;
-          break;
-        }
-        if (seg.x1 <= g3a.gx + 4) c0 = true;
-        else if (seg.x0 >= g3a.gx - 4 && seg.x1 <= g3b.gx + 4) c1 = true;
-        else if (seg.x0 >= g3b.gx - 4) c2 = true;
+  // 1. Check 3-column layout: two gutters near 1/3 and 2/3 of page width
+  const g3a = findBestGutter(pageW * 0.27, pageW * 0.42);
+  const g3b = findBestGutter(pageW * 0.58, pageW * 0.73);
+  if (g3a && g3b && g3b.gx - g3a.gx >= pageW * 0.20) {
+    let c0 = 0, c1 = 0, c2 = 0, crossingAny = 0;
+    let c0MinY = Infinity, c0MaxY = -Infinity;
+    let c1MinY = Infinity, c1MaxY = -Infinity;
+    let c2MinY = Infinity, c2MaxY = -Infinity;
+    let c0MaxX = -Infinity, c1MinX = Infinity, c1MaxX = -Infinity, c2MinX = Infinity;
+
+    for (const seg of bodySegs) {
+      const crossA = seg.x0 < g3a.gx - 2 && seg.x1 > g3a.gx + 2;
+      const crossB = seg.x0 < g3b.gx - 2 && seg.x1 > g3b.gx + 2;
+      if (crossA || crossB) {
+        crossingAny++;
+      } else if (seg.x1 <= g3a.gx + 2) {
+        c0++;
+        if (seg.y < c0MinY) c0MinY = seg.y;
+        if (seg.y > c0MaxY) c0MaxY = seg.y;
+        if (seg.x1 > c0MaxX) c0MaxX = seg.x1;
+      } else if (seg.x0 >= g3a.gx - 2 && seg.x1 <= g3b.gx + 2) {
+        c1++;
+        if (seg.y < c1MinY) c1MinY = seg.y;
+        if (seg.y > c1MaxY) c1MaxY = seg.y;
+        if (seg.x0 < c1MinX) c1MinX = seg.x0;
+        if (seg.x1 > c1MaxX) c1MaxX = seg.x1;
+      } else if (seg.x0 >= g3b.gx - 2) {
+        c2++;
+        if (seg.y < c2MinY) c2MinY = seg.y;
+        if (seg.y > c2MaxY) c2MaxY = seg.y;
+        if (seg.x0 < c2MinX) c2MinX = seg.x0;
       }
-      if (crosses) crossingAny++;
-      else if (c0 && c1 && c2) tripleRows++;
     }
-    if (tripleRows >= 4 && tripleRows / bodyBands.length >= 0.25 && crossingAny / bodyBands.length <= 0.45) {
+
+    const totalNonCross = c0 + c1 + c2;
+    const crossRatio = crossingAny / Math.max(1, bodySegs.length);
+    const gapA = c0MaxX > -Infinity && c1MinX < Infinity ? c1MinX - c0MaxX : 0;
+    const gapB = c1MaxX > -Infinity && c2MinX < Infinity ? c2MinX - c1MaxX : 0;
+    const yOv01 = Math.max(0, Math.min(c0MaxY, c1MaxY) - Math.max(c0MinY, c1MinY));
+    const yOv12 = Math.max(0, Math.min(c1MaxY, c2MaxY) - Math.max(c1MinY, c2MinY));
+    const ySpan = Math.max(1, Math.max(c0MaxY, c1MaxY, c2MaxY) - Math.min(c0MinY, c1MinY, c2MinY));
+
+    if (
+      c0 >= 4 && c1 >= 4 && c2 >= 4 &&
+      totalNonCross >= 14 &&
+      crossRatio <= 0.45 &&
+      (gapA >= 5 || g3a.corridorW >= 6) &&
+      (gapB >= 5 || g3b.corridorW >= 6) &&
+      yOv01 / ySpan >= 0.20 &&
+      yOv12 / ySpan >= 0.20
+    ) {
       return [g3a.gx, g3b.gx];
     }
   }
 
-  // Check 2-column candidate near center [0.34W, 0.66W]
-  const g2 = findBestGutterInRange(pageW * 0.34, pageW * 0.66);
+  // 2. Check 2-column layout near center [0.34W, 0.66W]
+  const g2 = findBestGutter(pageW * 0.34, pageW * 0.66);
   if (
     g2 &&
-    g2.dual >= 4 &&
-    g2.dual / bodyBands.length >= 0.25 &&
+    g2.leftCount >= 4 &&
+    g2.rightCount >= 4 &&
+    g2.crossing / Math.max(1, bodySegs.length) <= 0.35 &&
     g2.leftWidthMax >= pageW * 0.16 &&
-    g2.rightWidthMax >= pageW * 0.16
+    g2.rightWidthMax >= pageW * 0.16 &&
+    g2.overlapRatio >= 0.25
   ) {
-    // Refine gutter center to the midpoint of the clearest whitespace corridor around g2.gx.
-    let bestStart = g2.gx;
-    let bestEnd = g2.gx;
-    for (let x = g2.gx - 12; x <= g2.gx + 12; x += 1) {
-      const st = evalSplit(x);
-      if (st.dual >= g2.dual - 1 && st.crossing <= g2.crossing) {
-        if (x < bestStart) bestStart = x;
-        if (x > bestEnd) bestEnd = x;
-      }
-    }
-    const center = (bestStart + bestEnd) / 2;
-    // Measure actual minimum whitespace gap across dual rows to ensure a real column gutter exists.
     const gaps = [];
     for (const band of bodyBands) {
       let maxL = -Infinity;
       let minR = Infinity;
       let crosses = false;
       for (const seg of band.segments) {
-        if (seg.x0 < center - 4 && seg.x1 > center + 4) { crosses = true; break; }
-        if (seg.x1 <= center + 4) maxL = Math.max(maxL, seg.x1);
-        else if (seg.x0 >= center - 4) minR = Math.min(minR, seg.x0);
+        if (seg.x0 < g2.gx - 3 && seg.x1 > g2.gx + 3) { crosses = true; break; }
+        if (seg.x1 <= g2.gx + 3) maxL = Math.max(maxL, seg.x1);
+        else if (seg.x0 >= g2.gx - 3) minR = Math.min(minR, seg.x0);
       }
       if (!crosses && maxL > -Infinity && minR < Infinity) {
         gaps.push(minR - maxL);
       }
     }
-    const medGap = median(gaps, 0);
-    if (medGap >= 8) {
-      return [center];
+    const medGap = gaps.length ? median(gaps, 0) : g2.gapWidth;
+    if (medGap >= 7 || g2.corridorW >= 7) {
+      return [g2.gx];
     }
   }
 
   return [];
 }
 
-// Convert a list of sorted items on one visual line into clean text + inline em/strong spans + superscript markers.
-function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds) {
-  const sorted = items.slice().sort((a, b) => a.x - b.x);
+const RTL_ITEM_CHAR_RE = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const ARABIC_PRES_FORMS_RE = /[\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
+
+function normalizeArabicPresentationForms(str) {
+  if (!ARABIC_PRES_FORMS_RE.test(str)) return str;
+  ARABIC_PRES_FORMS_RE.lastIndex = 0;
+  return str.replace(ARABIC_PRES_FORMS_RE, (m) => m.normalize('NFKC'));
+}
+
+function isRtlItem(it) {
+  if (it.dir === 'rtl') return true;
+  if (it.dir === 'ltr') return false;
+  return RTL_ITEM_CHAR_RE.test(it.str || '');
+}
+
+// Order items on an RTL line right-to-left (descending x), keeping embedded LTR runs left-to-right.
+function orderLineItems(items) {
+  let rtlWeight = 0;
+  let ltrWeight = 0;
+  for (const it of items) {
+    const len = (it.str || '').replace(/\s+/g, '').length;
+    if (!len) continue;
+    if (it.dir === 'rtl' || RTL_ITEM_CHAR_RE.test(it.str || '')) rtlWeight += len;
+    else if (/[A-Za-z0-9]/.test(it.str || '')) ltrWeight += len;
+  }
+
+  const isRtlLine = rtlWeight > 0 && rtlWeight >= ltrWeight;
+  if (!isRtlLine) {
+    return { ordered: items.slice().sort((a, b) => a.x - b.x), isRtlLine: false };
+  }
+
+  // Sort visually right-to-left (highest x first)
+  const desc = items.slice().sort((a, b) => b.x - a.x);
+  // Keep contiguous purely-LTR runs (e.g. embedded numbers/Latin) in ascending x order
+  const ordered = [];
+  let i = 0;
+  while (i < desc.length) {
+    if (!isRtlItem(desc[i]) && /[A-Za-z0-9]/.test(desc[i].str || '')) {
+      const ltrRun = [];
+      while (i < desc.length && !isRtlItem(desc[i]) && /[A-Za-z0-9.,:/%-]/.test(desc[i].str || '')) {
+        ltrRun.push(desc[i]);
+        i++;
+      }
+      ltrRun.sort((a, b) => a.x - b.x);
+      ordered.push(...ltrRun);
+    } else {
+      ordered.push(desc[i]);
+      i++;
+    }
+  }
+  return { ordered, isRtlLine: true };
+}
+
+// Convert a list of items on one visual line into clean text + inline em/strong spans + superscript markers.
+export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds) {
+  const { ordered: sorted, isRtlLine } = orderLineItems(items);
   let text = '';
   const emRanges = [];
   const strongRanges = [];
@@ -525,7 +623,7 @@ function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds) {
   let prevItem = null;
 
   for (const it of sorted) {
-    const rawStr = stripSoftHyphens(it.str);
+    const rawStr = normalizeArabicPresentationForms(stripSoftHyphens(it.str));
     const hadTrailingSoftHyphen = /\u00AD\s*$/.test(it.str);
     if (!rawStr) continue;
 
@@ -547,7 +645,9 @@ function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds) {
 
     // Insert inter-item space when horizontal gap indicates a word boundary.
     if (prevItem && text.length > 0 && !text.endsWith(' ') && !rawStr.startsWith(' ')) {
-      const gap = it.x - prevItem.x1;
+      const gap = isRtlLine
+        ? (prevItem.x >= it.x1 ? prevItem.x - it.x1 : it.x - prevItem.x1)
+        : (it.x - prevItem.x1);
       const refH = Math.max(prevItem.height, it.height, 8);
       const avgCharW = prevItem.str.length > 0 && prevItem.width > 0
         ? prevItem.width / prevItem.str.length
@@ -657,8 +757,9 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
       if (crossesGutter) break;
     }
 
-    // Top/bottom header/footer bands (top 9% / bottom 9%) stay full-width so running heads & centered page numbers stay intact.
-    const isEdgeBand = band.y <= pageH * 0.095 || band.y >= pageH * 0.905;
+    // Only force the outer running-header/footer strip (top/bottom 5.5%) into full-width bands
+    // so multi-column body text with tight top/bottom margins (e.g. 6-9% from edge) stays column-separated!
+    const isEdgeBand = band.y <= pageH * 0.055 || band.y >= pageH * 0.945;
 
     if (crossesGutter || isEdgeBand) {
       curMulti = null;
@@ -709,27 +810,151 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
   return { lines, gutters };
 }
 
+function romanToIntSmall(s) {
+  const vals = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+  const low = String(s || '').toLowerCase();
+  let total = 0;
+  let prev = 0;
+  for (let i = low.length - 1; i >= 0; i--) {
+    const v = vals[low[i]] || 0;
+    if (!v) return null;
+    total += v < prev ? -v : v;
+    prev = v;
+  }
+  return total > 0 ? total : null;
+}
+
+function isPlausiblePageNumber(numStr, pageNum, totalPages, pdfLabel) {
+  if (!numStr) return false;
+  if (pdfLabel && numStr.toLowerCase() === pdfLabel.toLowerCase()) return true;
+  if (/^\d+$/.test(numStr)) {
+    const n = parseInt(numStr, 10);
+    // Reject years like "1984" on short documents; allow offset numbering (e.g. journal articles p. 412-430)
+    if (n >= 1000 && totalPages < 500) return false;
+    return n >= 1 && n <= Math.max(totalPages + 80, 300);
+  }
+  // Only treat lowercase Roman numerals (i, ii, iii, iv...) as standalone page numbers unless PDF page label matches;
+  // uppercase "II" / "IV" near top of a page is often a section/chapter heading!
+  if (/^[ivxlcdm]+$/.test(numStr)) {
+    const v = romanToIntSmall(numStr);
+    return Boolean(v && v <= Math.max(totalPages + 20, 60));
+  }
+  return false;
+}
+
+const EXPLICIT_RUNNING_HEAD_RE = /^(?:cite\s+as:|page\s+\d+|p\.\s*\d+|\d+\s+u\.\s*s\.|appendix\b)/i;
+
 // Detect repeated running headers/footers and standalone page numbers across all pages.
+// Handles generous top margins (e.g. Supreme Court "Cite as:" at ~15-19% from top) while
+// refusing to delete repeated body prose on narrow-margin pages!
 function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
+  // Compute typical body line spacing & font size across pages
+  const allSteps = [];
+  const allSizes = [];
+  for (const pg of pages) {
+    const byY = pg.lines.slice().sort((a, b) => a.y - b.y);
+    for (let k = 0; k < byY.length; k++) {
+      const w = byY[k].text.replace(/\s+/g, '').length;
+      if (w > 0) allSizes.push([byY[k].height, w]);
+      if (k > 0) {
+        const dy = byY[k].y - byY[k - 1].y;
+        if (dy > 4 && dy < 35) allSteps.push(dy);
+      }
+    }
+  }
+  const medBodySize = allSizes.length ? weightedMedian(allSizes) : 10;
+  const medLineStep = allSteps.length ? median(allSteps, medBodySize * 1.2) : medBodySize * 1.2;
+
+  // Identify top/bottom header/footer candidates on each page:
+  // A line is a running-head candidate only if it sits in the top 20% (top 1-2 lines) or bottom 15% (bottom 1-2 lines)
+  // AND is separated from body text OR visually distinct (smaller font, centered, or explicit header pattern).
+  const getEdgeCandidates = (pg) => {
+    const byY = pg.lines.slice().sort((a, b) => a.y - b.y);
+    const topCands = new Set();
+    const botCands = new Set();
+    if (!byY.length) return { topCands, botCands };
+
+    // Top 1..2 lines within top 20% of page
+    const topSlice = byY.slice(0, 2).filter((l) => l.y <= pg.height * 0.205);
+    if (topSlice.length > 0) {
+      const afterTopIdx = topSlice.length;
+      const nextBody = byY[afterTopIdx] || null;
+      const gapAfterBlock = nextBody ? nextBody.y - topSlice[topSlice.length - 1].y : Infinity;
+      const topGap0 = byY[1] ? byY[1].y - topSlice[0].y : Infinity;
+
+      for (let ti = 0; ti < topSlice.length; ti++) {
+        // A second top line can only be a running head if the first top line is also a running head
+        if (ti > 0 && !topCands.has(topSlice[0])) break;
+        const l = topSlice[ti];
+        const gapBelow = ti === 0 ? topGap0 : gapAfterBlock;
+        const isSeparated = gapBelow >= medLineStep * 1.42;
+        const isSmaller = l.height <= medBodySize * 0.94;
+        const isCentered = Math.abs((l.x0 + l.x1) / 2 - pg.width / 2) <= pg.width * 0.08 && (l.x1 - l.x0) < pg.width * 0.65;
+        const isExplicit = EXPLICIT_RUNNING_HEAD_RE.test(l.text);
+        const isVeryEdge = l.y <= pg.height * 0.095;
+        // Reject prose dialogue/sentences at normal body size & normal line spacing on narrow margins!
+        const looksLikeBodyProse =
+          !isSeparated && !isSmaller && !isCentered && !isExplicit &&
+          (l.text.length >= 25 || /["“”‘’?!]/.test(l.text));
+
+        if (!looksLikeBodyProse && (isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))) {
+          topCands.add(l);
+        }
+      }
+    }
+
+    // Bottom 1..2 lines within bottom 15% of page
+    const botSlice = byY.slice(-2).filter((l) => l.y >= pg.height * 0.85);
+    if (botSlice.length > 0) {
+      const beforeBotIdx = byY.length - botSlice.length - 1;
+      const prevBody = beforeBotIdx >= 0 ? byY[beforeBotIdx] : null;
+      const gapBeforeBlock = prevBody ? botSlice[0].y - prevBody.y : Infinity;
+      const lastLine = botSlice[botSlice.length - 1];
+      const gapBeforeLast = byY.length >= 2 ? lastLine.y - byY[byY.length - 2].y : Infinity;
+
+      for (let bi = botSlice.length - 1; bi >= 0; bi--) {
+        // A second-from-bottom line can only be a running footer if the bottom-most line is also a running footer
+        if (bi < botSlice.length - 1 && !botCands.has(botSlice[botSlice.length - 1])) break;
+        const l = botSlice[bi];
+        const gapAbove = bi === botSlice.length - 1 ? gapBeforeLast : gapBeforeBlock;
+        const isSeparated = gapAbove >= medLineStep * 1.42;
+        const isSmaller = l.height <= medBodySize * 0.94;
+        const isCentered = Math.abs((l.x0 + l.x1) / 2 - pg.width / 2) <= pg.width * 0.08 && (l.x1 - l.x0) < pg.width * 0.65;
+        const isExplicit = EXPLICIT_RUNNING_HEAD_RE.test(l.text);
+        const isVeryEdge = l.y >= pg.height * 0.905;
+        const looksLikeBodyProse =
+          !isSeparated && !isSmaller && !isCentered && !isExplicit &&
+          (l.text.length >= 25 || /["“”‘’?!]/.test(l.text));
+
+        if (!looksLikeBodyProse && (isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))) {
+          botCands.add(l);
+        }
+      }
+    }
+
+    return { topCands, botCands };
+  };
+
+  const pageCands = pages.map((pg) => getEdgeCandidates(pg));
   const topCounts = new Map();
   const botCounts = new Map();
 
-  for (const pg of pages) {
+  for (let i = 0; i < pages.length; i++) {
+    const { topCands, botCands } = pageCands[i];
     const topSeen = new Set();
     const botSeen = new Set();
-    for (const line of pg.lines) {
-      if (line.y <= pg.height * 0.095) {
-        const key = normalizeRunningHeaderKey(line.text);
-        if (key && key.length <= 120 && !topSeen.has(key)) {
-          topSeen.add(key);
-          topCounts.set(key, (topCounts.get(key) || 0) + 1);
-        }
-      } else if (line.y >= pg.height * 0.905) {
-        const key = normalizeRunningHeaderKey(line.text);
-        if (key && key.length <= 120 && !botSeen.has(key)) {
-          botSeen.add(key);
-          botCounts.set(key, (botCounts.get(key) || 0) + 1);
-        }
+    for (const line of topCands) {
+      const key = normalizeRunningHeaderKey(line.text);
+      if (key && key.length <= 120 && !topSeen.has(key)) {
+        topSeen.add(key);
+        topCounts.set(key, (topCounts.get(key) || 0) + 1);
+      }
+    }
+    for (const line of botCands) {
+      const key = normalizeRunningHeaderKey(line.text);
+      if (key && key.length <= 120 && !botSeen.has(key)) {
+        botSeen.add(key);
+        botCounts.set(key, (botCounts.get(key) || 0) + 1);
       }
     }
   }
@@ -746,16 +971,21 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
 
   for (let i = 0; i < pages.length; i++) {
     const pg = pages[i];
+    const { topCands, botCands } = pageCands[i];
+    const pdfLabel =
+      Array.isArray(pdfPageLabels) && typeof pdfPageLabels[i] === 'string' && pdfPageLabels[i].trim()
+        ? pdfPageLabels[i].trim()
+        : null;
     let detectedNum = null;
     const kept = [];
 
     for (const line of pg.lines) {
-      const inTop = line.y <= pg.height * 0.095;
-      const inBot = line.y >= pg.height * 0.905;
+      const inTop = topCands.has(line);
+      const inBot = botCands.has(line);
 
       if (inTop || inBot) {
         const standaloneNum = extractStandalonePageNumber(line.text);
-        if (standaloneNum) {
+        if (standaloneNum && isPlausiblePageNumber(standaloneNum, pg.page, pages.length, pdfLabel)) {
           if (!detectedNum || inBot) detectedNum = standaloneNum;
           continue;
         }
@@ -763,44 +993,95 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         const isRepeated = (inTop && repeatedTop.has(key)) || (inBot && repeatedBot.has(key));
         if (isRepeated) {
           const edgeNum = extractEdgePageNumber(line.text);
-          if (edgeNum && !detectedNum) detectedNum = edgeNum;
+          if (edgeNum && isPlausiblePageNumber(edgeNum, pg.page, pages.length, pdfLabel) && !detectedNum) {
+            detectedNum = edgeNum;
+          }
           continue;
         }
       }
       kept.push(line);
     }
 
-    const pdfLabel =
-      Array.isArray(pdfPageLabels) && typeof pdfPageLabels[i] === 'string' && pdfPageLabels[i].trim()
-        ? pdfPageLabels[i].trim()
-        : null;
     pg.pageLabel = pdfLabel || detectedNum || String(pg.page);
     pg.lines = kept;
   }
 }
 
+const LEGAL_CITE_RE = /^\d+\s+U\.\s*S\.\s+\d|^\d+\s+F\.\s*(?:2d|3d|4th|Supp)/i;
+const STREET_ADDR_RE = /^\d+\s+[A-Z][\w.-]+(?:\s+[A-Z][\w.-]+)?\s+(?:Drive|Dr\.?|Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Way|Place|Pl\.?|Court|Ct\.?|Parkway|Pkwy\.?)\b/;
+
+function looksLikeNonFootnoteContent(fullText, restText) {
+  if (LEGAL_CITE_RE.test(fullText) || STREET_ADDR_RE.test(fullText)) return true;
+  // Reject table rows and chart axes that start with a number or are mostly digits/numbers
+  const trimmedRest = restText.trim();
+  if (/^\d/.test(trimmedRest)) return true;
+  const nonWs = trimmedRest.replace(/\s+/g, '');
+  if (!nonWs.length) return true;
+  const digits = (nonWs.match(/\d/g) || []).length;
+  const letters = (nonWs.match(/\p{L}/gu) || []).length;
+  if (letters < 4 || digits / nonWs.length > 0.35) return true;
+  return false;
+}
+
 // Extract bottom-of-page smaller-font footnotes from each page.
+// Requires either a matching superscript reference in body text on the page, a symbol/small leading superscript,
+// or a clear vertical footnote separation with prose text (never extracts citations, addresses, table rows, or chart axes).
 function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
   const lowerY = pg.height * 0.72;
   const maxFnSize = bodyFontSize * 0.88;
   const maxSupFnSize = bodyFontSize * 0.92;
 
-  const isFootnoteStartLine = (line) => {
+  // Collect all superscript marks appearing mid-line in body text on this page
+  const pageBodyMarks = new Set();
+  for (const line of pg.lines) {
+    for (const sup of line.supers || []) {
+      if (!sup.atStart || line.y < lowerY) {
+        pageBodyMarks.add(sup.mark);
+      }
+    }
+  }
+
+  const isFootnoteStartLine = (line, prevLine, inActiveFnBlock) => {
     if (line.y < lowerY) return null;
     if (CAPTION_START_RE.test(line.text)) return null;
+
     // Case 1: Leading superscript marker (e.g. LaTeX `†Work performed...` or `1Note text...`)
     if (line.supers.length > 0 && line.supers[0].atStart && line.height <= maxSupFnSize) {
       const sup = line.supers[0];
       const rest = line.text.slice(sup.end).trim();
-      if (rest.length >= 4) {
-        return { mark: sup.mark, bodyStartOffset: line.text.indexOf(rest, sup.end) };
+      const mark = sup.mark;
+      const isSym = /^[*∗†‡§¶]$/.test(mark);
+      const numVal = /^\d+$/.test(mark) ? parseInt(mark, 10) : null;
+      const plausibleMark = isSym || pageBodyMarks.has(mark) || (numVal !== null && numVal >= 1 && numVal <= 60);
+      if (plausibleMark && rest.length >= 4 && !looksLikeNonFootnoteContent(line.text, rest)) {
+        return { mark, bodyStartOffset: line.text.indexOf(rest, sup.end), hasLeadingSuper: true };
       }
     }
+
     // Case 2: Smaller font (>= 12% smaller than median body font) starting with marker + whitespace
     if (line.height <= maxFnSize) {
       const m = FOOTNOTE_LINE_RE.exec(line.text);
-      if (m && m[2].trim().length >= 3) {
-        return { mark: m[1], bodyStartOffset: line.text.indexOf(m[2], m[1].length) };
+      if (m && m[2].trim().length >= 4 && !looksLikeNonFootnoteContent(line.text, m[2])) {
+        const mark = m[1];
+        const isSym = /^[*∗†‡§¶]$/.test(mark);
+        const numVal = /^\d+$/.test(mark) ? parseInt(mark, 10) : null;
+        const matchedInBody = pageBodyMarks.has(mark);
+        const hasVerticalGap =
+          !prevLine ||
+          prevLine.col !== line.col ||
+          line.y - prevLine.y >= bodyFontSize * 1.45;
+        const startsLikeProse = /^[A-Z\u00C0-\u024F"'(\u2018\u201C]/.test(m[2].trim());
+
+        // Require EITHER a matching superscript in the body text on this page,
+        // OR (symbol / small integer 1..40 starting like prose AND separated from body text or continuing a footnote block)
+        if (
+          matchedInBody ||
+          ((isSym || (numVal !== null && numVal >= 1 && numVal <= 40)) &&
+            startsLikeProse &&
+            (hasVerticalGap || inActiveFnBlock))
+        ) {
+          return { mark, bodyStartOffset: line.text.indexOf(m[2], m[1].length), hasLeadingSuper: false };
+        }
       }
     }
     return null;
@@ -815,7 +1096,8 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
 
   for (let i = 0; i < pg.lines.length; i++) {
     const line = pg.lines[i];
-    const fnStart = isFootnoteStartLine(line);
+    const prevLine = i > 0 ? pg.lines[i - 1] : null;
+    const fnStart = isFootnoteStartLine(line, prevLine, Boolean(activeFn && activeCol === line.col));
 
     if (fnStart) {
       const bodyText = line.text.slice(fnStart.bodyStartOffset).trim();
@@ -824,6 +1106,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
         mark: fnStart.mark,
         page: pg.page,
         pageLabel: pg.pageLabel,
+        hasLeadingSuper: fnStart.hasLeadingSuper,
         lines: [{
           ...line,
           text: bodyText,
@@ -1686,6 +1969,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           y,
           height: itemH,
           fontName: item.fontName || '',
+          dir: item.dir || '',
         });
       }
 
@@ -1697,7 +1981,10 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     stripRunningHeadsAndDetectLabels(pages, pdfPageLabels);
 
     const avgCharsPerPage = totalNonWsChars / Math.max(1, pageCount);
-    const scanned = avgCharsPerPage < 15;
+    const emptyTextPages = pages.filter(
+      (p) => p.lines.reduce((s, l) => s + l.text.replace(/\s+/g, '').length, 0) < 10
+    ).length;
+    const scanned = avgCharsPerPage < 15 || (pageCount >= 3 && emptyTextPages / pageCount >= 0.75);
     const hasTextLayer = !scanned;
 
     // Compute median body font size across non-header/non-footer lines.
