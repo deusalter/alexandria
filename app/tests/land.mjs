@@ -42,8 +42,8 @@ export function api(route, ...args) {
   if (method === 'PUT' && parts[2] === 'merge') { if (pr.on !== hub.master) refuse('merged untested'); pr.state = 'closed'; pr.merged = true; hub.master = 'm' + parts[1]; hub.log.push(parts[1]); return say({ sha: 'm' + parts[1] + '000000' }, true); }
   if (where === 'git/ref/heads/master') return say({ object: { sha: hub.master } });
   if (parts[0] === 'compare') { const p = Object.values(hub.prs).find((x) => x.head === where.split('...')[1]); return say({ behind_by: p.on === hub.master ? 0 : 1 }); }
-  if (parts[0] === 'commits') { let dirty = false; if (hub.moves) { hub.moves--; hub.master += "'"; dirty = true; } const p = Object.values(hub.prs).find((x) => x.head === parts[1]); return say({ check_runs: p.quiet && !p.asked ? [] : [{ name: 'test', html_url: 'u', status: 'completed', conclusion: p.fails ? 'failure' : 'success' }] }, dirty); }
-  if (where === 'actions/workflows/ci.yml/dispatches') { const p = hub.prs[args.join(' ').match(/ref=branch-([0-9]+)/)[1]]; p.asked = (p.asked || 0) + 1; return say(null, true); }
+  if (parts[0] === 'actions' && parts[3] === 'runs') { let dirty = false; if (hub.moves) { hub.moves--; hub.master += "'"; dirty = true; } const sha = new URLSearchParams(query).get('head_sha'), w = parts[2], p = Object.values(hub.prs).find((x) => x.head === sha), done = { id: 2, name: w, html_url: 'u', status: 'completed', conclusion: (p.failsOn || (p.fails && 'ci.yml')) === w ? 'failure' : 'success' }; return say({ workflow_runs: p.quiet && !(p.asked || []).includes(w) ? (p.quiet === 'skipped' ? [{ ...done, id: 1, conclusion: 'skipped' }] : []) : [done] }, dirty); }
+  if (parts[0] === 'actions' && parts[3] === 'dispatches') { const p = hub.prs[args.join(' ').match(/ref=branch-([0-9]+)/)[1]]; (p.asked ||= []).push(parts[2]); return say(null, true); }
   if (parts[0] === 'issues') return part(pr.comments);
   if (parts[2] === 'files') return part(pr.files);
   if (parts[2] === 'reviews') return part(pr.reviews);
@@ -94,7 +94,8 @@ const checks = {
   'an approved request lands': () => landed({}, {}, { subprocess: true }),
   'one that is behind is brought up to date first': async () => assert.match((await landed({ on: 'old' }, {}, { subprocess: true })).out, /up to date/),
   'when master moves during the checks it goes round again': async () => assert.match((await landed({}, { moves: 1 })).out, /going round again/),
-  'checks that did not start by themselves are asked for, once': async () => { const h = hub({ 1: { quiet: true } }); const r = await h.land(1); assert.equal(r.status, 0, JSON.stringify(r)); assert.equal(h.now().prs[1].asked, 1); },
+  'checks that did not start by themselves, or were skipped, are asked for, once': async () => { for (const quiet of [true, 'skipped']) { const h = hub({ 1: { quiet } }); const r = await h.land(1); assert.equal(r.status, 0, r.out); assert.deepEqual(h.now().prs[1].asked, ['ci.yml']); } },
+  'a change to the server or the desktop needs the check on Windows too': async () => { const files = [{ filename: 'app/server/a.mjs' }]; const h = hub({ 1: { quiet: true, files } }); const r = await h.land(1); assert.equal(r.status, 0, r.out); assert.deepEqual(h.now().prs[1].asked.sort(), ['ci.yml', 'windows-desktop.yml']); await refused({ files, failsOn: 'windows-desktop.yml' }, /checks failed/); await landed({ failsOn: 'windows-desktop.yml' }); },
   'documents need no review': () => landed({ files: [{ filename: 'AGENTS.md' }], comments: [] }),
   'one file of code among a hundred documents needs one': () => refused({ files: [...Array.from({ length: 100 }, (_, i) => ({ filename: `${i}.md` })), ...code], comments: [] }, /nobody has reviewed/),
   'nobody has reviewed it': () => refused({ comments: [] }, /nobody has reviewed/),

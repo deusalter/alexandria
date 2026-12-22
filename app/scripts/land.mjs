@@ -57,20 +57,22 @@ async function readAll(route) {
 }
 const masterNow = async () => (await read('git/ref/heads/master')).object.sha;
 
-// GitHub checks a request by itself only when it is opened or marked ready, so for a later commit they are asked for here, once.
-async function checksOf({ sha, ref }) {
-  for (let i = 0, asked = false; i < 120; i++, await wait(5)) {
-    const latest = new Map();
-    for (const r of (await read(`commits/${sha}/check-runs?per_page=100`)).check_runs) if (!(latest.get(r.name)?.id > r.id)) latest.set(r.name, r);
-    const runs = [...latest.values()];
-    if (!runs.length && !asked && i >= 2) {
-      asked = true;
-      try { api('actions/workflows/ci.yml/dispatches', '-X', 'POST', '-f', `ref=${ref}`); } catch (e) { return [`GitHub would not start the checks: ${`${e.stderr || e.message}`.trim()}`]; }
+// GitHub checks a request by itself only once, when it is opened or marked ready. So here every workflow the request needs must have
+// run to its end on exactly this commit; one that has not, or was skipped or cancelled, is asked for once.
+const ON_WINDOWS = /^app\/(desktop\/|server\/|tests\/(desktop-[^/]*|durability|export-backup)\.mjs$|package(-lock)?\.json$)|^\.github\/workflows\/windows-desktop\.yml$/; // as in that workflow
+async function checksOf({ sha, ref }, files) {
+  const wanted = ['ci.yml', ...(files.some((f) => ON_WINDOWS.test(f.filename)) ? ['windows-desktop.yml'] : [])], asked = new Set();
+  for (let i = 0; i < 300; i++, await wait(5)) {
+    const runs = await Promise.all(wanted.map(async (w) => (await read(`actions/workflows/${w}/runs?head_sha=${encodeURIComponent(sha)}&per_page=100`)).workflow_runs.sort((a, b) => b.id - a.id)));
+    const last = runs.map((all) => all.find((r) => !['skipped', 'cancelled'].includes(r.conclusion)));
+    if (i >= 2) for (const [k, w] of wanted.entries()) if (!last[k] && !asked.has(w)) {
+      asked.add(w);
+      try { api(`actions/workflows/${w}/dispatches`, '-X', 'POST', '-f', `ref=${ref}`); } catch (e) { return [`GitHub would not start ${w}: ${`${e.stderr || e.message}`.trim()}`]; }
     }
-    if (!runs.length || runs.some((r) => r.status !== 'completed')) continue;
-    return runs.filter((r) => !['success', 'neutral', 'skipped'].includes(r.conclusion)).map((r) => `${r.name} ${r.html_url}`);
+    if (last.some((r) => r?.status === 'completed' && r.conclusion !== 'success')) return last.filter((r) => r?.status === 'completed' && r.conclusion !== 'success').map((r) => `${r.name} ${r.html_url}`);
+    if (last.every((r) => r?.status === 'completed')) return [];
   }
-  return ['no result after ten minutes'];
+  return ['no result after 25 minutes'];
 }
 
 async function approve(pr) {
@@ -104,7 +106,7 @@ for (let round = 0; round < 4; round++) {
     if (pr.head.sha === old) stop('the updated branch did not appear');
   }
   console.log(`waiting for the checks on ${pr.head.sha.slice(0, 7)}`);
-  const failed = await checksOf(pr.head);
+  const failed = await checksOf(pr.head, await readAll(`pulls/${number}/files`));
   if (failed.length) stop(`checks failed\n${failed.join('\n')}`);
   if (await masterNow() !== master) { console.log('master moved, going round again'); continue; }
   await approve(await read(`pulls/${number}`));
