@@ -29,15 +29,15 @@ export function lay(n, open, room, gaps = () => 0, more = () => 0) {
 
 /** items: [{ key, at, words, name? }], newest first; name: one the person gave it, which stands under its line. chosen: a key.
     choose(key) is called when you choose another: at once, and while a key is held when it rests. now: how many words the page has today, or null.
-    Gives { el, choose(key), set(items, now), beneath(el or null), destroy }. What lies beneath the chosen day goes when you choose another.
+    Gives { el, at(), choose(key), set(items, now), beneath(el or null), destroy }. What lies beneath the chosen day goes when you choose another.
     Its colours are the ground's; on a leaf set --eg-ink and --eg-soft on anything around it. */
-export function edge(items, { chosen = null, choose = () => {}, now = null, label = 'Earlier days' } = {}) {
+export function edge(items, { chosen = null, choose = () => {}, now = null, label = 'Earlier days', plain = false } = {}) {
   const own = 'eg-' + ++edges + '-'; // two edges may stand in one window
   let days = [], rows = [], names = [], at = 0, open = 0, places = [], most = 1, called = 0, timer = null;
   const dayOf = x => `${x.d.getFullYear()}-${x.d.getMonth()}-${x.d.getDate()}`;
   /** A line from nothing to all its words. before: how many there were the time before, or null. */
   function line(words = 0, before = null) {
-    const part = n => 100 * n / most + '%', by = before === null ? 0 : words - before;
+    const part = n => 100 * n / most + '%', by = before === null || plain ? 0 : words - before; // plain: the lines are not lengths of one page, so none adds to another
     return h('div', { class: 'eg-line' }, h('i', { style: `width:${part(words)}` }, by > 0 ? h('u', { style: `width:${words ? 100 * by / words : 0}%` }) : null), by < 0 ? h('s', { style: `width:${part(-by)}` }) : null);
   }
   const list = h('div', { class: 'eg-list', role: 'listbox', tabindex: '0', 'aria-label': label }), top = h('div', { class: 'eg-now' }), below = h('div', { class: 'eg-beneath', hidden: true });
@@ -138,5 +138,5 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
   below.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); list.focus({ preventScroll: true }); } });
   fill(items, now);
   at = open = Math.max(0, days.findIndex(x => x.key === chosen));
-  return { el, set, beneath, choose: key => { const i = days.findIndex(x => x.key === key); if (i >= 0) take(i, false); }, destroy: () => { seen.disconnect(); clearTimeout(timer); } };
+  return { el, set, beneath, at: () => days[at]?.key ?? null, choose: key => { const i = days.findIndex(x => x.key === key); if (i >= 0) take(i, false); }, destroy: () => { seen.disconnect(); clearTimeout(timer); } };
 }

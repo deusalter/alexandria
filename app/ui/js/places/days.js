@@ -5,6 +5,7 @@ import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
+import { mount as allDays } from './all-days.js';
 import { iso, isYours, longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
@@ -15,6 +16,7 @@ const dayOf = v => (v.source === 'snapshot' ? v.day : iso(new Date(v.at)));
 const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with
 
 export function mount(main, route, ctx) {
+  if (!route.arg) return allDays(main, route, ctx); // every page at once
   const asked = (route.arg || '').split('/').map(decodeURIComponent).join('/');
   let path = asked.includes('/') ? asked : null, yours = null; // a day of the daybook is asked for by its id
   const head = h('header', { class: 'tw-head' }), tops = h('div', { class: 'tw-tops' }), text = h('div', { class: 'tw-text' });
@@ -163,7 +165,7 @@ export function mount(main, route, ctx) {
     const first = list.find(v => v.id === want) || list[0];
     strip?.destroy();
     strip = edge(list.map(v => ({ key: v.id, at: v.source === 'snapshot' ? v.day + 'T' + (new Date(v.at).toTimeString().slice(0, 8)) : v.at, words: v.words })), { chosen: first.id, choose, now: all.currentExists ? all.currentWords : null });
-    side.replaceChildren(strip.el, ...(all.versions.some(v => v.source === 'manuscript-version') ? [] : [forget()])); // the versions you keep in the Studio are not days
+    side.replaceChildren(strip.el, h('a', { class: 'mbt dy-forget', href: '#days' }, 'All pages'), ...(all.versions.some(v => v.source === 'manuscript-version') ? [] : [forget()])); // the versions you keep in the Studio are not days
     await choose(first.id, given);
     if (!gone && !page.contains(document.activeElement)) side.querySelector('.eg-list').focus({ preventScroll: true });
   }

@@ -10,6 +10,7 @@ import { toast } from '../pieces.js';
 import { openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
+import { daysHref } from '../edge.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -519,6 +520,7 @@ export async function trash(P) {
           { class: 'tr-row' },
           h('span', null, stem(t.originalPath)),
           h('i', null, parent(t.originalPath)),
+          t.isDir ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
           b('Put back', async () => {
             try {
               await api('POST', '/api/notes/trash/restore', { id: t.id });

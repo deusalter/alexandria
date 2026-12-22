@@ -1,0 +1,116 @@
+/* The whole archive on an earlier day: #days. The edge has a line for each day, as long as the number of pages that changed.
+   Beside it, by place, the pages that are not as they were on the day you choose; each leads to its own earlier days. The
+   whole day can be brought back: what is there now is kept as a day of its own first, and what you wrote since stays. */
+import { A, agentName, api, known, refresh } from '../archive.js';
+import { clock } from '../beside.js';
+import { h } from '../dom.js';
+import { daysHref, edge } from '../edge.js';
+import { iso, longDate } from '../mind/daybook.js';
+import { toast } from '../pieces.js';
+import { go, replace } from '../router.js';
+
+const FEW = 40; // pages of a place that are shown at once
+const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['agent-memory', 'Agents’ memory'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
+const LEFT = /^(state\.json$|privacy\/|discoveries\/(settings\.json|usage\.jsonl)$)/; // what going back leaves as it is
+const dayOf = v => (v.auto ? v.day : iso(new Date(v.at)));
+const timeOf = v => dayOf(v) + 'T' + new Date(v.at).toTimeString().slice(0, 8);
+
+/** What a page is called where you know it from, and where in its place it stands. */
+function named(f) {
+  const parts = f.path.split('/'), stem = parts.at(-1).replace(/\.[^.]+$/, '');
+  if (f.domain === 'note') return [stem, parts.slice(2, -1).join(' › ')];
+  if (f.domain === 'memory') {
+    const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
+    return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
+  }
+  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
+  if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
+  if (f.domain === 'agent-memory') return [agentName(parts[2]) || parts[2], stem];
+  if (/^book/.test(f.domain)) return [A.get(parts[1])?.title || parts[1], ''];
+  return [stem, ''];
+}
+/** Pages of words can be read as they were; lists and settings of the app cannot. */
+const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
+
+export function mount(main, route, ctx) {
+  const head = h('header', { class: 'tw-head' }), text = h('div', { class: 'ad-text' });
+  const scroll = h('div', { class: 'ad scroller', tabindex: '0', role: 'group', 'aria-label': 'What is not as it was' }, text);
+  const side = h('aside', { class: 'dy-side' }), page = h('div', { class: 'page two days all' }, head, scroll, side);
+  main.append(page);
+  let days = [], strip = null, gone = false, busy = false, turn = 0;
+  const kept = new Map();
+
+  const items = () => days.map(v => ({ key: v.id, at: timeOf(v), words: v.changed || 0 }));
+  const list = async () => {
+    const got = await api('GET', '/api/history/days');
+    // A copy on which nothing had changed is not a day to go back to, unless you or the app gave it a name.
+    days = got.days.filter(v => v.changed !== 0 || v.name).sort((a, b) => (timeOf(a) < timeOf(b) ? 1 : -1));
+  };
+
+  /** Back to a day. id: a day, or what stood before the last one. */
+  async function restore(id) {
+    const done = await api('POST', `/api/history/days/${encodeURIComponent(id)}/restore`, { keepNewerFiles: true });
+    kept.clear();
+    await refresh([{ kind: 'notes' }, { kind: 'memory' }]).catch(e => console.error(e));
+    if (!gone) { await list(); if (!gone) { strip.set(items()); await show(strip.at() ?? days[0].id); } }
+    return done;
+  }
+  async function bringBack(v, button) {
+    if (busy) return;
+    busy = true; button.disabled = true; page.setAttribute('aria-busy', 'true');
+    const slow = setTimeout(() => { button.textContent = 'Bringing it back…'; }, 400);
+    try {
+      const { checkpointId } = await restore(v.id), day = longDate(dayOf(v));
+      toast(day + ' is back.', 20000, checkpointId ? { label: 'Undo', run: async () => {
+        try { toast('Going back…', 60000); await restore(checkpointId); toast('As it was.'); }
+        catch (e) { console.error(e); toast('It could not be undone. Try again from that day.', 6000); }
+      } } : null);
+    } catch (e) { console.error(e); toast('It could not be brought back. Everything is as it was.', 6000); if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } }
+    clearTimeout(slow); busy = false; page.removeAttribute('aria-busy');
+  }
+
+  function row(f, v) {
+    const [title, place] = named(f), is = f.status === 'removed-since' ? 'Gone' : 'Changed';
+    return h(read(f) ? 'a' : 'div', { class: 'ad-row', href: read(f) ? daysHref(f.path, 'snap:' + v.id) : null }, h('b', null, title), h('span', null, place), h('i', null, is));
+  }
+  function group(name, files, v) {
+    const rows = files.map(f => () => row(f, v)), first = rows.slice(0, FEW).map(f => f());
+    const more = rows.length > FEW ? h('button', { type: 'button', class: 'mbt ad-more', onclick: () => { const rest = rows.slice(FEW).map(f => f()); more.replaceWith(...rest); rest.find(x => x.href)?.focus(); } }, `${(rows.length - FEW).toLocaleString()} more`) : null;
+    return h('section', null, h('h2', null, name), first, more);
+  }
+  async function show(id) {
+    const mine = ++turn, v = days.find(x => x.id === id);
+    if (!v) return;
+    replace('#days?v=' + encodeURIComponent(id));
+    const day = dayOf(v), d = new Date(v.at), title = h('h1', null, longDate(day)), sub = h('span', { class: 'ad-when' }, new Date(day + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' }) + ', ' + clock(d));
+    head.replaceChildren(h('div', null, title, sub));
+    text.classList.add('old');
+    let got;
+    try { if (!kept.has(id)) kept.set(id, api('GET', `/api/history/days/${encodeURIComponent(id)}`)); got = await kept.get(id); }
+    catch (e) { kept.delete(id); if (mine === turn && !gone) text.replaceChildren(h('p', { class: 'ad-none' }, 'It could not be read.')); return; }
+    if (mine !== turn || gone) return;
+    const apart = got.files.filter(f => (f.status === 'changed' || f.status === 'removed-since') && !f.referenceOnly && !LEFT.test(f.path));
+    const by = new Map();
+    for (const f of apart) { const name = PLACES.find(p => p[0] === f.domain)?.[1] || 'Other files'; by.set(name, [...(by.get(name) || []), f]); }
+    const names = [...new Set([...PLACES.map(p => p[1]), 'Other files'])].filter(n => by.has(n));
+    for (const files of by.values()) files.sort((a, b) => (a.status === b.status ? named(a)[0].localeCompare(named(b)[0]) : a.status === 'removed-since' ? -1 : 1));
+    text.classList.remove('old');
+    text.replaceChildren(...(names.length ? names.map(n => group(n, by.get(n), v)) : [h('p', { class: 'ad-none' }, 'Everything is as it was.')]));
+    scroll.scrollTop = 0;
+    if (names.length) { const b = h('button', { type: 'button', class: 'mbt main', onclick: () => bringBack(v, b) }, 'Bring this day back'); head.append(b); }
+  }
+  async function start() {
+    try { await list(); }
+    catch { if (!gone) page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'It could not be read'), h('button', { type: 'button', class: 'mbt main big', onclick: () => { page.replaceChildren(head, scroll, side); start(); } }, 'Try again'))); return; }
+    if (gone) return;
+    if (!days.length) return page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'No earlier days yet'), h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library')));
+    const want = route.query.get('v'), first = days.find(v => v.id === want) || days[0];
+    strip = edge(items(), { chosen: first.id, choose: show, plain: true });
+    side.replaceChildren(strip.el);
+    show(first.id);
+    if (!page.contains(document.activeElement)) side.querySelector('.eg-list').focus({ preventScroll: true });
+  }
+  start();
+  ctx.onKey(['Escape'], () => ctx.back());
+  return { focus: () => page.querySelector('.eg-list, a, button')?.focus(), destroy: () => { gone = true; strip?.destroy(); } };
+}

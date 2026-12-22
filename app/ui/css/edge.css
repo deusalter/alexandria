@@ -38,6 +38,20 @@
 .eg-list:focus-visible { outline: none !important; box-shadow: none !important; }
 .eg-list:focus-visible .eg-row.open[aria-selected=true] { outline: 2px solid var(--focus, var(--accent)); outline-offset: calc(-3 * var(--u)); }
 .page.days.alone .tw-same { color: var(--ground-ink); }
+/* the whole archive (js/places/all-days.js) */
+.page.days.all { grid-template-rows: auto minmax(0, 1fr); }
+.page.days.all .tw-head { align-items: flex-start; justify-content: space-between; padding-bottom: var(--s-4); border-bottom: 1px solid var(--tw-line); }
+.ad-when { display: block; margin-top: var(--s-1); font: var(--t-2)/1.3 var(--f-label); color: var(--ground-soft); }
+.ad { grid-area: 2 / 1; overflow: auto; }
+.ad-text { margin: 0 var(--s-6) 0 var(--edge); padding: var(--s-4) 0 var(--s-7); transition: opacity .12s; } .ad-text.old { opacity: .45; }
+.ad-text section + section { margin-top: var(--s-5); }
+.ad-text h2 { margin: 0 0 var(--s-2); font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
+.ad-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) calc(76 * var(--u)); gap: var(--s-4); align-items: baseline; padding: calc(7 * var(--u)) 0; color: var(--ground-ink); text-decoration: none; font: var(--t-3)/1.35 var(--f-you); }
+.ad-row b { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ad-row span, .ad-row i { font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ad-row i { text-align: right; }
+a.ad-row:hover b { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .22em; }
+.ad-more { margin-left: calc(-1 * var(--s-3)); }
+.ad-none { font: var(--t-4)/1.5 var(--f-you); color: var(--ground-soft); }
 /* in the daybook: near a day, in the place of its weekday, so that no day grows by it */
 .db-day > :first-child:has(> .db-then), .db-date > span:has(.db-then) { position: relative; }
 .db-then { position: absolute; right: var(--s-4); padding: calc(7 * var(--u)) 0; white-space: nowrap; font: var(--t-1)/normal var(--f-label); color: var(--ink-soft); text-decoration: none; opacity: 0; }
