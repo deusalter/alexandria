@@ -17,8 +17,8 @@
 .menu-word > button:hover, .menu-word > button[aria-expanded=true] { background: var(--wash-1); border-color: var(--accent); }
 .menu-word svg { width: calc(9 * var(--u)); height: calc(9 * var(--u)); margin-left: var(--s-2); fill: none; stroke: currentColor; stroke-width: 1.1; vertical-align: .08em; }
 /* The menu (js/menu.js): on paper, or on the ground when it stands in for a word there. */
-.menu-list { position: fixed; inset: auto; margin: 0; box-sizing: border-box; min-width: calc(200 * var(--u)); overflow: auto; padding: var(--s-1) 0; border: 1px solid var(--ink); background: var(--leaf); color: var(--ink); font: normal 400 var(--t-2)/var(--l-2) var(--f-label); letter-spacing: 0; }
-.menu-list button { display: flex; align-items: center; width: 100%; min-height: var(--control-h); padding: 0 var(--s-4); font: inherit; letter-spacing: inherit; color: inherit; text-align: left; white-space: nowrap; }
+.menu-list { position: fixed; inset: auto; z-index: 60; margin: 0; box-sizing: border-box; width: max-content; min-width: calc(200 * var(--u)); max-width: calc(100vw - 2 * var(--s-1)); overflow: auto; padding: var(--s-1) 0; border: 1px solid var(--ink); background: var(--leaf); color: var(--ink); font: normal 400 var(--t-2)/var(--l-2) var(--f-label); letter-spacing: 0; }
+.menu-list button { display: flex; align-items: center; width: 100%; min-height: var(--control-h); padding: 0 var(--s-4); font: inherit; letter-spacing: inherit; color: inherit; text-align: left; }
 .menu-list button:hover, .menu-list button:focus { background: var(--wash-1); }
 .menu-list button:focus-visible { outline-offset: calc(-2 * var(--u)) !important; box-shadow: none !important; } /* inside the row: past it, the edge of the list would cut it off */
 .menu-list .on, .menu-list .on:hover, .menu-list .on:focus { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }

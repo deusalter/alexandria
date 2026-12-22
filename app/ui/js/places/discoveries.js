@@ -159,6 +159,8 @@ function foot(kind, middle, offered = false) {
       {
         type: 'button',
         class: 'mbt',
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
         onclick: e =>
           openMenu(e.currentTarget, [
             ...Object.keys(MODES).map(m => ({ label: MODES[m], on: s.mode === m, act: () => setMode({ mode: m }) })),
@@ -483,6 +485,8 @@ function choose(page) {
     {
       type: 'button',
       class: 'mbt',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       onclick: e =>
         openMenu(
           e.currentTarget,

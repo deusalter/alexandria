@@ -75,6 +75,31 @@ try {
     is(out, '', 'wrong');
   });
 
+  await runner.check('a press on a line or the edge leaves it open, with its keys', async () => {
+    for (const where of ['#main', 'body']) {
+      await page.evaluate(async within => {
+        const { openMenu } = await import('/ui/js/menu.js'), b = Object.assign(document.createElement('button'), { id: 'long', textContent: 'Long' });
+        b.style.cssText = 'position:fixed;left:400px;top:200px;z-index:50'; document.querySelector(within).append(b);
+        openMenu(b, [{ label: 'First', act() {} }, null, ...Array.from({ length: 60 }, (_, i) => ({ label: 'Row ' + i, act() {} }))], { within: document.querySelector(within) });
+      }, where);
+      const line = await menus.locator('hr').boundingBox(), m = await menus.boundingBox();
+      for (const [x, y, what] of [[line.x + 60, line.y, 'the line'], [m.x + 40, m.y + 2, 'the edge']]) {
+        await page.mouse.click(x, y); is(await menus.count(), 1, `${where}: menus open after a press on ${what}`);
+      }
+      await page.keyboard.press('f'); is(await focused(), 'First', where + ': a letter after it');
+      await page.mouse.click(line.x + 60, line.y);
+      await page.keyboard.press('Escape'); is(await menus.count(), 0, where + ': menus open after Esc'); is(await focused(), 'Long', where + ': the focus');
+      await page.evaluate(() => document.getElementById('long').remove());
+    }
+  });
+
+  await runner.check('a command with Alt closes it and does its work', async () => {
+    const light = () => page.evaluate(() => document.documentElement.dataset.theme), was = await light();
+    await order.click(); await page.keyboard.press('Alt+t');
+    await page.waitForFunction(w => document.documentElement.dataset.theme !== w, was);
+    is(await menus.count(), 0, 'menus open'); await order.click(); is(await menus.count(), 1, 'opened once more'); await page.keyboard.press('Escape');
+  });
+
   await runner.check('no page errors', async () => is(errors.join(' | '), '', 'errors'));
 } finally {
   if (browser) await browser.close();

@@ -21,7 +21,7 @@ export function closeMenu(focus = true) {
     items: { label, act, on }, or null for a line between. on (true or false) makes it one of a few to choose from.
     within: the element whose inks it takes; the page's own if there is none. label: its spoken name.
     Arrows, Home, End and first letters move; Enter chooses; Esc, Tab or a press outside closes. */
-export function openMenu(button, items, { within = document.body, label = button.textContent.trim() } = {}) {
+export function openMenu(button, items, { within = document.body, label = button.textContent.replace('▾', '').trim() } = {}) {
   if (open && open.button === button) { closeMenu(); return; }
   closeMenu(false);
   const el = h('div', { class: 'menu-list mind-menu even', role: 'menu', popover: 'manual', 'aria-label': label }, items.map(i => (i
@@ -32,7 +32,7 @@ export function openMenu(button, items, { within = document.body, label = button
     : h('hr'))));
   const rows = [...el.querySelectorAll('button')];
   el.addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) { if (!/^(Control|Alt|Meta|Shift|AltGraph)$/.test(e.key)) closeMenu(); return; } // a command: it finds the page as it was
     const at = rows.indexOf(document.activeElement);
     const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, PageUp: 0, End: -1, PageDown: -1 }[e.key];
     const starts = r => r.textContent.trim().toLowerCase().startsWith(e.key.toLowerCase());
@@ -40,11 +40,12 @@ export function openMenu(button, items, { within = document.body, label = button
     if (to != null) rows[(to + rows.length) % rows.length].focus();
     else if (e.key === 'Escape' || e.key === 'Tab') closeMenu();
     else if (/^\p{L}$/u.test(e.key)) [...rows.slice(at + 1), ...rows.slice(0, at + 1)].find(starts)?.focus();
-    else if (!e.key.startsWith('Arrow')) return; // letters and arrows are never keys of the page behind it
+    else if (!/^([^\d]|Arrow.*)$/u.test(e.key)) return; // of the page's own keys only the numbers of the places still work
     e.preventDefault(); e.stopPropagation();
   });
   // Something else took the focus (Search, by its key): the menu does not stay on top of it.
   el.addEventListener('focusout', e => { if (open?.el === el && e.relatedTarget && e.relatedTarget !== button && !el.contains(e.relatedTarget)) closeMenu(false); });
+  el.addEventListener('mousedown', e => { if (!e.target.closest('button')) e.preventDefault(); }); // its edge, a line or its scroll bar: the focus stays in the row
   within.append(el);
   button.setAttribute('aria-haspopup', 'menu');
   button.setAttribute('aria-expanded', 'true');
@@ -64,4 +65,4 @@ addEventListener('pointerdown', e => { if (open && !open.el.contains(e.target) &
 addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
 addEventListener('resize', () => closeMenu());
 addEventListener('hashchange', () => closeMenu(false));
-on('route', () => closeMenu(false));
+for (const drawn of ['route', 'theme']) on(drawn, () => closeMenu(false));
