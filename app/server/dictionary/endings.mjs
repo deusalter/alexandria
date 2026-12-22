@@ -35,7 +35,8 @@ function inflections(word, known) {
   ];
 }
 
-const PRONOUNS = { others: 'other', theirs: 'their', yourselves: 'yourself' };
+// Maps, not objects: a word like "constructor" must find nothing here.
+const PRONOUNS = new Map([['others', 'other'], ['theirs', 'their'], ['yourselves', 'yourself']]);
 
 /**
  * Comparison, adverbs, possessives, the old verb endings and old spellings. Only for a word that is not there
@@ -69,10 +70,30 @@ function others(word) {
     ...swap(word, 'icks', 'ic', '', 3),
     ...swap(word, 'men', 'man', 'n', 3), // "workmen"
     ...swap(word, 'pt', 'p', 'v', 2), // "stript", "dropt"
-    ...(PRONOUNS[word] ? [{ base: PRONOUNS[word], kinds: '' }] : []),
+    ...(PRONOUNS.has(word) ? [{ base: PRONOUNS.get(word), kinds: '' }] : []),
+    ...(word.startsWith("o'er") ? [{ base: `over${word.slice(4)}`, kinds: '' }] : []),
     // "ev'ry", "heav'n": a letter left out for the metre.
-    ...(/\p{L}'\p{L}/u.test(word) ? [{ base: word.replace("'", 'e'), kinds: '' }] : []),
+    ...(/\p{L}{2}'[rn](?!e$)/u.test(word) ? [{ base: word.replace("'", 'e'), kinds: '' }] : []),
   ];
+}
+
+// Two words written as one. Each half is answered; "'d" is had or would, so only the pronoun is.
+const NOT = new Map([["won't", 'will'], ["can't", 'can'], ["shan't", 'shall']]);
+const HELPERS = new Set('do does did is are was were have has had could would should must need dare might may'.split(' '));
+const PERSONS = 'i|you|he|she|it|we|they|who|that|there|what';
+const SECOND = new Map([['ll', 'will'], ['re', 'are'], ['ve', 'have'], ['m', 'am']]);
+
+/** The words a contraction is made of, or null. */
+export function contraction(word) {
+  if (NOT.has(word)) return [NOT.get(word), 'not'];
+  if (word === "d'ye") return ['do', 'you'];
+  const not = /^(.+)n't$/.exec(word);
+  if (not) return HELPERS.has(not[1]) ? [not[1], 'not'] : null;
+  const it = /^'(?:t(is|was|were|will|would))$/.exec(word) || /^t(was|were|will|would)$/.exec(word);
+  if (it) return ['it', it[1]];
+  const person = new RegExp(`^(${PERSONS})'(ll|d|re|ve|m)$`).exec(word);
+  if (person) return person[2] === 'd' ? [person[1]] : [person[1], SECOND.get(person[2])];
+  return null;
 }
 
 export const guesses = (word, known) => (known ? inflections(word, true) : [...inflections(word, false), ...others(word)]);

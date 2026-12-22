@@ -188,19 +188,24 @@ for (const p of parsed) {
 const has = (name) => words.has(fold(name)) || webster.has(fold(name));
 const LABELS = new Set(['obs', 'archaic', 'poetic', 'poet', 'colloq', 'prov', 'eng', 'scot', 'dial', 'rare', 'written', 'formerly',
   'usually', 'rarely', 'also', 'see', 'the', 'or', 'and', 'vulgar', 'low', 'local', 'used', 'etym', 'sing', 'plural', 'pl', 'imp',
-  'pr', 'vb', 'poss', 'object', 'compar', 'superl', 'nom', 'dat', 'gen', 'acc', 'sometimes', 'now', 'old', 'form', 'contr', 'as', 'in', 'of']);
+  'pr', 'vb', 'poss', 'obsolescent', 'object', 'compar', 'superl', 'nom', 'dat', 'gen', 'acc', 'sometimes', 'now', 'old', 'form', 'contr', 'as', 'in', 'of']);
 for (const p of parsed) {
   const lemma = p.entry.headwords[0];
   // In the head, "[imp. Spoke (Spake, Archaic); p. p. Spoken; …]": the capitalised words after those labels are forms.
+  // A form begins as its word does, but for the pronouns ("I, me, us"): what else is there is the transcription's
+  // broken words ("Di;") or prose ("It is sometimes written…", "See String").
+  const pronoun = /\bpron\./.test(p.head);
   for (const [, inside] of p.head.matchAll(/\[((?:imp\.|p\. ?p\.|pl\.|poss\.|obj|compar\.|superl\.)[^\]]*)\]/g)) {
-    for (const [word] of inside.matchAll(/\b[A-Z][a-zæœ]+(?:-[a-z]+)?\b/g)) {
-      if (!LABELS.has(word.toLowerCase()) && has(lemma)) addForm(word, lemma);
+    for (const [word] of inside.split(/\b(?:See|Cf|It|This)\b/)[0].matchAll(/\b[A-Z][a-zæœ]+(?:-[a-z]+)?\b/g)) {
+      const alike = word.length > 2 && plain(word)[0] === plain(lemma)[0];
+      if ((pronoun || alike) && !LABELS.has(word.toLowerCase()) && has(lemma)) addForm(word, lemma);
     }
   }
-  const opening = p.body.split('\n\n').slice(0, 2).join(' ');
-  const of = /\b(?:imp\.|p\. ?p\.|p\. ?pr\.|pl\.|pres\.|imperative|compar\.|superl\.|obj\.|objective|possessive|poss\.)[^.;]{0,40}?\bof (?:the verb )?([A-Z][a-z]+)\b/.exec(opening);
+  // Not the etymology, where "pl., probably of German origin" says nothing about forms.
+  const opening = p.body.split('\n\n').slice(0, 2).join(' ').replace(/Etym:\s*\[(?:[^\][]|\[[^\][]*\])*\]?/g, '');
+  const of = /\b(?:imp\.|p\. ?p\.|p\. ?pr\.|pl\.|pres\.|imperative|compar\.|superl\.|obj\.|objective|possessive|poss\.)[^.;]{0,40}?\bof (?:the verb )?([A-Z][a-z]+)(?=[.,;:)\]]|\s*\[|\s*$)/.exec(opening);
   if (of && has(of[1])) addForm(lemma, of[1]);
-  for (const [, , other] of p.body.matchAll(/\b(Spelt|Written) also ([a-z][a-z-]+)\b/g)) if (has(lemma)) addForm(other, lemma);
+  for (const [, , other] of p.body.matchAll(/\b(Spelt|Written) also ([a-z][a-z-]+)\b/g)) if (has(lemma) && !LABELS.has(other)) addForm(other, lemma);
   // A word that only sends you to another spelling ("Shew … See Show") is answered with that one too.
   const see = /^[^\n]{0,30}?(?:\n\n)?See ([A-Z][a-z-]+)\.(?: \[[^\]]*\])?$/.exec(p.body);
   if (see && !words.has(fold(lemma)) && webster.get(fold(lemma))?.length === 1 && has(see[1])) addForm(lemma, see[1]);

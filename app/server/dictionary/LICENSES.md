@@ -4,7 +4,7 @@ Packed by `app/scripts/build-dictionary.mjs` from two published dictionaries. No
 
 ## Open English WordNet 2025+
 
-By the Open English WordNet team, <https://en-word.net/>, derived from Princeton WordNet. Licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/), with the WordNet licence below.
+By the Open English WordNet team, <https://en-word.net/>, derived from Princeton WordNet. Licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/), with the WordNet licence below, as the project publishes it with its 2025 edition.
 
 Changed here: repacked. Words, parts of speech, pronunciations, irregular forms, definitions, examples and synonyms are kept; the links between meanings are left out.
 
@@ -13,7 +13,7 @@ This software and database is being provided to you, the LICENSEE, by
 the Open English Wordnet team under the Creative Commons Attribution 4.0
 International License (CC-BY 4.0).
 
-Open English Wordnet 2026 Copyright 2026 by the Open English Wordnet team.
+Open English Wordnet 2023 Copyright 2023 by the Open English Wordnet team.
 
 Permission to use, copy, modify and distribute this software and
 database and its documentation for any purpose and without fee or

@@ -65,8 +65,30 @@ await check('a word that is there is not cut into a shorter one', () => {
   }
 });
 
+await check('a contraction is read as its two words, and an apostrophe is never turned into a guess', () => {
+  for (const [word, parts] of [["don't", ['do', 'not']], ["wouldn't", ['would', 'not']], ["I'll", ['i', 'will']], ["you're", ['you', 'are']], ["d'ye", ['do', 'you']], ["’tis", ['it', 'is']], ["‘tis", ['it', 'is']], ["he'd", ['he']]]) {
+    const got = answered(word);
+    assert.ok(parts.every((p) => got.includes('>' + p)), word + ': ' + got);
+    for (const wrong of ['donet', 'deye', 'ti', 'heed']) assert.ok(!got.includes('>' + wrong) && !got.includes(wrong), word + ' gave ' + wrong);
+  }
+  assert.deepEqual(lookup("isn'qt"), []);
+});
+
+await check('quotation marks, long s and ligatures of old print do not hide a word', () => {
+  for (const [word, of] of [["whales’", 'whale'], ["‘whales’", 'whale'], ["dogs'", 'dog']]) assert.ok(answered(word).includes('>' + of), word + ': ' + answered(word));
+  assert.ok(answered('ſaid').includes('said'));
+  assert.ok(answered('ﬁnd').includes('find'));
+});
+
+await check('the transcription’s broken words and prose are not forms of anything', () => {
+  for (const [word, wrong] of [['died', 'displant'], ['dies', 'disserve'], ['it', 'show'], ['string', 'hamstring'], ['obsolescent', 'cleave'], ['scabbard', 'german'], ['british', 'great'], ['as', 'godspeed']]) {
+    assert.ok(!answered(word).includes('>' + wrong), word + ' gave ' + wrong);
+  }
+  for (const [word, of] of [['me', 'i'], ['spoke', 'speak'], ['went', 'go']]) assert.ok(answered(word).includes('>' + of), word + ': ' + answered(word));
+});
+
 await check('old forms, old spellings and elisions are read', () => {
-  for (const [word, of] of [['goeth', 'go'], ['knowest', 'know'], ['loveth', 'love'], ['sitteth', 'sit'], ["lov'd", 'love'], ["ev'ry", 'every'], ['hath', 'have'], ['spake', 'speak'], ['holpen', 'help'], ['brethren', 'brother'], ['yclept', 'ycleped'], ['musick', 'music'], ['workmen', 'workman'], ['outstript', 'outstrip'], ['theirs', 'their']]) {
+  for (const [word, of] of [['goeth', 'go'], ['knowest', 'know'], ['loveth', 'love'], ['sitteth', 'sit'], ["lov'd", 'love'], ["ev'ry", 'every'], ['hath', 'have'], ['spake', 'speak'], ['holpen', 'help'], ['brethren', 'brother'], ['yclept', 'ycleped'], ['musick', 'music'], ['workmen', 'workman'], ['outstript', 'outstrip'], ['theirs', 'their'], ["o'ercame", 'overcome']]) {
     assert.ok(answered(word).includes(`>${of}`), `${word}: ${answered(word)}`);
   }
   for (const word of ['whilst', 'shew', 'connexion', 'colour', 'gaol', 'thee', 'quoth', 'wist']) {
@@ -99,6 +121,7 @@ await check('a selected word loses its punctuation and is made whole across a li
   assert.deepEqual(spellings('—Achilles’—'), ['Achilles’']);
   assert.deepEqual(spellings('e.g.'), ['e.g.']);
   assert.deepEqual(spellings('…'), []);
+  assert.deepEqual(spellings('का,'), ['का'], 'a vowel sign is part of its word');
   assert.deepEqual(answered('Encyclopædia'), ['encyclopaedia']);
 });
 
@@ -124,6 +147,10 @@ await check('a language is known by its code or its English name', () => {
   assert.equal(languageOf('sv').name, 'Swedish');
   assert.deepEqual(languageOf('Middle Scots'), { code: null, name: 'Middle Scots' });
   assert.equal(languageOf(''), null);
+  for (const said of ['eng', 'EN', 'en_US', 'English (US)', 'American English']) assert.deepEqual(languageOf(said), { code: 'en', name: 'English' }, said);
+  assert.equal(languageOf('fre').code, 'fr');
+  assert.equal(languageOf('und'), null);
+  assert.equal(languageOf('Middle English').code, null);
 });
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-dictionary-'));
@@ -154,6 +181,8 @@ try {
   ]);
   await book('w-pain', 'French', [{ blocks: [{ text: 'Il mange son pain.' }] }, { lang: 'en', blocks: [{ text: 'A sharp pain.' }] }]);
   await book('w-plain', '', [{ blocks: [{ text: 'A plain book.' }] }]);
+  await book('w-three', 'eng', [{ lang: 'und', blocks: [{ text: 'A book marked in three letters.' }] }]);
+  await book('w-crowd', 'English', [{ blocks: Array.from({ length: 30 }, () => ({ text: 'A gimlet on the bench.' })) }, { blocks: [{ text: 'The gimlet again.' }] }]);
 
   await check('the language is the passage’s: its block, then its chapter, then its book', async () => {
     const at = (workId, n, block) => passageLanguage(archiveDir, { workId, textId: `t-${workId.slice(2)}-${n}`, blockId: block && `t-${workId.slice(2)}-${n}:${block}` });
@@ -162,6 +191,7 @@ try {
     assert.equal((await at('w-pain', 1, 1)).code, 'fr');
     assert.equal((await at('w-pain', 2, 1)).code, 'en');
     assert.equal((await at('w-plain', 1, 1)).code, 'en');
+    assert.equal((await at('w-three', 1, 1)).code, 'en');
     assert.equal((await passageLanguage(archiveDir, { workId: '../..' })).code, 'en');
   });
 
@@ -189,6 +219,11 @@ try {
     assert.equal(body.places.length, 5);
     assert.ok(body.places.every((p) => p.kind === 'passage' && p.textId !== 't-lantern-2' && p.blockId && p.snippet.length));
     assert.equal((await get('lookup?word=lantern&places=0')).body.places, undefined);
+  });
+
+  await check('the chapter you are reading cannot crowd out the other places', async () => {
+    const { body } = await get('lookup?word=gimlet&workId=w-crowd&textId=t-crowd-1');
+    assert.deepEqual(body.places.map((p) => p.textId), ['t-crowd-2']);
   });
 
   await check('a word cut at a line end keeps its hyphen only if it needs one', async () => {
