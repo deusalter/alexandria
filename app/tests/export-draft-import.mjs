@@ -1138,6 +1138,105 @@ try {
       (err) => err && err.statusCode === 400
     );
   });
+
+  await check('no-words-lost: visible heading/title footnotes + warnings, YAML lists/capital keys, code-fence & Scrivener escaping, and Book title above Parts', async () => {
+    // 1. Heading/title footnotes get visible inline references AND a warning in both Word and Markdown
+    const fnXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:footnote w:id="1"><w:p><w:r><w:t>TITLE NOTE</w:t></w:r></w:p></w:footnote>
+</w:footnotes>`;
+    const R = '<w:r><w:footnoteReference w:id="1"/></w:r>';
+    const pXml = (t, s) => `<w:p>${s ? `<w:pPr><w:pStyle w:val="${s}"/></w:pPr>` : ''}<w:r><w:t xml:space="preserve">${t}</w:t></w:r></w:p>`;
+    const hpXml = (s, t) => `<w:p><w:pPr><w:pStyle w:val="${s}"/></w:pPr><w:r><w:t>${t}</w:t></w:r>${R}</w:p>`;
+
+    const wordTitleFn = buildSampleDocx({
+      footnotesXml: fnXml,
+      bodyXml: hpXml('Title', 'Book Title') + pXml('Opening paragraph.'),
+    });
+    const parsedWordTitleFn = await parseDraftBuffer(wordTitleFn, 'title-fn.docx');
+    assert.ok(parsedWordTitleFn.chapters[0].text.includes('Opening paragraph.[^1]'), `Missing visible marker in Word: ${parsedWordTitleFn.chapters[0].text}`);
+    assert.ok(parsedWordTitleFn.chapters[0].text.includes('[^1]: TITLE NOTE'));
+    assert.ok(parsedWordTitleFn.warnings.some((w) => /title or chapter headings/i.test(w)), `Missing heading footnote warning: ${JSON.stringify(parsedWordTitleFn.warnings)}`);
+
+    const mdHeadingFn = '# One[^1]\n\nOpening paragraph.\n\n[^1]: HEADING NOTE\n';
+    const parsedMdHeadingFn = await parseDraftBuffer(Buffer.from(mdHeadingFn, 'utf8'), 'single-heading-fn.md');
+    assert.ok(parsedMdHeadingFn.chapters[0].text.includes('Opening paragraph.[^1]'), `Missing visible marker in MD: ${parsedMdHeadingFn.chapters[0].text}`);
+    assert.ok(parsedMdHeadingFn.chapters[0].text.includes('[^1]: HEADING NOTE'));
+    assert.ok(parsedMdHeadingFn.warnings.some((w) => /title or chapter headings/i.test(w)));
+
+    // Heading footnote on a code-block-only chapter (with blank line inside fence) must never corrupt the fence
+    const mdCodeOnlyHeadingFn = '# Code[^a]\n\n```js\nconst x = 1;\n\nconst y = 2;\n```\n\n[^a]: CODE NOTE\n';
+    const parsedCodeOnly = await parseDraftBuffer(Buffer.from(mdCodeOnlyHeadingFn, 'utf8'), 'code-heading-fn.md');
+    assert.ok(!parsedCodeOnly.chapters[0].text.includes('```[^a]'), `Closing fence corrupted: ${parsedCodeOnly.chapters[0].text}`);
+    assert.ok(parsedCodeOnly.chapters[0].text.includes('[^a]\n\n```js') && parsedCodeOnly.chapters[0].text.includes('[^a]: CODE NOTE'));
+
+    // Heading footnote before a multi-line HTML comment containing a blank line attaches to the first real prose
+    const mdCommentHeadingFn = '# T[^a]\n\n<!--\nnote one\n\nnote two\n-->\n\nFirst visible prose.\n\n[^a]: VISIBLE NOTE\n';
+    const parsedCommentHeading = await parseDraftBuffer(Buffer.from(mdCommentHeadingFn, 'utf8'), 'comment-heading-fn.md');
+    assert.ok(
+      parsedCommentHeading.chapters[0].text.includes('First visible prose.[^a]'),
+      `Heading footnote placed inside multi-line comment: ${parsedCommentHeading.chapters[0].text}`
+    );
+
+    // 2. YAML front matter with unindented list and capitalized known keys, while keeping epistolary rules as prose
+    const yamlDraft = [
+      '---',
+      'Title: The Lighthouse',
+      'Author: M. Haldane',
+      'Tags:',
+      '- sea',
+      '- winter',
+      '---',
+      '',
+      'First chapter prose.',
+    ].join('\n');
+    const parsedYaml = await parseDraftBuffer(Buffer.from(yamlDraft, 'utf8'), 'yaml.md');
+    assert.equal(parsedYaml.title, 'The Lighthouse');
+    assert.equal(parsedYaml.byline, 'M. Haldane');
+    assert.equal(parsedYaml.chapters[0].text, 'First chapter prose.');
+
+    const epistolaryTwoLines = '---\nDate: the third of May\nPlace: Whitby\n---\n\nThe wind shifted.\n';
+    const parsedEpi = await parseDraftBuffer(Buffer.from(epistolaryTwoLines, 'utf8'), 'epi.md');
+    assert.ok(parsedEpi.chapters[0].text.includes('Date: the third of May') && parsedEpi.chapters[0].text.includes('Place: Whitby'));
+
+    // 3. Word paragraphs starting with ``` or ~~~ are escaped; Scrivener RTF prose is escaped while keeping *** scene breaks
+    const fenceDoc = buildSampleDocx({
+      bodyXml: pXml('```') + pXml('~~~') + pXml('```js') + pXml('Normal line after.'),
+    });
+    const parsedFence = await parseDraftBuffer(fenceDoc, 'fences.docx');
+    assert.ok(parsedFence.chapters[0].text.includes('\\```'), `Backticks not escaped: ${parsedFence.chapters[0].text}`);
+    assert.ok(parsedFence.chapters[0].text.includes('\\~~~'), `Tildes not escaped: ${parsedFence.chapters[0].text}`);
+    assert.ok(parsedFence.chapters[0].text.includes('Normal line after.'));
+
+    const rtfEsc = rtfToMarkdown('{\\rtf1 # literal hash\\par > literal quote\\par *stars* and _under_\\par ***\\par ~~~\\par}');
+    assert.ok(rtfEsc.includes('\\# literal hash'), `RTF hash not escaped: ${rtfEsc}`);
+    assert.ok(rtfEsc.includes('\\> literal quote'), `RTF quote not escaped: ${rtfEsc}`);
+    assert.ok(rtfEsc.includes('\\*stars\\*') && rtfEsc.includes('\\_under\\_'), `RTF inline not escaped: ${rtfEsc}`);
+    assert.ok(rtfEsc.includes('\n\n***\n\n'), `RTF scene break should stay unescaped: ${rtfEsc}`);
+    assert.ok(rtfEsc.includes('\\~~~'), `RTF tilde fence not escaped: ${rtfEsc}`);
+
+    // 4. # My Book above # Part One / ## Chapter One sets title without creating an empty chapter (MD and Word)
+    const bookAbovePartsMd = '# My Book\n\n# Part One\n\n## Chapter One\n\nOpening line.\n';
+    const parsedBookPartsMd = await parseDraftBuffer(Buffer.from(bookAbovePartsMd, 'utf8'), 'parts.md');
+    assert.equal(parsedBookPartsMd.title, 'My Book');
+    assert.deepEqual(parsedBookPartsMd.parts, [{ n: 1, title: 'Part One' }]);
+    assert.equal(parsedBookPartsMd.chapters.length, 1);
+    assert.equal(parsedBookPartsMd.chapters[0].title, 'Chapter One');
+    assert.equal(parsedBookPartsMd.chapters[0].text, 'Opening line.');
+
+    const bookAbovePartsDocx = buildSampleDocx({
+      bodyXml:
+        pXml('My Book', 'Heading1') +
+        pXml('Part One', 'Heading1') +
+        pXml('Chapter One', 'Heading2') +
+        pXml('Opening line.'),
+    });
+    const parsedBookPartsDocx = await parseDraftBuffer(bookAbovePartsDocx, 'parts.docx');
+    assert.equal(parsedBookPartsDocx.title, 'My Book');
+    assert.deepEqual(parsedBookPartsDocx.parts, [{ n: 1, title: 'Part One' }]);
+    assert.equal(parsedBookPartsDocx.chapters.length, 1);
+    assert.equal(parsedBookPartsDocx.chapters[0].title, 'Chapter One');
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }
