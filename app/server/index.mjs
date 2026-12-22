@@ -72,6 +72,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   let loadedRoutes = routes || null;
   let routesPromise = null;
   const inFlightMutations = new Set();
+  const inFlightAgentMutations = new Set();
 
   async function getRoutes() {
     if (loadedRoutes) return loadedRoutes;
@@ -161,16 +162,17 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
         const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
         const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
         const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
-        const tracksCloseWait = isMutation && !isLongRunningAgentRoute(parsedUrl.pathname);
+        const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
+        const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
         if (tracksIndexMutation) {
           await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
           beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
         }
         let settleMutation = null;
         let mutationToken = null;
-        if (tracksCloseWait) {
+        if (isMutation) {
           mutationToken = new Promise((resolve) => { settleMutation = resolve; });
-          inFlightMutations.add(mutationToken);
+          mutationPool.add(mutationToken);
         }
         try {
           await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
@@ -179,13 +181,13 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             try {
               await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
             } finally {
-              if (tracksCloseWait) {
-                inFlightMutations.delete(mutationToken);
+              if (isMutation) {
+                mutationPool.delete(mutationToken);
                 settleMutation();
               }
             }
-          } else if (tracksCloseWait) {
-            inFlightMutations.delete(mutationToken);
+          } else if (isMutation) {
+            mutationPool.delete(mutationToken);
             settleMutation();
           }
         }
@@ -222,6 +224,15 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   server._waitForMutations = async () => {
     while (inFlightMutations.size > 0) {
       await Promise.allSettled([...inFlightMutations]);
+    }
+    if (inFlightAgentMutations.size > 0) {
+      await Promise.race([
+        Promise.allSettled([...inFlightAgentMutations]),
+        new Promise((resolve) => {
+          const t = setTimeout(resolve, 2000);
+          if (typeof t.unref === 'function') t.unref();
+        }),
+      ]);
     }
   };
 
