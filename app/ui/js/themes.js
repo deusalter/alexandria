@@ -64,14 +64,10 @@ export function wear(id, light, { silent = false } = {}) {
   state.theme = id;
   state.light = light;
   const seq = ++themeSeq;
-  if (isThemeLoaded(id) || silent) {
-    applyDomTheme(id, light);
-    return;
-  }
-  // Keep the current stylesheet visible until the new theme's CSS and JS arrive (no flash).
+  applyDomTheme(id, light);
+  if (isThemeLoaded(id) || silent) return;
   ensureTheme(id).then(() => {
     if (seq !== themeSeq || state.theme !== id) return;
-    applyDomTheme(id, state.light);
     emit('theme', { id, light: state.light, chosen: false });
   }).catch((e) => console.error(e));
 }
@@ -90,14 +86,13 @@ export function setTheme(id, { transient = false, chosen = false } = {}) {
   state.theme = id;
   state.light = light;
   const seq = ++themeSeq;
+  applyDomTheme(id, light);
   if (isThemeLoaded(id)) {
-    applyDomTheme(id, light);
     emit('theme', { id, light: state.light, chosen });
     return true;
   }
   ensureTheme(id).then(() => {
     if (seq !== themeSeq || state.theme !== id) return;
-    applyDomTheme(id, state.light);
     emit('theme', { id, light: state.light, chosen });
   }).catch((e) => console.error(e));
   return true;
@@ -106,7 +101,7 @@ export function setLight(light, { transient = false } = {}) {
   if (!currentTheme().conditions.includes(light)) return false;
   if (!transient) { store.set('light.' + state.theme, light); leaveAddress('light'); }
   state.light = light;
-  if (isThemeLoaded(state.theme)) applyDomTheme(state.theme, light);
+  applyDomTheme(state.theme, light);
   emit('theme', { id: state.theme, light, chosen: false });
   return true;
 }

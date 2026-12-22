@@ -347,10 +347,11 @@ export async function showLastAnswer() {
   const hash = last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : '');
   if (state.route.hash !== hash) go(hash);
   closeAsk();
-  if (state.place.arriving) { // the chapter's words are still coming, and the page is drawn again when they are here
-    const { route } = state;
-    await state.place.arriving;
+  for (let i = 0; i < 2 && state.place && state.place.arriving; i++) { // the place or chapter's words are still coming, and the page is drawn again when they are here
+    const { route } = state, prev = state.place.arriving;
+    await prev;
     if (state.route !== route) return; // you have gone elsewhere
+    if (state.place && state.place.arriving === prev) break;
   }
   const saved = (last.id && A.get(last.id)) || {}, reply = replyOf(saved) || last.reply;
   const page = marginPage(), block = page && blockIn(page.col, last.target), P = block ? page : null;

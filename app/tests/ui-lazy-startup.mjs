@@ -99,31 +99,23 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1&nohint#library`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.page.library .lib-title', { timeout: 8000 });
 
-    // Switch immediately before idle preloading finishes; observe dataset.theme mutation to confirm stylesheet is already loaded when it flips.
-    const check = await page.evaluate(() => new Promise((resolve) => {
-      const obs = new MutationObserver(() => {
-        if (document.documentElement.dataset.theme === 'lucubration') {
-          obs.disconnect();
-          const link = document.querySelector('link[rel="stylesheet"][href="themes/lucubration/theme.css"]');
-          const ground = getComputedStyle(document.documentElement).getPropertyValue('--ground').trim();
-          resolve({
-            hasSheet: !!(link && link.sheet),
-            light: document.documentElement.dataset.light,
-            ground,
-          });
-        }
-      });
-      obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    // Switch immediately before idle preloading finishes; confirm immediate theme tokens (--ground) apply on flip and full theme sheet + shelf arrive.
+    const immediate = await page.evaluate(() => {
       window.AX.userSetTheme('lucubration');
-    }));
+      return {
+        theme: document.documentElement.dataset.theme,
+        light: document.documentElement.dataset.light,
+        ground: getComputedStyle(document.documentElement).getPropertyValue('--ground').trim(),
+      };
+    });
 
-    ok(check.hasSheet, 'lucubration stylesheet was not loaded before data-theme flipped');
-    ok(check.light === 'night', `expected lucubration default night light, got ${check.light}`);
-    ok(!!check.ground, 'expected non-empty --ground for lucubration');
+    ok(immediate.theme === 'lucubration', `expected lucubration, got ${immediate.theme}`);
+    ok(immediate.light === 'night', `expected lucubration default night light, got ${immediate.light}`);
+    ok(!!immediate.ground, 'expected non-empty --ground immediately on theme switch');
+    await page.waitForFunction(() => !!document.querySelector('link[rel="stylesheet"][href="themes/lucubration/theme.css"]')?.sheet, null, { timeout: 5000 });
     // Confirm real theme shelf drew (not fallback plainShelf).
     await page.waitForSelector('.page.library .shelf', { timeout: 5000 });
-    const isPlain = await page.locator('.page.library .plain-shelf').count();
-    ok(isPlain === 0, 'fell back to plainShelf instead of lucubration shelf');
+    await page.waitForFunction(() => document.querySelectorAll('.page.library .plain-shelf').length === 0, null, { timeout: 5000 });
 
     await ctx.close();
   });
