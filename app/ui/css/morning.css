@@ -59,6 +59,8 @@
 [data-lead=reading] .mn-rest[data-count="3"] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); grid-auto-flow: row dense; gap: var(--s-4) var(--s-6); align-items: start; }
 [data-lead=reading] .mn-rest[data-count="3"] .mn-found { grid-area: 1 / 2 / 3 / 3; } [data-lead=reading] .mn-rest[data-count="3"] .mn-it:not(.mn-found) { grid-column: 1; }
 
+[data-lead=reading] .mn-rest[data-count="3"]:not(:has(.mn-found)) .mn-reading { grid-area: 1 / 2 / 3 / 3; }
+
 /* The theme's own drawing of the book, on a shelf larger than this, brought down to it by the script. */
 .mn-plate { position: relative; overflow: hidden; visibility: hidden; } .mn-plate.is-set { visibility: visible; }
 .mn-plate > .page { position: absolute; left: 0; top: 0; width: max(170%, calc(560 * var(--u))); height: max(170%, calc(700 * var(--u))); transform-origin: 0 0; background: none; }

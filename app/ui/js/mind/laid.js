@@ -1,7 +1,8 @@
 /* What an agent may lay out for you beyond type and order, each a verb of the hand (hand.js): passages side by side,
-   a path through your books, a chapter folded to its argument, and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
+   a path through your books, a chapter folded to its argument, books shelved by an idea, and the page the day begins with. The server has checked every reference; they are looked at once more here, because
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
 import { A, chapterOf } from '../archive.js';
+import { KINDS, dayOf } from '../morning.js';
 import { bookName, workOf } from './things.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
@@ -17,7 +18,8 @@ const here = text => state.route.surface === 'reader' && state.route.arg === tex
 const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /* as: its name in hand.layout.laid. check: why it cannot be done, or null. said: in the list of what was done.
-   short: beside the signature, in at most six words. goes: where it is seen. in: whether you are there. */
+   short: beside the signature, in at most six words. goes: where it is seen. in: whether you are there.
+   over: for something that stands for one day, whether that day is gone. It is signed on its own page only, and is not kept. */
 export const LAID = {
   'passages.gather': {
     as: 'gathered',
@@ -62,6 +64,22 @@ export const LAID = {
     short: p => `${p.groups.length} shelves`,
     goes: () => (state.route.surface === 'library' ? null : '#library'),
     in: () => state.route.surface === 'library',
+  },
+  'morning.compose': {
+    as: 'morning',
+    check: p => {
+      p.day ||= dayOf(); // asked for here, it is for today
+      const kinds = [...KINDS, 'passage'], { lead, order = [], found, passage: s, question: q } = p;
+      if (!kinds.includes(lead) || !Array.isArray(order) || order.length > 3 || order.some(k => !kinds.includes(k))) return `The page holds up to four of these: ${kinds.join(', ')}.`;
+      if (found && A.typeOf(found) !== 'discovery') return `“${found}” is not a discovery of yours.`;
+      if (s ? !real(s.ref) || !String(s.quote || '').trim() : lead === 'passage') return 'That passage is not in your archive.';
+      return q && !(String(q.text || '').trim() && hrefFor(q.about)) ? 'That question is about nothing in your archive.' : null;
+    },
+    said: () => 'composed the morning page',
+    short: () => 'the morning page',
+    goes: () => (state.route?.surface === 'morning' ? null : '#morning'),
+    in: () => state.route?.surface === 'morning',
+    over: p => p.day !== dayOf(),
   },
 };
 /** The verbs this interface can carry out that name things in the archive: told to the server with every question. */

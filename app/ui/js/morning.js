@@ -1,6 +1,6 @@
 /* What can stand on the morning page, and the page the app makes of it by itself. The page is places/morning.js;
    why it is as it is: docs/design/morning.md. Every word here is yours, a book's or an agent's, as it stands in the archive. */
-import { A, date, firstChapterOf } from './archive.js';
+import { A, chapterOf, date, firstChapterOf } from './archive.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
 import { workOf } from './mind/things.js';
@@ -142,7 +142,7 @@ function open(kind, w, id, at = {}) {
   t.load = async () => {
     const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [], title = (text && text.title) || '';
     if (title !== w.title && title !== w.short) t.part = title;
-    if (at.quote) t.said = () => ({ before: '', next: [clause(at.quote, 58)] });
+    if (at.quote) t.said = how => ({ before: '', next: [clause(at.quote, how.most || 58)] });
     else if (blocks.length) t.said = how => readOn(blocks, at.block || blocks[0].id, at.at || 0, how) || { before: '', next: [] };
   };
   return t;
@@ -193,23 +193,24 @@ function question(id, shown) {
 
 // ---------- the page ----------
 const hash = s => { let n = 7; for (const c of s) n = (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0; return n >>> 3; };
+const led = p => p.theirs || p; // what stood there: an agent's page, or the app's
 const other = side => (side === 'l' ? 'r' : 'l');
 /** What leads on a day, the side it takes and the order of the rest. have: the kinds there are; past: earlier pages,
     the last one at the end; last: where you were last, 'writing' or 'reading'. Yesterday's lead waits if anything else is there. */
 export function compose({ day, have, past = [], last = null }) {
-  const turn = hash(day), ago = k => { const i = past.findLastIndex(p => p.lead === k); return i < 0 ? 5 : Math.min(4, past.length - i); };
-  const free = have.length > 1 && past.length ? have.filter(k => k !== past.at(-1).lead) : have;
+  const turn = hash(day), ago = k => { const i = past.findLastIndex(p => led(p).lead === k); return i < 0 ? 5 : Math.min(4, past.length - i); };
+  const free = have.length > 1 && past.length ? have.filter(k => k !== led(past.at(-1)).lead) : have;
   const lead = [...free].sort((a, b) => ago(b) + (b === last ? 1.5 : 0) - ago(a) - (a === last ? 1.5 : 0) || KINDS.indexOf(a) - KINDS.indexOf(b))[0];
-  const was = past.findLast(p => p.lead === lead), rest = KINDS.filter(k => k !== lead), by = turn % rest.length;
+  const was = past.map(led).findLast(p => p.lead === lead), rest = KINDS.filter(k => k !== lead), by = turn % rest.length;
   return { day, lead, side: was ? other(was.side) : turn % 2 ? 'r' : 'l', order: [...rest.slice(by), ...rest.slice(0, by)] };
 }
 /** How today's page stands: { page, things }, or null when there is nothing for one. What was chosen in the morning holds for the day.
     page.same: there is nothing on it that was not on the last one. */
-function plan(now) {
+function plan(now, by = null) {
   const day = dayOf(now), kept = store.get('morning', null) || {}, past = (kept.past || []).slice(-60);
   let page = kept.page || null;
   if (page && page.day !== day) { past.push(page); page = null; }
-  const shown = new Set(past.flatMap(p => [p.found, p.question, p.shelf]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
+  const shown = new Set(past.flatMap(p => [p.found, p.question, p.shelf, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
   const things = [writing(), reading(), found(page && page.found, shown), question(page && page.question, shown)].filter(Boolean), fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
   if (!things.length) return null;
   const quiet = page ? page.shelf && shelf(page.shelf, day, shown) : !fresh.length && shelf(null, day, shown);
@@ -220,12 +221,23 @@ function plan(now) {
     page.stood = Object.fromEntries(things.filter(t => t.mark).map(t => [t.kind, t.mark])); page.same = !fresh.length && !quiet;
   }
   for (const t of things) if (t.id) page[t.kind] = t.id;
+  const agents = by && laidBy(by, page, things, shown);
+  if (agents) page.theirs = agents.page; else delete page.theirs;
   store.set('morning', { page, past: past.slice(-60) });
-  return { page, things: [page.lead, ...page.order].map(k => things.find(t => t.kind === k)).filter(Boolean) };
+  return agents ? { page: { ...page, ...agents.page }, things: agents.things } : { page, things: [page.lead, ...page.order].map(k => things.find(t => t.kind === k)).filter(Boolean) };
 }
-/** Today's page with every word on it. */
-export async function today(now = new Date()) {
-  const made = plan(now);
+/** The page as an agent composed it (morning.compose, mind/laid.js), out of the same things. Its question is its own, in its own voice. */
+function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, page, own, shown) {
+  const things = own.filter(t => t.kind !== 'shelf' && !(t.kind === 'found' && id) && !(t.kind === 'question' && q)), about = q && (A.get(q.about) || {}), w = q && workOf(q.about);
+  if (id) things.push(found(id, shown));
+  if (s) things.push(Object.assign(open('shelf', workOf(s.ref), chapterOf(s.ref), { block: s.ref, quote: s.quote }), { href: hrefFor(s.ref) }));
+  if (q) things.push({ kind: 'question', agent: by, words: q.text, href: hrefFor(q.about), part: w.short || w.title || about.title || date(about.date) || '' });
+  const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && t.kind === (k === 'passage' ? 'shelf' : k))).filter(Boolean).slice(0, 4);
+  return stand.length ? { page: { lead: stand[0].kind, side: side ? side[0] : page.side, ...(id ? { found: id } : {}) }, things: stand } : null;
+}
+/** Today's page with every word on it. by: how an agent composed it, if one did. */
+export async function today(now = new Date(), by = null) {
+  const made = plan(now, by);
   if (made) await Promise.all(made.things.map(t => t.load && t.load()));
   return made && { ...made.page, things: made.things };
 }

@@ -313,7 +313,7 @@ function derive(upto) {
     if (d.verb === 'theme.switch') { st.theme = p.theme; if (p.light) st.light = p.light; else if (!themes[p.theme].conditions.includes(st.light)) st.light = themes[p.theme].conditions[0]; st.by.theme = a; }
     if (d.verb === 'tokens.tune') { Object.assign(st.tune, p); st.by.page = a; }
     if (d.verb === 'layout.arrange') { const reg = t.region; const v = p.place || p.state || p.graph; st[reg] = v; st.by[reg] = a; }
-    if (LAID[d.verb]) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
+    if (LAID[d.verb] && !isOver(e)) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
     if (d.verb === 'library.order') { st.libraryOrder = p.by; st.by.libraryOrder = a; }
     if (d.verb === 'library.pull') {
       if (p.clear) { st.libraryPull = null; delete st.by.libraryPull; }
@@ -379,7 +379,10 @@ hand.applyLayout = function () {
   drawStamp();
 };
 
-function active() { return hand.log.filter(e => e.status === 'applied'); }
+/** What was laid out for one day (LAID, over) is done with after it, and is signed and stepped back on its own page. */
+const isOver = e => !!LAID[e.d.verb]?.over?.(e.d.params || {});
+const isHere = e => !LAID[e.d.verb]?.over || (!isOver(e) && LAID[e.d.verb].in(e.d.params));
+function active() { return hand.log.filter(e => e.status === 'applied' && !isOver(e)); }
 function effectiveActive() { return active().filter(x => x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert'); }
 
 function sentence(d) {
@@ -517,7 +520,7 @@ function stepBackEntries(entries) {
 }
 
 hand.stepBack = function () {
-  const candidates = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert');
+  const candidates = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert' && isHere(x));
   const last = candidates.pop();
   if (!last) { toast('No agent change to step back.'); return false; }
   const batchEntries = last.batch != null
@@ -547,7 +550,7 @@ hand.revertAll = function () {
 
 /** Keeps what the agents have done, under its own name: Search offers it from then on. */
 hand.keep = function () {
-  const act = effectiveActive(), last = act.at(-1);
+  const act = effectiveActive().filter(e => !LAID[e.d.verb]?.over), last = act.at(-1);
   if (!last) return;
   const { title, lookName } = last.d.params, name = title || lookName || brief(last.d), by = AGENT_ALIAS[last.d.agent];
   hand.views = hand.views.filter(x => x.name !== name).concat({ name, by, directives: act.map(x => x.d) });
@@ -733,7 +736,7 @@ function brief({ verb, target: t, params: p }) {
 hand.brief = brief;
 function drawStamp() {
   const s = document.getElementById('stamp');
-  const act = effectiveActive();
+  const act = effectiveActive().filter(isHere), last = act.at(-1);
   if (!act.length) { s.hidden = true; s.replaceChildren(); document.body.removeAttribute('data-arranged'); return; }
   const agents = [...new Set(act.map(x => AGENT_ALIAS[x.d.agent]).reverse())]; // the latest first: it is the one you would step back
   document.body.dataset.arranged = agents[0];
@@ -743,9 +746,9 @@ function drawStamp() {
   const pull = state.route && state.route.surface === 'library' && hand.layout.libraryPull;
   s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
-    h('span', { class: 'st-what', title: sentence(act.at(-1).d) }, pull && pull.label ? pull.label : brief(act.at(-1).d)),
+    h('span', { class: 'st-what', title: sentence(last.d) }, pull && pull.label ? pull.label : brief(last.d)),
     h('button', { type: 'button', class: 'st-back', onclick: () => travel(hand.stepBack) }, 'Step back'),
-    isKept(act) ? null : h('button', { type: 'button', class: 'st-keep', onclick: hand.keep }, 'Keep'));
+    isKept(act) || LAID[last.d.verb]?.over ? null : h('button', { type: 'button', class: 'st-keep', onclick: hand.keep }, 'Keep'));
 }
 const STATUS = {
   superseded: 'Superseded by your choice.',
@@ -799,7 +802,7 @@ hand.start = function () {
   const saved = store.get('hand.state', null);
   if (saved && Array.isArray(saved.log) && saved.log.length) {
     hand.log = saved.log
-      .filter(e => e && typeof e === 'object' && e.d && typeof e.d.verb === 'string')
+      .filter(e => e && typeof e === 'object' && e.d && typeof e.d.verb === 'string' && !isOver(e))
       .map((e, idx) => ({
         n: Number(e.n) || idx + 1,
         batch: Number(e.batch) || 1,

@@ -792,6 +792,67 @@
           }
         }
       }
+    },
+    "morning.compose": {
+      "description": "Compose the morning page, the one page the app opens on: what leads it, and at most three more things under it. All of it is real: the sentence the reader stopped writing at (writing), the page they stopped reading at (reading), a discovery (found), a passage of a book they have (passage), and one question (question). The question is your own, signed with your name, and never in the reader's voice.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": ["morning"]
+              }
+            }
+          }
+        ],
+        "description": "Optional { surface: 'morning' }, empty object, or null."
+      },
+      "params": {
+        "day": { "type": "string", "maxLength": 10, "description": "The day it is for, YYYY-MM-DD. Leave it out for today." },
+        "lead": {
+          "type": "enum",
+          "required": true,
+          "values": ["writing", "reading", "found", "question", "passage"],
+          "description": "What leads the page and gives it its form."
+        },
+        "side": {
+          "type": "enum",
+          "values": ["left", "right"],
+          "description": "The side what leads begins at."
+        },
+        "order": {
+          "type": "array",
+          "maxItems": 3,
+          "description": "What stands under it, in order. What is not named is left off the page.",
+          "items": {
+            "type": "enum",
+            "values": ["writing", "reading", "found", "question", "passage"]
+          }
+        },
+        "found": { "type": "string", "maxLength": 20, "description": "Id of the discovery to show (d-…)." },
+        "passage": {
+          "type": "object",
+          "strictFields": true,
+          "description": "A sentence or two of a book in the archive, word for word.",
+          "fields": {
+            "ref": { "type": "string", "required": true, "nonEmpty": true, "description": "The paragraph it stands in (t-…:n)." },
+            "quote": { "type": "string", "required": true, "nonEmpty": true, "maxLength": 600, "description": "The words, exactly as they stand there." }
+          }
+        },
+        "question": {
+          "type": "object",
+          "strictFields": true,
+          "description": "One question of your own.",
+          "fields": {
+            "text": { "type": "string", "required": true, "nonEmpty": true, "maxLength": 200, "description": "One sentence that ends in a question mark." },
+            "about": { "type": "string", "required": true, "nonEmpty": true, "description": "The chapter, paragraph, note or memory it is about: it opens there." }
+          }
+        }
+      }
     }
   },
   "forbidden": [
@@ -928,6 +989,27 @@
           },
           "why": "Keep the opening draft beside its primary source and note.",
           "reason": "Keep the opening draft beside its primary source and note."
+        }
+      ]
+    },
+    {
+      "name": "Compose the morning page",
+      "agent": "claude-code",
+      "request": "Begin today with the book.",
+      "say": "The book leads today, with your draft under it.",
+      "do": [
+        {
+          "agent": "claude-code",
+          "verb": "morning.compose",
+          "target": { "surface": "morning" },
+          "params": {
+            "lead": "reading",
+            "side": "right",
+            "order": ["writing", "question"],
+            "question": { "text": "Which of the two would you save from a fire?", "about": "t-book-a-1:2" }
+          },
+          "why": "You stopped in the middle of its best chapter.",
+          "reason": "You stopped in the middle of its best chapter."
         }
       ]
     }

@@ -1,9 +1,10 @@
 /* The morning page: #morning. What leads has the page and gives it its form; the rest stands under a rule.
    What stands on it is in ../morning.js, how it looks in css/morning.css, and why in docs/design/morning.md. */
-import { agentName } from '../archive.js';
+import { agentName, api } from '../archive.js';
 import { h, md } from '../dom.js';
+import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
-import { clause, near, runs, today } from '../morning.js';
+import { clause, dayOf, near, runs, today } from '../morning.js';
 import { leftOff } from '../router.js';
 import { currentTheme, slot } from '../themes.js';
 import { plainBook } from './details.js';
@@ -106,7 +107,14 @@ export function mount(main, route, ctx) {
   let gone = false;
   // Where you stopped: the last place you were in, whatever it was.
   const onward = () => { const left = leftOff(); ctx.go(left && !/^#library\b/.test(left) ? left : page.querySelector('.mn-reading, .mn-writing')?.getAttribute('href') || '#library'); };
-  today(now).then(made => {
+  // The page an agent made for today while you were away is laid once, signed, and one Step back leaves the app's own.
+  const lay = async () => {
+    const day = dayOf(now);
+    if (hand.log.some(e => e.d.verb === 'morning.compose' && e.d.params.day === day)) return;
+    const { page: made } = await api('GET', '/api/morning?day=' + day).catch(() => ({}));
+    if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
+  };
+  lay().then(() => (gone ? null : today(now, hand.layout.laid.morning))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
     const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${formOf(t)}${i ? '' : ' mn-lead'}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i)));

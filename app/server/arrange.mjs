@@ -46,6 +46,7 @@ const SHELL_VERBS = new Set([
   'thread.follow',
   'page.fold',
   'desk.set',
+  'morning.compose',
   'graph.direct',
   'view.keep',
   'view.revert',
@@ -297,6 +298,7 @@ const ARCHIVE_REF_VERBS = new Set([
   'page.fold',
   'library.group',
   'desk.set',
+  'morning.compose',
 ]);
 
 const ARCHIVE_VERB_CLAUSES = {
@@ -305,6 +307,7 @@ const ARCHIVE_VERB_CLAUSES = {
   'page.fold': 'fold a chapter to key paragraphs',
   'library.group': 'group Library works by an idea',
   'desk.set': 'set reference material beside a chapter',
+  'morning.compose': 'compose the morning page',
 };
 
 function filterShellVocabForClient(vocab, state) {
@@ -518,6 +521,7 @@ export function buildArrangePrompt({
   if (hasVerb('passages.gather')) shellHints.push('compare passages or contradicting notes side by side -> passages.gather');
   if (hasVerb('thread.follow')) shellHints.push('trace turning chapters or lay out material on a topic in order -> thread.follow');
   if (hasVerb('page.fold')) shellHints.push('fold a chapter to its argument -> page.fold');
+  if (hasVerb('morning.compose')) shellHints.push('what the morning page begins with and holds -> morning.compose');
   shellHints.push("sort/filter Notes, Agents' memory, or Discoveries -> list.arrange");
   shellHints.push(
     hasVerb('library.group')
