@@ -371,3 +371,181 @@ mark.hl.k-highlight:hover {
 .page.reading.live-reader-empty {
   padding-top: 24px;
 }
+
+/* Original PDF page beside the text & scanned PDF view */
+.reader-pdf-wrap {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.reader-pdf-wrap > .scroller {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+}
+.reader-pdf-wrap.is-split > .scroller {
+  flex: 1 1 52%;
+}
+.reader-pdf-wrap.is-split .reading-body {
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--measure)) minmax(0, 1fr);
+  column-gap: 16px;
+  padding-left: 24px;
+  padding-right: 20px;
+}
+.reader-pdf-wrap.is-split .reading-body > .margin {
+  display: none;
+}
+.reader-pdf-wrap.is-split .reading-body > .column {
+  grid-column: 2;
+  min-width: 0;
+}
+.reader-pdf-wrap.is-scanned > .scroller {
+  flex: 0 0 340px;
+  min-width: 280px;
+}
+.reader-pdf-wrap.is-scanned .reading-body {
+  grid-template-columns: minmax(0, 1fr);
+  padding-left: 40px;
+  padding-right: 22px;
+}
+.reader-pdf-wrap.is-scanned .reading-body > .column {
+  grid-column: 1;
+}
+.reader-pdf-wrap.is-scanned .pn {
+  display: none;
+}
+.pdf-pane {
+  flex: 0 0 48%;
+  min-width: 380px;
+  max-width: 960px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground, var(--leaf));
+  border-left: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+}
+.pdf-pane[hidden] {
+  display: none;
+}
+.reader-pdf-wrap.is-scanned > .pdf-pane {
+  flex: 1 1 auto;
+  max-width: none;
+}
+.pdf-pane-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  background: var(--leaf);
+  border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  flex: none;
+}
+.pdf-pane-nav,
+.pdf-pane-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.pdf-pane-status {
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.pdf-pane-stage {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  background: var(--ground, var(--leaf));
+}
+.pdf-pane-canvas {
+  display: block;
+  background: #fff;
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+}
+.pdf-pane-msg {
+  color: var(--ink-soft);
+}
+.pdf-pane-msg[hidden] {
+  display: none;
+}
+.pdf-zoom-btn {
+  min-width: 24px;
+  justify-content: center;
+}
+.pdf-page-marker {
+  margin: 1.1em 0 .25em;
+  border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  padding-top: 4px;
+}
+.text-head + .pdf-page-marker {
+  border-top: 0;
+  margin-top: .25em;
+  padding-top: 0;
+}
+.pdf-page-anchor {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.pdf-page-anchor:hover,
+.pdf-page-anchor:focus-visible {
+  color: var(--accent);
+}
+.blk.blk-pdf-page {
+  margin: 4px 0;
+  text-indent: 0;
+}
+.pdf-page-jump {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 0;
+  font-family: var(--f-label);
+  font-size: var(--label-size, 13px);
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-radius: 0;
+  cursor: pointer;
+}
+.pdf-page-jump:hover,
+.pdf-page-jump:focus-visible {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.pdf-toggle-btn[aria-pressed="true"] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+@media (max-width: 960px) {
+  .reader-pdf-wrap.is-split {
+    flex-direction: column;
+  }
+  .reader-pdf-wrap.is-split > .scroller,
+  .reader-pdf-wrap.is-scanned > .scroller {
+    flex: 1 1 48%;
+    min-width: 0;
+  }
+  .pdf-pane {
+    flex: 1 1 52%;
+    min-width: 0;
+    max-width: none;
+    border-left: 0;
+    border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  }
+}

@@ -93,13 +93,21 @@ function renderBlock(b, idx, workId) {
     quote: () => { const q = set('blockquote', 'blk-quote'); if (b.attribution) q.append(h('footer', { class: 'blk-attrib label' }, '— ' + b.attribution)); return q; },
     verse: () => (Array.isArray(b.lines) && b.lines.some(l => l && l.indent) ? el('div', 'stanza', verseLines(b, marks)) : set('div', 'stanza')),
     speech: () => set('p', 'speech', b.speaker ? `<span class="speaker">${esc(b.speaker)} </span>` : ''),
+    'pdf-page': () => {
+      const label = b.pageLabel || (b.page != null ? String(b.page) : String(idx + 1));
+      const pNum = b.page != null ? Number(b.page) : idx + 1;
+      return h('div', { class: 'blk blk-pdf-page', 'data-block': b.id, 'data-page': String(pNum) },
+        h('button', { type: 'button', class: 'pdf-page-jump', 'data-pdf-page': String(pNum) }, 'Page ' + label));
+    },
     para: () => set('p', '', '', b.fn && b.fn.length && !(b.refs && b.refs.length) ? '<sup class="fnref">*</sup>' : ''),
   };
   const kind = { heading: 'h', blockquote: 'quote', stanza: 'verse' }[b.kind || b.type] || b.kind || b.type;
   const block = (draw[kind] || draw.para)();
+  if (b.page != null && !block.hasAttribute('data-page')) block.setAttribute('data-page', String(b.page));
+  if (b.pageLabel) block.setAttribute('data-page-label', String(b.pageLabel));
   if (b.dir === 'rtl' || b.dir === 'ltr') block.setAttribute('dir', b.dir);
   if (b.lang) block.setAttribute('lang', b.lang);
-  if (!['break', 'image', 'table', 'h'].includes(kind)) block.prepend(h('span', { class: 'pn', 'aria-hidden': 'true' }, b.n != null ? b.n : idx + 1));
+  if (!['break', 'image', 'table', 'h', 'pdf-page'].includes(kind) && !b.notice) block.prepend(h('span', { class: 'pn', 'aria-hidden': 'true' }, b.n != null ? b.n : idx + 1));
   return block;
 }
 
@@ -270,17 +278,275 @@ function glossesFor(ids, textId, first) {
 
 // ---------- chapters ----------
 const chapterName = (t, i) => t.title || t.label || t.short || 'Section ' + (i + 1);
-function chapterNav(work, text, chapters) {
+function chapterNav(work, text, chapters, extra = []) {
   const at = chapters.indexOf(text);
+  const extras = extra.filter(Boolean);
   if (at >= 0 && chapters.length > 1) {
     const button = (label, to) => h('button', { type: 'button', class: 'live-chap-btn', disabled: !to, onclick: () => go('#reader/' + to.id) }, label);
     const choose = h('select', { class: 'live-chap-select', 'aria-label': 'Chapter', onchange: () => go('#reader/' + choose.value) },
       chapters.map((t, i) => h('option', { value: t.id, selected: t === text }, chapterName(t, i))));
     return h('nav', { class: 'live-chap-nav', 'aria-label': 'Chapters' }, button('← Prev', chapters[at - 1]), h('span', { class: 'live-chap-select-wrap' }, choose),
-      button('Next →', chapters[at + 1]), h('a', { class: 'live-chap-lib', href: '#library/' + work.id }, 'Library'));
+      button('Next →', chapters[at + 1]), ...extras, h('a', { class: 'live-chap-lib', href: '#library/' + work.id }, 'Library'));
+  }
+  if (extras.length) {
+    return h('nav', { class: 'live-chap-nav', 'aria-label': 'Book controls' }, ...extras, h('a', { class: 'live-chap-lib', href: '#library/' + work.id }, 'Library'));
   }
   const others = A.works.filter(w => w !== work && w.anchorTexts && w.anchorTexts.length).slice(0, 6);
   return others.length ? h('div', { class: 'desk label' }, others.map(w => h('a', { href: '#reader/' + w.anchorTexts[0] }, w.short || w.title))) : null;
+}
+
+// ---------- original PDF pages beside the text ----------
+let pdfjsPromise = null;
+async function loadPdfJs() {
+  if (!pdfjsPromise) {
+    pdfjsPromise = import('/api/pdfjs/pdf.min.mjs').then((lib) => {
+      if (lib.GlobalWorkerOptions) {
+        lib.GlobalWorkerOptions.workerSrc = '/api/pdfjs/pdf.worker.min.mjs';
+      }
+      return lib;
+    });
+  }
+  return pdfjsPromise;
+}
+
+function pdfSourceViewer(work, blocks, { scanned = false } = {}) {
+  let totalPages = Math.max(
+    Number(work.pageCount) || 0,
+    ...blocks.map(b => Number(b.page) || 0),
+    1
+  );
+  const firstPageBlock = blocks.find(b => Number(b.page) > 0);
+  const labelByPage = new Map();
+  for (const b of blocks) {
+    if (Number(b.page) > 0 && b.pageLabel && !labelByPage.has(Number(b.page))) {
+      labelByPage.set(Number(b.page), String(b.pageLabel));
+    }
+  }
+  const srcBase = `/api/works/${encodeURIComponent(work.id)}/source`;
+  let open = Boolean(scanned);
+  let curPage = firstPageBlock ? Number(firstPageBlock.page) : 1;
+  let zoomFactor = 1;
+  let manualUntil = 0;
+  let destroyed = false;
+  let docPromise = null;
+  let pdfDoc = null;
+  let activeRender = null;
+  let renderToken = 0;
+
+  const toggleBtn = h('button', {
+    type: 'button',
+    class: 'live-chap-btn pdf-toggle-btn',
+    'aria-pressed': String(open),
+    title: 'Show original PDF page beside the text (O)',
+  }, open ? 'Hide original' : 'Original page');
+
+  const prevBtn = h('button', { type: 'button', class: 'live-chap-btn pdf-nav-btn', 'aria-label': 'Previous PDF page' }, '← Prev');
+  const nextBtn = h('button', { type: 'button', class: 'live-chap-btn pdf-nav-btn', 'aria-label': 'Next PDF page' }, 'Next →');
+  const statusEl = h('span', { class: 'pdf-pane-status label', 'aria-live': 'polite' });
+  const zoomOutBtn = h('button', { type: 'button', class: 'live-chap-btn pdf-zoom-btn', 'aria-label': 'Zoom out PDF' }, '−');
+  const zoomFitBtn = h('button', { type: 'button', class: 'live-chap-btn pdf-zoom-btn', 'aria-label': 'Fit PDF page to pane' }, 'Fit');
+  const zoomInBtn = h('button', { type: 'button', class: 'live-chap-btn pdf-zoom-btn', 'aria-label': 'Zoom in PDF' }, '+');
+  const openLink = h('a', { class: 'live-chap-lib pdf-open-link', href: srcBase, target: '_blank', rel: 'noopener' }, 'Open PDF');
+  const closeBtn = scanned ? null : h('button', { type: 'button', class: 'live-chap-btn pdf-close-btn', 'aria-label': 'Close original PDF pane' }, 'Close');
+  const canvas = h('canvas', { class: 'pdf-pane-canvas', 'aria-label': 'Original PDF page' });
+  const msgEl = h('div', { class: 'pdf-pane-msg label', hidden: true });
+  const stage = h('div', { class: 'pdf-pane-stage' }, msgEl, canvas);
+  const pane = h('aside', { class: 'pdf-pane', 'aria-label': 'Original PDF pages', hidden: !open },
+    h('div', { class: 'pdf-pane-bar' },
+      h('div', { class: 'pdf-pane-nav' }, prevBtn, statusEl, nextBtn),
+      h('div', { class: 'pdf-pane-acts' }, zoomOutBtn, zoomFitBtn, zoomInBtn, openLink, closeBtn)),
+    stage);
+
+  let wrapEl = null;
+
+  const ensureDoc = async () => {
+    if (pdfDoc) return pdfDoc;
+    if (!docPromise) {
+      docPromise = loadPdfJs().then((lib) =>
+        lib.getDocument({
+          url: srcBase,
+          cMapUrl: '/api/pdfjs/cmaps/',
+          cMapPacked: true,
+          standardFontDataUrl: '/api/pdfjs/standard_fonts/',
+          disableAutoFetch: true,
+        }).promise
+      ).then((doc) => {
+        if (destroyed) { doc.destroy().catch(() => {}); return null; }
+        pdfDoc = doc;
+        if (doc.numPages > 0) totalPages = doc.numPages;
+        return doc;
+      });
+    }
+    return docPromise;
+  };
+
+  const renderCurrentPage = async () => {
+    if (!open || destroyed) return;
+    const tok = ++renderToken;
+    msgEl.hidden = false;
+    msgEl.textContent = 'Loading page…';
+    try {
+      const doc = await ensureDoc();
+      if (!doc || destroyed || tok !== renderToken) return;
+      curPage = Math.max(1, Math.min(totalPages, Number(curPage) || 1));
+      updateControls();
+
+      const page = await doc.getPage(curPage);
+      if (destroyed || tok !== renderToken) return;
+
+      const baseVp = page.getViewport({ scale: 1 });
+      const availW = Math.max(240, (stage.clientWidth || pane.clientWidth || 540) - 36);
+      const fitScale = availW / Math.max(1, baseVp.width);
+      const cssScale = Math.max(0.35, Math.min(3.5, fitScale * zoomFactor));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const viewport = page.getViewport({ scale: cssScale * dpr });
+
+      if (activeRender) {
+        try { activeRender.cancel(); } catch {}
+        activeRender = null;
+      }
+
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      canvas.style.width = Math.max(1, Math.floor(viewport.width / dpr)) + 'px';
+      canvas.style.height = Math.max(1, Math.floor(viewport.height / dpr)) + 'px';
+
+      const ctx2d = canvas.getContext('2d', { alpha: false });
+      ctx2d.fillStyle = '#ffffff';
+      ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+
+      const task = page.render({ canvasContext: ctx2d, viewport });
+      activeRender = task;
+      await task.promise;
+      if (activeRender === task) activeRender = null;
+      if (destroyed || tok !== renderToken) return;
+
+      canvas.dataset.renderedPage = String(curPage);
+      canvas.setAttribute('aria-label', `Original PDF page ${curPage} of ${totalPages}`);
+      msgEl.hidden = true;
+    } catch (err) {
+      if (destroyed || tok !== renderToken) return;
+      if (err && err.name === 'RenderingCancelledException') return;
+      msgEl.hidden = false;
+      msgEl.textContent = 'Could not display this PDF page. Use Open PDF to view it.';
+    }
+  };
+
+  const updateControls = () => {
+    curPage = Math.max(1, Math.min(totalPages, Number(curPage) || 1));
+    const lbl = labelByPage.get(curPage);
+    statusEl.textContent = lbl && lbl !== String(curPage)
+      ? `Page ${lbl} (${curPage} of ${totalPages})`
+      : `Page ${curPage} of ${totalPages}`;
+    prevBtn.disabled = curPage <= 1;
+    nextBtn.disabled = curPage >= totalPages;
+    zoomFitBtn.textContent = zoomFactor === 1 ? 'Fit' : Math.round(zoomFactor * 100) + '%';
+    toggleBtn.setAttribute('aria-pressed', String(open));
+    toggleBtn.textContent = open ? 'Hide original' : 'Original page';
+    pane.hidden = !open;
+    if (wrapEl) {
+      wrapEl.classList.toggle('is-split', open);
+      wrapEl.classList.toggle('is-scanned', Boolean(scanned && open));
+    }
+  };
+
+  const setOpen = (nextOpen) => {
+    open = Boolean(nextOpen);
+    updateControls();
+    if (open) {
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'));
+        renderCurrentPage();
+      });
+    } else if (wrapEl) {
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    }
+  };
+
+  const goPage = (p, { manual = false, openPane = false } = {}) => {
+    if (manual) manualUntil = Date.now() + 1800;
+    const next = Math.max(1, Math.min(totalPages, Number(p) || 1));
+    const opening = openPane && !open;
+    const changed = next !== curPage;
+    curPage = next;
+    if (opening) open = true;
+    updateControls();
+    if (opening) {
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'));
+        stage.scrollTop = 0;
+        renderCurrentPage();
+      });
+    } else if (open && changed) {
+      stage.scrollTop = 0;
+      renderCurrentPage();
+    }
+  };
+
+  toggleBtn.addEventListener('click', () => setOpen(!open));
+  prevBtn.addEventListener('click', () => goPage(curPage - 1, { manual: true }));
+  nextBtn.addEventListener('click', () => goPage(curPage + 1, { manual: true }));
+  zoomOutBtn.addEventListener('click', () => { zoomFactor = Math.max(0.6, Math.round((zoomFactor - 0.2) * 10) / 10); updateControls(); renderCurrentPage(); });
+  zoomFitBtn.addEventListener('click', () => { zoomFactor = 1; updateControls(); renderCurrentPage(); });
+  zoomInBtn.addEventListener('click', () => { zoomFactor = Math.min(2.4, Math.round((zoomFactor + 0.2) * 10) / 10); updateControls(); renderCurrentPage(); });
+  if (closeBtn) closeBtn.addEventListener('click', () => setOpen(false));
+
+  return {
+    toggleBtn,
+    pane,
+    attach(wrap, scroller, col) {
+      wrapEl = wrap;
+      updateControls();
+      if (open) requestAnimationFrame(() => renderCurrentPage());
+
+      let scrollTimer = null;
+      const onScroll = () => {
+        if (!open || scanned || Date.now() < manualUntil) return;
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(() => {
+          const top = scroller.getBoundingClientRect().top + 90;
+          const nodes = col.querySelectorAll('[data-page]');
+          let best = null;
+          for (const el of nodes) {
+            const rect = el.getBoundingClientRect();
+            if (rect.top <= top) best = el;
+            else if (!best) { best = el; break; }
+            else break;
+          }
+          if (best) {
+            const p = Number(best.dataset.page);
+            if (p > 0 && p !== curPage) goPage(p, { manual: false });
+          }
+        }, 140);
+      };
+      scroller.addEventListener('scroll', onScroll, { passive: true });
+
+      let resizeTimer = null;
+      let lastStageW = stage.clientWidth;
+      const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+        if (!open || destroyed) return;
+        const w = stage.clientWidth;
+        if (Math.abs(w - lastStageW) < 8) return;
+        lastStageW = w;
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => renderCurrentPage(), 120);
+      }) : null;
+      if (ro) ro.observe(stage);
+
+      return () => {
+        destroyed = true;
+        clearTimeout(scrollTimer);
+        clearTimeout(resizeTimer);
+        scroller.removeEventListener('scroll', onScroll);
+        if (ro) ro.disconnect();
+        if (activeRender) { try { activeRender.cancel(); } catch {} }
+        if (pdfDoc) { pdfDoc.destroy().catch(() => {}); pdfDoc = null; }
+      };
+    },
+    toggle: () => setOpen(!open),
+    goPage,
+    isOpen: () => open,
+  };
 }
 
 /** For a book with no text on file: what else in the archive touches the same things. */
@@ -332,13 +598,17 @@ export function mount(main, r, ctx) {
   Object.assign(P, { title, textId: open.id, workId: work.id, kind: isText ? 'text' : 'work', inline: L.notes === 'inline' });
   if (L.glosses === 'folded') P.page.classList.add('glosses-folded');
 
+  const isPdf = work.sourceFormat === 'pdf';
+  const isScannedPdf = Boolean(isPdf && (work.scanned || blocks.some(b => b.kind === 'pdf-page')));
+  const pdfViewer = isPdf ? pdfSourceViewer(work, blocks, { scanned: isScannedPdf }) : null;
+
   // ----- the text -----
   const running = [work.author, work.title, work.yearLabel || work.year].filter(Boolean).join(' · ');
   const line = isText ? open.label || '' : blocks.length ? 'Your passages from this book' : '';
   const head = h('header', { class: 'text-head' },
     running ? h('div', { class: 'running label' }, running) : null,
     line && line.trim().toLowerCase() !== title.trim().toLowerCase() ? h('div', { class: 'chap label' }, line) : null,
-    h('h1', { class: 'text-title' }, title), chapterNav(work, open, chapters));
+    h('h1', { class: 'text-title' }, title), chapterNav(work, open, chapters, pdfViewer && !isScannedPdf ? [pdfViewer.toggleBtn] : []));
   P.col.append(head);
   if (!isText && !blocks.length) {
     const none = h('p', { class: 'no-text label' }, 'No text on file.');
@@ -347,7 +617,17 @@ export function mount(main, r, ctx) {
     const near = nearby(work);
     if (near) P.col.append(near);
   }
-  blocks.forEach((b, i) => { if (b.loc) P.col.append(h('div', { class: 'loc label' }, b.loc)); P.col.append(renderBlock(b, i, work.id)); });
+  let lastShownPage = null;
+  blocks.forEach((b, i) => {
+    if (b.loc) P.col.append(h('div', { class: 'loc label' }, b.loc));
+    if (isPdf && !isScannedPdf && b.kind !== 'pdf-page' && Number(b.page) > 0 && b.page !== lastShownPage) {
+      lastShownPage = b.page;
+      const pLabel = b.pageLabel || String(b.page);
+      P.col.append(h('div', { class: 'pdf-page-marker' },
+        h('button', { type: 'button', class: 'pdf-page-anchor label', 'data-pdf-page': String(b.page), title: `View original page ${pLabel}` }, `p. ${pLabel}`)));
+    }
+    P.col.append(renderBlock(b, i, work.id));
+  });
   if (footnotes.length) P.col.append(h('div', { class: 'fn-head label' }, 'Notes'));
   footnotes.forEach(f => {
     const paras = f.paragraphs || [f.text || ''], marks = marksIn(f.id, paras.join('\n\n'));
@@ -373,6 +653,11 @@ export function mount(main, r, ctx) {
     P.items.left.push({ el: g.el, anchor: byData(P.col, 'block', g.target), agent: g.agent, summons: g.id });
   }
   P.col.addEventListener('click', e => {
+    const pageBtn = pdfViewer && e.target.closest('[data-pdf-page]');
+    if (pageBtn) {
+      pdfViewer.goPage(Number(pageBtn.dataset.pdfPage), { manual: true, openPane: true });
+      return;
+    }
     const markEl = getSelection().isCollapsed && e.target.closest('mark.hl[data-a]');
     if (!markEl) return;
     const anns = markEl.dataset.a.split(' ').map(id => A.get(id)).filter(Boolean), bare = anns.find(a => !a.note);
@@ -383,7 +668,13 @@ export function mount(main, r, ctx) {
 
   // ----- on screen -----
   const scroller = h('div', { class: 'scroller' }, P.page);
-  main.append(scroller);
+  if (pdfViewer) {
+    const wrap = h('div', { class: 'reader-pdf-wrap' }, scroller, pdfViewer.pane);
+    main.append(wrap);
+    P.cleanups.push(pdfViewer.attach(wrap, scroller, P.col));
+  } else {
+    main.append(scroller);
+  }
   settle(P);
   followScroll(P, scroller, open.id);
   P.selbar = selectionBar(P, [['M', 'Mark', () => mark(P)], ['N', 'Note', () => writeNote(P)], ['@', 'Ask an agent', openAsk]]);
@@ -425,5 +716,6 @@ export function mount(main, r, ctx) {
   ctx.onKey([' '], e => scroll((e.shiftKey ? -1 : 1) * (scroller.clientHeight - 120)));
   ctx.onKey(['m', 'M'], () => mark(P));
   ctx.onKey(['n', 'N'], () => writeNote(P));
+  if (pdfViewer) ctx.onKey(['o', 'O'], () => pdfViewer.toggle());
   return { page: P, destroy: () => closePage(P), focus: () => { P.col.tabIndex = -1; return P.col; } };
 }
