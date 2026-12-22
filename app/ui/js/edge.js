@@ -66,7 +66,8 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
     if (!room || !days.length) return;
     below.style.maxHeight = Math.max(80, Math.min(height() * .45, height() - LEAST)) * u + 'px';
     low = below.hidden ? 0 : below.offsetHeight / u;
-    const many = Math.floor(Math.max(0, Math.min(height() / 2, height() - LEAST - low - NAME)) / NAME);
+    const whole = days.reduce((t, x, i) => t + (i === open ? BIG : ROW) + gaps(i) + (x.name ? NAME : 0), low) <= height(); // room for all there is
+    const many = whole ? days.length : Math.floor(Math.max(0, Math.min(height() / 2, height() - LEAST - low - NAME)) / NAME);
     said = new Set(days.flatMap((x, i) => (x.name ? [i] : [])).slice(0, many));
     places = spot(open);
     let slot = -9;
@@ -103,37 +104,37 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
     return lo;
   }
   const spare = () => places.length && places.at(-1).y + places.at(-1).tall < height() - 1;
-  const beneath = what => { below.replaceChildren(...(what ? [what] : [])); below.hidden = !what; put(); };
-  function tell() {
+  const beneath = what => { if (!what && below.contains(document.activeElement)) list.focus({ preventScroll: true }); below.replaceChildren(...(what ? [what] : [])); below.hidden = !what; put(); };
+  function tell(held = false) {
     clearTimeout(timer);
-    const since = performance.now() - called, say = () => { called = performance.now(); if (days[at]) choose(days[at].key); };
+    const since = held ? 0 : performance.now() - called, say = () => { called = performance.now(); if (days[at]) choose(days[at].key); };
     called = performance.now();
     if (since > REST) say(); else timer = setTimeout(say, REST);
   }
-  function take(i, aloud = true) {
+  function take(i, aloud = true, held = false) {
     i = Math.max(0, Math.min(days.length - 1, i));
     const was = at; at = open = i;
     if (was === i) return put();
     beneath(null);
-    if (aloud) tell();
+    if (aloud) tell(held); else clearTimeout(timer);
   }
   function set(given, today = null) {
     const key = days[at]?.key, i = given.findIndex(x => x.key === key), there = given.length - 1;
     fill(given, today);
     at = open = i >= 0 ? i : Math.max(0, Math.min(at, there));
-    if (i < 0) { beneath(null); if (there >= 0 && key !== undefined) tell(); } else put();
+    if (i < 0) { beneath(null); if (there >= 0) tell(); } else put();
   }
   list.addEventListener('pointermove', e => { if (spare()) return; const i = under(e.clientY - list.getBoundingClientRect().top); if (i !== open) { open = i; put(); } });
   list.addEventListener('pointerleave', () => { if (open !== at) { open = at; put(); } });
   list.addEventListener('click', e => { if (days.length) take(under(e.clientY - list.getBoundingClientRect().top)); });
   list.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || !days.length) return;
-    const inner = e.key === 'Enter' && below.querySelector('a[href], button:not(:disabled), [tabindex="0"]');
+    const inner = e.key === 'Enter' && below.querySelector('a[href], :is(button, input, select, textarea):not(:disabled), [tabindex="0"]');
     const month = way => { let i = at; while (days[i + way] && days[i].month === days[at].month) i += way; return i; };
     const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: days.length - 1, PageDown: month(1), PageUp: month(-1) }[e.key];
     if (to === undefined && !inner) return;
     e.preventDefault(); e.stopPropagation();
-    if (inner) inner.focus(); else take(to);
+    if (inner) inner.focus(); else take(to, true, e.repeat);
   });
   below.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); list.focus({ preventScroll: true }); } });
   fill(items, now);
