@@ -14,10 +14,12 @@ export function dayOf(now = new Date()) {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
 }
 
-/** Whether the app opens on this page now: at the first start of a day, once you have read or written something, unless you would rather
-    go where you stopped. */
+/** Whether the app opens on this page: at the first start of a day, once you have read or written something, unless you would rather
+    go where you stopped. Asked once, at the start. */
 export function opensHere(now = new Date()) {
-  if (store.get('opens', 'morning') !== 'morning' || dayOf(now) === ((store.get('morning', null) || {}).page || {}).day) return false;
+  const day = dayOf(now), again = store.get('opened', null) === day;
+  if (!again) store.set('opened', day);
+  if (again || store.get('opens', 'morning') !== 'morning') return false;
   return !!(store.get('last.reader', null) && A.works.length) || !!(store.get('last.studio', null) && A.manuscripts.length);
 }
 

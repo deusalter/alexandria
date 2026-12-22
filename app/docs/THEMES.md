@@ -112,6 +112,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 - **`kit.stand`**: books that stand. Up to six face you, then one row, then a case of rows, then a case that scrolls. You colour a book in `dress(book, w, b, look)` and draw the shelf in `row(at, look)`; `bend` makes the shelf an arc (Paper Engine).
 - **`kit.grid`**: one drawing for each book, in equal cells as large as the room allows (Habitus, Fair Sheet, Selvedge, Tacet, Glossa, Proof). `draw(w, b, look)` returns what is in a cell of `b.w` by `b.h`; `kit.fitTitle` finds the largest size at which a title fits.
 - Say what a book is by what is true of it: its length, its kind, how far you have read, how much you have marked. Never by chance alone.
+- The morning page shows one book as a picture, with its name beside it. It asks for a shelf with that one book and `ctx.plate` set: draw nothing around it that belongs to the Library's page. When the drawing is a part of its cell, mark that part `data-picture`, so that the empty paper is left out; mark a title under it `data-name`, so that it can go where it would be too small to read.
 - `node tests/ui-shelves.mjs <theme>` looks at 3, 10, 80 and 500 books in two windows: nothing may overlap, be cut or be out of sight.
 
 ### Things the skeleton does, so a theme must not

@@ -49,7 +49,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   discoveries/usage.jsonl              append-only log of agent calls enforcing the daily ceiling
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
   trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
-  state.json                         interface state (theme, last place, reading positions)
+  state.json                         interface state (theme, last place, reading positions, how the last sixty morning pages stood)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
   .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)

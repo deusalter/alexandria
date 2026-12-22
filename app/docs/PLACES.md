@@ -63,6 +63,7 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `keys.js` | the keyboard: runs commands, then the open place's keys; Esc closes one thing |
 | `places/settings.js` | Settings: `#settings/<part>`, one entry of `PARTS` for each |
 | `places/agents-see.js` | in Settings, under Agents: what they may read, what was sent to them, and the command that lets each read the archive |
+| `morning.js`, `places/morning.js` | the morning page, `#morning`: what can stand on it and what the app makes of it by itself; how it is drawn ([design/morning.md](design/morning.md)) |
 | `places/export.js` | Export: `#export/<manuscript>`. The pages of what will be saved, and Save. The pages come from `ui/desk/press.js` |
 | `places/bring-in.js` | Bringing a draft in: `#bring-in`. The draft and its cuts, before any of it is kept, from `ui/desk/bringin.js` |
 | `places/sources.js` | Sources: `#sources`, or `#sources/<source>` with that one open. What you cite, finished where it is listed, from `ui/desk/sources.js` |

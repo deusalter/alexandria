@@ -55,4 +55,4 @@
 .mn-plate { position: relative; overflow: hidden; visibility: hidden; } .mn-plate.is-set { visibility: visible; }
 .mn-plate > .page { position: absolute; left: 0; top: 0; width: max(170%, calc(560 * var(--u))); height: max(170%, calc(700 * var(--u))); transform-origin: 0 0; background: none; }
 /* Its name stands beside it here, so the theme's own is left out where the picture can do without. */
-.mn-plate [role=option]:has(> [data-picture]) > :not([data-picture]) { visibility: hidden; }
+.mn-plate [role=option]:has(> [data-picture]) > :not([data-picture]), .mn-rest .mn-plate [data-name] { visibility: hidden; }
