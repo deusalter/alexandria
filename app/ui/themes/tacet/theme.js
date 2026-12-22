@@ -58,7 +58,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 10, high: 45, leading: 1.14, lines: 2 }),
         draw(w, b, { u, size, name: nameOf }) {
           const name = nameOf(w), H = b.h - words * u;
-          return [w.offered ? h('i', { class: 't-rest', style: { top: H / 2 + 'px' } }) : note(w, b.w, H), h('span', { class: 't-word', style: { top: H + 2 * u + 'px', fontSize: size(w) + 'px' } }, name)];
+          return [w.offered ? h('i', { class: 't-rest', style: { top: H / 2 + 'px' } }) : note(w, b.w, H), h('span', { class: 't-word', 'data-name': true, style: { top: H + 2 * u + 'px', fontSize: size(w) + 'px' } }, name)];
         },
         row(at, { u, floor, top, width, runs, last }) {
           const g = svg('svg', { class: 't-staff', width, height: floor, 'aria-hidden': 'true' }, at), high = floor - top - words * u, gap = high * .13, mid = top + high / 2;

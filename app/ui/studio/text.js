@@ -79,17 +79,28 @@ function kept(tr) {
 // The caret never stands before a name or inside its mark, a name stays on one line, and no mark comes in with pasted text.
 const clear = (doc, p) => { const l = doc.lineAt(p), m = l.text.charCodeAt(0) === 0xE000 && readMark(l.text); return m ? Math.max(p, l.from + m.len) : p; };
 const cleared = (doc, sel) => sel.ranges.every((r) => clear(doc, r.anchor) === r.anchor && clear(doc, r.head) === r.head) ? null : EditorSelection.create(sel.ranges.map((r) => EditorSelection.range(clear(doc, r.anchor), clear(doc, r.head))), sel.mainIndex);
+// Paragraphs pasted where a chapter has its name are the chapter's words. Only a first line that reads as a name becomes
+// one, and only where there is none yet. -> [the name, the words], or null for a single line, or a name broken over two or three.
+const TITLE = 100;
+function parted(was, empty) {
+  const l = unmarked(was).split(LINES); while (l.length && !l[0].trim()) l.shift(); while (l.length && !l.at(-1).trim()) l.pop(); if (l.length < 2) return null;
+  const first = l[0].trim(), short = first.length <= TITLE && !/[.,;:…"”'’»\-–—]$/.test(first), name = empty && short && (!l[1].trim() || l[1].length > TITLE);
+  if (short && l.length < 4 && l.every((x) => x.trim()) && l.join(' ').length <= TITLE) return null; if (name) { l.shift(); while (!l[0].trim()) l.shift(); }
+  return [name ? first : '', l.join('\n')];
+}
 const tidy = EditorState.transactionFilter.of((tr) => {
   if (tr.annotation(structural)) return tr;
   const st = tr.startState;
   if (tr.docChanged) {
-    const specs = []; let odd = false;
+    const specs = []; let odd = false, into = null;
     tr.changes.iterChanges((from, to, _a, _b, ins) => {
-      const at = clear(st.doc, from), e = section(st, indexAt(st, at)), named = e && at >= e.name && at <= e.head, was = ins.toString(), now = named ? oneLine(was) : unmarked(was);
+      const at = clear(st.doc, from), e = section(st, indexAt(st, at)), named = e && at >= e.name && at <= e.head, was = ins.toString();
+      const home = named && ins.lines > 1 && (e.kind === 'chapter' ? e : section(st, e.i + 1)), two = home?.kind === 'chapter' && home.body > home.head && parted(was, !(st.doc.sliceString(e.name, at) + st.doc.sliceString(Math.min(to, e.head), e.head)).trim());
+      const now = two ? two[0] : named ? oneLine(was.replace(/\s*\n\s*$/, '')) : unmarked(was); if (two) { const gap = st.doc.sliceString(home.body, home.end).trim() ? '\n\n' : ''; into = { pos: home.body, gap: gap.length }; specs.push({ from: home.body, insert: st.toText(two[1] + gap) }); }
       odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
     });
     if (!odd) { const right = cleared(tr.newDoc, tr.newSelection); return right ? [tr, { selection: right, sequential: true }] : tr; }
-    const changes = st.changes(specs); return { changes, selection: { anchor: clear(changes.apply(st.doc), changes.mapPos(st.selection.main.to, 1)) }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
+    const changes = st.changes(specs); return { changes, selection: { anchor: into ? changes.mapPos(into.pos, 1) - into.gap : clear(changes.apply(st.doc), changes.mapPos(st.selection.main.to, 1)) }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
   }
   const right = tr.selection && cleared(st.doc, tr.selection); return right ? [tr, { selection: right, sequential: true }] : tr;
 });

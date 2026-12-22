@@ -7,6 +7,14 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { aggregateReports, failingChecksOf, formatSweepMarkdown } from '../scripts/sweep-report.mjs';
+import {
+  DEFAULT_BROWSER_PLACES,
+  DEFAULT_MAX_COMMIT_RATIO,
+  createResourceGuard,
+  createSlotQueue,
+  isBrowserSuite,
+  readWindowsCommittedMemory,
+} from './helpers/run-guard.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 let failed = 0;
@@ -140,6 +148,214 @@ await check('waits hold out on GitHub, and give up when told to on your computer
   const [there, here] = await Promise.all([{ CI: 'true' }, { CI: '' }].map((env) => node(['--input-type=module', '-e', waits], env)));
   assert.equal(there.out, Array(5).fill('held out').join());
   assert.equal(here.out, Array(5).fill('gave up').join());
+});
+
+await check('run-guard caps browser slots across worktrees, clears dead PIDs, waits for RAM/commit/CPU up to the cap, and skips on CI', async () => {
+  assert.equal(DEFAULT_BROWSER_PLACES, 4);
+  assert.equal(DEFAULT_MAX_COMMIT_RATIO, 0.85);
+  for (const b of [
+    'ui-reader-page.mjs', 'data-cold-index.mjs', 'graph-real.mjs', 'notes-overwrite.mjs', 'speed-budget.mjs',
+    'desktop-archives.mjs', 'desktop-note.mjs', 'desktop-packaging.mjs', 'desktop-shell.mjs',
+    'desktop-studio.mjs', 'desktop-updates-icons.mjs', 'reader-set.mjs', 'studio-draft.mjs',
+    'studio-editor.mjs', 'export-pdf.mjs', 'export-routes.mjs', 'harness.mjs', 'security.mjs',
+  ]) {
+    assert.equal(isBrowserSuite(b, DIR), true, `${b} must count as a browser suite`);
+  }
+  assert.equal(isBrowserSuite('old-archive.mjs', DIR), false);
+  assert.equal(isBrowserSuite('router.mjs', DIR), false);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-guard-test-'));
+  try {
+    // 0. Source detection catches a future non-ui suite that launches a browser.
+    fs.writeFileSync(path.join(tmp, 'future-browser.mjs'), 'import { launchBrowser } from "./ui-harness.mjs";\n');
+    fs.writeFileSync(path.join(tmp, 'future-plain.mjs'), 'console.log("ok");\n');
+    assert.equal(isBrowserSuite('future-browser.mjs', tmp), true);
+    assert.equal(isBrowserSuite('future-plain.mjs', tmp), false);
+
+    // 1. Shared slot queue clears dead PIDs safely under contention and keeps a live slot past staleMs via heartbeat.
+    const slotDir = path.join(tmp, 'browser-slots');
+    fs.mkdirSync(slotDir, { recursive: true });
+    fs.writeFileSync(path.join(slotDir, '0'), '999999'); // dead process left behind
+    const livePids = new Set([1001, 1002, 1003]);
+    const logs = [];
+    const q1 = createSlotQueue({ dir: slotDir, limit: 2, pid: 1001, label: 'browser suites', pollMs: 10, jitterMs: 0, isAlive: (p) => livePids.has(p), log: (m) => logs.push(m) });
+    const q2 = createSlotQueue({ dir: slotDir, limit: 2, pid: 1002, label: 'browser suites', pollMs: 10, jitterMs: 0, isAlive: (p) => livePids.has(p), log: (m) => logs.push(m) });
+    const q3 = createSlotQueue({ dir: slotDir, limit: 2, pid: 1003, label: 'browser suites', pollMs: 10, jitterMs: 0, isAlive: (p) => livePids.has(p), log: (m) => logs.push(m) });
+    const [s1, s2] = await Promise.all([q1.acquire(), q2.acquire()]);
+    assert.notEqual(s1, s2, 'two concurrent waiters clearing a dead slot must never hold the same slot');
+    let gotThird = false;
+    const p3 = q3.acquire().then((f) => { gotThird = true; return f; });
+    await new Promise((r) => setTimeout(r, 35));
+    assert.equal(gotThird, false, 'third browser suite must wait while both slots are held');
+    assert.ok(logs.some((l) => /waiting: 2 browser suites are running on this computer/.test(l)), `missing wait line: ${logs}`);
+    q1.release(s1);
+    const s3 = await p3;
+    assert.equal(gotThird, true);
+    q2.release(s2);
+    q3.release(s3);
+
+    // 1b. Live holder's heartbeat keeps its slot even after waiting/running longer than staleMs.
+    const hbDir = path.join(tmp, 'hb-slots');
+    const hb1 = createSlotQueue({ dir: hbDir, limit: 1, staleMs: 60, heartbeatMs: 15, pid: 2001, pollMs: 10, jitterMs: 0, isAlive: () => true, log: () => {} });
+    const hb2 = createSlotQueue({ dir: hbDir, limit: 1, staleMs: 60, heartbeatMs: 15, pid: 2002, pollMs: 10, jitterMs: 0, isAlive: () => true, log: () => {} });
+    const h1 = await hb1.acquire();
+    let stolen = false;
+    const waitHb2 = hb2.acquire().then((f) => { stolen = true; return f; });
+    await new Promise((r) => setTimeout(r, 110)); // > staleMs (60 ms)
+    assert.equal(stolen, false, 'live holder must keep its slot past staleMs while heartbeating');
+    hb1.release(h1);
+    const h2 = await waitHb2;
+    assert.equal(stolen, true);
+    hb2.release(h2);
+
+    // 2. Resource guard waits while memory < 8 GB free and resumes once memory rises, logging one line.
+    let clock = 0;
+    let freeBytes = 4 * 1024 ** 3;
+    let cpuTotal = 1000;
+    let cpuIdle = 500;
+    const memLogs = [];
+    const memGuard = createResourceGuard({
+      minFreeBytes: 8 * 1024 ** 3,
+      maxWaitMs: 180_000,
+      pollMs: 1000,
+      freemem: () => freeBytes,
+      readCommit: null,
+      cpus: () => [{ times: { user: cpuTotal - cpuIdle, nice: 0, sys: 0, idle: cpuIdle, irq: 0 } }],
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        cpuTotal += 100;
+        cpuIdle += 50;
+        if (clock >= 3000) freeBytes = 10 * 1024 ** 3;
+      },
+      log: (m) => memLogs.push(m),
+    });
+    const memRes = await memGuard.waitForResources();
+    assert.deepEqual(memRes, { waited: true, timedOut: false });
+    assert.equal(clock, 3000);
+    assert.equal(memLogs.length, 1);
+    assert.match(memLogs[0], /^waiting: 4\.0 GB free \(< 8\.0 GB\), up to 3m$/);
+
+    // 2b. Resource guard waits while Windows committed memory is above 85%, caches within commitPollMs, and resumes when it drops.
+    clock = 0;
+    let commitReads = 0;
+    const commitLogs = [];
+    const commitGuard = createResourceGuard({
+      minFreeBytes: 8 * 1024 ** 3,
+      maxCommitRatio: 0.85,
+      commitPollMs: 2000,
+      maxWaitMs: 180_000,
+      pollMs: 1000,
+      freemem: () => 20 * 1024 ** 3,
+      readCommit: async () => {
+        commitReads++;
+        const limit = 65 * 1024 ** 3;
+        const committed = (clock >= 2000 ? 50 : 60) * 1024 ** 3;
+        return { committed, limit, ratio: committed / limit };
+      },
+      cpus: () => [{ times: { user: cpuTotal - cpuIdle, nice: 0, sys: 0, idle: cpuIdle, irq: 0 } }],
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        cpuTotal += 100;
+        cpuIdle += 50;
+      },
+      log: (m) => commitLogs.push(m),
+    });
+    const commitRes = await commitGuard.waitForResources();
+    assert.deepEqual(commitRes, { waited: true, timedOut: false });
+    assert.equal(clock, 2000);
+    assert.equal(commitReads, 2, 'should cache committed memory across 1s ticks within 2s commitPollMs');
+    assert.equal(commitLogs.length, 1);
+    assert.match(commitLogs[0], /^waiting: 60\.0\/65\.0 GB committed \(92% > 85%\), up to 3m$/);
+
+    if (process.platform === 'win32') {
+      const liveCommit = await readWindowsCommittedMemory();
+      assert.ok(liveCommit && !liveCommit.error && liveCommit.limit > 0 && liveCommit.committed >= 0 && liveCommit.ratio >= 0, `unexpected Windows commit sample: ${JSON.stringify(liveCommit)}`);
+    }
+
+    // 2c. Failed committed-memory query warns once and does not block.
+    const warnLogs = [];
+    const warnGuard = createResourceGuard({
+      minFreeBytes: 8 * 1024 ** 3,
+      commitPollMs: 0,
+      freemem: () => 20 * 1024 ** 3,
+      readCommit: async () => ({ error: 'timeout' }),
+      cpus: () => [{ times: { user: 100, nice: 0, sys: 0, idle: 900, irq: 0 } }],
+      log: (m) => warnLogs.push(m),
+    });
+    assert.deepEqual(await warnGuard.waitForResources(), { waited: false, timedOut: false });
+    assert.deepEqual(await warnGuard.waitForResources(), { waited: false, timedOut: false });
+    assert.equal(warnLogs.length, 1);
+    assert.match(warnLogs[0], /committed-memory check skipped/);
+
+    // 3. Resource guard waits when CPU has been >= 95% full for 10 s, and goes on anyway after 3 minutes.
+    clock = 0;
+    cpuTotal = 1000;
+    cpuIdle = 500;
+    const cpuLogs = [];
+    const cpuGuard = createResourceGuard({
+      minFreeBytes: 8 * 1024 ** 3,
+      cpuFullMs: 10_000,
+      maxWaitMs: 180_000,
+      pollMs: 1000,
+      freemem: () => 16 * 1024 ** 3,
+      readCommit: null,
+      cpus: () => [{ times: { user: cpuTotal - cpuIdle, nice: 0, sys: 0, idle: cpuIdle, irq: 0 } }],
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        cpuTotal += 100;
+        cpuIdle += 1; // 99% busy continuously
+      },
+      log: (m) => cpuLogs.push(m),
+    });
+    // 9 seconds full should not wait yet.
+    for (let i = 0; i < 9; i++) {
+      clock += 1000;
+      cpuTotal += 100;
+      cpuIdle += 1;
+      cpuGuard.sampleCpu(clock);
+    }
+    assert.deepEqual(await cpuGuard.waitForResources(), { waited: false, timedOut: false });
+    // Reaching 10 seconds full triggers waiting up to 3 minutes, then goes on anyway.
+    clock += 1000;
+    cpuTotal += 100;
+    cpuIdle += 1;
+    cpuGuard.sampleCpu(clock);
+    const capRes = await cpuGuard.waitForResources();
+    assert.deepEqual(capRes, { waited: true, timedOut: true });
+    assert.equal(clock, 190_000);
+    assert.equal(cpuLogs.length, 1);
+    assert.match(cpuLogs[0], /^waiting: processor full for 10s, up to 3m$/);
+
+    // 4. End-to-end run.mjs waits and prints one line when free RAM is below threshold, and skips both on CI.
+    const placesDir = path.join(tmp, 'e2e-places');
+    const browserDir = path.join(tmp, 'e2e-browser');
+    const waitRun = await node(['run.mjs', 'old-archive.mjs'], {
+      CI: '',
+      ALEX_TEST_PLACES_DIR: placesDir,
+      ALEX_TEST_BROWSER_PLACES_DIR: browserDir,
+      ALEX_TEST_MIN_FREE_GB: '999999',
+      ALEX_TEST_MAX_COMMIT_PCT: '0',
+      ALEX_TEST_MAX_WAIT_MS: '60',
+    });
+    assert.equal(waitRun.code, 0, waitRun.out);
+    assert.match(waitRun.out, /waiting: .* GB free \(< 999999\.0 GB\)/);
+
+    const ciRun = await node(['run.mjs', 'old-archive.mjs'], {
+      CI: 'true',
+      ALEX_TEST_PLACES_DIR: placesDir,
+      ALEX_TEST_BROWSER_PLACES_DIR: browserDir,
+      ALEX_TEST_MIN_FREE_GB: '999999',
+      ALEX_TEST_MAX_COMMIT_PCT: '1',
+      ALEX_TEST_MAX_WAIT_MS: '5000',
+    });
+    assert.equal(ciRun.code, 0, ciRun.out);
+    assert.doesNotMatch(ciRun.out, /^waiting:/m);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 console.log(`failed: ${failed}`);
