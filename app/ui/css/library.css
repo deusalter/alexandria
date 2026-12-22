@@ -40,7 +40,6 @@
 .ten .here { border-style: solid; background: var(--wash-2); } .ten button:hover { background: var(--wash-1); }
 .ten [aria-selected=true]::after { content: ""; position: absolute; left: -1px; right: -1px; bottom: calc(-6 * var(--u)); height: calc(4 * var(--u)); background: var(--accent); }
 
-.lib-picker { position: fixed; left: -99px; width: 1px; height: 1px; opacity: 0; }
 /* Files held over the page: its whole ground answers. */
 .page.library.is-drop-target::after { content: "Add to your books"; position: absolute; inset: var(--s-3); z-index: 25; display: grid; place-items: center; pointer-events: none; background: color-mix(in srgb, var(--ground) 88%, transparent); border: 2px solid var(--accent); font: var(--title-style) var(--title-weight) var(--t-6)/1 var(--f-display); }
 

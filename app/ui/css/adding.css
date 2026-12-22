@@ -8,3 +8,5 @@
 .adding-foot { padding: var(--s-2) var(--s-4); border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
 /* Over the books, however high a theme lifts the one you chose. */
 .lib-lead:has(.adding-list:not([hidden])) { z-index: 30; }
+/* The file picker stands in the page from any screen, unseen. */
+.lib-picker { position: fixed; left: -99px; width: 1px; height: 1px; opacity: 0; }

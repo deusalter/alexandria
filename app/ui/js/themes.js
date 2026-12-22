@@ -1,6 +1,7 @@
 /* Themes: the registry, the choice of theme and light, and the slots a theme may fill.
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
+import { dress } from './loader.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -27,11 +28,13 @@ export function chooseLight(light) {
   setLight(lightFor(state.theme), { transient: true });
 }
 
-/** Puts a theme and a light on the page. Remembers nothing and draws nothing. */
+/** Puts a theme and a light on the page. Remembers nothing and draws nothing. The page changes only once the
+    theme's sheet is here, so that it never stands bare. */
 export function wear(id, light) {
-  const t = themes[id], html = document.documentElement;
-  state.theme = id; html.dataset.theme = id;
-  state.light = light; html.dataset.light = light;
+  state.theme = id; state.light = light;
+  const put = () => Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light });
+  const wait = dress(id);
+  if (wait) wait.then(put); else put();
 }
 
 // A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.

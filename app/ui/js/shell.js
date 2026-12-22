@@ -8,6 +8,7 @@ import { h, twin } from './dom.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
+import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { drawFurniture } from './page.js';
 import { places } from './places/index.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
@@ -57,17 +58,34 @@ function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
   slot('ornament', ornament, { surface: state.route.surface, light: state.light });
 }
-function render({ restore = null, keepScroll = false } = {}) {
-  const r = state.route, main = document.getElementById('main');
-  const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
-  document.documentElement.dataset.surface = r.surface;
-  askOnRedraw();
+function leave(main) {
   if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
   state.place = null;
   state.about = null;
   clearPlaceKeys();
   main.innerHTML = '';
-  try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
+}
+let drawing = 0, rested = false;
+/** A screen or a theme that is not here yet: the screen you left goes at once, and the new one is drawn when it comes. */
+function whenHere(main, name, coming, options) {
+  const mine = drawing;
+  if (!screen(name)) { leave(main); state.place = { arriving: coming }; drawHead(); }
+  coming.then(() => { if (mine === drawing) render(options); }, e => {
+    console.error(e);
+    if (mine === drawing) main.replaceChildren(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
+  });
+}
+function render(options = {}) {
+  const { restore = null, keepScroll = false } = options;
+  const r = state.route, main = document.getElementById('main'), name = places[r.surface] ? r.surface : 'library';
+  drawing++;
+  const dressing = dress(state.theme);
+  if (dressing || !screen(name)) return whenHere(main, name, Promise.all([dressing, fetchScreen(name)]), options);
+  const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
+  document.documentElement.dataset.surface = r.surface;
+  askOnRedraw();
+  leave(main);
+  try { state.place = screen(name).mount(main, r, ctx) || {}; }
   catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
   drawHead();
   drawOrnament();
@@ -79,6 +97,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
   if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
   document.body.classList.remove('quiet');
+  if (!rested) { rested = true; setTimeout(fetchRest, 1500); }
 }
 
 function rememberPlace() {

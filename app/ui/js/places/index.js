@@ -1,32 +1,19 @@
-/* Every place, by the first word of its address. To replace one, change its line here. */
-import * as library from './library.js';
-import * as reader from './reader.js';
-import * as studio from './studio.js';
-import * as yourMemory from './your-memory.js';
-import * as agentsMemory from './agents-memory.js';
-import * as discoveries from './discoveries.js';
-import * as graph from './graph.js';
-import * as gathered from './gathered.js';
-import * as settings from './settings.js';
-import * as exporting from './export.js';
-import * as bringIn from './bring-in.js';
-import * as sources from './sources.js';
-import * as questions from './questions.js';
-import * as versions from './versions.js';
-
+/* Every place, by the first word of its address. To add or replace one, change its line here: its module, and the
+   stylesheets only it needs (the ones index.html marks data-lazy). Both are fetched when it is first opened, or when
+   the app has gone quiet. A line that gives the module itself (import * as it), or no css, works too: it only loads more. */
 export const places = {
-  library,
-  reader,
-  studio,
-  'human-memory': yourMemory,
-  'agent-memory': agentsMemory,
-  discovery: discoveries,
-  graph,
-  gathered, // what an agent laid side by side: no place of its own in the bar
-  settings,
-  export: exporting,
-  'bring-in': bringIn,
-  sources,
-  questions,
-  versions, // two versions of one page: no place of its own in the bar
+  library: { load: () => import('./library.js'), css: ['library', 'stand', 'details'] },
+  reader: { load: () => import('./reader.js'), css: ['notes', 'page'] },
+  studio: { load: () => import('./studio.js'), css: ['notes', 'page', 'desk', 'citing', 'suggesting', 'sources'] },
+  'human-memory': { load: () => import('./your-memory.js'), css: ['notes'] },
+  'agent-memory': { load: () => import('./agents-memory.js'), css: [] },
+  discovery: { load: () => import('./discoveries.js'), css: [] },
+  graph: { load: () => import('./graph.js'), css: [] },
+  gathered: { load: () => import('./gathered.js'), css: [] }, // what an agent laid side by side: no place of its own in the bar
+  settings: { load: () => import('./settings.js'), css: ['settings', 'agents-see', 'backup'], themes: true }, // it shows every theme
+  export: { load: () => import('./export.js'), css: ['press'] },
+  'bring-in': { load: () => import('./bring-in.js'), css: ['bringin'] },
+  sources: { load: () => import('./sources.js'), css: ['page', 'desk', 'sources'] },
+  questions: { load: () => import('./questions.js'), css: ['questions'] },
+  versions: { load: () => import('./versions.js'), css: ['versions'] }, // two versions of one page: no place of its own in the bar
 };

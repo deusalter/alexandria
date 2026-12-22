@@ -21,6 +21,9 @@ const script = (state, meta) => `{
   if (typeof state.theme === 'string') page.theme = state.theme; // else the first one, which the page names itself
   const light = state['light.computer'] === true ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day') : state['light.' + page.theme];
   if (typeof light === 'string') page.light = light; else delete page.light;
+  // Only the worn theme's sheet is fetched now, before anything is painted; the others when wanted (ui/js/loader.js).
+  const worn = 'themes/' + (new URLSearchParams(location.search).get('theme') || page.theme) + '/theme.css';
+  for (const link of document.querySelectorAll('link[data-lazy]')) if (link.dataset.lazy === worn) link.href = worn;
 }
 `;
 
