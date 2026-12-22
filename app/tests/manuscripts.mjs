@@ -8,6 +8,7 @@ import { performance } from 'node:perf_hooks';
 import { startServer } from '../server/index.mjs';
 import { loadArchive } from '../server/archive.mjs';
 import { contentRevision } from '../server/fs-atomic.mjs';
+import { MAX_DRAFT_BYTES, MAX_JSON_BYTES } from '../server/http.mjs';
 import {
   clearSittingState,
   MAX_UNDO_BYTES,
@@ -1486,6 +1487,84 @@ async function run() {
       );
       // Tens of milliseconds on a desktop; the shared machines that run the checks have needed 800.
       assert.ok(minMs < 3000, `Expected a one-chapter save under 3 s even on a slow, busy computer, fastest of 3 was ${minMs.toFixed(2)} ms`);
+    });
+
+    // 14. 300,000-word draft (> 2 MB JSON) saves cleanly up to 64 MB; > 64 MB refused with 413
+    await check('saves a 300,000-word manuscript draft (> 2 MB JSON) and refuses drafts over 64 MB with 413', async () => {
+      const m300 = (await api(srv.baseUrl, 'POST', '/api/manuscripts', {
+        title: 'Three Hundred Thousand Words',
+        kind: 'novel',
+      })).json.manuscript;
+      const realistic =
+        'Along the grey harbour wall, the surveyor measured each tide mark with patience and wrote the afternoon figures — café, 東京, עברית — into his weathered notebook before dusk settled. ';
+      const para = realistic.repeat(20) + '\n\n';
+      const chapterText = para.repeat(18); // ~10,080 words, ~75 KB per chapter
+      const order = [];
+      const texts = {};
+      for (let i = 1; i <= 30; i++) {
+        const nn = String(i).padStart(2, '0');
+        order.push({ n: i, title: `Chapter ${i}` });
+        texts[nn] = chapterText;
+      }
+      const payload = { base: {}, order, texts };
+      const payloadBytes = Buffer.byteLength(JSON.stringify(payload), 'utf8');
+      assert.ok(payloadBytes > MAX_JSON_BYTES, `Expected payload (${payloadBytes} B) > MAX_JSON_BYTES (${MAX_JSON_BYTES} B)`);
+
+      const saved = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m300.id}/draft`, payload);
+      assert.equal(saved.status, 200, `Expected 200 for 300k-word draft (${payloadBytes} B), got ${saved.status}: ${saved.text}`);
+      assert.ok(saved.json.words >= 300000, `Expected >= 300,000 words, got ${saved.json.words}`);
+
+      const loaded = await api(srv.baseUrl, 'GET', `/api/manuscripts/${m300.id}/draft`);
+      assert.equal(loaded.status, 200);
+      assert.equal(loaded.json.texts['01'].text, chapterText, 'First chapter text must match byte for byte');
+      assert.equal(loaded.json.texts['30'].text, chapterText, 'Last chapter text must match byte for byte');
+
+      // Oversized draft (> 64 MB) is refused with 413 without buffering or altering disk.
+      const overRes = await new Promise((resolve, reject) => {
+        const req = http.request({
+          hostname: '127.0.0.1',
+          port: srv.port,
+          path: `/api/manuscripts/${m300.id}/draft`,
+          method: 'PUT',
+          headers: {
+            'X-Alexandria-Token': activeToken,
+            'Content-Type': 'application/json',
+            'Transfer-Encoding': 'chunked',
+          },
+        }, (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            let json = null;
+            try { json = JSON.parse(text); } catch {}
+            resolve({ status: res.statusCode, json, text });
+          });
+        });
+        req.on('error', reject);
+        const chunk = Buffer.alloc(1024 * 1024, 0x20); // 1 MB spaces
+        let sent = 0;
+        const target = MAX_DRAFT_BYTES + 1024;
+        const pump = () => {
+          while (sent < target) {
+            const left = target - sent;
+            const buf = left >= chunk.length ? chunk : chunk.subarray(0, left);
+            sent += buf.length;
+            if (!req.write(buf)) {
+              req.once('drain', pump);
+              return;
+            }
+          }
+          req.end();
+        };
+        pump();
+      });
+      assert.equal(overRes.status, 413, `Expected 413 for >64 MB draft, got ${overRes.status}`);
+      assert.match(overRes.json?.error || '', /64 MB/i);
+
+      // Existing chapter 01 on disk remains untouched after the refused save.
+      const afterRefused = await api(srv.baseUrl, 'GET', `/api/manuscripts/${m300.id}/draft`);
+      assert.equal(afterRefused.json.texts['01'].text, chapterText);
     });
   } finally {
     if (srv) {
