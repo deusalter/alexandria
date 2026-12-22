@@ -57,6 +57,7 @@ Your own words. It holds your days and your folders. In the bar it takes the pla
 - To the right of a note stands each note it leads to, by name and with how it begins, level with the line that names it. A thread runs to it from the edge of the page, never over your words. Under them, in the first room that holds all of them, stand the sentences that lead here: four, and the rest behind *12 more*. Pointing at a note lights its link.
 - The headings of a long note unfold under its name in the column.
 - *Find*, `F`, takes the place of the column as you type, titles first, then the words in their sentence, as they are read and not as they are typed.
+- A PDF among your notes is shown under its name, page below page, each drawn when you come to it. One that cannot be read is named, and can be saved as a copy.
 - `N` starts a note in the open folder with the cursor in it. A note has no name until it has a first line.
 - **Moving in** from another program is one page: every folder, what it holds and where it goes (*Notes*, *Your days*, *Studio*, *Library*, *Leave out*), and beside it what stays behind, by the reason it does. A folder follows the one above it until you say otherwise. A box beside each folder says whether agents may read it, and one above them says it for all. They are empty. Each folder can be told otherwise later, from its own menu. Nothing is written before *Copy them in*, and the folder you came from is never touched. The report opens when it is done.
 
