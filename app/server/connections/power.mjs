@@ -51,14 +51,14 @@ function runProbeCmd(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
   });
 }
 
-async function detectLinuxPower() {
-  const base = '/sys/class/power_supply';
+export async function detectLinuxPowerFromDir(base = '/sys/class/power_supply') {
   const entries = await fs.readdir(base).catch(() => []);
   if (!entries.length) return { onBattery: false, source: 'unknown' };
 
   let sawMainsOnline = false;
   let sawBattery = false;
   let sawDischarging = false;
+  let sawAcBatteryStatus = false;
 
   for (const name of entries) {
     const dir = path.join(base, name);
@@ -70,13 +70,20 @@ async function detectLinuxPower() {
       sawBattery = true;
       const status = (await fs.readFile(path.join(dir, 'status'), 'utf8').catch(() => '')).trim().toLowerCase();
       if (status === 'discharging') sawDischarging = true;
+      else if (status === 'charging' || status === 'full' || status === 'not charging') sawAcBatteryStatus = true;
     }
   }
 
   if (sawMainsOnline) return { onBattery: false, source: 'ac' };
   if (sawDischarging) return { onBattery: true, source: 'battery' };
-  if (sawBattery) return { onBattery: false, source: 'ac' };
+  if (sawBattery && sawAcBatteryStatus) return { onBattery: false, source: 'ac' };
+  // Fail closed when a battery exists and neither mains nor battery status confirms AC power
+  if (sawBattery) return { onBattery: true, source: 'unknown' };
   return { onBattery: false, source: 'unknown' };
+}
+
+async function detectLinuxPower() {
+  return detectLinuxPowerFromDir('/sys/class/power_supply');
 }
 
 async function detectMacPower() {

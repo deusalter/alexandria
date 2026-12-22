@@ -860,6 +860,22 @@ function isReadOnlyFsError(err) {
   );
 }
 
+function isLockedOrBusyError(err) {
+  if (!err) return false;
+  if (err.errcode === 5 || err.errcode === 6 || err.errcode === 10) return true; // SQLITE_BUSY, SQLITE_LOCKED, SQLITE_IOERR
+  const code = String(err.code || '').toUpperCase();
+  const msg = String(err.message || err).toLowerCase();
+  return (
+    code === 'EBUSY' ||
+    code === 'EPERM' ||
+    code === 'EACCES' ||
+    msg.includes('database is locked') ||
+    msg.includes('database table is locked') ||
+    msg.includes('busy') ||
+    msg.includes('disk i/o error')
+  );
+}
+
 // ---------- SQLite Schema (physical-location keys prevent duplicate-ID clobbering) ----------
 
 const SCHEMA_SQL = `
@@ -1156,10 +1172,29 @@ export class ArchiveIndex extends EventEmitter {
     this._stmts = null;
   }
 
-  _removeDbFiles() {
+  _removeDbFiles(targetPath = this.dbPath) {
     for (const suffix of ['', '-wal', '-shm']) {
-      try { fs.rmSync(this.dbPath + suffix, { force: true }); } catch {}
+      try { fs.rmSync(targetPath + suffix, { force: true }); } catch {}
     }
+    return !fs.existsSync(targetPath);
+  }
+
+  _cleanupStaleIndexFiles(activePath) {
+    try {
+      const activeBase = path.basename(activePath || '');
+      const entries = fs.readdirSync(this.indexDir);
+      for (const name of entries) {
+        const m = /^(index-v\d+(?:-[^.]+)?\.db)(?:-wal|-shm)?$/.exec(name);
+        if (!m) continue;
+        if (m[1] === activeBase) continue;
+        try { fs.rmSync(path.join(this.indexDir, name), { force: true }); } catch {}
+      }
+    } catch {}
+  }
+
+  _uniqueSiblingDbPath() {
+    const tag = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    return path.join(this.indexDir, `index-v${SCHEMA_VERSION}-${tag}.db`);
   }
 
   _recoverFromCorruption() {
@@ -1169,7 +1204,10 @@ export class ArchiveIndex extends EventEmitter {
       this._stmts = null;
     }
     this._hasSyncedOnce = false;
-    this._removeDbFiles();
+    const removed = this._removeDbFiles(this.dbPath);
+    if (!removed && !this.inMemory) {
+      this.dbPath = this._uniqueSiblingDbPath();
+    }
     this.open();
   }
 
@@ -1181,6 +1219,7 @@ export class ArchiveIndex extends EventEmitter {
       const db = new DatabaseSync(dbPath);
       try {
         if (dbPath !== ':memory:') {
+          db.exec('PRAGMA busy_timeout = 3000;');
           db.exec('PRAGMA journal_mode = WAL;');
           db.exec('PRAGMA synchronous = NORMAL;');
           db.exec('PRAGMA busy_timeout = 15000;');
@@ -1224,35 +1263,80 @@ export class ArchiveIndex extends EventEmitter {
       }
     };
 
-    try {
-      fs.mkdirSync(this.indexDir, { recursive: true });
-      let res = initDb(this.dbPath);
-      if (res.rebuild) {
-        this._removeDbFiles();
-        res = initDb(this.dbPath);
-      }
-      this.db = res.db;
-      this.inMemory = false;
-    } catch (err) {
-      if (isCorruptDbError(err)) {
-        this._removeDbFiles();
-        try {
-          fs.mkdirSync(this.indexDir, { recursive: true });
-          const res = initDb(this.dbPath);
-          this.db = res.db;
-          this.inMemory = false;
-        } catch {
-          const res = initDb(':memory:');
-          this.db = res.db;
-          this.inMemory = true;
+    const defaultPath = path.join(this.indexDir, INDEX_FILE_NAME);
+    const versionedPath = path.join(this.indexDir, `index-v${SCHEMA_VERSION}.db`);
+
+    const tryOpenCandidate = (candidatePath) => {
+      try {
+        let res = initDb(candidatePath);
+        if (res.db) return { db: res.db, path: candidatePath };
+        if (res.rebuild) {
+          const removed = this._removeDbFiles(candidatePath);
+          if (!removed) return null;
+          // If an earlier run built a clean versioned sibling while index.db was locked,
+          // promote it into index.db now that the old file is gone.
+          if (
+            candidatePath === defaultPath &&
+            fs.existsSync(versionedPath) &&
+            !fs.existsSync(versionedPath + '-wal') &&
+            !fs.existsSync(versionedPath + '-shm')
+          ) {
+            try { fs.renameSync(versionedPath, defaultPath); } catch {}
+          }
+          res = initDb(candidatePath);
+          if (res.db) return { db: res.db, path: candidatePath };
+          return null;
         }
-      } else if (isReadOnlyFsError(err)) {
-        const res = initDb(':memory:');
-        this.db = res.db;
-        this.inMemory = true;
-      } else {
+        return null;
+      } catch (err) {
+        if (isCorruptDbError(err) || isLockedOrBusyError(err)) {
+          if (this._removeDbFiles(candidatePath)) {
+            try {
+              const res = initDb(candidatePath);
+              if (res.db) return { db: res.db, path: candidatePath };
+            } catch {}
+          }
+          return null;
+        }
+        if (isReadOnlyFsError(err)) return { readOnly: true };
         throw err;
       }
+    };
+
+    let opened = null;
+    try {
+      fs.mkdirSync(this.indexDir, { recursive: true });
+      const candidates = [this.dbPath];
+      if (!candidates.includes(versionedPath)) candidates.push(versionedPath);
+      candidates.push(this._uniqueSiblingDbPath());
+
+      for (const candidatePath of candidates) {
+        const res = tryOpenCandidate(candidatePath);
+        if (res && res.readOnly) {
+          opened = null;
+          break;
+        }
+        if (res && res.db) {
+          opened = { db: res.db, path: res.path, inMemory: false };
+          break;
+        }
+      }
+    } catch (err) {
+      if (!isReadOnlyFsError(err) && !isCorruptDbError(err) && !isLockedOrBusyError(err)) {
+        throw err;
+      }
+    }
+
+    if (!opened) {
+      const mem = initDb(':memory:');
+      opened = { db: mem.db, path: ':memory:', inMemory: true };
+    }
+
+    this.db = opened.db;
+    this.inMemory = opened.inMemory;
+    if (!opened.inMemory) {
+      this.dbPath = opened.path;
+      this._cleanupStaleIndexFiles(this.dbPath);
     }
 
     this._prepareStatements();
