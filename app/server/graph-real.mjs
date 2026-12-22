@@ -1780,7 +1780,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     const srcIdx = byId[l.noteId];
     const tgtIdx = byId[l.targetId];
     if (srcIdx === undefined || tgtIdx === undefined) continue;
-    addEdge(srcIdx, tgtIdx, 'echoes', l.weight || 0.65, 'human', 1, l.why || 'Shared distinctive terms');
+    addEdge(srcIdx, tgtIdx, 'echoes', l.weight || 0.65, 'human', 1, l.why || 'Both use similar words.');
   }
 
   // Cap total edges when large (keep human, wikilink, discovery, and cross-work links first; thin sequential/contains last)

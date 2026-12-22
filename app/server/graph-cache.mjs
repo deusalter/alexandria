@@ -822,7 +822,7 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
           targetId: targetIds[c.ti],
           weight: Math.round(weight * 1000) / 1000,
           terms: shown,
-          why: `Shares distinctive terms (${c.words.length}): ${shown.join(', ')}`,
+          why: formatSharedWordsWhy(shown),
         });
       }
     }
@@ -1802,7 +1802,7 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
       rawLinks.push({
         id: `nterm:${ntl.noteId}:${ntl.targetId}`,
         kind: 'echoes',
-        why: ntl.why || 'Shared distinctive terms',
+        why: ntl.why || 'Both use similar words.',
         provenance: 'human',
         discovery: false,
         priority: 2,
