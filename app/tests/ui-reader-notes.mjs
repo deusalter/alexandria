@@ -120,8 +120,8 @@ try {
 
   await runner.check('note appears in Your memory -> Your notes in books', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/notes`, { waitUntil: 'load' });
-    await page.waitForSelector('.hn', { timeout: 6000 });
-    const txt = await page.locator('.mem-pane').innerText();
+    await page.waitForSelector('.db-note', { timeout: 6000 });
+    const txt = await page.locator('.db').innerText();
     if (!txt.includes('Admiralty datum notes') || !txt.includes('Northern Soundings')) {
       throw new Error('Your notes in books missing saved note: ' + txt.slice(0, 200));
     }

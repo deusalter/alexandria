@@ -67,103 +67,59 @@ try {
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 
-  // 1. Your memory: empty state, write entries, list, step with arrows
-  await runner.check('Your memory: empty state, write two entries, list, and step with arrows', async () => {
+  // 1. Your memory: today is open from the start; what is written is kept without being saved by hand
+  await runner.check('Your memory: write today, find it on disk and after a reload, go on writing, and open an older day', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory`, { waitUntil: 'load' });
-    await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
+    const today = page.getByRole('textbox', { name: 'Today' });
+    await today.click();
+    const words = 'Low cloud over the harbour wall and calm water inside — verbatim check 1894.';
+    await today.fill(words);
+    const dir = path.join(srv.archiveDir, 'memory', 'yours');
+    const files = () => (fs.existsSync(dir) ? fs.readdirSync(dir).filter(n => n.endsWith('.md')) : []);
+    const onDisk = text => files().some(n => fs.readFileSync(path.join(dir, n), 'utf8').includes(text));
+    await waitForCondition(() => onDisk(words), 'What was written today is not on disk');
 
-    // Write first entry
-    const entry1Title = 'Morning at the Breakwater';
-    const entry1Body = 'Low cloud over the harbour wall and calm water inside — verbatim check 1894.';
-    await page.getByRole('button', { name: /Write an entry/i }).click();
-    await page.getByRole('textbox', { name: /Entry title/i }).fill(entry1Title);
-    await page.getByRole('textbox', { name: /Entry text/i }).fill(entry1Body);
-    await page.getByRole('button', { name: /Save entry/i }).click();
-    await page.waitForFunction(
-      ({ title, body }) => {
-        const t = document.querySelector('.entry-title')?.textContent || '';
-        const p = document.querySelector('.mem-pane')?.innerText || '';
-        return t.includes(title) && p.includes(body);
-      },
-      { title: entry1Title, body: entry1Body },
-      { timeout: 6000 }
-    );
-
-    // Confirm exact title and body were written to disk (accept memory/her or memory/yours)
-    await waitForCondition(() => {
-      for (const sub of ['her', 'yours']) {
-        const dir = path.join(srv.archiveDir, 'memory', sub);
-        if (!fs.existsSync(dir)) continue;
-        for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.md'))) {
-          const raw = fs.readFileSync(path.join(dir, f), 'utf8');
-          if (raw.includes(entry1Title) && raw.includes(entry1Body)) return true;
-        }
-      }
-      return false;
-    }, 'Memory entry title and verbatim body not found on disk');
-
-    // Reload and confirm title and exact body survive
     await page.reload({ waitUntil: 'load' });
-    await page.waitForFunction(
-      ({ title, body }) => {
-        const t = document.querySelector('.entry-title')?.textContent || '';
-        const p = document.querySelector('.mem-pane')?.innerText || '';
-        return t.includes(title) && p.includes(body);
-      },
-      { title: entry1Title, body: entry1Body },
-      { timeout: 6000 }
-    );
+    await page.waitForFunction(w => document.querySelector('.db-day.today')?.innerText.includes(w), words, { timeout: 6000 });
+    await pressShortcut(page, 'n');
+    await page.waitForSelector('.db-day.today textarea:focus', { timeout: 4000 });
+    await page.keyboard.type('Measured twelve fathoms off the outer point.');
+    await waitForCondition(() => onDisk(words) && onDisk('Measured twelve fathoms'), 'The second paragraph is not on disk');
+    if (files().length !== 1) throw new Error('Today has more than one file: ' + files());
+    await page.keyboard.press('Escape');
 
-    // Write second entry
-    await page.getByRole('button', { name: /\+ New entry/i }).click();
-    await page.getByRole('textbox', { name: /Entry title/i }).fill('Evening Soundings');
-    await page.getByRole('textbox', { name: /Entry text/i }).fill('Measured twelve fathoms off the outer point.');
-    await page.getByRole('button', { name: /Save entry/i }).click();
-    await page.waitForFunction(
-      () => document.querySelector('.entry-title')?.textContent.includes('Evening Soundings'),
-      undefined,
-      { timeout: 6000 }
-    );
-
-    const listCount = await page.locator('.mem-index .mi').count();
-    if (listCount < 2) throw new Error(`Expected >=2 entries in memory list, got ${listCount}`);
-
-    // Step with ArrowUp and ArrowDown
-    const activeBefore = (await page.locator('.entry-title').innerText()).trim();
-    await page.keyboard.press('ArrowUp');
-    await page.waitForFunction(
-      (prev) => {
-        const cur = document.querySelector('.entry-title')?.textContent.trim();
-        return cur && cur !== prev;
-      },
-      activeBefore,
-      { timeout: 4000 }
-    );
-    await page.keyboard.press('ArrowDown');
-    await page.waitForFunction(
-      (expected) => document.querySelector('.entry-title')?.textContent.trim() === expected,
-      activeBefore,
-      { timeout: 4000 }
-    );
+    const older = await fetch(`${srv.baseUrl}/api/memory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Morning at the Breakwater', date: '2024-05-06', body: 'The bell buoy was silent.' }),
+    });
+    if (!older.ok) throw new Error('Could not write an older entry: ' + older.status);
+    await page.reload({ waitUntil: 'load' });
+    const day = page.locator('.db-day[data-date="2024-05-06"]');
+    await day.locator('h3', { hasText: 'Morning at the Breakwater' }).waitFor({ timeout: 6000 });
+    await day.locator('.sheet').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.db-day[data-date="2024-05-06"] textarea:focus', { timeout: 4000 });
   });
 
   // 2. Your memory: notes in books list, edit, delete, open book at passage
   await runner.check('Your memory: notes in books list, edit, delete, and open passage in Reader', async () => {
-    await page.locator('.modes a', { hasText: UI_SELECTORS.notesInBooksText }).click();
-    await page.waitForSelector('.hn', { timeout: 6000 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/notes`, { waitUntil: 'load' });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.db-note', { timeout: 6000 });
 
-    const rowsBefore = await page.locator('.hn').count();
+    const rowsBefore = await page.locator('.db-note').count();
     if (rowsBefore !== 2) throw new Error(`Expected 2 notes in books, got ${rowsBefore}`);
 
     // Edit first note and verify on disk and after reload
     const notesFile = path.join(srv.archiveDir, 'notes', `${workId}.jsonl`);
-    const firstRow = page.locator('.hn', { hasText: 'Stone benchmark' }).first();
+    const firstRow = page.locator('.db-note', { hasText: 'Stone benchmark' }).first();
     await firstRow.getByRole('button', { name: /^Edit$/i }).click();
     const editTa = firstRow.locator('textarea');
     await editTa.fill('Edited benchmark note from memory.');
     await firstRow.getByRole('button', { name: /^Save$/i }).click();
     await page.waitForFunction(
-      () => document.querySelector('.mem-pane')?.innerText.includes('Edited benchmark note from memory.'),
+      () => document.querySelector('.db')?.innerText.includes('Edited benchmark note from memory.'),
       undefined,
       { timeout: 6000 }
     );
@@ -173,10 +129,10 @@ try {
     );
 
     // Delete second note and verify removal on disk and after reload
-    const secondRow = page.locator('.hn', { hasText: 'Temporary note to delete' }).first();
+    const secondRow = page.locator('.db-note', { hasText: 'Temporary note to delete' }).first();
     await secondRow.getByRole('button', { name: /^Delete$/i }).click();
     await page.waitForFunction(
-      () => document.querySelectorAll('.hn').length === 1,
+      () => document.querySelectorAll('.db-note').length === 1,
       undefined,
       { timeout: 6000 }
     );
@@ -186,10 +142,10 @@ try {
     );
 
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.hn', { timeout: 6000 });
-    const rowsAfterReload = await page.locator('.hn').count();
+    await page.waitForSelector('.db-note', { timeout: 6000 });
+    const rowsAfterReload = await page.locator('.db-note').count();
     if (rowsAfterReload !== 1) throw new Error(`Expected 1 note after reload, got ${rowsAfterReload}`);
-    const paneAfterReload = await page.locator('.mem-pane').innerText();
+    const paneAfterReload = await page.locator('.db').innerText();
     if (!paneAfterReload.includes('Edited benchmark note from memory.')) {
       throw new Error('Edited note missing after reload');
     }
@@ -198,7 +154,7 @@ try {
     }
 
     // Open the book at the passage
-    await page.locator('.hn a', { hasText: /Open the book at this passage/i }).first().click();
+    await page.locator('.db-note a.db-quote').first().click();
     await page.waitForFunction(
       (id) => location.hash.startsWith('#reader/') && location.hash.includes(`?at=${id}`),
       ann1.id,

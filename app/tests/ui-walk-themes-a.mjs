@@ -66,7 +66,7 @@ try {
     '#library': '.page.library',
     '#reader': '.page.reader',
     '#studio': '.page.studio',
-    '#human-memory': '.page.memory.her, .page.memory.you',
+    '#human-memory': '.page.days',
     '#agent-memory': '.page.minds',
     '#discovery': '.page.finds',
     '#graph': '.page.graph',
