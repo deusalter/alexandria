@@ -9,7 +9,23 @@ import {
   extractContentTokens,
   isBoilerplateBlock,
   isBoilerplateChapter,
+  normalizeText,
 } from './text-utils.mjs';
+
+function isEditorialFootnote(text, author) {
+  const s = String(text || '').trim();
+  if (!s) return true;
+  if (/^(?:see\s+note|cf\.|compare\s+p\.|ed\.|trans\.|editor[’']s\s+note)/i.test(s)) return true;
+  const surname = author
+    ? normalizeText(author).split(/\s+/).filter((p) => p.length >= 4).pop() || ''
+    : '';
+  if (surname) {
+    // Third-person scholarly commentary citing the book's own author ("Emerson says:", "in Browne's...")
+    const refRe = new RegExp(`\\b${surname}(?:['’]s|\\s+(?:says|wrote|writes|refers|quotes|alludes|means|uses|had|was|is))\\b`, 'i');
+    if (refRe.test(s)) return true;
+  }
+  return false;
+}
 
 const AGENT_NAMES = {
   claude: 'Claude Code',
@@ -146,7 +162,7 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
           const fn = t.footnotes[fi];
           const text = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
           const explicitlyRequested = Boolean(mustInclude && mustInclude.has(fn.id));
-          if (!explicitlyRequested && isBoilerplateBlock(text, { kind: 'p', isHuman: false })) continue;
+          if (!explicitlyRequested && (isBoilerplateBlock(text, { kind: 'p', isHuman: false }) || isEditorialFootnote(text, author))) continue;
           const wc = countWords(text);
           if (wc === 0) continue;
           rawCandidateBlocks.push({

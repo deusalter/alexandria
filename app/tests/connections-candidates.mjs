@@ -773,7 +773,7 @@ async function run() {
         });
         assert.ok(lateDcRes.candidates.length >= 1, `Late Divine Comedy block (${lateDcBlockId}) was unreachable`);
 
-        // Dynamically identify editorial/critical chapters in Emerson (independent of chapter numbering)
+        // Dynamically identify editorial/critical chapters in Emerson, Phaedrus, and Religio Medici
         const emWork = devArchive.works.find((w) => /emerson/i.test(w.author || '') || /emerson/i.test(w.short || ''));
         const emEditorialIds = new Set(
           (emWork ? devArchive.texts.filter((t) => t.workId === emWork.id) : [])
@@ -781,9 +781,15 @@ async function run() {
             .map((t) => t.id)
         );
         assert.ok(emEditorialIds.size >= 1, 'Expected Emerson editorial/critical chapters in dev-archive');
+        const introEditorialIds = new Set(
+          devArchive.texts
+            .filter((t) => /^introduction$/i.test(String(t.title || '').trim()))
+            .map((t) => t.id)
+        );
         const devUnits = extractArchiveUnits(devArchive);
         for (const u of devUnits) {
           assert.ok(!emEditorialIds.has(u.textId), `Editorial chapter leaked into units: ${u.ref}`);
+          assert.ok(!introEditorialIds.has(u.textId), `Editorial Introduction chapter leaked into units: ${u.ref}`);
         }
 
         // Zero boilerplate phrases, critics' opinions of Emerson, or pronoun characters like "They"
@@ -794,11 +800,94 @@ async function run() {
           for (const side of [c.left, c.right]) {
             assert.ok(!/project gutenberg|original cover art|granted to the public domain/i.test(side.quote), `Boilerplate quote in ${side.ref}`);
             assert.ok(!emEditorialIds.has(side.textId), `Editorial chapter leaked: ${side.ref}`);
+            assert.ok(!introEditorialIds.has(side.textId), `Editorial Introduction leaked: ${side.ref}`);
           }
         }
       } finally {
         await fs.rm(tmpDevCache, { recursive: true, force: true }).catch(() => {});
       }
+    });
+
+    // 11. Noise-reduction regression guards (editorial intros/footnotes, science-vs-metaphor, bystander drift)
+    await check('noise guards exclude editorial introductions, editor footnotes, empirical botany-vs-metaphor collisions, and incidental bystanders', async () => {
+      const noiseArchive = {
+        works: [
+          { id: 'w-dial', title: 'Dialogue on Memory', author: 'Plato', year: -370 },
+          { id: 'w-botany', title: 'Natural Varieties', author: 'Charles Naturalist', year: 1859 },
+          { id: 'w-gifts', title: 'Moral Essays', author: 'Ralph Essayist', year: 1844 },
+          { id: 'w-ship', title: 'The Long Voyage', author: 'Herman Sailor', year: 1851 },
+        ],
+        texts: [
+          {
+            id: 't-dial-intro',
+            workId: 'w-dial',
+            title: 'INTRODUCTION',
+            blocks: [
+              { id: 't-dial-intro:1', kind: 'p', text: 'The Dialogue on Memory is closely connected with the Symposium, and Plato introduces the subject with rhetorical irony.' },
+              { id: 't-dial-intro:2', kind: 'p', text: 'In this dialogue Plato compares written records to seeds sown in gardens of Adonis.' },
+            ],
+          },
+          {
+            id: 't-botany-1',
+            workId: 'w-botany',
+            title: 'NATURAL SELECTION',
+            blocks: [
+              { id: 't-botany-1:1', kind: 'p', text: 'In the case of a gigantic tree covered with innumerable flowers, it may be objected that pollen could seldom be carried from tree to tree by insects, though cross-fertilisation between varieties and species remains advantageous for seedlings and fruit.' },
+            ],
+          },
+          {
+            id: 't-gifts-1',
+            workId: 'w-gifts',
+            title: 'On Gifts',
+            blocks: [
+              { id: 't-gifts-1:1', kind: 'p', text: 'Flowers and fruits are always fit presents; flowers, because they are a proud assertion that a ray of beauty outvalues all the utilities of the world, and fruit because nature gives without debt.' },
+            ],
+            footnotes: [
+              { id: 't-gifts-1:fn1', mark: '1', paragraphs: ['Of this seventeenth-century prose writer, Essayist says: no thinker still acts more deeply on modern culture.'] },
+            ],
+          },
+          {
+            id: 't-ship-1',
+            workId: 'w-ship',
+            title: 'Chapter 1',
+            blocks: [
+              { id: 't-ship-1:1', kind: 'p', text: 'Bram ate with a barbaric smack; the trembling cabin boy looked on in terror and dread while Bram sat unmoved.' },
+            ],
+          },
+          {
+            id: 't-ship-2',
+            workId: 'w-ship',
+            title: 'Chapter 2',
+            blocks: [
+              { id: 't-ship-2:1', kind: 'p', text: 'The ship crossed calm seas while Bram repaired the canvas sails in silence.' },
+            ],
+          },
+          {
+            id: 't-ship-3',
+            workId: 'w-ship',
+            title: 'Chapter 3',
+            blocks: [
+              { id: 't-ship-3:1', kind: 'p', text: 'Then the captain commanded the carpenter to build a wooden chest; meanwhile Bram watched quietly from the forecastle.' },
+              { id: 't-ship-3:2', kind: 'p', text: 'As with Bram the day before, the captain was found clinging to the boat’s broken half after the squall.' },
+            ],
+          },
+        ],
+        annotations: [],
+        manuscripts: [],
+        memories: [],
+      };
+
+      const units = extractArchiveUnits(noiseArchive);
+      assert.equal(units.some((u) => u.textId === 't-dial-intro'), false, 'Translator/editor INTRODUCTION must be excluded');
+      assert.equal(units.some((u) => u.ref === 't-gifts-1:fn1'), false, 'Third-person editorial footnote must be excluded');
+
+      const res = await generateCandidates(noiseArchive, { limit: 20, useCache: false });
+      const botanyPair = res.candidates.find(
+        (c) => (c.left.workId === 'w-botany' && c.right.workId === 'w-gifts') || (c.left.workId === 'w-gifts' && c.right.workId === 'w-botany')
+      );
+      assert.equal(Boolean(botanyPair), false, 'Empirical pollen/botany paragraph must not pair with figurative flower-gift essay');
+      const bystanderDrift = res.candidates.find((c) => c.signal === 'character-drift' && c.features?.character === 'Bram');
+      assert.equal(Boolean(bystanderDrift), false, 'Incidental bystander Bram must not absorb another actor’s trembling or boat’s broken half');
     });
   } finally {
     await fs.rm(tmpEmpty, { recursive: true, force: true }).catch(() => {});

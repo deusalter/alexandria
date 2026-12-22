@@ -63,6 +63,9 @@ export const BOILERPLATE_BLOCK_RE = new RegExp(
     'pglaf',
     'distributed proofreading',
     'transcriber[’\']s note',
+    'combination of etexts',
+    'contained both footnotes and endnotes',
+    'renumbered in continuous series',
     'produced by .+ online distributed',
     'end of (?:the )?project gutenberg',
     'start of (?:this|the) project gutenberg',
@@ -227,38 +230,47 @@ export function isBoilerplateChapter(textObj, workAuthor = '') {
   const title = String(textObj.title || '').trim();
   const blocks = Array.isArray(textObj.blocks) ? textObj.blocks : [];
   if (blocks.length === 0) return true;
+
+  const blockText = (b) => (b && b.lines ? b.lines.map((l) => (typeof l === 'string' ? l : (l?.text || ''))).join(' ') : String(b?.text || ''));
+  const surname = workAuthor
+    ? normalizeText(workAuthor).split(/\s+/).filter((p) => p.length >= 4).pop() || ''
+    : '';
+
   if (title && BOILERPLATE_CHAPTER_TITLE_RE.test(title)) {
     if (/^introduction$/i.test(title)) {
-      const sample = blocks.slice(0, 3).map((b) => b.text || '').join(' ');
-      if (/\b(?:treatise|published|edition|author|born in|was written|biography|readers of)\b/i.test(sample)) {
+      const sample = blocks.slice(0, 5).map(blockText).join(' ');
+      const hasEditorialCue = /\b(?:treatise|published|edition|author|born in|was written|biography|readers of|dialogues?|symposium|translator|writings? of|works? of|seventeenth century|eighteenth century|nineteenth century|literary history|criticism|commentary)\b/i.test(sample);
+      const authorThirdPerson = surname ? new RegExp(`\\b${surname}\\b`, 'i').test(sample) : false;
+      const firstPersonI = (blocks.slice(0, 3).map(blockText).join(' ').match(/\bI\b/g) || []).length;
+      if (hasEditorialCue || (authorThirdPerson && firstPersonI <= 1)) {
         return true;
       }
-      return false;
+      // Fall through to general commentary checks instead of returning early
+    } else {
+      return true;
     }
-    return true;
   }
 
   // Detect unlabeled editorial introductions/critical commentary written in third person about the work's author
   // (e.g., Jowett's introduction to Plato's Phaedrus or critics' opinions of Emerson).
-  if (workAuthor && blocks.length >= 4) {
-    const surname = normalizeText(workAuthor).split(/\s+/).filter((p) => p.length >= 4).pop();
-    if (surname) {
-      const opening = blocks.slice(0, 4).map((b) => (b.lines ? b.lines.map((l) => l.text).join(' ') : (b.text || ''))).join(' ');
-      const authorRe = new RegExp(`\\b${surname}\\b`, 'gi');
-      const authorHits = (opening.match(authorRe) || []).length;
-      const commentaryRe = /\b(?:dialogues?|treatise|writings? of|works? of|philosophy of|poetical works|later writings|critic|criticism|biograph|edition|translated)\b/gi;
-      const commentaryHits = (opening.match(commentaryRe) || []).length;
-      if (authorHits >= 2 && commentaryHits >= 2) {
-        return true;
-      }
+  if (surname && blocks.length >= 4) {
+    const opening = blocks.slice(0, 5).map(blockText).join(' ');
+    const authorRe = new RegExp(`\\b${surname}\\b`, 'gi');
+    const authorHits = (opening.match(authorRe) || []).length;
+    const commentaryRe = /\b(?:dialogues?|treatise|writings? of|works? of|philosophy of|poetical works|later writings|critic|criticism|biograph|edition|translated|literary history)\b/gi;
+    const commentaryHits = (opening.match(commentaryRe) || []).length;
+    if (authorHits >= 2 && commentaryHits >= 2) {
+      return true;
     }
   }
 
-  // Very short frontmatter chapters like "Section 1" containing only title/author lines
-  const words = typeof textObj.words === 'number' ? textObj.words : 0;
-  if (blocks.length <= 5 && words < 55) {
-    const joined = blocks.map((b) => (b.lines ? b.lines.map((l) => l.text).join(' ') : (b.text || ''))).join(' ');
-    if (BOILERPLATE_BLOCK_RE.test(joined) || /^section\s+\d+$/i.test(title)) {
+  // Short frontmatter/endmatter chapters where every block is boilerplate or tiny edition notes
+  if (blocks.length <= 6) {
+    const nonBoilerplate = blocks.filter((b) => !isBoilerplateBlock(blockText(b), { kind: b?.kind || 'p', isHuman: false }));
+    if (nonBoilerplate.length === 0) return true;
+    const joined = blocks.map(blockText).join(' ');
+    const words = typeof textObj.words === 'number' ? textObj.words : countWords(joined);
+    if (blocks.length <= 5 && words < 55 && (BOILERPLATE_BLOCK_RE.test(joined) || /^section\s+\d+$/i.test(title))) {
       return true;
     }
   }

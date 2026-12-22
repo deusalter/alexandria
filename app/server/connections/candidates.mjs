@@ -34,12 +34,27 @@ export const SIGNAL_KINDS = [
 const PARADOX_AXIS_IDX = CONCEPT_AXES.findIndex((x) => x.id === 'paradox-inversion');
 const EVOLUTION_AXIS_IDX = CONCEPT_AXES.findIndex((x) => x.id === 'evolution-descent');
 const FREEDOM_AXIS_IDX = CONCEPT_AXES.findIndex((x) => x.id === 'freedom-conscience');
-const ZOOLOGY_CONTEXT_RE = /\b(?:ant|ants|nest|larvae|pupae|hive|bee|bees|pigeon|pigeons|beetle|insect|insects|mollusc|crustacean|mammal|quadruped|species|varieties|hybrids|sterile|neuter)\b/gi;
+const DIST_SLICE_START = CONCEPT_AXES.length + 52; // 78 (after 26 concept + 52 sub-axis dims)
+const DIST_SLICE_END = DIST_SLICE_START + 96; // 174 (corpus-trained distributional Random Indexing dims)
+
+const BROAD_TOPICAL_AXES = new Set([
+  'nature-wild',
+  'voyage-sea',
+  'love-desire',
+  'guilt-judgement',
+  'body-mortality',
+  'art-poetry',
+  'paradox-inversion',
+]);
+
+const EMPIRICAL_SCIENCE_RE = /\b(?:species|varieties|variety|hybrids?|steril(?:e|ity)|pollen|pistil|stamen|ovules?|corolla|umbel|florets?|genera|genus|strat(?:a|um)|fossil(?:s)?|geolog(?:y|ical)|denudation|erosion|batrachians?|frogs?|toads?|newts?|molluscs?|crustaceans?|quadrupeds?|insects?|larvae|pupae|ant|ants|nest|pigeons?|seedlings?|cross-fertilis\w+|fertilis\w+|natural selection|organic beings|rudimentary|embryo(?:logy)?|hereditary|heritable|domesticated|domestication|intercross(?:ed|ing)?|nectar|hive|bees?|beetle|neuter|deviation|reversion|breeders?|monstrosit\w+|malformation)\b/gi;
+const EMPIRICAL_CHAPTER_RE = /\b(?:variation under|natural selection|hybridism|geological record|geographical distribution|mutual affinities|embryology|morphology|struggle for existence|laws of variation|difficulties on theory)\b/i;
+const PHYSICAL_BROKEN_OBJECT_RE = /\b(?:(?:boat|ship|vessel|craft|whaleboat)['’]?s\s+broken|broken\s+(?:half|boat|keel|craft|ship|vessel|deck|oar|plank|mast|wood|timber|ice|glass|branch|bough|stone|line|rope|chain|hull|spar|raft|rigging))\b/gi;
 
 // Argumentative / general-claim connectives & gnomic assertions (NO free length bonus!).
 const ARGUMENT_MARKERS_RE = /\b(?:in vain|rather than|instead of|therefore|hence|thus|whereas|although|though|yet|nevertheless|nonetheless|for this reason|not so much|more easily|nothing but|only to|cannot be|ought to|must be|we cannot|men are|most men|a man is|what we|they who|those who|every one|all things|the truth is|no antidote|misfortune|vanity|folly|mistake|paradox|illusion)\b/gi;
 const GNOMIC_PRESENT_RE = /\b(?:is not|are not|never|always|seldom|rarely|becom(?:e|es)|endur(?:e|es|ed)|outliv(?:e|es|ed)|outlast(?:s|ed)?|outrun(?:s)?|outworn|preserv(?:e|es)|destroy(?:s)?|conceal(?:s)?|reveal(?:s)?|believ(?:e|es)|forget(?:s)?|remember(?:s)?|deceiv(?:e|es)|we hope|i see|we see|serv(?:e|es|ing))\b/gi;
-const NARRATIVE_PAST_RE = /\b(?:when i was|i walked|i went|we sailed|we went|they went|he went|passed a week|years old|next morning|one day|at length|afterwards|yesterday|exclaimed|replied|answered|cried out|looked at|took his|put his|arrived at|set out|sat down|stood up|in the morning|at noon|at sunset)\b/gi;
+const NARRATIVE_PAST_RE = /\b(?:when i was|i walked|i went|we sailed|we went|they went|he went|passed a week|a week passed|years old|next morning|one day|at length|afterwards|yesterday|exclaimed|replied|answered|cried out|looked at|took his|put his|arrived at|set out|sat down|stood up|in the morning|at noon|at sunset|(?:i|we|s?he)\s+(?:listened|smoothed|walked|told|asked|felt|heard|saw|found|returned|arrived|departed|stayed|remained|waited|travelled|traveled|journeyed))\b/gi;
 
 // Assertive / explanatory markers indicating a prose passage argues or diagnoses an answer.
 const ANSWER_MARKERS_RE = /\b(?:because|therefore|hence|thus|the reason|for this reason|means that|signifies|consists in|is nothing but|depends on|arises from|explains|shows that|proves|rather|in truth|the answer|not .* but|indeed|in fact|since)\b/gi;
@@ -62,6 +77,7 @@ const ALLUSION_FIGURES = new Set([
   'browne', 'melville', 'thoreau', 'emerson', 'darwin', 'coleridge', 'keats', 'shelley', 'whitman',
   'epicurus', 'stoic', 'stoics', 'pythagoras', 'heraclitus', 'diogenes', 'plutarch', 'seneca',
   'cicero', 'lucretius', 'ovid', 'hesiod', 'galileo', 'newton', 'linnaeus', 'galvani', 'paracelsus',
+  'kant', 'hegel', 'fichte', 'schelling', 'spinoza', 'descartes', 'locke', 'hume', 'voltaire', 'rousseau', 'goethe',
 ]);
 
 // Character trait/stance dimensions for detecting character drift across chapters.
@@ -220,26 +236,72 @@ function answerDensity(text, wc, argD, form) {
   if (mCount === 0 && argD < 0.35) return 0;
   const qCount = (s.match(/\?/g) || []).length;
   if (qCount >= 2 && mCount < 2) return 0.1;
+  // Penalize dramatic narrative/exclamatory dialogue ("Come on, my enemy!", "I pursued...")
+  const exclCount = (s.match(/!/g) || []).length;
+  const narrHits = (s.match(NARRATIVE_PAST_RE) || []).length;
+  const firstPersonPast = (s.match(/\b(?:i|s?he|we)\s+(?:was|were|had|went|came|saw|heard|felt|knew|told|asked|replied|pursued|followed|escaped|fled|cried|exclaimed|seized|caught|sailed|walked|ran)\b/gi) || []).length;
+  if (exclCount >= 2 || (narrHits >= 2 && argD < 0.45) || firstPersonPast >= 3) return 0;
+  const dramaPenalty = exclCount === 1 || firstPersonPast === 2 ? 0.65 : 1.0;
   const mScore = Math.min(1, mCount / 2.0);
-  return clamp(mScore * 0.65 + argD * 0.35, 0, 1);
+  return clamp((mScore * 0.65 + argD * 0.35) * dramaPenalty, 0, 1);
 }
 
 /**
- * Damp misleading cross-domain overlap such as Darwin's slave-making ants matching
- * Thoreau's political slavery in Civil Disobedience.
+ * Cosine similarity strictly over the corpus-trained distributional Random Indexing slice
+ * (`dims 78..173`) so broad single-axis concept hits do not double-count inside semantic similarity.
  */
-function hasZoologyFreedomMismatch(uA, cpA, uB, cpB) {
-  const isZoo = (u, cp) => {
-    const evoStrong = EVOLUTION_AXIS_IDX >= 0 && cp.conceptUnit[EVOLUTION_AXIS_IDX] >= 0.45;
-    const zooHits = (u.text.match(ZOOLOGY_CONTEXT_RE) || []).length;
-    return evoStrong || zooHits >= 2;
+function distributionalCosine(embA, embB) {
+  const end = Math.min(DIST_SLICE_END, embA.length, embB.length);
+  if (end <= DIST_SLICE_START) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let d = DIST_SLICE_START; d < end; d++) {
+    const a = embA[d];
+    const b = embB[d];
+    dot += a * b;
+    na += a * a;
+    nb += b * b;
+  }
+  const denom = Math.sqrt(na * nb);
+  return denom > 1e-8 ? dot / denom : 0;
+}
+
+/**
+ * Damp misleading cross-domain overlap where one side is empirical natural history / taxonomy /
+ * botany / geology (pollen, breeding deviations, rock erosion, slave-making ants, oceanic frogs)
+ * and the other side is non-scientific literary or moral prose using figurative nature/sea terms.
+ */
+function hasEmpiricalScienceMetaphorMismatch(uA, cpA, uB, cpB) {
+  const sciProfile = (u, cp) => {
+    const hits = (u.text.match(EMPIRICAL_SCIENCE_RE) || []).length;
+    const chSci = EMPIRICAL_CHAPTER_RE.test(String(u.chapterTitle || ''));
+    const chSciDetail = chSci && /\b(?:seeds?|eggs?|dispersal|migration|geographical|islands?|oceanic|plants?|birds?|quails?|fishes?|mammals?|flora|fauna)\b/i.test(u.text);
+    const evo = EVOLUTION_AXIS_IDX >= 0 ? cp.conceptUnit[EVOLUTION_AXIS_IDX] : 0;
+    return {
+      hits,
+      evo,
+      chSci,
+      isEmpirical: hits >= 3 || (hits >= 2 && (evo >= 0.28 || chSci)) || (chSci && hits >= 1) || chSciDetail || evo >= 0.5,
+    };
   };
-  const zooA = isZoo(uA, cpA);
-  const zooB = isZoo(uB, cpB);
-  if (zooA === zooB) return false;
-  // One side is zoology/entomology and the other is political/human freedom -> mismatch
+  const sA = sciProfile(uA, cpA);
+  const sB = sciProfile(uB, cpB);
+  if (sA.isEmpirical === sB.isEmpirical) return false;
+
+  const nonSci = sA.isEmpirical ? sB : sA;
+  // Allow only if the other passage ALSO genuinely engages empirical/scientific inquiry
+  if (nonSci.hits >= 3 || nonSci.chSci) return false;
+
+  // Always block zoological slave-making ants <-> political freedom/slavery
   const freeShared = FREEDOM_AXIS_IDX >= 0 && cpA.conceptUnit[FREEDOM_AXIS_IDX] * cpB.conceptUnit[FREEDOM_AXIS_IDX] >= 0.05;
-  return freeShared;
+  if (freeShared) return true;
+
+  // Block empirical natural-history descriptions (pollen, frogs, breeding deviations, strata)
+  // colliding with literary/philosophical passages unless BOTH strongly share extinction/oblivion
+  const shared = topSharedAxes(cpA, cpB);
+  const strongOblivionBridge = shared.some((ax) => ax.id === 'outlasting-oblivion' && ax.prod >= 0.36);
+  return !strongOblivionBridge;
 }
 
 function topSharedAxes(cpA, cpB) {
@@ -336,7 +398,7 @@ function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
         const uB = units[b];
         if (!canPairAcrossWorks(uA, uB)) continue;
-        if (hasZoologyFreedomMismatch(uA, cpA, uB, conceptProfiles[b])) continue;
+        if (hasEmpiricalScienceMetaphorMismatch(uA, cpA, uB, conceptProfiles[b])) continue;
 
         const key = unitPairKey(uA, uB);
         if (seen.has(key)) continue;
@@ -345,25 +407,44 @@ function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
         if (cSim < 0.52) continue;
 
         const sharedAxes = topSharedAxes(cpA, conceptProfiles[b]);
-        const strongPrimary = sharedAxes.length >= 1 && sharedAxes[0].prod >= 0.36;
-        if (sharedAxes.length < 2 && !strongPrimary && cSim < 0.72) continue;
+        const nonBroadShared = sharedAxes.filter((ax) => !BROAD_TOPICAL_AXES.has(ax.id));
+        const distSim = distributionalCosine(embeddings[a], embeddings[b]);
+        const hasCorpusDist = N >= 80;
+        const sharedStems = sharedRareStems(stemSets[a], stemSets[b], idfMap);
+        const distinctiveSharedCount = sharedStems.filter((x) => x[1] >= 2.2).length;
+
+        // Require either 2+ shared axes with at least one sharp/structural axis (allowing true
+        // zero-shared-word parallels like urns <-> furniture), OR 1 sharp non-broad axis backed
+        // by BOTH strong distributional context and shared distinctive terms.
+        if (sharedAxes.length < 2) {
+          const sharpSingle = nonBroadShared.length === 1 && nonBroadShared[0].prod >= 0.42
+            && (!hasCorpusDist || (cSim >= 0.62 && distSim >= 0.28 && distinctiveSharedCount >= 2));
+          if (!sharpSingle) continue;
+        } else {
+          if (nonBroadShared.length === 0) {
+            if (hasCorpusDist ? distSim < 0.3 : cSim < 0.65) continue;
+          } else if (hasCorpusDist && sharedAxes.length === 2 && distSim < 0.16 && distinctiveSharedCount < 2) {
+            continue;
+          }
+        }
 
         const lex = fastJaccard(stemSets[a], stemSets[b]);
         const semSim = dotProduct(embeddings[a], embeddings[b]);
         const minArg = Math.min(argScores[a], argScores[b]);
         const avgArg = (argScores[a] + argScores[b]) * 0.5;
-        if (minArg < 0.32) continue;
+        if (minArg < 0.32 || uA.words < 20 || uB.words < 20) continue;
 
-        // Calibrated geometric/weighted score in [0.40, 0.90] — never clumps at 1.0
-        const base = Math.sqrt(Math.max(0, cSim * Math.max(0.25, semSim)));
-        const argFactor = 0.65 + avgArg * 0.35;
+        // Calibrated score so argument-parallel does not crowd out higher-precision rare imagery / allusions
+        const distPart = hasCorpusDist ? Math.max(0, distSim) * 0.32 : semSim * 0.32;
+        const base = cSim * 0.42 + distPart + semSim * 0.26;
+        const argFactor = 0.66 + avgArg * 0.34;
         const axisBonus = Math.min(0.08, Math.max(0, sharedAxes.length - 1) * 0.04);
-        const lexAdj = lex < 0.08 ? 0.04 : lex > 0.22 ? -0.06 : 0;
-        const score = clamp(base * argFactor * 0.92 + axisBonus + lexAdj, 0, 0.92);
-        if (score < 0.48) continue;
+        const lexAdj = lex < 0.08 ? 0.02 : lex > 0.24 ? -0.06 : 0;
+        const score = clamp(base * argFactor * 0.88 + axisBonus + lexAdj, 0, 0.84);
+        if (score < 0.44) continue;
 
         seen.add(key);
-        hits.push({ key, a, b, score, cSim, semSim, lex, avgArg, sharedAxes });
+        hits.push({ key, a, b, score, cSim, semSim, distSim, lex, avgArg, sharedAxes });
       }
     }
   }
@@ -410,7 +491,7 @@ function detectSemanticNeighbors(ctx, { aboutIndices = null } = {}) {
       const top = [];
       for (let b = 0; b < N; b++) {
         if (!canPairAcrossWorks(units[a], units[b])) continue;
-        if (hasZoologyFreedomMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
+        if (hasEmpiricalScienceMetaphorMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
         const sim = dotProduct(embA, embeddings[b]);
         if (sim < 0.4) continue;
         top.push({ b, sim });
@@ -476,16 +557,25 @@ function detectSemanticNeighbors(ctx, { aboutIndices = null } = {}) {
         for (let q = p + 1; q < capped.length; q++) {
           const b = capped[q].i;
           if (!canPairAcrossWorks(units[a], units[b])) continue;
-          if (hasZoologyFreedomMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
+          if (hasEmpiricalScienceMetaphorMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
           const key = unitPairKey(units[a], units[b]);
           if (seen.has(key)) continue;
 
           const sim = dotProduct(embeddings[a], embeddings[b]);
           if (sim < 0.56) continue;
 
-          const lex = fastJaccard(stemSets[a], stemSets[b]);
+          const distSim = distributionalCosine(embeddings[a], embeddings[b]);
           const sharedAxes = topSharedAxes(conceptProfiles[a], conceptProfiles[b]);
-          const score = clamp(sim * 0.76 + (argScores[a] + argScores[b]) * 0.08 + (lex < 0.12 ? 0.03 : 0), 0, 0.9);
+          const nonBroadShared = sharedAxes.filter((ax) => !BROAD_TOPICAL_AXES.has(ax.id));
+          if (N >= 80 && embData.modelTag === 'builtin-v2') {
+            if (distSim < 0.3) continue;
+            if (nonBroadShared.length === 0 && distSim < 0.42) continue;
+            if (sharedAxes.length <= 1 && distSim < 0.38) continue;
+          }
+
+          const lex = fastJaccard(stemSets[a], stemSets[b]);
+          const distPart = N >= 80 && embData.modelTag === 'builtin-v2' ? Math.max(0, distSim) * 0.34 : sim * 0.34;
+          const score = clamp(sim * 0.48 + distPart + (argScores[a] + argScores[b]) * 0.08 + (lex < 0.12 ? 0.02 : 0), 0, 0.85);
           if (score < 0.5) continue;
 
           seen.add(key);
@@ -619,8 +709,8 @@ function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
     // Require >= 3 distinct stems across matched rare phrases OR meaningful conceptual backing
     if (acc.stems.size < 3 && cSim < 0.4) continue;
     const normRarity = Math.min(1, acc.raritySum / Math.max(6, minRareIdf * 6.5));
-    const score = clamp(normRarity * 0.46 + sem * 0.36 + cSim * 0.1, 0, 0.88);
-    if (score < 0.44) continue;
+    const score = clamp(0.14 + normRarity * 0.44 + sem * 0.32 + cSim * 0.1, 0, 0.9);
+    if (score < 0.5) continue;
     hits.push({ ...acc, sem, score });
   }
 
@@ -730,9 +820,12 @@ function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
         found.add(w);
       }
     }
-    if (found.size === 0) continue;
+    if (found.size === 0 || found.size >= 4) continue; // Skip encyclopedia/catalog lists naming 4+ figures in one block
+    // Skip proper-name catalog/enumeration passages (e.g., Whitman lists of cities or philosophers)
+    const capCount = (u.text.match(/(?<![.!?]\s)(?<!^)\b[A-Z][a-z]{3,16}\b/g) || []).length;
+    if (capCount >= 7 && capCount / Math.max(20, u.words) >= 0.08) continue;
     const arg = argScores[i];
-    if (arg < 0.24 && u.provenance === 'book') continue;
+    if (arg < 0.28 && u.provenance === 'book') continue;
     for (const fig of found) {
       let list = allusionPostings.get(fig);
       if (!list) {
@@ -768,17 +861,27 @@ function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
         const b = pool[q].i;
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
         if (!canPairAcrossWorks(units[a], units[b])) continue;
+        if (hasEmpiricalScienceMetaphorMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
         const key = unitPairKey(units[a], units[b]);
         if (seen.has(key)) continue;
 
         const sem = dotProduct(embeddings[a], embeddings[b]);
         const cSim = dotProduct(conceptProfiles[a].conceptUnit, conceptProfiles[b].conceptUnit);
-        if (sem < 0.34 && cSim < 0.38) continue;
+        const distSim = distributionalCosine(embeddings[a], embeddings[b]);
+        const sharedAxes = topSharedAxes(conceptProfiles[a], conceptProfiles[b]);
+        const nonBroadShared = sharedAxes.filter((ax) => !BROAD_TOPICAL_AXES.has(ax.id));
+        // Casual single name-drops ("Plato", "Homer", "Solomon") must share real thematic AND contextual grounding
+        if (N >= 80) {
+          if (cSim < 0.52 || distSim < 0.24 || sem < 0.44) continue;
+          if (sharedAxes.length < 2 && nonBroadShared.length === 0) continue;
+        } else if (sem < 0.36 && cSim < 0.42) {
+          continue;
+        }
 
         seen.add(key);
         const avgArg = (pool[p].arg + pool[q].arg) * 0.5;
-        const score = clamp(0.36 + sem * 0.26 + cSim * 0.14 + avgArg * 0.14, 0, 0.88);
-        if (score < 0.48) continue;
+        const score = clamp(0.3 + sem * 0.22 + cSim * 0.18 + Math.max(0, distSim) * 0.16 + avgArg * 0.14, 0, 0.86);
+        if (score < 0.5) continue;
         hits.push({ key, a, b, sem, score, kind: 'allusion', label: fig, focus: [fig] });
       }
     }
@@ -835,8 +938,9 @@ function detectQuestionAnswer(ctx, { aboutIndices = null } = {}) {
 
   for (let i = 0; i < N; i++) {
     const u = units[i];
-    const qs = extractSubstantiveQuestions(u);
     const isExplicitQuestionNote = u.type === 'annotation' && u.annotationKind === 'question';
+    // Skip poetic/rhetorical verse questions (exclamations like "What stranger miracle?") unless explicitly asked by you
+    const qs = (u.form === 'verse' && u.provenance === 'book') ? [] : extractSubstantiveQuestions(u);
     if (qs.length > 0 || isExplicitQuestionNote) {
       const qObj = qs[0] || { text: u.text, start: 0, end: u.text.length, stems: u.stems };
       const qProfile = computeConceptProfile(qObj.stems, idfMap, countWords(qObj.text));
@@ -910,16 +1014,21 @@ function detectQuestionAnswer(ctx, { aboutIndices = null } = {}) {
     for (const [aiIdx, ad] of candidateAns) {
       if (aboutIndices && !aboutIndices.has(qi) && !aboutIndices.has(aiIdx)) continue;
       if (!canPairAcrossWorks(qUnit, units[aiIdx])) continue;
+      if (hasEmpiricalScienceMetaphorMismatch(qUnit, conceptProfiles[qi], units[aiIdx], conceptProfiles[aiIdx])) continue;
 
-      // Score strictly against the QUESTION SENTENCE'S own concepts and stems (not unrelated surrounding text!)
+      // Score strictly against the QUESTION SENTENCE'S own concepts and distinctive stems
       const qCSim = dotProduct(qItem.qConceptUnit, conceptProfiles[aiIdx].conceptUnit);
       const shared = sharedRareStems(qItem.qStems, stemSets[aiIdx], idfMap);
+      const minQIdf = Math.min(2.1, Math.max(0.95, Math.log(1 + (N + 1) / 3) * 0.58));
+      const distinctiveShared = shared.filter((x) => x[1] >= minQIdf);
       const sem = dotProduct(embeddings[qi], embeddings[aiIdx]);
-      if (qCSim < 0.48 && shared.length < 2) continue;
-      if (qCSim < 0.32 && shared.length < 3) continue;
+      const distSim = distributionalCosine(embeddings[qi], embeddings[aiIdx]);
+      if (qCSim < 0.48 && distinctiveShared.length < 2) continue;
+      if (distinctiveShared.length === 0 && (qCSim < 0.6 || (N >= 80 && distSim < 0.18))) continue;
+      if (qCSim < 0.34 && distinctiveShared.length < 3) continue;
 
       const rareBoost = Math.min(0.16, shared.slice(0, 3).reduce((s, x) => s + x[1], 0) / 34);
-      const raw = (qCSim * 0.4 + sem * 0.16 + ad * 0.22 + rareBoost) * qItem.priority;
+      const raw = (qCSim * 0.36 + Math.max(0, distSim) * 0.16 + sem * 0.12 + ad * 0.2 + rareBoost) * qItem.priority;
       // Smooth compression avoids clamping multiple pairs at the same ceiling value
       const score = Math.round((raw / (raw + 0.22)) * 10000) / 10000;
       if (raw < 0.46) continue;
@@ -1026,10 +1135,13 @@ function prepareSentencesForDrift(text) {
 }
 
 /**
- * Compute trait vector ONLY from sentences mentioning `name` (never unrelated sentences in a long block!).
+ * Compute trait vector ONLY from tight clause-local windows around `name` (stopping at clause breaks
+ * or another character's proper name, and masking physical broken objects like "boat's broken half")
+ * so incidental bystanders do not absorb another actor's traits.
  */
 function computeLocalTraitVectorForName(preparedSentences, name) {
-  const nameRe = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const nameRe = new RegExp(`\\b${escaped}\\b`);
   const vec = new Float32Array(TRAIT_DIMENSIONS.length);
   let total = 0;
   let bestSent = null;
@@ -1038,17 +1150,54 @@ function computeLocalTraitVectorForName(preparedSentences, name) {
   for (let i = 0; i < preparedSentences.length; i++) {
     const s = preparedSentences[i];
     if (!nameRe.test(s.text)) continue;
+
+    // Split sentence into clauses so another clause's actor ("the trembling Dough-Boy", "Ahab clung...") doesn't bleed onto `name`
+    const masked = s.text.replace(PHYSICAL_BROKEN_OBJECT_RE, ' ');
+    const clauses = masked.split(/(?:[;:—–]|,\s+(?:but|while|though|whereas|so|when)\b)/i);
     let sentTraits = 0;
-    for (let k = 0; k < s.stems.length; k++) {
-      const dims = TRAIT_STEM_MAP.get(s.stems[k]);
-      if (!dims) continue;
-      for (let d = 0; d < dims.length; d++) {
-        vec[dims[d]] += 1;
-        total += 1;
-        sentTraits += 1;
+
+    for (const clause of clauses) {
+      if (!nameRe.test(clause)) continue;
+      const rawTokens = clause.match(/[A-Za-z'’-]+/g) || [];
+      const namePositions = [];
+      for (let ti = 0; ti < rawTokens.length; ti++) {
+        const cleanTok = rawTokens[ti].replace(/^['’-]+|['’-]+$/g, '').replace(/['’]s$/i, '');
+        if (cleanTok === name) namePositions.push(ti);
+      }
+      if (namePositions.length === 0) continue;
+
+      const countedIdx = new Set();
+      for (const pos of namePositions) {
+        // Walk left up to 9 tokens, stopping if another capitalized character name intervenes
+        for (let k = pos - 1; k >= Math.max(0, pos - 9); k--) {
+          const tok = rawTokens[k];
+          const clean = tok.replace(/^['’-]+|['’-]+$/g, '');
+          if (k > 0 && /^[A-Z][a-z]{3,16}$/.test(clean) && clean !== name && !NON_CHARACTER_CAPS.has(clean)) break;
+          if (countedIdx.has(k)) continue;
+          const st = stemWord(clean.toLowerCase());
+          const dims = TRAIT_STEM_MAP.get(st);
+          if (dims) {
+            countedIdx.add(k);
+            for (let d = 0; d < dims.length; d++) { vec[dims[d]] += 1; total += 1; sentTraits += 1; }
+          }
+        }
+        // Walk right up to 9 tokens, stopping if another capitalized character name intervenes
+        for (let k = pos + 1; k <= Math.min(rawTokens.length - 1, pos + 9); k++) {
+          const tok = rawTokens[k];
+          const clean = tok.replace(/^['’-]+|['’-]+$/g, '');
+          if (/^[A-Z][a-z]{3,16}$/.test(clean) && clean !== name && !NON_CHARACTER_CAPS.has(clean)) break;
+          if (countedIdx.has(k)) continue;
+          const st = stemWord(clean.toLowerCase());
+          const dims = TRAIT_STEM_MAP.get(st);
+          if (dims) {
+            countedIdx.add(k);
+            for (let d = 0; d < dims.length; d++) { vec[dims[d]] += 1; total += 1; sentTraits += 1; }
+          }
+        }
       }
     }
-    if (sentTraits > bestLocalTotal || !bestSent) {
+
+    if (sentTraits > bestLocalTotal || (!bestSent && sentTraits > 0)) {
       bestLocalTotal = sentTraits;
       bestSent = s;
     }
@@ -1792,16 +1941,18 @@ export async function generateCandidates(archive, opts = {}) {
     return true;
   };
 
-  const baseSignalOrder = ['memory-echo', 'question-answer', 'argument-parallel', 'quotation-allusion', 'character-drift', 'rare-phrase', 'semantic'];
+  const baseSignalOrder = ['memory-echo', 'rare-phrase', 'quotation-allusion', 'character-drift', 'question-answer', 'argument-parallel', 'semantic'];
   const sigWeights = preferences && typeof preferences.signalWeights === 'object' ? preferences.signalWeights : null;
   const signalOrder = baseSignalOrder.slice().sort((a, b) => {
     const wa = sigWeights && typeof sigWeights[a] === 'number' ? sigWeights[a] : 1;
     const wb = sigWeights && typeof sigWeights[b] === 'number' ? sigWeights[b] : 1;
     return wb - wa || baseSignalOrder.indexOf(a) - baseSignalOrder.indexOf(b);
   });
-  for (let round = 0; round < 4 && selected.length < limit; round++) {
+  for (let round = 0; round < 5 && selected.length < limit; round++) {
     for (const sig of signalOrder) {
       if (selected.length >= limit) break;
+      // Limit lowest-precision broad signals during round-robin so sharp imagery, allusion, and drift fill first
+      if ((sig === 'semantic' || sig === 'argument-parallel') && round >= 3) continue;
       const arr = bySignalPool.get(sig) || [];
       while (arr.length > 0) {
         const next = arr.shift();
