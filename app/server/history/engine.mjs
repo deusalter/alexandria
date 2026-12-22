@@ -1086,10 +1086,10 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
         keptFiles.push(f);
         if (f.obj) stillReferenced.add(f.obj);
       }
-      // A checkpoint made before a restore also names the files that restore brought back or made private.
+      // A checkpoint made before a restore also names the files that restore changed, brought back or made private.
       const named = {};
       let unnamed = false;
-      for (const key of ['addedByRestore', 'madePrivateByRestore']) {
+      for (const key of ['changedByRestore', 'addedByRestore', 'madePrivateByRestore']) {
         if (!Array.isArray(m[key])) continue;
         named[key] = m[key].filter((x) => x && !snapTargetKeys.has(normKey(x.path ?? x)));
         if (named[key].length !== m[key].length) unnamed = true;
