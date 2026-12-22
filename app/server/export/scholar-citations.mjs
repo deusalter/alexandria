@@ -244,8 +244,9 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
       const authorPrefix = String(c.label || '').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '');
       out = out.slice(0, c.start) + authorPrefix + token + out.slice(c.end);
     } else {
-      // In-text style or citation inside a user footnote: keep exact position & space
-      if (isNoteStyle && c.inFootnote && out[c.end] === '.') {
+      // In-text style or citation inside a user footnote: keep exact position & space.
+      // Trim a note style's trailing period when followed by punctuation or mid-sentence words.
+      if (isNoteStyle && c.inFootnote && /^(?:[.,;:!?\])\u201D\u2019"']|[ \t]+\p{Ll})/u.test(out.slice(c.end))) {
         entry.trimTrailingPeriod = true;
       }
       out = out.slice(0, c.start) + token + out.slice(c.end);

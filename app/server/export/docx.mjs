@@ -146,7 +146,7 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
 
   const addFootnote = (blocks) => {
     const id = footnotes.length + 1;
-    footnotes.push({ id, blocks });
+    footnotes.push({ id, blocks, chapterCitations });
     return id;
   };
 
@@ -832,6 +832,7 @@ function buildFootnotesXml(ctx) {
   ];
 
   for (const fn of ctx.footnotes) {
+    ctx.setChapterCitations(fn.chapterCitations || null);
     const fnBlocks = fn.blocks && fn.blocks.length ? fn.blocks : [{ type: 'paragraph', inlines: [{ type: 'text', text: '' }] }];
     const state = { refEmitted: false, inQuote: false };
     const paras = renderFootnoteBlocks(fnBlocks, ctx, state);
@@ -843,6 +844,7 @@ function buildFootnotesXml(ctx) {
     }
     items.push(`<w:footnote w:id="${fn.id}">${paras.join('')}</w:footnote>`);
   }
+  ctx.setChapterCitations(null);
 
   return `${XML_HEADER}<w:footnotes xmlns:w="${W_NS}" xmlns:r="${R_NS}">\n${items.join('\n')}\n</w:footnotes>\n`;
 }
