@@ -145,7 +145,7 @@ export function rewrite(state, i, text) {
 export function putBack(state, { n, title, text, after = [] }) {
   const s = sectionOf(state, 'chapter', n), l = state.field(places), words = guard(text).replace(/\r\n?/g, '\n');
   if (s) { const t = rewrite(state, s.i, text); return change(state, [{ from: s.name, to: s.head, insert: oneLine(title) }, ...(t ? [t.changes] : [])]); }
-  const mark = markOf('chapter', n) + oneLine(title) + '\n' + words; if (!l.length || (!after.length && l[0].kind === 'chapter')) return change(state, { from: 0, insert: state.toText(mark + (l.length ? '\n' : '')) });
+  const mark = markOf('chapter', n) + oneLine(title) + '\n' + words; if (!l.length || (!after.length && l[0].kind === 'chapter')) return change(state, { from: 0, insert: state.toText(mark + (state.doc.length ? '\n' : '')) });
   const before = after.map((k) => l.findIndex((e) => e.kind === 'chapter' && e.n === k)).find((i) => i >= 0), i = before ?? (after.length ? l.length - 1 : Math.max(0, l.findIndex((e) => e.kind === 'chapter') - 1));
   return change(state, { from: section(state, i).end, insert: state.toText('\n' + mark) });
 }
