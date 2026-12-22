@@ -151,8 +151,11 @@ try {
       }),
     );
     must(!off.length, `beside a long answer, out of sight: ${off}`);
+    const under = () => page.evaluate(() => getComputedStyle(document.querySelector('#main > :not(.dl-out)')).visibility);
+    must((await under()) === 'hidden', 'the page under it still shows and takes the keyboard');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-out', { state: 'detached' });
+    must((await under()) === 'visible', 'the page is back');
     await slip.waitFor();
   });
 

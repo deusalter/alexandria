@@ -205,13 +205,24 @@ try {
       const why = words => page.waitForFunction(w => document.querySelector('.path .pa-why')?.textContent.includes(w), words);
       await why(stops[0].why);
       must((await page.locator('.pa-bead').count()) === 3, 'three pages, three beads');
-      await page.waitForFunction(() => {
-        const foot = document.querySelector('.read-foot')?.getBoundingClientRect(),
-          path = document.querySelector('.path').getBoundingClientRect();
-        return foot?.height && foot.bottom <= path.top + 1 && Math.abs(path.bottom - innerHeight) < 1;
-      });
+      const above = () =>
+        page.waitForFunction(() => {
+          const foot = document.querySelector('.read-foot')?.getBoundingClientRect(),
+            path = document.querySelector('.path').getBoundingClientRect();
+          return foot?.height && foot.bottom <= path.top + 1 && Math.abs(path.bottom - innerHeight) < 1;
+        });
+      await above();
+      await page.addStyleTag({ content: '.pa-why { max-width: 12ch }' }); // a reason that takes more lines
+      await above();
       await quiet();
       await page.keyboard.press(']');
+      await why(stops[1].why);
+      // Read on past the page, and have something else changed: you are still at that stop.
+      await page.evaluate(hash => (location.hash = hash), '#reader/' + book('The Salt Road').texts[1].id);
+      await is('#reader/' + book('The Salt Road').texts[1].id);
+      await direct('tokens.tune', { size: 20 });
+      await why(stops[1].why);
+      await page.evaluate(() => window.alexandria.stepBack());
       await why(stops[1].why);
       await page.keyboard.press(']');
       await why(stops[2].why);

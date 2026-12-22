@@ -114,7 +114,7 @@ export function dialogue(act) {
     const key = x.asked ? x.asked.id : 'first';
     if (i < all.length - 1 && !unfolded.has(key))
       return button(
-        x.asked ? x.asked.text : agentName(x.answers[0].by),
+        h('span', null, x.asked ? x.asked.text : agentName(x.answers[0].by)),
         () => {
           unfolded.add(key);
           draw();
