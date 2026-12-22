@@ -39,7 +39,7 @@ const clean = kind => String(kind || '').replaceAll('_', ' ');
 let answer = null,
   does = null,
   wake = () => {};
-const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further'];
+const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan'];
 if (HOSTED) {
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
@@ -94,6 +94,32 @@ export function hosted(g) {
   const about = i => {
     const n = nodes[i];
     return { id: n.ref || n.id, title: n.label, kind: n.type, by: n.provenance, year: n.year || null, cluster: n.cluster };
+  };
+  const TOP_KINDS = new Set(['work', 'manuscript', 'folder', 'memory', 'discovery', 'note']);
+  const indexNodes = () => {
+    const picked = [];
+    const seen = new Set();
+    const seenCluster = new Set();
+    const order = nodes
+      .map((_, i) => i)
+      .sort((a, b) => (TOP_KINDS.has(nodes[b].type) ? 1 : 0) - (TOP_KINDS.has(nodes[a].type) ? 1 : 0) || touching[b].length - touching[a].length || (nodes[b].weight || 0) - (nodes[a].weight || 0));
+    // Include one representative from every cluster first, then top hubs/works up to 120.
+    for (const i of order) {
+      const c = nodes[i].cluster;
+      if (c != null && !seenCluster.has(c)) {
+        seenCluster.add(c);
+        seen.add(i);
+        picked.push({ ...about(i), tied: touching[i].length });
+      }
+    }
+    for (const i of order) {
+      if (picked.length >= 120) break;
+      if (seen.has(i)) continue;
+      if (!TOP_KINDS.has(nodes[i].type) && picked.length >= 24) continue;
+      seen.add(i);
+      picked.push({ ...about(i), tied: touching[i].length });
+    }
+    return picked;
   };
   const aboutLink = k => {
     const e = edges[k];
@@ -163,6 +189,8 @@ export function hosted(g) {
     whole: () => g.whole(),
     nearer: () => g.zoom(1.5),
     further: () => g.zoom(1 / 1.5),
+    index: () => void say({ type: 'graph.index', nodes: indexNodes() }),
+    pan: m => void g.move(Number(m.dx) || 0, Number(m.dy) || 0),
   };
   const STEPS = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   answer = e => {
@@ -178,7 +206,7 @@ export function hosted(g) {
   };
 
   Object.assign((window.graph ??= {}), { view: g.view, at: g.at, resting: g.sched.isResting });
-  say({ type: 'graph.ready' });
+  say({ type: 'graph.ready', index: indexNodes() });
   return {
     /** The pointer went down and up on node i, or on none: then a link under it, or nothing, which lets go. */
     pressed(i, x, y) {
