@@ -65,7 +65,7 @@ export function setBlock(b, o = {}) {
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften); return el; };
   let el;
-  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
+  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h', 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1) }));
   else if (kind === 'verse') {
     el = h('div', { class: 'blk stanza' });
     let from = 0;
@@ -120,7 +120,7 @@ export function setOpening({ label, title }) {
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered') },
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title' }, title || label || ''));
+    h('h1', { class: 'text-title', 'aria-level': 2 }, title || label || ''));
 }
 
 // The first line stands in small capitals, and there some faces draw a hyphen wherever a word may be broken: its words are left whole.

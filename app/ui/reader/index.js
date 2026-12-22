@@ -11,7 +11,7 @@ import { makeTypeLine, fit, fits } from './type.js';
 import { makeOriginal } from './original.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
-export const waiting = (name, whose) => h('div', { class: 'reader-wait', role: 'status' }, h('span', { class: 'wait-name' }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
+export const waiting = (name, whose) => h('div', { class: 'reader-wait' }, h('span', { class: 'wait-name' }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
 
 const REST = 2400, EDITING = 'input, textarea, select, [contenteditable]';
 
@@ -25,13 +25,13 @@ export function mount(host, route, ctx) {
 
   // ---- the parts ----
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
-  const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, onclick: (e) => fn(e.currentTarget) }, name);
+  const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, 'aria-keyshortcuts': 'Alt+' + key, onclick: (e) => fn(e.currentTarget) }, name);
   const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), type: word('Type', 'Y', (b) => toggleType(b)) };
   const file = ctx.original?.(book.work) || null, scan = !!file?.scan; if (file && !scan) buttons.original = word('Original', 'O', (b) => original.toggle(b, leafOf(at)));
   const foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.search), h('div', { class: 'middle' }, place, status), h('div', { class: 'acts far' }, buttons.mark, buttons.original || '', buttons.type));
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), ribbon = h('div', { class: 'ribbon', 'aria-hidden': 'true', hidden: true });
   const turns = [-1, 1].map((d) => h('button', { type: 'button', class: 'turner ' + (d < 0 ? 'prev' : 'next'), tabindex: '-1', 'aria-label': d < 0 ? 'Page back' : 'Page on', onclick: () => flow.turn(flow.rtl ? -d : d) }, d < 0 ? '‹' : '›'));
-  const root = h('div', { class: 'reading-host' }, scroller, ...turns, ribbon, foot, thread, label); host.append(root);
+  const root = h('div', { class: 'reading-host' }, h('h1', { class: 'sr-only', 'aria-level': ctx.quote ? 2 : null }, book.work.title), scroller, ...turns, ribbon, foot, thread, label); host.append(root);
 
   // ---- the page as it was printed: beside its words, or in place of them when it was only scanned ----
   const leaves = new Map();   // what a printed page calls itself
@@ -43,6 +43,7 @@ export function mount(host, route, ctx) {
   // ---- the page ----
   const tuned = () => { const t = ctx.tuned?.() || {}; return fit({ ...type, ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null)), ...(scan && { turned: false }) }); };
   const flow = makeFlow(scroller, {
+    said: ctx.announce,
     chapters: book.chapters, load: book.load, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)),
     notesUnder: () => ctx.notesUnder?.(), foldLeft: () => ctx.foldLeft?.(),
     items(P) { notes.items(P); for (const g of ctx.glosses?.(P) || []) { const b = P.blocks.get(g.target); if (b) flow.add(P, 'left', { el: g.el, anchor: b.el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons }); } },
@@ -119,7 +120,7 @@ export function mount(host, route, ctx) {
       const p = flow.place(), P = flow.active, el = p.block && P.blocks.get(p.block)?.el, text = el?._text || P.title || '', from = el ? Math.max(0, p.at) : 0;
       const quote = text.slice(from, from + 90).replace(/\s+\S*$/, '').trim(); list.push({ textId: p.textId, block: p.block, at: p.at, quote, frac: Math.max(0, (p.book - upTo(p.textId)) * all / chars[book.chapters.findIndex((c) => c.id === p.textId)]), date: new Date().toISOString().slice(0, 10) });
     }
-    store.set(KEY.marks, list); paint(); tellPlace(); if (panel.open) panel.draw();
+    store.set(KEY.marks, list); paint(); tellPlace(); if (!old && document.activeElement !== buttons.mark) ctx.announce?.('Bookmarked.'); if (panel.open) panel.draw();
   }
 
   // ---- contents, search, type ----
@@ -156,7 +157,7 @@ export function mount(host, route, ctx) {
 
   // ---- keys ----
   const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
-  const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }); };
+  const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }).then((there) => { if (there && !dead && !foot.contains(document.activeElement) && !panel.open) flow.active.col.focus({ preventScroll: true }); }); };
   function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
 
   // True when the key was the Reader's.

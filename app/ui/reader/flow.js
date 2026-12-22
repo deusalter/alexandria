@@ -76,7 +76,7 @@ export function makeFlow(scroller, o) {
     page.append(furniture, body);
     const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
-    const head = setOpening({ label: chapter.label ?? inf.label, title }); P.title = title;
+    const head = setOpening({ label: chapter.label ?? inf.label, title }); P.title = title; col.setAttribute('aria-label', title || chapter.label || inf.label || '');
     const n = title.length; if (n > 60) head.lastElementChild.classList.add('longer'); else if (n > 26) head.lastElementChild.classList.add('long');
     col.append(head);
     const marks = Map.groupBy(chapter.marks || [], (m) => m.target || m.block);
@@ -98,7 +98,7 @@ export function makeFlow(scroller, o) {
   }
   function add(P, side, it) {
     P[side].append(it.el); P.items[side].push(it);
-    const unfold = (e) => { if (!it.el.classList.contains('folded') || (e.key && (e.target !== it.el || !['Enter', ' '].includes(e.key)))) return; it.open = true; e.stopPropagation(); if (e.key) e.preventDefault(); settle(P); };
+    const unfold = (e) => { if (!it.el.classList.contains('folded') || (e.key && (e.target !== it.el || !['Enter', ' '].includes(e.key)))) return; it.open = true; e.stopPropagation(); if (e.key) e.preventDefault(); settle(P); if (e.key) o.said?.(it.el.innerText); };
     it.el.addEventListener('click', unfold); it.el.addEventListener('keydown', unfold);
     return it;
   }

@@ -23,9 +23,9 @@ const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 // The gaps of #256 that are not mended yet.
 const PENDING = {
   NO_H1: new Set(['studio', 'graph']),
-  MULTI_H1: new Set(['reader']),
+  MULTI_H1: new Set(),
   TRAPS: new Set(['graph']),
-  SAID: new Set(['reader']),
+  SAID: new Set(),
   INVISIBLE_FOCUS: {
     studio: ['.cm-content'],
     graph: ['.graph-frame'],

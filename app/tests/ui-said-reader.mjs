@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+// The Reader by ear: the book is the page's heading and its chapters stand under it, a sentence is chosen, marked and
+// noted with keys a screen reader leaves alone, and what each of them does is said once.
+import { EAR, listen, twice } from './ear.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, same = (a, b, msg) => ok(JSON.stringify(a) === JSON.stringify(b), `${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
+const srv = await startRealServer(), book = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'), browser = await launchBrowser({ args: EAR }), errors = [];
+try {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);
+  const page = await ctx.newPage(), ear = await listen(page); page.setDefaultTimeout(process.env.CI ? 30000 : 8000); page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library'); await ear.said();
+  let first, second;
+
+  await runner.check('Opening a book says the book, once', async () => {
+    await page.evaluate((t) => window.AX.go('#reader/' + t), book.texts[0]); await page.waitForSelector('.book .blk'); const heard = await ear.said({ quiet: 500 });
+    ok(heard.length && !twice(heard).length && !heard.some((l) => l.includes('(unheard)')) && heard.filter((l) => l.includes('The Northern Soundings')).length === 1, 'heard ' + JSON.stringify(heard));
+    [first, second] = await page.evaluate(() => [...document.querySelectorAll('.book .text-title')].map((e) => e.textContent));
+    const levels = await page.evaluate(() => [...document.querySelectorAll('#main h1, #main h2, #main h3')].filter((e) => e.getClientRects().length).map((e) => [+(e.getAttribute('aria-level') || e.tagName[1]), e.textContent])); same(levels.filter((x) => x[0] === 1).map((x) => x[1]), ['The Northern Soundings'], 'the one heading'); ok(levels.some((x) => x[0] === 2 && x[1] === first), 'the chapter under it: ' + JSON.stringify(levels));
+  });
+  await runner.check('A sentence is said, marked, noted, and the page is named when you come back to it', async () => {
+    await page.evaluate(() => document.querySelector('.book .column').focus()); await ear.said(); ear.kept.length = 0;
+    const one = await ear.press('Alt+j'), words = one[0]?.replace(/^¶ /, ''); ok(one.length === 1 && one[0].startsWith('¶ ') && words.length > 20, 'the sentence: ' + JSON.stringify(one));
+    same(await ear.press('Alt+m'), ['¶ Marked.'], 'M'); await ear.press('Alt+j'); same(await ear.press('Alt+k'), [`¶ ${words} (marked)`], 'back on it'); await ear.press('Alt+j');
+    const note = await ear.press('Alt+n'); ok(note.length === 1 && /^Your note, textbox, on “/.test(note[0]), 'N: ' + JSON.stringify(note)); await page.keyboard.type('Read twice'); await ear.said();
+    same(await ear.press('Escape'), [`${first}, article`], 'back on the page'); same(await ear.press('Alt+b'), ['¶ Bookmarked.'], 'B');
+    const on = await ear.press('Alt+]'); ok(on.length === 1 && on[0].endsWith(', article') && on[0] !== `${first}, article`, 'the next chapter: ' + JSON.stringify(on)); same(await ear.press('Alt+['), [`${first}, article`], 'and back');
+    same(ear.kept, [], 'keys the screen reader keeps for itself');
+  });
+  await runner.check('The list of chapters says each once, and a folded note says so and opens with Enter', async () => {
+    const open = await ear.press('Alt+c'); ok(open.length === 1 && open[0].includes('Find in this book') && open[0].includes(first), 'Contents: ' + JSON.stringify(open));
+    const down = await ear.press('ArrowDown'); ok(down.length === 1 && !twice(down).length && down[0].includes('option'), JSON.stringify(down)); await ear.press('Escape'); await ear.said({ quiet: 400 });
+    await page.evaluate(async () => { const { fold } = await import('/ui/reader/margin.js'), P = window.AX.state.page, it = P.items.right.find((x) => x.kind === 'yours'); it.open = false; fold(it, true); }); await page.locator('.book .note.folded').first().focus();
+    const folded = await ear.said(); ok(folded.length === 1 && folded[0].startsWith('Your note, folded'), JSON.stringify(folded)); const opened = await ear.press('Enter'); ok(opened.some((l) => l.includes('Read twice')), 'opened: ' + JSON.stringify(opened));
+  });
+  ok(!errors.length, 'Page errors: ' + errors.join('; '));
+} finally { await browser.close(); await srv.stop(true); }
+process.exit(runner.finish() ? 1 : 0);
