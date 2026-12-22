@@ -59,6 +59,11 @@ const checks = [
   () => check('a missing file is said by name, and a picture elsewhere on the net is not fetched', async () => {
     const asked = [], text = '![Gone](pictures/gone.png)\n\n![Far](https://example.org/a.png)\n\nEnd.', { p, file } = await open(text, false); p.on('request', (r) => { if (r.url().includes('example.org')) asked.push(r.url()); }); await p.waitForSelector('.ed-plate.gone:has-text("gone.png is missing")'); equal(await p.locator('.ed-plate').count(), 1, 'only its own'); await p.waitForTimeout(200); equal([asked, file()], [[], text], 'nothing fetched, nothing changed');
   }),
+  () => check('the caption is in sight when a picture comes in, and your place is kept when the pictures above it arrive late', async () => {
+    const long = Array.from({ length: 12 }, (_, i) => `Paragraph ${i} has enough words in it to fill the line and go on to the next one, as paragraphs do when they are written.`).join('\n\n'), { a, p, file } = await open(long, false); fs.mkdirSync(path.join(a.at, 'pictures'), { recursive: true }); const tall = png(700, 600), sight = () => p.evaluate(() => { const v = AX.state.page.view, c = v.coordsAtPos(v.state.selection.main.head), b = document.querySelector('.writing-page').getBoundingClientRect(); return { above: c.top - b.top, under: b.bottom - c.bottom }; });
+    await put(p, 'Paragraph 2 has'); await p.setInputFiles('.desk-host input[type=file]', { name: 'lamp.png', mimeType: 'image/png', buffer: tall }); await shown(p); await p.waitForTimeout(150); const s = await sight(); ok(s.above > 40 && s.under > 60, 'caption in sight: ' + JSON.stringify(s));
+    await put(p, 'Paragraph 4 has'); await within(() => file().includes('lamp.png'), 'kept'); await p.waitForTimeout(400); await p.route('**/pictures/lamp.png', async (r) => { await new Promise((d) => setTimeout(d, 900)); await r.continue(); }); await p.reload(); await p.waitForFunction(() => window.AX?.state.page?.view); await p.waitForTimeout(300); const was = await sight(); await shown(p); await p.waitForTimeout(200); const is = await sight(); ok(Math.abs(is.above - was.above) < 30 && is.under > 60, 'the line stays: ' + JSON.stringify([was, is]));
+  }),
 ];
 let next = 0; await Promise.all([0, 1, 2].map(async () => { while (next < checks.length) await checks[next++](); }));
 await t.finish();

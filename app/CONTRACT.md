@@ -108,6 +108,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/manuscripts/:id/versions/:v` | | `{ version, order, texts }` |
 | `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
 | `POST /api/manuscripts/:id/pictures?name=` | the bytes of a PNG, JPEG or GIF (40 MB at most) | `201` `{ src, name, width, height }`; the same picture twice is kept once, and what a camera wrote about a photograph is left out. `415` for anything else |
+| `GET /api/manuscripts/:id/pictures` | | `{ pictures: [{ name, width, height }] }` |
 | `GET /api/manuscripts/:id/pictures/:name` | | the picture |
 | `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text, baseRevision?, expectedRevision? }` (Markdown) | `{ chapter, words, revision }` (or `409` `{ error, conflict: true, currentRevision, currentText }` on stale revision or destination collision) |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |

@@ -74,6 +74,9 @@ try {
     assert.equal((await (await send(tall, 'tall.png')).json()).src, 'pictures/tall.png');
     assert.equal((await (await send(png(9, 9), 'con.png')).json()).src, 'pictures/picture.png');
   });
+  await check('how large they are can be asked without fetching them', async () => {
+    const { pictures } = await (await fetch(`${base}/api/manuscripts/${id}/pictures`, { headers })).json(); assert.deepEqual(pictures.find((x) => x.name === 'tall.png'), { name: 'tall.png', width: 60, height: 3000 }); assert.equal(pictures.length, 4);
+  });
   await check('what is not a picture is refused, and nothing outside the folder can be asked for', async () => {
     for (const bad of [Buffer.from('<svg onload="x()"/>'), Buffer.from('hello'), lamp.subarray(0, 9)]) assert.equal((await send(bad, 'a.png')).status, 415);
     assert.equal((await send(lamp, 'a.png', 'ms-no-such')).status, 404);

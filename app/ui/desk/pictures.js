@@ -65,10 +65,12 @@ async function ready(file) {
 // room: { id, root, view(), say(text, act) }
 export function makePictures(room) {
   const sizes = new Map(); let dead = false;
+  // How large they are is learned before the page is set, when there are any.
+  async function learn(doc) { let any = false; for (const l of doc.iterLines()) if ((any = !!pictureIn(l))) break; if (!any) return; const r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures`).then((x) => x.json()).catch(() => null); for (const x of r?.pictures || []) sizes.set(x.name, [x.width, x.height]); }
   // The picture as it stands in the page. Its size is known before it is there, so the lines under it do not move.
   function draw(name, view) {
-    const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name); if (size) { img.width = size[0]; img.height = size[1]; }
-    img.addEventListener('load', () => { if (!sizes.has(name)) { sizes.set(name, [img.naturalWidth, img.naturalHeight]); img.width = img.naturalWidth; img.height = img.naturalHeight; } if (!dead) view.requestMeasure(); });
+    const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name); if (size && !img.src) img.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${size[0]}" height="${size[1]}"/>`)}`;
+    img.addEventListener('load', () => { if (!sizes.has(name)) sizes.set(name, [img.naturalWidth, img.naturalHeight]); if (!dead) view.requestMeasure(); });
     img.addEventListener('error', () => { box.classList.add('gone'); box.replaceChildren(name + ' is missing'); if (!dead) view.requestMeasure(); }, { once: true });
     box.append(img); return box;
   }
@@ -96,5 +98,5 @@ export function makePictures(room) {
       dragover(e) { if (![...e.dataTransfer.types].includes('Files')) return false; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; return true; },
       drop(e, view) { const files = [...e.dataTransfer.files]; if (!files.length) return false; e.preventDefault(); const some = files.filter(isPicture); if (!some.length) { room.say('Only pictures can be put in the page.'); return true; } const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }, false); view.dispatch({ selection: { anchor: pos } }); bring(some); return true; },
     }))];
-  return { extensions, draw, bring, choose: () => field.click(), destroy() { dead = true; field.remove(); } };
+  return { extensions, learn, draw, bring, choose: () => field.click(), destroy() { dead = true; field.remove(); } };
 }

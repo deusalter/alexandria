@@ -67,6 +67,20 @@ export async function getPicture(msDir, name) {
   }
 }
 
+/** How large each picture is, so that a page can leave room for them: [{ name, width, height }]. */
+export async function listPictures(msDir) {
+  const names = (await fs.readdir(safeResolve(msDir, 'pictures')).catch((e) => { if (e.code === 'ENOENT') return []; throw e; })).filter((n) => NAME.test(n));
+  const all = await Promise.all(names.map(async (name) => {
+    let file;
+    try {
+      file = await fs.open(safeResolve(msDir, 'pictures', name));
+      const { bytesRead, buffer } = await file.read(Buffer.alloc(65536), 0, 65536, 0), is = readPicture(buffer.subarray(0, bytesRead)) || await getPicture(msDir, name); // the size nearly always stands near the beginning
+      return is && { name, width: is.width, height: is.height };
+    } catch { return null; } finally { await file?.close(); }
+  }));
+  return all.filter(Boolean);
+}
+
 /** The pictures these texts name, by the address they are named by. */
 export async function picturesOf(msDir, texts) {
   const found = new Map();
