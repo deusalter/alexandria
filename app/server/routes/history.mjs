@@ -1,4 +1,5 @@
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
+import { syncNoteIndex } from '../notes/index-db.mjs';
 import {
   getHistoryRestoreStatus,
   recoverInterruptedHistoryRestore,
@@ -108,6 +109,7 @@ export const routes = [
       if (idx && !idx.closed) {
         await idx.sync({ force: true }).catch(() => {});
       }
+      if (result.path.startsWith('memory/notes/')) await syncNoteIndex(archiveDir).catch(() => {}); // so that the folder has it at once
       notifyArchiveChanged(archiveDir, {
         changes: [
           {

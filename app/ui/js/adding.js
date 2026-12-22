@@ -8,7 +8,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { hearServer } from './stream.js';
 
-const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml'];
+const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite'];
 const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
 const hidden = name => /^\.|^(node_modules|__MACOSX)$/.test(name); // what a program keeps for itself in a folder of yours
 
@@ -17,6 +17,8 @@ const queue = new Map();  // id → { id, filename, state, same, error }, as the
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
+let hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
+let hlDirty = false;
 let line = null;          // draws the line above the shelf, while there is one
 const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.state === 'reading');
 const toSend = () => (onWay && !active().some(x => x.filename === onWay.file.name) ? [onWay, ...sending] : sending);
@@ -28,7 +30,18 @@ function hear(item) {
   if (over.has(item.id)) return;
   if (item.state === 'done' || item.state === 'cancelled') {
     queue.delete(item.id); over.add(item.id); api('POST', '/api/import/' + item.id, { action: 'dismiss' }).catch(() => {});
-    if (item.state === 'done') { added.push(item.work.id); soon(); }
+    if (item.state === 'done') {
+      if (item.highlights) {
+        hlSummary.files += 1;
+        hlSummary.placed += Number(item.highlights.placed) || 0;
+        hlSummary.waiting += Number(item.highlights.waiting) || 0;
+        hlSummary.duplicates += Number(item.highlights.duplicates) || 0;
+        for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
+        if (item.highlights.placed > 0) { hlDirty = true; soon(); }
+      } else if (item.work && item.work.id) {
+        added.push(item.work.id); soon();
+      }
+    }
   } else queue.set(item.id, item);
   tell(); settle();
 }
@@ -47,8 +60,8 @@ function soon() { if (!fresh) fresh = setTimeout(show, added.length > 1 ? 2500 :
 let shown = 0, newly = true; // newly: the next that comes is taken in hand, the first of what you just added
 async function show() {
   clearTimeout(fresh); fresh = 0;
-  if (shown === added.length) return;
-  const first = newly && added[shown]; newly = false; shown = added.length;
+  if (shown === added.length && !hlDirty) return;
+  const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (state.route.surface === 'library' && state.route.arg && !/details$/.test(state.route.arg)) replace('#library/' + first); }
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
@@ -56,6 +69,18 @@ async function show() {
   // What you were on is drawn again too: stay on the same word.
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = ['.shelf', '.lib-import', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead [aria-label^="Which books"]', '.lib-lead [aria-label^="Order"]'].find(x => on?.matches(x));
   redraw(); (at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same))?.focus({ preventScroll: true });
+}
+function highlightsLine(h) {
+  if (!h.files) return '';
+  const parts = [];
+  if (h.placed > 0) parts.push(`${count(h.placed, 'highlight')} placed in ${count(Math.max(1, h.works.size), 'book')}.`);
+  if (h.waiting > 0) {
+    parts.push(h.placed > 0
+      ? (h.waiting === 1 ? '1 waits for its book.' : `${h.waiting.toLocaleString()} wait for their book.`)
+      : (h.waiting === 1 ? '1 highlight waits for its book.' : `${h.waiting.toLocaleString()} highlights wait for their book.`));
+  }
+  if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : 'No highlights found in that file.';
+  return parts.join(' ');
 }
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
 function settle() {
@@ -65,8 +90,12 @@ function settle() {
     if (waiting()) return;
     if (events) { events.abort(); events = null; }
     await show();
-    const n = added.length, left = asked().length; added = []; shown = 0;
-    if (!line && (n || left)) toast([n ? `${count(n, 'book')} added.` : '', left ? `${left} not added.` : ''].filter(Boolean).join(' '), 5000);
+    const n = added.length, left = asked().length;
+    const hlNote = highlightsLine(hlSummary);
+    added = []; shown = 0;
+    hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
+    const msg = [(!line && n) ? `${count(n, 'book')} added.` : '', hlNote, (!line && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
+    if (msg) toast(msg, 6000);
     tell();
   }, 200);
 }
