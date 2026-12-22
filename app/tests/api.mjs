@@ -354,6 +354,16 @@ async function run() {
       annotation1 = json.annotation;
     });
 
+    await check('POST /api/annotations sent again with the same key makes no second annotation', async () => {
+      const body = { textId: annotation1.textId, block: annotation1.target, start: 0, end: 4, quote: 'Once', note: 'Once', kind: 'note', key: 'w1 draft-1' };
+      const post = async (more) => (await apiJson(srv, 'POST', '/api/annotations', { ...body, ...more })).json.annotation;
+      const first = await post(), again = await post({ note: 'Once more' }), other = await post({ key: 'w1 draft-2' });
+      assert.equal(again.id, first.id); assert.equal(again.note, 'Once'); assert.equal(first.key, undefined); assert.notEqual(other.id, first.id);
+      for (const a of [other, first]) await apiJson(srv, 'DELETE', `/api/annotations/${a.id}`);
+      const next = await post(); assert.equal(next.note, 'Once');
+      await apiJson(srv, 'DELETE', `/api/annotations/${next.id}`);
+    });
+
     // 7. PATCH /api/annotations/:id
     await check('PATCH /api/annotations/:id updates note and kind', async () => {
       assert.ok(annotation1?.id, 'Skipping: no annotation to patch');

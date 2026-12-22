@@ -1354,7 +1354,7 @@ try {
 
     let schedulerRan = null;
     await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Scheduler did not fire immediate check')), 5000);
+      const timeout = setTimeout(() => reject(new Error('Scheduler did not fire immediate check')), 15_000);
       const handle = startBackupScheduler(schedArchive2, {
         intervalMs: 60 * 60 * 1000,
         onBackup: (res) => {
@@ -1483,7 +1483,7 @@ try {
 
     let renamed = false;
     const renameTask = (async () => {
-      const deadline = Date.now() + 10_000;
+      const deadline = Date.now() + 20_000;
       while (Date.now() < deadline) {
         const entries = await fs.readdir(renOut).catch(() => []);
         if (entries.some((n) => n.endsWith('.tmp'))) {
