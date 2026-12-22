@@ -11,6 +11,7 @@
 //   POST /api/discoveries/:id/verdict           ({ verdict: kept|contested|dismissed|new, reason?, answer?, agent? })
 //   POST /api/discoveries/:id/answer            ({ agent?, reason? })
 //   DELETE /api/discoveries/:id                 (moves to trash/discoveries/, never deletes)
+//   POST /api/connections/while-writing         ({ paragraph, manuscriptId?, chapterId?, dismissedRefs?, judge?, asked?, agent? })
 
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
@@ -47,6 +48,7 @@ import {
   lookForDiscovery,
   respondToContestedDiscovery,
 } from '../connections/index.mjs';
+import { abortActiveWhileWriting, findWhileWriting } from '../connections/while-writing.mjs';
 
 let testRunner = null;
 let testPowerProbe = null;
@@ -148,10 +150,14 @@ export const routes = [
       const updated = await updateDiscoverySettings(archiveDir, body);
       if (updated.mode === 'off') {
         abortActiveLooks(archiveDir, 'Discoveries were turned off.');
+        abortActiveWhileWriting(archiveDir, 'Discoveries were turned off.');
       }
       if (updated.mode !== 'daily') {
         const sched = getDiscoveryScheduler(archiveDir);
         if (sched && typeof sched.abortActive === 'function') sched.abortActive();
+        if (updated.mode !== 'off') {
+          abortActiveWhileWriting(archiveDir, 'Unasked discovery work was turned off.', { unaskedOnly: true });
+        }
       }
       const payload = await buildSettingsPayload(archiveDir);
       sendJson(res, 200, payload);
@@ -549,6 +555,60 @@ export const routes = [
       const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
       broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'remove', id: params.id }], { clientId });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/connections/while-writing',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      if (typeof body.paragraph !== 'string') {
+        throw httpError(400, 'paragraph must be a string.');
+      }
+      if (body.manuscriptId !== undefined && body.manuscriptId !== null && typeof body.manuscriptId !== 'string') {
+        throw httpError(400, 'manuscriptId must be a string.');
+      }
+      if (body.chapterId !== undefined && body.chapterId !== null && typeof body.chapterId !== 'string') {
+        throw httpError(400, 'chapterId must be a string.');
+      }
+      if (body.dismissedRefs !== undefined && (!Array.isArray(body.dismissedRefs) || body.dismissedRefs.some((x) => typeof x !== 'string'))) {
+        throw httpError(400, 'dismissedRefs must be an array of strings.');
+      }
+      const judge = Boolean(body.judge);
+      const asked = Boolean(body.asked);
+      let agent = null;
+      if (body.agent !== undefined && body.agent !== null) {
+        agent = normalizeAgentId(body.agent);
+        if (!agent) {
+          throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
+        }
+        if (judge && !testRunner) {
+          assertIsolatedJudgeAgent(agent);
+        }
+      }
+
+      const ac = new AbortController();
+      const onClose = () => {
+        if (!res.writableFinished) ac.abort();
+      };
+      res.on('close', onClose);
+      try {
+        const result = await findWhileWriting(archiveDir, {
+          paragraph: body.paragraph,
+          manuscriptId: body.manuscriptId || null,
+          chapterId: body.chapterId || null,
+          dismissedRefs: body.dismissedRefs || [],
+          judge,
+          asked,
+          agent,
+          runner: testRunner,
+          powerProbe: testPowerProbe,
+          signal: ac.signal,
+        });
+        if (!res.writableEnded) sendJson(res, 200, result);
+      } finally {
+        res.off('close', onClose);
+      }
     },
   },
 ];
