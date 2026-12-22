@@ -209,7 +209,40 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // Left open overnight, the page turns when you come back to it.
   const turn = () => iso() !== today && !P.leaf.contains(document.activeElement) && redraw();
   addEventListener('focus', turn);
-  P.stop.push(() => removeEventListener('focus', turn));
+
+  // Redraw when an entry is added outside this page (for instance from the quick-note slip),
+  // without interrupting anything currently being typed here.
+  let stale = false;
+  const editingHere = () =>
+    Boolean(
+      P.leaf.contains(document.activeElement) &&
+      document.activeElement?.closest?.('textarea, input, [contenteditable="true"], .sheet-edit')
+    );
+  const offArchive = on('archive:changed', e => {
+    const changes = e?.changes || [];
+    if (changes.length && !changes.some(c => c.kind === 'memory')) return;
+    if (changes.length && changes.every(c => c.kind === 'memory' && (kept.has(c.id) || (fresh && fresh.id === c.id)))) return;
+    if (editingHere()) {
+      stale = true;
+      return;
+    }
+    redraw();
+  });
+  const onFocusOut = () => {
+    if (!stale) return;
+    queueMicrotask(() => {
+      if (stale && P.leaf.isConnected && !editingHere()) {
+        stale = false;
+        redraw();
+      }
+    });
+  };
+  P.leaf.addEventListener('focusout', onFocusOut);
+  P.stop.push(() => {
+    removeEventListener('focus', turn);
+    offArchive();
+    P.leaf.removeEventListener('focusout', onFocusOut);
+  });
 }
 /** Puts days in the order an agent asked for, and says what each is headed by. */
 function grouped(days, order) {
