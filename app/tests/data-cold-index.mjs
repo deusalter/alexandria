@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { startServer } from '../server/index.mjs';
 import { getActiveArchiveIndex } from '../server/archive.mjs';
 import { ArchiveIndex } from '../server/index-db.mjs';
+import { launchBrowser } from './ui-harness.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dir, '..');
@@ -360,6 +361,28 @@ async function run() {
       assert.equal(searchR.status, 200);
       await Promise.all([rootR.text(), stateR.json(), searchR.json()]);
       assert.equal(idx.isColdIndexing(), true, 'Expected /, /api/state, and /api/search to answer before indexing completed');
+
+      // Opening an unindexed book from the Library in a real browser during rebuild must load Chapter 1
+      // via /api/works/:id/texts and never get stuck on "No text on file."
+      assert.equal(idx.isWorkFullyIndexed('w-b80'), false, 'Expected w-b80 to still be unindexed when browser opens it');
+      let browser = null;
+      try {
+        browser = await launchBrowser();
+        const bCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+        const page = await bCtx.newPage();
+        const pageErrors = [];
+        page.on('pageerror', (e) => pageErrors.push(e.message));
+        await page.goto(`${base}/ui/index.html?token=${encodeURIComponent(srv.token)}&theme=mordant&light=day&nohint#reader/w-b80`);
+        await page.waitForSelector('.page.reader [data-block^="t-b80-1:"]', { timeout: 10000 });
+        const bodyText = await page.locator('.page.reader').innerText();
+        assert.ok(!bodyText.includes('No text on file'), 'Unindexed book must never display "No text on file."');
+        assert.ok(bodyText.includes('quick brown fox'), 'Expected Chapter 1 text of unindexed book w-b80');
+        const chapOptions = await page.locator('.live-chap-select option').count();
+        assert.equal(chapOptions, 100, `Expected 100 chapters in reader selector for w-b80, got ${chapOptions}`);
+        assert.equal(pageErrors.length, 0, `Unexpected browser page errors: ${pageErrors.join('; ')}`);
+      } finally {
+        if (browser) await browser.close().catch(() => {});
+      }
 
       // Give the worker time to read aged files (triggering Windows atime watcher events if unfiltered)
       await new Promise((r) => setTimeout(r, 350));

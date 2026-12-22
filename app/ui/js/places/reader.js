@@ -699,6 +699,32 @@ function mountWaiting(main, open, ctx) {
   return { page: P, arriving, destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
 }
 
+/** A book whose chapter list has not been indexed yet: ask the server before assuming there is no text on file. */
+function mountWaitingWork(main, work, ctx) {
+  const P = readingPage('reader');
+  P.col.append(textHead(work, work, '', null));
+  P.col.style.minHeight = '100vh';
+  main.append(h('div', { class: 'scroller' }, P.page));
+  settle(P);
+  let left = false, failed = null;
+  let here; const arriving = new Promise(done => { here = done; });
+  const draw = () => { ctx.again(); here(); };
+  const bring = () => A.loadWorkTexts(work.id, { force: true })
+    .then(list => {
+      work._chaptersChecked = true;
+      const first = Array.isArray(list) && list.length ? list[0] : null;
+      if (first && first.id) return openChapter(first.id);
+      return null;
+    })
+    .then(() => { if (!left) draw(); }, e => {
+      if (left) return;
+      failed = emptyState(e.message, { label: 'Try again', onclick: () => { failed.remove(); bring(); } });
+      P.col.append(failed);
+    });
+  bring();
+  return { page: P, arriving, destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
+}
+
 let arrivedAt = null; // the arrival whose ?at= has been shown: drawing the place again must not jump there again
 
 export function mount(main, r, ctx) {
@@ -711,6 +737,9 @@ export function mount(main, r, ctx) {
   const isText = isChapter(open.id);
   if (isText && !hasWords(open.id)) return mountWaiting(main, open, ctx);
   const work = isText ? bookOf(open) : open;
+  if (!isText && !(work.passages || []).length && !(work.anchorTexts || []).length && !work._chaptersChecked && typeof A.loadWorkTexts === 'function') {
+    return mountWaitingWork(main, work, ctx);
+  }
   const chapters = chaptersOf(work), footnotes = open.footnotes || [];
   const blocks = isText ? open.blocks : (work.passages || []).map((p, i) => ({ id: p.id, n: p.n || i + 1, kind: p.form === 'verse' ? 'verse' : 'para', text: p.text, loc: p.loc }));
 
