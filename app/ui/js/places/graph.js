@@ -43,6 +43,8 @@ export function currentGraph() {
   return GRAPHS[chosen] ? chosen : GRAPHS[t.graph] ? t.graph : 'celestial';
 }
 
+const PICTURES = '#graph/pictures'; // mind/pictures.js
+
 // ---------- the one frame, kept alive ----------
 const KEEP = 3;
 export const graphHost = { gid: null, frame: null, ready: false, shown: false, frames: {} };
@@ -171,6 +173,15 @@ function shows(id, src) {
   if (pic) veil.append(pic);
   return pic;
 }
+/** You put a picture on: that comes before what agents did to its graph, and before the graph one of them chose. */
+function puts(c, img) {
+  hand.userSuperseded('layout.arrange', 'graph', { noRender: true });
+  if (hand.graphHeld(c.graph)) {
+    hand.userSuperseded('graph.direct', null, { graph: c.graph, noRender: true });
+    forget(c.graph);
+  }
+  fly(c, img);
+}
 /** The picture flies from its sheet to where the graph will stand, and is there until the graph has been drawn. */
 function fly(c, img) {
   if (!img?.naturalWidth) return;
@@ -237,6 +248,7 @@ function forwardKeys(win) {
     if ((e.key === 'd' || e.key === 'D') && !e.altKey) { stop(e); if (e.shiftKey) G.forwardD(); else toggleLight(); return; }
     if (e.key === '/') { stop(e); G.frame.blur(); window.focus(); if (find) find.focus(); return; }
     if ((e.key === 'f' || e.key === 'F') && !e.altKey) { stop(e); wide(); return; }
+    if ((e.key === 'p' || e.key === 'P') && !e.altKey) { stop(e); go(PICTURES); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
   }, true);
   win.addEventListener('keyup', e => { if ((e.key === 'u' || e.key === 'U') && hand.holding) { e.stopImmediatePropagation(); hand.untouched(false); } }, true);
@@ -286,8 +298,11 @@ const drawings = () => {
 let old = false;
 function drop() {
   old = false;
-  for (const id of Object.keys(G.frames)) { G.frames[id].frame.remove(); delete G.frames[id]; }
-  G.frame = null; G.gid = null; G.ready = false;
+  Object.keys(G.frames).forEach(forget);
+}
+function forget(id) {
+  if (G.frames[id]) { G.frames[id].frame.remove(); delete G.frames[id]; }
+  if (G.gid === id) { G.frame = null; G.gid = null; G.ready = false; }
 }
 on('archive:changed', () => {
   const open = G.shown && G.gid;
@@ -309,7 +324,7 @@ export function mount(main) {
   }
   if (state.route.arg === 'pictures') {
     G.hide();
-    return picturesPlace(main, fly);
+    return picturesPlace(main, puts);
   }
   const arranged = hand.layout.graph;
   const gid = GRAPHS[arranged] ? arranged : currentGraph(), made = worn()?.graph === gid ? worn() : null;
@@ -320,12 +335,13 @@ export function mount(main) {
     made && h('span', { class: 'gn-by mk-name', 'data-agent': made.agent }, agentName(made.agent)),
     h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
   );
-  const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: '#graph/pictures' }, 'Pictures')),
+  const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures')),
     stage = h('div', { class: 'graph-stage' }, foot);
   main.append(h('div', { class: 'page mind graph' }, stage));
   card = graphCard(stage, tell);
   find = graphFind(foot, tell);
   onKey(['f', 'F'], () => wide());
+  onKey(['p', 'P'], () => go(PICTURES));
   G.show(gid);
   if (G.ready) room();
   return {

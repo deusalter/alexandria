@@ -30,6 +30,7 @@ export function addEverywhere() {
     { id: 'step-back', name: 'Step back', keys: ['⌫'], group: 'Everywhere', when: () => hand.anyActive(), run: () => travel(hand.stepBack) },
     { id: 'light', name: 'Day or night', keys: ['D'], group: 'Everywhere', slow: true, when: () => currentTheme().conditions.length > 1, run: toggleLight },
     { id: 'theme', name: 'Next theme', keys: ['T'], group: 'Everywhere', slow: true, run: nextTheme },
+    { id: 'pictures', name: 'Pictures of your graph', group: 'Everywhere', run: () => go('#graph/pictures') },
     { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => graphHost.post({ type: 'graph.control', op: 'legend' }) },
     { id: 'keys', name: 'Keys', keys: ['?'], group: 'Everywhere', run: () => go('#settings/keys') },
   ];
@@ -46,5 +47,5 @@ export const PLACE_KEYS = {
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
-  graph: [['/', 'Find'], ['F', 'The whole window'], ['Shift D', 'Ornament'], ['Esc', 'Let go']],
+  graph: [['/', 'Find'], ['P', 'Pictures'], ['F', 'The whole window'], ['Shift D', 'Ornament'], ['Esc', 'Let go']],
 };

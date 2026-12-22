@@ -530,7 +530,7 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .pictures[data-ready] .sheets { visibility: visible; }
 .sh { flex: none; width: var(--w); scroll-snap-align: center; scroll-snap-stop: always; view-timeline: --sheet inline; }
 .sh-pic { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--wash-1); cursor: pointer; animation: sh-pass linear both; animation-timeline: --sheet; }
-.sh-foot { display: grid; grid-template: "title acts" auto "say acts" auto / minmax(0, 1fr) auto; column-gap: var(--s-5); padding-top: var(--s-3); animation: sh-foot linear both; animation-timeline: --sheet; }
+.sh-foot { display: grid; grid-template: "title acts" auto "say say" auto / minmax(0, 1fr) auto; column-gap: var(--s-5); padding-top: var(--s-3); animation: sh-foot linear both; animation-timeline: --sheet; }
 @keyframes sh-pass { 0%, 100% { scale: .94; } 50% { scale: 1; } }
 @keyframes sh-foot { 0%, 36% { opacity: 0; } 50% { opacity: 1; } 64%, 100% { opacity: 0; } }
 .mind .sh-title { grid-area: title; margin: 0; font: var(--title-weight, 400) var(--t-6)/var(--l-6) var(--f-display); font-style: var(--title-style); font-size-adjust: none; color: var(--ground-ink); text-wrap: balance; }
@@ -538,7 +538,8 @@ input.sh-title { width: 100%; box-sizing: border-box; padding: 0; border: 0; bac
 input.sh-title::placeholder { color: var(--ground-soft); opacity: 1; }
 input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; }
 .sh-title[hidden] { display: none; }
-.sh-say { grid-area: say; max-width: 76ch; margin-top: var(--s-2); justify-self: start; color: var(--ground-ink); }
+.sh-blank .sh-foot { grid-template-areas: "title acts" "say acts"; }
+.sh-say { grid-area: say; margin-top: var(--s-2); justify-self: start; color: var(--ground-ink); }
 .sh-say p { margin: 0; display: inline; }
 .sh-say .mk-name { margin-right: var(--s-3); }
 .sh-acts { grid-area: acts; display: flex; align-items: center; gap: var(--s-1); padding-top: var(--s-2); height: fit-content; color: var(--ground-ink); }
@@ -546,7 +547,7 @@ input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow
 .sh-who p { margin: 0; }
 .sh-failed { flex-basis: 100%; color: var(--ground-ink); }
 .sh-blank .sh-acts { flex-direction: column; align-items: flex-end; margin-right: calc(-1 * var(--s-3)); }
-.sh-acts .choice button { font-size: var(--t-2); color: inherit; }
+.sh-acts .choice button { font: var(--t-2)/1 var(--f-label); color: inherit; }
 /* The blank one: your graph in pencil on the paper. */
 .sh-blank .sh-pic { position: relative; overflow: hidden; isolation: isolate; background: var(--leaf) var(--paper, none); }
 .sh-blank :is(img, .sh-wash) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -559,7 +560,7 @@ html[data-light=night] .sh-under[data-dark] { filter: grayscale(1) contrast(1.2)
 /* Each colour it mixes runs into the drawing as a wash of it. */
 .sh-wash { mix-blend-mode: multiply; filter: url(#sh-water); }
 html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
-.sh-wash i { position: absolute; left: var(--x); top: var(--y); width: 27%; aspect-ratio: 1; margin: -13.5%; border-radius: 50%; mix-blend-mode: multiply; background: radial-gradient(closest-side, color-mix(in oklab, var(--c) 62%, transparent) 40%, color-mix(in oklab, var(--c) 78%, transparent) 82%, var(--c) 95%, transparent); animation: sh-wash 1.8s cubic-bezier(.1, .7, .2, 1) both; }
+.sh-wash i { position: absolute; left: var(--x); top: var(--y); width: 27%; aspect-ratio: 1; margin: -13.5%; border-radius: 50%; mix-blend-mode: multiply; background: radial-gradient(closest-side, color-mix(in oklab, var(--c) 48%, transparent) 40%, color-mix(in oklab, var(--c) 66%, transparent) 82%, var(--c) 95%, transparent); animation: sh-wash 1.8s cubic-bezier(.1, .7, .2, 1) both; }
 @keyframes sh-wash { from { scale: .1; opacity: 0; } }
 .sh-draft { filter: blur(calc(22 * var(--u))); scale: 1.06; transition: filter 1.2s, scale 1.2s; animation: mind-come 1.2s both; }
 .sh-draft[data-look="2"] { filter: blur(calc(7 * var(--u))); scale: 1.02; }

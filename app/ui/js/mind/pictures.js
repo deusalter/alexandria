@@ -125,7 +125,7 @@ export function picturesPlace(main, flown) {
       h('h2', { class: 'sh-title' }, c.title),
       h(
         'div',
-        { class: 'sh-say mk-agent', 'data-agent': c.agent },
+        { class: 'sh-say mk-agent even', 'data-agent': c.agent },
         h('span', { class: 'mk-name', 'data-agent': c.agent }, agentName(c.agent)),
         c.reason ? h('p', null, lead(c.reason, 26).lead) : null,
       ),
@@ -196,7 +196,7 @@ export function picturesPlace(main, flown) {
         },
       }),
       title = h('h2', { class: 'sh-title', hidden: true }),
-      who = h('div', { class: 'sh-who' }),
+      who = h('div', { class: 'sh-who even' }),
       acts = h('div', { class: 'sh-acts even' }),
       file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: () => bringIn(file) }),
       foot = h('div', { class: 'sh-foot' }, line, title, who, acts, file),
