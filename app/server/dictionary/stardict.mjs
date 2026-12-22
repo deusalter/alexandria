@@ -104,10 +104,15 @@ const HIDDEN = new Set(['script', 'style', 'iframe', 'object', 'noscript', 'temp
 export function unmarked(markup, lines = false) {
   let out = '';
   let hidden = 0;
+  let first = false; // an entry's first sense runs on from its headword, as the dictionary prints it
   const parser = new Parser({
     onopentag(name, attributes) {
       if (HIDDEN.has(name)) hidden++;
-      else if (name === 'sense') out += `\n${attributes.n && !hidden ? `${attributes.n}. ` : ''}`;
+      else if (name === 'entryfree') first = true;
+      else if (name === 'sense') {
+        if (!first && !hidden) out += `\n${attributes.n ? `${attributes.n}. ` : ''}`;
+        first = false;
+      }
       else if (BLOCK.has(name)) out += '\n';
     },
     ontext(text) {
@@ -116,6 +121,7 @@ export function unmarked(markup, lines = false) {
     onclosetag(name) {
       if (HIDDEN.has(name)) hidden = Math.max(0, hidden - 1);
       else if (BLOCK.has(name) && name !== 'br') out += '\n';
+      else if (name === 'entryfree') first = false;
     },
   }, { decodeEntities: true, recognizeSelfClosing: true });
   parser.end(markup);
