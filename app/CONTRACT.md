@@ -73,7 +73,19 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
 | `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
 | `GET /api/mcp/commands` | | `{ archiveDir, entrypoint, claude, codex, antigravity }`: one copyable CLI command (`command`) and `stdio` descriptor per coding agent to register Alexandria's read-only MCP server. |
-| `POST /api/summon` | `{ agent, prompt, anchor: { textId, block, quote } | null, place }` | `text/event-stream`: `delta { text }` repeated, then `done { summon }` or `error { message }`. The finished summon is saved under `summons/`. |
+| `POST /api/summon` | `{ agent, prompt, anchor?, place, threadId?, graph?, state?, allowRearrange?, useMcp?, blind?, replyToTurnId?, retry? }` | `text/event-stream`: `started { threadId, turnId, agent, outboundId }`, `delta { text }` repeated, optional `arrangement { id, agent, scope, graph, say, do, refused }`, then `done { summon, thread, turn, do, refused, arrangement, memoryUpdates, outbound, ms }` or `error { message, code }`. Saved under `summons/`. Returns HTTP 403 JSON if the anchor is excluded. |
+| `GET /api/conversations`, `POST /api/conversations` | `?anchorRef=&limit=` / same body as `/api/summon` | `{ conversations }` / SSE conversation stream. |
+| `GET /api/conversations/:id` | | `{ conversation }` (`{ id, anchor, turns, participants, crux }`). |
+| `POST /api/conversations/:id/turns`, `/invite`, `/retry`, `/stop`, `/crux` | `{ agent, prompt?, blind?, replyToTurnId? }` | Follow-up turn, second-agent invite (with optional blind mode + crux), retry, abort stream (`{ stopped }`), or compute `{ crux, conversation }`. |
+| `GET /api/arrangements`, `GET /api/arrangements/kept`, `POST /api/arrangements/kept`, `GET/DELETE /api/arrangements/kept/:name` | `{ name, agent, scope?, graph?, say?, do }` | List past and kept arrangements, save a validated arrangement by name under `arrangements/kept/`, read or move it to archive trash. |
+| `GET /api/agent-memory`, `POST /api/agent-memory`, `GET/PATCH/DELETE /api/agent-memory/:id` | `?agent=&kind=&includeWithdrawn=` / entry body | Read (withdrawn omitted by default; evidence titles enriched), add, revise/withdraw (enforcing agent ownership), or trash-delete (`{ trashed: { id } }`). |
+| `POST /api/agent-memory/:id/reply` | `{ stance: 'right'|'not-so'|'confirmed'|'contested'|'rejected', text? }` | `{ item }`: `"right"` confirms, `"not-so"` contests; your words in `text` are kept verbatim. |
+| `POST /api/agent-memory/restore`, `POST /api/agent-memory/:id/restore` | `{ id, clearReply?, note? }` | `{ item }`: restores a trashed (Undo), withdrawn, or contested entry. |
+| `POST /api/agent-memory/read` | `{ agent }` | `text/event-stream`: `reading { title }`, `claim { item }` for each grounded claim kept, then `done { added }` or `none { reason }`. Enforces privacy exclusions and logs outbound. |
+| `GET/POST/DELETE /api/privacy/exclusions` | `{ ref, kind?, label?, allow? }` / `?ref=` | Read or update `privacy/exclusions.json` (exclusions and explicit allow overrides). |
+| `POST /api/privacy/preview` | `{ agent, prompt?, anchor?, threadId?, place? }` | `{ allowed, blockedReason?, willSend, excluded, summary }` before any agent call. |
+| `GET /api/privacy/outbound` | `?agent=&limit=` | `{ records }` from `privacy/outbound.jsonl` (exact passages sent + sha256). |
+| `GET /api/proposals`, `PATCH/DELETE /api/proposals/:id` | `{ status }` | List, update status, or trash-delete agent-proposed notes in `proposals/notes.jsonl`. |
 | `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
 | `GET /api/notes/tree` | `?folder=&includeAttachments=true&sync=0` | One-level folder listing: `{ root, folder, allowAgents, trail, folders: [{ path, name, notes, folders, attachments, words, updated, allowAgents }], files, counts }` |
 | `GET /api/notes/list` | `?folder=&recursive=true&tag=&kind=&q=&sort=&limit=&offset=` | `{ total, limit, offset, notes: [{ id, path, folder, title, opening, words, updated, mtimeMs, allowAgents, match? }] }`; `q=` searches titles first then body words |
