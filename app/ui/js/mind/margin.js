@@ -94,7 +94,7 @@ export function margin(P, n, scroll, body) {
       y += x.el.offsetHeight + after(x);
     }
     box.style.height = Math.max(y, end) + 'px';
-    const w = parseFloat(getComputedStyle(P.page).columnGap) || 52;
+    const w = P.side.getBoundingClientRect().left - P.leaf.getBoundingClientRect().right;
     lines.replaceChildren(
       ...threads.map(([from, to]) => {
         const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
