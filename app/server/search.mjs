@@ -1,0 +1,1115 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { withArchiveIndex } from './archive.mjs';
+import { splitParagraphs } from './index-db.mjs';
+
+const MAX_QUERY_CHARS = 512;
+const DEFAULT_LIMIT = 60;
+const MAX_LIMIT = 200;
+const DEFAULT_READING_LIMIT = 500;
+const MAX_READING_LIMIT = 2000;
+const DIVERSITY_WINDOW = 1200;
+const SNIPPET_TARGET_CHARS = 92;
+
+const DB_KIND_TO_CODE = {
+  book: 1,
+  note: 2,
+  manuscript: 3,
+  memory: 4,
+  'note-doc': 5,
+  agent: 6,
+  summons: 7,
+};
+
+const CODE_TO_DB_KIND = ['', 'book', 'note', 'manuscript', 'memory', 'note-doc', 'agent', 'summons'];
+const CODE_TO_PUBLIC_KIND = ['', 'passage', 'note', 'manuscript', 'memory', 'memory', 'agent', 'answer'];
+
+const DB_TO_PUBLIC_KIND = {
+  book: 'passage',
+  note: 'note',
+  manuscript: 'manuscript',
+  memory: 'memory',
+  'note-doc': 'memory',
+  agent: 'agent',
+  summons: 'answer',
+};
+
+const PUBLIC_KIND_ORDER = ['passage', 'note', 'manuscript', 'memory', 'agent', 'answer'];
+
+function emptyCounts() {
+  return { passage: 0, note: 0, manuscript: 0, memory: 0, agent: 0, answer: 0 };
+}
+
+function escapeHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+const NEEDS_MAP_RE = /[^\x00-\x7f\u2013\u2014\u2018-\u201f]/;
+
+/**
+ * Normalize text for accent- & curly-quote-insensitive matching while preserving exact UTF-16
+ * offsets in the original string. Fast 1:1 path avoids per-char allocations for ASCII + curly quotes/dashes.
+ */
+function normalizeTextForMatch(str) {
+  const raw = String(str || '');
+  if (!NON_ASCII_RE.test(raw)) {
+    return { norm: raw.toLowerCase(), ascii: true, mapStart: null, mapEnd: null };
+  }
+  if (!NEEDS_MAP_RE.test(raw)) {
+    const norm = raw
+      .replace(/[\u2018-\u201b]/g, "'")
+      .replace(/[\u201c-\u201f]/g, '"')
+      .replace(/[\u2013\u2014]/g, '-')
+      .toLowerCase();
+    return { norm, ascii: true, mapStart: null, mapEnd: null };
+  }
+
+  let norm = '';
+  const mapStart = [];
+  const mapEnd = [];
+
+  for (let i = 0; i < raw.length; ) {
+    const code = raw.charCodeAt(i);
+    if (code < 128) {
+      norm += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : raw[i];
+      mapStart.push(i);
+      mapEnd.push(i + 1);
+      i += 1;
+      continue;
+    }
+
+    const cp = raw.codePointAt(i);
+    const step = cp > 0xffff ? 2 : 1;
+    let ch = raw.slice(i, i + step);
+
+    if (ch === '\u2018' || ch === '\u2019' || ch === '\u201a' || ch === '\u201b') ch = "'";
+    else if (ch === '\u201c' || ch === '\u201d' || ch === '\u201e' || ch === '\u201f') ch = '"';
+    else if (ch === '\u2013' || ch === '\u2014') ch = '-';
+
+    const stripped = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (let k = 0; k < stripped.length; k++) {
+      norm += stripped[k];
+      mapStart.push(i);
+      mapEnd.push(i + step);
+    }
+    i += step;
+  }
+
+  return { norm, ascii: false, mapStart, mapEnd };
+}
+
+function normalizeSimple(str) {
+  const raw = String(str || '');
+  if (!NON_ASCII_RE.test(raw)) return raw.toLowerCase();
+  return raw
+    .replace(/[\u2018\u2019\u201a\u201b]/g, "'")
+    .replace(/[\u201c\u201d\u201e\u201f]/g, '"')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function tokenizeWords(str) {
+  const matches = normalizeSimple(str).match(/[\p{L}\p{N}]+/gu);
+  return matches ? matches.filter(Boolean) : [];
+}
+
+/**
+ * Parse arbitrary user search text into a safe SQLite FTS5 MATCH query and normalized match specs.
+ * Never throws on unmatched quotes, wildcards, brackets, punctuation, or FTS operators (AND/OR/NOT).
+ */
+export function parseSearchQuery(rawQuery) {
+  const clipped = String(rawQuery || '')
+    .slice(0, MAX_QUERY_CHARS)
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[\u201c\u201d\u201e\u201f]/g, '"')
+    .replace(/[\u2018\u2019\u201a\u201b]/g, "'")
+    .trim();
+
+  if (!clipped) {
+    return { raw: '', ftsMatch: '', phrases: [], terms: [], empty: true };
+  }
+
+  const phrases = [];
+  const terms = [];
+  let i = 0;
+  const n = clipped.length;
+
+  while (i < n) {
+    while (i < n && /\s/.test(clipped[i])) i++;
+    if (i >= n) break;
+
+    if (clipped[i] === '"') {
+      const close = clipped.indexOf('"', i + 1);
+      if (close !== -1) {
+        const inside = clipped.slice(i + 1, close);
+        const words = tokenizeWords(inside);
+        if (words.length > 0) {
+          const reSrc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]+');
+          phrases.push({
+            words,
+            text: words.join(' '),
+            re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc})(?![\\p{L}\\p{N}])`, 'gu'),
+          });
+        }
+        i = close + 1;
+        continue;
+      }
+      // Unmatched quote: treat remainder as normal words rather than failing
+      i += 1;
+      continue;
+    }
+
+    let j = i;
+    while (j < n && !/\s/.test(clipped[j]) && clipped[j] !== '"') j++;
+    const chunk = clipped.slice(i, j);
+    const explicitPrefix = chunk.endsWith('*');
+    const words = tokenizeWords(chunk);
+    for (let wIdx = 0; wIdx < words.length; wIdx++) {
+      terms.push({
+        word: words[wIdx],
+        prefix: explicitPrefix && wIdx === words.length - 1,
+      });
+    }
+    i = j;
+  }
+
+  // Last unquoted word matches as a prefix (when length >= 2) so partial words match as you type.
+  if (terms.length > 0) {
+    const last = terms[terms.length - 1];
+    if (last.word.length >= 2) {
+      last.prefix = true;
+    }
+  }
+
+  const ftsParts = [];
+  for (const ph of phrases) {
+    ftsParts.push(`"${ph.words.join(' ')}"`);
+  }
+  for (const t of terms) {
+    ftsParts.push(t.prefix ? `"${t.word}"*` : `"${t.word}"`);
+  }
+
+  if (ftsParts.length === 0) {
+    return { raw: clipped, ftsMatch: '', phrases: [], terms: [], empty: true };
+  }
+
+  return {
+    raw: clipped,
+    ftsMatch: ftsParts.join(' '),
+    phrases,
+    terms,
+    empty: false,
+  };
+}
+
+function isWordCharAt(str, idx) {
+  if (idx < 0 || idx >= str.length) return false;
+  const c = str.charCodeAt(idx);
+  if (c < 128) {
+    return (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || (c >= 65 && c <= 90);
+  }
+  return /[\p{L}\p{N}]/u.test(str[idx]);
+}
+
+function findMatchRangesInText(rawText, parsed) {
+  if (!rawText) return [];
+  const { norm, ascii, mapStart, mapEnd } = normalizeTextForMatch(rawText);
+  if (!norm) return [];
+
+  const spans = [];
+
+  // 1. Exact phrases (words separated by non-word runs)
+  for (const ph of parsed.phrases) {
+    // Fast pre-check: first word must appear in norm
+    if (norm.indexOf(ph.words[0]) === -1) continue;
+    const re = ph.re;
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(norm)) !== null) {
+      const nStart = m.index;
+      const nEnd = m.index + m[0].length - 1;
+      if (ascii) {
+        spans.push({ start: nStart, end: nEnd + 1, isPhrase: true });
+      } else if (nStart < mapStart.length && nEnd < mapEnd.length) {
+        spans.push({ start: mapStart[nStart], end: mapEnd[nEnd], isPhrase: true });
+      }
+      if (spans.length >= 200) break;
+    }
+  }
+
+  // 2. Individual terms (exact word or prefix)
+  for (const t of parsed.terms) {
+    const w = t.word;
+    let pos = 0;
+    while ((pos = norm.indexOf(w, pos)) !== -1) {
+      const beforeOk = pos === 0 || !isWordCharAt(norm, pos - 1);
+      const endPos = pos + w.length;
+      if (beforeOk) {
+        let matchEnd = endPos;
+        if (t.prefix) {
+          while (matchEnd < norm.length && isWordCharAt(norm, matchEnd)) matchEnd++;
+        }
+        const afterOk = t.prefix || matchEnd >= norm.length || !isWordCharAt(norm, matchEnd);
+        if (afterOk) {
+          if (ascii) {
+            spans.push({ start: pos, end: matchEnd, isPhrase: false });
+          } else if (pos < mapStart.length && matchEnd - 1 < mapEnd.length) {
+            spans.push({ start: mapStart[pos], end: mapEnd[matchEnd - 1], isPhrase: false });
+          }
+        }
+      }
+      pos += w.length;
+      if (spans.length >= 400) break;
+    }
+  }
+
+  if (spans.length === 0) return [];
+  if (spans.length === 1) return spans;
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+
+  const merged = [spans[0]];
+  for (let i = 1; i < spans.length; i++) {
+    const prev = merged[merged.length - 1];
+    const cur = spans[i];
+    if (cur.start <= prev.end) {
+      if (cur.end > prev.end) prev.end = cur.end;
+      prev.isPhrase = prev.isPhrase || cur.isPhrase;
+    } else {
+      merged.push(cur);
+    }
+  }
+  return merged;
+}
+
+function buildSnippet(rawText, ranges, anchorRange = null, targetLen = SNIPPET_TARGET_CHARS) {
+  const str = String(rawText || '');
+  if (!str.trim()) return { snippet: [], snippetHtml: '' };
+
+  const first = anchorRange || (ranges && ranges[0]) || null;
+  if (!first) {
+    const clipped = str.replace(/\s+/g, ' ').trim().slice(0, targetLen);
+    const out = clipped ? [[clipped + (str.length > targetLen ? '…' : ''), false]] : [];
+    return { snippet: out, snippetHtml: out.map(([s]) => escapeHtml(s)).join('') };
+  }
+
+  const leadChars = 26;
+  let winStart = Math.max(0, first.start - leadChars);
+  if (winStart > 0) {
+    const spaceAfter = str.indexOf(' ', winStart);
+    if (spaceAfter !== -1 && spaceAfter < first.start) {
+      winStart = spaceAfter + 1;
+    }
+  }
+  let winEnd = Math.min(str.length, Math.max(first.end + 16, winStart + targetLen));
+  if (winEnd < str.length) {
+    const spaceBefore = str.lastIndexOf(' ', winEnd);
+    if (spaceBefore > first.end && spaceBefore > winStart + 20) {
+      winEnd = spaceBefore;
+    }
+  }
+
+  const parts = [];
+  if (winStart > 0) parts.push(['…', false]);
+
+  let cursor = winStart;
+  const visibleRanges = (ranges || []).filter((r) => r.end > winStart && r.start < winEnd);
+  for (const r of visibleRanges) {
+    const s = Math.max(winStart, r.start);
+    const e = Math.min(winEnd, r.end);
+    if (s > cursor) {
+      parts.push([str.slice(cursor, s).replace(/[\r\n\t]+/g, ' '), false]);
+    }
+    if (e > s) {
+      parts.push([str.slice(s, e).replace(/[\r\n\t]+/g, ' '), true]);
+    }
+    cursor = Math.max(cursor, e);
+  }
+  if (cursor < winEnd) {
+    parts.push([str.slice(cursor, winEnd).replace(/[\r\n\t]+/g, ' '), false]);
+  }
+  if (winEnd < str.length) parts.push(['…', false]);
+
+  const coalesced = [];
+  for (const [seg, isMatch] of parts) {
+    if (!seg) continue;
+    if (coalesced.length > 0 && coalesced[coalesced.length - 1][1] === isMatch) {
+      coalesced[coalesced.length - 1][0] += seg;
+    } else {
+      coalesced.push([seg, isMatch]);
+    }
+  }
+
+  const snippetHtml = coalesced
+    .map(([seg, isMatch]) => (isMatch ? `<mark>${escapeHtml(seg)}</mark>` : escapeHtml(seg)))
+    .join('');
+
+  return { snippet: coalesced, snippetHtml };
+}
+
+function normalizeKindCodes(rawKind) {
+  if (!rawKind) return null;
+  const list = Array.isArray(rawKind) ? rawKind : String(rawKind).split(',');
+  const codes = new Set();
+  for (const item of list) {
+    const k = String(item || '').trim().toLowerCase();
+    if (!k) continue;
+    if (k === 'passage' || k === 'book' || k === 'books') codes.add(1);
+    else if (k === 'note' || k === 'notes' || k === 'annotation' || k === 'annotations') codes.add(2);
+    else if (k === 'manuscript' || k === 'manuscripts') codes.add(3);
+    else if (k === 'memory' || k === 'memories') {
+      codes.add(4);
+      codes.add(5);
+    } else if (k === 'note-doc' || k === 'linked-note' || k === 'linked-notes') {
+      codes.add(5);
+    } else if (k === 'agent' || k === 'agents') codes.add(6);
+    else if (k === 'answer' || k === 'answers' || k === 'summon' || k === 'summons') codes.add(7);
+  }
+  return codes.size > 0 ? codes : null;
+}
+
+function blockPlainText(b) {
+  if (!b) return '';
+  if (Array.isArray(b.lines)) return b.lines.map((l) => (l && l.text) || '').join('\n');
+  if (typeof b.text === 'string' && b.text) return b.text;
+  const extra = [];
+  if (b.caption) extra.push(String(b.caption));
+  if (Array.isArray(b.headers) && b.headers.length) extra.push(b.headers.join(' '));
+  if (Array.isArray(b.rows)) {
+    for (const row of b.rows) if (Array.isArray(row)) extra.push(row.join(' '));
+  }
+  return extra.join(' ');
+}
+
+function pickBestBlockInChapter(blocks, footnotes, parsed) {
+  let best = null;
+  const wantedUnits = parsed.phrases.length + parsed.terms.length;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    const txt = blockPlainText(b);
+    if (!txt) continue;
+    const ranges = findMatchRangesInText(txt, parsed);
+    if (ranges.length === 0) continue;
+    const phraseHits = ranges.filter((r) => r.isPhrase).length;
+    const score = phraseHits * 10 + ranges.length;
+    if (!best || score > best.score) {
+      best = { blockId: b.id, text: txt, ranges, score };
+      // Early stop on strong phrase match when scanning large chapters
+      if (parsed.phrases.length > 0 && phraseHits >= parsed.phrases.length && ranges.length >= wantedUnits) {
+        return best;
+      }
+    }
+  }
+  if (!best && Array.isArray(footnotes)) {
+    for (let i = 0; i < footnotes.length; i++) {
+      const fn = footnotes[i];
+      const txt = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
+      if (!txt) continue;
+      const ranges = findMatchRangesInText(txt, parsed);
+      if (ranges.length > 0) {
+        best = { blockId: fn.id, text: txt, ranges, score: ranges.length };
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Interleave ranked hits so at most 2 consecutive hits come from the same book (`workIdx`)
+ * whenever hits from other books or kinds are available.
+ */
+function interleaveByWork(rows) {
+  if (rows.length <= 2) return rows;
+  const out = [];
+  const used = new Uint8Array(rows.length);
+  let head = 0;
+  let lastKey = 0;
+  let runLen = 0;
+
+  while (out.length < rows.length) {
+    while (head < rows.length && used[head]) head++;
+    if (head >= rows.length) break;
+
+    let pickIdx = head;
+    const firstKey = rows[head].kindCode === 1 && rows[head].workIdx > 0 ? rows[head].workIdx : 0;
+    if (firstKey > 0 && firstKey === lastKey && runLen >= 2) {
+      for (let j = head + 1; j < rows.length; j++) {
+        if (used[j]) continue;
+        if (!(rows[j].kindCode === 1 && rows[j].workIdx === lastKey)) {
+          pickIdx = j;
+          break;
+        }
+      }
+    }
+
+    used[pickIdx] = 1;
+    const chosen = rows[pickIdx];
+    const key = chosen.kindCode === 1 && chosen.workIdx > 0 ? chosen.workIdx : 0;
+    if (key > 0 && key === lastKey) {
+      runLen += 1;
+    } else {
+      lastKey = key;
+      runLen = key > 0 ? 1 : 0;
+    }
+    out.push(chosen);
+  }
+  return out;
+}
+
+function buildOpenRoute(hit) {
+  switch (hit.kind) {
+    case 'passage':
+      if (hit.textId) return `#reader/${hit.textId}${hit.block ? `?at=${hit.block}` : ''}`;
+      return hit.workId ? `#library/${hit.workId}` : '#library';
+    case 'note':
+      if (hit.textId) return `#reader/${hit.textId}?at=${hit.id}`;
+      return hit.workId ? `#human-memory/notes/${hit.workId}` : '#human-memory/notes';
+    case 'manuscript':
+      return `#studio/${hit.textId || hit.id}`;
+    case 'memory':
+      if (hit.subkind === 'note-doc') return `#human-memory/notes-vault/${encodeURIComponent(hit.relPath || '')}`;
+      return `#human-memory/${hit.id}`;
+    case 'agent':
+      return `#agent-memory/${hit.agent || 'claude'}/${hit.id}`;
+    case 'answer':
+      if (hit.block) return `#reader/${hit.textId || hit.block.split(':')[0]}?at=${hit.block}`;
+      return '#human-memory';
+    default:
+      return '#library';
+  }
+}
+
+function lineNumberAtOffset(text, offset) {
+  if (!text || offset <= 0) return 1;
+  let line = 1;
+  const end = Math.min(offset, text.length);
+  for (let i = 0; i < end; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+/**
+ * Compact in-memory metadata lookup for search_docs keyed by ArchiveIndex revision.
+ * Uses < 1 MB for 40,000 chapters so FTS5 queries never touch the large `search_docs.content` B-tree
+ * during ranking or archive-wide counting.
+ */
+function getSearchMetaCache(idx) {
+  const rev = idx.getRevision();
+  if (idx._searchMetaCache && idx._searchMetaCache.revision === rev) {
+    return idx._searchMetaCache;
+  }
+
+  if (!idx.readOnly && !idx._searchMetaIndexEnsured) {
+    try {
+      idx.db.exec('CREATE INDEX IF NOT EXISTS idx_search_docs_meta ON search_docs(doc_id, kind, work_id, author)');
+    } catch {
+      // ignore if read-only or locked
+    }
+    idx._searchMetaIndexEnsured = true;
+  }
+
+  const stats = idx.db.prepare('SELECT COUNT(*) AS c, COALESCE(MAX(doc_id), 0) AS m FROM search_docs').get();
+  const rowCount = Number(stats && stats.c) || 0;
+  const maxDocId = Number(stats && stats.m) || 0;
+
+  const workIdToIdx = new Map();
+  const workIds = [''];
+  const authorToIdx = new Map();
+  const authorsNorm = [''];
+
+  const internWork = (w) => {
+    if (!w) return 0;
+    let id = workIdToIdx.get(w);
+    if (id === undefined) {
+      id = workIds.length;
+      workIds.push(w);
+      workIdToIdx.set(w, id);
+    }
+    return id;
+  };
+
+  const internAuthor = (a) => {
+    if (!a) return 0;
+    let id = authorToIdx.get(a);
+    if (id === undefined) {
+      id = authorsNorm.length;
+      authorsNorm.push(normalizeSimple(a));
+      authorToIdx.set(a, id);
+    }
+    return id;
+  };
+
+  const dense = maxDocId <= Math.max(rowCount * 4, 200000);
+  const kindCode = dense ? new Uint8Array(maxDocId + 1) : null;
+  const workIdx = dense ? new Int32Array(maxDocId + 1) : null;
+  const authorIdx = dense ? new Int32Array(maxDocId + 1) : null;
+  const sparseMap = dense ? null : new Map();
+
+  const rows = idx.db.prepare('SELECT doc_id, kind, work_id, author FROM search_docs').all();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const docId = r.doc_id;
+    const kc = DB_KIND_TO_CODE[r.kind] || 1;
+    const wi = internWork(r.work_id);
+    const ai = internAuthor(r.author);
+    if (dense) {
+      kindCode[docId] = kc;
+      workIdx[docId] = wi;
+      authorIdx[docId] = ai;
+    } else {
+      sparseMap.set(docId, { kc, wi, ai });
+    }
+  }
+
+  const cache = {
+    revision: rev,
+    dense,
+    maxDocId,
+    kindCode,
+    workIdx,
+    authorIdx,
+    sparseMap,
+    workIdToIdx,
+    workIds,
+    authorsNorm,
+  };
+  idx._searchMetaCache = cache;
+  return cache;
+}
+
+async function readChaptersParallel(idx, textIds) {
+  const uniqueIds = [...new Set(textIds.filter(Boolean))];
+  const map = new Map();
+  if (uniqueIds.length === 0) return map;
+
+  const placeholders = uniqueIds.map(() => '?').join(',');
+  const rows = idx.db
+    .prepare(
+      `SELECT id, dir_name, file_name FROM texts
+       WHERE id IN (${placeholders})
+       ORDER BY dir_name ASC`
+    )
+    .all(...uniqueIds);
+
+  // Keep the first dir_name match per text id (same deterministic rule as getTextById)
+  const byId = new Map();
+  for (const r of rows) {
+    if (!byId.has(r.id)) byId.set(r.id, r);
+  }
+
+  await Promise.all(
+    [...byId.values()].map(async (tRow) => {
+      const filePath = path.join(idx.archiveDir, 'books', tRow.dir_name, 'text', tRow.file_name);
+      try {
+        const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+        const blocks = Array.isArray(raw && raw.blocks)
+          ? raw.blocks.map((b, bi) => {
+              const bn = typeof b?.n === 'number' && Number.isFinite(b.n) ? b.n : bi + 1;
+              return { ...b, n: bn, id: (b && typeof b.id === 'string' && b.id) || `${tRow.id}:${bn}` };
+            })
+          : [];
+        const footnotes = Array.isArray(raw && raw.footnotes)
+          ? raw.footnotes.map((fn, fi) => ({
+              ...fn,
+              id: (fn && typeof fn.id === 'string' && fn.id) || `${tRow.id}:fn${fi + 1}`,
+            }))
+          : [];
+        map.set(tRow.id, { blocks, footnotes });
+      } catch {
+        map.set(tRow.id, null);
+      }
+    })
+  );
+
+  return map;
+}
+
+function hydrateHit(row, parsed, chapterMap) {
+  const publicKind = DB_TO_PUBLIC_KIND[row.kind] || 'passage';
+  const hit = {
+    kind: publicKind,
+    id: row.entity_id,
+    title: row.title || row.entity_id,
+  };
+  if (row.subtitle) hit.subtitle = row.subtitle;
+  if (row.work_id) hit.workId = row.work_id;
+  if (row.text_id) hit.textId = row.text_id;
+  if (row.author && (row.kind === 'book' || row.kind === 'note')) hit.author = row.author;
+  if (row.author && (row.kind === 'agent' || row.kind === 'summons')) hit.agent = row.author;
+  if (row.date) hit.date = row.date;
+
+  if (row.kind === 'note-doc') {
+    hit.subkind = 'note-doc';
+    hit.relPath = row.entity_id.startsWith('note:') ? row.entity_id.slice(5) : row.entity_id;
+    hit.folder = row.subtitle || '';
+  }
+
+  let matchText = row.content || '';
+  let ranges = [];
+
+  if (row.kind === 'book' && row.text_id) {
+    const chBody = chapterMap.get(row.text_id);
+    if (chBody) {
+      const bestBlk = pickBestBlockInChapter(chBody.blocks, chBody.footnotes, parsed);
+      if (bestBlk) {
+        hit.block = bestBlk.blockId;
+        hit.blockId = bestBlk.blockId;
+        matchText = bestBlk.text;
+        ranges = bestBlk.ranges;
+      } else {
+        if (chBody.blocks.length > 0) {
+          hit.block = chBody.blocks[0].id;
+          hit.blockId = chBody.blocks[0].id;
+          matchText = blockPlainText(chBody.blocks[0]);
+        }
+        for (const fallbackField of [row.title, row.subtitle, row.author]) {
+          if (!fallbackField) continue;
+          const fallbackRanges = findMatchRangesInText(fallbackField, parsed);
+          if (fallbackRanges.length > 0) {
+            matchText = fallbackField;
+            ranges = fallbackRanges;
+            break;
+          }
+        }
+      }
+    }
+  } else if (row.kind === 'manuscript' && row.text_id) {
+    const paragraphs = splitParagraphs(row.content || '');
+    let bestPara = null;
+    for (let pi = 0; pi < paragraphs.length; pi++) {
+      const pText = paragraphs[pi];
+      const pRanges = findMatchRangesInText(pText, parsed);
+      if (pRanges.length === 0) continue;
+      const score = pRanges.filter((r) => r.isPhrase).length * 10 + pRanges.length;
+      if (!bestPara || score > bestPara.score) {
+        bestPara = { blockId: `${row.text_id}:${pi + 1}`, text: pText, ranges: pRanges, score };
+      }
+    }
+    if (bestPara) {
+      hit.block = bestPara.blockId;
+      hit.blockId = bestPara.blockId;
+      matchText = bestPara.text;
+      ranges = bestPara.ranges;
+    } else {
+      ranges = findMatchRangesInText(matchText, parsed);
+      if (ranges.length === 0 && row.title) {
+        const titleRanges = findMatchRangesInText(row.title, parsed);
+        if (titleRanges.length > 0) {
+          matchText = row.title;
+          ranges = titleRanges;
+        }
+      }
+    }
+  } else {
+    if (row.block_id) {
+      hit.block = row.block_id;
+      hit.blockId = row.block_id;
+    }
+    ranges = findMatchRangesInText(matchText, parsed);
+    if (ranges.length === 0 && row.title) {
+      const titleRanges = findMatchRangesInText(row.title, parsed);
+      if (titleRanges.length > 0) {
+        matchText = row.title;
+        ranges = titleRanges;
+      }
+    }
+  }
+
+  if (ranges.length > 0) {
+    hit.start = ranges[0].start;
+    hit.end = ranges[0].end;
+    if (row.kind === 'note-doc') {
+      hit.line = lineNumberAtOffset(matchText, ranges[0].start);
+    }
+  } else {
+    hit.start = 0;
+    hit.end = 0;
+  }
+
+  const { snippet, snippetHtml } = buildSnippet(matchText, ranges);
+  hit.snippet = snippet;
+  hit.snippetHtml = snippetHtml;
+  hit.open = buildOpenRoute(hit);
+  return hit;
+}
+
+async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, limit, offset }) {
+  const targetWorkId = manuscriptId || workId;
+  const msRow = idx.db
+    .prepare('SELECT id, title, dir_name FROM manuscripts WHERE id = ? ORDER BY dir_name ASC LIMIT 1')
+    .get(targetWorkId);
+  const isManuscript = Boolean(manuscriptId) || Boolean(msRow);
+  const allHits = [];
+
+  if (isManuscript) {
+    if (msRow) {
+      let matchedTextIds;
+      try {
+        matchedTextIds = new Set(
+          idx.db
+            .prepare(
+              `SELECT d.text_id FROM search_fts
+               JOIN search_docs d ON d.doc_id = search_fts.rowid
+               WHERE search_fts MATCH ? AND d.kind = 'manuscript' AND d.work_id = ? AND d.text_id IS NOT NULL`
+            )
+            .all(parsed.ftsMatch, msRow.id)
+            .map((r) => r.text_id)
+        );
+      } catch {
+        matchedTextIds = new Set();
+      }
+
+      if (matchedTextIds.size > 0) {
+        const chRows = idx.db
+          .prepare('SELECT id, title, raw_text, seq FROM manuscript_chapters WHERE dir_name = ? ORDER BY seq ASC')
+          .all(msRow.dir_name);
+        for (const ch of chRows) {
+          if (!matchedTextIds.has(ch.id)) continue;
+          const paragraphs = splitParagraphs(ch.raw_text || '');
+          for (let pi = 0; pi < paragraphs.length; pi++) {
+            const para = paragraphs[pi];
+            const ranges = findMatchRangesInText(para, parsed);
+            for (const r of ranges) {
+              const blockId = `${ch.id}:${pi + 1}`;
+              const { snippet, snippetHtml } = buildSnippet(para, ranges, r);
+              allHits.push({
+                kind: 'manuscript',
+                id: ch.id,
+                workId: msRow.id,
+                textId: ch.id,
+                block: blockId,
+                blockId,
+                title: `${msRow.title} · ${ch.title}`,
+                subtitle: ch.title,
+                start: r.start,
+                end: r.end,
+                snippet,
+                snippetHtml,
+                open: `#studio/${ch.id}`,
+              });
+            }
+          }
+        }
+      }
+    }
+    const counts = emptyCounts();
+    counts.manuscript = allHits.length;
+    return {
+      total: allHits.length,
+      counts,
+      hits: allHits.slice(offset, offset + limit),
+    };
+  }
+
+  const wRow = idx.db
+    .prepare('SELECT id, dir_name, short, author FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1')
+    .get(targetWorkId);
+  if (wRow) {
+    let matchedTextIds;
+    try {
+      matchedTextIds = new Set(
+        idx.db
+          .prepare(
+            `SELECT d.text_id FROM search_fts
+             JOIN search_docs d ON d.doc_id = search_fts.rowid
+             WHERE search_fts MATCH ? AND d.kind = 'book' AND d.work_id = ? AND d.text_id IS NOT NULL`
+          )
+          .all(parsed.ftsMatch, wRow.id)
+          .map((r) => r.text_id)
+      );
+    } catch {
+      matchedTextIds = new Set();
+    }
+
+    if (matchedTextIds.size > 0) {
+      const chRows = idx.db
+        .prepare('SELECT id, dir_name, file_name, short, title, seq FROM texts WHERE dir_name = ? ORDER BY seq ASC')
+        .all(wRow.dir_name)
+        .filter((ch) => matchedTextIds.has(ch.id));
+
+      const chapterMap = await readChaptersParallel(
+        idx,
+        chRows.map((ch) => ch.id)
+      );
+
+      for (const ch of chRows) {
+        const body = chapterMap.get(ch.id);
+        if (!body) continue;
+        for (const b of body.blocks) {
+          const txt = blockPlainText(b);
+          if (!txt) continue;
+          const ranges = findMatchRangesInText(txt, parsed);
+          for (const r of ranges) {
+            const { snippet, snippetHtml } = buildSnippet(txt, ranges, r);
+            allHits.push({
+              kind: 'passage',
+              id: b.id,
+              workId: wRow.id,
+              textId: ch.id,
+              block: b.id,
+              blockId: b.id,
+              author: wRow.author,
+              title: `${wRow.short} · ${ch.short}`,
+              subtitle: ch.title,
+              start: r.start,
+              end: r.end,
+              snippet,
+              snippetHtml,
+              open: `#reader/${ch.id}?at=${b.id}`,
+            });
+          }
+        }
+        for (const fn of body.footnotes) {
+          const txt = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
+          if (!txt) continue;
+          const ranges = findMatchRangesInText(txt, parsed);
+          for (const r of ranges) {
+            const { snippet, snippetHtml } = buildSnippet(txt, ranges, r);
+            allHits.push({
+              kind: 'passage',
+              id: fn.id,
+              workId: wRow.id,
+              textId: ch.id,
+              block: fn.id,
+              blockId: fn.id,
+              author: wRow.author,
+              title: `${wRow.short} · ${ch.short}`,
+              subtitle: ch.title,
+              start: r.start,
+              end: r.end,
+              snippet,
+              snippetHtml,
+              open: `#reader/${ch.id}?at=${fn.id}`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const counts = emptyCounts();
+  counts.passage = allHits.length;
+  return {
+    total: allHits.length,
+    counts,
+    hits: allHits.slice(offset, offset + limit),
+  };
+}
+
+/**
+ * Full-text search over books, notes, manuscripts, memories, linked notes, agent memory, and agent replies.
+ */
+export async function searchArchive(archiveDir, opts = {}) {
+  const t0 = performance.now();
+  const parsed = parseSearchQuery(opts.q);
+
+  if (parsed.empty) {
+    return {
+      query: '',
+      total: 0,
+      tookMs: Math.round((performance.now() - t0) * 100) / 100,
+      counts: emptyCounts(),
+      hits: [],
+    };
+  }
+
+  const order = String(opts.order || 'relevance').toLowerCase() === 'reading' ? 'reading' : 'relevance';
+  const workId = typeof opts.workId === 'string' && opts.workId.trim()
+    ? opts.workId.trim()
+    : (typeof opts.work === 'string' && opts.work.trim() ? opts.work.trim() : null);
+  const manuscriptId = typeof opts.manuscript === 'string' && opts.manuscript.trim()
+    ? opts.manuscript.trim()
+    : null;
+  const authorFilter = typeof opts.author === 'string' && opts.author.trim()
+    ? normalizeSimple(opts.author.trim())
+    : null;
+  const allowedKindCodes = normalizeKindCodes(opts.kind);
+
+  const maxLim = order === 'reading' ? MAX_READING_LIMIT : MAX_LIMIT;
+  const defLim = order === 'reading' ? DEFAULT_READING_LIMIT : DEFAULT_LIMIT;
+  const rawLimit = Number(opts.limit);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(maxLim, Math.trunc(rawLimit)) : defLim;
+  const rawOffset = Number(opts.offset);
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.trunc(rawOffset) : 0;
+
+  return withArchiveIndex(archiveDir, async (idx) => {
+    await idx.sync();
+
+    if (order === 'reading' && (workId || manuscriptId)) {
+      const res = await searchInReadingOrder(idx, parsed, { workId, manuscriptId, limit, offset });
+      return {
+        query: parsed.raw,
+        total: res.total,
+        tookMs: Math.round((performance.now() - t0) * 100) / 100,
+        counts: res.counts,
+        hits: res.hits,
+      };
+    }
+
+    const meta = getSearchMetaCache(idx);
+
+    const scopeWorkId = manuscriptId || workId;
+    let scopeWorkIdx = -1;
+    if (scopeWorkId) {
+      const wi = meta.workIdToIdx.get(scopeWorkId);
+      if (wi === undefined) {
+        return {
+          query: parsed.raw,
+          total: 0,
+          tookMs: Math.round((performance.now() - t0) * 100) / 100,
+          counts: emptyCounts(),
+          hits: [],
+        };
+      }
+      scopeWorkIdx = wi;
+    }
+
+    let authorAllowed = null;
+    if (authorFilter) {
+      authorAllowed = new Uint8Array(meta.authorsNorm.length);
+      let any = false;
+      for (let i = 1; i < meta.authorsNorm.length; i++) {
+        if (meta.authorsNorm[i].includes(authorFilter)) {
+          authorAllowed[i] = 1;
+          any = true;
+        }
+      }
+      if (!any) {
+        return {
+          query: parsed.raw,
+          total: 0,
+          tookMs: Math.round((performance.now() - t0) * 100) / 100,
+          counts: emptyCounts(),
+          hits: [],
+        };
+      }
+    }
+
+    // Single pure-FTS5 query (no join into large search_docs table)
+    let ftsRows;
+    try {
+      ftsRows = idx.db
+        .prepare(
+          `SELECT rowid AS doc_id, bm25(search_fts, 6.0, 2.5, 1.0) AS rank
+           FROM search_fts
+           WHERE search_fts MATCH ?
+           ORDER BY rank ASC, rowid ASC`
+        )
+        .all(parsed.ftsMatch);
+    } catch {
+      return {
+        query: parsed.raw,
+        total: 0,
+        tookMs: Math.round((performance.now() - t0) * 100) / 100,
+        counts: emptyCounts(),
+        hits: [],
+      };
+    }
+
+    const counts = emptyCounts();
+    let total = 0;
+    const useWindow = offset + limit <= DIVERSITY_WINDOW;
+    const candidates = [];
+    const deepIds = [];
+
+    const { dense, maxDocId, kindCode, workIdx, authorIdx, sparseMap } = meta;
+
+    for (let i = 0; i < ftsRows.length; i++) {
+      const docId = ftsRows[i].doc_id;
+      let kc;
+      let wi;
+      let ai;
+      if (dense) {
+        if (docId < 0 || docId > maxDocId) continue;
+        kc = kindCode[docId];
+        if (kc === 0) continue;
+        wi = workIdx[docId];
+        ai = authorIdx[docId];
+      } else {
+        const entry = sparseMap.get(docId);
+        if (!entry) continue;
+        kc = entry.kc;
+        wi = entry.wi;
+        ai = entry.ai;
+      }
+
+      if (scopeWorkIdx !== -1 && wi !== scopeWorkIdx) continue;
+      if (authorAllowed && authorAllowed[ai] === 0) continue;
+
+      const pub = CODE_TO_PUBLIC_KIND[kc] || 'passage';
+      counts[pub] += 1;
+
+      if (allowedKindCodes && !allowedKindCodes.has(kc)) continue;
+
+      if (useWindow) {
+        if (candidates.length < DIVERSITY_WINDOW) {
+          candidates.push({ docId, kindCode: kc, workIdx: wi });
+        }
+      } else if (total >= offset && deepIds.length < limit) {
+        deepIds.push(docId);
+      }
+      total += 1;
+    }
+
+    if (total === 0 || offset >= total) {
+      return {
+        query: parsed.raw,
+        total,
+        tookMs: Math.round((performance.now() - t0) * 100) / 100,
+        counts,
+        hits: [],
+      };
+    }
+
+    const pageIds = useWindow
+      ? interleaveByWork(candidates).slice(offset, offset + limit).map((c) => c.docId)
+      : deepIds;
+
+    if (pageIds.length === 0) {
+      return {
+        query: parsed.raw,
+        total,
+        tookMs: Math.round((performance.now() - t0) * 100) / 100,
+        counts,
+        hits: [],
+      };
+    }
+
+    const placeholders = pageIds.map(() => '?').join(',');
+    const fullRows = idx.db
+      .prepare(
+        `SELECT doc_id, kind, entity_id, work_id, text_id, block_id,
+                author, title, subtitle, date,
+                CASE WHEN kind = 'book' THEN '' ELSE content END AS content
+         FROM search_docs
+         WHERE doc_id IN (${placeholders})`
+      )
+      .all(...pageIds);
+    const rowById = new Map(fullRows.map((r) => [r.doc_id, r]));
+    const pageRows = pageIds.map((id) => rowById.get(id)).filter(Boolean);
+
+    const bookTextIds = pageRows
+      .filter((r) => r.kind === 'book' && r.text_id)
+      .map((r) => r.text_id);
+    const chapterMap = await readChaptersParallel(idx, bookTextIds);
+
+    const hits = pageRows.map((row) => hydrateHit(row, parsed, chapterMap));
+
+    return {
+      query: parsed.raw,
+      total,
+      tookMs: Math.round((performance.now() - t0) * 100) / 100,
+      counts,
+      hits,
+    };
+  });
+}
+
+export { PUBLIC_KIND_ORDER, CODE_TO_DB_KIND };
