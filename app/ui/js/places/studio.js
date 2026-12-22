@@ -1,6 +1,6 @@
 /* Studio: your manuscripts, saved as you write. Your words are backed up in this window before every save,
    and offered back if a save never reached the archive. */
-import { A, api, defaultChapter, firstChapterOf, refresh } from '../archive.js';
+import { A, WINDOW, api, defaultChapter, firstChapterOf, refresh } from '../archive.js';
 import { openAsk } from '../ask.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
@@ -652,7 +652,7 @@ export function mount(main, r, ctx) {
     try {
       fetch(chapterUrl(ms, chN), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Alexandria-Client': WINDOW },
         body: payload,
         keepalive: payload.length <= 60000,
         cache: 'no-store',

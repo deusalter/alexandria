@@ -1,4 +1,5 @@
 /* Asking an agent through the server, and reading its reply as it arrives (server-sent events). */
+import { WINDOW } from './archive.js';
 
 const UNREACHABLE = 'Network unavailable — could not reach the agent.';
 
@@ -35,7 +36,7 @@ export async function askServer(url, payload, { ctrl, otherwise, onEvent, onFail
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'X-Alexandria-Client': WINDOW },
       body: JSON.stringify(payload), signal: ctrl.signal, cache: 'no-store',
     });
     const isJson = (res.headers.get('content-type') || '').includes('application/json');

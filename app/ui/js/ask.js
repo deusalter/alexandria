@@ -114,6 +114,8 @@ export function closeAsk() {
   unmark(o.mark);
   settleCard(o.at);
 }
+/** Whether a card is open in the margin: a question being written, or an answer. */
+export const isAsking = () => !!open;
 /** A place is about to be drawn: its margin goes, and any card in it. */
 export function askOnRedraw() {
   arrangeOnRedraw();

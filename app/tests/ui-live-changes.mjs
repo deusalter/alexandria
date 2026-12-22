@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// What another window, an agent or your own editor writes appears by itself, and never takes anything from under your hands.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, selectSubstringInBlock, startRealServer, waitForCondition } from './ui-harness.mjs';
+
+const { check, finish } = createRunner(), errors = [];
+const equal = (got, want, what) => { if (got !== want) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
+const book = title => createSampleEpub({ title, chapters: [{ title: 'Benchmarks', body: Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}: the lead found twelve fathoms of cold water over clean shingle.`) }] });
+let srv = null, browser = null;
+try {
+  srv = await startRealServer();
+  const { texts: [one] } = await importEpubApi(srv.baseUrl, book('The Northern Soundings'), 'soundings.epub');
+  browser = await launchBrowser();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(page.context(), srv);
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', e => errors.push(e.message));
+  let read = 0;
+  page.on('request', r => { if (new URL(r.url()).pathname === '/api/corpus.js') read++; });
+  const send = async (method, url, body) => (await fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const listening = () => page.waitForFunction(() => performance.getEntriesByType('resource').length && window.__heard, null, { timeout: 10000 });
+  await page.addInitScript(() => {
+    const Plain = window.EventSource;
+    window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.__heard = (window.__heard || 0) + 1; }); } };
+  });
+  const start = async hash => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + hash); await listening(); read = 0; };
+  const onPage = text => page.waitForFunction(t => document.getElementById('main').innerText.toLowerCase().includes(t.toLowerCase()), text, { timeout: 10000 });
+  const known = id => page.waitForFunction(i => !!window.ALEXANDRIA.get(i), id, { timeout: 10000 });
+  const marks = n => page.waitForFunction(k => new Set([...document.querySelectorAll('mark.hl[data-a]')].map(m => m.dataset.a)).size === k, n, { timeout: 10000 });
+  const mark = (n, quote = 'twelve fathoms') => send('POST', '/api/annotations', { textId: one, block: n, start: `Paragraph ${n}: the lead found `.length, end: `Paragraph ${n}: the lead found ${quote}`.length, quote, kind: 'mark' });
+
+  await check('a book added elsewhere stands on the shelf', async () => {
+    await start('#library');
+    await importEpubApi(srv.baseUrl, book('Fog Over Skerries'), 'fog.epub');
+    await onPage('Fog Over Skerries');
+  });
+
+  await check('an entry written with another editor appears among your memory', async () => {
+    await start('#human-memory');
+    const dir = path.join(srv.archiveDir, 'memory', 'yours');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '2026-03-04-the-harbour.md'), '---\ntitle: The harbour at low water\ndate: 2026-03-04\n---\n\nThe chain lay bare to the third ring.\n');
+    await onPage('The harbour at low water');
+  });
+
+  await check('an entry you are writing is left alone, and what came meanwhile is there after it', async () => {
+    await start('#human-memory');
+    await page.locator('button', { hasText: '+ New entry' }).first().click();
+    await page.locator('.live-mem-form textarea').fill('Half a sentence');
+    const { entry } = await send('POST', '/api/memory', { title: 'From the other window', body: 'Words.' });
+    await known(entry.id);
+    await page.waitForTimeout(1300); // longer than it waits before it tries again
+    equal(await page.locator('.live-mem-form textarea').inputValue(), 'Half a sentence', 'What was being written');
+    await page.locator('.live-mem-form button', { hasText: 'Cancel' }).click();
+    await onPage('From the other window');
+  });
+
+  await check('a mark made elsewhere appears in the open chapter, where you are in it', async () => {
+    await start('#reader/' + one);
+    await page.waitForSelector('.page.reader [data-block]');
+    await page.evaluate(() => { document.querySelector('#main .scroller').scrollTop = 300; });
+    await mark(2);
+    await marks(1);
+    await waitForCondition(() => page.evaluate(() => Math.round(document.querySelector('#main .scroller').scrollTop) === 300), 'The page moved');
+  });
+
+  await check('words you have selected stay selected until you let them go', async () => {
+    await selectSubstringInBlock(page, `.page.reader [data-block^="${one}:"]`, 'clean shingle');
+    const before = read;
+    await mark(4);
+    await waitForCondition(() => read > before, 'The change was never read');
+    await page.waitForTimeout(1300);
+    equal(await page.evaluate(() => String(getSelection())), 'clean shingle', 'Selection');
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await marks(2);
+  });
+
+  await check('what this window writes is not read again', async () => {
+    read = 0;
+    await page.evaluate(async id => { const { api } = await import('/ui/js/archive.js'); await api('POST', '/api/annotations', { textId: id, block: 6, start: 0, end: 9, quote: 'Paragraph', kind: 'mark' }); }, one);
+    const { entry } = await send('POST', '/api/memory', { title: 'A later one', body: 'Words.' });
+    await known(entry.id);
+    equal(read, 1, 'Readings: one, for the other window');
+  });
+
+  await check('what was written while the server was away is there when it is back', async () => {
+    await start('#human-memory');
+    const heard = await page.evaluate(() => window.__heard);
+    await srv.stop(false);
+    fs.writeFileSync(path.join(srv.archiveDir, 'memory', 'yours', '2026-03-05-while-away.md'), '---\ntitle: While it was away\ndate: 2026-03-05\n---\n\nNobody was listening.\n');
+    const dir = srv.archiveDir;
+    srv = await startRealServer({ archiveDir: dir, port: srv.port });
+    srv.ours = dir;
+    await authenticateContext(page.context(), srv); // the new link was opened in another window
+    await page.waitForFunction(n => window.__heard > n, heard, { timeout: 20000 });
+    await onPage('While it was away');
+  });
+
+  await check('no script failed', () => equal(errors.join(' | '), '', 'Errors'));
+} catch (e) {
+  console.error(e);
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close();
+  if (srv) { await srv.stop(); if (srv.ours) fs.rmSync(srv.ours, { recursive: true, force: true }); }
+}
+if (finish()) process.exitCode = 1;

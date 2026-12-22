@@ -12,9 +12,12 @@ export const agentName = id => AGENT_NAMES[id] || id;
 export const provLabel = p => ({ book: 'book', human: 'yours', correspondent: 'received' }[p] || agentName(p));
 export const date = iso => (iso ? A.formatDate(iso) : '');
 
+/** This window's name, sent with what it writes, so that it can tell its own changes from others'. */
+export const WINDOW = 'w-' + crypto.randomUUID();
+
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
+  const headers = Object.assign({ 'X-Alexandria-Client': WINDOW }, opts.headers || {});
   const init = { method, headers, signal: opts.signal, keepalive: opts.keepalive, cache: 'no-store' };
   if (body !== undefined && body !== null) {
     if (opts.raw) init.body = body;
