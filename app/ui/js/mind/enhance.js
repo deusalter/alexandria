@@ -547,15 +547,17 @@ function polishDiagramSvg(svg, palette, hostWidth) {
   svg.style.height = 'auto';
   svg.style.display = 'block';
   if (vbW > 0 && Number.isFinite(vbW)) {
+    const isPie = svg.classList.contains('mermaid-pie');
     const minW = Math.round(vbW * 0.85);
-    if (vbW <= hostWidth) {
-      svg.style.width = `${vbW}px`;
+    if (isPie || vbW <= hostWidth) {
+      svg.style.width = `${Math.min(vbW, hostWidth)}px`;
       svg.style.maxWidth = '100%';
-    } else if (minW <= hostWidth) {
+    } else if (minW <= Math.round(hostWidth * 1.1)) {
+      // If it only overflows by under a tenth past 0.85x, fit cleanly instead of scrolling by a few pixels.
       svg.style.width = `${hostWidth}px`;
       svg.style.maxWidth = '100%';
     } else {
-      // Never shrink below 0.85x natural size; let the diagram scroll inside its block instead.
+      // Never shrink wide diagrams below 0.85x natural size; let them scroll inside their block instead.
       svg.style.width = `${minW}px`;
       svg.style.minWidth = `${minW}px`;
       svg.style.maxWidth = 'none';
