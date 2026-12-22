@@ -510,8 +510,12 @@ export const routes = [
       const body = await readJsonBody(req);
       const id = body.id || body.path;
       if (!id) throw httpError(400, 'Template id is required.');
-      const template = await saveTemplate(archiveDir, id, body);
-      sendJson(res, 200, { template });
+      try {
+        sendJson(res, 200, { template: await saveTemplate(archiveDir, id, body) });
+      } catch (err) {
+        if (!err?.conflict) throw err;
+        sendJson(res, 409, { error: err.message, conflict: true, currentRev: err.currentRev, currentContent: err.currentContent });
+      }
     },
   },
   {

@@ -10,10 +10,12 @@ import { isUtf8 } from 'node:buffer';
 import {
   atomicWriteFile,
   contentRevision,
+  copyToTrash,
   ensureDir,
   renameWithRetry,
   safeResolve,
 } from '../fs-atomic.mjs';
+import { parseConflictFilename } from '../sync/names.mjs';
 
 export const TEMPLATE_KINDS = Object.freeze(['note', 'day', 'book', 'chapter']);
 const KIND_SET = new Set(TEMPLATE_KINDS);
@@ -31,6 +33,18 @@ const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const FOR_LINE_RE = /^for[ \t]*:[ \t]*["']?(?:note|day|book|chapter)["']?[ \t]*$/i;
 const DEFAULT_LINE_RE = /^default[ \t]*:[ \t]*["']?(?:true|false|yes|no|1|0)["']?[ \t]*$/i;
 
+/**
+ * The front matter a text opens with, or null. A page may open with a rule and have another further
+ * down: that is front matter only when what lies between reads as properties.
+ */
+function frontMatter(text) {
+  const m = /^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$))/.exec(text);
+  if (!m) return null;
+  const lines = m[2].split(/\r?\n/);
+  const property = /^[^\s:#-][^:]*:([ \t]|$)/;
+  return lines.some(l => property.test(l)) && lines.every(l => !l.trim() || property.test(l) || /^([ \t]|- |#)/.test(l)) ? m : null;
+}
+
 const writeQueues = new Map();
 
 /** One template write at a time per archive, so a check and the write after it cannot interleave. */
@@ -43,7 +57,7 @@ function withTemplateLock(archiveDir, fn) {
 
 function httpError(status, message, extra = {}) {
   const err = new Error(message);
-  err.status = status;
+  err.statusCode = status;
   Object.assign(err, extra);
   return err;
 }
@@ -84,7 +98,7 @@ function sanitizeTemplateFileName(name) {
   if (!clean || RESERVED_WIN_RE.test(clean)) {
     throw httpError(400, 'Template name is required and must be a valid filename.');
   }
-  return clean.slice(0, 100).replace(/[. ]+$/, '');
+  return Array.from(clean).slice(0, 100).join('').replace(/[. ]+$/, ''); // never half an emoji
 }
 
 function normalizeKind(kind, fallback = 'note') {
@@ -107,9 +121,9 @@ function parseTemplateMeta(rawContent, relPath) {
   let kind = fromFolder || 'note';
   let isDefault = false;
 
-  const fmMatch = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
+  const fmMatch = frontMatter(text);
   if (fmMatch) {
-    for (const line of fmMatch[1].split(/\r?\n/)) {
+    for (const line of fmMatch[2].split(/\r?\n/)) {
       const m = /^([A-Za-z0-9_-]+)[ \t]*:[ \t]*(.*)$/.exec(line);
       if (!m) continue;
       const key = m[1].toLowerCase();
@@ -156,6 +170,8 @@ function resolveDateParts(dateInput, now = new Date()) {
   };
 }
 
+const ordinal = n => `${n}${[11, 12, 13].includes(n % 100) ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
+
 function formatDatePattern(pattern, parts) {
   const tokens = {
     YYYY: String(parts.year),
@@ -166,12 +182,14 @@ function formatDatePattern(pattern, parts) {
     M: String(parts.month),
     DD: pad2(parts.day),
     D: String(parts.day),
+    Do: ordinal(parts.day),
     dddd: DAYS_LONG[parts.weekdayIdx],
     ddd: DAYS_SHORT[parts.weekdayIdx],
     HH: pad2(parts.hours),
     mm: pad2(parts.minutes),
   };
-  return pattern.replace(/YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|mm/g, tok => tokens[tok] ?? tok);
+  // Words in [square brackets] are written as they are.
+  return pattern.replace(/\[([^\]]*)\]|YYYY|YY|MMMM|MMM|MM|M|DD|Do|D|dddd|ddd|HH|mm/g, (tok, said) => said ?? tokens[tok] ?? tok);
 }
 
 /**
@@ -184,7 +202,7 @@ export function renderTemplateText(rawContent, vars = {}, { now = new Date() } =
   const eol = body.includes('\r\n') && !/(^|[^\r])\n/.test(body) ? '\r\n' : '\n';
 
   // Strip the template's own front-matter lines only; keep the person's properties untouched.
-  const fmMatch = /^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$))/.exec(body);
+  const fmMatch = frontMatter(body);
   if (fmMatch) {
     const lines = fmMatch[2].split(/\r?\n/);
     const kept = lines.filter(l => !FOR_LINE_RE.test(l) && !DEFAULT_LINE_RE.test(l));
@@ -327,7 +345,7 @@ export async function getTemplate(archiveDir, id) {
 function setDefaultFrontMatter(content, isDefault) {
   const text = content.startsWith('\uFEFF') ? content.slice(1) : content;
   const eol = text.includes('\r\n') && !/(^|[^\r])\n/.test(text) ? '\r\n' : '\n';
-  const fmMatch = /^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$))/.exec(text);
+  const fmMatch = frontMatter(text);
   if (fmMatch) {
     const before = fmMatch[2].split(/\r?\n/);
     const lines = before.filter(l => !DEFAULT_LINE_RE.test(l));
@@ -337,10 +355,10 @@ function setDefaultFrontMatter(content, isDefault) {
     if (lines.some(l => l.trim())) {
       return (content.startsWith('\uFEFF') ? '\uFEFF' : '') + fmMatch[1] + lines.join(eol) + fmMatch[3] + rest;
     }
-    return (content.startsWith('\uFEFF') ? '\uFEFF' : '') + rest;
+    return (content.startsWith('\uFEFF') ? '\uFEFF' : '') + rest.replace(/^\r?\n/, '');
   }
   if (!isDefault) return content;
-  return (content.startsWith('\uFEFF') ? '\uFEFF' : '') + `---${eol}default: true${eol}---${eol}${text}`;
+  return (content.startsWith('\uFEFF') ? '\uFEFF' : '') + `---${eol}default: true${eol}---${eol}${eol}${text}`;
 }
 
 async function clearOtherDefaults(archiveDir, kind, keepRelPath) {
@@ -348,6 +366,7 @@ async function clearOtherDefaults(archiveDir, kind, keepRelPath) {
   const root = templatesRoot(archiveDir);
   for (const t of templates) {
     if (!t.isDefault || t.path === keepRelPath) continue;
+    if (parseConflictFilename(t.path, templates.map(x => path.posix.basename(x.path)))) continue;
     const abs = safeResolve(root, t.path);
     // A file that is not UTF-8 would not survive being written back.
     if (!isUtf8(await fs.readFile(abs))) continue;
@@ -412,24 +431,28 @@ async function saveTemplateUnlocked(
     throw err;
   }
   const curRev = contentRevision(curBuf);
-  if (expectedRev !== null && expectedRev !== undefined && expectedRev !== curRev) {
-    throw httpError(409, 'Template changed elsewhere.', { conflict: true, currentRev: curRev });
-  }
+  const changed = () =>
+    httpError(409, 'Template changed elsewhere.', { conflict: true, currentRev: curRev, currentContent: curBuf.toString('utf8') });
+  if (expectedRev !== null && expectedRev !== undefined && expectedRev !== curRev) throw changed();
   if (
     expectedMtimeMs !== null &&
     expectedMtimeMs !== undefined &&
     Math.abs(Math.round(curStat.mtimeMs) - Math.round(Number(expectedMtimeMs))) > 2
   ) {
-    throw httpError(409, 'Template changed elsewhere.', { conflict: true, currentRev: curRev });
+    throw changed();
   }
 
-  if (content === undefined && !isUtf8(curBuf)) {
-    throw httpError(409, 'This template is not UTF-8 text, so it was left as it is.');
+  // What was read of a file that is not UTF-8 has lost letters: writing it back would lose them for good.
+  if ((content !== undefined || typeof isDefault === 'boolean') && !isUtf8(curBuf)) {
+    throw httpError(422, 'This template is not UTF-8 text, so it was left as it is.');
   }
   let next = content !== undefined ? content : curBuf.toString('utf8');
   if (typeof isDefault === 'boolean') {
     next = setDefaultFrontMatter(next, isDefault);
   }
+  // Writing over words nobody said they had read: what stood there is kept in the trash.
+  const seen = (expectedRev ?? null) !== null || (expectedMtimeMs ?? null) !== null;
+  if (!seen && content !== undefined && next !== curBuf.toString('utf8')) await copyToTrash(archiveDir, abs);
   await atomicWriteFile(abs, next, 'utf8');
   const updated = await getTemplate(archiveDir, relPath);
   if (updated.isDefault) await clearOtherDefaults(archiveDir, updated.kind, relPath);

@@ -112,7 +112,7 @@ try {
     // Optimistic concurrency conflict check
     await assert.rejects(
       () => saveTemplate(tmpDir, t2.id, { content: 'bad', expectedRev: 'stale-rev' }),
-      err => err && err.status === 409 && err.conflict === true,
+      err => err && err.statusCode === 409 && err.conflict === true,
     );
 
     const saved = await saveTemplate(tmpDir, t2.id, {
@@ -134,7 +134,7 @@ try {
     const trashAbs = path.join(tmpDir, trashed.trashedTo);
     const trashText = await fs.readFile(trashAbs, 'utf8');
     assert.ok(trashText.includes('# {{title}}'));
-    await assert.rejects(() => getTemplate(tmpDir, t1.id), err => err && err.status === 404);
+    await assert.rejects(() => getTemplate(tmpDir, t1.id), err => err && err.statusCode === 404);
   });
 
   await check('an ordinary page becomes a template without losing its own properties or headings', async () => {
@@ -162,13 +162,13 @@ try {
       createTemplate(dir, { name: 'Same', content: 'second' }),
     ]);
     assert.deepEqual(both.map(r => r.status), ['fulfilled', 'rejected']);
-    assert.equal(both[1].reason.status, 409);
+    assert.equal(both[1].reason.statusCode, 409);
     assert.equal((await getTemplate(dir, 'note/Same.md')).content, 'first');
-    await assert.rejects(() => saveTemplate(dir, 'note/Same.md', { content: null }), err => err.status === 400);
+    await assert.rejects(() => saveTemplate(dir, 'note/Same.md', { content: null }), err => err.statusCode === 400);
 
     const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
     await fs.writeFile(path.join(dir, 'templates', 'note', 'Old.md'), latin1);
-    await assert.rejects(() => saveTemplate(dir, 'note/Old.md', { isDefault: true }), err => err.status === 409);
+    await assert.rejects(() => saveTemplate(dir, 'note/Old.md', { isDefault: true }), err => err.statusCode === 409);
     assert.deepEqual(await fs.readFile(path.join(dir, 'templates', 'note', 'Old.md')), latin1);
   });
 
@@ -180,10 +180,30 @@ try {
     assert.ok(history.versions.length >= 1, 'no earlier version of the template was kept');
   });
 
+  await check('rules, blank first lines, unseen words and dates', async () => {
+    const dir = path.join(tmpDir, 'edges');
+    const ruled = '---\n\nMorning thoughts\n\n---\n\nAfter\n';
+    await createTemplate(dir, { name: 'Ruled', content: ruled });
+    const chosen = await saveTemplate(dir, 'note/Ruled.md', { isDefault: true });
+    assert.equal(chosen.content, '---\ndefault: true\n---\n\n' + ruled, 'the line lands above the page, not inside it');
+    assert.equal(renderTemplateText(chosen.content).text, ruled);
+
+    const lead = await createTemplate(dir, { name: 'Lead', content: '\n# Lead\n', isDefault: true });
+    assert.equal(renderTemplateText(lead.content).text, '\n# Lead\n');
+    assert.equal((await saveTemplate(dir, lead.id, { isDefault: false })).content, '\n# Lead\n');
+
+    await saveTemplate(dir, lead.id, { content: 'over it, unread\n' });
+    const kept = await Promise.all((await fs.readdir(path.join(dir, '.trash'))).map(f => fs.readFile(path.join(dir, '.trash', f), 'utf8')));
+    assert.ok(kept.includes('\n# Lead\n'), 'what stood there was not kept');
+
+    const when = renderTemplateText('{{date:Do [of] MMMM}}', { date: '2026-12-22' }).text;
+    assert.equal(when, '22nd of December');
+  });
+
   await check('path traversal and invalid kinds are rejected', async () => {
-    await assert.rejects(() => getTemplate(tmpDir, '../state.json'), err => err && err.status === 400);
-    await assert.rejects(() => getTemplate(tmpDir, 'note/../../secret.md'), err => err && err.status === 400);
-    await assert.rejects(() => createTemplate(tmpDir, { name: 'Bad', kind: 'invalid', content: '' }), err => err && err.status === 400);
+    await assert.rejects(() => getTemplate(tmpDir, '../state.json'), err => err && err.statusCode === 400);
+    await assert.rejects(() => getTemplate(tmpDir, 'note/../../secret.md'), err => err && err.statusCode === 400);
+    await assert.rejects(() => createTemplate(tmpDir, { name: 'Bad', kind: 'invalid', content: '' }), err => err && err.statusCode === 400);
   });
 
   await check('HTTP /api/templates endpoints work end-to-end', async () => {
@@ -217,6 +237,24 @@ try {
     });
     assert.equal(rendered.status, 200);
     assert.equal(rendered.data.text, '# Moby-Dick by Herman Melville\n\nStarted 2026-05-01.\n');
+
+    // What is refused over HTTP says why, and a stale save says what is there now.
+    const again = await req('POST', '/api/templates', { name: 'Book Log', kind: 'book', content: 'x' });
+    assert.equal(again.status, 409);
+    assert.equal((await req('GET', '/api/templates/file?id=note/zz.md')).status, 404);
+    assert.equal((await req('POST', '/api/templates', { name: 'Bad', kind: 'nope' })).status, 400);
+    const stale = await req('PUT', '/api/templates/file', { id: 'book/Book Log.md', content: 'y', expectedRev: 'stale' });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.data.conflict, true);
+    assert.ok(stale.data.currentRev && stale.data.currentContent.includes('{{book}}'));
+
+    const oldFile = path.join(tmpDir, 'templates', 'note', 'Cafe.md');
+    await fs.mkdir(path.dirname(oldFile), { recursive: true });
+    await fs.writeFile(oldFile, Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    const read = (await req('GET', '/api/templates/file?id=note/Cafe.md')).data.template;
+    const lossy = await req('PUT', '/api/templates/file', { id: read.id, content: read.content + 'more\n', expectedRev: read.rev });
+    assert.equal(lossy.status, 422);
+    assert.deepEqual([...await fs.readFile(oldFile)], [0x63, 0x61, 0x66, 0xe9, 0x0a]);
 
     const del = await req('DELETE', `/api/templates/file?id=${encodeURIComponent(created.data.template.id)}`);
     assert.equal(del.status, 200);
