@@ -18,7 +18,7 @@ const last = p => p.split(/[\\/]/).filter(Boolean).pop();
 const here = () => state.route.surface === 'human-memory' && state.route.arg === 'movein';
 
 /* path: where the vault is. Then folders, totals, skipped and odd (what is in it, what stays behind, what only Obsidian can show),
-   to (what you chose, by folder), may (whether agents may read what comes), open (folders whose folders show). Then run: { done, total, folder, ctrl }, and in the end the report. */
+   to (what you chose, by folder), may (whether agents may read it, by folder: none until you say so), all (reasons told in full), open (folders whose folders show). Then run: { done, total, folder, ctrl }, and in the end the report. */
 let S = null;
 const again = () => here() && redraw();
 
@@ -92,10 +92,15 @@ async function look(box) {
       skipped: got.skipped || [],
       odd: got.notUnderstood || [],
       to: new Map(),
-      may: false,
+      may: new Map(),
+      all: new Set(),
       open: new Set(['']),
     });
     for (const f of got.folders) if (f.suggest && f.suggest !== chosen(at.to, f.path, 'notes')) at.to.set(f.path, f.suggest);
+    // A folder that goes somewhere else than the one it is in is in sight from the start.
+    for (const f of got.folders)
+      if (f.path && chosen(at.to, f.path, 'notes') !== chosen(at.to, up(f.path), 'notes'))
+        for (let p = up(f.path); p; p = up(p)) at.open.add(p);
   } catch (e) {
     at.error = e.message;
   }
@@ -111,6 +116,7 @@ function chosen(map, path, otherwise) {
   return otherwise;
 }
 const goesTo = p => chosen(S.to, p, 'notes');
+const mayRead = p => chosen(S.may, p, false);
 
 function table(page) {
   const kids = new Map();
@@ -139,7 +145,7 @@ function table(page) {
     for (const x of S.skipped) add(plain(x.why), x.path);
     const part = (title, groups) =>
       groups.length
-        ? [h('h2', null, title), h('dl', null, groups.flatMap(([reason, names]) => [h('dt', null, reason), h('dd', null, names.slice(0, MANY).join(', ') + (names.length > MANY ? ` and ${num(names.length - MANY)} more` : ''))]))]
+        ? [h('h2', null, title), h('dl', null, groups.flatMap(([reason, names]) => [h('dt', null, reason), h('dd', null, S.all.has(reason) ? names.join(', ') : names.slice(0, MANY).join(', '), names.length > MANY && !S.all.has(reason) ? [' ', b(`and ${num(names.length - MANY)} more`, () => (S.all.add(reason), behind()), 'mv-all')] : null)]))]
         : [];
     stays.replaceChildren(
       ...part('Stays behind', [...why]),
@@ -147,6 +153,21 @@ function table(page) {
     );
   }
 
+  const may = (f, on, label, said) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'mbt mv-may',
+        role: 'checkbox',
+        'aria-checked': String(on),
+        'aria-label': label,
+        'data-key': 'may|' + (said ? '*' : f.path),
+        onclick: () => set(S.may, f, on !== true),
+      },
+      said,
+      h('i', { class: 'md-box', 'aria-hidden': 'true' }),
+    );
   function row(f) {
     const to = goesTo(f.path),
       inside = kids.has(f.path),
@@ -200,31 +221,31 @@ function table(page) {
       h('span', { class: 'mv-n', role: 'cell' }, count(f.notes, 'note', 'notes')),
       h('span', { class: 'mv-n', role: 'cell' }, status),
       h('span', { role: 'cell' }, where),
+      h('span', { role: 'cell' }, to === 'exclude' ? null : may(f, mayRead(f.path), `Agents may read ${name}`)),
     );
   }
   function draw() {
     const at = list.scrollTop,
       key = document.activeElement?.dataset?.key;
-    list.replaceChildren(...S.folders.filter(shown).map(row));
+    const come = S.folders.filter(f => goesTo(f.path) !== 'exclude'),
+      read = come.filter(f => mayRead(f.path)).length;
+    list.replaceChildren(
+      may({ path: '' }, read ? (read === come.length ? true : 'mixed') : false, 'Agents may read all of it', 'Agents may read'),
+      ...S.folders.filter(shown).map(row),
+    );
     list.scrollTop = at;
     behind();
     if (key) [...list.querySelectorAll('[data-key]')].find(x => x.dataset.key === key)?.focus({ preventScroll: true });
     const going = S.folders.filter(f => goesTo(f.path) !== 'exclude'),
       sum = k => going.reduce((n, f) => n + own(f, k), 0),
       fresh = sum('new') + sum('changed') + sum('conflict'),
-      nothing = !fresh && !S.touched && !S.may,
+      nothing = !fresh && !S.touched,
       all = [count(sum('notes'), 'note', 'notes'), count(sum('attachments'), 'other file', 'other files')].filter(Boolean).join(' and ');
     foot.replaceChildren(
       h(
         'span',
         null,
         !fresh && all ? `${all}, all here already` : sum('same') ? `${all}, ${num(fresh)} new or changed` : all,
-      ),
-      h(
-        'button',
-        { type: 'button', class: 'mbt mv-may', role: 'checkbox', 'aria-checked': String(S.may), 'data-key': 'may', onclick: () => ((S.may = !S.may), draw(), foot.querySelector('.mv-may').focus()) },
-        h('i', { class: 'md-box', 'aria-hidden': 'true' }),
-        'Agents may read them',
       ),
       b('Cancel', backOut),
       nothing ? b('Open them', () => ((S = null), go(HOME)), 'main big') : b('Copy them in', copy, 'main big', { disabled: !going.length }),
@@ -247,7 +268,7 @@ function copy() {
     '/api/notes/import/obsidian/run?stream=1',
     {
       vaultPath: S.path,
-      folders: ['', ...[...S.to.keys()].filter(Boolean)].map(path => ({ path, action: goesTo(path), allowAgents: S.may })),
+      folders: [...new Set(['', ...S.to.keys(), ...S.may.keys()])].map(path => ({ path, action: goesTo(path), allowAgents: mayRead(path) })),
     },
     {
       ctrl: run.ctrl,

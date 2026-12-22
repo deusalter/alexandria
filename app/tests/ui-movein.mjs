@@ -19,6 +19,8 @@ const files = {
   'Tides/Charts/Neap tide.md': 'Low water.\n',
   'Tides/Charts/Old/Shoals.md': 'A shoal.\n',
   '.obsidian/app.json': '{}',
+  'Board.canvas': '{"nodes":[],"edges":[]}',
+  ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Tools/script ${i}.js`, 'x()'])),
   'Work/Payroll.md': 'Not for here.\n',
   'Days/2026-03-01.md': 'Rain all day.\n',
   'Days/2026-03-02.md': 'Sun.\n',
@@ -80,16 +82,25 @@ try {
     must(/^5 notes/.test(await page.textContent('.mv-foot span')), 'still counted');
     const stays = await page.innerText('.mv-stays');
     must(/You leave it out\s+Work/.test(stays), stays);
+    must(/Only Obsidian can show it\s+Board\.canvas/.test(stays), 'a canvas is not named: ' + stays);
+    must(!/script 29\.js/.test(stays) || !/script 3\.js/.test(stays), 'all are told at once');
+    await page.click('.mv-all');
+    must((await page.innerText('.mv-stays')).split('.js').length > 30, 'not every one that stays behind is named');
     must(/Obsidian configuration folder\s+\.obsidian/.test(stays), 'what stays behind and why is not said before the copy: ' + stays);
   });
 
-  await runner.check('agents may not read them unless you say so', async () => {
-    const may = page.locator('.mv-may');
-    must((await may.getAttribute('aria-checked')) === 'false', 'it is on before you chose');
-    await may.click();
-    must((await may.getAttribute('aria-checked')) === 'true', 'it does not turn on');
+  await runner.check('agents may read a folder only when you say so, one by one or all', async () => {
+    const boxes = () => page.locator('.mv-may').evaluateAll(all => all.map(x => x.getAttribute('aria-checked')));
+    must((await boxes()).every(x => x === 'false'), 'one is on before you chose');
+    await page.locator('.mv-may').first().click();
+    must((await boxes()).every(x => x === 'true'), 'all of them do not turn on');
     await page.keyboard.press('Space');
-    must((await may.getAttribute('aria-checked')) === 'false', 'it does not turn off by keyboard');
+    must((await boxes()).every(x => x === 'false'), 'they do not turn off by keyboard');
+    await row('Days').locator('.mv-may').click();
+    must((await boxes())[0] === 'mixed' && (await row('Days').locator('.mv-may').getAttribute('aria-checked')) === 'true', 'one alone does not turn on');
+    must((await row('Tides').locator('.mv-may').getAttribute('aria-checked')) === 'false', 'another turned on with it');
+    await row('Tides/Charts').locator('.mv-may').click();
+    must((await row('Work').locator('.mv-may').count()) === 0, 'it asks about what stays behind');
   });
 
   await runner.check('the copy is made, the notes open, and the vault is as it was', async () => {
@@ -104,7 +115,7 @@ try {
       'what was left out came too',
     );
     const now = await fetch(`${srv.baseUrl}/api/notes/list?folder=Tides`, { headers: srv.headers }).then(r => r.json());
-    must(now.notes.length && now.notes.every(n => n.allowAgents === false), 'agents may read what you did not allow');
+    must(now.notes.length === 3 && now.notes.every(n => n.allowAgents === n.path.includes('/Charts/')), 'agents may read other notes than you allowed: ' + JSON.stringify(now.notes.map(n => [n.path, n.allowAgents])));
     await page.click('text=Open them');
     await page.click('.nt-col >> text=Tides');
     await page.click('.fp-row >> text=Spring tide');
