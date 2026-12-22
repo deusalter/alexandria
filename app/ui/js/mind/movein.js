@@ -7,7 +7,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 import { enc, forget, HOME } from './folders.js';
-import { openMenu } from './menu.js';
+import { openMenu } from '../menu.js';
 
 const MANY = 6; // names given for one reason
 const TO = { notes: 'Notes', daybook: 'Your days', manuscript: 'Studio', sources: 'Library', exclude: 'Leave out' };
