@@ -54,50 +54,63 @@ function parseClaimsJson(raw) {
   return { claims, noneReason };
 }
 
+function isYourOwnRef(ref) {
+  if (typeof ref !== 'string') return false;
+  const r = ref.trim();
+  return (
+    r.startsWith('a-') ||
+    r.startsWith('note:') ||
+    r.startsWith('note-folder:') ||
+    r.startsWith('h-') ||
+    r.startsWith('ms-')
+  );
+}
+
 /**
  * Enrich evidence items with a human-readable `title` (book/chapter title or date)
+ * and `yours: true|false` (whether the quoted words are the person's own rather than a book's)
  * so Agents' memory cards always know what to print under a quote.
  */
 export async function enrichMemoryEvidenceTitles(archiveDir, items) {
   if (!Array.isArray(items) || items.length === 0) return items;
-  const needsLookup = items.some(
+  const needsTitleLookup = items.some(
     (it) => Array.isArray(it.evidence) && it.evidence.some((ev) => ev && ev.ref && !ev.title)
   );
-  if (!needsLookup) return items;
 
-  const archive = await loadArchive(archiveDir);
   const titleByRef = new Map();
-
-  const workById = new Map(archive.works.map((w) => [w.id, w]));
-  for (const w of archive.works) {
-    titleByRef.set(w.id, w.title || w.id);
-    for (const p of w.passages || []) {
-      titleByRef.set(p.id, `${w.title || w.id}${p.loc ? ` · ${p.loc}` : ''}`);
+  if (needsTitleLookup) {
+    const archive = await loadArchive(archiveDir);
+    const workById = new Map(archive.works.map((w) => [w.id, w]));
+    for (const w of archive.works) {
+      titleByRef.set(w.id, w.title || w.id);
+      for (const p of w.passages || []) {
+        titleByRef.set(p.id, `${w.title || w.id}${p.loc ? ` · ${p.loc}` : ''}`);
+      }
     }
-  }
-  for (const t of archive.texts) {
-    const wTitle = workById.get(t.workId)?.title || t.workId;
-    const chTitle = t.title ? `${wTitle} · ${t.title}` : wTitle;
-    titleByRef.set(t.id, chTitle);
-    for (const b of t.blocks || []) {
-      titleByRef.set(b.id, chTitle);
+    for (const t of archive.texts) {
+      const wTitle = workById.get(t.workId)?.title || t.workId;
+      const chTitle = t.title ? `${wTitle} · ${t.title}` : wTitle;
+      titleByRef.set(t.id, chTitle);
+      for (const b of t.blocks || []) {
+        titleByRef.set(b.id, chTitle);
+      }
+      for (const fn of t.footnotes || []) {
+        titleByRef.set(fn.id, chTitle);
+      }
     }
-    for (const fn of t.footnotes || []) {
-      titleByRef.set(fn.id, chTitle);
+    for (const ms of archive.manuscripts) {
+      titleByRef.set(ms.id, ms.title || ms.id);
+      for (const ch of ms.chapters || []) {
+        titleByRef.set(ch.id, `${ms.title || ms.id} · ${ch.title || ch.id}`);
+      }
     }
-  }
-  for (const ms of archive.manuscripts) {
-    titleByRef.set(ms.id, ms.title || ms.id);
-    for (const ch of ms.chapters || []) {
-      titleByRef.set(ch.id, `${ms.title || ms.id} · ${ch.title || ch.id}`);
+    for (const a of archive.annotations) {
+      const targetTitle = titleByRef.get(a.target) || titleByRef.get(a.textId) || titleByRef.get(a.workId);
+      titleByRef.set(a.id, a.date ? `${a.date}${targetTitle ? ` · ${targetTitle}` : ''}` : (targetTitle || a.id));
     }
-  }
-  for (const a of archive.annotations) {
-    const targetTitle = titleByRef.get(a.target) || titleByRef.get(a.textId) || titleByRef.get(a.workId);
-    titleByRef.set(a.id, a.date ? `${a.date}${targetTitle ? ` · ${targetTitle}` : ''}` : (targetTitle || a.id));
-  }
-  for (const m of archive.memories) {
-    titleByRef.set(m.id, m.date ? `${m.date} · ${m.title || ''}`.trim() : (m.title || m.id));
+    for (const m of archive.memories) {
+      titleByRef.set(m.id, m.date ? `${m.date} · ${m.title || ''}`.trim() : (m.title || m.id));
+    }
   }
 
   return items.map((item) => {
@@ -105,9 +118,14 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
     return {
       ...item,
       evidence: item.evidence.map((ev) => {
-        if (!ev || ev.title || !ev.ref) return ev;
-        const found = titleByRef.get(ev.ref) || titleByRef.get(ev.ref.split(/[:#]/)[0]);
-        return found ? { ...ev, title: found } : ev;
+        if (!ev || !ev.ref) return ev;
+        const found = ev.title || titleByRef.get(ev.ref) || titleByRef.get(ev.ref.split(/[:#]/)[0]);
+        const yours = typeof ev.yours === 'boolean' ? ev.yours : isYourOwnRef(ev.ref);
+        return {
+          ...ev,
+          ...(found ? { title: found } : {}),
+          yours,
+        };
       }),
     };
   });

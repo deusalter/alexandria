@@ -163,6 +163,24 @@ async function main() {
       const created = (await addResp.json()).item;
       assert.equal(created.agent, 'claude');
       assert.equal(created.evidence[0].title, 'Sea Log · Chapter 1');
+      assert.equal(created.evidence[0].yours, false, 'Book passage evidence must have yours: false');
+
+      // Evidence referencing a person's own note/draft/memory must have yours: true
+      const ownAdd = await fetch(`${base}/api/agent-memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agent: 'claude',
+          claim: 'You draft short openings.',
+          about: 'you',
+          sure: 0.7,
+          evidence: [{ ref: 'a-001', quote: 'dawn water scenes', for: true }],
+        }),
+      });
+      assert.equal(ownAdd.status, 201);
+      const ownItem = (await ownAdd.json()).item;
+      assert.equal(ownItem.evidence[0].yours, true, 'Note evidence must have yours: true');
+      await fetch(`${base}/api/agent-memory/${ownItem.id}`, { method: 'DELETE' });
 
       // List via GET /api/agent-memory
       const listResp = await fetch(`${base}/api/agent-memory`);
@@ -425,6 +443,43 @@ async function main() {
         const blockedCrux = await fetch(`${base}/api/conversations/s-01/crux`, { method: 'POST' });
         assert.equal(blockedCrux.status, 403);
         await fetch(`${base}/api/privacy/exclusions?ref=w-sea-log`, { method: 'DELETE' });
+
+        // DELETE /api/conversations/:id moves to trash; GET returns 404; POST /api/conversations/restore brings it back
+        const delConv = await fetch(`${base}/api/conversations/s-01`, { method: 'DELETE' });
+        assert.equal(delConv.status, 200);
+        assert.equal((await delConv.json()).trashed.id, 's-01');
+        assert.equal((await fetch(`${base}/api/conversations/s-01`)).status, 404);
+
+        const restoreConv = await fetch(`${base}/api/conversations/restore`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: 's-01' }),
+        });
+        assert.equal(restoreConv.status, 200);
+        const restoredConv = (await restoreConv.json()).conversation;
+        assert.equal(restoredConv.id, 's-01');
+        assert.equal(restoredConv.turns.length, 5);
+
+        // DELETE while streaming must return 409
+        let releaseStream;
+        const streamGate = new Promise((resolve) => { releaseStream = resolve; });
+        let streamStartedResolve;
+        const streamStarted = new Promise((resolve) => { streamStartedResolve = resolve; });
+        setConversationRunner(async ({ onDelta }) => {
+          streamStartedResolve();
+          await streamGate;
+          onDelta('Finished streaming reply.');
+        });
+        const inFlight = fetch(`${base}/api/conversations/s-01/turns`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agent: 'claude', prompt: 'Streaming now.' }),
+        });
+        await streamStarted;
+        const delBusy = await fetch(`${base}/api/conversations/s-01`, { method: 'DELETE' });
+        assert.equal(delBusy.status, 409, 'Deleting a conversation while streaming must return 409');
+        releaseStream();
+        await (await inFlight).text();
       } finally {
         resetConversationRunner();
       }
