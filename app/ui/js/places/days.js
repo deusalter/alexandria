@@ -12,6 +12,7 @@ import { changes, forks, together, words } from '../two.js';
 
 const WEEK = 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ');
 const dayOf = v => (v.source === 'snapshot' ? v.day : iso(new Date(v.at)));
+const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)?/; // the lines at the top of a day's file, as the server has them
 const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with
 
 export function mount(main, route, ctx) {
@@ -118,7 +119,7 @@ export function mount(main, route, ctx) {
     if (!m || !isYours(m)) return null;
     const at = '/api/memory/' + encodeURIComponent(id);
     return {
-      was: async () => { const { body } = await api('GET', at); await unchanged(); if (!open.currentText.endsWith(body)) throw Object.assign(new Error('changed'), { status: 409 }); return body; },
+      was: async () => { const { body } = await api('GET', at); await unchanged(); if (open.currentText.replace(HEAD, '') !== body) throw Object.assign(new Error('changed'), { status: 409 }); return body; },
       put: (body, was) => api('PUT', at, { body, was }),
     };
   }
@@ -146,8 +147,8 @@ export function mount(main, route, ctx) {
       const no = press('Keep them', () => { box.replaceWith(ask); ask.focus(); });
       const box = h('div', { class: 'dy-ask', role: 'group', 'aria-label': 'Forget these days' }, h('p', null, 'Every earlier day of this page goes, for good.' + (all.currentExists ? ' The page itself stays.' : '') + ' This cannot be undone.'),
         press('Forget them', () => act(async () => {
-          await api('POST', '/api/history/forget', { path });
-          toast('Forgotten.'); kept.clear(); taken.clear(); open = null; await read();
+          const { unreadableDays } = await api('POST', '/api/history/forget', { path });
+          toast(unreadableDays ? 'Forgotten, except in a day that cannot be read.' : 'Forgotten.', 5000); kept.clear(); taken.clear(); open = null; await read();
         })), no);
       ask.replaceWith(box); no.focus();
       box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); no.click(); } });
@@ -160,6 +161,11 @@ export function mount(main, route, ctx) {
     catch (e) { if (!gone) empty('It could not be read', press('Try again', () => { page.replaceChildren(head, tops, scroll, side); read(); }, 'main big')); return; }
     if (gone) return;
     path = all.path; yours = writer();
+    if (all.domain === 'memory' && yours && asked.includes('/')) { // two files of one day may go by the same id: only the one it leads to is written from here
+      const leads = await api('GET', '/api/history/page?ref=' + encodeURIComponent(decodeURIComponent(all.openRoute.split('/')[1]))).catch(() => null);
+      if (gone) return;
+      if (leads?.path !== path) yours = null;
+    }
     list = changes(all);
     if (!list.length) return empty('No earlier days yet', h('a', { class: 'mbt main big', href: home() }, all.currentExists ? 'Back to the page' : 'Notes'));
     const first = list.find(v => v.id === want) || list[0];

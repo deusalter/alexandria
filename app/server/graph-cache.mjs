@@ -10,6 +10,7 @@ import {
   buildRealGraph,
   extractChapterTerms,
   applySeedRotation,
+  formatSharedWordsWhy,
 } from './graph-real.mjs';
 
 const TERMS_BATCH_SIZE = 48;
@@ -18,7 +19,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 8;
+const GRAPH_CACHE_VERSION = 9;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -542,12 +543,11 @@ function computeRelationsFromDb(idx, works, texts, syncInfo) {
     byChap.set(c.hi, cbCount + 1);
 
     const shownWords = c.words.slice(0, 5).map((x) => x[0]);
-    const totalWords = c.words.length;
     const kind = wpCount === 0 ? 'bridges' : 'echoes';
     const weight = wpCount === 0
       ? Math.min(0.95, Math.max(0.55, 0.48 + c.dot * 2.2))
       : Math.min(0.75, Math.max(0.38, 0.32 + c.dot * 2.0));
-    const why = `Shared distinctive vocabulary (${totalWords} terms): ${shownWords.join(', ')}`;
+    const why = formatSharedWordsWhy(shownWords);
     links.push({
       fromId: texts[c.lo].id,
       toId: texts[c.hi].id,
@@ -822,7 +822,7 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
           targetId: targetIds[c.ti],
           weight: Math.round(weight * 1000) / 1000,
           terms: shown,
-          why: `Shares distinctive terms (${c.words.length}): ${shown.join(', ')}`,
+          why: formatSharedWordsWhy(shown),
         });
       }
     }
@@ -1617,7 +1617,7 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
       rawLinks.push({
         id: `rel:${lnk.fromId}:${lnk.toId}`,
         kind: lnk.kind || 'echoes',
-        why: lnk.why || 'Shared distinctive vocabulary',
+        why: lnk.why || 'Both use similar words.',
         provenance: 'book',
         discovery: false,
         priority: 1,
@@ -1802,7 +1802,7 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
       rawLinks.push({
         id: `nterm:${ntl.noteId}:${ntl.targetId}`,
         kind: 'echoes',
-        why: ntl.why || 'Shared distinctive terms',
+        why: ntl.why || 'Both use similar words.',
         provenance: 'human',
         discovery: false,
         priority: 2,
