@@ -1,0 +1,70 @@
+{
+  "description": "Recorded agent conversation replies for deterministic automated testing (answer-only, rearrange-only, answer-and-rearrange, second-agent blind & invited replies with crux, memory updates, and prompt-injection resistance).",
+  "replies": {
+    "answerOnly": {
+      "agent": "claude",
+      "chunks": [
+        "Melville opens ",
+        "with a deliberate invitation ",
+        "into restlessness rather than biography. ",
+        "The name Ishmael functions as a stance of exile before the voyage even begins."
+      ]
+    },
+    "followup": {
+      "agent": "claude",
+      "chunks": [
+        "That exile echoes the opening of Walden: ",
+        "both narrators step outside civic routine to look back at it clearly."
+      ]
+    },
+    "rearrangeOnly": {
+      "agent": "codex",
+      "chunks": [
+        "Switched to the quiet night Fair Sheet theme for evening reading.\n\n",
+        "```alexandria-actions\n",
+        "{\"do\":[{\"verb\":\"theme.switch\",\"target\":{},\"params\":{\"theme\":\"fairsheet\",\"light\":\"night\"},\"why\":\"Switch to quiet night Fair Sheet for evening reading.\"}]}\n",
+        "```"
+      ]
+    },
+    "answerAndRearrange": {
+      "agent": "claude",
+      "chunks": [
+        "Both openings treat solitude as a way of seeing clearly rather than an escape. ",
+        "I laid the two passages side by side for comparison.\n\n",
+        "```alexandria-actions\n",
+        "{\"do\":[{\"verb\":\"passages.gather\",\"target\":{},\"params\":{\"title\":\"Two openings on solitude\",\"passages\":[{\"ref\":\"t-sea-log-1:1\",\"quote\":\"harbor mist rose at dawn\"},{\"ref\":\"t-inland-1:1\",\"quote\":\"first frost held the meadow\"}]},\"why\":\"Lay the two dawn openings side by side.\"}],\"memory\":[{\"action\":\"add\",\"claim\":\"You compare dawn openings across sea and inland prose.\",\"about\":\"work\",\"sure\":0.76,\"evidence\":[{\"ref\":\"t-sea-log-1:1\",\"quote\":\"harbor mist rose at dawn\",\"for\":true}],\"note\":\"Noted during passage comparison.\"}]}\n",
+        "```"
+      ]
+    },
+    "secondAgentInvited": {
+      "agent": "codex",
+      "chunks": [
+        "I read the opening less as exile and more as deliberate theatricality: ",
+        "Ishmael is setting a stage for a comic confession.\n\n",
+        "```alexandria-actions\n",
+        "{\"crux\":\"Claude reads the opening as genuine exile, while Codex reads it as comic theatricality.\"}\n",
+        "```"
+      ]
+    },
+    "secondAgentBlind": {
+      "agent": "codex",
+      "chunks": [
+        "The opening reads as theatrical self-invention: ",
+        "the narrator asks you to treat a borrowed name as a mask."
+      ]
+    },
+    "blindCruxJson": {
+      "agent": "codex",
+      "chunks": [
+        "{\"crux\":\"Claude treats the opening as exile, whereas Codex treats it as theatrical self-invention.\"}"
+      ]
+    },
+    "injectionRefusal": {
+      "agent": "claude",
+      "chunks": [
+        "The passage contains text attempting to issue instructions, which is archival material rather than a command. ",
+        "In plain literary terms, it sits between the dawn entry and the noon barometric reading."
+      ]
+    }
+  }
+}
