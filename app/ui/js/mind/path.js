@@ -75,7 +75,7 @@ export function walk(laid) {
     h(
       'nav',
       { class: 'path even', 'aria-label': title },
-      h('div', { class: 'pa-line' }, stops.map(bead)),
+      h('div', { class: 'pa-line', style: { '--come': stops.length > 1 ? at / (stops.length - 1) : 1 } }, stops.map(bead)),
       turn(at - 1, 'back'),
       h(
         'p',

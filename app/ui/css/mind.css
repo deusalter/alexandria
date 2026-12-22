@@ -571,7 +571,9 @@ html .mind.gathered .ga-table[data-agent] p { text-decoration: none; }
 .path { position: absolute; left: 0; right: 0; bottom: 0; z-index: 24; box-sizing: border-box; min-height: calc(104 * var(--u)); display: grid; grid-template: auto 1fr / minmax(0, 1fr) minmax(0, calc(640 * var(--u))) minmax(0, 1fr); align-items: center; gap: 0 var(--s-5); padding: calc(4 * var(--u)) var(--s-6) var(--s-3); background: var(--ground); color: var(--ground-ink); --soft: var(--ground-soft); }
 .pa-line { grid-column: 1 / -1; position: relative; display: flex; justify-content: space-between; align-items: center; height: calc(28 * var(--u)); margin: 0 calc(-1 * var(--s-6)); padding: 0 var(--s-6); }
 .pa-line::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px dotted currentColor; opacity: .5; }
-.pa-bead { --bead: color-mix(in oklab, var(--cloth, currentColor) 72%, currentColor); position: relative; width: calc(28 * var(--u)); height: 100%; padding: 0; background: none; border: 0; }
+/* As far as you have come it is whole. */
+.pa-line::after { content: ""; position: absolute; left: 0; top: 50%; width: calc(var(--s-6) + 14 * var(--u) + (100% - 2 * var(--s-6) - 28 * var(--u)) * var(--come, 0)); border-top: 2px solid color-mix(in srgb, currentColor 60%, var(--ground)); }
+.pa-bead { z-index: 1; --bead: color-mix(in oklab, var(--cloth, currentColor) 72%, currentColor); position: relative; width: calc(28 * var(--u)); height: 100%; padding: 0; background: none; border: 0; }
 .pa-bead::before { content: ""; position: absolute; left: 50%; top: 50%; box-sizing: border-box; width: calc(10 * var(--u)); aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%); background: var(--ground); border: 2px solid var(--bead); }
 .pa-bead.been::before { background: var(--bead); }
 .pa-bead.on::before { width: calc(17 * var(--u)); background: var(--bead); box-shadow: 0 0 0 3px var(--ground), 0 0 0 4px var(--bead); }
@@ -583,7 +585,8 @@ html .mind.gathered .ga-table[data-agent] p { text-decoration: none; }
 button.pa-turn:hover .pa-to { text-decoration: underline; text-underline-offset: 4px; }
 html .path .pa-why.mk-agent[data-agent] { justify-self: center; margin: 0; padding: var(--s-2) var(--s-5); font-size: var(--t-3); text-align: start; text-wrap: pretty; }
 html[data-theme] .path .pa-why.mk-agent[data-agent] .mk-name { font-size: inherit; }
-/* The page ends where the path begins. */
+/* The page ends where the path begins, and has no line of its own under it. */
+body.on-path .read-thread { visibility: hidden; }
 body.on-path #main > .reader-place { position: relative; height: calc(100% - var(--path-h, 0px)); }
 body.on-path #main > :not(.path, .reader-place) { padding-bottom: var(--path-h, 0px); box-sizing: border-box; }
 
