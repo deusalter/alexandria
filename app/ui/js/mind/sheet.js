@@ -75,7 +75,6 @@ export function sheet({ text, ctx, onChange, complete }) {
     class: 'sheet-end',
     'aria-label': 'Write at the end',
     onclick: atEnd,
-    onfocus: e => e.target.matches(':focus-visible') && atEnd(),
   });
   function atEnd() {
     close();
@@ -83,6 +82,11 @@ export function sheet({ text, ctx, onChange, complete }) {
     if (src && !src.endsWith('\n\n')) src += src.endsWith('\n') ? '\n' : '\n\n';
     edit({ start: src.length, end: src.length, kind: 'text' }, 0, el.lastChild);
     open.was = was; // nothing written there: nothing changed
+  }
+  /** Writes for you, so that Ctrl+Z takes it back like anything you typed. */
+  function put(box, text, from, to) {
+    box.setSelectionRange(from, to);
+    if (text || from !== to) document.execCommand(text ? 'insertText' : 'delete', false, text);
   }
   const shut = () => {
     if (open.was != null && open.start === open.end) {
@@ -102,7 +106,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       'aria-label': 'Your words',
     });
     box.value = src.slice(b.start, b.end);
-    open = { box, start: b.start, end: b.end };
+    open = { box, start: b.start, end: b.end, first: box.value };
     editedAt = b.start;
     remember();
     if (at.classList.contains('sheet-end')) at.before(box);
@@ -116,6 +120,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     box.setSelectionRange(caret, caret);
     seeCaret(box);
     box.addEventListener('input', () => {
+      if (!open || open.box !== box) return;
       src = src.slice(0, open.start) + box.value + src.slice(open.end);
       open.end = open.start + box.value.length;
       fit();
@@ -184,28 +189,33 @@ export function sheet({ text, ctx, onChange, complete }) {
     } else if (e.key === 'Enter' && flat && !e.shiftKey) {
       // a list goes on; an empty item ends it
       const line = box.value.slice(box.value.lastIndexOf('\n', at - 1) + 1, at),
+        rest = /^[^\n]*/.exec(box.value.slice(at))[0],
         m = /^(\s*)([-*+]|(\d+)([.)]))\s+(\[[ xX]\]\s+)?/.exec(line);
       if (!m) return;
       e.preventDefault();
-      if (line.length === m[0].length) box.setRangeText('', at - line.length, at, 'end');
-      else box.setRangeText('\n' + m[1] + (m[3] ? +m[3] + 1 + m[4] : m[2]) + ' ' + (m[5] ? '[ ] ' : ''), at, at, 'end');
-      box.dispatchEvent(new Event('input'));
-    } else if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'i') && !e.altKey) {
+      if (line.length === m[0].length && !rest.trim()) put(box, '', at - line.length, at);
+      else put(box, '\n' + m[1] + (m[3] ? +m[3] + 1 + m[4] : m[2]) + ' ' + (m[5] ? '[ ] ' : ''), at, at);
+    } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey) {
       e.preventDefault();
-      const m = e.key === 'b' ? '**' : '*',
+      const m = /b/i.test(e.key) ? '**' : '*',
         z = box.selectionEnd;
-      box.setRangeText(m + box.value.slice(at, z) + m, at, z, 'end');
+      put(box, m + box.value.slice(at, z) + m, at, z);
       box.setSelectionRange(at + m.length, z + m.length);
-      box.dispatchEvent(new Event('input'));
+    } else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key) && !e.altKey && box.value === open.first) {
+      // nothing left to take back here: on to what was done before it
+      const back = /z/i.test(e.key) && !e.shiftKey;
+      if (!back) return;
+      e.preventDefault();
+      close();
+      el.focus({ preventScroll: true });
+      undo(before, after);
     }
   }
   function undo(from, to) {
     if (!from.length) return;
     let was = from.pop();
-    if (was === src && from.length) {
-      to.push(was);
-      was = from.pop();
-    }
+    while (was === src && from.length) was = from.pop();
+    if (was === src) return;
     to.push(src);
     src = was;
     paint();
@@ -237,10 +247,11 @@ export function sheet({ text, ctx, onChange, complete }) {
   el.tabIndex = -1;
   el.addEventListener('keydown', e => {
     if (open || !(e.ctrlKey || e.metaKey) || e.altKey) return;
-    if (e.key === 'z' && !e.shiftKey) {
+    const key = e.key.toLowerCase();
+    if (key === 'z' && !e.shiftKey) {
       e.preventDefault();
       undo(before, after);
-    } else if (e.key === 'y' || (e.key === 'Z' && e.shiftKey)) {
+    } else if (key === 'y' || key === 'z') {
       e.preventDefault();
       undo(after, before);
     }
@@ -248,7 +259,8 @@ export function sheet({ text, ctx, onChange, complete }) {
 
   // ---------- what may follow "[[" ----------
   let choosing = null,
-    asked = 0;
+    asked = 0,
+    caret = 0; // where you last wrote: names are only offered there
   function hide() {
     if (choosing) {
       choosing.el.remove();
@@ -257,12 +269,13 @@ export function sheet({ text, ctx, onChange, complete }) {
     asked++;
   }
   async function suggest(box) {
-    const at = box.selectionStart,
+    const at = (caret = box.selectionStart),
       m = /\[\[([^\][\n|]{0,60})$/.exec(box.value.slice(0, at));
     if (!m || !complete) return hide();
     const turn = ++asked,
       found = await complete(m[1]);
     if (turn !== asked || !open || open.box !== box) return;
+    if (box.selectionStart !== at) return hide();
     if (choosing) choosing.el.remove();
     if (!found.length) {
       choosing = null;
@@ -274,7 +287,7 @@ export function sheet({ text, ctx, onChange, complete }) {
         {
           class: 'mind-menu even sheet-links',
           role: 'listbox',
-          style: { left: Math.min(spot.x, innerWidth - 380) + 'px', top: spot.y + 'px' },
+          style: { left: Math.max(8, Math.min(spot.x, innerWidth - 380)) + 'px', top: spot.y + 'px' },
         },
         found.map((f, i) =>
           h(
@@ -294,29 +307,31 @@ export function sheet({ text, ctx, onChange, complete }) {
         ),
       );
     document.body.append(list);
+    const size = list.getBoundingClientRect();
+    if (size.bottom > innerHeight) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
     choosing = { el: list, found, i: 0, box, from: at - m[1].length, words: m[1] };
   }
   function take(i) {
     const { box, found, from } = choosing;
-    const at = box.selectionStart,
+    const at = caret,
       shut = box.value.startsWith(']]', at) ? 2 : 0;
-    box.setRangeText(found[i].insert + ']]', from, at + shut, 'end');
     hide();
-    box.dispatchEvent(new Event('input'));
-    hide();
+    put(box, found[i].insert + ']]', from, at + shut);
   }
   /** Enter came before the names did: the link holds what you typed until the first name that fits is known. */
   async function takeFirst(box, from, words) {
     const at = from + words.length;
-    box.setRangeText(words + ']]', from, at + (box.value.startsWith(']]', at) ? 2 : 0), 'end');
     hide();
-    box.dispatchEvent(new Event('input'));
+    put(box, words + ']]', from, at + (box.value.startsWith(']]', at) ? 2 : 0));
     const [first] = await complete(words);
     if (!first || !open || open.box !== box || box.value.slice(from - 2, at + 2) !== `[[${words}]]`) return;
-    box.setRangeText(first.insert, from, at, 'preserve');
-    box.dispatchEvent(new Event('input'));
+    const more = first.insert.length - words.length,
+      kept = [box.selectionStart, box.selectionEnd].map(x => (x >= at ? x + more : x));
+    put(box, first.insert, from, at);
+    box.setSelectionRange(...kept);
   }
   function pick(e) {
+    if (open.box.selectionStart !== caret || open.box.selectionEnd !== caret) return hide(); // you went elsewhere
     const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (s) {
       e.preventDefault();
@@ -360,6 +375,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       crlf = ends(t);
       before.length = after.length = 0;
       open = null;
+      hide();
       paint();
     },
     destroy() {

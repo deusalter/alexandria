@@ -163,7 +163,65 @@ try {
     await page.evaluate(() => (window.slow = 0));
   });
 
+  await runner.check('a name is only put where you were writing', async () => {
+    await lay('Start  end of a sentence.');
+    await page.click('#desk .md-block');
+    await page.keyboard.press('Home');
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('[[har');
+    await page.waitForSelector('.sheet-links');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    must((await said()) === 'Start [[har end of a sentence.\n', JSON.stringify(await said()));
+    must((await page.locator('.sheet-links').count()) === 0, 'the names are still offered');
+    await page.keyboard.type('[[har');
+    await page.waitForSelector('.sheet-links');
+    await page.evaluate(() => laid.set('Another note.'));
+    must((await page.locator('.sheet-links').count()) === 0, 'the names outlive the note');
+  });
+
+  await runner.check('half-written blocks are drawn, whatever they end in', async () => {
+    for (const src of ['Hello\n\n$$', '%%', '$$', '```', 'Part I | The Sea\n---', 'A | B\n:---', '# a\u2028b', '---', '> [!note]', '- ', '[^1]:', '|\n|-|'])
+      await lay(src), must((await now()) === src, JSON.stringify(src));
+    await lay('# C#\n\n- a\n1. b');
+    must((await page.textContent('#desk h2')) === 'C#', await page.textContent('#desk h2'));
+    must((await page.locator('#desk ul li').count()) === 1 && (await page.locator('#desk ol li').count()) === 1, 'two kinds of list are one');
+  });
+
+  await runner.check('every box ticks itself, in files with both kinds of line end and in quotes', async () => {
+    const src = '- [ ] one\r\n- [ ] two\r\n- [ ] three\r\n\n> [!todo] For May\r\n> - [ ] four\n>- [ ] five\n\nEnd.\n';
+    for (const [i, word] of ['one', 'two', 'three', 'four', 'five'].entries()) {
+      await lay(src);
+      await page.locator('#desk .md-box').nth(i).click();
+      must((await said()) === src.replace('[ ] ' + word, '[x] ' + word), JSON.stringify(await said()));
+    }
+  });
+
+  await runner.check('Tab leaves the page, and Ctrl+Z takes back what was written for you', async () => {
+    await lay('- salt');
+    await page.evaluate(() => document.getElementById('desk').append(Object.assign(document.createElement('button'), { id: 'next', textContent: 'Next' })));
+    await page.click('.sheet-end');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    must(await page.evaluate(() => document.activeElement.id === 'next'), 'Tab does not get out');
+    await page.click('#desk .md-block', { position: { x: 40, y: 8 } });
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    must((await said()) === '- salt\n- ', JSON.stringify(await said()));
+    await page.keyboard.press('Control+z');
+    must((await said()) === '- salt', JSON.stringify(await said()));
+    await lay('One.\n\nTwo.');
+    await page.locator('#desk .md-block').nth(1).click();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Backspace');
+    must((await said()) === 'One.Two.', JSON.stringify(await said()));
+    await page.keyboard.press('Control+z');
+    must((await said()) === 'One.\n\nTwo.', JSON.stringify(await said()));
+  });
+
   await runner.check('nothing written in a note can run', async () => {
+    await lay('[a](java\tscript:window.ran=1) [b](\x01javascript:window.ran=1) [c]( javascript:window.ran=1)');
+    must((await page.locator('#desk a').count()) === 0, 'an address that runs is a link');
     await lay('<img src=x onerror="window.ran=1"> [press](javascript:window.ran=1) [page](https://example.org/a) [note](other.md)');
     const links = await page.locator('#desk a').evaluateAll(a => a.map(x => x.getAttribute('href')));
     must(links.join() === 'https://example.org/a,other.md', links.join());

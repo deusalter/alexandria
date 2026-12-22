@@ -30,13 +30,14 @@ export function blocksOf(src) {
       i = z + 1;
     }
   }
+  const isTable = (l, next) => !!next && l.text.includes('|') && next.text.includes('|') && next.text.includes('-') && TABLE_RULE.test(next.text);
   const opens = (l, next) =>
     FENCE.test(l.text) ||
     HEAD.test(l.text) ||
     QUOTE.test(l.text) ||
     RULE.test(l.text) ||
     ITEM.test(l.text) ||
-    (l.text.includes('|') && next && TABLE_RULE.test(next.text) && next.text.includes('-'));
+    isTable(l, next);
   while (i < lines.length) {
     const l = lines[i];
     if (blank(l)) {
@@ -56,13 +57,13 @@ export function blocksOf(src) {
       push('code', i, z);
     } else if (/^\s*\$\$/.test(l.text)) {
       if (!/\$\$.*\$\$/.test(l.text)) {
-        z = i + 1;
+        z = Math.min(i + 1, lines.length - 1);
         while (z < lines.length - 1 && !lines[z].text.includes('$$')) z++;
       }
       push('math', i, z);
     } else if (/^\s*%%/.test(l.text)) {
       if (!/%%.*%%/.test(l.text)) {
-        z = i + 1;
+        z = Math.min(i + 1, lines.length - 1);
         while (z < lines.length - 1 && !lines[z].text.includes('%%')) z++;
       }
       push('comment', i, z);
@@ -71,7 +72,7 @@ export function blocksOf(src) {
     else if (QUOTE.test(l.text)) {
       while (!blank(lines[z + 1]) && !HEAD.test(lines[z + 1].text)) z++;
       push('quote', i, z);
-    } else if (l.text.includes('|') && lines[i + 1] && TABLE_RULE.test(lines[i + 1].text) && lines[i + 1].text.includes('-')) {
+    } else if (isTable(l, lines[i + 1])) {
       while (!blank(lines[z + 1]) && lines[z + 1].text.includes('|')) z++;
       push('table', i, z);
     } else if (ITEM.test(l.text)) {
@@ -124,8 +125,12 @@ const INLINE = new RegExp(
   'gu',
 );
 
-/** Addresses that open a page or a letter, and places in the archive. Anything else is only words. */
-const opensPage = u => /^(https?|mailto):/i.test(u) || !/^\s*[a-z][a-z0-9+.-]*:/i.test(u);
+/** Addresses that open a page or a letter, and places in the archive. Anything else is only words.
+    A browser leaves out tabs, line ends and what cannot be seen at the front, so they are left out here as well. */
+export const opensPage = address => {
+  const u = address.replace(/^[\0- ]+|[\t\r\n]/g, '');
+  return /^(https?|mailto):/i.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u);
+};
 
 /** ctx: { link(target, shown) → element, embed(target) → element, tag(name) → element }. */
 export function inline(text, ctx) {
@@ -163,10 +168,11 @@ function list(src, ctx, base) {
   const root = { depth: -1, el: null, kids: [] };
   const stack = [root];
   let at = 0;
-  for (const line of src.split('\n')) {
-    const m = ITEM.exec(line),
+  for (const whole of src.split('\n')) {
+    const line = whole.replace(/\r$/, ''),
+      m = ITEM.exec(line),
       start = at;
-    at += line.length + 1;
+    at += whole.length + 1;
     if (!m) {
       const last = stack.at(-1);
       if (line.trim() && last !== root) last.body.push('\n' + line.trim());
@@ -185,7 +191,13 @@ function list(src, ctx, base) {
     stack.at(-1).kids.push(item);
     stack.push(item);
   }
+  // Bullets after numbers are a list of their own.
   const draw = kids => {
+    const runs = [];
+    for (const k of kids) (runs.length && runs.at(-1)[0].ordered === k.ordered ? runs.at(-1) : (runs.push([]), runs.at(-1))).push(k);
+    return runs.length > 1 ? h('div', null, runs.map(one)) : one(runs[0]);
+  };
+  const one = kids => {
     const ordered = kids[0].ordered;
     return h(
       ordered ? 'ol' : 'ul',
@@ -277,7 +289,7 @@ export function draw(b, src, ctx) {
     case 'front':
       return front(text, ctx);
     case 'head': {
-      const m = /^(#{1,6})\s*(.*?)\s*#*$/.exec(text);
+      const m = /^(#{1,6})\s*(.*?)(?:(?:^|\s+)#+)?\s*$/s.exec(text);
       return h('h' + Math.min(6, m[1].length + 1), { id: 'h-' + m[2].toLowerCase() }, inline(m[2], ctx));
     }
     case 'code': {
@@ -294,19 +306,35 @@ export function draw(b, src, ctx) {
     case 'table':
       return table(text, ctx);
     case 'list':
-      return list(text, ctx, b.start);
+      return list(src.slice(b.start, b.end), ctx, b.start);
     case 'footnote': {
       const m = NOTE_DEF.exec(text);
       return h('p', { class: 'md-foot' }, h('sup', null, m[1]), ' ', inline(text.slice(m[0].length), ctx));
     }
     case 'quote': {
-      const inner = text
+      const starts = [], // where each line begins, here and in the source
+        inner = src
+          .slice(b.start, b.end)
           .split('\n')
+          .map(l => l.replace(/\r$/, ''))
           .map(l => l.replace(/^ {0,3}> ?/, ''))
           .join('\n'),
         call = /^\[!([\w-]+)\][+-]?[ \t]*(.*)(?:\n|$)/.exec(inner),
         body = call ? inner.slice(call[0].length) : inner;
-      const kids = blocksOf(body).map(k => draw(k, body, { ...ctx, tick() {} }));
+      let from = b.start,
+        to = 0;
+      for (const l of src.slice(b.start, b.end).split('\n')) {
+        const words = l.replace(/\r$/, '').replace(/^ {0,3}> ?/, '');
+        starts.push([to, from + l.replace(/\r$/, '').length - words.length]);
+        to += words.length + 1;
+        from += l.length + 1;
+      }
+      const tick = (at, on) => {
+        const here = at + (call ? call[0].length : 0),
+          [a, z] = starts.findLast(([a]) => a <= here);
+        ctx.tick(z + here - a, on);
+      };
+      const kids = blocksOf(body).map(k => draw(k, body, { ...ctx, tick }));
       return h(
         'blockquote',
         { class: call ? 'md-call' : null },
