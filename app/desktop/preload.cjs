@@ -373,6 +373,8 @@ function closeStudio() {
 
 // Flush pending saves cleanly before window closes or switches archive.
 ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
+  // A note in a margin is saved when it is left.
+  if (document.activeElement && document.activeElement.matches('.nt')) document.activeElement.blur();
   if (closeStudio()) return;
   const freeze = Boolean(opts && opts.freeze);
   const info = syncTrackedEditor();

@@ -10,7 +10,7 @@ import { makeTypeLine, fit } from './type.js';
 
 const REST = 2400, EDITING = 'input, textarea, select, [contenteditable]';
 
-// ctx: { A, api, store, go(address), replace(address, {state}), furniture(P), glosses(P), ask(sel), scale(), tuned(), empty(host), remember, source, opened(P), quiet(yes), over() }
+// ctx: { A, api, store, go(address), replace(address, {state}), furniture(P), glosses(P), ask(sel), local, session, scale(), tuned(), empty(host), remember, source, opened(P), quiet(yes), over() }
 export function mount(host, route, ctx) {
   const { store } = ctx, last = store.get('last.reader', null);
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
@@ -165,7 +165,8 @@ export function mount(host, route, ctx) {
     if (p.flash) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`); x?.classList.add('flash'); }
     wake();
   }
-  const ready = show(route); paint();
+  // Words a closed window left behind go into the archive first, but the book does not wait long for them.
+  const ready = Promise.race([notes.recover(), new Promise((r) => setTimeout(r, 1500))]).then(() => dead || show(route)); paint();
 
   return {
     ready, flow, notes, key,
