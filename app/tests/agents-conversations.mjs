@@ -510,7 +510,7 @@ async function main() {
         // Excluded book -> crisp 403 JSON before SSE opens.
         const blockedResp = await fetch(`http://127.0.0.1:${started.port}/api/summon`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': started.token },
           body: JSON.stringify({
             agent: 'claude',
             prompt: 'Read private book.',
@@ -522,7 +522,7 @@ async function main() {
         // Allowed book -> SSE stream with started, delta, done.
         const okResp = await fetch(`http://127.0.0.1:${started.port}/api/summon`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': started.token },
           body: JSON.stringify({
             agent: 'claude',
             prompt: 'Why restlessness?',
