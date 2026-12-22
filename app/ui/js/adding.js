@@ -2,6 +2,7 @@
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { api, refresh } from './archive.js';
 import { h } from './dom.js';
+import { openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
 import { go, redraw, replace } from './router.js';
 import { state } from './state.js';
@@ -134,13 +135,27 @@ async function act(item, action) {
 export async function goOnAdding() { try { const { items } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
 
 // ---------- choosing files ----------
-const asks = folder => {
-  const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: KINDS.join(',') }),
+const asks = (folder, kinds = KINDS) => {
+  const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: kinds.join(',') }),
     onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(files.filter(file => !file.webkitRelativePath.split('/').slice(1).some(hidden)).map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
   document.body.append(input); return input;
 };
 const one = asks(false), many = asks(true);
-export const chooseFiles = () => one.click(), chooseFolder = () => many.click();
+export const chooseFiles = () => one.click();
+/** Where books and highlights come from, besides files: a word with a menu. */
+export function addFrom() {
+  let ask = null; // one for each kind of file a reader gives out
+  const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
+  const word = h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', onclick: () => openMenu(word, [
+    { label: 'A folder', act: () => many.click() }, { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
+    marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv')], { label: 'Add from' }) }, 'Add from');
+  return word;
+}
+/** How many highlights wait for their book: the last that is known, and told(n) once the server has said. */
+export function howMany(told) {
+  api('GET', '/api/import/highlights/waiting').then(got => told(howMany.last = got.total)).catch(() => {});
+  return howMany.last || 0;
+}
 function fromFolder(all) {
   const good = all.filter(x => readable(x.file.name));
   if (good.length) add(good); else toast('There is nothing to read in that folder.');

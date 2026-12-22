@@ -1,6 +1,6 @@
 /* Highlights from another reader that wait for their book. At the left the books they are from, in outline while you do
    not have them; at the right what you marked in the one in hand. #library/waiting, which the Library offers while any wait. */
-import { addingLine, chooseFiles } from '../adding.js';
+import { addingLine, chooseFiles, howMany } from '../adding.js';
 import { A, api, date, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { fold } from '../match.js';
@@ -12,13 +12,6 @@ import { currentTheme, slot } from '../themes.js';
 
 const FROM = { kindle: 'Kindle', kobo: 'Kobo', readwise: 'Readwise' };
 const url = '/api/import/highlights/waiting';
-let last = null; // what the server said last, so that the Library can offer this page at once
-
-/** How many highlights wait: the last that is known, and told(n) once the server has said. */
-export function howMany(told) {
-  api('GET', url).then(got => { last = got; told(got.total); }).catch(() => {});
-  return last ? last.total : 0;
-}
 
 /** How many words of title and author two books share. */
 const words = b => new Set(fold(`${b.title} ${b.author}`).split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 3));
@@ -87,7 +80,7 @@ export function mountWaiting(page, app) {
   function draw() { drawWords(); if (shelf._update) shelf._update(ctx); }
 
   async function load() {
-    const got = await api('GET', url); last = got;
+    const got = await api('GET', url); howMany.last = got.total;
     if (gone) return;
     if (!got.books.length) { go('#library', { replace: true }); return; }
     const was = store.get('waitSel', null);

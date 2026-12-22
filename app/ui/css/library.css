@@ -44,6 +44,27 @@
 /* Files held over the page: its whole ground answers. */
 .page.library.is-drop-target::after { content: "Add to your books"; position: absolute; inset: var(--s-3); z-index: 25; display: grid; place-items: center; pointer-events: none; background: color-mix(in srgb, var(--ground) 88%, transparent); border: 2px solid var(--accent); font: var(--title-style) var(--title-weight) var(--t-6)/1 var(--f-display); }
 
+/* Highlights that wait for their book: the books at the left, in outline, and what you marked in the one in hand at the right. */
+.wait-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+.page.library .wait-body > .shelf { min-height: 0; margin: 0 0 var(--s-5); position: relative; overflow: hidden; outline-offset: calc(-3 * var(--u)) !important; }
+.wait-words { display: flex; flex-direction: column; min-height: 0; padding: var(--s-4) var(--edge) 0 var(--s-5); }
+.wait-head { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-5); padding-bottom: var(--s-4); position: relative; }
+.wait-head::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: currentColor; opacity: .4; }
+.wait-head p { margin: 0; } .wait-head .lib-go { flex: none; }
+.wait-list { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-5) var(--s-5) var(--s-6) 0; }
+.wait-one { max-width: 36em; } .wait-one + .wait-one { margin-top: var(--s-5); }
+.wait-one p { margin: 0; } .wait-one .mk-book { font-family: var(--f-text); font-size: var(--t-4); line-height: 1.45; color: var(--ground-ink); text-wrap: pretty; overflow-wrap: anywhere; }
+.wait-one .mk-you { margin-top: var(--s-2); font-family: var(--f-you); font-size: var(--t-3); line-height: 1.5; font-style: italic; color: var(--ground-you, var(--ground-ink)); }
+.wait-at { display: flex; align-items: center; justify-content: space-between; min-height: calc(28 * var(--u)); font-size: var(--t-2); font-style: var(--bar-style, normal); color: var(--ground-soft); }
+.wait-out { visibility: hidden; font-size: var(--t-2); } .wait-one:hover .wait-out, .wait-one:focus-within .wait-out { visibility: visible; } .wait-list:focus-within .wait-out, .wait-out:focus { visibility: visible; }
+@media (hover: none) { .wait-out { visibility: visible; } }
+
+/* A Calibre library: which folder it is in; then it stands as the Library does. */
+.cal-ask { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); padding: 0 var(--edge); }
+.cal-ask h1 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-7)/1 var(--f-display); } .cal-ask p { margin: 0; } .cal-ask > div, .cal-words { display: flex; align-items: center; gap: var(--s-5); }
+.cal-where { width: min(100%, calc(640 * var(--u))); height: calc(44 * var(--u)); padding: 0; border: 0; border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: none; color: inherit; font: var(--t-4)/1 var(--f-label); text-align: center; }
+.cal-where::placeholder { color: var(--ground-soft); opacity: 1; } .cal-where:focus-visible { outline: none !important; border-bottom-color: var(--accent); box-shadow: 0 1px 0 var(--accent) !important; }
+
 /* A theme with no shelf of its own. */
 .plain-shelf { height: 100%; overflow: auto; columns: 3; column-gap: var(--s-6); padding: 0 var(--edge); }
 .plain-shelf button { display: block; width: 100%; padding: var(--s-1) var(--s-2); text-align: left; break-inside: avoid; } .plain-shelf button:hover { background: var(--wash-1); }

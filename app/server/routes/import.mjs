@@ -12,7 +12,7 @@ import {
   trashWaitingHighlight,
   restoreWaitingHighlight,
 } from '../import/highlights.mjs';
-import { dryRunCalibreLibrary, runCalibreImport, readCalibreBookCover } from '../import/calibre.mjs';
+import { dryRunCalibreLibrary, runCalibreImport, readCalibreBookCover, readCalibreColours } from '../import/calibre.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -251,6 +251,14 @@ export const routes = [
       const folder = typeof body.folder === 'string' ? body.folder : body.path;
       const result = await dryRunCalibreLibrary(archiveDir, { folder });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/calibre/colours',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const { folder, ids } = await readJsonBody(req);
+      sendJson(res, 200, await readCalibreColours(archiveDir, { folder, ids }));
     },
   },
   {

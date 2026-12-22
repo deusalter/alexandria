@@ -13,6 +13,8 @@ import {
   LANG_MAP,
   normalizeLanguage,
   computeFingerprint,
+  deterministicShelfStyle,
+  extractDominantSpineColor,
 } from './common.mjs';
 import {
   computeWorkFingerprint,
@@ -536,6 +538,12 @@ async function indexExistingWorks(archiveDir) {
   return { byCalibreKey, byFingerprint };
 }
 
+/** The cloth and the height a book of this name is given when it comes. How thick it will be is not known yet. */
+function clothOf(title) {
+  const { spineColor, heightMm } = deterministicShelfStyle('', title, 0);
+  return { spineColor, heightMm };
+}
+
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
   const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
   const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
@@ -624,6 +632,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       description: b.description,
       cover: Boolean(coverPath),
       hasCover: Boolean(coverPath),
+      ...clothOf(b.title),
       format: chosenFormat,
       chosenFormat,
       availableFormats,
@@ -790,6 +799,24 @@ export async function readCalibreBookCover(archiveDir, { folder: rawFolder, id: 
     throw httpError(404, 'Cover not found.');
   }
   return { data, mime };
+}
+
+const COLOURS_AT_ONCE = 60;
+/** The spine colours that so many books will take from their covers: { colours: { <id>: '#rrggbb' } }. A cover without one is left out. */
+export async function readCalibreColours(archiveDir, { folder, ids } = {}) {
+  if (!Array.isArray(ids) || ids.length > COLOURS_AT_ONCE) throw httpError(400, `Ask for ${COLOURS_AT_ONCE} books at most.`);
+  const colours = {};
+  for (const id of ids) {
+    try {
+      const { data, mime } = await readCalibreBookCover(archiveDir, { folder, id });
+      const colour = extractDominantSpineColor(data, Object.keys(COVER_MIME).find((ext) => COVER_MIME[ext] === mime));
+      if (colour) colours[id] = colour;
+    } catch (err) {
+      if (err?.status !== 404 && err?.statusCode !== 404) throw err;
+    }
+    await new Promise((next) => setImmediate(next)); // others are answered in between
+  }
+  return { colours };
 }
 
 /**

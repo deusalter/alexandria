@@ -20,7 +20,7 @@ export const WINDOW = 'w-' + crypto.randomUUID();
 /** Where the picture on a book's cover is. Another picture has another address, so that it is seen at once. */
 const covered = new Map(); // when you last chose one, for the books where you did
 export const newCover = w => covered.set(w.id, Date.now());
-export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[covered.get(w.workId || w.id) || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
+export const coverOf = w => w.cover.src || `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[covered.get(w.workId || w.id) || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
 
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
