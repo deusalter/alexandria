@@ -14,7 +14,7 @@ import {
 import { withArchiveLock } from '../memory/lock.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
-import { resolveAgentBinary, listAgents } from '../agents/cli.mjs';
+import { AGENT_DISPLAY_NAME, resolveAgentBinary, listAgents } from '../agents/cli.mjs';
 import { getMcpServerEntrypoint } from './setup.mjs';
 
 const EXTERNAL_REL = ['privacy', 'external.json'];
@@ -28,11 +28,13 @@ let customExecCli = null;
  * Test hook to intercept `mcp add` / `mcp remove` CLI invocations without touching host CLI configs.
  * fn: async ({ agent, action, args, cwd, bin }) => { code, stdout, stderr }
  */
-export function setExternalMcpExecHook(fn) {
+export function setExternalMcpExecHook(fn, { budgetMs = 15_000 } = {}) {
+  CLI_BUDGET_MS = budgetMs;
   customExecCli = typeof fn === 'function' ? fn : null;
 }
 
 export function resetExternalMcpExecHook() {
+  CLI_BUDGET_MS = 15_000;
   customExecCli = null;
 }
 
@@ -143,6 +145,7 @@ function sanitizeConfig(raw) {
         scope: VALID_SCOPES.has(entry.scope) ? entry.scope : scope,
         projects: normalizeProjectPaths(entry.projects),
         connectedAt: typeof entry.connectedAt === 'string' ? entry.connectedAt : null,
+        ...(typeof entry.problem === 'string' && entry.problem ? { problem: entry.problem.slice(0, 500) } : {}),
       };
     }
   }
@@ -211,6 +214,7 @@ export async function setExternalMcpConfig(archiveDir, patch = {}, { validatePro
           scope: VALID_SCOPES.has(v.scope) ? v.scope : next.scope,
           projects: normalizeProjectPaths(v.projects),
           connectedAt: typeof v.connectedAt === 'string' ? v.connectedAt : null,
+          ...(typeof v.problem === 'string' && v.problem ? { problem: v.problem.slice(0, 500) } : {}),
         };
       }
     }
@@ -580,7 +584,7 @@ function runCliCommand(bin, args, { cwd = os.tmpdir(), timeoutMs = 15_000 } = {}
       try { child.kill('SIGTERM'); } catch {}
       if (!settled) {
         settled = true;
-        resolve({ code: -1, stdout, stderr: stderr || 'Command timed out.' });
+        resolve({ code: -1, timedOut: true, stdout, stderr });
       }
     }, timeoutMs);
     timer.unref();
@@ -602,15 +606,22 @@ function runCliCommand(bin, args, { cwd = os.tmpdir(), timeoutMs = 15_000 } = {}
   });
 }
 
-async function execAgentMcpCli(agent, action, args, cwd) {
+async function execAgentMcpCli(agent, action, args, cwd, deadline = Date.now() + CLI_BUDGET_MS) {
+  const name = AGENT_DISPLAY_NAME[agent] || agent;
+  const late = { code: -1, timedOut: true, stdout: '', stderr: `${name} did not answer in time. Try again.` };
+  const left = deadline - Date.now();
+  if (left <= 0) return { ...late, timedOut: false };
   if (customExecCli) {
-    return customExecCli({ agent, action, args, cwd });
+    let timer;
+    const slow = new Promise((resolve) => { timer = setTimeout(() => resolve(late), left); });
+    return Promise.race([customExecCli({ agent, action, args, cwd }), slow]).finally(() => clearTimeout(timer));
   }
   const bin = await resolveAgentBinary(agent);
   if (!bin) {
-    throw httpError(503, `${agent} is not installed on this computer.`);
+    throw httpError(503, `${name} is not installed on this computer.`);
   }
-  return runCliCommand(bin, args, { cwd });
+  const res = await runCliCommand(bin, args, { cwd, timeoutMs: left });
+  return res.timedOut ? late : res;
 }
 
 function formatCopyableCommand(agent, args, platform = process.platform) {
@@ -635,19 +646,81 @@ async function assertValidProjects(projects) {
   }
 }
 
+// What a person waits for: 15 seconds for a CLI to answer, and 5 to take back what was half done.
+let CLI_BUDGET_MS = 15_000;
+const UNDO_BUDGET_MS = 5_000;
+
+const agentQueues = new Map();
+const launcherUsers = new Map();
+
+function archiveKey(archiveDir) {
+  const real = realOrResolve(archiveDir);
+  return process.platform === 'win32' ? real.toLowerCase() : real;
+}
+
+/**
+ * One change at a time for each agent, so switching off waits for a connection that is being made and
+ * then removes it. Different agents do not wait for each other. When the last change is through and no
+ * agent is connected, the launcher goes.
+ */
+function changeAgent(archiveDir, agent, launcherDir, fn) {
+  const archive = archiveKey(archiveDir);
+  const key = `${archive}::${agent}`;
+  launcherUsers.set(archive, (launcherUsers.get(archive) || 0) + 1);
+  const run = async () => {
+    try {
+      return await fn();
+    } finally {
+      const left = launcherUsers.get(archive) - 1;
+      if (left > 0) launcherUsers.set(archive, left);
+      else {
+        launcherUsers.delete(archive);
+        const now = await getExternalMcpConfig(archiveDir);
+        if (!launcherUsers.has(archive) && !VALID_AGENTS.some((id) => now.agents[id]?.connected)) {
+          await releaseLauncher(archiveDir, launcherDir);
+        }
+      }
+    }
+  };
+  const next = (agentQueues.get(key) || Promise.resolve()).then(run, run);
+  const settled = next.catch(() => {});
+  agentQueues.set(key, settled);
+  void settled.then(() => { if (agentQueues.get(key) === settled) agentQueues.delete(key); });
+  return next;
+}
+
+const saidByCli = (res) => String(res?.stderr || res?.stdout || res?.message || '').trim();
+
+/** Another archive that is connected to this CLI in the same place would be overwritten in silence. */
+async function connectedElsewhere(archiveDir, agent, scope, projects, launcherDir) {
+  const dir = path.dirname(getStableLauncherPath({ launcherDir }));
+  const own = path.basename(launcherUsePath(archiveDir, launcherDir));
+  for (const name of await fs.readdir(dir).catch(() => [])) {
+    if (!/^used-by-.*\.json$/.test(name) || name === own) continue;
+    const other = (await readJsonIfExists(path.join(dir, name), null).catch(() => null))?.archive;
+    if (typeof other !== 'string') continue;
+    const reg = (await getExternalMcpConfig(other).catch(() => null))?.agents[agent];
+    if (!reg?.connected) continue;
+    // Claude Code keeps one entry for each folder and one for all; the others keep a single one.
+    if (agent !== 'claude') return true;
+    if (scope === reg.scope && (scope === 'all' || projects.some((p) => reg.projects.includes(p)))) return true;
+  }
+  return false;
+}
+
 /**
  * Connect one installed agent CLI to this archive using its own `mcp add` command.
  * Defaults to project-scoped access (`scope: 'projects'`).
  */
-export async function connectExternalAgent(
-  archiveDir,
-  rawAgent,
-  { scope = undefined, projects = undefined, launcherDir = null } = {}
-) {
+export async function connectExternalAgent(archiveDir, rawAgent, opts = {}) {
   const agent = normalizeAgent(rawAgent);
   if (!agent) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
+  return changeAgent(archiveDir, agent, opts.launcherDir || null, () => connectNow(archiveDir, agent, opts));
+}
 
+async function connectNow(archiveDir, agent, { scope = undefined, projects = undefined, launcherDir = null, onlyIfOn = false } = {}) {
   const current = await getExternalMcpConfig(archiveDir);
+  if (onlyIfOn && !current.enabled) return { config: current, launcher: null };
   const nextScope = scope !== undefined ? scope : current.scope;
   if (!VALID_SCOPES.has(nextScope)) {
     throw httpError(400, 'scope must be "projects" or "all".');
@@ -663,46 +736,56 @@ export async function connectExternalAgent(
   if (isPortableRun()) {
     throw httpError(409, 'The portable app cannot be reached when it is closed. Install Alexandria to use your archive in other agents.');
   }
+  const name = AGENT_DISPLAY_NAME[agent] || agent;
+  if (await connectedElsewhere(archiveDir, agent, nextScope, nextProjects, launcherDir)) {
+    throw httpError(409, `${name} is connected to another archive. Disconnect it there first.`);
+  }
 
   const launcher = await ensureStableMcpLauncher({ launcherDir });
   await atomicWriteJson(launcherUsePath(archiveDir, launcherDir), { archive: path.resolve(archiveDir) });
 
-  // If previously connected under a different scope or project list for Claude, clean up stale entries first.
-  const prev = current.agents[agent];
-  if (prev?.connected) {
-    const { warnings } = await disconnectExternalAgent(archiveDir, agent, { keepLauncher: true });
-    if (warnings.length > 0) throw httpError(502, warnings[0]);
-  }
-  const failed = async (res, undo = []) => {
-    for (const proj of undo) {
-      const args = buildExternalCliArgs({ agent, action: 'remove', launcherPath: launcher.path, archiveDir, scope: 'projects' });
-      await execAgentMcpCli(agent, 'remove', args, proj).catch(() => {});
-    }
-    const now = await getExternalMcpConfig(archiveDir);
-    if (!VALID_AGENTS.some((id) => now.agents[id]?.connected)) await releaseLauncher(archiveDir, launcherDir);
-    if (res instanceof Error) throw res;
-    throw httpError(502, (res.stderr || res.stdout || '').trim() || `Could not register alexandria in ${agent}.`);
-  };
-  const add = (args, cwd) => execAgentMcpCli(agent, 'add', args, cwd).catch((err) => err);
+  // Switched on before the CLI is told and never after, so an Off pressed meanwhile stays off.
+  await setExternalMcpConfig(archiveDir, { enabled: true, scope: nextScope, projects: nextProjects });
 
-  if (agent === 'claude' && nextScope === 'projects') {
-    const done = [];
-    for (const proj of nextProjects) {
-      const args = buildExternalCliArgs({ agent, action: 'add', launcherPath: launcher.path, archiveDir, scope: 'projects' });
-      const res = await add(args, proj);
-      if (res.code !== 0) await failed(res, done);
-      done.push(proj);
+  const deadline = Date.now() + CLI_BUDGET_MS;
+  const cli = (action, cwd, until = deadline) => execAgentMcpCli(agent, action, buildExternalCliArgs({
+    agent, action, launcherPath: launcher.path, archiveDir, scope: nextScope,
+  }), cwd, until).catch((err) => err);
+
+  // If previously connected under a different scope or project list, clean up stale entries first.
+  if (current.agents[agent]?.connected) {
+    const { warnings } = await disconnectNow(archiveDir, agent, { deadline });
+    if (warnings.length > 0) throw httpError(502, warnings[0].text);
+  }
+
+  const places = agent === 'claude' && nextScope === 'projects' ? nextProjects : [os.tmpdir()];
+  const done = [];
+  for (const cwd of places) {
+    let res = await cli('add', cwd);
+    if (agent === 'claude' && res.code !== 0 && /already exists/i.test(saidByCli(res))) {
+      // The command Settings once offered to copy left an entry of the same name, without any limits.
+      const old = saidByCli(await execAgentMcpCli(agent, 'get', ['mcp', 'get', SERVER_NAME], cwd, deadline).catch((err) => err));
+      if (/server[\\/]mcp[\\/]server\.mjs/.test(old) || /alexandria-mcp/.test(old)) {
+        const gone = await cli('remove', cwd);
+        res = gone.code === 0 ? await cli('add', cwd) : gone;
+      } else {
+        res = { code: 1, stderr: `${name} already has another entry named "${SERVER_NAME}". Remove it there, then connect again.` };
+      }
     }
-  } else {
-    const args = buildExternalCliArgs({ agent, action: 'add', launcherPath: launcher.path, archiveDir, scope: nextScope });
-    const res = await add(args, os.tmpdir());
-    if (res.code !== 0) await failed(res);
+    if (res.code === 0) {
+      done.push(cwd);
+      continue;
+    }
+    // One that was cut off may have written its entry all the same.
+    if (res.timedOut) done.push(cwd);
+    const until = Date.now() + UNDO_BUDGET_MS;
+    for (const at of done) await cli('remove', at, until);
+    if (!current.enabled) await setExternalMcpConfig(archiveDir, { enabled: false });
+    if (res.statusCode) throw res;
+    throw httpError(502, saidByCli(res) || `${name} did not take the archive.`);
   }
 
   const updated = await setExternalMcpConfig(archiveDir, {
-    enabled: true,
-    scope: nextScope,
-    projects: nextProjects,
     agents: {
       [agent]: {
         connected: true,
@@ -712,7 +795,6 @@ export async function connectExternalAgent(
       },
     },
   });
-
   return { config: updated, launcher };
 }
 
@@ -720,69 +802,58 @@ export async function connectExternalAgent(
  * Remove Alexandria from one CLI using its own `mcp remove` command, leaving nothing behind.
  * A CLI that refuses stays listed as connected, with its reason, so it can be tried again.
  */
-export async function disconnectExternalAgent(archiveDir, rawAgent, { keepEnabled = true, keepLauncher = false, launcherDir = null } = {}) {
+export async function disconnectExternalAgent(archiveDir, rawAgent, { launcherDir = null } = {}) {
   const agent = normalizeAgent(rawAgent);
   if (!agent) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
+  return changeAgent(archiveDir, agent, launcherDir, () => disconnectNow(archiveDir, agent));
+}
 
+async function disconnectNow(archiveDir, agent, { deadline = Date.now() + CLI_BUDGET_MS } = {}) {
   const current = await getExternalMcpConfig(archiveDir);
   const prev = current.agents[agent];
   const prevScope = prev?.scope || current.scope || 'projects';
   const prevProjects = prev?.projects?.length ? prev.projects : current.projects;
 
-  const warnings = [];
-  if (agent === 'claude' && prevScope === 'projects' && prevProjects.length > 0) {
-    for (const proj of prevProjects) {
-      // Claude Code keeps this by folder and only removes it from inside that folder.
-      if (!fsSync.existsSync(proj)) continue;
-      const args = buildExternalCliArgs({ agent, action: 'remove', launcherPath: getStableLauncherPath(), archiveDir, scope: 'projects' });
-      try {
-        const res = await execAgentMcpCli(agent, 'remove', args, proj);
-        if (res.code !== 0 && !/not found|does not exist|no mcp server/i.test(`${res.stderr} ${res.stdout}`)) {
-          warnings.push((res.stderr || res.stdout || '').trim());
-        }
-      } catch (err) {
-        if (err?.statusCode !== 503) warnings.push(err?.message || String(err));
-      }
-    }
-  } else {
-    const args = buildExternalCliArgs({ agent, action: 'remove', launcherPath: getStableLauncherPath(), archiveDir, scope: prevScope });
-    try {
-      const res = await execAgentMcpCli(agent, 'remove', args, os.tmpdir());
-      if (res.code !== 0 && !/not found|does not exist|no mcp server/i.test(`${res.stderr} ${res.stdout}`)) {
-        warnings.push((res.stderr || res.stdout || '').trim());
-      }
-    } catch (err) {
-      if (err?.statusCode !== 503) warnings.push(err?.message || String(err));
-    }
+  const said = [];
+  // Claude Code keeps an entry by folder and only removes it from inside that folder.
+  const places = agent === 'claude' && prevScope === 'projects'
+    ? prevProjects.filter((proj) => fsSync.existsSync(proj))
+    : [os.tmpdir()];
+  const args = buildExternalCliArgs({ agent, action: 'remove', launcherPath: getStableLauncherPath(), archiveDir, scope: prevScope });
+  for (const cwd of places) {
+    const res = await execAgentMcpCli(agent, 'remove', args, cwd, deadline).catch((err) => err);
+    if (res.code === 0 || res.statusCode === 503) continue;
+    const text = saidByCli(res) || `${AGENT_DISPLAY_NAME[agent] || agent} did not let go of the archive.`;
+    if (!/not found|does not exist|no mcp server/i.test(text)) said.push(text);
   }
 
+  const problem = said[0] || null;
   const updated = await setExternalMcpConfig(archiveDir, {
-    ...(keepEnabled ? {} : { enabled: false }),
-    ...(warnings.length > 0 ? {} : { agents: { [agent]: null } }),
+    agents: { [agent]: problem && prev ? { ...prev, problem } : null },
   });
-  if (!keepLauncher && !VALID_AGENTS.some((id) => updated.agents[id]?.connected)) {
-    await releaseLauncher(archiveDir, launcherDir);
-  }
-  return { config: updated, warnings };
+  return { config: updated, warnings: said.map((text) => ({ agent, text })) };
 }
 
 /**
  * Switch external MCP access off for this archive and remove every CLI registration we added.
  */
-export async function disableExternalMcp(archiveDir) {
-  const current = await getExternalMcpConfig(archiveDir);
+export async function disableExternalMcp(archiveDir, { launcherDir = null } = {}) {
   // Write enabled: false FIRST so any active external process is cut off immediately.
   await setExternalMcpConfig(archiveDir, { enabled: false });
 
   const disconnected = [];
   const warnings = [];
-  for (const id of VALID_AGENTS) {
-    if (current.agents[id]?.connected) {
-      const res = await disconnectExternalAgent(archiveDir, id, { keepEnabled: false });
-      if (res.warnings.length) warnings.push(...res.warnings);
-      else disconnected.push(id);
+  await Promise.all(VALID_AGENTS.map((id) => changeAgent(archiveDir, id, launcherDir, async () => {
+    const reg = (await getExternalMcpConfig(archiveDir)).agents[id];
+    if (!reg) return;
+    if (!reg.connected) {
+      await setExternalMcpConfig(archiveDir, { agents: { [id]: null } });
+      return;
     }
-  }
+    const res = await disconnectNow(archiveDir, id);
+    if (res.warnings.length) warnings.push(...res.warnings);
+    else disconnected.push(id);
+  })));
   const config = await getExternalMcpConfig(archiveDir);
   return { config, disconnected, warnings };
 }
@@ -795,22 +866,25 @@ export async function reconnectExternalAgents(archiveDir) {
   const config = await getExternalMcpConfig(archiveDir);
   const warnings = [];
   if (!config.enabled) return { warnings };
-  for (const id of VALID_AGENTS) {
+  await Promise.all(VALID_AGENTS.map(async (id) => {
     const reg = config.agents[id];
-    if (!reg?.connected) continue;
+    if (!reg?.connected) return;
     const same = reg.scope === config.scope &&
       (config.scope === 'all' || JSON.stringify(reg.projects) === JSON.stringify(config.projects));
-    if (same) continue;
+    if (same) return;
     try {
       if (config.scope === 'projects' && config.projects.length === 0) {
         warnings.push(...(await disconnectExternalAgent(archiveDir, id)).warnings);
       } else {
-        await connectExternalAgent(archiveDir, id);
+        await connectExternalAgent(archiveDir, id, { onlyIfOn: true });
       }
     } catch (err) {
-      warnings.push(err?.message || String(err));
+      const text = err?.message || String(err);
+      warnings.push({ agent: id, text });
+      const now = (await getExternalMcpConfig(archiveDir)).agents[id];
+      await setExternalMcpConfig(archiveDir, { agents: { [id]: { ...(now || { ...reg, connected: false }), problem: text } } });
     }
-  }
+  }));
   return { warnings };
 }
 
@@ -848,6 +922,7 @@ export async function getExternalMcpStatus(archiveDir, { launcherDir = null } = 
       version: info.version || null,
       connected: Boolean(reg?.connected && config.enabled),
       leftBehind: Boolean(reg?.connected && !config.enabled),
+      problem: reg?.problem || null,
       scope: reg?.scope || config.scope,
       projects: reg?.projects || [],
       connectedAt: reg?.connectedAt || null,
