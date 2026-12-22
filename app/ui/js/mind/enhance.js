@@ -302,9 +302,13 @@ function readThemeTokens(host) {
   // (never --ground-2 or --rule, which belong to the ground outside the leaf).
   const tint = mixHex(ink, leaf, 0.07);
   const tint10 = mixHex(ink, leaf, 0.1);
+  const tint15 = mixHex(ink, leaf, 0.15);
   const tint20 = mixHex(ink, leaf, 0.2);
   const groupRule = mixHex(ink, leaf, 0.24);
+  const tint28 = mixHex(ink, leaf, 0.28);
+  const tint32 = mixHex(ink, leaf, 0.32);
   const tint38 = mixHex(ink, leaf, 0.38);
+  const tint48 = mixHex(ink, leaf, 0.48);
   const tint62 = mixHex(ink, leaf, 0.62);
   const darkMode = document.documentElement.dataset.light === 'night' || isDarkHex(leaf);
   const key = `${document.documentElement.dataset.theme || ''}:${document.documentElement.dataset.light || ''}:${ink}:${leaf}:${accent}:${fontSize}`;
@@ -369,14 +373,14 @@ function readThemeTokens(host) {
       pie2: tint38,
       pie3: tint20,
       pie4: tint10,
-      pie5: tint62,
-      pie6: tint38,
-      pie7: tint20,
-      pie8: tint10,
-      pie9: tint62,
+      pie5: tint28,
+      pie6: tint48,
+      pie7: tint15,
+      pie8: tint32,
+      pie9: tint20,
       pie10: tint38,
-      pie11: tint20,
-      pie12: tint10,
+      pie11: tint10,
+      pie12: tint48,
       pieStrokeColor: leaf,
       pieStrokeWidth: '1px',
       pieOuterStrokeWidth: '0px',
@@ -389,6 +393,28 @@ function readThemeTokens(host) {
       git1: inkSoft,
       git2: groupRule,
       git3: ink,
+      gitBranchLabel0: ink,
+      gitBranchLabel1: ink,
+      gitBranchLabel2: ink,
+      gitBranchLabel3: ink,
+      commitLabelColor: ink,
+      commitLabelBackground: leaf,
+      tagLabelColor: ink,
+      tagLabelBackground: tint,
+      tagLabelBorder: inkSoft,
+      xyChart: {
+        backgroundColor: leaf,
+        titleColor: ink,
+        xAxisLabelColor: ink,
+        xAxisTitleColor: ink,
+        xAxisTickColor: inkSoft,
+        xAxisLineColor: inkSoft,
+        yAxisLabelColor: ink,
+        yAxisTitleColor: ink,
+        yAxisTickColor: inkSoft,
+        yAxisLineColor: inkSoft,
+        plotColorPalette: `${inkSoft},${accent},${tint38},${tint62},${groupRule}`,
+      },
       cScale0: leaf,
       cScale1: leaf,
       cScale2: leaf,
@@ -478,7 +504,7 @@ function sanitizeSvgNode(node, outDoc) {
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const PIE_WEIGHTS = [0.62, 0.38, 0.2, 0.1];
+const PIE_WEIGHTS = [0.62, 0.38, 0.2, 0.1, 0.28, 0.48, 0.15, 0.32, 0.2, 0.38, 0.1, 0.48];
 const fadeObservers = new WeakMap();
 
 function updateScrollFade(el) {
@@ -572,21 +598,31 @@ function polishDiagramSvg(svg, palette, hostWidth) {
     r.setAttribute('ry', '0');
   }
 
-  // Gantt: format ISO dates as `%-d %b`, keep tick labels >= 70px apart, active bar outlined in accent on leaf.
+  // Gantt: format ISO dates as `%-d %b` (adding year when spanning multiple years), keep tick labels >= 70px apart, active bar outlined in accent on leaf.
   if (svg.classList.contains('mermaid-gantt')) {
+    const ticks = [...svg.querySelectorAll('g.tick')];
+    const years = new Set();
+    for (const tick of ticks) {
+      const m = /^(\d{4})-\d{2}-\d{2}$/.exec((tick.querySelector('text')?.textContent || '').trim());
+      if (m) years.add(m[1]);
+    }
+    const multiYear = years.size > 1;
+    const minGap = multiYear ? 86 : 70;
     let lastTickX = -Infinity;
-    for (const tick of svg.querySelectorAll('g.tick')) {
+    for (const tick of ticks) {
       const txt = tick.querySelector('text');
       if (!txt) continue;
       const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec((txt.textContent || '').trim());
       if (iso) {
         const mIdx = Number(iso[2]) - 1;
         const day = Number(iso[3]);
-        if (mIdx >= 0 && mIdx < 12) txt.textContent = `${day} ${SHORT_MONTHS[mIdx]}`;
+        if (mIdx >= 0 && mIdx < 12) {
+          txt.textContent = multiYear ? `${SHORT_MONTHS[mIdx]} ${iso[1]}` : `${day} ${SHORT_MONTHS[mIdx]}`;
+        }
       }
       const x = Number(txt.getAttribute('x') || tick.querySelector('line')?.getAttribute('x1') || NaN);
       if (Number.isFinite(x)) {
-        if (x - lastTickX < 70) txt.remove();
+        if (x - lastTickX < minGap) txt.remove();
         else lastTickX = x;
       }
     }

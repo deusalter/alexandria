@@ -140,6 +140,25 @@ try {
   fs.writeFileSync(hostileMermaidFile, hostileMermaidMd, 'utf8');
   fs.writeFileSync(timeoutMermaidFile, timeoutMermaidMd, 'utf8');
 
+  const yoursDir = path.join(srv.archiveDir, 'memory', 'yours');
+  fs.mkdirSync(yoursDir, { recursive: true });
+  const dayEntryFile = path.join(yoursDir, '2026-04-02-field-log.md');
+  const dayEntryMd = [
+    '---',
+    'date: 2026-04-02',
+    'title: Field Log',
+    '---',
+    '',
+    'Daybook formula $a^2 + b^2 = c^2$ in reading mode.',
+    '',
+    '```mermaid',
+    'flowchart LR',
+    '  Morning --> Evening',
+    '```',
+    '',
+  ].join('\n');
+  fs.writeFileSync(dayEntryFile, dayEntryMd, 'utf8');
+
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
@@ -352,6 +371,14 @@ try {
     });
     must(state.fallback === '1' && state.error === 'timeout' && !state.hasSvg, 'timed-out Mermaid did not fall back: ' + JSON.stringify(state));
     must(state.text.includes('Start --> Middle --> End'), 'timed-out Mermaid lost source text');
+  });
+
+  await runner.check('daybook entries render math and Mermaid immediately in reading mode without clicking to edit', async () => {
+    const before = fs.readFileSync(dayEntryFile, 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory`);
+    await page.waitForSelector('.db-day[data-date="2026-04-02"] .md-math.is-rendered math');
+    await page.waitForSelector('.db-day[data-date="2026-04-02"] pre.md-mermaid svg');
+    must(fs.readFileSync(dayEntryFile, 'utf8') === before, 'rendering daybook math/mermaid modified the file');
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
