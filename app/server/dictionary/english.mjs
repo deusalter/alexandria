@@ -40,6 +40,12 @@ function isA(dict, key, kinds, today = false) {
   return inWordNet || !today && (dict.find('webster', key) || []).some(([, , pos]) => [...pos].some((p) => kinds.includes(p)));
 }
 
+/**
+ * The words the packed table says this is a form of, without what the transcription's broken lines put there: a form
+ * is never just the opening of its own word ("dog" is not "dogtooth"), and "can" is no longer "began".
+ */
+const formsOf = (dict, word) => (dict.find('forms', word) || []).filter((of) => !of.startsWith(word) && !(word === 'can' && of === 'begin'));
+
 /** The keys to answer for a word: the word itself where it is kept, then the words it is a form of. */
 function keysFor(dict, asked) {
   const parts = !has(dict, asked) && contraction(asked);
@@ -52,11 +58,11 @@ function keysFor(dict, asked) {
   tries.push(asked.replace(/\.$/, ''), bare);
   const own = tries.find((t) => has(dict, t));
   const word = own ?? bare;
-  const lemmas = new Set(dict.find('forms', word) || []);
+  const lemmas = new Set(formsOf(dict, word));
   for (const { base, kinds, unless } of guesses(word, own !== undefined)) {
     if (base === word || (unless && isA(dict, unless, kinds))) continue;
     if (isA(dict, base, kinds, own !== undefined)) lemmas.add(base);
-    else if (own === undefined && base.length > 2) for (const further of dict.find('forms', base) || []) lemmas.add(further);
+    else if (own === undefined && base.length > 2) for (const further of formsOf(dict, base)) lemmas.add(further);
   }
   lemmas.delete(own);
   return { own, lemmas: [...lemmas].filter((key) => has(dict, key)).slice(0, 4) };

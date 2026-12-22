@@ -27,7 +27,7 @@ function inflections(word, known) {
   const least = known ? 3 : 2;
   return [
     ...(word.endsWith('ss') ? [] : swap(word, 's', '', 'nv', least)),
-    ...swap(word, 'es', '', 'nv', least),
+    ...(/(s|x|z|ch|sh|o)es$/.test(word) ? swap(word, 'es', '', 'nv', least) : []),
     ...swap(word, 'ies', 'y', 'nv', least - 1),
     ...stems(word, 'ed', 'v', least),
     ...swap(word, 'ied', 'y', 'v', least - 1),
@@ -89,11 +89,19 @@ export function contraction(word) {
   if (word === "d'ye") return ['do', 'you'];
   const not = /^(.+)n't$/.exec(word);
   if (not) return HELPERS.has(not[1]) ? [not[1], 'not'] : null;
-  const it = /^'(?:t(is|was|were|will|would))$/.exec(word) || /^t(was|were|will|would)$/.exec(word);
+  const it = /^'?t(is|was|were|will|would)$/.exec(word);
   if (it) return ['it', it[1]];
   const person = new RegExp(`^(${PERSONS})'(ll|d|re|ve|m)$`).exec(word);
   if (person) return person[2] === 'd' ? [person[1]] : [person[1], SECOND.get(person[2])];
   return null;
 }
 
-export const guesses = (word, known) => (known ? inflections(word, true) : [...inflections(word, false), ...others(word)]);
+// The old second and third persons that no ending rule reads rightly: "canst" is not from "cane".
+const OLD_VERBS = new Map(Object.entries({ art: 'be', wast: 'be', wert: 'be', hast: 'have', hadst: 'have', hath: 'have', dost: 'do',
+  didst: 'do', doth: 'do', canst: 'can', couldst: 'can', wilt: 'will', wouldst: 'will', shalt: 'shall', shouldst: 'shall',
+  mayst: 'may', mightst: 'may', saith: 'say' }));
+
+export function guesses(word, known) {
+  if (OLD_VERBS.has(word)) return [{ base: OLD_VERBS.get(word), kinds: '' }];
+  return known ? inflections(word, true) : [...inflections(word, false), ...others(word)];
+}
