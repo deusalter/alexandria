@@ -93,6 +93,19 @@ try {
     }
   });
 
+  await runner.check('a number goes to a row that starts with it, and to its place when none does', async () => {
+    const open = labels => page.evaluate(async all => {
+      const { openMenu } = await import('/ui/js/menu.js'), b = Object.assign(document.createElement('button'), { id: 'sizes', textContent: 'Sizes' });
+      b.style.cssText = 'position:fixed;left:400px;top:200px'; document.querySelector('#main > *').append(b); openMenu(b, all.map(label => ({ label, act() {} })));
+    }, labels);
+    await open(['6 × 9 in', '5 × 8 in', 'A5']); await page.keyboard.press('5');
+    is(await focused(), '5 × 8 in', 'the row'); is(await page.evaluate(() => location.hash), '#library', 'the place'); await page.keyboard.press('Escape');
+    await page.evaluate(() => document.getElementById('sizes').remove()); await page.waitForTimeout(750); // two keys close together are taken for typing
+    await open(['Small', 'Large']); await page.keyboard.press('4');
+    await page.waitForFunction(() => location.hash !== '#library'); is(await menus.count(), 0, 'menus open');
+    await page.evaluate(() => { location.hash = '#library'; }); await order.waitFor();
+  });
+
   await runner.check('a command with Alt closes it and does its work', async () => {
     const light = () => page.evaluate(() => document.documentElement.dataset.theme), was = await light();
     await order.click(); await page.keyboard.press('Alt+t');

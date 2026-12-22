@@ -39,8 +39,8 @@ export function openMenu(button, items, { within = document.body, label = button
     if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); return; } // it presses the row, and nothing behind it
     if (to != null) rows[(to + rows.length) % rows.length].focus();
     else if (e.key === 'Escape' || e.key === 'Tab') closeMenu();
-    else if (/^\p{L}$/u.test(e.key)) [...rows.slice(at + 1), ...rows.slice(0, at + 1)].find(starts)?.focus();
-    else if (!/^([^\d]|Arrow.*)$/u.test(e.key)) return; // of the page's own keys only the numbers of the places still work
+    else if (/^[\p{L}\d]$/u.test(e.key) && rows.some(starts)) ([...rows.slice(at + 1), ...rows.slice(0, at + 1)].find(starts)).focus();
+    else if (!/^([^\d]|Arrow.*)$/u.test(e.key)) return; // of the page's own keys only the numbers of the places still work, where no row begins with one
     e.preventDefault(); e.stopPropagation();
   });
   // Something else took the focus (Search, by its key): the menu does not stay on top of it.
