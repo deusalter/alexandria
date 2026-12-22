@@ -162,10 +162,12 @@ export function mount(main, r, ctx) {
   main.append(page);
   if (!known.installed) findAgents();
   if (!known.items) {
+    const slow = setTimeout(() => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))), 600);
     load().then(() => {
+      clearTimeout(slow);
       if (!page.isConnected) return;
       if (!known.failed) return redraw();
-      page.append(
+      page.replaceChildren(
         h(
           'div',
           { class: 'mind-empty', 'data-empty': '' },
