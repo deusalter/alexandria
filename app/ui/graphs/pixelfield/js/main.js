@@ -2,9 +2,11 @@
 import { Renderer, IDX } from './gl.js';
 import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
-import { HOSTED, hosted } from '../../hosted.js';
+import { HOSTED } from '../../hosted.js';
+import { yours } from '../../yours.js';
+import { page } from './yours.js';
 
-const A = window.ALEXANDRIA;
+const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
 const Q = new URLSearchParams(location.search);
 const EMBED = Q.get('embed') === '1' || HOSTED;
 if (EMBED) document.body.classList.add('embed');
@@ -1220,8 +1222,9 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('pointercancel', () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; });
 addEventListener('blur', () => { cam.drag = false; down = null; cam.keys.clear(); state.loupe = false; });
 canvas.addEventListener('pointerleave', () => { state.pointer = null; state.loupe = false; });
-canvas.addEventListener('dblclick', (e) => { const i = pickNode(e.clientX, e.clientY); if (i >= 0) { if (app) app.opened(i); else { select(i); openPage(i); } } });
+canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const i = pickNode(e.clientX, e.clientY); if (i >= 0) { if (app) app.opened(i); else { select(i); openPage(i); } } });
 function click(sx, sy) {
+  if (mine.pressed(sx, sy)) return;
   if (app) {
     const i = pickNode(sx, sy);
     if (i >= 0) { app.pressed(i, sx, sy); return; }
@@ -1921,6 +1924,7 @@ function frame(now, dt, wind) {
   if (L0) R.composite(L0, L1, prog, Wd, Hd, wipe, null, arrU); else R.composite(L1, LF, 0, Wd, Hd, wipe, loupe, arrU);
   R.endTimer();
   drawOverlay(v, sem, now);
+  mine.frame(dt, wind);
   updateGlass(v, sem);
 
   const cpu = performance.now() - cpu0; cpuAvg = cpuAvg * 0.95 + cpu * 0.05;
@@ -2964,21 +2968,22 @@ function pickLink(x, y) {
   else if (shownP === 1) { for (let k = 0; k < Math.min(sem.edgeCount, rest.length); k++) test(rest[k], true); for (let k = 0; k < Math.min(sem.bridgeCount, bridges.length); k++) test(bridges[k], false); }
   return best;
 }
-const joinApp = () => hosted({
+function bringPoints(pts, free, near = z0 * 6.2) {
+  lastFree = free; cam.brought = true;
+  const m = Math.min(60, 0.12 * Math.min(free.w, free.h)), uw = Math.max(40, free.w - 2 * m), uh = Math.max(40, free.h - 2 * m), fx = free.x + free.w / 2, fy = free.y + free.h / 2;
+  let cx, cy, z;
+  if (pts.length <= 1) { [cx, cy] = pts[0]; z = clamp(near, z0, Math.exp(ZMAX())); }
+  else {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [px, py] of pts) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
+    cx = (x0 + x1) / 2; cy = (y0 + y1) / 2; z = clamp(Math.min(uw / Math.max(1e-3, x1 - x0), uh / Math.max(1e-3, y1 - y0)), Math.exp(ZMIN()), z0 * 7.5);
+  }
+  flyTo(cx - (fx - Wc / 2) / z, cy - (fy - Hc / 2) / z, z, { ms: 700 });
+}
+const joinApp = () => mine.join({
   graph: g, sched, pickLink,
   choose: (i) => (i >= 0 ? select(i) : deselect()), chooseLink: (e) => { linkEdge = e; syncFocus(); }, light: (set) => { litSet = set; syncFocus(); },
-  bring(list, free) {
-    lastFree = free; cam.brought = true;
-    const m = Math.min(60, 0.12 * Math.min(free.w, free.h)), uw = Math.max(40, free.w - 2 * m), uh = Math.max(40, free.h - 2 * m), fx = free.x + free.w / 2, fy = free.y + free.h / 2;
-    let cx, cy, z;
-    if (list.length <= 1) { const i = list[0]; cx = X[i]; cy = Y[i]; z = clamp(z0 * 6.2, z0 * 6.15, Math.exp(ZMAX())); }
-    else {
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-      for (const i of list) { x0 = Math.min(x0, X[i]); x1 = Math.max(x1, X[i]); y0 = Math.min(y0, Y[i]); y1 = Math.max(y1, Y[i]); }
-      cx = (x0 + x1) / 2; cy = (y0 + y1) / 2; z = clamp(Math.min(uw / Math.max(1e-3, x1 - x0), uh / Math.max(1e-3, y1 - y0)), Math.exp(ZMIN()), z0 * 7.5);
-    }
-    flyTo(cx - (fx - Wc / 2) / z, cy - (fy - Hc / 2) / z, z, { ms: 700 });
-  },
+  bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
   at(i) { if (i < 0 || i >= N || !state.view) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
@@ -3063,6 +3068,7 @@ if (Q.get('hud') === '0') state.hud = false;
 $('#hud').hidden = !state.hud; $('#colophon').hidden = !state.hud;
 applyPalette(null);
 function isBusy() {
+  if (mine.busy()) return true;
   const now = performance.now();
   if (!loadDone || AGG.gen) return true;
   if (ARR.anim || ARR.proposal) return true;
@@ -3087,6 +3093,12 @@ const sched = createRest({
   onResize: handleResize,
   onShow: () => { labelPlan = []; lastDeclutter = 0; },
 });
+
+mine.place(page({
+  eye: () => ({ x: cam.x, y: cam.y, z: zoom(), w: Wc, h: Hc, home: z0 }), ink: pal,
+  clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),
+  bring: (own, free, books, unit) => bringPoints([...own, ...books.map((i) => [X[i], Y[i]])], free, 13 / unit),
+}), { after: canvas, sched });
 
 Promise.race([document.fonts.load('11px "Departure Mono"'), new Promise((r) => setTimeout(r, 1500))])
   .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"'), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))

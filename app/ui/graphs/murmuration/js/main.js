@@ -9,9 +9,11 @@ import { gl, programs } from './early.js';
 import { texture, target, bindTex } from './gl.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest } from '../../rest.js';
-import { HOSTED, hosted } from '../../hosted.js';
+import { HOSTED } from '../../hosted.js';
+import { yours } from '../../yours.js';
+import { lanterns } from './yours.js';
 
-const A = window.ALEXANDRIA;
+const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
 const Q = new URLSearchParams(location.search);
 const qn = (k, d) => (Q.has(k) && Q.get(k) !== '' && isFinite(parseFloat(Q.get(k))) ? parseFloat(Q.get(k)) : d);
 const NASK = Math.round(qn('n', 5000));
@@ -502,7 +504,7 @@ const FLIGHT_E = qn('fite', 0.86);
 function computeFit() {
   if (!cl.length) { fitZoom = 0.5; FIT_X = 0; FIT_Y = 0; return; }
   const top = EMBEDQ ? Math.max(46, H * 0.068) : Math.max(68, Math.min(108, H * 0.078));
-  const bot = Math.max(118, H * 0.236);
+  const bot = Math.max(118, H * (mine.count ? 0.31 : 0.236));   // your notes want more water
   const side = EMBEDQ ? Math.max(60, W * 0.055) : Math.max(42, W * 0.038);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const k of cl) {
@@ -704,21 +706,23 @@ function bindCommon(pg, stateTex) {
 const deg = Math.PI / 180;
 let skySun = [0, -0.04, -1], HORIZON_Y = 1e9;
 let skyKey = '', skyCam = { fwd: [0, 0.3, -1], right: [1, 0, 0], up: [0, 1, 0], tanH: 0.35 };
-function renderSky() {
-  const rz = relZ();
+function lookUp(x, y, rz) {
   const halfV = 19.5 * deg / Math.pow(rz, 0.3);
-  const yN = clamp(cam.y / (EXT_H * 0.5), -1.6, 1.6), xN = clamp(cam.x / (EXT_W * 0.5), -1.6, 1.6);
+  const yN = clamp(y / (EXT_H * 0.5), -1.6, 1.6), xN = clamp(x / (EXT_W * 0.5), -1.6, 1.6);
   // at far the water and its far shore take the bottom sixth of the frame; looking up, the water goes
-  const el = Math.max((13.3 + 9 * yN) * deg - (19.5 * deg - halfV) * 0.25, Math.atan(0.54 * Math.tan(halfV)));
+  const el = Math.max(((mine.count ? 10.2 : 13.3) + 9 * yN) * deg - (19.5 * deg - halfV) * 0.25, Math.atan((mine.count ? 0.46 : 0.54) * Math.tan(halfV)));
   const az = (xN * 9) * deg;
-  const key = [halfV.toFixed(4), el.toFixed(4), az.toFixed(4), sunEl.toFixed(3), W, H].join();
-  if (key === skyKey && !skyDirty) return;
-  skyKey = key; skyDirty = false;
   const fwd = [Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az)];
   let right = [-fwd[2], 0, fwd[0]]; const rl = Math.hypot(right[0], right[2]); right = [right[0] / rl, 0, right[2] / rl];
   const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
-  skyCam = { fwd, right, up, tanH: Math.tan(halfV) };
-  HORIZON_Y = H / 2 * (1 + Math.tan(el) / Math.tan(halfV));
+  return { fwd, right, up, tanH: Math.tan(halfV), horizon: H / 2 * (1 + Math.tan(el) / Math.tan(halfV)), key: [halfV.toFixed(4), el.toFixed(4), az.toFixed(4), sunEl.toFixed(3), W, H].join() };
+}
+function renderSky() {
+  const next = lookUp(cam.x, cam.y, relZ());
+  if (next.key === skyKey && !skyDirty) return;
+  skyKey = next.key; skyDirty = false;
+  skyCam = next; HORIZON_Y = next.horizon;
+  const { fwd, right, up, tanH } = next;
   const se = sunEl * deg, sa = sunAz * deg;
   const sun = [Math.cos(se) * Math.sin(sa), Math.sin(se), -Math.cos(se) * Math.cos(sa)];
   skySun = sun;
@@ -727,7 +731,7 @@ function renderSky() {
   gl.disable(gl.BLEND);
   gl.useProgram(pSky.p);
   gl.uniform3fv(pSky.u.uSun, sun); gl.uniform3fv(pSky.u.uFwd, fwd); gl.uniform3fv(pSky.u.uRight, right); gl.uniform3fv(pSky.u.uUp, up);
-  gl.uniform1f(pSky.u.uTanH, Math.tan(halfV)); gl.uniform1f(pSky.u.uAspect, W / H);
+  gl.uniform1f(pSky.u.uTanH, tanH); gl.uniform1f(pSky.u.uAspect, W / H);
   gl.uniform1f(pSky.u.uExposure, exposureFor(sunEl));
   gl.bindVertexArray(triVAO);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1844,8 +1848,9 @@ canvas.addEventListener('pointerleave', () => { pointer.in = false; });
 canvas.addEventListener('pointerup', (e) => {
   cam.dragging = false;
   if (down && !down.moved) {
-    const i = pickNode(e.clientX, e.clientY);
-    if (app) {
+    const own = mine.pressed(e.clientX, e.clientY), i = own ? -1 : pickNode(e.clientX, e.clientY);
+    if (own) { /* a note of yours */ }
+    else if (app) {
       if (i >= 0) app.pressed(i, e.clientX, e.clientY);
       else if (ui.sel >= 0 || linkEdge >= 0 || pickLink(e.clientX, e.clientY) >= 0) app.pressed(-1, e.clientX, e.clientY);
       else { const c = pickFlock(e.clientX, e.clientY); if (c >= 0 && relZ() < 3) flyToFlock(c); }
@@ -1858,7 +1863,7 @@ canvas.addEventListener('pointerup', (e) => {
   }
   down = null;
 });
-canvas.addEventListener('dblclick', (e) => { if (app) { const i = pickNode(e.clientX, e.clientY); if (i >= 0) app.opened(i); } });
+canvas.addEventListener('dblclick', (e) => { if (app && !mine.opened(e.clientX, e.clientY)) { const i = pickNode(e.clientX, e.clientY); if (i >= 0) app.opened(i); } });
 let lastClick = 0;
 function flyToFlock(c, done) { if (c < 0 || !cl[c]) return; const k = cl[c]; flyTo(k.hx, k.hy, clamp(Math.min(W, H - 120) * 0.52 / k.R, VIEW.mid() * 0.75, VIEW.mid() * 2.2), 1.1, done); }
 canvas.addEventListener('wheel', (e) => {
@@ -2563,6 +2568,7 @@ function frame(now, dt, wind) {
   if ((labelClock += dt) > 0.12) { labelClock = 0; labelPass(); }
   placeLabels();
   placeYears(dt);
+  mine.frame(dt, wind);
   rbPoll();
   if ((!rbReady || rbDirty) && (rbClock += dt) > 0.12) { rbClock = 0; rbKick(); }
   if (toastT > 0 && (toastT -= dt) <= 0) $('#toast').classList.remove('on');
@@ -2578,6 +2584,7 @@ function frame(now, dt, wind) {
 }
 
 function isBusy() {
+  if (mine.busy()) return true;
   if (ui.ambient || cam.fly || cam.dragging || cam.keys.size > 0 || cam.anchor) return true;
   if (Math.abs(cam.targetLogZ - cam.logZ) > 1e-4) return true;
   if (Math.abs(cam.vx) + Math.abs(cam.vy) > 0.8 / cam.zoom) return true;
@@ -2598,6 +2605,7 @@ sched = createRest({
   onResize: resize,
   onShow: () => { skyDirty = true; chromeDirty = true; },
 });
+mine.place(lanterns({ sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour
@@ -2638,7 +2646,7 @@ function pickLink(x, y) {
   }
   return best;
 }
-if (HOSTED) app = hosted({
+if (HOSTED) app = mine.join({
   graph: G, sched, pickLink,
   choose: (i) => select(i, false), chooseLink: (e) => { linkEdge = e; syncFocus(); }, light: (set) => { litSet = set; syncFocus(); },
   bring(list, free) {

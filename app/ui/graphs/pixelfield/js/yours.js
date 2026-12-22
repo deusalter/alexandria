@@ -1,0 +1,91 @@
+// yours.js — your notes are a written page in the middle of this field. The books are clouds of blue around it; what you
+// write is set in ink, line by line, a paragraph for each folder and a dash for each note, as long as its title. Come
+// nearer, and the dashes are the titles.
+const HAND = '"La Belle Aurore", "Redaction", cursive';
+
+/* eye(): { x, y, z, w, h, home } what the window shows: the middle, pixels to a unit, its size, and z with all in view;
+   clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free) */
+export const page = ({ eye, clouds, ink, bring }) => (notes) => {
+  const { count, folders, x, y, r, seen } = notes;
+  const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
+  const X = new Float32Array(count), Y = new Float32Array(count), L = new Float32Array(count);
+  let sheet = null, heads = [], unit = 0, last = '', view = null;
+  // The largest page that fits between the clouds, as near the middle as there is room for one.
+  function room(all, z) {
+    const x0 = Math.min(...all.map((c) => c.x)), x1 = Math.max(...all.map((c) => c.x)), y0 = Math.min(...all.map((c) => c.y)), y1 = Math.max(...all.map((c) => c.y)), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    let best = null; const want = Math.min(560, 290 + Math.sqrt(count) * 7) / z;
+    for (let i = -6; i <= 6; i++) for (let j = -5; j <= 5; j++) for (const wide of [0.8, 1.05, 1.35, 1.7]) {
+      const cx = mx + i / 12 * (x1 - x0), cy = my + j / 11 * (y1 - y0); let h = want / Math.sqrt(wide);
+      for (const c of all) { const dx = Math.abs(c.x - cx), dy = Math.abs(c.y - cy), R = c.r + 22 / z; h = Math.min(h, Math.max((dx - R) * 2 / wide, (dy - R) * 2)); }
+      const far = Math.hypot(i / 6, j / 5), good = h * h * wide * (1 - 0.35 * far); if (h > 0 && (!best || good > best.good)) best = { good, x: cx, y: cy, w: h * wide, h };
+    }
+    const least = 210 / z; if (!best) best = { x: mx, y: my, w: least, h: least };
+    if (best.w * best.h < least * least) { const k = Math.sqrt(least * least / (best.w * best.h)); best.w *= k; best.h *= k; }
+    return best;
+  }
+  function lay(all, z) {
+    measure.font = `100px ${HAND}`; for (let k = 0; k < count; k++) long[k] = measure.measureText(notes.title(k)).width / 100 * 1.5;
+    sheet = room(all, z); const head = 27 / z, gap = 20 / z;
+    const cols = Math.max(1, Math.min(4, folders.length, Math.round(Math.sqrt(folders.length * sheet.w / sheet.h)))), wide = (sheet.w - gap * (cols - 1)) / cols;
+    const set = (u, put) => {
+      const tall = new Array(cols).fill(0);
+      for (const f of [...folders.keys()].sort((a, b) => folders[b].notes.length - folders[a].notes.length)) {
+        const c = tall.indexOf(Math.min(...tall)), left = sheet.x - sheet.w / 2 + c * (wide + gap); let at = tall[c] + (tall[c] ? head * 0.55 : 0), run = 0;
+        if (put) heads.push({ f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2 }); at += head * 1.12;
+        for (const k of folders[f].notes) {
+          const w = Math.min(wide, long[k] * u); if (run && run + w > wide) { run = 0; at += u * 1.9; }
+          if (put) { X[k] = left + run + w / 2; Y[k] = sheet.y - sheet.h / 2 + at + u; L[k] = w; } run += w + u * 1.25;
+        }
+        tall[c] = at + u * 1.9;
+      }
+      return Math.max(...tall);
+    };
+    let lo = 0.2 / z, hi = 11 / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
+    unit = lo; heads = []; sheet.h = Math.min(sheet.h, set(unit, true)); 
+  }
+  const at = (wx, wy) => [view.w / 2 + (wx - view.x) * view.z, view.h / 2 + (wy - view.y) * view.z];
+  // the names of folders in your hand, on the same coarse grain as everything here
+  const plates = new Map();
+  function plate(text, px, colour) {
+    const key = text + px + colour; let c = plates.get(key); if (c) return c;
+    const small = Math.round(px / 1.5); measure.font = `${small}px ${HAND}`; c = document.createElement('canvas'); c.width = Math.ceil(measure.measureText(text).width) + 6; c.height = Math.ceil(small * 1.7);
+    const p = c.getContext('2d', { willReadFrequently: true }); p.font = measure.font; p.fillStyle = colour; p.textBaseline = 'middle'; p.fillText(text, 2, c.height / 2); p.strokeStyle = colour; p.lineWidth = 0.5; p.strokeText(text, 2, c.height / 2);
+    const d = p.getImageData(0, 0, c.width, c.height); for (let q = 3; q < d.data.length; q += 4) d.data[q] = d.data[q] > 105 ? 255 : 0; p.putImageData(d, 0, 0);
+    if (plates.size > 60) plates.clear(); plates.set(key, c); return c;
+  }
+  return {
+    get ink() { return ink().ink; }, get halo() { return ink().paper; }, get thread() { return ink().ink; }, titleSize: 21, world: true,
+    font: (px) => `400 ${px}px ${HAND}`,
+    near: (k, px, py) => Math.max(0, Math.abs(px - x[k]) - L[k] * view.z / 2) + Math.max(0, Math.abs(py - y[k]) - unit * view.z / 2),
+    step(dt, wind, win) {
+      const v = eye(), all = sheet ? null : clouds(); if (!sheet && !all) return false;
+      if (!sheet) lay(all, v.home);
+      const now = [v.x, v.y, v.z, v.w, v.h, ink().id].join(); if (now === last) return false; last = now; view = v;
+      for (let k = 0; k < count; k++) { x[k] = v.w / 2 + (X[k] - v.x) * v.z; y[k] = v.h / 2 + (Y[k] - v.y) * v.z; r[k] = L[k] * v.z / 2; seen[k] = x[k] + r[k] > 0 && x[k] - r[k] < v.w && y[k] > -20 && y[k] < v.h + 20 ? 1 : 0; }
+      return true;
+    },
+    under(pen) {
+      if (!view) return; const [a, b] = at(sheet.x - sheet.w / 2, sheet.y - sheet.h / 2), pad = 15; pen.fillStyle = ink().paper;
+      pen.fillRect(Math.round(a - pad), Math.round(b - pad), Math.round(sheet.w * view.z + 2 * pad), Math.round(sheet.h * view.z + 2 * pad));
+    },
+    dots(pen, shade) {
+      if (!view) return; const u = unit * view.z, tall = Math.max(1, u * 0.62), read = u >= 7.5; pen.fillStyle = ink().ink; if (read) { pen.font = this.font(u * 1.5); pen.textBaseline = 'middle'; }
+      const g = devicePixelRatio || 1, snap = (v) => Math.round(v * g) / g;
+      for (let k = 0; k < count; k++) {
+        if (!seen[k]) continue; pen.globalAlpha = shade(k);
+        if (read) pen.fillText(notes.title(k), x[k] - r[k], y[k], 2 * r[k] + 1); else pen.fillRect(snap(x[k] - r[k]), snap(y[k] - tall / 2), Math.max(1.5, snap(2 * r[k])), Math.max(1 / g, snap(tall)));
+      }
+      pen.globalAlpha = 1;
+    },
+    names(pen, shade) {
+      if (!view) return; pen.imageSmoothingEnabled = false;
+      for (const h of heads) {
+        const [a, b] = at(h.x, h.y), px = Math.min(46, 25 * Math.pow(view.z / view.home, 0.7)), c = plate(folders[h.f].name, Math.round(px), ink().ink), k = 1.5;
+        pen.globalAlpha = shade(h.f); pen.drawImage(c, Math.round(a - 3), Math.round(b - c.height * k / 2), c.width * k, c.height * k);
+      }
+      pen.imageSmoothingEnabled = true; pen.globalAlpha = 1;
+    },
+    bring(list, free, books) { bring(list.map((k) => [X[k], Y[k]]), free, books, unit); },
+    view: () => null, giveBack() {},
+  };
+};

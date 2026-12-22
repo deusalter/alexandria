@@ -1,0 +1,373 @@
+/* Your own notes in a graph. A drawing lays out the books by itself, as if the notes were not there, and gives your notes
+   a place of their own: nothing of yours is ever drawn as one more book. What is the same in every drawing is here: which
+   nodes are yours, the sheet they are drawn on, finding one under the pointer, what stands out and what recedes, the
+   threads from a note to what it is tied to, and one behaviour with the books towards the app (hosted.js).
+
+     const mine = yours(window.ALEXANDRIA);
+     const A = mine.archive;              the archive without your notes: lay this out
+     mine.place(painter, { after, sched })  once the books have their places; after: the canvas yours lies on
+     app = mine.join({ ... })             instead of hosted({ ... }), with the books' own numbers
+     mine.pressed(x, y), mine.opened(x, y)  first thing in a click: true when it was on a note of yours
+     mine.frame(dt, wind), mine.busy()    last thing in a frame; and whether something of yours still moves
+
+   A painter is what makes the place this drawing's own. It is given { count, folders, weight, x, y, r, seen } and has:
+     step(dt, wind, size)   writes where each note is in the window (x, y), its size (r) and how much of it is seen (0–1);
+                            true while something moves
+     under(pen, dim)        the ground your notes stand on
+     dots(pen, shade)       the notes; shade(k) is 1, or less when others stand out
+     names(pen, shade)      the folders' names; shade(f) as above
+     bring(list, free, books)   turns or moves so that these notes, and these books of theirs, can be seen in the rectangle
+                            free; world: the notes lie in the books' own world (otherwise all of that is brought into view)
+     view(), giveBack(v)    where that is, and back to it
+     near(k, x, y)          how far a point is from note k, where a note is not round
+     font(px), ink, halo, thread   how you write here */
+import { hosted } from './hosted.js';
+
+const THREADS = 48; // the strongest; the card says how many there are
+const TITLES = 7;
+const ease = (value, goal, dt, seconds) => {
+  const next = value + (goal - value) * (1 - Math.exp(-dt / seconds));
+  return Math.abs(next - goal) < 0.004 ? goal : next;
+};
+
+/** The graph without the folders and the notes in them, and where everything went. */
+export function split(whole) {
+  const own = whole.clusters.map(c => c.kind === 'folder');
+  if (!own.includes(true)) return null;
+  const cluster = [],
+    clusters = [],
+    folders = [];
+  whole.clusters.forEach((c, i) => {
+    if (own[i]) return folders.push({ name: c.name, id: c.id, notes: [], at: i });
+    cluster[i] = clusters.length;
+    clusters.push({ ...c, index: clusters.length });
+  });
+  const folderAt = new Map(folders.map((f, k) => [f.at, k]));
+  const nodes = [],
+    bookOf = new Int32Array(whole.nodes.length).fill(-1),
+    noteOf = new Int32Array(whole.nodes.length).fill(-1),
+    wholeOfBook = [],
+    wholeOfNote = [];
+  whole.nodes.forEach((n, i) => {
+    if (own[n.cluster]) {
+      noteOf[i] = wholeOfNote.length;
+      folders[folderAt.get(n.cluster)].notes.push(wholeOfNote.length);
+      wholeOfNote.push(i);
+    } else {
+      bookOf[i] = nodes.length;
+      wholeOfBook.push(i);
+      nodes.push({ ...n, cluster: cluster[n.cluster] });
+    }
+  });
+  const edges = [],
+    edgeOf = new Int32Array(whole.edges.length).fill(-1),
+    wholeOfEdge = [];
+  whole.edges.forEach((e, k) => {
+    if (bookOf[e.source] < 0 || bookOf[e.target] < 0) return;
+    edgeOf[k] = edges.length;
+    wholeOfEdge.push(k);
+    edges.push({ ...e, source: bookOf[e.source], target: bookOf[e.target] });
+  });
+  return { whole, books: { ...whole, nodes, edges, clusters }, folders, bookOf, noteOf, wholeOfBook, wholeOfNote, edgeOf, wholeOfEdge };
+}
+
+export function yours(archive) {
+  let part = null,
+    painter = null,
+    notes = null,
+    sched = null,
+    canvas = null,
+    pen = null,
+    base = null, // what the drawing can do with the books
+    app = null,
+    size = { w: 0, h: 0, dpr: 0 };
+  let chosen = -1, // a node of the whole graph
+    chosenLink = -1,
+    lit = null,
+    hover = -1,
+    pointer = null,
+    dim = 0,
+    dirty = true;
+  let threads = [], // [{ a, b, w }] nodes of the whole graph, one of them a note at least
+    stand = null, // the notes that stand out, or null
+    ties = null;
+
+  const mine = {
+    archive: Object.create(archive, {
+      makeGraph: {
+        value(options) {
+          const whole = archive.makeGraph(options);
+          part ??= split(whole);
+          return part ? part.books : whole;
+        },
+      },
+    }),
+    /** How many of your notes there are, and the graph with them in it. */
+    get count() {
+      return part ? part.wholeOfNote.length : 0;
+    },
+    get whole() {
+      return part?.whole ?? null;
+    },
+    place(make, given) {
+      if (!part) return;
+      sched = given.sched;
+      const { whole, wholeOfNote, folders } = part,
+        count = wholeOfNote.length;
+      const most = Math.max(1, ...wholeOfNote.map(i => whole.nodes[i].weight || 0));
+      notes = {
+        count,
+        folders,
+        weight: Float32Array.from(wholeOfNote, i => (whole.nodes[i].weight || 0) / most),
+        title: k => whole.nodes[wholeOfNote[k]].label,
+        x: new Float32Array(count),
+        y: new Float32Array(count),
+        r: new Float32Array(count),
+        seen: new Float32Array(count),
+      };
+      painter = make(notes);
+      canvas = document.createElement('canvas');
+      canvas.id = 'yours';
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none';
+      given.after.after(canvas);
+      pen = canvas.getContext('2d');
+      addEventListener('pointermove', e => {
+        pointer = [e.clientX, e.clientY];
+        look();
+      });
+      document.addEventListener('pointerleave', () => {
+        pointer = null;
+        look();
+      });
+      document.fonts?.load(painter.font(18)).then(() => ((dirty = true), sched.nudge()));
+    },
+    busy: () => !!painter && (dirty || dim !== goal() || !!painter.moving?.()),
+    frame(dt, wind = 0) {
+      if (!painter) return;
+      const w = innerWidth,
+        h = innerHeight,
+        dpr = Math.min(devicePixelRatio || 1, 2);
+      if (w !== size.w || h !== size.h || dpr !== size.dpr) {
+        size = { w, h, dpr };
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        dirty = true;
+      }
+      const moved = painter.step(dt, wind, size);
+      if (dim !== goal()) {
+        dim = ease(dim, goal(), dt, 0.14);
+        dirty = true;
+      }
+      if (moved && hover >= 0) look(true);
+      if (moved || dirty) draw();
+      dirty = false;
+    },
+    pick,
+    pressed(x, y) {
+      const k = pick(x, y);
+      if (k < 0 || !app) return false;
+      app.pressed(part.wholeOfNote[k], x, y);
+      return true;
+    },
+    opened(x, y) {
+      const k = pick(x, y);
+      if (k < 0 || !app) return false;
+      app.opened(part.wholeOfNote[k]);
+      return true;
+    },
+    join,
+    /** For the checks: where the notes are and what stands out. */
+    state: () => ({ notes, stand, threads: threads.length, dim, hover }),
+  };
+  return mine;
+
+  function goal() {
+    return stand ? 1 : 0;
+  }
+  function pick(x, y) {
+    if (!painter) return -1;
+    let best = -1,
+      near = Infinity;
+    for (let k = 0; k < notes.count; k++) {
+      if (notes.seen[k] < 0.3) continue;
+      const d = painter.near ? painter.near(k, x, y) : Math.hypot(notes.x[k] - x, notes.y[k] - y) - Math.max(notes.r[k], 2.5);
+      if (d < 5 && d < near) {
+        near = d;
+        best = k;
+      }
+    }
+    return best;
+  }
+  function look(quiet = false) {
+    const next = pointer ? pick(...pointer) : -1;
+    if (next === hover) return;
+    hover = next;
+    document.documentElement.toggleAttribute('data-on-yours', hover >= 0);
+    dirty = true;
+    if (!quiet) sched.nudge();
+  }
+  function at(i) {
+    const k = part.noteOf[i];
+    if (k < 0) return base?.at(part.bookOf[i]) ?? null;
+    return notes.seen[k] > 0.05 ? [notes.x[k], notes.y[k]] : null;
+  }
+  /** What stands out among your notes, and the threads that are drawn. */
+  function settle() {
+    const { whole, noteOf } = part;
+    threads = [];
+    stand = lit && new Set([...lit].filter(i => noteOf[i] >= 0).map(i => noteOf[i]));
+    const link = chosenLink >= 0 ? whole.edges[chosenLink] : null;
+    if (link) {
+      stand = new Set([link.source, link.target].filter(i => noteOf[i] >= 0).map(i => noteOf[i]));
+      if (stand.size) threads = [{ a: link.source, b: link.target }];
+    } else if (chosen >= 0) {
+      if (!ties) {
+        ties = whole.nodes.map(() => []);
+        whole.edges.forEach(e => {
+          ties[e.source].push([e.target, e.weight || 0]);
+          ties[e.target].push([e.source, e.weight || 0]);
+        });
+      }
+      const near = ties[chosen]
+        .filter(([i]) => noteOf[i] >= 0 || noteOf[chosen] >= 0)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, THREADS);
+      threads = near.map(([b]) => ({ a: chosen, b }));
+      stand = new Set([chosen, ...near.map(([i]) => i)].filter(i => noteOf[i] >= 0).map(i => noteOf[i]));
+    }
+    dirty = true;
+    sched.nudge();
+  }
+
+  function draw() {
+    const { w, h, dpr } = size,
+      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1);
+    pen.setTransform(dpr, 0, 0, dpr, 0, 0);
+    pen.clearRect(0, 0, w, h);
+    painter.under(pen, dim);
+    if (threads.length) {
+      pen.lineCap = 'round';
+      for (const t of threads) {
+        const a = at(t.a),
+          b = at(t.b);
+        if (!a || !b) continue;
+        const mx = (a[0] + b[0]) / 2,
+          my = (a[1] + b[1]) / 2,
+          bend = 0.12;
+        const path = new Path2D();
+        path.moveTo(...a);
+        path.quadraticCurveTo(mx + (b[1] - a[1]) * bend, my - (b[0] - a[0]) * bend, ...b);
+        pen.globalAlpha = dim * 0.55;
+        pen.strokeStyle = painter.halo;
+        pen.lineWidth = 3;
+        pen.stroke(path);
+        pen.globalAlpha = dim * 0.95;
+        pen.strokeStyle = painter.thread;
+        pen.lineWidth = 1.1;
+        pen.stroke(path);
+      }
+      pen.globalAlpha = 1;
+    }
+    painter.dots(pen, shade);
+    painter.names(pen, f => (stand && !part.folders[f].notes.some(k => stand.has(k)) ? 1 - 0.7 * dim : 1));
+    titles();
+  }
+
+  /** The names of what stands out, the chosen one first, none over another. */
+  function titles() {
+    const mineChosen = chosen >= 0 ? part.noteOf[chosen] : -1,
+      list = [];
+    if (hover >= 0) list.push(hover);
+    if (mineChosen >= 0) list.push(mineChosen);
+    if (stand) list.push(...[...stand].sort((a, b) => notes.weight[b] - notes.weight[a]));
+    const taken = [],
+      px = painter.titleSize ?? 17;
+    pen.font = painter.font(px);
+    pen.textBaseline = 'middle';
+    pen.lineJoin = 'round';
+    let written = 0;
+    for (const k of new Set(list)) {
+      if (written >= TITLES + 1 || notes.seen[k] < 0.3) continue;
+      const first = k === hover || k === mineChosen,
+        text = notes.title(k),
+        wide = pen.measureText(text).width,
+        gap = notes.r[k] + 7;
+      let box = null;
+      for (const [dx, dy] of [[gap, 0], [-gap - wide, 0], [-wide / 2, -gap - px / 2], [-wide / 2, gap + px / 2]]) {
+        const b = [notes.x[k] + dx, notes.y[k] + dy, wide, px * 1.25];
+        if (b[0] < 6 || b[0] + wide > size.w - 6 || b[1] < px || b[1] > size.h - px) continue;
+        if (taken.some(t => b[0] < t[0] + t[2] + 6 && t[0] < b[0] + b[2] + 6 && Math.abs(b[1] - t[1]) < (b[3] + t[3]) / 2)) continue;
+        box = b;
+        break;
+      }
+      if (!box) continue;
+      taken.push(box);
+      written++;
+      pen.globalAlpha = first ? 1 : dim;
+      pen.strokeStyle = painter.halo;
+      pen.lineWidth = 5;
+      pen.strokeText(text, box[0], box[1]);
+      pen.fillStyle = painter.ink;
+      pen.fillText(text, box[0], box[1]);
+    }
+    pen.globalAlpha = 1;
+  }
+
+  function join(ops) {
+    base = ops;
+    if (!part) return hosted(ops);
+    const { whole, bookOf, noteOf, edgeOf, wholeOfBook, wholeOfEdge } = part;
+    const only = (list, map) => [...list].filter(i => map[i] >= 0).map(i => map[i]);
+    const inner = hosted({
+      ...ops,
+      graph: whole,
+      choose(i) {
+        chosen = i;
+        settle();
+        if (i < 0) return ops.light(null), ops.choose(-1);
+        if (noteOf[i] < 0) return ops.choose(bookOf[i]);
+        ops.choose(-1);
+        ops.light(new Set(only(threads.map(t => t.b), bookOf)));
+      },
+      chooseLink(e) {
+        chosenLink = e;
+        settle();
+        if (e < 0) return ops.light(null), ops.chooseLink(-1);
+        if (edgeOf[e] >= 0) return ops.chooseLink(edgeOf[e]);
+        ops.light(new Set(only([whole.edges[e].source, whole.edges[e].target], bookOf)));
+      },
+      light(set) {
+        lit = set;
+        settle();
+        ops.light(set && new Set(only(set, bookOf)));
+      },
+      bring(list, free) {
+        const some = only(list, noteOf),
+          books = only(list, bookOf);
+        if (!some.length) return ops.bring(books, free);
+        if (!painter.world) ops.whole();
+        painter.bring(some, free, books);
+      },
+      at,
+      view: () => ({ books: ops.view(), yours: painter.view() }),
+      giveBack(v) {
+        ops.giveBack(v.books);
+        painter.giveBack(v.yours);
+      },
+      whole() {
+        ops.whole();
+        painter.giveBack(null);
+      },
+      pickLink(x, y) {
+        const e = ops.pickLink(x, y);
+        return e < 0 ? -1 : wholeOfEdge[e];
+      },
+    });
+    app = inner;
+    return {
+      pressed: (i, x, y) => inner.pressed(i >= 0 ? wholeOfBook[i] : -1, x, y),
+      opened: i => inner.opened(i >= 0 ? wholeOfBook[i] : -1),
+    };
+  }
+}

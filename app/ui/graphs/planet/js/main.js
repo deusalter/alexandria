@@ -10,9 +10,11 @@ import { createLabels } from './labels.js';
 import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from './text.js';
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
 import { createRest } from '../../rest.js';
-import { HOSTED, hosted } from '../../hosted.js';
+import { HOSTED } from '../../hosted.js';
+import { yours } from '../../yours.js';
+import { ring } from './yours.js';
 
-const A = window.ALEXANDRIA;
+const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the land; your notes are the ring (yours.js)
 const Q = new URLSearchParams(location.search);
 const REDUCED = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) || Q.get('reduced') === '1';
 const NMAX = 20000;  // the shared corpus generator stops at 20 000 records (design/shared/graph.js)
@@ -140,6 +142,7 @@ async function boot() {
   };
   window.__planet = { W, S, R, C, AG, get L() { return L; }, pickAt: (x, y) => pickAt(x, y), recP: (i) => recP(i), timings: W.timings, buildMs: performance.now() - tb };
   console.log(`[planet] n=${W.N} edges=${W.E} massifs=${W.C} summits=${W.heads.length} routes=${W.routes.length} seas=${W.seas.length} land=${(W.landShare * 100).toFixed(0)}% build ${(performance.now() - tb).toFixed(0)} ms`, JSON.stringify(W.timings));
+  mine.place(ring({ S, C, reduced: REDUCED }), { after: canvas, sched });
   if (HOSTED) app = joinApp();
   writeChrome(); buildLegend(); buildColumn();
   home(true);
@@ -401,7 +404,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && performance.now() - downAt[2] < 500) { S.spin = null; clickAt(e.clientX, e.clientY); }
   downAt = null;
 });
-canvas.addEventListener('dblclick', (e) => { const p = pickAt(e.clientX, e.clientY); if (app && p.node !== undefined) app.opened(p.node); });
+canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); if (app && p.node !== undefined) app.opened(p.node); });
 canvas.addEventListener('pointerleave', () => { S.mx = S.my = undefined; S.hoverDirty = true; });
 
 // ------------------------------------------------------------------ zoom bands
@@ -767,6 +770,7 @@ function routeTip(r) { const yk = yIdx(); return `<b>${esc(W.massifs[r.a].name)}
 function massifTip(c) { const m = W.massifs[c], yk = yIdx(), rel = W.massifRel[c]; return `<b>${esc(m.name)}</b><span>${fmt(W.massifYear[c][yk])} records · ${fmt(rel.within)} relations within, ${fmt(rel.out)} to other massifs</span><span class="k">${W.headsOf[c].filter((h) => h.peak).length} summits · click to come down over it</span>`; }
 function nodeTip(i) { const n = W.g.nodes[i]; const yr = fmtYear(n.year); return `<b class="${W.prov[i] >= 2 ? 'agent' : W.prov[i] === 1 ? 'human' : ''}">${esc(n.label)}</b><span>${TYPE_NAMES[W.type[i]]} · ${PROV_WORD[W.prov[i]]}${yr ? ' · ' + yr : ''} · ${fmt(W.deg[i])} relations</span><span class="k">click to inspect</span>`; }
 function clickAt(sx, sy) {
+  if (mine.pressed(sx, sy)) return;
   const p = pickAt(sx, sy);
   if (p.node !== undefined) { if (app) app.pressed(p.node, sx, sy); else select(p.node, false); return; }
   if (app && (S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0)) { app.pressed(-1, sx, sy); return; }
@@ -807,7 +811,7 @@ function pickLink(x, y) {
   for (const sp of S.edgeScreen || []) for (let q = 1; q < sp.length; q++) { const a = sp[q - 1], b = sp[q]; if (!a || !b) continue; const d = segDist(x, y, a, b); if (d < near) { near = d; best = sp.e; } }
   return best;
 }
-const joinApp = () => hosted({
+const joinApp = () => mine.join({
   graph: W.g, sched, pickLink,
   choose: (i) => (i >= 0 ? select(i, false) : deselect()),
   chooseLink: (e) => { S.link = e; computeNeigh(); dirty = true; },
@@ -1601,6 +1605,7 @@ function frame(now, dt, wind) {
   const mk = L.knockoutBoxes();
   R.setLabelMasks(mk.arr, mk.n);
   R.draw(S, C);
+  mine.frame(dt, wind);
   updateScrub();
   if (briefEl.classList.contains('on') && (briefT += dt) > 0.5) { briefT = 0; $('#brief pre').textContent = AG.brief(); }
   if (S.hud && (hudT += dt) > 0.25) { hudT = 0; hud(); }
@@ -1612,6 +1617,7 @@ function frame(now, dt, wind) {
 
 function isBusy() {
   if (!W || !C || !R) return true;
+  if (mine.busy()) return true;
   if (timeline.length > 0 || (S.introAt !== undefined && S.introAt !== null) || S.yearAnim) return true;
   if (Math.abs(S.year - S.yearShown) > 1e-4) return true;
   if (S.ambient || easeBusy || dirty || S.hoverDirty || (S.forceLabel || 0) > 0) return true;
