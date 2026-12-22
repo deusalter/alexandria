@@ -137,6 +137,11 @@ try {
     await page.keyboard.press('Escape');
     must((await now()) === 'Only this.', JSON.stringify(await now()));
     await page.click('.sheet-end');
+    await page.keyboard.type('a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    must((await said()) === 'Only this.', JSON.stringify(await said()));
+    await page.click('.sheet-end');
     await page.keyboard.type('And this.');
     must((await said()) === 'Only this.\n\nAnd this.', JSON.stringify(await said()));
   });
@@ -162,6 +167,14 @@ try {
     await page.keyboard.type(' today');
     await page.waitForFunction(() => /Harvest\]\] today$/.test(window.said), null, { timeout: 5000 }).catch(() => {});
     must((await said()) === 'See [[Harvest]] today', JSON.stringify(await said()));
+    await lay('');
+    await page.click('.sheet-end');
+    await page.keyboard.type('[[');
+    await page.waitForSelector('.sheet-links');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.type('harb');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.said === '[[Harbour]]');
     await page.evaluate(() => (window.slow = 0));
   });
 
