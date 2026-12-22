@@ -60,10 +60,30 @@
 
     StrCpy $R8 "$INSTDIR"
     !ifdef allowToChangeInstallationDirectory
-      ; Mirror assistedInstaller.nsh's instFilesPre: if ${APP_FILENAME} is not in $INSTDIR,
-      ; the installer will append \${APP_FILENAME}, so validate that child folder instead.
-      ${GetFileName} "$INSTDIR" $0
-      StrCmp "$0" "${APP_FILENAME}" check_target_now
+      ; Mirror assistedInstaller.nsh's instFilesPre: if ${APP_FILENAME} does not appear anywhere in $INSTDIR,
+      ; instFilesPre will append \${APP_FILENAME}, so validate that effective child folder instead.
+      Push $R2
+      Push $R3
+      Push $R4
+      Push $R5
+      StrLen $R2 "${APP_FILENAME}"
+      StrLen $R3 "$INSTDIR"
+      StrCpy $R4 0
+      StrCpy $0 ""
+      find_app_name:
+        IntCmp $R4 $R3 done_find_app_name 0 done_find_app_name
+        StrCpy $R5 "$INSTDIR" $R2 $R4
+        StrCmp "$R5" "${APP_FILENAME}" found_app_name
+        IntOp $R4 $R4 + 1
+        Goto find_app_name
+      found_app_name:
+        StrCpy $0 "${APP_FILENAME}"
+      done_find_app_name:
+      Pop $R5
+      Pop $R4
+      Pop $R3
+      Pop $R2
+      StrCmp "$0" "" 0 check_target_now
       StrCpy $R8 "$INSTDIR\${APP_FILENAME}"
     check_target_now:
     !endif

@@ -38,12 +38,13 @@ async function countSubdirs(dirPath) {
   }
 }
 
-async function isPathWritable(targetPath) {
+export async function isPathWritable(targetPath) {
+  if (typeof targetPath !== 'string' || !targetPath.trim()) return false;
   let cursor = path.resolve(targetPath);
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 32; i++) {
+    let stat = null;
     try {
-      await fs.access(cursor, fsSync.constants.W_OK);
-      return true;
+      stat = await fs.stat(cursor);
     } catch (err) {
       if (err && err.code === 'ENOENT') {
         const parent = path.dirname(cursor);
@@ -53,8 +54,73 @@ async function isPathWritable(targetPath) {
       }
       return false;
     }
+    if (!stat.isDirectory()) return false;
+
+    // Fast fail on POSIX read-only directories without creating a probe file.
+    try {
+      await fs.access(cursor, fsSync.constants.W_OK);
+    } catch {
+      return false;
+    }
+
+    // On Windows, fs.access(dir, W_OK) ignores NTFS ACLs and only checks the DOS read-only bit.
+    // Creating and immediately unlinking a unique temp probe verifies real write permission everywhere.
+    const probe = path.join(
+      cursor,
+      `.alexandria-write-probe-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    );
+    let fh = null;
+    let created = false;
+    try {
+      fh = await fs.open(probe, 'wx');
+      created = true;
+      await fh.close();
+      fh = null;
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (fh) await fh.close().catch(() => {});
+      if (created) await fs.unlink(probe).catch(() => {});
+    }
   }
   return false;
+}
+
+/**
+ * Check whether the portable build was launched from a folder without write permission.
+ */
+export async function checkPortableFolderAccess(env = process.env, { checkWritable = isPathWritable } = {}) {
+  const raw = env && typeof env.PORTABLE_EXECUTABLE_DIR === 'string' ? env.PORTABLE_EXECUTABLE_DIR.trim() : '';
+  if (!raw) {
+    return { isPortable: false, writable: true, dir: null, title: null, message: null, detail: null };
+  }
+  const dir = path.resolve(raw);
+  const writable = Boolean(await checkWritable(dir));
+  if (writable) {
+    return { isPortable: true, writable: true, dir, title: null, message: null, detail: null };
+  }
+  return {
+    isPortable: true,
+    writable: false,
+    dir,
+    title: 'Read-only folder',
+    message: 'Alexandria Portable was opened from a folder without write permission.',
+    detail:
+      `Folder: ${dir}\n\n` +
+      'Alexandria cannot save files in this folder. Move Alexandria Portable to a folder you can write to, or continue and choose a writable folder for your archive.',
+  };
+}
+
+export function formatStartupError(err) {
+  const code = err && typeof err.code === 'string' ? err.code : '';
+  const target = err && typeof err.path === 'string' && err.path ? err.path : '';
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+    return target
+      ? `Alexandria does not have permission to write to:\n${target}\n\nChoose or move Alexandria to a folder you can write to.`
+      : 'Alexandria does not have permission to write to its data or archive folder. Choose or move Alexandria to a folder you can write to.';
+  }
+  return (err && err.message) || String(err || 'Unknown startup error.');
 }
 
 /**

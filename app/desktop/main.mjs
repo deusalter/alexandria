@@ -5,9 +5,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } from 'electron';
 import {
+  checkPortableFolderAccess,
   defaultArchiveDir,
+  formatStartupError,
   formatWindowTitle,
   inspectArchiveFolder,
+  isPathWritable,
   recordActiveArchive,
   resolveStarterLibraryDir,
   seedStarterBooks,
@@ -121,6 +124,12 @@ function cssColorToHex(value) {
 const cliArgs = process.argv.slice(process.defaultApp ? 2 : 1);
 const { archiveDir, userDataDir, smokeTest, hideWindow, openFiles: initialCliFiles } = parseDesktopArgs(cliArgs, process.env);
 
+// Keep Chromium strictly local and avoid background services that add memory or idle work.
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('disable-sync');
+app.commandLine.appendSwitch('disable-translate');
+
 let tempSmokeUserDataDir = null;
 if (userDataDir) {
   app.setPath('userData', path.resolve(userDataDir));
@@ -160,6 +169,7 @@ let lastCloseSaveFailed = false;
 let quitRequested = false;
 let crashReloadCount = 0;
 let pendingRecoveryConflicts = [];
+let portableAccessResult = null;
 let inFlightWrites = 0;
 const inFlightWriteWaiters = [];
 
@@ -1499,6 +1509,9 @@ function runSmokeTest(win, serverInfo, startUrl) {
           nightThemeSource,
           recentFiles: desktopConfig ? desktopConfig.recentFiles : [],
           spellLanguages: spellState.languages,
+          portableDir: portableAccessResult ? portableAccessResult.dir : null,
+          portableDirWritable: portableAccessResult ? portableAccessResult.writable : true,
+          portableNotice: portableAccessResult ? portableAccessResult.message : null,
         },
         ok ? 0 : 1
       );
@@ -1620,9 +1633,10 @@ if (!gotSingleInstanceLock) {
   const earlyUserDataDir = getUserDataDir();
   recoveryStore = new RecoveryStore(earlyUserDataDir);
   const earlyBootPromise = (async () => {
-    const [loadedConfig, savedBounds] = await Promise.all([
+    const [loadedConfig, savedBounds, portableAccess] = await Promise.all([
       loadDesktopConfig(earlyUserDataDir),
       smokeTest ? Promise.resolve(null) : loadWindowState(earlyUserDataDir),
+      checkPortableFolderAccess(process.env),
       recoveryStore.init(),
     ]);
     const needsFirstRun = !smokeTest && shouldShowFirstRun({
@@ -1630,14 +1644,25 @@ if (!gotSingleInstanceLock) {
       config: loadedConfig,
     });
     if (needsFirstRun) {
-      return { ok: true, loadedConfig, savedBounds, needsFirstRun: true, serverInfo: null };
+      return { ok: true, loadedConfig, savedBounds, portableAccess, needsFirstRun: true, readOnlyArchive: null, serverInfo: null };
     }
     const targetArchive = archiveDir || (smokeTest ? undefined : loadedConfig.activeArchive);
+    if (!smokeTest && targetArchive && !(await isPathWritable(targetArchive))) {
+      return {
+        ok: true,
+        loadedConfig,
+        savedBounds,
+        portableAccess,
+        needsFirstRun: true,
+        readOnlyArchive: path.resolve(targetArchive),
+        serverInfo: null,
+      };
+    }
     const startArchiveServer = await getStartServer();
     const serverInfo = await startArchiveServer({ archiveDir: targetArchive, port: 0 });
     attachServerWriteObserver(serverInfo);
     await recoveryStore.markSessionStart(serverInfo.archiveDir).catch(() => {});
-    return { ok: true, loadedConfig, savedBounds, needsFirstRun: false, serverInfo };
+    return { ok: true, loadedConfig, savedBounds, portableAccess, needsFirstRun: false, readOnlyArchive: null, serverInfo };
   })().catch((error) => ({ ok: false, error }));
 
 let pdfExportSession = null;
@@ -1714,6 +1739,42 @@ function registerInProcessPdfPrinter() {
       }
 
       desktopConfig = boot.loadedConfig;
+      portableAccessResult = boot.portableAccess || null;
+
+      if (!smokeTest && portableAccessResult && portableAccessResult.isPortable && !portableAccessResult.writable) {
+        const choice = dialog.showMessageBoxSync({
+          type: 'warning',
+          title: portableAccessResult.title,
+          message: portableAccessResult.message,
+          detail: portableAccessResult.detail,
+          buttons: ['Continue', 'Quit'],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (choice !== 0) {
+          if (boot.serverInfo) {
+            started = boot.serverInfo;
+            await closeServer();
+          }
+          if (recoveryStore) {
+            await recoveryStore.markCleanShutdown().catch(() => {});
+          }
+          serverClosedForQuit = true;
+          app.exit(0);
+          return;
+        }
+      }
+
+      if (!smokeTest && boot.readOnlyArchive) {
+        dialog.showMessageBoxSync({
+          type: 'warning',
+          title: 'Archive folder is read-only',
+          message: 'Alexandria cannot write to your archive folder.',
+          detail: `Folder: ${boot.readOnlyArchive}\n\nChoose a writable folder for your archive.`,
+          buttons: ['Choose Folder'],
+          defaultId: 0,
+        });
+      }
 
       if (boot.needsFirstRun) {
         applyAndRefreshSpellcheck();
@@ -1738,11 +1799,14 @@ function registerInProcessPdfPrinter() {
         .catch(() => {});
     })
     .catch(async (err) => {
-      const message = err?.message || String(err);
+      const message = formatStartupError(err);
       if (smokeTest) {
         process.stdout.write(`${JSON.stringify({ ok: false, error: message })}\n`);
       } else {
         console.error(`Failed to start Alexandria desktop app: ${message}`);
+        if (app.isReady()) {
+          dialog.showErrorBox('Alexandria could not start', message);
+        }
       }
       await closeServer();
       serverClosedForQuit = true;

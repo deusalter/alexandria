@@ -3,14 +3,18 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 
 import {
+  checkPortableFolderAccess,
   defaultArchiveDir,
+  formatStartupError,
   formatWindowTitle,
   inspectArchiveFolder,
+  isPathWritable,
   recordActiveArchive,
   resolveStarterLibraryDir,
   seedStarterBooks,
@@ -114,6 +118,77 @@ try {
     // Window title formatting.
     assert.equal(formatWindowTitle(path.join(docsDir, 'Alexandria'), path.join(docsDir, 'Alexandria')), 'Alexandria');
     assert.equal(formatWindowTitle(existingDir, path.join(docsDir, 'Alexandria')), 'Alexandria — ExistingArchive');
+  });
+
+  await runner.check('archives: real writability check and portable read-only folder notice', async () => {
+    const writableDir = path.join(tempRoot, 'WritableCheck');
+    await fsp.mkdir(writableDir, { recursive: true });
+    assert.equal(await isPathWritable(writableDir), true);
+    const leftover = await fsp.readdir(writableDir);
+    assert.deepEqual(leftover, [], 'Write probe must leave no stray files behind');
+
+    const nonPortable = await checkPortableFolderAccess({});
+    assert.equal(nonPortable.isPortable, false);
+    assert.equal(nonPortable.writable, true);
+
+    const portableOk = await checkPortableFolderAccess({ PORTABLE_EXECUTABLE_DIR: writableDir });
+    assert.equal(portableOk.isPortable, true);
+    assert.equal(portableOk.writable, true);
+    assert.equal(portableOk.message, null);
+
+    // Pure check with injected non-writable predicate (works everywhere, including root containers).
+    const fakeRo = path.join(tempRoot, 'LockedPortable');
+    const portableBlocked = await checkPortableFolderAccess(
+      { PORTABLE_EXECUTABLE_DIR: fakeRo },
+      { checkWritable: async () => false }
+    );
+    assert.equal(portableBlocked.isPortable, true);
+    assert.equal(portableBlocked.writable, false);
+    assert.equal(portableBlocked.title, 'Read-only folder');
+    assert.match(portableBlocked.message, /without write permission/i);
+    assert.ok(portableBlocked.detail.includes(path.resolve(fakeRo)));
+
+    const errText = formatStartupError({ code: 'EACCES', path: fakeRo, message: 'EACCES: permission denied' });
+    assert.match(errText, /permission to write/i);
+    assert.ok(errText.includes(fakeRo));
+
+    // Real OS read-only directory test (Windows NTFS Deny ACE or POSIX chmod 0555 for non-root).
+    const isRootPosix = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() === 0;
+    if (!isRootPosix) {
+      const roDir = path.join(tempRoot, 'RealReadOnly');
+      await fsp.mkdir(roDir, { recursive: true });
+      try {
+        if (process.platform === 'win32') {
+          execFileSync('icacls', [roDir, '/deny', '*S-1-1-0:(OI)(CI)(W)'], { stdio: 'ignore' });
+        } else {
+          await fsp.chmod(roDir, 0o555);
+        }
+        assert.equal(await isPathWritable(roDir), false, 'Read-only directory must report not writable');
+        assert.equal(
+          await isPathWritable(path.join(roDir, 'NewArchive')),
+          false,
+          'Child inside read-only directory must report not writable'
+        );
+        const roInspect = await inspectArchiveFolder(roDir);
+        assert.equal(roInspect.valid, false);
+        assert.match(roInspect.error, /cannot write/i);
+
+        const roPortable = await checkPortableFolderAccess({ PORTABLE_EXECUTABLE_DIR: roDir });
+        assert.equal(roPortable.isPortable, true);
+        assert.equal(roPortable.writable, false);
+        assert.match(roPortable.message, /without write permission/i);
+      } finally {
+        if (process.platform === 'win32') {
+          try {
+            execFileSync('icacls', [roDir, '/remove:d', '*S-1-1-0'], { stdio: 'ignore' });
+          } catch {
+            // Best-effort ACL restore before temp cleanup.
+          }
+        } else {
+          await fsp.chmod(roDir, 0o755).catch(() => {});
+        }
+      }
+    }
   });
 
   await runner.check('archives: starter book seeding imports all 10 books and preserves existing inbox files', async () => {
