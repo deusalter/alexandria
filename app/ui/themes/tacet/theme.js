@@ -179,7 +179,7 @@ kit.registerTheme({
       blocks.forEach((blk, idx) => {
         // Turned pages: only what stands on the open page, and beside its own page.
         const br = P.seen ? P.seen(blk) : blk.getBoundingClientRect();
-        if (!br || br.height < 4) return;
+        if (!br || br.height < 4 || blk.classList.contains('shut')) return; // a folded paragraph is only a line
         const bx = bx0 + (P.seen ? br.pageLeft - colR.left : 0);
         const y0 = br.top - pageR.top;
         const y1 = br.bottom - pageR.top;
