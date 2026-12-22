@@ -18,10 +18,11 @@ async function check(name, fn) {
   }
 }
 
-async function httpJson(base, urlPath, opts = {}) {
+async function httpJson(base, urlPath, opts = {}, token = '') {
   const res = await fetch(`${base}${urlPath}`, {
     ...opts,
     headers: {
+      ...(token ? { 'X-Alexandria-Token': token } : {}),
       ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
       ...(opts.headers || {}),
     },
@@ -165,10 +166,12 @@ async function run() {
 
     srv = await startServer({ port: 0, archiveDir, host: '127.0.0.1' });
     const base = `http://127.0.0.1:${srv.port}`;
+    const token = srv.token || '';
+    const apiJson = (urlPath, opts = {}) => httpJson(base, urlPath, opts, token);
 
     await check(`5,000 sources search while typing stays under 50 ms (setup ${setupMs} ms)`, async () => {
       // Prime source cache once (simulates opening the archive)
-      const warm = await httpJson(base, '/api/sources?q=astrolabe');
+      const warm = await apiJson('/api/sources?q=astrolabe');
       assert.equal(warm.status, 200);
       assert.equal(warm.body.length, 1);
       assert.equal(warm.body[0].id, 'quintilian-institutes-5000');
@@ -178,7 +181,7 @@ async function run() {
       const timings = [];
       for (const q of queries) {
         const t0 = performance.now();
-        const r = await httpJson(base, `/api/sources?q=${encodeURIComponent(q)}`);
+        const r = await apiJson(`/api/sources?q=${encodeURIComponent(q)}`);
         const elapsed = performance.now() - t0;
         assert.equal(r.status, 200);
         assert.ok(r.body.length >= 1, `Expected hits for "${q}"`);
@@ -187,7 +190,7 @@ async function run() {
       }
 
       const tScholar = performance.now();
-      const sr = await httpJson(base, '/api/scholar/sources?q=astrolabe');
+      const sr = await apiJson('/api/scholar/sources?q=astrolabe');
       const scholarMs = performance.now() - tScholar;
       assert.equal(sr.status, 200);
       assert.equal(sr.body.picker.length, 1);
@@ -203,7 +206,7 @@ async function run() {
       const ch10Text = chapterTexts[9];
 
       // First call warms chapter parse cache for unchanged chapters 01..09
-      const first = await httpJson(base, '/api/manuscripts/ms-scale/citations', {
+      const first = await apiJson('/api/manuscripts/ms-scale/citations', {
         method: 'POST',
         body: JSON.stringify({ texts: { [ch10Key]: ch10Text } }),
       });
@@ -218,7 +221,7 @@ async function run() {
       // Simulate typing edits in chapter 10 (different text each keystroke, no full cache hit on chapter 10)
       const editedCh10 = ch10Text + '\nA new sentence added while typing in the draft.\n';
       const tBatch = performance.now();
-      const second = await httpJson(base, '/api/manuscripts/ms-scale/citations', {
+      const second = await apiJson('/api/manuscripts/ms-scale/citations', {
         method: 'POST',
         body: JSON.stringify({ texts: { [ch10Key]: editedCh10 } }),
       });
@@ -230,7 +233,7 @@ async function run() {
 
       // Also verify /api/scholar/citations/render on chapter 10 with manuscriptId + chapterId
       const tRender = performance.now();
-      const rendered = await httpJson(base, '/api/scholar/citations/render', {
+      const rendered = await apiJson('/api/scholar/citations/render', {
         method: 'POST',
         body: JSON.stringify({
           markdown: editedCh10,
@@ -248,7 +251,7 @@ async function run() {
       // Also verify adding a brand-new citation (uncached bibliography recompute) stays under 100 ms
       const withNewCite = editedCh10 + '\nCompare also [@quintilian-institutes-5000, p. 88].\n';
       const tNewCite = performance.now();
-      const third = await httpJson(base, '/api/manuscripts/ms-scale/citations', {
+      const third = await apiJson('/api/manuscripts/ms-scale/citations', {
         method: 'POST',
         body: JSON.stringify({ texts: { [ch10Key]: withNewCite } }),
       });
@@ -268,7 +271,7 @@ async function run() {
 
     await check('source cache stays faithful to API writes and external edits on plain files', async () => {
       // 1. API create -> immediately searchable under 50 ms
-      const created = await httpJson(base, '/api/scholar/sources', {
+      const created = await apiJson('/api/scholar/sources', {
         method: 'POST',
         body: JSON.stringify({
           id: 'brand-new-scale-source',
@@ -281,7 +284,7 @@ async function run() {
       assert.equal(created.status, 201);
 
       const tAfterCreate = performance.now();
-      const found = await httpJson(base, '/api/sources?q=zirconium');
+      const found = await apiJson('/api/sources?q=zirconium');
       const afterCreateMs = performance.now() - tAfterCreate;
       assert.equal(found.status, 200);
       assert.equal(found.body.length, 1);
@@ -301,7 +304,7 @@ async function run() {
         }),
         'utf8'
       );
-      const extFound = await httpJson(base, '/api/sources?q=sextant');
+      const extFound = await apiJson('/api/sources?q=sextant');
       assert.equal(extFound.status, 200);
       assert.equal(extFound.body.length, 1);
       assert.equal(extFound.body[0].id, 'hand-added-external');
@@ -321,7 +324,7 @@ async function run() {
       // Wait briefly for OS fs.watch event delivery (poll up to 500 ms)
       let sawEdit = false;
       for (let attempt = 0; attempt < 25; attempt++) {
-        const res = await httpJson(base, '/api/sources?q=updated+chronometer+tables');
+        const res = await apiJson('/api/sources?q=updated+chronometer+tables');
         if (res.status === 200 && res.body.some((r) => r.id === 'hand-added-external')) {
           sawEdit = true;
           break;
@@ -331,9 +334,9 @@ async function run() {
       assert.equal(sawEdit, true, 'Expected external in-place file edit to refresh source cache');
 
       // 4. API delete -> immediately gone from search
-      const del = await httpJson(base, '/api/scholar/sources/brand-new-scale-source', { method: 'DELETE' });
+      const del = await apiJson('/api/scholar/sources/brand-new-scale-source', { method: 'DELETE' });
       assert.equal(del.status, 200);
-      const afterDel = await httpJson(base, '/api/sources?q=zirconium');
+      const afterDel = await apiJson('/api/sources?q=zirconium');
       assert.equal(afterDel.status, 200);
       assert.equal(afterDel.body.length, 0);
 
