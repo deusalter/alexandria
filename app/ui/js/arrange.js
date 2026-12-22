@@ -7,6 +7,7 @@ import { AGENT_KEY } from './graph-looks.js';
 import { hand } from './hand.js';
 import { LAID_VERBS } from './mind/laid.js';
 import { travel } from './mind/travel.js';
+import { standing } from './morning.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { lastText } from './router.js';
 import { state } from './state.js';
@@ -187,6 +188,7 @@ export function arrangeState(place) {
   };
   const text = openText(place);
   if (text) now.openText = text;
+  if (place === 'morning' && standing) now.morningPage = standing;
   const recent = lastOpenContext(place);
   if (recent) now.lastOpen = recent;
   if (graph) {

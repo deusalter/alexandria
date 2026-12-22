@@ -48,6 +48,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   discoveries/feedback.jsonl           append-only verdict history (`kept`, `contested` with verbatim reason, `dismissed`, `new` undo)
   discoveries/judged.jsonl             append-only log of judged candidate pairs so refused pairs are not repeated
   discoveries/usage.jsonl              append-only log of agent calls enforcing the daily ceiling
+  mornings/<yyyy-mm-dd>.json           the morning page an agent composed for a day: `{ day, at, agent, stands, do: [directive] }`, `do` holding one `morning.compose`; safe to delete
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
   trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
   state.json                         interface state (theme, last place, reading positions, how the last sixty morning pages stood)
@@ -168,6 +169,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/scholar/quotations/copy`, `GET /DELETE /api/scholar/quotations/:id`, `GET /api/scholar/quotations/resolve`, `POST /api/scholar/quotations/verify` | `{ workId, textId?, blockId, start?, end?, page?, quote?, style? }` / `{ markdown?, manuscriptId?, chapterId? }` | `{ quotation, citation, marker, markdown, html }` / target with `route: "#reader/<textId>?at=<blockId>"` / mismatch report |
 | `GET /POST /PATCH /DELETE /api/scholar/projects` & `/api/scholar/projects/:projectId/notes` | project & note JSON (`question`/`claim`/`evidence`, passage `links`, `tags`, `body`) | Plain-file projects and Markdown notes with lossless front-matter patching |
 | `GET /api/scholar/lookup/info`, `POST /api/scholar/lookup` | `?doi=` or `?isbn=` / `{ doi?, isbn?, confirm: true, save? }` | Offline service disclosure (`Crossref` / `Open Library`) / opt-in CSL-JSON lookup (400 unless `confirm: true`) |
+| `GET /api/morning` | `?day=YYYY-MM-DD` | `{ page: { day, agent, do } \| null }`: the morning page an agent composed for that day. Made ahead by the same unasked work as discoveries (`daily` only, same guards and daily ceiling, at most four calls a day) |
 | `GET /api/discoveries` | `?status=&q=&limit=&cursor=` | `{ items, nextCursor, total, counts: { new, kept, contested, dismissed } }` backed by plain `discoveries/d-*.json` files and rebuildable `.alexandria/discoveries-index.json` |
 | `GET /api/discoveries/settings`, `PUT /api/discoveries/settings` | `{ mode?: 'off'\|'ask'\|'daily', perDay?, ceiling?, agent?, respectBattery?, idleSeconds?, localEmbeddings? }` | Current discovery limits, `usedToday`, `remainingToday`, `foundToday`, `supportedAgents`, `pausedReason`, `onBattery`, and `busy` (strictly `mode: 'off'` by default) |
 | `POST /api/discoveries/activity` | `{}` | Records typing/reading activity to defer unasked daily background checks (`{ ok, lastActivityAt }`) |

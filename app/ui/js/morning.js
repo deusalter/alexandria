@@ -235,9 +235,12 @@ function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, p
   const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && t.kind === (k === 'passage' ? 'shelf' : k))).filter(Boolean).slice(0, 4);
   return stand.length ? { page: { lead: stand[0].kind, side: side ? side[0] : page.side, ...(id ? { found: id } : {}) }, things: stand } : null;
 }
+/** What stands on the page now, for an agent that is asked to change it. */
+export let standing = null;
 /** Today's page with every word on it. by: how an agent composed it, if one did. */
 export async function today(now = new Date(), by = null) {
   const made = plan(now, by);
   if (made) await Promise.all(made.things.map(t => t.load && t.load()));
+  standing = made && { day: made.page.day, lead: made.page.lead, side: made.page.side, things: made.things.map(t => ({ kind: t.kind === 'shelf' ? 'passage' : t.kind, ...(t.id ? { id: t.id } : {}), of: t.name || '', words: String(t.words || t.thought || '').slice(0, 200) })) };
   return made && { ...made.page, things: made.things };
 }

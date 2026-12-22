@@ -152,6 +152,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 | `thread.follow` | `params: { title, stops: [{ ref, why }] }`: three to twenty-four pages in order, along the foot of the page you are on, with why you are on each | Every `ref` as for `passages.gather`. `]` and `[` go along it, and the arrows do where they do not turn pages. The page is the book's; the reasons are the agent's, in its hand. |
 | `page.fold` | `params: { text, keep: [block ids] }`: a chapter with all but the paragraphs that carry it folded to thin lines | The words are all there, and pressing a line opens it. The paragraphs kept are in that chapter. |
 | `library.group` | `params: { title, groups: [{ name, ids }] }`: two to eight named shelves; what is on none of them stands under *The rest* | Real books only, each on one shelf. Choosing another order ends it. |
+| `morning.compose` | `params: { lead, side?, order?, found?, passage?: { ref, quote }, question?: { text, about }, day? }`: what leads the morning page (`writing`, `reading`, `found`, `passage` or `question`) and up to three things under it (`#morning`) | It stands for its day only, and is signed and stepped back on that page. The passage is word for word in a book; the question is the agent's own, in its voice and with its name, and opens what it is about. |
 | `view.keep` | `params: { name }` | Keeps the arrangement in force as a named view. |
 | `view.revert` | `params: { to: 'last' \| 'all' }` | |
 

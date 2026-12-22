@@ -45,6 +45,8 @@ async function earlier(archiveDir, day, most = 14) {
 
 // ---------- what the agent is shown ----------
 const cut = (s, most) => (s.length > most ? `${s.slice(0, most).replace(/\s+\S*$/, '')} […]` : s);
+/** So much of a text before and after a place in it, from word to word. */
+const round = (s, at, room) => { const from = at > room ? s.indexOf(' ', at - room) + 1 : 0; return (from ? '[…] ' : '') + cut(s.slice(from), at - from + room); };
 const hash = (s) => { let n = 7; for (const c of s) n = (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0; return n >>> 3; };
 const theState = async (archiveDir) => (await getState(archiveDir)).state || {};
 /** Where you are in your draft and your book: when this changes, a page made earlier may be made again. */
@@ -70,7 +72,7 @@ async function gather(archiveDir, archive, state, day) {
   if (text) {
     kinds.push('reading');
     const blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.findIndex((b) => b.id === place?.block));
-    if (open(text.id) && open(work.id)) items.push({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, text: cut(blocks.slice(Math.max(0, i - 3), i + 5).map((b) => `[${b.id}] ${b.text}`).join('\n'), 4000), what: 'The page they stopped reading at' });
+    if (open(text.id) && open(work.id)) items.push({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, text: blocks.slice(Math.max(0, i - 2), i + 4).map((b) => `[${b.id}] ${b === blocks[i] ? round(b.text, place?.at || 0, 900) : cut(b.text, 700)}`).join('\n'), what: `The page they stopped reading at, in [${blocks[i]?.id}]` });
   }
   const finds = (await loadAllDiscoveries(archiveDir)).filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
   if (finds.length) kinds.push('found');
@@ -100,7 +102,7 @@ function promptFor({ day, items, kinds, before, lastLed, wrong }) {
     '- Lead with what is most alive in what follows, and let the rest answer it. Three things that belong together are better than four that do not.',
     lastLed && can.concat(passages ? 'passage' : []).length > 1 ? `- Not ${lastLed}: it led the last page.` : null,
     '- A passage only when it speaks to something else on the page. Copy it exactly, whole sentences, from the text below.',
-    '- Always ask one question. It is yours and is signed with your name: the question a friend would ask who has read all this. One plain sentence of at most 25 words, to them as "you", about something particular in it, that only they can answer. No greeting, praise, advice or quiz, and nothing that claims to know how they feel.',
+    '- Always ask one question. It is yours and is signed with your name: the question a friend would ask who has read all this. One plain sentence of at most 25 words, to them as "you", about something particular in it, that only they can answer. No greeting, praise, advice or quiz, nothing that claims to know how they feel, and no person, thing or event that is not in what follows.',
     '- Never write in their voice, and never finish, mend or quote wrongly what they wrote.',
     '- "about" and "ref" are ids from below, in square brackets. Nothing else exists.',
     before.length ? `- Not again, for these stood on earlier pages:\n${before.map((b) => `  ${b}`).join('\n')}` : null,
