@@ -102,6 +102,7 @@ on('archive:changed', () => {
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
+let saving = Promise.resolve();
 
 async function answer(d, verdict, reason) {
   d = current(d);
@@ -109,8 +110,10 @@ async function answer(d, verdict, reason) {
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   redraw();
+  const req = api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
+  saving = saving.then(() => req).catch(() => {});
   try {
-    const saved = await api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
+    const saved = await req;
     if (saved && saved.discovery) {
       Object.assign(d, saved.discovery);
       const cur = current(d);
@@ -138,8 +141,9 @@ async function hear(d) {
   const run = (answering = { id: d.id, agent: d.agent, text: '', ctrl });
   if (onThis()) redraw();
   try {
+    await saving;
     await lookWhenAsked();
-    if (answering !== run || ctrl.signal.aborted) return;
+    if (answering !== run || ctrl.signal.aborted || current(d).status !== 'contested') return;
     await askServer(
       `/api/discoveries/${encodeURIComponent(d.id)}/answer`,
       { agent: d.agent },
