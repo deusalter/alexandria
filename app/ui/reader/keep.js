@@ -20,17 +20,12 @@ export function makeKeep(ctx) {
     write(all);
     return k;
   }
-  function drop(id, extraKey, clearConflicts = false) {
+  function drop(id, extraKey) {
     if (!local) return;
     const all = read(), k = name(id);
     let changed = false;
     if (k in all) { delete all[k]; changed = true; }
     if (extraKey && extraKey in all) { delete all[extraKey]; changed = true; }
-    if (clearConflicts) {
-      for (const [ek, w] of Object.entries(all)) {
-        if (w && w.id === id && (w.conflict || w.from === me)) { delete all[ek]; changed = true; }
-      }
-    }
     if (changed) write(all);
   }
   // Finds a kept entry for an existing note: prefers this window's entry, then any unresolved conflict (or quiet orphan) from another window.

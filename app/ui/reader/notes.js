@@ -44,7 +44,7 @@ export function makeNotes(o) {
       flow().add(page, 'right', item(page, m));
       if (!held) continue;
       const { key, entry: w } = held;
-      if (w.note === (m.note || '')) { safe.drop(m.id, key, true); continue; }
+      if (w.note === (m.note || '')) { safe.drop(m.id, key); continue; }
       m._keepKey = key;
       m.baseRev = w.rev || m.rev || null;
       m._words.textContent = w.note;
@@ -85,13 +85,16 @@ export function makeNotes(o) {
     clearConflict(m); m.conflict = true; m._words.setAttribute('data-unsaved', '');
     const mineNow = opts.mine !== undefined ? opts.mine : (m._words.isConnected ? m._words.innerText.replace(/\n$/, '') : m._words.textContent);
     m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: mineNow, ...(m.baseRev ? { rev: m.baseRev } : {}), conflict: true }, m._keepKey);
-    const useNewer = () => { m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id, m._keepKey, true); m._keepKey = null; if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
+    const useNewer = () => { m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id, m._keepKey); m._keepKey = null; if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
+    let choosing = false;
     const keepBoth = async () => {
+      if (choosing) return;
+      choosing = true;
       const mine = m._words.innerText.replace(/\n$/, '');
       if (!mine.trim()) return useNewer();
       const extra = { id: fresh(), draft: true, note: '', block: m.block, start: m.start, end: m.end, quote: m.quote };
       add(page, extra);
-      try { await create(page, extra, mine); } catch { discard(page, extra); o.say('Your note could not be saved. It is still here.'); return; }
+      try { await create(page, extra, mine); } catch { choosing = false; discard(page, extra); o.say('Your note could not be saved. It is still here.'); return; }
       flow().add(page, 'right', item(page, extra)); useNewer();
     };
     const replaceMine = () => { m.baseRev = null; clearConflict(m); save(page, m, m._words.innerText.replace(/\n$/, ''), true); };
@@ -106,7 +109,7 @@ export function makeNotes(o) {
     flow().settle(page);
   }
   // The archive has them. What was typed meanwhile is still only here.
-  function kept(page, m, was, saved) { const now = m._words?.innerText.replace(/\n$/, ''); safe.drop(was, m._keepKey, true); m._keepKey = null; if (now?.trim() && now !== saved) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now, ...(m.rev ? { rev: m.rev } : {}) }); }
+  function kept(page, m, was, saved) { const now = m._words?.innerText.replace(/\n$/, ''); safe.drop(was, m._keepKey); m._keepKey = null; if (now?.trim() && now !== saved) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now, ...(m.rev ? { rev: m.rev } : {}) }); }
   const url = (m) => '/api/annotations/' + encodeURIComponent(m.id);
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
   async function create(page, m, note) {
@@ -125,7 +128,7 @@ export function makeNotes(o) {
     page.col.querySelectorAll(`mark[data-a~="${CSS.escape(was)}"]`).forEach((x) => { x.dataset.a = x.dataset.a.split(' ').map((y) => y === was ? id : y).join(' '); });
     for (const it of page.items.right) if (it.id === was) { it.id = id; it.el.dataset.a = id; }
   }
-  const drop = (page, m) => { safe.drop(m.id, m._keepKey, true); m._keepKey = null; unsent.delete(m); const it = page.items.right.find((x) => x.id === m.id); if (it) flow().drop(page, it.el); flow().replaceBlock(page, m.block); flow().settle(page); };
+  const drop = (page, m) => { safe.drop(m.id, m._keepKey); m._keepKey = null; unsent.delete(m); const it = page.items.right.find((x) => x.id === m.id); if (it) flow().drop(page, it.el); flow().replaceBlock(page, m.block); flow().settle(page); };
   function discard(page, m) { m.gone = true; page.chapter.marks = page.chapter.marks.filter((x) => x !== m); drop(page, m); }
 
   async function remove(page, m) {

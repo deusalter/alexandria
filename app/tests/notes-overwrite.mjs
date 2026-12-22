@@ -394,6 +394,7 @@ try {
       return raw.includes('Window one revision') && raw.includes('Window two revision extra');
     });
     assert.ok(bothOnDisk, 'Clicking Keep both must save both versions on disk');
+    await p2Reopened.locator(`.note[data-a="${annId}"] .note-conflict`).waitFor({ state: 'detached', timeout: 5000 });
     assert.equal(await p2Reopened.locator(`.note[data-a="${annId}"] .note-conflict`).count(), 0);
 
     // Reopen again in another new window -> conflict MUST NOT return and count stays 2!
@@ -406,28 +407,47 @@ try {
     const linesAfterBoth = (await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8')).trim().split('\n').filter(Boolean);
     assert.equal(linesAfterBoth.length, 2, 'Keep both must not duplicate notes when reopening');
 
-    // Also verify "Use newer" settles permanently across a closed-and-reopened window
-    await p1.reload({ waitUntil: 'load' });
-    await p1.waitForSelector(`.note[data-a="${annId}"] .nt`);
-    await p1.locator(`.note[data-a="${annId}"] .nt`).click();
-    await p1.keyboard.press('Control+A');
-    await p1.keyboard.type('Window one second edit');
-    await p1.keyboard.press('Escape');
-    assert.ok(await waitFor(async () => (await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8')).includes('Window one second edit')));
+    // Also verify two tabs sharing localStorage: Tab B saving another edit MUST NOT erase Tab A's unanswered conflict,
+    // and "Use newer" settles permanently across a closed-and-reopened window.
+    const tabB = await ctx2.newPage();
+    await tabB.goto(`${srv.baseUrl}/ui/index.html#reader/t-harbour-1`, { waitUntil: 'load' });
+    await tabB.waitForSelector(`.note[data-a="${annId}"] .nt`);
 
+    // 1. Tab B saves an edit
+    await tabB.locator(`.note[data-a="${annId}"] .nt`).click();
+    await tabB.keyboard.press('Control+A');
+    await tabB.keyboard.type('Tab B first edit');
+    await tabB.keyboard.press('Escape');
+    assert.ok(await waitFor(async () => (await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8')).includes('Tab B first edit')));
+
+    // 2. Tab A (p2AfterBoth, same browser localStorage) types over stale note -> conflict appears
     await p2AfterBoth.locator(`.note[data-a="${annId}"] .nt`).click();
     await p2AfterBoth.keyboard.press('Control+A');
-    await p2AfterBoth.keyboard.type('Window two discarded draft');
+    await p2AfterBoth.keyboard.type('Tab A unanswered conflict');
     await p2AfterBoth.keyboard.press('Escape');
     await p2AfterBoth.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 5000 });
 
+    // 3. Tab B saves a SECOND edit in the same browser -> MUST NOT erase Tab A's conflict record!
+    await tabB.locator(`.note[data-a="${annId}"] .nt`).click();
+    await tabB.keyboard.press('Control+A');
+    await tabB.keyboard.type('Tab B second edit');
+    await tabB.keyboard.press('Escape');
+    assert.ok(await waitFor(async () => (await fs.readFile(path.join(tmpArchive, 'notes', 'w-harbour.jsonl'), 'utf8')).includes('Tab B second edit')));
+
+    // 4. Reload Tab A -> its unanswered conflict words MUST still be intact with Tab B's latest text!
+    await p2AfterBoth.reload({ waitUntil: 'load' });
+    await p2AfterBoth.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 2500 });
+    assert.equal((await p2AfterBoth.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim(), 'Tab A unanswered conflict');
+    assert.equal((await p2AfterBoth.locator(`.note[data-a="${annId}"] .note-conflict .nc-body`).innerText()).trim(), 'Tab B second edit');
+
+    await tabB.close();
     await p2AfterBoth.close();
     const p2UseNewer = await ctx2.newPage();
     await p2UseNewer.goto(`${srv.baseUrl}/ui/index.html#reader/t-harbour-1`, { waitUntil: 'load' });
     await p2UseNewer.waitForSelector(`.note[data-a="${annId}"] .note-conflict`, { timeout: 2500 });
     await p2UseNewer.locator(`.note[data-a="${annId}"] .note-conflict button:has-text("Use newer")`).click();
     assert.equal(await p2UseNewer.locator(`.note[data-a="${annId}"] .note-conflict`).count(), 0);
-    assert.equal((await p2UseNewer.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim(), 'Window one second edit');
+    assert.equal((await p2UseNewer.locator(`.note[data-a="${annId}"] .nt`).innerText()).trim(), 'Tab B second edit');
 
     await p2UseNewer.evaluate(() => window.AX.go('#library'));
     await p2UseNewer.waitForSelector('.page.library');
