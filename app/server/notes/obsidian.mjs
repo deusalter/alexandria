@@ -79,7 +79,8 @@ const BOOKCLOTH_PALETTE = [
 ];
 
 const importQueues = new Map();
-const activeImports = new Map(); // resolvedArchiveDir -> { running, stopping, done, total, folder, vaultPath, startedAt, lastReport }
+const activeImports = new Map(); // resolvedArchiveDir -> { running, stopping, done, total, folder, vaultPath, startedAt, lastReport, lastError }
+const pendingImportTokens = new Map(); // resolvedArchiveDir -> Set<{ stopping: boolean }>
 
 function enqueueImport(archiveDir, fn) {
   const key = path.resolve(archiveDir);
@@ -90,13 +91,23 @@ function enqueueImport(archiveDir, fn) {
 }
 
 /**
- * Request an in-flight Obsidian import for `archiveDir` to stop cleanly between files.
- * Everything already copied stays on disk with its privacy exclusions and manifest intact.
+ * Request an in-flight (and any queued) Obsidian import for `archiveDir` to stop cleanly
+ * between files. Everything already copied stays on disk with its privacy exclusions and
+ * manifest intact.
  */
 export function stopObsidianImport(archiveDir) {
-  const state = activeImports.get(path.resolve(archiveDir));
+  const key = path.resolve(archiveDir);
+  const state = activeImports.get(key);
+  const queued = pendingImportTokens.get(key);
+  let stoppedQueued = false;
+  if (queued && queued.size > 0) {
+    for (const tok of queued) {
+      tok.stopping = true;
+      stoppedQueued = true;
+    }
+  }
   if (!state || !state.running) {
-    return { stopping: false, running: false };
+    return { stopping: stoppedQueued, running: false };
   }
   state.stopping = true;
   return {
@@ -110,7 +121,7 @@ export function stopObsidianImport(archiveDir) {
 
 /**
  * Inspect whether an Obsidian import is currently running for `archiveDir`,
- * returning live progress (or `{ running: false, lastReport? }` when idle).
+ * returning live progress (or `{ running: false, lastReport?, lastError? }` when idle).
  */
 export function getObsidianImportProgress(archiveDir) {
   const state = activeImports.get(path.resolve(archiveDir));
@@ -131,6 +142,7 @@ export function getObsidianImportProgress(archiveDir) {
     running: false,
     stopping: false,
     ...(state.lastReport ? { lastReport: state.lastReport } : {}),
+    ...(state.lastError ? { lastError: state.lastError } : {}),
   };
 }
 
@@ -662,21 +674,28 @@ export async function importObsidianVault(
   const callerProvidedFolders = Array.isArray(folders) && folders.length > 0;
   const validatedChoices = validateFolderChoices(folders ?? []);
 
+  const runKey = path.resolve(archiveDir);
+  const runToken = { stopping: false };
+  if (!pendingImportTokens.has(runKey)) pendingImportTokens.set(runKey, new Set());
+  pendingImportTokens.get(runKey).add(runToken);
+
   return enqueueImport(archiveDir, async () => {
     const t0 = performance.now();
     const today = todayIso();
-    const runKey = path.resolve(archiveDir);
     const runState = {
       running: true,
-      stopping: false,
+      stopping: runToken.stopping,
       done: 0,
       total: 0,
       folder: '',
       vaultPath: resolvedVault,
       startedAt: new Date().toISOString(),
-      lastReport: activeImports.get(runKey)?.lastReport || null,
+      lastReport: null,
+      lastError: null,
     };
     activeImports.set(runKey, runState);
+
+    const isStopping = () => runState.stopping || runToken.stopping;
 
     try {
     const manifest = await readManifest(archiveDir);
@@ -755,7 +774,7 @@ export async function importObsidianVault(
             done: doneCount,
             total: totalWork,
             folder: folder || '',
-            ...(runState.stopping ? { stopping: true } : {}),
+            ...(isStopping() ? { stopping: true } : {}),
           });
         } catch {
           // Never let a listener error abort the import
@@ -794,7 +813,7 @@ export async function importObsidianVault(
     const sourcesBucket = [];
 
     for (const file of discoveredFiles) {
-      if (runState.stopping) break;
+      if (isStopping()) break;
       const choice = resolveChoice(file.folder);
       if (choice.action === 'exclude') {
         excluded += 1;
@@ -905,7 +924,7 @@ export async function importObsidianVault(
     // ----- 1. Process `notes` bucket (concurrent atomic byte-for-byte copy) -----
     const notesRoot = notesRootDir(archiveDir);
     await mapConcurrent(notesBucket, COPY_CONCURRENCY, async ({ file, allowAgents }) => {
-      if (runState.stopping) return;
+      if (isStopping()) return;
       try {
 
         const useStream = !file.isNote || file.size > STREAM_THRESHOLD_BYTES;
@@ -1028,13 +1047,13 @@ export async function importObsidianVault(
     });
 
     // ----- 2. Process `daybook` bucket -----
-    if (daybookBucket.length > 0 && !runState.stopping) {
+    if (daybookBucket.length > 0 && !isStopping()) {
       const yourDir = safeResolve(archiveDir, 'memory', 'yours');
       await ensureDir(yourDir);
       const { existingIds, existingFiles } = await scanExistingMemories(archiveDir);
 
       for (const { file, allowAgents } of daybookBucket) {
-        if (runState.stopping) break;
+        if (isStopping()) break;
         try {
           const buf = await fsp.readFile(file.absPath);
           const srcHash = sha256(buf);
@@ -1194,7 +1213,7 @@ export async function importObsidianVault(
 
     // ----- 3. Process `manuscript` groups -----
     for (const [ownerFolder, grp] of manuscriptGroups.entries()) {
-      if (runState.stopping) break;
+      if (isStopping()) break;
       if (grp.chapters.length === 0) continue;
 
       const msTitle =
@@ -1215,18 +1234,23 @@ export async function importObsidianVault(
 
       const msDir = safeResolve(archiveDir, 'manuscripts', msId);
       const metaPath = safeResolve(msDir, 'manuscript.json');
-      await ensureDir(msDir);
-      await recoverPendingChapterRenames(msDir, metaPath, {
-        msId,
-        vaultFiles: vaultEntry.files,
-        journalFile,
-      });
-      const existingMeta = await readJsonIfExists(metaPath, null);
+      // Only recover/read existing manuscript dir if it already exists — never create an empty
+      // folder before reading chapters so stopping mid-read cannot leave an empty dir behind.
+      let existingMeta = null;
+      if (await statIfExists(msDir)) {
+        await recoverPendingChapterRenames(msDir, metaPath, {
+          msId,
+          vaultFiles: vaultEntry.files,
+          journalFile,
+        });
+        existingMeta = await readJsonIfExists(metaPath, null);
+      }
 
       // Read all chapters read-only to compute ordering, titles, hashes, and word counts
       const readChapters = [];
+      const msNotUnderstood = [];
       for (const file of grp.chapters) {
-        if (runState.stopping) break;
+        if (isStopping()) break;
         try {
           const buf = await fsp.readFile(file.absPath);
           const srcHash = sha256(buf);
@@ -1234,7 +1258,7 @@ export async function importObsidianVault(
           const parsed = decoded.ok && file.isMarkdown
             ? parseMarkdown(decoded.text, { fallbackTitle: file.stem || file.name })
             : null;
-          collectNotUnderstood(file, buf, decoded, parsed, notUnderstood);
+          collectNotUnderstood(file, buf, decoded, parsed, msNotUnderstood);
           const order = extractChapterOrder(file, parsed?.frontMatter?.data);
           const chTitle = cleanChapterTitle(file.stem, parsed?.title);
           const chWords = parsed ? parsed.words : (decoded.ok ? wordCount(decoded.text) : 0);
@@ -1256,7 +1280,8 @@ export async function importObsidianVault(
         }
       }
 
-      if (runState.stopping || readChapters.length === 0) continue;
+      if (isStopping() || readChapters.length === 0) continue;
+      if (msNotUnderstood.length > 0) notUnderstood.push(...msNotUnderstood);
 
       const ordered = orderManuscriptChapters(readChapters, grp.config?.chapterOrder || null);
 
@@ -1321,7 +1346,7 @@ export async function importObsidianVault(
       let msWords = 0;
 
       for (let i = 0; i < ordered.length; i++) {
-        if (runState.stopping) break;
+        if (isStopping()) break;
         const ch = ordered[i];
         const chNum = i + 1;
         const nn = String(chNum).padStart(2, '0');
@@ -1761,7 +1786,7 @@ export async function importObsidianVault(
       const otherSources = sourcesBucket.filter((x) => x.file.ext !== '.epub');
 
       const processOneSource = async ({ file, allowAgents }) => {
-        if (runState.stopping) return;
+        if (isStopping()) return;
         try {
           const buf = await fsp.readFile(file.absPath);
           const srcHash = sha256(buf);
@@ -2141,10 +2166,10 @@ export async function importObsidianVault(
       };
 
       for (const item of epubSources) {
-        if (runState.stopping) break;
+        if (isStopping()) break;
         await processOneSource(item);
       }
-      if (!runState.stopping) {
+      if (!isStopping()) {
         await mapConcurrent(otherSources, COPY_CONCURRENCY, processOneSource);
       }
     }
@@ -2194,7 +2219,7 @@ export async function importObsidianVault(
 
     const processed = copied + updated + unchanged + conflicts.length + excluded + errors.length;
     const remaining = Math.max(0, totalWork - processed);
-    const stopped = Boolean(runState.stopping && remaining > 0);
+    const stopped = Boolean(isStopping() && remaining > 0);
 
     const nowIso = new Date().toISOString();
     const report = {
@@ -2233,9 +2258,18 @@ export async function importObsidianVault(
 
     runState.lastReport = report;
     return report;
+    } catch (err) {
+      runState.lastReport = null;
+      runState.lastError = err?.message || String(err);
+      throw err;
     } finally {
       runState.running = false;
       runState.stopping = false;
+      const set = pendingImportTokens.get(runKey);
+      if (set) {
+        set.delete(runToken);
+        if (set.size === 0) pendingImportTokens.delete(runKey);
+      }
     }
   });
 }

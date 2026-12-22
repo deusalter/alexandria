@@ -872,9 +872,11 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && content.trim() === '';
     const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
     const lookup = getCachedLookup(archiveDir, db);
+    const aboutFile = db.prepare('SELECT title, opening FROM files WHERE path = ?');
     const outgoingLinks = parsed.links.map((link) => {
       const resolved = resolveLinkTarget(lookup, link, normPath);
       const targetInfo = resolved.resolvedPath ? lookup.byPath.get(resolved.resolvedPath) : null;
+      const about = resolved.resolvedPath ? aboutFile.get(resolved.resolvedPath) : null;
       return {
         kind: link.kind,
         raw: link.raw,
@@ -890,6 +892,8 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
         status: resolved.status,
         candidates: resolved.candidates,
         targetKind: targetInfo?.kind || null,
+        title: about?.title || null,
+        opening: about?.opening || '',
       };
     });
 

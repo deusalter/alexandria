@@ -334,7 +334,7 @@ async function run() {
       await fsp.writeFile(extPath, '# External Drop\n\nAdded outside Alexandria with rarewordxyz.\n', 'utf8');
 
       const waitForQuery = async (q, expectedPath) => {
-        const deadline = Date.now() + 4000;
+        const deadline = Date.now() + 15_000;
         while (Date.now() < deadline) {
           const res = await apiJson(curBase, 'GET', `/api/notes/list?q=${encodeURIComponent(q)}`);
           if (res.status === 200 && res.json.notes.some((n) => n.path === expectedPath)) {

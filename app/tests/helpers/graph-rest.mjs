@@ -239,10 +239,10 @@ async function testGraph(browser, srv, spec) {
 
     // 6. Out of sight or asleep, a rearrangement of several steps is still finished, answered and undone
     for (const how of ['hidden', 'asleep']) {
-      const { made, undone } = await page.evaluate(async ({ how, spec }) => {
+      const { made, undone } = await page.evaluate(async ({ how, spec, patience }) => {
         const f = document.getElementById('g'), w = f.contentWindow;
         const answer = (type, send) => new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`${how}: no ${type} within ten seconds`)), 10000);
+          const timer = setTimeout(() => reject(new Error(`${how}: no ${type} within ${Math.round(patience / 1000)} seconds`)), patience);
           const heard = ev => {
             if (ev.source !== w || !ev.data || ev.data.type !== type) return;
             clearTimeout(timer);
@@ -262,7 +262,7 @@ async function testGraph(browser, srv, spec) {
         if (how === 'hidden') f.style.visibility = '';
         else await answer('graph.controlled', { type: 'graph.control', op: 'sleep', on: false });
         return { made, undone };
-      }, { how, spec });
+      }, { how, spec, patience: PATIENCE });
       if (made.asked < 2 || made.applied < 2) throw new Error(`${how}: ${JSON.stringify(made)}`);
       if (!undone.ok) throw new Error(`${how}: step back refused`);
     }

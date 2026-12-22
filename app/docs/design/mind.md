@@ -50,12 +50,13 @@ Something handed to you, one at a time. Not a feed.
 
 Your own words. It holds your days and your folders. In the bar it takes the place of *Your memory*, as agreed with the frame; its address stays `#human-memory`.
 
-- The column on the left is a table of contents, one folder deep. Opening a folder makes its name the heading, with the folders above it as single lines. Six deep takes no more width than one.
+- The column on the left is a table of contents, one folder deep. Opening a folder puts its name over what is in it, with the folders above it as single lines. Six deep takes no more width than one. The page beside it shows every note in the folder and in those under it, the last one written on first. The first page ends with the eight you wrote on last.
 - *Daybook* is always the first line. It opens with today, ready to be written on. Notes you made in books stand among the days, under the passage they were made on.
 - The **fore-edge** stands to the right of the daybook: one line for each day you wrote, as long as what you wrote. Pressing it goes there. It is the only picture of the whole.
 - A note is edited where it is read. There is no second mode and no toolbar.
-- To the right of a note stand the notes that link to it, each with the whole sentence that holds the link. Not a list of titles.
-- *Find* takes the place of the column as you type, titles first, then the words in their sentence.
+- To the right of a note stands each note it leads to, by name and with how it begins, level with the line that names it. A thread runs to it from the edge of the page, never over your words. Under them, in the first room that holds all of them, stand the sentences that lead here: four, and the rest behind *12 more*. Pointing at a note lights its link.
+- The headings of a long note unfold under its name in the column.
+- *Find*, `F`, takes the place of the column as you type, titles first, then the words in their sentence, as they are read and not as they are typed.
 - `N` starts a note in the open folder with the cursor in it. A note has no name until it has a first line.
 - **Moving in** from another program is one table: every folder, what it holds, and where it goes (*Notes*, *Daybook*, *Studio*, *Leave out*). A folder follows the one above it until you say otherwise. Beside that stand two more words, *Private* and *Agents may read*, with *Private* chosen for every folder. Nothing is written before *Copy them in*, and the folder you came from is never touched. The report stays afterwards.
 

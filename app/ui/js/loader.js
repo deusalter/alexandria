@@ -33,6 +33,7 @@ const PLACE_CSS_ORDER = [
   'css/search.css',
   'css/press.css',
   'css/bringin.css',
+  'css/questions.css',
 ];
 
 const PLACE_SPECS = {
@@ -46,6 +47,7 @@ const PLACE_SPECS = {
   settings: { css: ['css/settings.css', 'css/backup.css'], load: () => import('./places/settings.js'), allThemes: true },
   export: { css: ['css/press.css'], load: () => import('./places/export.js') },
   'bring-in': { css: ['css/bringin.css'], load: () => import('./places/bring-in.js') },
+  questions: { css: ['css/questions.css'], load: () => import('./places/questions.js') },
 };
 
 const OVERLAY_CSS = {
@@ -204,7 +206,7 @@ export function scheduleIdlePreload() {
     ...Array.from({ length: Math.ceil(THEME_IDS.length / 3) }, (_, i) =>
       () => Promise.all(THEME_IDS.slice(i * 3, i * 3 + 3).map(ensureTheme))
     ),
-    () => Promise.all(['studio', 'settings', 'export', 'bring-in'].map(ensurePlace)),
+    () => Promise.all(['studio', 'settings', 'export', 'bring-in', 'questions'].map(ensurePlace)),
   ];
 
   const runNext = (idx) => {

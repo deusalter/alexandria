@@ -31,6 +31,7 @@ const PLACE_ENTRY = {
   settings: 'js/places/settings.js',
   export: 'js/places/export.js',
   'bring-in': 'js/places/bring-in.js',
+  questions: 'js/places/questions.js',
 };
 
 const PLACE_CSS_CANDIDATES = {
@@ -44,6 +45,7 @@ const PLACE_CSS_CANDIDATES = {
   settings: ['css/settings.css', 'css/backup.css'],
   export: ['css/press.css'],
   'bring-in': ['css/bringin.css'],
+  questions: ['css/questions.css'],
 };
 
 const TOKEN_PROP_RE = /^(?:--f-[a-z-]+|--label-case|--bar-[a-z-]+|--ground|--ground-ink|--ground-soft|--ink|--ink-soft|--leaf|--rule|--accent|color-scheme)$/;
