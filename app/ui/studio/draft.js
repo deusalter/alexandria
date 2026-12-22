@@ -10,8 +10,18 @@ const plain = (t) => t.replace(/\r\n?/g, '\n').replace(/\n+$/, ''), tailOf = (t)
 // Tells whether two texts are the same without keeping either.
 const print = (doc) => { const s = doc.toString(); let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + '.' + s.length; };
 
-// o: { api(method, url, body), local, onTrouble(text or null), onOutside({ kept, chapters }), onMeta(manuscript) }
+// As long as a window has a manuscript open it holds a lock of this name, so that nothing else sends its words (unsent.js).
+export const nameOfLock = (id) => 'alexandria.studio.' + id;
+function hold(id) {
+  const locks = globalThis.navigator?.locks; let free = () => {}; if (!locks) return Promise.resolve(() => {});
+  return new Promise((go) => { const ready = () => go(() => free()); locks.request(nameOfLock(id), { mode: 'shared' }, () => new Promise((r) => { free = r; ready(); })).catch(ready); setTimeout(ready, 3000); });
+}
+
+// o: { api(method, url, body), local, alone, onTrouble(text or null), onOutside({ kept, chapters }), onMeta(manuscript), onKept() }
 export async function openDraft(id, o) {
+  const free = o.alone ? () => {} : await hold(id); try { return await load(id, o, free); } catch (e) { free(); throw e; }
+}
+async function load(id, o, free) {
   const url = '/api/manuscripts/' + encodeURIComponent(id), KEY = 'alexandria.unsaved.' + id, got = await o.api('GET', url + '/draft');
   let meta = got.manuscript, nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
   const more = new Map(), touched = new Set();       // more: what is known of a chapter besides its name and its words
@@ -50,7 +60,7 @@ export async function openDraft(id, o) {
   }
 
   // ---- saving ----
-  let elsewhere = false, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
+  let denied = false, elsewhere = false, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
   function changed(u) {
     st = u.state; if (!u.docChanged) return;
@@ -66,16 +76,16 @@ export async function openDraft(id, o) {
     const state = st; if (!state) return true; const words = dirty(state), now = sent(state), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; say(null); journal(); return true; }
     try {
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])) });
-      for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; tries = 0; since = 0; say(null);
+      for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; tries = 0; since = 0; denied = false; say(null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
       meta = r.manuscript; o.onMeta?.(meta); if (st.doc === state.doc) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
       if ([...had].some(([k, v]) => r.revs[k] && v.rev !== r.revs[k])) elsewhere = true;
       return true;
     } catch (e) {
-      journal(); if (e.status === 409 && e.data?.changed) { await outside(e.data.changed); again = true; return true; }
+      journal(); if (e.status === 409 && e.data?.changed) try { await outside(e.data.changed); again = true; return true; } catch { /* the other text could not be kept yet, so yours waits */ }
       say(e.status === 404 ? 'This manuscript is no longer in the archive. Your words are kept in this window.' : 'Not saved. Your words are kept in this window.');
-      const refused = e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;   // asking again would not help; what you write next is sent
-      if (!dead && !refused) timer = setTimeout(save, AGAIN[Math.min(tries++, AGAIN.length - 1)]); return false;
+      const refused = e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status);   // asking again would not help; what you write next is sent
+      denied = refused; if (!dead && (!refused || st.doc !== state.doc)) timer = setTimeout(save, AGAIN[Math.min(tries++, AGAIN.length - 1)]); return false;
     }
   }
   async function keepUndo() {
@@ -92,10 +102,11 @@ export async function openDraft(id, o) {
       const was = had.get(key), s = sectionOf(st, 'chapter', Number(key)); if (v.text == null) { had.delete(key); continue; }
       const body = plain(v.text), here = s && bodyOf(st, s);
       if (!s && !was) fresh.push(key); else if (!s || (here !== was?.body && here !== body)) both.push(key); else if (here !== body) apply(rewrite(st, s.i, body));
-      took(key, v.text, v.rev);
+      if (!both.includes(key)) took(key, v.text, v.rev);
     }
+    // Only when their text is kept is it known here, and may yours take its place.
+    if (both.length) { await keepOther(both); for (const key of both) took(key, changed[key].text, changed[key].rev); }
     if (fresh.length) { const now = await o.api('GET', url + '/draft'); learn(now.manuscript); for (const c of now.manuscript.chapters) if (fresh.includes(nn(c.n))) { apply(add(st, st.field(places).length - 1, 'chapter', c.n, c.title)); apply(rewrite(st, st.field(places).length - 1, plain(now.texts[nn(c.n)].text))); nextN = Math.max(nextN, c.n + 1); } }
-    if (both.length) await keepOther(both);
   }
   async function keepOther(chapters) { const r = await o.api('POST', url + '/versions', { name: 'Changed elsewhere' }); o.onOutside?.({ kept: r.version, chapters: chapters.map(Number) }); }
   let looked = 0;
@@ -113,8 +124,8 @@ export async function openDraft(id, o) {
   addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
-    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get kept() { return !!kept; }, changed, save, check, settled: () => !st || settled(st),
-    async start(state) { st = state; if (crossed.length) await keepOther(crossed).catch(() => {}); if (found) { if (settled(st)) journal(); else later(); } },
+    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get kept() { return !!kept; }, changed, save, check, settled: () => !st || settled(st),
+    async start(state) { st = state; if (crossed.length) await keepOther(crossed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); later(); },
     async patch(what) { const r = await o.api('PATCH', url, what); meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
@@ -122,6 +133,6 @@ export async function openDraft(id, o) {
     // The window is about to close: the words, and the undo history with them.
     async last() { const ok = await save(); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
     async keep(name) { if (!await save()) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', name ? { name } : {})).version; },
-    async close() { journal(true); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = await save(); if (ok) { await keepUndo(); journal(); } dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); return ok; },
+    async close() { journal(true); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = await save(); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
   };
 }

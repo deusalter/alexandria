@@ -148,7 +148,7 @@ export function mount(host, route, ctx) {
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('select'))) requestAnimationFrame(() => !dead && !find.open && hold());
   }
   async function start() {
-    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: hush, onMeta: (m) => ctx.kept?.(m), onKept: () => ctx.unsaved?.(), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return;
+    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: hush, onMeta: (m) => ctx.kept?.(m), onKept: () => ctx.unsaved?.(), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
     ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs: (id, pos, state) => String(numberOf(id, pos, state) || id), onChange: update, extensions: [hits] }); view = ed.view;
     if (!sections(st()).some((s) => s.kind === 'chapter')) view.dispatch(add(st(), st().field(places).length - 1, 'chapter', draft.newN()));
     sides = makeSides({ view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
