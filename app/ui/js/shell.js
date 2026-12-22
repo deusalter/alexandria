@@ -12,7 +12,7 @@ import { places } from './places/index.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
 import { fitScale } from './scale.js';
 import { state } from './state.js';
-import { loadStore, store } from './store.js';
+import { store } from './store.js';
 import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 
 // ---------- the bar ----------
@@ -68,7 +68,8 @@ function render({ restore = null, keepScroll = false } = {}) {
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
-  if (scroll != null && !state.place.arriving) requestAnimationFrame(() => { const s = main.querySelector('.scroller'); if (s) s.scrollTop = scroll; });
+  // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
+  if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
   document.body.classList.remove('quiet');
 }
 
@@ -94,10 +95,12 @@ function wireHead() {
     (main.querySelector('.page a[href], .page button:not([disabled]), .page [tabindex="0"]') || main).focus();
   };
   // The head gets out of the way while you read on; it is back as soon as you scroll up, or reach for it.
+  // Being put back where you were is not reading on.
   document.addEventListener('scroll', e => {
     const s = e.target;
     if (!s.classList || !s.classList.contains('scroller') || !['reader', 'studio'].includes(state.route.surface)) return;
     const up = s.scrollTop < (s._axLast || 0) - 4; s._axLast = s.scrollTop;
+    if (s.scrollTop === s._placed) { s._placed = null; return; }
     document.body.classList.toggle('quiet', s.scrollTop > 140 && !up);
   }, true);
   document.addEventListener('mousemove', e => { if (e.clientY < id('head').offsetHeight + 6) document.body.classList.remove('quiet'); });
@@ -109,9 +112,9 @@ function wireHead() {
 }
 
 /** Starts the app: what it remembers, the theme, then the place you left. */
-export async function start() {
+export function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh');
-  await loadStore({ fresh });
+  if (fresh) store.forget();
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
