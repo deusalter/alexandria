@@ -1050,9 +1050,12 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
         keptFiles.push(f);
         if (f.obj) stillReferenced.add(f.obj);
       }
-      if (keptFiles.length !== beforeLen) {
+      // A checkpoint made before a restore also names the files that restore brought back.
+      const added = Array.isArray(m.addedByRestore) ? m.addedByRestore : null;
+      const keptAdded = added && added.filter((x) => x && !snapTargetKeys.has(normKey(x.path)));
+      if (keptFiles.length !== beforeLen || (added && keptAdded.length !== added.length)) {
         const { counts, totalBytes } = computeSnapshotCounts(keptFiles);
-        const updated = { ...m, counts, totalBytes, files: keptFiles };
+        const updated = { ...m, counts, totalBytes, ...(added ? { addedByRestore: keptAdded } : {}), files: keptFiles };
         const fname = m._fileName || `${m.id}.json`;
         await atomicWriteJson(safeResolve(daysDir, fname), updated);
         updatedSnapshots += 1;

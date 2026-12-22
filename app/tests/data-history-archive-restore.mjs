@@ -11,8 +11,9 @@ import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
+import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
 let failed = 0;
 
@@ -206,6 +207,11 @@ try {
     assert.equal(await read(dir, 'memory/notes/Note2.md'), 'MY NEW WORDS\n');
     assert.equal(await read(dir, 'memory/notes/Later.md'), 'WRITTEN AFTER\n');
     assert.equal(await read(dir, 'memory/notes/Gone.md'), null);
+
+    const manifest = path.join(dir, 'history', 'days', `${again.checkpointId}.json`);
+    assert.match(await fs.readFile(manifest, 'utf8'), /Gone\.md/);
+    await forgetHistoryPaths(dir, { relPath: 'memory/notes/Gone.md' });
+    assert.doesNotMatch(await fs.readFile(manifest, 'utf8'), /Gone\.md/, 'A forgotten page is not named there either');
 
     const nothing = await restoreArchiveToDaySafe(dir, again.checkpointId);
     assert.equal(nothing.restoredFiles + nothing.removedFiles, 0);
@@ -521,6 +527,7 @@ try {
     }
   });
 } finally {
+  closeAllNoteIndexes(); // Restores without a server open it, and nothing else closes it.
   await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 }
 
