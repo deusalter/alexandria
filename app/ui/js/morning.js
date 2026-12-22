@@ -14,6 +14,13 @@ export function dayOf(now = new Date()) {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
 }
 
+/** Whether the app opens on this page now: at the first start of a day, once you have read or written something, unless you would rather
+    go where you stopped. */
+export function opensHere(now = new Date()) {
+  if (store.get('opens', 'morning') !== 'morning' || dayOf(now) === ((store.get('morning', null) || {}).page || {}).day) return false;
+  return !!(store.get('last.reader', null) && A.works.length) || !!(store.get('last.studio', null) && A.manuscripts.length);
+}
+
 // ---------- sentences ----------
 const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
 const SHORT = /(^|[\s(“"])(Mr|Mrs|Ms|Dr|St|Prof|Capt|Col|Gen|Rev|Mme|Mlle|M|No|vs|cf|p|pp|vol|ch|[A-Z])\.\s*$/;
@@ -67,6 +74,12 @@ export function brokenAt(text, at) {
   const [a, b] = all[i], words = para.slice(a, b).trimEnd();
   return { before: i > 0 ? para.slice(...all[i - 1]).trim() : '', words, at: Math.min(here - a, words.length) };
 }
+/** A very long sentence begins at a clause, so many words at most before the caret; nothing is put in the place of the rest. */
+export function near(words, at, most) {
+  let from = 0;
+  if (count(words.slice(0, at)) > most) for (const m of words.slice(0, at).matchAll(/[;:,—–]\s*(?=\S)/g)) if (!from && count(words.slice(m.index, at)) <= most + 1) from = m.index + m[0].length;
+  return { words: words.slice(from, at) + clause(words.slice(at), most), at: at - from, whole: !from };
+}
 const bodyOf = c => String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
 function writing() {
   const [id, nn] = String(store.get('last.studio', '') || '').split('/'), drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => bodyOf(c)));
@@ -109,7 +122,7 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
   return next.length ? { before: count(before) <= most ? before.trim() : '', next } : null;
 }
 /** One very long sentence ends at a clause: never in the middle of a word, and nothing is put in its place. */
-function clause(s, most) {
+export function clause(s, most) {
   if (count(s) <= most * 1.3) return s;
   let end = 0;
   for (const m of s.matchAll(/[;:,—–](?=\s|\S)/g)) if (count(s.slice(0, m.index)) <= most) end = m.index + 1;
@@ -122,9 +135,9 @@ async function reading() {
   const kept = store.get('place.' + w.id, null), first = (w.toc || []).find(t => t.chars > 2000) || {};
   const id = (kept && kept.textId) || (begun && String(last).startsWith('t-') ? last : null) || first.textId || (w.anchorTexts || [])[0];
   const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [], start = blocks[0];
-  const said = start && readOn(blocks, (kept && kept.block) || start.id, (kept && kept.at) || 0);
+  const said = how => (start && readOn(blocks, (kept && kept.block) || start.id, (kept && kept.at) || 0, how)) || { before: '', next: [] };
   const title = (text && text.title) || '';
-  return { kind: 'reading', href: begun && id ? '#reader/' + id : '#reader/' + w.id, work: w, name: bookName(w.id), part: title && title !== w.title && title !== w.short ? title : '', ...(said || { before: '', next: [] }) };
+  return { kind: 'reading', href: begun && id ? '#reader/' + id : '#reader/' + w.id, work: w, name: bookName(w.id), part: title && title !== w.title && title !== w.short ? title : '', said };
 }
 
 // ---------- what was found, and a question ----------

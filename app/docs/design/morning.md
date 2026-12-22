@@ -50,7 +50,7 @@ It is made while you are away, only where *A few a day* is chosen for unasked lo
 - It opens the first time you start the app on a day. A day begins at four in the morning. Later starts go where you left off.
 - `Enter` goes on where you stopped. The arrows go from one thing to the next.
 - `0`, and the name Alexandria in the bar, come back to it.
-- Settings, *Look*, *Opens at*: *The morning page* or *Where I stopped*.
+- Settings, *Look*, *Opens at*: *The morning page* or *Where you stopped*.
 - With no book and no draft there is no morning page: the Library opens, as on the first day.
 
 ## Room

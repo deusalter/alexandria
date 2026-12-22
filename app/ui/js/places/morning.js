@@ -3,8 +3,8 @@
 import { agentName } from '../archive.js';
 import { h, md } from '../dom.js';
 import { keepSettled, svg } from '../mind/join.js';
-import { runs, today } from '../morning.js';
-import { store } from '../store.js';
+import { clause, near, runs, today } from '../morning.js';
+import { leftOff } from '../router.js';
 import { currentTheme, slot } from '../themes.js';
 import { plainBook } from './details.js';
 
@@ -39,24 +39,24 @@ function plate(work) {
   return el;
 }
 
-/** Each thing as it is drawn. big: it leads the page. */
+/** Each thing as it is drawn. big: it leads the page, and more of it is shown. */
 const DRAW = {
-  writing: (t, big) => [
-    t.before ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
-    h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(t.words, t.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
+  writing: (t, big, w = near(t.words, t.at, big ? 90 : 34)) => [
+    t.before && w.whole && (big || t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
+    h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
   ],
-  reading: (t, big) => [
+  reading: (t, big, on = t.said(big ? {} : { least: 14, most: 32 })) => [
     big ? null : plate(t.work),
     h('span', { class: 'mn-text' },
       h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
-        t.next.length ? t.next.map((p, i) => h('span', { class: 'mn-p' }, i || !t.before ? null : h('span', { class: 'mn-before' }, t.before + ' '), p)) : null),
+        on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before + ' '), p))),
       of(t.name, t.part || t.work.author)),
   ],
   found: (t, big) => [
     ...t.ends.flatMap((e, i) => [
       i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, t.thought), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
-      h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, e.words), of(e.name, e.part)),
+      h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, big ? 60 : 30)), of(e.name, e.part)),
     ]),
   ],
   question: (t, big) => [
@@ -98,7 +98,7 @@ export function mount(main, route, ctx) {
   main.append(page); sheet.append(name);
   let gone = false;
   // Where you stopped: the last place you were in, whatever it was.
-  const onward = () => { const last = store.get('lastPlace', null); ctx.go(typeof last === 'string' && !/^#(morning|library\b)/.test(last) ? last : page.querySelector('a.mn-reading, a.mn-writing')?.hash || '#library'); };
+  const onward = () => { const left = leftOff(); ctx.go(left && !/^#library\b/.test(left) ? left : page.querySelector('.mn-reading, .mn-writing')?.getAttribute('href') || '#library'); };
   today(now).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
