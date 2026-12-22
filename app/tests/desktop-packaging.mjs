@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 import { resolveStarterLibraryPath } from '../server/starters.mjs';
+import { buildApplicationMenuTemplate } from '../desktop/menu.mjs';
 import { createRunner } from './ui-harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -133,7 +134,32 @@ await runner.check('packaging: RELEASE.md covers unsigned warnings, signing secr
   assert.match(doc, /APPLE_ID/);
   assert.match(doc, /Check for Updates/i);
   assert.match(doc, /update-config\.json/);
+  assert.match(doc, /Privacy & Security/i);
+  assert.match(doc, /Open Anyway/i);
+  assert.match(doc, /xattr -cr/);
   assert.ok(!/C:\\Users\\[^\\]+/i.test(doc), 'RELEASE.md must never contain a personal home-folder path');
+});
+
+await runner.check('packaging: macOS menu conventions and macos-desktop.yml workflow triggers', async () => {
+  const macMenu = buildApplicationMenuTemplate({ platform: 'darwin', isPackaged: true });
+  assert.equal(macMenu[0].label, 'Alexandria');
+  assert.ok(macMenu[0].submenu.some((i) => i.label === 'Settings…' && i.accelerator === 'CmdOrCtrl+,'));
+  const fileMenu = macMenu.find((m) => m.label === 'File');
+  assert.ok(fileMenu.submenu.some((i) => i.label === 'Reveal Archive in Finder'));
+  const goMenu = macMenu.find((m) => m.label === 'Go');
+  assert.ok(goMenu.submenu.some((i) => i.label === 'Back' && i.accelerator === 'Cmd+['));
+  const viewMenu = macMenu.find((m) => m.label === 'View');
+  assert.ok(viewMenu.submenu.some((i) => i.accelerator === 'Ctrl+Command+F'));
+
+  const ghDir = path.join(REPO_ROOT, '.github');
+  if (!fs.existsSync(ghDir)) return;
+  const macWf = await fsp.readFile(path.join(ghDir, 'workflows', 'macos-desktop.yml'), 'utf8');
+  assert.match(macWf, /workflow_dispatch:/);
+  assert.match(macWf, /release\/\*\*/);
+  assert.ok(!/pull_request:/m.test(macWf), 'macOS workflow must not run on every pull request');
+  assert.match(macWf, /macos-latest/);
+  assert.match(macWf, /macos-dmg-proof\.mjs/);
+  assert.match(macWf, /macos-screenshots/);
 });
 
 await runner.check('packaging: starters.mjs resolves starter-library in packaged resources/ when excluded from app.asar', async () => {
