@@ -1161,3 +1161,7 @@ html[data-theme=engine][data-light=night] .pe-wheel .w-hx {
   opacity: .44;
 }
 html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }
+
+/* People: one plate as wide as the lines on it, without the wheel */
+html[data-theme=engine] .writing-page.names .pe-wheel-wrap { display: none; }
+html[data-theme=engine] .people-page::before { content: ""; position: absolute; inset: 0 calc(12 * var(--u)); background: var(--leaf); border-inline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }

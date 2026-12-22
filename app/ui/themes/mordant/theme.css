@@ -264,3 +264,6 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .m-under { position: absolute; left: 0; top: calc(-3 * var(--u)); height: calc(4 * var(--u)); background: var(--accent); z-index: 1; } .m-under[hidden] { display: none; }
 .m-shelf.live .m-stage > .m-under { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), width var(--m-3); }
 .m-name { position: absolute; white-space: nowrap; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; color: var(--ground-soft); }
+
+/* People: the lines are the vines here */
+html[data-theme=mordant] .writing-page.names .m-vine { display: none; }

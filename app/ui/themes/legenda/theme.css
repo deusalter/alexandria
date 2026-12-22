@@ -1060,4 +1060,4 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
 html[data-theme=legenda] .even { font-variation-settings: "opsz" 13; }
 
 /* People: no columns, so no rules between them */
-html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark) { display: none; }
+html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
