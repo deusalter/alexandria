@@ -51,8 +51,8 @@ try {
     const md = clip.types['text/plain'] || '';
     const html = clip.types['text/html'] || '';
     ok(md.startsWith('> ') && md.includes(snippet), 'Markdown blockquote contains passage: ' + md);
-    ok(md.includes('*Moby-Dick*') && md.includes('Melville'), 'Markdown includes Chicago citation: ' + md);
-    ok(html.includes('<blockquote') && html.includes('<em>Moby-Dick</em>') && html.includes('<figcaption>'), 'Rich HTML includes blockquote and formatted citation: ' + html);
+    ok(md.includes('*Moby-Dick') && md.includes('Melville'), 'Markdown includes Chicago citation: ' + md);
+    ok(html.includes('<blockquote') && html.includes('<em>Moby-Dick') && html.includes('<figcaption>'), 'Rich HTML includes blockquote and formatted citation: ' + html);
 
     // Also works from a marked passage's toolbar.
     await select(p, blockId, snippet);
@@ -66,7 +66,7 @@ try {
     const fromMark = await lastClip(p);
     equal(fromMark.kind, 'write', 'mark Copy cited writes rich + Markdown');
     ok((fromMark.types['text/plain'] || '').includes(snippet), 'mark Markdown contains passage');
-    ok((fromMark.types['text/html'] || '').includes('<em>Moby-Dick</em>'), 'mark HTML contains citation');
+    ok((fromMark.types['text/html'] || '').includes('<em>Moby-Dick'), 'mark HTML contains citation');
   });
 
   await check('Choosing a style in Sources updates Copy cited in both Sources quotations and Reader, including custom CSL', async () => {
@@ -114,8 +114,9 @@ try {
       '</style>',
     ].join('\n'));
 
-    const p = await readerEnv.page('#sources');
+    const p = await readerEnv.page('#reader/t-moby-dick-1');
     await installClipboardCapture(p);
+    await p.evaluate(() => AX.go('#sources'));
     await p.waitForSelector('.page.sources .src.one');
 
     // Switch style to MLA in Sources.

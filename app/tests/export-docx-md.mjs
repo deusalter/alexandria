@@ -180,6 +180,10 @@ function validateDocxPackage(buffer) {
       'w:lvlPicBulletId', 'w:legacy', 'w:lvlJc', 'w:pPr', 'w:rPr',
     ],
     'w:footnotePr': ['w:pos', 'w:numFmt', 'w:numStart', 'w:numRestart', 'w:footnote'],
+    'w:font': [
+      'w:altName', 'w:panose1', 'w:charset', 'w:family', 'w:notTrueType', 'w:pitch', 'w:sig',
+      'w:embedRegular', 'w:embedBold', 'w:embedItalic', 'w:embedBoldItalic',
+    ],
     'w:settings': [
       'w:writeProtection', 'w:view', 'w:zoom', 'w:removePersonalInformation', 'w:removeDateAndTime',
       'w:doNotDisplayPageBoundaries', 'w:displayBackgroundShape', 'w:printPostScriptOverText',
