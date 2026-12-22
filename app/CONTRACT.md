@@ -68,6 +68,12 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | Method and path | Body | Answer |
 | --- | --- | --- |
 | `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
+| `GET /api/sync/status` | | Live multi-computer sync status: `{ machineId, multipleOpen, peers, conflictsCount, placeholders, incomplete, nameIssues, autoMerged, cacheCleaned, lastReconcileAt }`. Runs safe auto-merges on append-only `.jsonl` files and `state.json` (honoring `_rev` tombstones and never resurrecting stepped-back arrangements). |
+| `POST /api/sync/scan` | | Runs an immediate sync reconciliation pass (including cleaning disposable `.alexandria/` cache conflict copies) and returns `{ status, conflicts }`. |
+| `GET /api/sync/conflicts` | | Unresolved sync conflicts (`file-copy`, `git-markers`, `name-collision`, `jsonl-record`) across Syncthing, Dropbox, OneDrive, iCloud, git, and Alexandria copies: `{ conflicts, count }`. |
+| `GET /api/sync/conflicts/:id` | | Full side-by-side detail for one conflict (`{ conflict }` with `rev: { current, other }`, `current`/`other` carrying `{ by, relPath, mtime, rev, words, text }` where `by` is only set when genuinely known and `mtime` is `null` for git markers, line `diff`, optional `recordConflicts`, and `actions`). |
+| `POST /api/sync/conflicts/:id/resolve` | `{ choice: 'keep-current'\|'keep-other'\|'keep-both'\|'save-merged', rev?: { current, other }, mergedText?, keepBothName? }` | Safely resolves one conflict, moving every replaced or retired copy to `.trash/` (and capturing a manuscript version first). Returns `409` `{ error, conflict }` if either file changed since `rev`, else `{ ok, id, choice, keptPath, trashedPaths, createdPath?, remainingCount }`. |
+| `POST /api/sync/keep-copy` | `{ relPath, text, label? }` | Saves an unsaved draft beside `relPath` as an Alexandria `.conflict-*` copy without overwriting the primary file (`201 { conflict, relPath, otherRelPath }`). |
 | `GET /api/events` | | Server-Sent Events stream (`text/event-stream`). Emits `ready { seq, revision, watching }` on connect and `change { seq, revision, timestamp, clientId?, changes: [{ kind, action, id, workId?, textId?, relPath? }] }` whenever archive files change (via HTTP writes or direct edits on disk). Echoes `X-Alexandria-Client` as `clientId` and replays missed events on `Last-Event-ID`. |
 | `GET /api/search` | | Full-text ranked search (`?q=&limit=60&offset=0&kind=&workId=&work=&manuscript=&author=&order=relevance\|reading`) across books (`passage`), notes (`note`), manuscripts (`manuscript`), memories and linked notes (`memory`), agent memory (`agent`), and agent replies (`answer`). Returns `{ query, total, tookMs, counts, hits }` with `snippet: [[text, isMatch], ...]`, exact `block`/`blockId`, and UTF-16 `start`/`end`. |
 | `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true`, `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first), and `A.meta.indexing = { active, indexedWorks, totalWorks }` while a cold archive is still indexing in the background. Pass `?mode=lean` for ultra-lean startup (works with `chapterCount` and `annotationCount`, essential chapter records for first/default/referenced chapters in `A.texts`, no embedded graph; load chapters per book via `A.loadWorkTexts(workId)`, text via `A.loadText(id)`, graph via `A.loadGraph()`, and call `A.reindex()` after local mutations). Pass `?mode=graph` for the five graph pages (lean archive + cached thinned graph + ~400-char chapter openings and full marked blocks for every graph node). Full mode (without `mode=lean` or `mode=graph`) returns `413` above 2,000 chapters unless `?force=1`. Supports `gzip` when requested. Never cached. |
@@ -129,8 +135,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/privacy/preview` | `{ agent, prompt?, anchor?, threadId?, place? }` | `{ allowed, blockedReason?, willSend, excluded, summary }` before any agent call. |
 | `GET /api/privacy/outbound` | `?agent=&limit=` | `{ records }` from `privacy/outbound.jsonl` (exact passages sent + sha256). |
 | `GET /api/proposals`, `PATCH/DELETE /api/proposals/:id` | `{ status }` | List, update status, or trash-delete agent-proposed notes in `proposals/notes.jsonl`. |
-| `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
-| `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` to that state and puts your theme on before the first paint |
+| `GET /api/state`, `PUT /api/state` | `{ key, value, seq? }` | `{ state }` (`state.json` keeps per-key `_rev: { [key]: { seq, at, deleted? } }` on disk, omitted from `{ state }`; a `PUT` with a `seq` lower than `_rev[key].seq` is ignored so a late write never overwrites a newer one) |
+| `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` (merging any newer unconfirmed keys kept in `localStorage`) and `window.ALEXANDRIA_STATE_META`, and puts your theme on before the first paint |
 | `GET /api/notes/tree` | `?folder=&includeAttachments=true&sync=0` | One-level folder listing: `{ root, folder, allowAgents, trail, folders: [{ path, name, notes, folders, attachments, words, updated, allowAgents }], files, counts }` |
 | `GET /api/notes/list` | `?folder=&recursive=true&tag=&kind=&q=&sort=&limit=&offset=` | `{ total, limit, offset, notes: [{ id, path, folder, title, opening, words, updated, mtimeMs, allowAgents, match? }] }`; `q=` searches titles first then body words |
 | `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text with `rev` SHA-256 content hash, or binary metadata, outgoing links with the `title` and `opening` of the note each leads to, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
@@ -166,7 +172,12 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/scholar/import`, `GET /api/scholar/export` | `{ content, format?, onDuplicate? }` or `{ dirPath }` or raw Zotero ZIP / `?format=bibtex|ris|csl-json&download=1` | `{ format, imported, skipped, errors, warnings }` / exported bibliography |
 | `GET /POST /api/scholar/styles`, `DELETE /api/scholar/styles/:id`, `POST /api/scholar/citations/render` | CSL XML / `{ markdown, style?, manuscriptId?, chapterId?, firstNote? }` | `{ styles }` / `{ style }` / live citations (`start`, `end`, `label`, `noteText`, `runs`), `notes`, `bibliography`, `missing` |
 | `POST /api/scholar/quotations/copy`, `GET /DELETE /api/scholar/quotations/:id`, `GET /api/scholar/quotations/resolve`, `POST /api/scholar/quotations/verify` | `{ workId, textId?, blockId, start?, end?, page?, quote?, style? }` / `{ markdown?, manuscriptId?, chapterId? }` | `{ quotation, citation, marker, markdown, html }` / target with `route: "#reader/<textId>?at=<blockId>"` / mismatch report |
-| `GET /POST /PATCH /DELETE /api/scholar/projects` & `/api/scholar/projects/:projectId/notes` | project & note JSON (`question`/`claim`/`evidence`, passage `links`, `tags`, `body`) | Plain-file projects and Markdown notes with lossless front-matter patching |
+| `GET /POST /PATCH /DELETE /api/scholar/projects` & `/api/scholar/projects/:projectId/notes` | project & note JSON (`question`/`claim`/`evidence`, passage `links`, `tags`, `body`, optional `proposedBy`) | Plain-file projects and Markdown notes with lossless front-matter patching |
+| `GET /api/scholar/projects/:projectId/table` | `?style=` | Reading table projected from the project's plain-file notes (one store, no copy): `{ project, style, rows, columns, cells, bibliography }` (see Reading Table below) |
+| `POST /api/scholar/projects/:projectId/table/sources`, `DELETE .../sources/:rowKey` | `{ sourceId?, workId? }` | Pins or unpins a source/book row in `project.json` `tableSources` without deleting notes |
+| `POST /api/scholar/projects/:projectId/table/cells`, `POST .../cells/:noteId/keep`, `DELETE .../checks` | passage & question JSON / `?rowKey=&questionId=` | Verifies verbatim passage against disk and saves an evidence note (`201 { note, entry }`) / keeps an agent-proposed cell (`status: 'verified'`) / clears a signed empty check |
+| `POST /api/scholar/projects/:projectId/table/propose/preview`, `POST .../propose`, `POST .../propose/:runId/stop` | `{ agent, cells: [{ rowKey, questionId }], confirm? }` | Previews exact outbound disclosure (`{ allowed, cells, excluded, totalChars, estimatedTokens }`) / streams verified proposals (`text/event-stream` or JSON with `?stream=0`, saving each cell atomically and signing honest empty checks) / stops an active run while keeping what arrived |
+| `GET /api/scholar/projects/:projectId/table/export` | `?format=docx\|csv&style=&includeProposed=0\|1` | Downloads a landscape Word table (repeating heading row, short citations with pages, bibliography beneath) or formula-guarded RFC 4180 CSV |
 | `GET /api/scholar/lookup/info`, `POST /api/scholar/lookup` | `?doi=` or `?isbn=` / `{ doi?, isbn?, confirm: true, save? }` | Offline service disclosure (`Crossref` / `Open Library`) / opt-in CSL-JSON lookup (400 unless `confirm: true`) |
 | `GET /api/discoveries` | `?status=&q=&limit=&cursor=` | `{ items, nextCursor, total, counts: { new, kept, contested, dismissed } }` backed by plain `discoveries/d-*.json` files and rebuildable `.alexandria/discoveries-index.json` |
 | `GET /api/discoveries/settings`, `PUT /api/discoveries/settings` | `{ mode?: 'off'\|'ask'\|'daily', perDay?, ceiling?, agent?, respectBattery?, idleSeconds?, localEmbeddings? }` | Current discovery limits, `usedToday`, `remainingToday`, `foundToday`, `supportedAgents`, `answerAgents`, `pausedReason`, `onBattery`, and `busy` (strictly `mode: 'off'` by default) |
@@ -176,6 +187,49 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, alreadyLinked?, ceilingReached?, modeOff?, localOnly? }` (passages under `note:` / `note-folder:` exclusions are never sent to any agent, nor their title or folder) |
 | `GET /api/discoveries/:id`, `DELETE /api/discoveries/:id` | | Read one discovery (`{ discovery }`) or move it to `trash/discoveries/` (`{ ok, id, trashedTo }`) |
 | `POST /api/discoveries/:id/verdict`, `POST /api/discoveries/:id/answer` | `{ verdict: 'kept'\|'contested'\|'dismissed'\|'new', reason?, answer?, agent? }` / `{ agent?, reason?, stream? }` | Saves your verdict and verbatim reason, updates preference learning (undone cleanly by `'new'`), and lets the agent that made a contested discovery answer in place (`answers[]`), streaming `started` / `delta` / `done` / `error` SSE events when `Accept: text/event-stream` or `stream: true` (or returning JSON otherwise) |
+
+## Reading table (`/api/scholar/projects/:projectId/table`)
+
+Sources stand against your project's questions in one table projected directly from `scholar/projects/<id>/notes/*.md` and `project.json` (`tableSources`, `tableChecks`)—one store, zero duplicate copies.
+
+- **`GET /api/scholar/projects/:projectId/table?style=`** — Example answer:
+  ```json
+  {
+    "project": { "id": "proj-on-memory", "title": "On Memory", "description": "", "manuscriptId": "ms-essay" },
+    "style": "chicago-note-bibliography",
+    "rows": [{ "rowKey": "plato-phaedrus", "sourceId": "plato-phaedrus", "workId": "w-phaedrus", "title": "Phaedrus", "author": "Plato", "year": "2011", "shortCitation": "Plato, Phaedrus", "readable": true, "pinned": true }],
+    "columns": [{ "questionId": "rn-001", "title": "Did they fear writing?", "status": "open", "claims": [{ "id": "rn-002", "title": "Writing weakens memory.", "status": "draft" }] }],
+    "cells": {
+      "plato-phaedrus::rn-001": {
+        "rowKey": "plato-phaedrus",
+        "questionId": "rn-001",
+        "entries": [{ "noteId": "rn-003", "title": "Thamus warns Theuth", "body": "", "status": "verified", "proposedBy": null, "claimId": "rn-002", "relation": "supports", "quote": "this discovery of yours will create forgetfulness", "workId": "w-phaedrus", "sourceId": "plato-phaedrus", "textId": "t-phaedrus-2", "blockId": "t-phaedrus-2:358", "start": 102, "end": 152, "page": "275a", "shortCitation": "Plato, Phaedrus, 275a", "shortCitationRuns": [{ "text": "Plato, " }, { "text": "Phaedrus", "italic": true }, { "text": ", 275a" }], "updated": "2026-12-22T12:00:00.000Z" }],
+        "notFound": null
+      }
+    },
+    "bibliography": [{ "id": "plato-phaedrus", "text": "Plato. Phaedrus...", "html": "Plato. <i>Phaedrus</i>...", "runs": [{ "text": "Plato. " }, { "text": "Phaedrus", "italic": true }] }]
+  }
+  ```
+- **`POST /api/scholar/projects/:projectId/table/sources`** (`{ sourceId?, workId? }`) — Example answer:
+  `{ "row": { "rowKey": "plato-phaedrus", "sourceId": "plato-phaedrus", "workId": "w-phaedrus", "title": "Phaedrus", "author": "Plato", "year": "2011", "shortCitation": "Plato, Phaedrus", "readable": true, "pinned": true }, "tableSources": ["plato-phaedrus"] }`
+- **`DELETE /api/scholar/projects/:projectId/table/sources/:rowKey`** — Example answer:
+  `{ "ok": true, "rowKey": "plato-phaedrus", "tableSources": [] }`
+- **`POST /api/scholar/projects/:projectId/table/cells`** (`{ rowKey?, sourceId?, workId?, questionId, claimId?, textId?, blockId?, start?, end?, quote?, page?, title?, body?, relation? }`) — Example answer (`201`):
+  `{ "note": { "id": "rn-003", "kind": "evidence", "status": "verified", "proposedBy": null, "parentId": "rn-001", "links": [{ "ref": "rn-001", "relation": "supports", "sourceId": "plato-phaedrus", "workId": "w-phaedrus", "textId": "t-phaedrus-2", "blockId": "t-phaedrus-2:358", "start": 102, "end": 152, "page": "275a", "quote": "this discovery of yours will create forgetfulness" }] }, "entry": { "noteId": "rn-003", "shortCitation": "Plato, Phaedrus, 275a", "status": "verified" } }`
+- **`POST /api/scholar/projects/:projectId/table/cells/:noteId/keep`** — Example answer:
+  `{ "note": { "id": "rn-004", "kind": "evidence", "status": "verified", "proposedBy": "claude", "title": "Memory aid" } }`
+- **`DELETE /api/scholar/projects/:projectId/table/checks?rowKey=&questionId=`** — Example answer:
+  `{ "ok": true, "rowKey": "plato-phaedrus", "questionId": "rn-001" }`
+- **`POST /api/scholar/projects/:projectId/table/propose/preview`** (`{ agent, cells: [{ rowKey, questionId }] }`) — Example answer:
+  `{ "allowed": true, "blockedReason": null, "agent": "claude", "agentName": "Claude", "cellCount": 1, "allowedCount": 1, "cells": [{ "rowKey": "plato-phaedrus", "questionId": "rn-001", "sourceTitle": "Phaedrus", "questionTitle": "Did they fear writing?", "allowed": true, "blockedReason": null, "excerptCount": 1, "promptChars": 920, "willSend": [{ "ref": "t-phaedrus-2:358", "workId": "w-phaedrus", "kind": "passage", "id": "t-phaedrus-2:358", "title": "Phaedrus (275a)", "text": "For this discovery of yours...", "chars": 120 }, { "ref": "rn-001", "kind": "question", "id": "rn-001", "title": "Did they fear writing?", "text": "Did they fear writing?", "chars": 22 }, { "ref": "rn-002", "kind": "claim", "id": "rn-002", "title": "Writing weakens memory.", "text": "Writing weakens memory.", "chars": 23 }] }], "excluded": [], "totalChars": 920, "estimatedTokens": 230 }`
+- **`POST /api/scholar/projects/:projectId/table/propose`** (`{ agent, cells: [{ rowKey, questionId }], confirm: true }`) — Streams SSE (`started`, `cell`, `done`, `error`; or JSON with `?stream=0`). Example `cell` events:
+  `{ "runId": "tbl-m1a2b3-c4d5e6", "rowKey": "plato-phaedrus", "questionId": "rn-001", "status": "proposed", "agent": "claude", "note": { "id": "rn-004", "status": "proposed", "proposedBy": "claude" } }`
+  or when nothing is found (cell stays empty, signed):
+  `{ "runId": "tbl-m1a2b3-c4d5e6", "rowKey": "plato-phaedrus", "questionId": "rn-002", "status": "none", "agent": "claude", "notFound": { "rowKey": "plato-phaedrus", "questionId": "rn-002", "agent": "claude", "agentName": "Claude", "reason": "The dialogue does not discuss printing presses.", "checkedAt": "2026-12-22T12:01:00.000Z" } }`
+- **`POST /api/scholar/projects/:projectId/table/propose/:runId/stop`** — Example answer:
+  `{ "ok": true, "runId": "tbl-m1a2b3-c4d5e6", "stopped": true }`
+- **`GET /api/scholar/projects/:projectId/table/export?format=docx|csv&style=&includeProposed=0|1`** — Example response:
+  Binary attachment (`application/vnd.openxmlformats-officedocument.wordprocessingml.document` landscape `.docx` with repeating heading row, short citations + pages, and bibliography beneath; or `text/csv; charset=utf-8` with UTF-8 BOM and `'`-prefixed formula guard on cells starting with `=`, `+`, `-`, `@`, tab, or CR).
 
 ## Rules both sides keep
 

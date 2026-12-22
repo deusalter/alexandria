@@ -9,8 +9,9 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
-import { join, leaf, readFor, settleLeaf, wholeOf } from '../mind/join.js';
+import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
+import { pile } from '../mind/pile.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
@@ -154,8 +155,14 @@ async function hear(d) {
               run.text += chunk;
               if (onThis()) {
                 const live = document.querySelector('.th-answer-live');
-                if (live) live.textContent = run.text;
-                else redraw();
+                if (live) {
+                  live.textContent = run.text;
+                  const box = live.closest('.th-talk');
+                  if (box) {
+                    box.style.setProperty('--all', box.scrollHeight + 'px');
+                    box.scrollTop = box.scrollHeight;
+                  }
+                } else redraw();
               }
             }
             return false;
@@ -404,18 +411,12 @@ function one(page, d) {
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
   }
-  const said =
+  const theirs = d.answers || [];
+  const talk =
     d.response && d.response.text
       ? [
           h('p', { class: 'th-reply mk-you' }, d.response.text),
-          d.status === 'contested' && !(d.answers || []).length && answerers().includes(d.agent) && answering?.id !== d.id
-            ? h(
-                'div',
-                { class: 'th-acts' },
-                b(`Let ${agentName(d.agent)} answer`, () => hear(d)),
-              )
-            : null,
-          ...(d.answers || []).map(a =>
+          ...theirs.map(a =>
             h(
               'div',
               { class: 'th-answer mk-agent', 'data-agent': a.agent },
@@ -431,7 +432,15 @@ function one(page, d) {
             : null,
         ]
       : null;
-  const el = join(d, { below: [said, acts].flat(), arriving });
+  const ask =
+    talk && d.status === 'contested' && !theirs.length && answerers().includes(d.agent) && answering?.id !== d.id
+      ? h(
+          'div',
+          { class: 'th-acts' },
+          b(`Let ${agentName(d.agent)} answer`, () => hear(d)),
+        )
+      : null;
+  const el = join(d, { talk, below: [ask, acts].flat(), arriving });
   page.append(
     el,
     foot(
@@ -449,16 +458,11 @@ function one(page, d) {
   );
   onKey(['ArrowLeft', '['], () => step(-1));
   onKey(['ArrowRight', ']'], () => step(1));
-  keepSettled(el, d.nodes);
+  keepLevel(el, d.nodes);
 }
 /** Keeps a join level while its pages are read, faces load and the window changes. */
-function keepSettled(el, nodes) {
-  el.settle();
-  document.fonts.ready.then(el.settle);
-  const faces = () => (el.isConnected ? el.settle() : document.fonts.removeEventListener('loadingdone', faces));
-  document.fonts.addEventListener('loadingdone', faces);
-  const watch = new ResizeObserver(() => (el.isConnected ? el.settle() : watch.disconnect()));
-  watch.observe(el);
+function keepLevel(el, nodes) {
+  keepSettled(el, el.settle);
   fetchPages(el, nodes);
 }
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
@@ -606,48 +610,60 @@ function choose(page) {
   for (const k in wanted) if (!sources.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
   const chosen = (known.settings && known.settings.agent) || store.get('lastAgent', 'claude'),
     agent = lookers().includes(chosen) ? chosen : lookers()[0];
+  const things = sources.map(w =>
+    isFolder(w.id)
+      ? { id: w.id, name: w.title }
+      : { id: w.id, name: w.short || w.title, by: w.author, cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm },
+  );
+  const canvas = threads();
+  /* What you chose is joined to the middle, as the two sides of a discovery are. */
+  const tie = () => {
+    if (!canvas.isConnected) return;
+    const all = canvas.parentElement.getBoundingClientRect(),
+      m = start.getBoundingClientRect();
+    canvas.setAttribute('width', all.width);
+    canvas.setAttribute('height', all.height);
+    canvas.replaceChildren();
+    const below = m.top > left.getBoundingClientRect().bottom, // in a narrow window
+      centre = m.left + m.width / 2;
+    for (const p of [left, right]) {
+      const r = p.chosen() && p.chosen().getBoundingClientRect(),
+        box = p.getBoundingClientRect(),
+        y = r && r.top + r.height / 2;
+      if (!r || y < box.top || y > box.bottom) continue;
+      if (below)
+        thread(
+          canvas,
+          p === left ? Math.min(r.right + 9, centre - 8) : Math.max(r.left - 9, centre + 8), // each on its own side
+          y,
+          centre,
+          m.top - 4,
+          p === left ? 'l' : 'r',
+          centre,
+        );
+      else if (p === left) thread(canvas, r.right + 9, y, m.left - 2, m.top + m.height / 2, 'l');
+      else thread(canvas, r.left - 9, y, m.right + 2, m.top + m.height / 2, 'r');
+    }
+  };
   const side = k => {
-    const el = h('article', { class: 'leaf ' + k }),
-      list = h('div', { class: 'pick', role: 'radiogroup', 'aria-label': k === 'l' ? 'On the left' : 'On the right' });
-    const draw = focus => {
-      el.style.setProperty('--cloth', clothOf(wanted[k]) || 'transparent');
-      list.replaceChildren(
-        ...[null, ...sources].map(w => {
-          const id = w && w.id,
-            on = id === wanted[k];
-          return h(
-            'button',
-            {
-              type: 'button',
-              role: 'radio',
-              'aria-checked': String(on),
-              tabindex: on ? '0' : '-1',
-              class: [on && 'on', isFolder(id) && 'mk-you'].filter(Boolean).join(' ') || null,
-              onclick: () => {
-                wanted[k] = id;
-                draw(true);
-              },
-            },
-            w ? w.short || w.title : known.folders.length ? 'Anything' : 'Any book',
-          );
-        }),
-      );
-      const on = list.querySelector('.on');
-      if (focus) on.focus({ preventScroll: true });
-      if (on.scrollIntoViewIfNeeded) on.scrollIntoViewIfNeeded(false);
-    };
-    list.addEventListener('keydown', e => {
-      const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-      if (!s) return;
-      e.preventDefault();
-      const all = [null, ...sources.map(w => w.id)];
-      wanted[k] = all[(all.indexOf(wanted[k]) + s + all.length) % all.length];
-      draw(true);
+    const el = pile({
+      side: k,
+      label: k === 'l' ? 'On the left' : 'On the right',
+      any: known.folders.length ? 'Anything' : 'Any book',
+      things,
+      on: wanted[k],
+      choose(id) {
+        wanted[k] = id;
+        canvas.replaceChildren();
+        Promise.allSettled([...el.children].flatMap(x => x.getAnimations()).map(x => x.finished)).then(tie);
+      },
     });
-    el.append(list);
-    draw();
+    el.addEventListener('scroll', tie);
     return el;
   };
+  const left = side('l'),
+    right = side('r'),
+    start = b('Look between them', () => startLook(agent), 'main big');
   const who =
     lookers().length > 1 &&
     h(
@@ -673,23 +689,22 @@ function choose(page) {
   page.append(
     h(
       'section',
-      { class: 'join choosing' },
-      side('l'),
-      h(
-        'div',
-        { class: 'thought' },
-        h('h1', { class: 'th-title' }, 'Discoveries'),
-        h(
-          'div',
-          { class: 'th-acts col' },
-          b('Look between them', () => startLook(agent), 'main big'),
-          who,
-        ),
-      ),
-      side('r'),
+      { class: 'join choosing', 'data-agent': agent },
+      left,
+      h('div', { class: 'thought' }, h('h1', { class: 'th-title' }, 'Discoveries'), h('div', { class: 'th-acts col' }, start, who)),
+      right,
+      canvas,
     ),
     foot(null),
   );
+  const settle = () => {
+    left.settle();
+    right.settle();
+    tie();
+  };
+  settle();
+  for (const p of [left, right]) if (p.chosen()) p.chosen().scrollIntoView({ block: 'nearest' });
+  keepSettled(canvas.parentElement, settle);
   if (known.items.length) onKey(['Escape'], () => go('#discovery'));
 }
 /** The looking itself is on screen, not another discovery. */
