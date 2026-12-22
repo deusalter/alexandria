@@ -262,7 +262,22 @@ export function column(P) {
   };
   draw();
 }
+/** Private closes everything inside as well. Opening leaves a private folder inside it private, unless you say all. */
+async function mayRead(P, allowAgents, all) {
+  try {
+    const { folders } = await api('GET', '/api/notes/privacy'),
+      inside = folders
+        .filter(f => f.folder.startsWith(P.folder + '/') && (allowAgents ? all && !f.allowAgents : f.allowAgents))
+        .sort((x, y) => x.folder.length - y.folder.length);
+    await api('PUT', '/api/notes/privacy', { folders: [P.folder, ...inside.map(f => f.folder)].map(folder => ({ folder, allowAgents })) });
+    forget();
+    await P.redrawColumn();
+  } catch (e) {
+    failed(e);
+  }
+}
 function folderMenu(P, at, button) {
+  const shut = (at.folders || []).some(f => !f.allowAgents);
   openMenu(button, [
     {
       label: 'New folder',
@@ -281,14 +296,9 @@ function folderMenu(P, at, button) {
       act: () => startMoving(P.folder),
     },
     null,
-    ...[
-      [false, 'Private'],
-      [true, 'Agents may read'],
-    ].map(([v, label]) => ({
-      label,
-      on: !!at.allowAgents === v,
-      act: () => api('PUT', '/api/notes/privacy', { folder: P.folder, allowAgents: v }).then(() => P.redrawColumn(true), failed),
-    })),
+    { label: 'Private', on: !at.allowAgents, act: () => mayRead(P, false) },
+    { label: 'Agents may read', on: !!at.allowAgents, act: () => mayRead(P, true) },
+    ...(shut ? [{ label: 'Agents may read all of it', act: () => mayRead(P, true, true) }] : []),
     null,
     { label: 'Move to the trash', act: () => throwAway(P.folder, toFolder(parent(P.folder))) },
   ]);
