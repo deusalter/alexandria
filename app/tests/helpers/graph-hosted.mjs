@@ -1,10 +1,8 @@
-#!/usr/bin/env node
-// UI test: inside the app the five graphs behave alike (ui/graphs/hosted.js): choosing, following a link to both of
+// What ui-graph-hosted-a and -b check: inside the app the five graphs behave alike (ui/graphs/hosted.js): choosing, following a link to both of
 // its ends, going back to exactly where you were, letting some stand out, and the keys.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from '../ui-harness.mjs';
 
-const GRAPHS = ['planet', 'celestial', 'cloisonne', 'murmuration', 'pixelfield'];
-const PATIENCE = process.env.CI ? 100000 : 20000; // a machine without a graphics card, or a busy one, draws slowly
+const PATIENCE = 100000; // a machine without a graphics card, or a busy one, draws slowly: the wait ends when the thing is there
 // Without a graphics card each frame of a flight takes a good part of a second, so there the camera arrives at once.
 const SLOW = process.platform !== 'win32' || !!process.env.ALEX_TEST_NO_GPU;
 const SIZE = { width: 420, height: 280 },
@@ -18,6 +16,7 @@ async function open(name) {
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: SLOW ? 'reduce' : 'no-preference' });
   await authenticateContext(context, srv);
   const page = await context.newPage();
+  page.setDefaultTimeout(PATIENCE);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => m.type() === 'error' && console.log('C', m.text()));
@@ -36,12 +35,12 @@ async function open(name) {
       </script><iframe id="g" src="/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2" style="position:fixed;inset:0;width:100vw;height:100vh;border:0"></iframe>`,
     }),
   );
-  await page.goto(`${srv.baseUrl}/ui/_host.html`);
+  await page.goto(`${srv.baseUrl}/ui/_host.html`, { waitUntil: 'commit' }); // the graph says itself when it is ready
   const until = (fn, arg) =>
     page.waitForFunction(fn, arg, { timeout: PATIENCE, polling: 50 }).catch(() => {
       throw new Error(`waited in vain for ${String(fn).replace(/\s+/g, ' ')} ${arg ?? ''}`);
     });
-  await until(() => last('graph.ready'));
+  await until(() => typeof last === 'function' && last('graph.ready'));
   // The camera has arrived when it is where it was a moment ago, and the drawing rests.
   const still = async () => {
     await page.evaluate(() => (window.was = null));
@@ -169,44 +168,45 @@ async function behaves(name) {
   }
 }
 
-try {
-  srv = await startRealServer();
-  const second = {
-    title: 'Letters from the Salt Marsh',
-    author: 'Thomas Aldridge',
-    year: '1908',
-    chapters: [
-      {
-        title: 'Letter I. Winter Tides',
-        body: ['Every coast begins with a benchmark cut into stone above the highest tide, where salt cannot blur the line.'],
-      },
-      {
-        title: 'Letter II. Bearings',
-        body: ['A conscientious hydrographer leaves doubt visible on white paper rather than inventing a shoal.'],
-      },
-    ],
-  };
-  for (const [file, book] of [
-    ['one.epub', undefined],
-    ['two.epub', second],
-  ]) {
-    const res = await fetch(`${srv.baseUrl}/api/import`, {
-      method: 'POST',
-      headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': file },
-      body: createSampleEpub(book),
-    });
-    if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
+export async function hostedSuite(graphs) {
+  try {
+    srv = await startRealServer();
+    const second = {
+      title: 'Letters from the Salt Marsh',
+      author: 'Thomas Aldridge',
+      year: '1908',
+      chapters: [
+        {
+          title: 'Letter I. Winter Tides',
+          body: ['Every coast begins with a benchmark cut into stone above the highest tide, where salt cannot blur the line.'],
+        },
+        {
+          title: 'Letter II. Bearings',
+          body: ['A conscientious hydrographer leaves doubt visible on white paper rather than inventing a shoal.'],
+        },
+      ],
+    };
+    for (const [file, book] of [
+      ['one.epub', undefined],
+      ['two.epub', second],
+    ]) {
+      const res = await fetch(`${srv.baseUrl}/api/import`, {
+        method: 'POST',
+        headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': file },
+        body: createSampleEpub(book),
+      });
+      if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
+    }
+    browser = await launchBrowser();
+    // One at a time where the processor draws: two would only keep each other waiting.
+    const queue = [...graphs];
+    const lane = async () => {
+      for (let name; (name = queue.shift());) await runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name));
+    };
+    await Promise.all(SLOW ? [lane()] : [lane(), lane()]);
+  } finally {
+    if (browser) await browser.close();
+    if (srv) await srv.stop();
   }
-  browser = await launchBrowser();
-  const only = process.argv.slice(2);
-  // Two at a time: five drawings starting at once keep each other waiting.
-  const queue = GRAPHS.filter(n => !only.length || only.includes(n));
-  const lane = async () => {
-    for (let name; (name = queue.shift());) await runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name));
-  };
-  await Promise.all([lane(), lane()]);
-} finally {
-  if (browser) await browser.close();
-  if (srv) await srv.stop();
+  process.exit(runner.finish() ? 1 : 0);
 }
-process.exit(runner.finish() ? 1 : 0);

@@ -421,31 +421,33 @@ function workSVG(w, todayIso, size) {
   const seed = hash(w.id);
   const era = w.year < 1500 ? 0 : w.year < 1800 ? 1 : w.year < 1900 ? 2 : 3;
   const fine = clamp(Math.round(Math.log2(Math.max(64, w.pages || 200) / 120)), 0, 3);
+  // What every book has: how many parts, and how long. A book of many chapters has many rays, a long one is large.
+  const parts = Math.log2(1 + (kit.chapterCount(w) || (w.motifs || []).length || 1 + seed % 9)), long = clamp(((w.pages || 260) - 90) / 700, 0, 1);
 
   let D;
   if (RAD.includes(w.kind)) {
     D = drawRadiolarian({
-      n: Math.max(3, (w.motifs || []).length), shells: clamp(1 + (w.timesRead || 0), 1, 4),
-      spineLen: 5 + 22 * ann, rings: 2 + Math.min(2, fine), complete: w.progress == null ? 1 : w.progress,
+      n: clamp(Math.round(2.4 + parts * 1.15), 3, 12), shells: clamp(1 + Math.round(long * 2) + (w.timesRead || 0), 1, 4),
+      spineLen: 6 + 5 * (1 - long) + 14 * ann, rings: 2 + Math.min(2, fine), complete: w.progress == null ? 1 : w.progress,
       veil: !!w.translator, broken: w.status === 'abandoned', tissue, alive,
-      bySpines: (w.anchorTexts && w.anchorTexts.length) ? 8 : (w.passages && w.passages.length) ? 4 : 0, seed, R: 24,
+      bySpines: (w.anchorTexts && w.anchorTexts.length) ? 8 : (w.passages && w.passages.length) ? 4 : 0, seed, R: 19 + 9 * long,
     });
   } else if (NAS.includes(w.kind)) {
     D = drawNassellarian({
-      segs: clamp((w.subjects || []).length, 2, 5), n: clamp((w.motifs || []).length, 3, 7),
+      segs: clamp(Math.round(1 + long * 3 + seed % 2), 2, 5), n: clamp(Math.round(2 + parts), 3, 8),
       horn: 6 + 18 * ann, feet: 10 + 3 * (w.timesRead || 0), complete: w.progress == null ? 1 : w.progress, tissue, alive,
     });
   } else if (PEN.includes(w.kind)) {
     D = drawPennate({
       striae: clamp(Math.round((w.pages || 120) / 12), 10, 26),
       shape: ['pinnularia', 'capitate', 'navicula', 'gomphonema'][era],
-      W: 7 + Math.min(5, (w.timesRead || 0) * 0.9), L: 34 + 7 * ann,
+      W: 7 + 4 * long + Math.min(2, (w.timesRead || 0) * 0.9), L: 34 + 7 * long,
       complete: w.progress == null ? 1 : w.progress, tissue, alive,
     });
   } else {
     D = drawCentric({
-      n: clamp((w.motifs || []).length * 2, 6, 12), processes: Math.min(8, w.timesRead || 0),
-      complete: w.progress == null ? 1 : w.progress, tissue, alive, R: 25,
+      n: clamp(2 * Math.round(2 + parts), 6, 14), processes: Math.min(8, w.timesRead || 0),
+      complete: w.progress == null ? 1 : w.progress, tissue, alive, R: 20 + 9 * long,
     });
   }
   const out = D.svg(size);
@@ -527,288 +529,28 @@ kit.registerTheme({
     discovery: 'Lieferung',
     graph: 'Haul',
   },
-  manuscriptsOnShelf: true,
+  outlines: true,
   swatch: { ground: '#DDDCD4', leaf: '#EFEEE8', ink: '#1D1C19', accent: '#BC0E32', chips: ['#DDDCD4', '#1D1C19', '#BC0E32'] },
   graph: 'planet',
   reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Your notes sit on the right in Special Elite with carmine marks, and your Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, each book and manuscript is grown as a deterministic specimen silhouette from its structure.',
 
   slots: {
     /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
+    // Every book is an organism grown from what it is: inked as far as you have read, more spines for more notes.
     shelf(el, ctx) {
-      const cab = document.createElement('div'); cab.className = 'hb-cabinet';
-      const inner = document.createElement('div'); inner.className = 'hb-cabinet-in';
-      const colRow = document.createElement('div'); colRow.className = 'hb-colonies';
-      const grid = document.createElement('div'); grid.className = 'hb-plate-grid';
-      const pager = document.createElement('div'); pager.className = 'hb-pager'; pager.setAttribute('role', 'navigation'); pager.setAttribute('aria-label', 'Cabinet plates'); pager.hidden = true;
-      inner.append(colRow, grid); cab.append(inner, pager); el.append(cab);
-
-      const todayIso = (kit.A.meta && kit.A.meta.today) || new Date().toISOString().slice(0, 10);
-      const nodes = {};
-      const workBtns = [];
-      const workIdx = new Map();
-      let fig = 0;
-
-      // Your manuscripts as siphonophore colonies (always visible at head of cabinet)
-      (kit.A.manuscripts || []).forEach(ms => {
-        fig++;
-        const btn = document.createElement('button');
-        btn.className = 'hb-spec mine';
-        btn.dataset.id = ms.id;
-        btn.title = `${ms.title} — your manuscript (${ms.chapters.length} chapters)`;
-        btn.innerHTML =
-          `<span class="hb-spec-num">${fig}</span>` +
-          `<span class="hb-spec-body">${colonySVG(ms, 146)}</span>` +
-          `<span class="hb-spec-txt"><span class="hb-spec-title">${kit.esc(ms.title)}</span></span>`;
-        btn.onclick = () => ctx.select(ms.id);
-        btn.ondblclick = () => ctx.open(ms.id);
-        colRow.append(btn);
-        nodes[ms.id] = btn;
+      const today = new Date().toISOString().slice(0, 10), { h } = kit;
+      kit.grid(el, ctx, {
+        spine: { font: 'italic 400 "Old Standard TT"' },
+        least: 124, most: 620, across: 14, down: 8, tall: w => w * .78 + 72,
+        title: w => ({ wide: w - 16, high: 42, leading: 1.18, lines: 2 }),
+        draw(w, b, { u, size: sizeOf }) {
+          const mine = kit.A.manuscripts.find(m => m.id === w.id), size = Math.round(b.w * .7), title = w.short || w.title || 'Untitled';
+          const body = h('span', { class: 'hb-body', style: { height: b.w * .78 + 'px' } }); if (!w.offered) body.innerHTML = mine ? colonySVG(mine, size) : workSVG(w, today, size);
+          return [body, h('span', { class: 'hb-title', style: { fontSize: sizeOf(w) + 'px' } }, title), h('span', { class: 'hb-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
+        },
       });
-
-      // All works as deterministic morphological silhouettes
-      ctx.works.forEach((w, idx) => {
-        fig++;
-        const btn = document.createElement('button');
-        btn.className = 'hb-spec';
-        btn.dataset.id = w.id;
-        btn.title = w.title + (w.author ? ' — ' + w.author : '');
-        const surname = (w.authorSort || w.author || '').split(',')[0];
-        btn.innerHTML =
-          `<span class="hb-spec-num">${fig}</span>` +
-          `<span class="hb-spec-body">${workSVG(w, todayIso, 66)}</span>` +
-          `<span class="hb-spec-txt"><span class="hb-spec-title">${kit.esc(w.short || w.title)}</span>` +
-          `<span class="hb-spec-sub">${kit.esc(surname)}</span></span>`;
-        btn.onclick = () => ctx.select(w.id);
-        btn.ondblclick = () => ctx.open(w.id);
-        grid.append(btn);
-        nodes[w.id] = btn;
-        workBtns.push(btn);
-        workIdx.set(w.id, idx);
-      });
-
-      const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
-      let pages = [[0, workBtns.length]];
-      let currentPage = 0;
-      let lastSelected = null;
-      let lastCtx = ctx;
-
-      function pageOfWork(id) {
-        if (!workIdx.has(id)) return -1;
-        const idx = workIdx.get(id);
-        for (let p = 0; p < pages.length; p++) {
-          if (idx >= pages[p][0] && idx < pages[p][1]) return p;
-        }
-        return 0;
-      }
-
-      function renderPager() {
-        pager.innerHTML = '';
-        if (pages.length <= 1) {
-          pager.hidden = true;
-          return;
-        }
-        pager.hidden = false;
-        const prev = document.createElement('button');
-        prev.type = 'button';
-        prev.className = 'hb-pg hb-pg-nav';
-        prev.textContent = '‹';
-        prev.title = 'Previous plate';
-        prev.setAttribute('aria-label', 'Previous plate');
-        prev.disabled = currentPage <= 0;
-        prev.onclick = () => showPage(currentPage - 1);
-        pager.append(prev);
-
-        const matches = lastCtx && lastCtx.matches;
-        pages.forEach(([s, e], p) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'hb-pg' + (p === currentPage ? ' on' : '');
-          const rn = ROMAN[p] || String(p + 1);
-          b.textContent = rn;
-          b.title = `Plate ${rn} of ${pages.length}`;
-          b.setAttribute('aria-label', `Plate ${rn} of ${pages.length}`);
-          if (p === currentPage) b.setAttribute('aria-current', 'page');
-          if (matches && matches.size) {
-            let hit = false;
-            for (let i = s; i < e; i++) {
-              if (matches.has(workBtns[i].dataset.id)) { hit = true; break; }
-            }
-            if (hit) b.classList.add('has-match');
-          }
-          b.onclick = () => showPage(p);
-          pager.append(b);
-        });
-
-        const next = document.createElement('button');
-        next.type = 'button';
-        next.className = 'hb-pg hb-pg-nav';
-        next.textContent = '›';
-        next.title = 'Next plate';
-        next.setAttribute('aria-label', 'Next plate');
-        next.disabled = currentPage >= pages.length - 1;
-        next.onclick = () => showPage(currentPage + 1);
-        pager.append(next);
-      }
-
-      function showPage(p) {
-        currentPage = clamp(p, 0, Math.max(0, pages.length - 1));
-        const [start, end] = pages[currentPage] || [0, workBtns.length];
-        for (let i = 0; i < workBtns.length; i++) {
-          workBtns[i].classList.toggle('hb-off', i < start || i >= end);
-        }
-        renderPager();
-      }
-
-      function update(c) {
-        lastCtx = c;
-        for (const id in nodes) {
-          const n = nodes[id];
-          n.classList.toggle('on', id === c.selected);
-          // The selected book is always shown at full strength, even when it does not match the Find.
-          n.classList.toggle('dim', !!(c.matches && !c.matches.has(id)) && id !== c.selected);
-        }
-        if (c.selected !== lastSelected) {
-          lastSelected = c.selected;
-          const targetPage = pageOfWork(c.selected);
-          if (targetPage >= 0 && targetPage !== currentPage) {
-            showPage(targetPage);
-            return;
-          }
-        }
-        renderPager();
-      }
-      el._update = update;
-
-      // Wheel turns plates gently when paged
-      let wheelLock = 0;
-      cab.addEventListener('wheel', e => {
-        if (pages.length <= 1 || Math.abs(e.deltaY) < 6) return;
-        e.preventDefault();
-        const now = performance.now();
-        if (now - wheelLock < 220) return;
-        wheelLock = now;
-        showPage(currentPage + (e.deltaY > 0 ? 1 : -1));
-      }, { passive: false });
-
-      // On large monitors (1920 and 2560), fit all 92 specimens cleanly without paging while scaling
-      // toward --ax-scale. On smaller viewports (1024, 1280, 1600), pack exact whole rows into
-      // lithographic plates so no specimen is ever sliced at the bottom edge.
-      let lastFit = '';
-      function fit() {
-        const want = kit.scale || 1, H = cab.clientHeight, W = cab.clientWidth;
-        const key = W + 'x' + H + 'x' + want;
-        if (!H || key === lastFit) return; lastFit = key;
-        const cs = getComputedStyle(cab);
-        const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-        const availH = H - padY;
-
-        // Unhide all works momentarily so measurements reflect true rendered row heights
-        for (let i = 0; i < workBtns.length; i++) workBtns[i].classList.remove('hb-off');
-
-        if (want > 1) {
-          inner.classList.add('hb-big');
-          pager.hidden = true;
-          const measure = (cols, z) => {
-            inner.style.setProperty('--hb-cols', cols);
-            inner.style.setProperty('--hb-s', z);
-            return (grid.offsetTop + grid.offsetHeight) * z;
-          };
-          let best = { z: 0, cols: 15 };
-          for (const cols of [15, 16, 17, 18]) {
-            let z = want;
-            if (measure(cols, z) <= availH) {
-              best = { z, cols };
-              break;
-            }
-            if (measure(cols, 1) <= availH) {
-              let lo = 1, hi = want;
-              for (let k = 0; k < 10; k++) {
-                const mid = (lo + hi) / 2;
-                if (measure(cols, mid) <= availH) lo = mid; else hi = mid;
-              }
-              const zFit = Math.floor(lo * 1000) / 1000;
-              if (zFit > best.z) best = { z: zFit, cols };
-            }
-          }
-          if (best.z >= 1) {
-            inner.style.setProperty('--hb-cols', best.cols);
-            inner.style.setProperty('--hb-s', best.z);
-            pages = [[0, workBtns.length]];
-            showPage(0);
-            return;
-          }
-        }
-
-        // Whole-row plate packing for viewports where all 92 don't fit at once
-        inner.classList.remove('hb-big');
-        inner.style.setProperty('--hb-s', 1);
-        const innerW = inner.clientWidth || (W - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
-        const gcs = getComputedStyle(grid);
-        const gapX = parseFloat(gcs.columnGap) || 5;
-        const gapY = parseFloat(gcs.rowGap) || 4;
-        const minCell = W <= 1360 ? 114 : 126;
-        const cols = Math.max(6, Math.floor((innerW + gapX) / (minCell + gapX)));
-        inner.style.setProperty('--hb-cols', cols);
-
-        // Measure colonies + grid header offset, and reserve pager space if multiple plates are needed
-        const colCS = getComputedStyle(colRow);
-        const colUsed = colRow.offsetHeight + parseFloat(colCS.marginBottom);
-        const totalGridH = grid.offsetHeight;
-        const noPagerAvail = Math.floor(availH - colUsed - 2);
-
-        if (totalGridH <= noPagerAvail) {
-          pages = [[0, workBtns.length]];
-          showPage(0);
-          return;
-        }
-
-        // Measure exact pager height by ensuring it's laid out
-        pager.hidden = false;
-        if (!pager.childElementCount) {
-          const probe = document.createElement('button');
-          probe.className = 'hb-pg';
-          probe.textContent = 'I';
-          pager.append(probe);
-        }
-        const pcs = getComputedStyle(pager);
-        const pagerUsed = pager.offsetHeight + parseFloat(pcs.marginTop);
-        const gridAvailH = Math.max(100, Math.floor(availH - colUsed - pagerUsed - 2));
-
-        const nextPages = [];
-        const totalRows = Math.ceil(workBtns.length / cols);
-        let pageStart = 0;
-        let accH = 0;
-        for (let r = 0; r < totalRows; r++) {
-          const s = r * cols;
-          const e = Math.min(workBtns.length, s + cols);
-          // Every cell in a CSS Grid row stretches to the row height, so max(offsetHeight) is exact
-          let rowH = 0;
-          for (let i = s; i < e; i++) {
-            const h = workBtns[i].offsetHeight;
-            if (h > rowH) rowH = h;
-          }
-          const need = accH === 0 ? rowH : accH + gapY + rowH;
-          if (accH > 0 && need > gridAvailH) {
-            nextPages.push([pageStart, s]);
-            pageStart = s;
-            accH = rowH;
-          } else {
-            accH = need;
-          }
-        }
-        if (pageStart < workBtns.length) nextPages.push([pageStart, workBtns.length]);
-        pages = nextPages.length ? nextPages : [[0, workBtns.length]];
-
-        const selPage = pageOfWork(lastCtx && lastCtx.selected);
-        showPage(selPage >= 0 ? selPage : currentPage);
-      }
-      fit();
-      if (document.fonts) document.fonts.ready.then(() => { lastFit = ''; fit(); });
-      if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { if (el.isConnected) fit(); }).observe(cab);
-      requestAnimationFrame(() => update(ctx));
     },
 
-    /* ---------- 2. ORNAMENT: SUBTLE STAGE-MICROMETER OUTER EDGE TICKS ---------- */
     ornament(el, ctx) {
       if (ctx.surface === 'graph') return;
       const l = document.createElement('div'); l.className = 'hb-edge-ticks left';

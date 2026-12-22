@@ -2,6 +2,7 @@
 // Text-on-demand endpoints, retained/watched server lifecycle, and client-runtime chapter loader tests.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -331,12 +332,118 @@ async function run() {
         headers: { 'X-Alexandria-Token': srv.token },
       })).json();
       assert.equal(afterPatch.works.find((w) => w.id === firstWorkId)?.short, 'Sample Short');
+
+      // Offline edit to books/<id>/meta.json while server is stopped appears immediately on warm start
+      const metaPath = path.join(tmpArchive, 'books', firstWorkId, 'meta.json');
+      await srv.close();
+      const rawMeta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+      rawMeta.short = 'Offline Edited Short';
+      await fs.writeFile(metaPath, JSON.stringify(rawMeta, null, 2) + '\n', 'utf8');
+      srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
+      const afterOfflineMeta = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      })).json();
+      assert.equal(afterOfflineMeta.works.find((w) => w.id === firstWorkId)?.short, 'Offline Edited Short');
+    });
+
+    // 5b. Pinning 24+ chapters does not evict a newly loaded chapter during neighbour prefetch,
+    // and server.close() does not wait for a held-open /api/arrange request.
+    await check('24+ pinned chapters keep newly loaded chapter, and close() does not hang on open /api/arrange', async () => {
+      const runtimeSrc = await fs.readFile(path.join(APP_DIR, 'server', 'client-runtime.js'), 'utf8');
+      const fakeTexts = Array.from({ length: 30 }, (_, i) => ({
+        id: `t-pin-${i + 1}`,
+        workId: 'w-pin',
+        title: `Ch ${i + 1}`,
+        short: `Ch ${i + 1}`,
+        blockCount: 1,
+        blocks: [],
+        footnotes: [],
+        _blocksLoaded: false,
+      }));
+      const sandbox = {
+        window: {},
+        fetch: async (url) => {
+          const u = String(url);
+          if (u.startsWith('/api/texts?ids=')) {
+            const ids = decodeURIComponent(u.slice('/api/texts?ids='.length)).split(',');
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                texts: ids.map((tid) => ({
+                  id: tid,
+                  blocks: [{ id: `${tid}:1`, n: 1, type: 'p', kind: 'p', text: `Body ${tid}` }],
+                  footnotes: [],
+                })),
+              }),
+            };
+          }
+          const tid = decodeURIComponent(u.slice('/api/texts/'.length));
+          const num = Number(tid.replace('t-pin-', ''));
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              id: tid,
+              prevId: num > 1 ? `t-pin-${num - 1}` : null,
+              nextId: num < 30 ? `t-pin-${num + 1}` : null,
+              blocks: [{ id: `${tid}:1`, n: 1, type: 'p', kind: 'p', text: `Body ${tid}` }],
+              footnotes: [],
+            }),
+          };
+        },
+        console,
+      };
+      sandbox.window = sandbox;
+      sandbox.A = {
+        meta: { chaptersOnDemand: false, correspondents: [], owner: { id: 'p-you' } },
+        motifs: [],
+        works: [{ id: 'w-pin', title: 'Pin Test', short: 'Pin', passages: [], anchorTexts: fakeTexts.map((t) => t.id) }],
+        texts: fakeTexts,
+        manuscripts: [],
+        memories: [],
+        annotations: [],
+        agents: [],
+        summons: [],
+        discoveries: [],
+      };
+      vm.runInNewContext(runtimeSrc, sandbox);
+      const A = sandbox.A;
+      for (let i = 1; i <= 25; i++) {
+        await A.loadText(`t-pin-${i}`, { keep: true, prefetch: false });
+      }
+      const ch28 = await A.loadText('t-pin-28', { prefetch: true });
+      // Allow neighbour prefetch microtasks to settle
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(A.isTextLoaded('t-pin-28'), true, 'Newly loaded chapter must not be evicted when 25 chapters are pinned');
+      assert.ok(ch28.blocks.length === 1 && ch28.blocks[0].text === 'Body t-pin-28');
+
+      // Open a slow /api/arrange POST whose body stays open, then close the server promptly
+      const slowReq = http.request({
+        host: '127.0.0.1',
+        port: srv.port,
+        path: '/api/arrange',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
+      });
+      slowReq.on('error', () => {});
+      slowReq.write('{"prompt":');
+      await new Promise((r) => setTimeout(r, 30));
+
+      const tClose = performance.now();
+      await srv.close();
+      const closeMs = performance.now() - tClose;
+      slowReq.destroy();
+      srv = null;
+      assert.ok(closeMs < 2000, `server.close() should not wait on held-open /api/arrange (took ${Math.round(closeMs)} ms)`);
     });
 
     // 6. Closing servers releases index handles cleanly on Windows
     await check('server close releases SQLite index handles cleanly', async () => {
-      await srv.close();
-      srv = null;
+      if (srv) {
+        await srv.close();
+        srv = null;
+      }
       assert.equal(getActiveArchiveIndex(tmpArchive), null, 'ArchiveIndex remained retained after server.close()');
       await fs.rm(tmpArchive, { recursive: true, force: false });
     });
