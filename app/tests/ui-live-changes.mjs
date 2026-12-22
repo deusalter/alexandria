@@ -172,12 +172,13 @@ try {
     await words.click(); await page.keyboard.press('Control+End');
     await elsewhere(() => elsewhereSays('Ebb')); await page.keyboard.type(', mine'); await theirs.waitFor(); await page.keyboard.press('Escape');
     await send('DELETE', '/api/annotations/' + id);
-    await page.waitForSelector(at, { state: 'detached' });
+    await keeps('Slack water now, mine', 'Your words, when the note was removed there'); // saved by itself, and maybe under the old id
+    await page.waitForFunction(() => !document.querySelector('.note[data-a^="draft-"], .note-conflict'));
     const mine = page.locator('.note', { hasText: 'Slack water now, mine' });
     equal([await mine.count(), await mine.locator('.note-conflict').count()], [1, 0], 'Your note, with nothing left to choose');
     await mine.locator('.nt').click(); await page.keyboard.press('Control+End'); await page.keyboard.type('!'); await page.keyboard.press('Escape');
     await keeps('Slack water now, mine!', 'Your note');
-    equal(await page.evaluate(() => localStorage.getItem('alexandria.unsaved-notes')), null, 'Words still to be saved');
+    await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes')); // nothing is still to be saved
     await send('DELETE', '/api/annotations/' + await mine.getAttribute('data-a')); await mine.waitFor({ state: 'detached' });
   });
 
