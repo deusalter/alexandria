@@ -178,7 +178,7 @@ const yIdx = () => Math.max(0, Math.min(16, Math.floor(S.year) - Y0 + 1));
 // ------------------------------------------------------------------ the sheet and the eye
 const MARGIN = (PARAM.embed || PARAM.hosted) ? { l: 0, t: 0, r: 0, b: 0 } : { l: 24, t: 46, r: 78, b: 24 };
 function resize() {
-  if (innerWidth <= 0 || innerHeight <= 0) return;
+  if (innerWidth <= 0 || innerHeight <= 0) { S.unsized = true; return; }
   S.W = innerWidth; S.H = innerHeight; S.dpr = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(S.W * S.dpr); canvas.height = Math.round(S.H * S.dpr);
   canvas.style.width = S.W + 'px'; canvas.style.height = S.H + 'px';
@@ -191,6 +191,7 @@ function resize() {
   dirty = true;
   labelSettled = false;
   S.forceLabel = Math.max(S.forceLabel || 0, 2);
+  if (S.unsized) { S.unsized = false; home(true); }   // it began without a window to fit
 }
 const north = (T) => { let n = add([0, 0, 1], T, -T[2]); if (Math.hypot(...n) < 1e-3) n = add([1, 0, 0], T, -T[0]); return norm(n); };
 function home(instant) {

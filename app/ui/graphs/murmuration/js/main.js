@@ -497,6 +497,7 @@ function resize() {
     }
     lw.fill(0); lh.fill(0); lwDom.fill(0);
     for (const f of fst) { f.cw = 0; f.gen = -1; }
+    drawLegend();
   }
   chromeDirty = true;
 }
@@ -2137,6 +2138,7 @@ function updateAmbient(dt) {
 function drawLegend() {
   const marks = document.querySelectorAll('#legend canvas');
   for (const cv of marks) {
+    if (!cv.clientWidth) continue;   // the window has no size yet; resize() draws them when it has
     const g = cv.getContext('2d'), w = cv.width = cv.clientWidth * 2, h = cv.height = cv.clientHeight * 2;
     g.scale(2, 2); const W2c = w / 2, H2 = h / 2;
     const m = cv.dataset.m; g.lineCap = 'round';

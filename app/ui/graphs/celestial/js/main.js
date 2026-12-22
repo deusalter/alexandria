@@ -480,7 +480,7 @@ const uiScale = () => Math.max(1, Math.min(1.44, Math.min(W, H) / 1000));
 const rimPad = () => Math.round(58 * uiScale());
 const scaleFar = () => Math.max(120, Math.min(W, H) * 0.5 - rimPad()) / THETA_CHART;
 function resize() {
-  if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
+  if (window.innerWidth <= 0 || window.innerHeight <= 0) { prevLogFar ??= Math.log(scaleFar()); return; }   // it fits itself once there is a window to fit
   const oldLogFar = prevLogFar;
   dpr = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
