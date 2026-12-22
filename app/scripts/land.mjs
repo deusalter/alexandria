@@ -68,6 +68,7 @@ async function approve(pr) {
   if (files.length && files.every((f) => f.filename.endsWith('.md'))) return;
   // A verdict is a line of its own, so quoting one in an answer does not count.
   const said = [...await readAll(`issues/${number}/comments`), ...await readAll(`pulls/${number}/reviews`)]
+    .filter((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)) // anyone can comment on a public project
     .map((c) => ({ at: c.submitted_at || c.created_at || '', verdict: [...(c.body || '').matchAll(/^[*_`#\s]*VERDICT:[*_`\s]*(merge|changes)[*_`.\s]*$/gim)].at(-1)?.[1].toLowerCase() }))
     .filter((c) => c.verdict).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   if (said.at(-1)?.verdict !== 'merge') stop(said.length ? 'the last review asks for changes' : 'nobody has reviewed it');
