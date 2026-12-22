@@ -6,7 +6,7 @@ import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -326,7 +326,30 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
       continue;
     }
     if (st.isDirectory()) {
-      // Parent directory mtime notification from atomicWriteFile on Windows
+      // Parent directory mtime notification from atomicWriteFile on Windows: still check
+      // whether an external file appeared or changed inside this folder.
+      let dirEntries;
+      try {
+        dirEntries = await fsp.readdir(absPath, { withFileTypes: true });
+      } catch {
+        return false;
+      }
+      for (const ent of dirEntries) {
+        if (!ent.isFile()) continue;
+        if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
+        const childRel = rel ? `${rel}/${ent.name}` : ent.name;
+        const childRow = lookupStmt.get(childRel, childRel.toLowerCase());
+        if (!childRow) return false;
+        let childSt;
+        try {
+          childSt = await fsp.lstat(path.join(absPath, ent.name));
+        } catch {
+          return false;
+        }
+        if (Math.round(childSt.mtimeMs) !== childRow.mtime_ms || childSt.size !== childRow.size) {
+          return false;
+        }
+      }
       continue;
     }
     if (!st.isFile()) return false;
@@ -416,6 +439,22 @@ function attachNotesWatcher(archiveDir, entry) {
     watcher.on('error', () => {
       try { watcher.close(); } catch {}
       if (entry.watcher === watcher) entry.watcher = null;
+      const latest = dbCache.get(key);
+      if (!latest || latest !== entry) return;
+      triggerWatcherSync(archiveDir, key, entry);
+      if (!entry.watchRestartTimer) {
+        entry.watchRestartTimer = setTimeout(() => {
+          entry.watchRestartTimer = null;
+          const cur = dbCache.get(key);
+          if (!cur || cur !== entry) return;
+          attachNotesWatcher(archiveDir, entry);
+          // Nobody was watching since the error: scan once more for files written in that gap.
+          triggerWatcherSync(archiveDir, key, entry);
+        }, 500);
+        if (typeof entry.watchRestartTimer.unref === 'function') {
+          entry.watchRestartTimer.unref();
+        }
+      }
     });
     entry.watcher = watcher;
   } catch {
@@ -428,6 +467,7 @@ export function closeNoteIndex(archiveDir) {
   const cached = dbCache.get(key);
   if (!cached) return;
   if (cached.watchTimer) clearTimeout(cached.watchTimer);
+  if (cached.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
   try {
     cached.watcher?.close();
   } catch {}
@@ -454,6 +494,7 @@ export function closeAllNoteIndexes() {
   for (const key of [...dbCache.keys()]) {
     const cached = dbCache.get(key);
     if (cached?.watchTimer) clearTimeout(cached.watchTimer);
+    if (cached?.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
     try {
       cached?.watcher?.close();
     } catch {}
