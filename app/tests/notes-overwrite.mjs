@@ -167,17 +167,41 @@ try {
     const trashedDelLine = await fs.readFile(path.join(tmpArchive, '.trash', addedDelTrash[0]), 'utf8');
     assert.ok(trashedDelLine.includes('Agent overwrite without rev'));
 
-    // Confirmed DELETE with matching rev succeeds cleanly
+    // Confirmed DELETE with matching rev (while another note remains) ALSO copies the removed line to .trash/
+    const third = await api(srv, 'POST', '/api/annotations', {
+      textId: 't-harbour-1',
+      block: 't-harbour-1:1',
+      start: 0,
+      end: 11,
+      quote: 'Every stone',
+      kind: 'note',
+      note: 'Third note stays',
+    });
+    assert.equal(third.status, 201);
+    const trashBeforeConfirmedDel = await listTrash(tmpArchive);
     const confirmedDel = await api(
       srv,
       'DELETE',
       `/api/annotations/${second.json.annotation.id}?rev=${encodeURIComponent(second.json.annotation.rev)}`
     );
     assert.equal(confirmedDel.status, 200);
+    const trashAfterConfirmedDel = await listTrash(tmpArchive);
+    const addedConfirmedDelTrash = trashAfterConfirmedDel.filter((f) => !trashBeforeConfirmedDel.includes(f));
+    assert.equal(addedConfirmedDelTrash.length, 1, 'Expected confirmed DELETE line backed up to .trash/');
+    const trashedConfirmedLine = await fs.readFile(path.join(tmpArchive, '.trash', addedConfirmedDelTrash[0]), 'utf8');
+    assert.ok(trashedConfirmedLine.includes('Second note'), 'Trash copy must contain confirmed deleted note text');
 
     // Empty rev on DELETE is rejected with 400 (consistent with PATCH)
-    const emptyRevDel = await api(srv, 'DELETE', `/api/annotations/${second.json.annotation.id}?rev=`);
+    const emptyRevDel = await api(srv, 'DELETE', `/api/annotations/${third.json.annotation.id}?rev=`);
     assert.equal(emptyRevDel.status, 400);
+
+    // Removing the last remaining note moves the whole .jsonl file to .trash/
+    const lastDel = await api(
+      srv,
+      'DELETE',
+      `/api/annotations/${third.json.annotation.id}?rev=${encodeURIComponent(third.json.annotation.rev)}`
+    );
+    assert.equal(lastDel.status, 200);
 
     // Hand-written JSONL row missing target/kind/end gets identical rev from corpus GET and PATCH
     const handPath = path.join(tmpArchive, 'notes', 'w-harbour.jsonl');

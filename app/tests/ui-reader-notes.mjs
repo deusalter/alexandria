@@ -66,6 +66,30 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     await t.restart(); const p = await open(6); equal(await p.locator('.book[data-text="t-moby-dick-6"] .note').count(), 1, 'after a restart');
     await p.evaluate(() => AX.go('#human-memory')); await p.waitForSelector('.page.nts'); ok((await p.evaluate(() => JSON.stringify(ALEXANDRIA.annotations))).includes('First line'), 'in memory');
   }),
+  () => check('Delete on a book note in Notes and daybook offers Undo and Ctrl+Z, restoring its words and place', async () => {
+    const p = await open(6);
+    // 1. In the daybook (#human-memory): Delete -> Undo button brings it back
+    await p.evaluate(() => AX.go('#human-memory'));
+    await p.waitForSelector('.page.nts');
+    const dayRow = p.locator('.db-note', { hasText: 'First line' }).first();
+    await dayRow.waitFor();
+    await dayRow.getByRole('button', { name: 'Delete' }).click();
+    await until(() => kept(6).length === 0, 'deleted from daybook');
+    await p.waitForSelector('#toast >> text=Undo');
+    await p.click('#toast >> text=Undo');
+    await until(() => kept(6).some((a) => a.note.startsWith('First line')), 'restored from daybook Undo');
+    await p.locator('.db-note', { hasText: 'First line' }).first().waitFor();
+    // 2. In book notes (#human-memory/notes/w-moby-dick): Delete -> Ctrl+Z brings it back
+    await p.evaluate(() => AX.go('#human-memory/notes/w-moby-dick'));
+    const bookRow = p.locator('.db-note', { hasText: 'First line' }).first();
+    await bookRow.waitFor();
+    await bookRow.getByRole('button', { name: 'Delete' }).click();
+    await until(() => kept(6).length === 0, 'deleted from book notes');
+    await p.waitForSelector('#toast >> text=Undo');
+    await p.keyboard.press('Control+z');
+    await until(() => kept(6).some((a) => a.note.startsWith('First line')), 'restored by Ctrl+Z in Notes');
+    await p.locator('.db-note', { hasText: 'First line' }).first().waitFor();
+  }),
 ]), lane(second, ({ check, open, kept }) => [
   () => check('M marks the selected words; pressing the mark offers to remove it; undo brings it back', async () => {
     const p = await open(5), w = await words(p, 5); equal(await p.locator('.selbar button').allTextContents(), ['Mark', 'Note', 'Ask', 'Copy'], 'four words');
@@ -82,6 +106,55 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     const p = await open(8); await words(p, 8); await p.keyboard.press('n'); await p.keyboard.type('Soon gone'); await until(() => kept(8)[0]?.note === 'Soon gone', 'kept');
     await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await p.keyboard.press('Escape'); await until(() => kept(8)[0]?.note === '', 'emptied'); await until(async () => await p.locator('.book[data-text="t-moby-dick-8"] .note').count() === 0, 'the row goes'); equal([await p.locator('.book[data-text="t-moby-dick-8"] .note').count(), await p.locator(`[data-block="${B(8)}"] mark`).count() > 0], [0, true], 'mark stays');
     await words(p, 8, 24, 3); await p.keyboard.press('n'); await p.keyboard.type('Second'); await until(() => kept(8).length === 2, 'second'); await p.click('.book[data-text="t-moby-dick-8"] .note-acts >> text=Remove'); await until(() => kept(8).length === 1, 'removed');
+  }),
+  () => check('removing a freshly typed note offers Undo with its words, trashes the removed line, and Ctrl+Z brings it back without touching off-screen notes', async () => {
+    const trashFiles = () => { try { return fs.readdirSync(path.join(second.dir, '.trash')); } catch { return []; } };
+    const p = await open(14); const w14 = await words(p, 14);
+    await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt'));
+    await p.keyboard.type('Chapter fourteen kept intact.');
+    await p.keyboard.press('Escape');
+    await until(() => kept(14)[0]?.note === 'Chapter fourteen kept intact.', 'ch14 saved');
+    // Ctrl+Z when not writing in a note must NEVER reach the unfocused note just committed
+    await p.keyboard.press('Control+z');
+    await p.waitForTimeout(250);
+    equal(await p.locator('.book[data-text="t-moby-dick-14"] .nt').innerText(), 'Chapter fourteen kept intact.', 'unfocused note unchanged by Ctrl+Z');
+    equal(kept(14)[0]?.note, 'Chapter fourteen kept intact.', 'ch14 still intact on disk');
+
+    // Jump to Chapter 15 (Chapter 14 remains off-screen in the DOM), type a note and click Remove immediately before debounce
+    await p.keyboard.press(']');
+    await p.waitForSelector('.book[data-text="t-moby-dick-15"]');
+    const w15 = await words(p, 15);
+    await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt'));
+    await p.keyboard.type('Immediate remove words.');
+    await p.click('.book[data-text="t-moby-dick-15"] .note-acts >> text=Remove');
+    await p.waitForSelector('.saying .read-status >> text=Undo');
+    equal(await p.locator('.book[data-text="t-moby-dick-15"] .note').count(), 0, 'removed from page');
+    // Clicking Undo restores the freshly typed note and its mark whole
+    await p.click('.read-status >> text=Undo');
+    await until(() => kept(15)[0]?.note === 'Immediate remove words.', 'restored with typed words');
+    equal(kept(15)[0].quote, w15, 'mark restored at same quote');
+    await p.waitForSelector('.book[data-text="t-moby-dick-15"] .nt >> text=Immediate remove words.');
+
+    // Remove the saved Chapter 15 note -> removed line goes to .trash/ even while Chapter 14 note remains
+    const beforeTrash = new Set(trashFiles());
+    const n15 = p.locator('.book[data-text="t-moby-dick-15"] .note');
+    for (let i = 0; i < 12; i++) { await n15.hover(); if (await n15.getByRole('button', { name: 'Remove' }).click({ timeout: 700 }).then(() => true, () => false)) break; }
+    await until(() => kept(15).length === 0, 'ch15 removed from disk');
+    await p.waitForSelector('.saying .read-status >> text=Undo');
+    const addedTrash = trashFiles().filter((f) => !beforeTrash.has(f));
+    ok(addedTrash.some((f) => fs.readFileSync(path.join(second.dir, '.trash', f), 'utf8').includes('Immediate remove words.')), 'removed line backed up in .trash/');
+
+    // Ctrl+Z right after removal brings Chapter 15 note back AND leaves off-screen Chapter 14 note untouched
+    await p.keyboard.press('Control+z');
+    await until(() => kept(15)[0]?.note === 'Immediate remove words.', 'Ctrl+Z restored ch15 note');
+    await p.waitForSelector('.book[data-text="t-moby-dick-15"] .nt >> text=Immediate remove words.');
+    equal(kept(14)[0]?.note, 'Chapter fourteen kept intact.', 'off-screen ch14 note untouched after Ctrl+Z restore');
+    // A second Ctrl+Z with nothing left to restore must still never touch either note
+    await p.keyboard.press('Control+z');
+    await p.waitForTimeout(250);
+    equal(kept(14)[0]?.note, 'Chapter fourteen kept intact.', 'ch14 untouched on extra Ctrl+Z');
+    equal(kept(15)[0]?.note, 'Immediate remove words.', 'ch15 untouched on extra Ctrl+Z');
+    equal(kept(14)[0]?.quote, w14, 'ch14 quote unchanged');
   }),
 ])]);
 await first.finish();

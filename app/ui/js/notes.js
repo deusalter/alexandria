@@ -1,14 +1,53 @@
 /* Your marks and notes: saving, changing and removing them, and the form they are written in. */
 import { api, putNote } from './archive.js';
 import { h } from './dom.js';
+import { sayUndo } from './mind/undo.js';
 import { toast } from './pieces.js';
+import { state } from './state.js';
 
 const url = id => '/api/annotations/' + encodeURIComponent(id);
-const put = res => { const a = res.annotation || res; putNote(a.id, a); };
+const put = res => { const a = res.annotation || res; putNote(a.id, a); return a; };
 /** Each of these writes to the archive, then shows it here. They fail with a sentence that can be shown. */
 export const addNote = fields => api('POST', '/api/annotations', fields).then(put);
 export const changeNote = (id, fields) => api('PATCH', url(id), fields).then(put);
-export const removeNote = id => api('DELETE', url(id)).then(() => putNote(id, null));
+export const removeNote = (id, rev) => api('DELETE', url(id) + (rev ? '?rev=' + encodeURIComponent(rev) : '')).then(() => putNote(id, null));
+
+const removedNotes = [];
+
+async function restoreRemoved(entry) {
+  if (!entry || entry.restored) return false;
+  entry.restored = true;
+  const idx = removedNotes.indexOf(entry);
+  if (idx >= 0) removedNotes.splice(idx, 1);
+  const t = document.getElementById('toast');
+  if (t) t.hidden = true;
+  entry.key ||= 'undo-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  try {
+    await addNote({ ...entry.kept, key: entry.key });
+    entry.done?.();
+    return true;
+  } catch (e) {
+    entry.restored = false;
+    removedNotes.push(entry);
+    sayUndo((e && e.message) || 'It could not be brought back.', () => restoreRemoved(entry));
+    return false;
+  }
+}
+
+document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  if (e.key.toLowerCase() !== 'z') return;
+  if (state.route?.surface !== 'human-memory') return;
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  for (let i = removedNotes.length - 1; i >= 0; i--) {
+    if (!removedNotes[i].restored) {
+      e.preventDefault();
+      restoreRemoved(removedNotes[i]);
+      return;
+    }
+  }
+});
 
 export const noteButton = (label, onclick, cls = 'live-note-act') => h('button', { type: 'button', class: cls, onclick }, label);
 /** The line under a note that says what went wrong. */
@@ -76,8 +115,25 @@ export function noteActions(a, row, done) {
   });
   const del = noteButton('Delete', () => {
     row.append(error);
-    whileBusy({ button: del, doing: 'Removing…', controls: [edit, del], error, changed: () => {} },
-      async () => { await removeNote(a.id); done(); toast('Removed.'); });
+    const kept = {
+      ...(a.workId ? { workId: a.workId } : {}),
+      ...(a.textId ? { textId: a.textId } : {}),
+      ...(a.target ? { block: a.target } : {}),
+      ...(typeof a.start === 'number' ? { start: a.start } : {}),
+      ...(typeof a.end === 'number' ? { end: a.end } : {}),
+      quote: a.quote ?? '',
+      kind: a.kind || (a.note ? 'note' : 'mark'),
+      note: a.note || '',
+      ...(Array.isArray(a.motifs) && a.motifs.length ? { motifs: [...a.motifs] } : {}),
+      ...(Array.isArray(a.links) && a.links.length ? { links: [...a.links] } : {}),
+    };
+    whileBusy({ button: del, doing: 'Removing…', controls: [edit, del], error, changed: () => {} }, async () => {
+      await removeNote(a.id, a.rev);
+      const entry = { kept, done, restored: false };
+      removedNotes.push(entry);
+      done();
+      sayUndo(a.note ? 'Note removed.' : 'Mark removed.', () => restoreRemoved(entry));
+    });
   }, 'live-note-act live-note-del');
   const acts = h('span', { class: 'live-note-acts' }, edit, del);
   return acts;

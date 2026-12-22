@@ -550,11 +550,8 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
     if (items.length === 0) {
       await moveToTrash(archiveDir, filePath);
     } else {
-      let trashBackupPath = null;
-      if (!checkRev) {
-        const workKey = path.basename(filePath, '.jsonl');
-        trashBackupPath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw);
-      }
+      const workKey = path.basename(filePath, '.jsonl');
+      const trashBackupPath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw);
       const output = items.map((x) => x.raw).join('\n') + '\n';
       try {
         await atomicWriteFile(filePath, output, 'utf8');
