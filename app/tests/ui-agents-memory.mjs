@@ -172,6 +172,13 @@ try {
   await runner.check('an agent reads you when you say so, and what it says is there as it comes', async () => {
     const item = { ...(await stored(guess)), id: 'cl-u-77', claim: 'You date every note.', sure: 0.9 };
     let body = null;
+    // The server keeps what an agent says, so it is there when the page asks again.
+    await page.route(/\/api\/agent-memory$/, async r => {
+      const answer = await r.fetch(),
+        got = await answer.json();
+      if (body) got.items.push(item);
+      return r.fulfill({ response: answer, json: got });
+    });
     await page.route(/\/api\/agent-memory\/read$/, r => {
       body = r.request().postDataJSON();
       const frames = [
