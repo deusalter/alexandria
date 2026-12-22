@@ -53,7 +53,9 @@ on('elsewhere', ({ changes }) => {
   const P = openPage;
   if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.();
   clearTimeout(heard);
-  heard = setTimeout(() => {
+  heard = setTimeout(async () => {
+    // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
+    await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
     forget();
     openPage?.redrawColumn?.();
     openPage?.redrawFolder?.();
