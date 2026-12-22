@@ -7,10 +7,13 @@ export function keeps(flush) {
   all.add(flush);
   return () => all.delete(flush);
 }
+let turn = 0;
 addEventListener('alexandria:keep', async () => {
+  const mine = ++turn;
   const page = document.documentElement.dataset;
   page.keeping = 'yes';
   const done = await Promise.all([...all].map(f => f().catch(() => false)));
+  if (mine !== turn) return; // asked again meanwhile: the last answer counts
   if (done.includes(false)) page.keeping = 'failed';
   else delete page.keeping;
 });

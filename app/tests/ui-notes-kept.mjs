@@ -201,6 +201,44 @@ try {
     must(has('Kitchen/Jam.md') && !has('Garden/Jam.md'), 'it was made in the wrong folder');
   });
 
+  await runner.check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {
+    const keep = () => page.evaluate(async () => {
+      dispatchEvent(new CustomEvent('alexandria:keep'));
+      while (document.documentElement.dataset.keeping === 'yes') await new Promise(r => setTimeout(r, 20));
+      return document.documentElement.dataset.keeping || 'kept';
+    });
+    put('Garden/Still.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Still.md');
+    await page.click('.sheet-end');
+    await page.waitForSelector('.md-edit:focus');
+    must((await keep()) === 'kept' && read('Garden/Still.md') === 'Once.\n', 'the file was changed: ' + JSON.stringify(read('Garden/Still.md')));
+    await page.keyboard.type('Twice.');
+    must((await keep()) === 'kept' && read('Garden/Still.md') === 'Once.\n\nTwice.', 'what was written there is not kept');
+    // a name that is refused
+    await page.route('**/api/notes/move', r => r.abort());
+    await page.click('.ns-title');
+    await page.keyboard.type(' water');
+    must((await keep()) === 'failed', 'a new name was lost without a word');
+    await page.unroute('**/api/notes/move');
+    // a name and nothing else
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await page.route('**/api/notes/file', r => r.abort());
+    await page.keyboard.type('Only a name');
+    must((await keep()) === 'failed', 'a name alone was lost without a word');
+    await page.unroute('**/api/notes/file');
+    must((await keep()) === 'kept' && has('Garden/Only a name.md'), 'the name was not kept');
+    // today, which is tried once
+    await at('');
+    let tries = 0;
+    await page.route('**/api/memory', r => (tries++, r.abort()));
+    await page.locator('.today .db-write').fill('Not yet.');
+    must((await keep()) === 'failed' && tries <= 2, `tried ${tries} times`);
+    await page.unroute('**/api/memory');
+    must((await keep()) === 'kept', 'today was not kept');
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

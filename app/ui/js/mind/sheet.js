@@ -92,8 +92,9 @@ export function sheet({ text, ctx, onChange, complete }) {
     box.setSelectionRange(from, to);
     if (text || from !== to) document.execCommand(text ? 'insertText' : 'delete', false, text);
   }
+  const bare = () => open && open.was != null && open.start === open.end; // the room at the end, with nothing in it
   const shut = () => {
-    if (open.was != null && open.start === open.end) {
+    if (bare()) {
       if (before.at(-1) === src) before.pop();
       src = open.was;
       if (told !== src) change(); // written there and taken out again
@@ -374,7 +375,10 @@ export function sheet({ text, ctx, onChange, complete }) {
     el,
     close,
     isOpen: () => !!open,
-    text: () => (crlf ? src.replaceAll('\n', '\r\n') : src),
+    text: () => {
+      const s = bare() ? open.was : src;
+      return crlf ? s.replaceAll('\n', '\r\n') : s;
+    },
     start() {
       const i = blocks.findIndex(b => b.kind !== 'front');
       if (i < 0) atEnd();
