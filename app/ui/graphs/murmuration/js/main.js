@@ -10,6 +10,7 @@ import * as SH from './shaders.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { yearScale, todayYear } from '../../years.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -70,14 +71,34 @@ const nodeYearOf = (i) => (Number.isFinite(G.nodes[i].year) ? G.nodes[i].year : 
 //   agents      the agents' share of the made records                                       -> altitude
 //   tightness   relations inside the flock per bird                                         -> how close it flies
 //   outward     the share of its relations that leave it                                    -> stretch toward its partner
-//   new         the share of its made records from 2025–26                                  -> how often it turns
+//   new         the share of its made records from the last twelve months (or last two years) -> how often it turns
 const tLay0 = performance.now();
+const YS = yearScale(T.nodeYear, todayYear(A?.meta?.today));
+const todayMs = (() => {
+  const metaMs = A?.meta?.today ? Date.parse(A.meta.today) : NaN;
+  const nowMs = Date.now();
+  return Number.isFinite(metaMs) ? Math.max(nowMs, metaMs) : nowMs;
+})();
+const RECENT_MS = todayMs - 365.25 * 864e5;
+const isRecentNode = (i, yr) => {
+  const ref = G.nodes[i].ref;
+  const d = ref && A.dateOf ? A.dateOf(ref) : null;
+  if (d) {
+    const ms = Date.parse(d);
+    if (Number.isFinite(ms)) return ms >= RECENT_MS;
+  }
+  return yr > 0 && yr >= YS.recentFrom;
+};
 const cst = Array.from({ length: C }, () => ({ size: 0, real: 0, ysum: 0, yn: 0, allYsum: 0, allYn: 0, agent: 0, human: 0, recent: 0, intra: 0, inter: 0 }));
 for (let i = 0; i < N; i++) {
   const s = cst[T.nodeCluster[i]], p = provOf(i), yr = nodeYearOf(i);
   s.size++; if (isReal(i)) s.real++;
-  s.allYsum += yr; s.allYn++;
-  if (p !== 'book') { s.ysum += yr; s.yn++; if (yr >= 2025) s.recent++; if (p === 'human') s.human++; else s.agent++; }
+  if (Number.isFinite(yr) && yr !== 0) { s.allYsum += yr; s.allYn++; }
+  if (p !== 'book') {
+    if (Number.isFinite(yr) && yr !== 0) { s.ysum += yr; s.yn++; }
+    if (isRecentNode(i, yr)) s.recent++;
+    if (p === 'human') s.human++; else s.agent++;
+  }
 }
 const W2 = new Float32Array(C * C);
 for (let e = 0; e < E; e++) {
@@ -85,13 +106,13 @@ for (let e = 0; e < E; e++) {
   if (a === b) cst[a].intra++; else { cst[a].inter++; cst[b].inter++; W2[a * C + b]++; W2[b * C + a]++; }
 }
 for (const s of cst) {
-  s.year = s.allYn ? s.allYsum / s.allYn : (s.yn ? s.ysum / s.yn : 2020);
+  s.year = s.allYn ? s.allYsum / s.allYn : (s.yn ? s.ysum / s.yn : YS.last);
   s.agentShare = s.agent / Math.max(1, s.agent + s.human);
   s.dens = s.intra / Math.max(1, s.size); s.out = s.inter / Math.max(1, s.intra + s.inter); s.newShare = s.recent / Math.max(1, s.yn);
 }
 const normOf = (key) => { if (!cst.length) return []; const v = cst.map((s) => s[key]); const lo = Math.min(...v), hi = Math.max(...v); return v.map((x) => (hi > lo ? (x - lo) / (hi - lo) : 0.5)); };
 const nYear = normOf('year'), nAgent = normOf('agentShare'), nDens = normOf('dens'), nOut = normOf('out'), nNew = normOf('newShare');
-const YEAR_LO = C ? Math.min(...cst.map((s) => s.year)) : 2020, YEAR_HI = C ? Math.max(...cst.map((s) => s.year)) : 2020;
+const YEAR_LO = C ? Math.min(...cst.map((s) => s.year)) : YS.first, YEAR_HI = C ? Math.max(...cst.map((s) => s.year)) : YS.last;
 
 // ------------------------------------------------------------------------------------------------
 // Roosts: inside each flock, the birds gather round its hubs (multi-source BFS from the
@@ -1608,18 +1629,21 @@ function capAudit() {
 const yearsHost = $('#years');
 let yearsVisible = 0;
 const yearTicks = [];
-if (C > 0) {
+if (C > 0 && !YS.single) {
   const uniq = [...new Set(cst.map((s) => Math.round(s.year)))].sort((a, b) => a - b);
-  const list = uniq.length > 1 && YEAR_HI - YEAR_LO <= 20
-    ? Array.from({ length: Math.floor(YEAR_HI) - Math.ceil(YEAR_LO) + 1 }, (_, k) => Math.ceil(YEAR_LO) + k)
-    : uniq;
-  for (const y of list) { const el = document.createElement('span'); el.textContent = fmtYear(y); yearsHost.appendChild(el); yearTicks.push([y, el]); }
+  if (uniq.length > 1) {
+    const list = YEAR_HI - YEAR_LO <= 20
+      ? Array.from({ length: Math.floor(YEAR_HI) - Math.ceil(YEAR_LO) + 1 }, (_, k) => Math.ceil(YEAR_LO) + k)
+      : uniq;
+    for (const y of list) { const el = document.createElement('span'); el.textContent = fmtYear(y); yearsHost.appendChild(el); yearTicks.push([y, el]); }
+  }
 }
 let rulerKey = '';
 const rulerNote = document.createElement('div'); rulerNote.id = 'rulernote';
 let yearsFading = false;
 function placeYears(dt) {
-  const target = C > 0 && ui.page < 0 && relZ() < 1.9 ? 1 : 0;
+  const off = ui.deco ? choreo.offAxis() : null;
+  const target = C > 0 && ui.page < 0 && relZ() < 1.9 && (yearTicks.length > 1 || !!off) ? 1 : 0;
   if (REDUCED || Math.abs(target - yearsVisible) < 0.005) { yearsVisible = target; yearsFading = false; }
   else { yearsVisible += (target - yearsVisible) * (1 - Math.exp(-dt / 0.3)); yearsFading = true; }
   const opStr = yearsVisible.toFixed(3);
@@ -1628,7 +1652,6 @@ function placeYears(dt) {
   if (yearsHost._top !== topStr) { yearsHost.style.top = topStr; yearsHost.style.bottom = 'auto'; yearsHost._top = topStr; }
   if (yearsVisible < 0.01) return;
   // when an agent takes the flocks off the years, the shore says so, folding any moved-aside count into one line
-  const off = ui.deco ? choreo.offAxis() : null;
   const key = off ? (off.order ? 'o' + off.order.label + off.order.lo + off.order.hi + off.order.by : 'p' + (off.parted || 0) + ':' + off.who.map((a) => a.cls).join()) : '';
   if (key !== rulerKey) {
     rulerKey = key;

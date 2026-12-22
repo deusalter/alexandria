@@ -5,6 +5,7 @@ import { compile, target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { yearScale, todayYear } from '../../years.js';
 
 const A = window.ALEXANDRIA;
 const fmtYear = (y) => (y < 0 ? `${Math.abs(y)} BC` : String(y));
@@ -26,7 +27,7 @@ const st = {
   dome: Q.get('view') === 'dome',
   hud: Q.get('hud') === '1', legend: Q.get('legend') === '1',
   ambient: Q.get('ambient') === '1',
-  epoch: TODAY_EPOCH, epochShown: 2010.0, growT: Q.get('still') === '1' || PINNED_T !== null || HOSTED ? 99 : 0,
+  epoch: TODAY_EPOCH, epochShown: TODAY_EPOCH, growT: Q.get('still') === '1' || PINNED_T !== null || HOSTED ? 99 : 0,
   hover: -1, sel: -1, link: -1, lit: null, focusCluster: -1, focusOn: 0, focusClusterOn: 0, hostOff: [0, 0],
   lastInput: -1e9, time: 0, decoTime: 0,
 };
@@ -58,16 +59,11 @@ await document.fonts.ready;
 await Promise.all(['16px "IM Fell English"', 'italic 16px "IM Fell English"', '16px "IM Fell English SC"', '16px "Old Standard TT"', 'italic 16px "Old Standard TT"', '16px "GFS Didot"', '16px "EB Garamond"', '16px "IM Fell Double Pica"'].map((f) => document.fonts.load(f, 'Aαβ').catch(() => null)));
 const sky = buildSky(A, N, SEED);
 const { g, T, n, E, C, pos, comm } = sky;
-const curYr = new Date().getFullYear();
-const maxYr = Math.max(
-  curYr,
-  (g.stats && g.stats.yearRange && Number.isFinite(g.stats.yearRange[1])) ? g.stats.yearRange[1] : curYr,
-  (A.meta && A.meta.today) ? (parseInt(String(A.meta.today).slice(0, 4), 10) || curYr) : curYr
-);
-TODAY_EPOCH = maxYr + 0.95;
+const YS = yearScale(T.nodeYear, todayYear(A?.meta?.today));
+TODAY_EPOCH = YS.last + 0.95;
 st.epoch = TODAY_EPOCH;
-if (HOSTED) st.epochShown = TODAY_EPOCH;
-const liveYears = [...new Set(Array.from(T.nodeYear))].sort((a, b) => a - b);
+st.epochShown = (YS.single || HOSTED || Q.get('still') === '1' || PINNED_T !== null) ? TODAY_EPOCH : YS.first - 1.0;
+const liveYears = [...new Set(Array.from(T.nodeYear).filter((y) => y > 0))].sort((a, b) => a - b);
 const texW = Math.max(1, Math.ceil(Math.sqrt(n)));
 const clusterName = g.clusters.map((c) => c.name);
 const motifOf = Object.fromEntries((A.motifs || []).map((m) => [m.id, m]));
@@ -1294,6 +1290,7 @@ window.addEventListener('keydown', (e) => {
   if (k === 'a' || k === 'A') { setAmbient(true); return; }
   if (k === '0' || k === 'Home') { home(); return; }
   if (k === '[') {
+    if (YS.single) { showToast(YS.refusal); return; }
     if (liveYears.length) {
       const cur = Math.floor(st.epoch);
       const prev = liveYears.filter((y) => y < cur).pop();
@@ -1302,6 +1299,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (k === ']') {
+    if (YS.single) { showToast(YS.refusal); return; }
     if (liveYears.length) {
       const cur = Math.floor(st.epoch);
       const next = liveYears.find((y) => y > cur);
@@ -1433,7 +1431,8 @@ function nextAct() {
     caption('Tabula I', `Your Alexandria archive, ${n.toLocaleString()} stars${sky.pole >= 0 ? `, set about the pole of ${esc(clusterName[sky.pole])}` : ''}; along the ecliptic, the order of the years.`);
     amb.met = 0;
   } else if (act === 'years') {
-    amb.year = 2010.6;
+    if (YS.single) { nextAct(); return; }
+    amb.year = YS.before;
     caption('The precession of the years', 'The sky turns through the archive’s years.');
   } else if (act === 'legs') {
     amb.legs = 0; nextLeg();
@@ -1478,10 +1477,11 @@ function updateAmbient(dt) {
     if (amb.met === 0 && amb.actT > 3.0) { amb.met = 1; fallMeteor(); }
     if (amb.actT > 9.0) nextAct();
   } else if (act === 'years') {
-    // rewind (2.4 s), then walk forward: 1.8 s a year
-    if (amb.actT < 2.4) { st.epoch = TODAY_EPOCH - (TODAY_EPOCH - 2010.6) * smoother(amb.actT / 2.4); st.sunA = Math.min(1, amb.actT / 1.8); st.sunYear = 2010.6 + 0.4 * amb.actT / 2.4; }
+    // rewind (2.4 s), then walk forward across the archive's years
+    const durY = Math.min(30, Math.max(6, YS.steps.length * 1.8));
+    if (amb.actT < 2.4) { st.epoch = TODAY_EPOCH - (TODAY_EPOCH - YS.before) * smoother(amb.actT / 2.4); st.sunA = Math.min(1, amb.actT / 1.8); st.sunYear = YS.before + 0.6 * amb.actT / 2.4; }
     else {
-      let y = Math.min(TODAY_EPOCH, 2011 + (amb.actT - 2.4) / 1.8);
+      let y = Math.min(TODAY_EPOCH, YS.first + (TODAY_EPOCH - YS.first) * ((amb.actT - 2.4) / durY));
       if (reduceMotion && y < TODAY_EPOCH) y = Math.floor(y) + 0.95;
       st.epoch = y; st.sunYear = y; st.sunA = 1;
       const yi = Math.floor(y);
@@ -3100,7 +3100,7 @@ function restoreView(v, instant = false) {
 let errataMode = 'collapsed', errataIdleT = 0, errataHover = false;
 let hand = null;
 hand = createHand({
-  A, g, T, sky: { ...sky, E }, n, C, comm, clusterName, KINDS, TYPES, asterisms: asterisms.map((l) => l.map((x) => ({ head: x.head, members: x.members, dom: x.dom, pct: x.pct }))), bundles, reduceMotion,
+  A, g, T, sky: { ...sky, E }, n, C, comm, clusterName, KINDS, TYPES, yearsScale: YS, asterisms: asterisms.map((l) => l.map((x) => ({ head: x.head, members: x.members, dom: x.dom, pct: x.pct }))), bundles, reduceMotion,
   greekOf: (i) => { const d = designation(i); return d.greek || '·'; },
   frame: frameDirective,
   setEpoch: (y, over) => { st.epoch = y + 0.95 > TODAY_EPOCH ? TODAY_EPOCH : y + 0.95; if (reduceMotion || over <= 0) st.epochShown = st.epoch; },
@@ -4005,7 +4005,8 @@ function frame(now, dt, wind) {
   st.decoShown += (st.deco - st.decoShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.25));
   if (Math.abs(st.deco - st.decoShown) < 0.01) st.decoShown = st.deco;
   // epoch: the plate engraves itself year by year on load
-  const growEpoch = 2010.2 + (TODAY_EPOCH - 2010.2) * smoother(Math.min(1, st.growT / 2.4));
+  const growStart = YS.first - 0.8;
+  const growEpoch = YS.single ? TODAY_EPOCH : growStart + (TODAY_EPOCH - growStart) * smoother(Math.min(1, st.growT / 2.4));
   const epochT = Math.min(st.epoch, growEpoch);
   st.epochShown += (epochT - st.epochShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.12));
   if (st.growT < 2.4) st.epochShown = epochT;

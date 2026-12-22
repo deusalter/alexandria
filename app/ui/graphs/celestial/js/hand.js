@@ -41,10 +41,10 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 export function createHand(K) {
   // K: { A, g, T, sky, n, C, comm, clusterName, KINDS, TYPES, asterisms, bundles, reduceMotion,
   //      frame(spec,over), setEpoch(year,over), horizon(c), growFigure(c, plan, agent), describeView(), onChange() }
-  const { g, T, sky, n, C, comm, clusterName, KINDS, TYPES } = K;
+  const { g, T, sky, n, C, comm, clusterName, KINDS, TYPES, yearsScale } = K;
   const curYear = new Date().getFullYear();
-  const minYear = g.stats && g.stats.yearRange ? Math.min(0, g.stats.yearRange[0]) : 0;
-  const maxYear = g.stats && g.stats.yearRange ? Math.max(curYear, g.stats.yearRange[1]) : curYear;
+  const minYear = yearsScale ? yearsScale.first : (g.stats && g.stats.yearRange ? Math.max(1, g.stats.yearRange[0]) : curYear);
+  const maxYear = yearsScale ? yearsScale.last : (g.stats && g.stats.yearRange ? Math.max(curYear, g.stats.yearRange[1]) : curYear);
   const motifIdOf = (c) => (c >= 0 && g.clusters[c] ? (g.clusters[c].motif || clusterName[c].toLowerCase()) : '');
   const clusterOf = (t) => {
     if (t == null) return -1;
@@ -338,6 +338,9 @@ export function createHand(K) {
         if (i < 0 && cc < 0) return 'A note must be pinned to a star or constellation.';
         break;
       }
+      case 'epoch':
+        if (yearsScale && yearsScale.single) return yearsScale.refusal;
+        break;
     }
     return null;
   }
@@ -465,7 +468,12 @@ export function createHand(K) {
         return { dur: fast ? 0 : 0.8 };
       }
       case 'frame': K.frame({ c, star: d.target && d.target.star ? nodeOf(d.target.star) : -1, power: p.power || 'mid' }, over, fast); return { dur: over };
-      case 'epoch': { const y = Math.max(minYear, Math.min(maxYear, Math.round(p.year ?? maxYear))); K.setEpoch(y, over); return { dur: over }; }
+      case 'epoch': {
+        if (yearsScale && yearsScale.single) return { dur: 0, refused: yearsScale.refusal };
+        const y = Math.max(minYear, Math.min(maxYear, Math.round(p.year ?? maxYear)));
+        K.setEpoch(y, over);
+        return { dur: over };
+      }
       case 'horizon': K.horizon(c, fast); return { dur: fast ? 0 : 2.2 };
       case 'pause': return { dur: fast ? 0 : Math.max(0, Math.min(20, p.for || 1)) };
       case 'keep': { const v = { name: String(p.name || `view ${views.length + 1}`), by: d.agent, at: today, arr: clone(arr), cam: K.cameraState() }; views.push(v); try { localStorage.setItem('uranographia.views', JSON.stringify(views)); } catch (e) {} return { dur: 0 }; }

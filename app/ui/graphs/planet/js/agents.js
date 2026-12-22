@@ -269,7 +269,10 @@ export function createAgents(ctx) {
         out.push(D({ verb: 'plate', params: { as: 'copperplate', over: 1.8 }, reason: 'Smoked copperplate chiaroscuro engraving across the rising strata.' }));
         out.push(D({ verb: 'exaggerate', params: { factor: 1.8, over: 1.5 }, reason: 'Stood up to separate thin years.' }));
       }
-      out.push(D({ verb: 'years', params: { from: 2011, to: 2026, over: k === 'codex' ? 8 : 12 }, reason: { 'claude-code': `${m.name} rising through the archive.`, codex: 'Steady sweep across the archive.', antigravity: 'The archive in one sweep.' }[k] }));
+      if (!ctx.yearsScale || !ctx.yearsScale.single) {
+        const ys = ctx.yearsScale;
+        out.push(D({ verb: 'years', params: { from: ys ? ys.first : 0, to: ys ? ys.last : 0, over: k === 'codex' ? 8 : 12 }, reason: { 'claude-code': `${m.name} rising through the archive.`, codex: 'Steady sweep across the archive.', antigravity: 'The archive in one sweep.' }[k] }));
+      }
       if (t.i >= 0) out.push(D({ verb: 'annotate', target: tgt, params: { text: `laid down in ${W.g.nodes[t.i].year}` }, reason: 'The year this record was laid down.' }));
     } else if (ask === 'waters') {
       out.push(D({ verb: 'orient', target: tgt, params: { distance: 'orbit', heading, over: 3 }, reason: 'Far enough to frame the surrounding water.' }));
@@ -367,7 +370,15 @@ export function createAgents(ctx) {
       case 'orient': { const t = resolve(d.target); const dist = p.distance ?? 'region'; wait = ctx.orient(t, dist, p.heading || 'keep', over(p.over ?? 2.5), ag.key); entry.say = `${d.verb === 'frame' ? 'framed' : 'turned the world to'} ${t.what}, at ${typeof dist === 'number' ? 'distance ' + dist : dist}${p.heading && p.heading !== 'keep' ? ', heading ' + p.heading : ''}`; break; }
       case 'tour': { const stops = (p.stops || []).map((s) => resolve(s)).filter((s) => s); wait = ctx.tour(stops, p.distance || 'region', instant ? 0 : fast ? 0.6 : (p.dwell ?? 2.5), fast, instant); entry.say = `toured ${stops.map((s) => s.what).join(', then ')}`; break; }
       case 'wait': wait = instant ? 0 : fast ? Math.min(0.5, +p.s || 0) : (+p.s || 0); entry.say = `waited ${wait.toFixed(1)} s`; entry.quiet = true; break;
-      case 'years': { const from = +p.from || 2011, to = +p.to || 2026; wait = ctx.years(from, to, fast ? 0 : (p.over ?? 10)); entry.say = fast ? `showed the land as it stood in ${to} (the years cut, motion reduced)` : `let the years rise from ${from} to ${to}`; break; }
+      case 'years': {
+        const ys = ctx.yearsScale;
+        if (ys && ys.single) { ok = false; why = ys.refusal; break; }
+        let from = ys.clamp(p.from ?? ys.first), to = ys.clamp(p.to ?? ys.last);
+        if (from > to) from = to;
+        wait = ctx.years(from, to, fast ? 0 : (p.over ?? 10));
+        entry.say = fast ? `showed the land as it stood in ${to} (the years cut, motion reduced)` : `let the years rise from ${from} to ${to}`;
+        break;
+      }
       case 'light': { a.light = { az: num(p.az, a.light.az), alt: Math.max(-12, Math.min(88, num(p.alt, a.light.alt))), warmth: Math.max(0, Math.min(1, num(p.warmth, a.light.warmth))), season: Math.max(-1, Math.min(1, num(p.season, a.light.season))) }; a.lightBy = ag.key; ctx.fade('light', over(p.over ?? 1.5)); entry.say = `set the sun ${a.light.alt.toFixed(0)}° ${a.light.alt < 0 ? 'below' : 'above'} the horizon from the ${compass(a.light.az)}${a.light.warmth > 0.6 ? ', warm' : a.light.warmth < 0.1 ? ', white' : ''}${Math.abs(a.light.season) > 0.1 ? `, season toward the ${a.light.season > 0 ? 'north' : 'south'}` : ''}`; break; }
       case 'atmosphere': {
         const VALID = ['clear', 'alpenglow', 'nocturne', 'frost', 'eclipse'];

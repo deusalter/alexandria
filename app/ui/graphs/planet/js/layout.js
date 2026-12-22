@@ -1,5 +1,6 @@
 // layout.js — copied from relief: the corpus as massifs, summits and records in each massif's own plane (planet.js lays those planes on the sphere).
 // Pure CPU, deterministic. World units: 1 unit ≈ one chain on the survey; y grows downward (like the screen).
+import { yearScale } from '../../years.js';
 
 export const KIND_NAMES = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges'];
 export const PROV_NAMES = ['book', 'human', 'claude', 'codex', 'antigravity'];
@@ -505,26 +506,27 @@ function simplify(p, tol) {
 // slope is the history of its massif: low slopes are the oldest years, the crowns the newest, and a young
 // massif is young all the way down. Between massifs the year heights are blended by each massif's share of
 // the ground (a league-scale smoothing of its records), so a saddle passes smoothly from one history to the next.
-export const Y0 = 2011, NY = 16;
-export function buildStrata(world) {
+export const STRATA_N = 16;
+export function buildStrata(world, ys = yearScale(world.year)) {
   const t0 = performance.now();
   const { N, C, x, y, nw, year, cl, sheet, u, heads, headsOf, grid } = world;
+  const nSteps = Math.max(1, Math.min(STRATA_N, ys.steps.length));
   // 1. year heights of each summit, all years in one pass over its neighbourhood
   const inv = SCALES.map((sc) => -1 / (2 * (sc.sigma * u) ** 2)), cut = SCALES.map((sc) => (3 * sc.sigma * u) ** 2);
   const rr = SCALES[0].sigma * u * 3;
   const headY = heads.map((h) => {
-    const acc = new Float64Array(NY);
+    const acc = new Float64Array(nSteps);
     grid.query(h.px - rr, h.py - rr, h.px + rr, h.py + rr, (i) => {
       const dx = x[i] - h.px, dy = y[i] - h.py, d2 = dx * dx + dy * dy; let v = 0;
       for (let k = 0; k < 3; k++) if (d2 < cut[k]) v += SCALES[k].amp * nw[i] * Math.exp(d2 * inv[k]);
-      acc[Math.max(0, Math.min(NY - 1, year[i] - Y0))] += v;
+      acc[Math.min(nSteps - 1, ys.stepOf(year[i]))] += v;
     });
-    for (let k = 1; k < NY; k++) acc[k] += acc[k - 1];
+    for (let k = 1; k < nSteps; k++) acc[k] += acc[k - 1];
     return Float32Array.from(acc, (H) => elevOf(world, H));
   });
-  const Sy = new Float32Array(C * NY);
-  for (let c = 0; c < C; c++) for (const h of headsOf[c]) { const a = headY[world.headIndex[h.node]]; for (let k = 0; k < NY; k++) Sy[c * NY + k] = Math.max(Sy[c * NY + k], a[k]); }
-  for (let c = 0; c < C; c++) for (let k = 1; k < NY; k++) Sy[c * NY + k] = Math.max(Sy[c * NY + k], Sy[c * NY + k - 1] + 1e-4);
+  const Sy = new Float32Array(C * nSteps);
+  for (let c = 0; c < C; c++) for (const h of headsOf[c]) { const a = headY[world.headIndex[h.node]]; for (let k = 0; k < nSteps; k++) Sy[c * nSteps + k] = Math.max(Sy[c * nSteps + k], a[k]); }
+  for (let c = 0; c < C; c++) for (let k = 1; k < nSteps; k++) Sy[c * nSteps + k] = Math.max(Sy[c * nSteps + k], Sy[c * nSteps + k - 1] + 1e-4);
   // 2. each massif's share of the ground: its records deposited on a coarse grid, smoothed at league scale
   const GW = 192, GH = Math.round(GW * sheet.h / sheet.w), cw = sheet.w / GW, chh = sheet.h / GH;
   const share = new Float32Array(C * GW * GH);
@@ -538,15 +540,15 @@ export function buildStrata(world) {
     for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) { let s = 0; for (let d = -R0; d <= R0; d++) { const xx = gx + d; if (xx >= 0 && xx < GW) s += g[xx + GW * gy] * ker[d + R0]; } tmp[gx + GW * gy] = s; }
     for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) { let s = 0; for (let d = -R0; d <= R0; d++) { const yy = gy + d; if (yy >= 0 && yy < GH) s += tmp[gx + GW * yy] * ker[d + R0]; } g[gx + GW * gy] = s; }
   }
-  // 3. the blended year heights per cell, 16 per cell (sharpened shares, so each massif keeps its own history)
-  const T = new Float32Array(GW * GH * NY);
-  let gmean = new Float32Array(NY); { let tw = 0; for (let c = 0; c < C; c++) { const w = world.size[c]; tw += w; for (let k = 0; k < NY; k++) gmean[k] += w * Sy[c * NY + k]; } for (let k = 0; k < NY; k++) gmean[k] /= tw; }
+  // 3. the blended year heights per cell (sharpened shares, so each massif keeps its own history)
+  const T = new Float32Array(GW * GH * nSteps);
+  let gmean = new Float32Array(nSteps); { let tw = 0; for (let c = 0; c < C; c++) { const w = world.size[c]; tw += w; for (let k = 0; k < nSteps; k++) gmean[k] += w * Sy[c * nSteps + k]; } for (let k = 0; k < nSteps; k++) gmean[k] /= tw; }
   for (let q = 0; q < GW * GH; q++) {
-    let tw = 0; const acc = new Float32Array(NY);
-    for (let c = 0; c < C; c++) { let w = share[c * GW * GH + q]; if (w <= 1e-6) continue; w = w * w; tw += w; for (let k = 0; k < NY; k++) acc[k] += w * Sy[c * NY + k]; }
-    const o = q * NY;
-    if (tw < 1e-9) { for (let k = 0; k < NY; k++) T[o + k] = gmean[k]; continue; }
-    for (let k = 0; k < NY; k++) T[o + k] = acc[k] / tw;
+    let tw = 0; const acc = new Float32Array(nSteps);
+    for (let c = 0; c < C; c++) { let w = share[c * GW * GH + q]; if (w <= 1e-6) continue; w = w * w; tw += w; for (let k = 0; k < nSteps; k++) acc[k] += w * Sy[c * nSteps + k]; }
+    const o = q * nSteps;
+    if (tw < 1e-9) { for (let k = 0; k < nSteps; k++) T[o + k] = gmean[k]; continue; }
+    for (let k = 0; k < nSteps; k++) T[o + k] = acc[k] / tw;
   }
   world.strata = { GW, GH, T, Sy };
   // elevations of every record and route point, for the oblique view

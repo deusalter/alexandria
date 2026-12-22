@@ -3,6 +3,7 @@ import { Renderer, IDX } from './gl.js';
 import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { yearScale, todayYear } from '../../years.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -56,14 +57,20 @@ for (let e = 0; e < E; e++) { src[e] = T.edges[2 * e]; dst[e] = T.edges[2 * e + 
 const byW = Array.from({ length: N }, (_, i) => i).sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || T.nodeDegree[b] - T.nodeDegree[a] || a - b);
 const rank = new Float32Array(N); byW.forEach((i, k) => { rank[i] = k; });
 
-const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toISOString().slice(0, 10));
+const YS = yearScale(T.nodeYear, todayYear(A?.meta?.today));
+const attr = new Uint8Array(N * 4);
+const TODAY = (() => {
+  const metaMs = A.meta && A.meta.today ? Date.parse(A.meta.today) : NaN;
+  const nowMs = Date.now();
+  return Number.isFinite(metaMs) ? Math.max(nowMs, metaMs) : nowMs;
+})();
 for (let i = 0; i < N; i++) {
   attr[4 * i] = T.nodeType[i]; attr[4 * i + 1] = T.nodeProvenance[i];
   attr[4 * i + 2] = Math.round(T.nodeWeight[i] * 255);
   // recency (blink) only where a true date exists: real items dated within 90 days of today
   let rc = 0; const ref = g.nodes[i].ref;
   if (ref) { const d = A.dateOf && A.dateOf(ref); if (d) { const days = (TODAY - Date.parse(d)) / 864e5; rc = days < 0 ? 0 : days <= 7 ? 3 : days <= 30 ? 2 : days <= 90 ? 1 : 0; } }
-  attr[4 * i + 3] = clamp(T.nodeYear[i] - 2011, 0, 15) | (ref ? 16 : 0) | (rc << 5);
+  attr[4 * i + 3] = (YS.stepOf(T.nodeYear[i]) & 15) | (ref ? 16 : 0) | (rc << 5);
 }
 const eattr = new Uint8Array(E * 4), imp = new Float32Array(E), bridges = [], rest = [];
 for (let e = 0; e < E; e++) {
@@ -2062,8 +2069,8 @@ function derive(list) {
 // When one category dominates (low fill), column widths scale proportionally so the picture fills the sheet while area remains strictly proportional to count.
 function layoutSorted(key, WX, WY) {
   if (N === 0) return { key, cols: [], scaled: false, cx: 0, yb: 0 };
-  const val = (i) => key === 'year' ? T.nodeYear[i] : key === 'hand' ? T.nodeProvenance[i] : T.nodeType[i];
-  const label = (v) => key === 'year' ? String(v) : key === 'hand' ? provLabel(PROVS[v]).toUpperCase() : String(TYPES[v]).toUpperCase();
+  const val = (i) => key === 'year' ? YS.stepOf(T.nodeYear[i]) : key === 'hand' ? T.nodeProvenance[i] : T.nodeType[i];
+  const label = (v) => key === 'year' ? (YS.steps[v] ? YS.steps[v].label : String(v)) : key === 'hand' ? provLabel(PROVS[v]).toUpperCase() : String(TYPES[v]).toUpperCase();
   const groups = new Map(); for (let i = 0; i < N; i++) { const v = val(i); if (!groups.has(v)) groups.set(v, []); groups.get(v).push(i); }
   const keys = [...groups.keys()].sort((a, b) => a - b), K2 = keys.length;
   const counts = keys.map((k) => groups.get(k).length);
@@ -2368,6 +2375,9 @@ function normalise(d) {
   if (verb === 'plate' && d.params && d.params.plate && PLATES[d.params.plate] == null) {
     throw new Error(`Plate "${d.params.plate}" is not available; choose ${Object.keys(PLATES).join(', ')}.`);
   }
+  if (verb === 'sort' && (SORT_KEYS[d.params && d.params.key] || 'year') === 'year' && YS.single) {
+    throw new Error(YS.refusal);
+  }
   return { id: ++ARR.seq, agent, verb, target: d.target || null, params: { ...(d.params || {}) }, reason: String(d.reason || '').slice(0, 240) };
 }
 function captureUserState() {
@@ -2499,8 +2509,8 @@ function lookAt(d, ms, opts = {}) {
 
 // --- requests: an agent computes a directive list from the corpus for whatever is held
 function motifStats(c) {
-  let n = 0, real = 0, y0 = 9999, y1 = -9999; for (let i = 0; i < N; i++) if (comm[i] === c) { const yr = g.nodes[i].year; n++; if (g.nodes[i].ref) real++; y0 = Math.min(y0, yr); y1 = Math.max(y1, yr); }
-  if (n === 0) { y0 = 0; y1 = 0; }
+  let n = 0, real = 0, y0 = Infinity, y1 = -Infinity; for (let i = 0; i < N; i++) if (comm[i] === c) { const yr = g.nodes[i].year; n++; if (g.nodes[i].ref) real++; if (Number.isFinite(yr) && yr !== 0) { y0 = Math.min(y0, yr); y1 = Math.max(y1, yr); } }
+  if (y0 > y1) { y0 = YS.first; y1 = YS.last; }
   const nb = AGG.red.filter((p) => p.a === c || p.b === c).map((p) => ({ c: p.a === c ? p.b : p.a, n: p.n })).sort((a, b) => b.n - a.n);
   const rel = AGG.pairs.filter((p) => p.a === c || p.b === c).reduce((s, p) => s + p.n, 0);
   return { n, real, y0, y1, bridges: nb.reduce((s, o) => s + o.n, 0), nb, rel };

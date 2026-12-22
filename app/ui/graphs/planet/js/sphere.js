@@ -4,7 +4,7 @@
 // latitude/longitude grid anywhere, so there is no seam and no pole.
 import { SCALES, MinHeap } from './layout.js';
 
-export const Y0 = 2011, NY = 16;
+export const STRATA_N = 16;
 export const MARGIN = 0.06;   // each cube face is drawn a little past its edge, so filtering never runs off it
 
 // the six faces of the cube: normal n and two axes s, t (the face's uv)
@@ -176,7 +176,7 @@ export function analyse(W) {
     W.er = new Float32Array(0);
     W.seaLevel = 0.12;
     W.massifs = [];
-    W.Sy = new Float32Array(NY);
+    W.Sy = new Float32Array(STRATA_N);
     W.timings.analyse = +(performance.now() - t0).toFixed(1);
     return;
   }
@@ -211,23 +211,23 @@ export function analyse(W) {
     if (isFinite(minTop) && minTop > 0) W.seaLevel = Math.max(0.05, Math.min(W.seaLevel, minTop * 0.52));
   }
   // the strata: hypsometric elevation strata so every continent shows crisp topographic relief
-  const Sy = new Float32Array(W.C * NY);
+  const Sy = new Float32Array(W.C * STRATA_N);
   for (let c = 0; c < W.C; c++) {
     const topE = W.massifs[c].top.e;
     const eHi = Math.max(W.seaLevel + 0.14, topE * 0.65 + 0.35 * 1.02);
-    for (let k = 0; k < NY; k++) {
-      const frac = Math.pow((k + 1) / NY, 0.90);
-      Sy[c * NY + k] = W.seaLevel + (eHi - W.seaLevel) * frac;
+    for (let k = 0; k < STRATA_N; k++) {
+      const frac = Math.pow((k + 1) / STRATA_N, 0.90);
+      Sy[c * STRATA_N + k] = W.seaLevel + (eHi - W.seaLevel) * frac;
     }
   }
   W.Sy = Sy;
   W.timings.analyse = +(performance.now() - t0).toFixed(1);
 }
-// the year index (0..15) of the rock at d with elevation e (same blend as the shader)
+// the band index (0..15) of the rock at d with elevation e (same blend as the shader)
 export function yearAt(W, d, e) {
-  let tw = 0; const T = new Float32Array(NY);
-  for (let c = 0; c < W.C; c++) { const th = angle(d, W.M[c]) / (W.rho[c] * 1.15); let w = Math.exp(-2 * th * th); w *= w; tw += w; for (let k = 0; k < NY; k++) T[k] += w * W.Sy[c * NY + k]; }
-  let k = 0; for (let y = 0; y < NY; y++) if (T[y] / (tw || 1) < e) k = y + 1; return Math.min(15, k);
+  let tw = 0; const T = new Float32Array(STRATA_N);
+  for (let c = 0; c < W.C; c++) { const th = angle(d, W.M[c]) / (W.rho[c] * 1.15); let w = Math.exp(-2 * th * th); w *= w; tw += w; for (let k = 0; k < STRATA_N; k++) T[k] += w * W.Sy[c * STRATA_N + k]; }
+  let k = 0; for (let y = 0; y < STRATA_N; y++) if (T[y] / (tw || 1) < e) k = y + 1; return Math.min(STRATA_N - 1, k);
 }
 
 // ---------------------------------------------------------------- 4. routes: least-cost paths over high ground on a cube grid, crossing at the lowest pass

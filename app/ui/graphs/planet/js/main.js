@@ -3,7 +3,7 @@
 // along the contours). Land is records, height is count, strata are years, routes are real relations over real passes,
 // and the sea is where nothing has been written. Three agents survey it; they may arrange, never move or raise.
 import { buildWorld, KIND, KIND_NAMES, TYPE_NAMES } from './layout.js';
-import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, Y0 as SY0 } from './sphere.js';
+import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward } from './sphere.js';
 import { createRenderer, RES } from './gl.js';
 import { createCamera, D_ORBIT } from './camera.js';
 import { createLabels } from './labels.js';
@@ -11,6 +11,7 @@ import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from '
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
 import { createRest } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { yearScale, todayYear } from '../../years.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -35,7 +36,7 @@ const BONE = [0.955, 0.93, 0.83];
 const ROAD = [0.12, 0.15, 0.36];
 export const STRATA_HEX = ['#4c2433', '#5d2a32', '#70322f', '#823c2b', '#934828', '#a25627', '#ae6529', '#b9762f', '#c28738', '#c99845', '#cfa857', '#d4b66c', '#d9c383', '#dfcf9b', '#e6dab3', '#ede4cb'];
 const hexRGB = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
-const Y0 = 2011, Y1 = 2026;
+let YS = yearScale([], todayYear(A?.meta?.today));
 const fmt = (n) => Math.round(n).toLocaleString('en-GB').replace(/,/g, ' ');
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -45,7 +46,7 @@ const short = (s, n) => (s.length > n ? s.slice(0, n - 1).replace(/[\s,·—-]+\
 const S = {
   W: innerWidth, H: innerHeight, dpr: Math.min(devicePixelRatio || 1, 2),
   time: 0, decoTime: 0, decor: PARAM.decor, hud: PARAM.hud, legend: false, ambient: false, untouched: PARAM.untouched,
-  hover: -1, hoverMassif: -1, hoverRoute: -1, selected: -1, year: Y1 + 0.999, yearShown: -1,
+  hover: -1, hoverMassif: -1, hoverRoute: -1, selected: -1, year: YS.end, yearShown: -1,
   keys: new Set(), fly: null, drag: null, spin: null, logD: Math.log(D_ORBIT), tLogD: Math.log(D_ORBIT), anchor: null,
   sun: [0, 0, 1], sunCol: [1, 1, 1], skyCol: [1, 1, 1], dim: 0, levelW: [1, 0, 0, 0], I0: 0.04, hach: 0, shadeZ: 0.03,
   morph: 0, exag: 1, grat: 0, nightLights: 1, lt: { az: 140, alt: 16, warmth: 0.25, season: 0 },
@@ -105,12 +106,14 @@ async function boot() {
   await new Promise((r) => setTimeout(r, 30));
   const tb = performance.now();
   W = buildWorld(A, { n: PARAM.n, seed: PARAM.seed });
+  YS = yearScale(W.year, todayYear(A?.meta?.today));
+  S.year = YS.end;
   placeOnSphere(W);
   R = createRenderer(canvas);
   if (!R) { $('#nogl').hidden = false; $('#loading').classList.add('gone'); return; }
   R.upload(W);
   let t0 = performance.now();
-  const field = R.splat(Y1 + 0.999, true);
+  const field = R.splat(YS.end, true, YS.recentFrom);
   W.timings.splat = +(performance.now() - t0).toFixed(1);
   setField(W, field, RES.READ);
   analyse(W);
@@ -142,9 +145,9 @@ async function boot() {
   if (HOSTED) app = joinApp();
   writeChrome(); buildLegend(); buildColumn();
   home(true);
-  if (PARAM.year) S.year = Math.max(Y0, Math.min(Y1 + 0.999, PARAM.year + 0.999));
-  if (PARAM.intro) { S.introAt = 0; S.year = Y0 - 1; }
-  if (S.year < Y1 + 0.99) R.splat(S.year, false);
+  if (PARAM.year) S.year = YS.single ? YS.end : Math.max(YS.first, Math.min(YS.end, PARAM.year + 0.999));
+  if (PARAM.intro && !YS.single) { S.introAt = 0; S.year = YS.first - 1; }
+  if (S.year < YS.end - 0.01) R.splat(S.year, false, YS.recentFrom);
   S.yearShown = S.year;
   if (PARAM.zoom || PARAM.focus || PARAM.select) applyViewParams();
   if (PARAM.capped) flash(`You asked for ${fmt(nAsked)} records; the shared corpus stops at ${fmt(NMAX)}; this world shows ${fmt(W.N)}.`, 9);
@@ -162,18 +165,19 @@ function parseTarget(s) { if (typeof s !== 'string') return s; const i = W.g.nod
 
 // ------------------------------------------------------------------ years
 function prepareYears() {
-  const ySlot = (yr) => Math.max(0, Math.min(15, yr - Y0)) + 1;
-  for (const h of W.heads) { h.byYear = new Uint32Array(17); for (const i of h.members) h.byYear[ySlot(W.year[i])]++; for (let k = 1; k < 17; k++) h.byYear[k] += h.byYear[k - 1]; }
-  W.massifYear = W.massifs.map(() => new Uint32Array(17));
+  const nSlots = YS.steps.length + 1;
+  const ySlot = (yr) => YS.stepOf(yr) + 1;
+  for (const h of W.heads) { h.byYear = new Uint32Array(nSlots); for (const i of h.members) h.byYear[ySlot(W.year[i])]++; for (let k = 1; k < nSlots; k++) h.byYear[k] += h.byYear[k - 1]; }
+  W.massifYear = W.massifs.map(() => new Uint32Array(nSlots));
   for (let i = 0; i < W.N; i++) W.massifYear[W.cl[i]][ySlot(W.year[i])]++;
-  for (const a of W.massifYear) for (let k = 1; k < 17; k++) a[k] += a[k - 1];
-  for (const r of W.routes) { r.byYear = new Uint32Array(17); for (const e of r.edges) r.byYear[ySlot(Math.max(W.year[W.src[e]], W.year[W.dst[e]]))]++; for (let k = 1; k < 17; k++) r.byYear[k] += r.byYear[k - 1]; r.pe = r.pts.map((d) => eFast(W, d)); }
-  W.yearTotals = new Uint32Array(17); for (let i = 0; i < W.N; i++) W.yearTotals[ySlot(W.year[i])]++; for (let k = 1; k < 17; k++) W.yearTotals[k] += W.yearTotals[k - 1];
+  for (const a of W.massifYear) for (let k = 1; k < nSlots; k++) a[k] += a[k - 1];
+  for (const r of W.routes) { r.byYear = new Uint32Array(nSlots); for (const e of r.edges) r.byYear[ySlot(Math.max(W.year[W.src[e]], W.year[W.dst[e]]))]++; for (let k = 1; k < nSlots; k++) r.byYear[k] += r.byYear[k - 1]; r.pe = r.pts.map((d) => eFast(W, d)); }
+  W.yearTotals = new Uint32Array(nSlots); for (let i = 0; i < W.N; i++) W.yearTotals[ySlot(W.year[i])]++; for (let k = 1; k < nSlots; k++) W.yearTotals[k] += W.yearTotals[k - 1];
   W.massifRel = W.massifs.map(() => ({ within: 0, out: 0 }));
   for (let e = 0; e < W.E; e++) { const a = W.cl[W.src[e]], b = W.cl[W.dst[e]]; if (a === b) W.massifRel[a].within++; else { W.massifRel[a].out++; W.massifRel[b].out++; } }
   for (const m of W.massifs) m.e = m.top.e;
 }
-const yIdx = () => Math.max(0, Math.min(16, Math.floor(S.year) - Y0 + 1));
+const yIdx = () => (S.year < YS.first ? 0 : Math.min(YS.steps.length, YS.stepOf(Math.floor(S.year)) + 1));
 
 // ------------------------------------------------------------------ the sheet and the eye
 const MARGIN = (PARAM.embed || PARAM.hosted) ? { l: 0, t: 0, r: 0, b: 0 } : { l: 24, t: 46, r: 78, b: 24 };
@@ -1218,7 +1222,7 @@ function visibleMassifs() { return W.massifs.filter((m) => { const P = lp(m.top.
 // what the agents' executor may call on: the camera, the years, the clock, the fades
 function agentCtx() {
   return {
-    W, S, A, REDUCED, here, sentenceOf, after, now: () => S.time, yearIndex: yIdx, band, cam: () => C, latlon, visibleMassifs,
+    W, S, A, REDUCED, here, sentenceOf, after, now: () => S.time, yearIndex: yIdx, yearsScale: YS, band, cam: () => C, latlon, visibleMassifs,
     camState: () => ({ T: (S.fly ? S.fly.T1 : C.T).slice(), N: (S.fly ? S.fly.N1 : C.N).slice(), D: S.fly ? S.fly.D1 : C.D, selected: S.selected, year: S.year, ownerProjection: S.ownerProjection }),
     clearOwnerProjection: () => { S.ownerProjection = null; },
     setWantSheet: (on) => { S.wantSheet = !!on; },
@@ -1278,10 +1282,10 @@ function agentCtx() {
       }
       return t;
     },
-    years(from, to, over) { if (over <= 0) { S.year = Math.min(Y1 + 0.999, to + 0.999); S.yearAnim = null; return 0.3; } S.yearAnim = { from: from - 0.6, to: Math.min(Y1 + 0.999, to + 0.999), t: 0, T: over }; return over; },
+    years(from, to, over) { if (over <= 0) { S.year = Math.min(YS.end, to + 0.999); S.yearAnim = null; return 0.3; } S.yearAnim = { from: from - 0.6, to: Math.min(YS.end, to + 0.999), t: 0, T: over }; return over; },
     fade(name, over) { S.tau[name] = over / 4; },
     fadeAll(over) { for (const n of Object.keys(S.tau)) S.tau[n] = over / 4; },
-    cancel() { for (let k = timeline.length - 1; k >= 0; k--) if (timeline[k].tag === 'agent') timeline.splice(k, 1); S.fly = null; S.yearAnim = null; S.year = Y1 + 0.999; },
+    cancel() { for (let k = timeline.length - 1; k >= 0; k--) if (timeline[k].tag === 'agent') timeline.splice(k, 1); S.fly = null; S.yearAnim = null; S.year = YS.end; },
     refused(e) { flash(`Refused — ${agentOf(e.agent)?.name || e.agent} asked to ${e.d.verb}: ${String(e.why || '').replace(/\.$/, '')}.`, 4.5); },
   };
 }
@@ -1341,7 +1345,11 @@ addEventListener('keydown', (e) => {
   if (k === '-' || k === '_') { zoomBy(-0.7); return; }
   if (k === 'Enter' && S.selected >= 0 && PARAM.hosted) { openInArchive(S.selected); return; }
   if (k === 'Enter' && S.hover >= 0) { select(S.hover, true); return; }
-  if (k === 'y' || k === 'Y') { S.yearAnim = { from: Y0 - 0.6, to: Y1 + 0.999, t: 0, T: REDUCED ? 0.01 : 16 }; return; }
+  if (k === 'y' || k === 'Y') {
+    if (YS.single) { flash(YS.refusal, 3.5); return; }
+    S.yearAnim = { from: YS.before, to: YS.end, t: 0, T: REDUCED ? 0.01 : Math.min(16, Math.max(4, YS.steps.length)) };
+    return;
+  }
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k)) { S.keys.add(k); S.fly = null; e.preventDefault(); }
 });
 addEventListener('keyup', (e) => { S.keys.delete(e.key); });
@@ -1356,19 +1364,27 @@ function flash(msg, secs = 3) { const el = $('#flash'); el.textContent = msg; el
 // ------------------------------------------------------------------ the column of years
 let colGeom = null;
 function buildColumn() {
-  const st = $('#column .stack'); st.innerHTML = '';
-  const H = st.clientHeight, n = Y1 - Y0 + 1, minH = Math.max(6, Math.min(9, H / (n * 1.4)));
+  const colEl = $('#column'), st = $('#column .stack'); st.innerHTML = '';
+  if (YS.single) { colEl.hidden = true; colGeom = null; return; }
+  colEl.hidden = false;
+  const steps = YS.steps, n = steps.length;
+  const H = st.clientHeight, minH = Math.max(6, Math.min(9, H / (n * 1.4)));
   const per = []; for (let k = 0; k < n; k++) per.push(W.yearTotals[k + 1] - W.yearTotals[k]);
   const tot = per.reduce((a, b) => a + b, 0) || 1; const hs = per.map((c) => minH + (H - n * minH) * c / tot);
   let y = H; const geo = [];
-  for (let k = 0; k < n; k++) { const top = y - hs[k]; const b = document.createElement('div'); b.className = 'band'; b.style.top = top + 'px'; b.style.height = hs[k] + 'px'; b.style.background = STRATA_HEX[k]; st.appendChild(b); geo.push({ k, top, bot: y, el: b, n: per[k] }); y = top; }
+  for (let k = 0; k < n; k++) {
+    const top = y - hs[k]; const b = document.createElement('div'); b.className = 'band'; b.style.top = top + 'px'; b.style.height = hs[k] + 'px';
+    const ci = Math.round(k * (STRATA_HEX.length - 1) / Math.max(1, n - 1));
+    b.style.background = STRATA_HEX[ci];
+    st.appendChild(b); geo.push({ k, step: steps[k], top, bot: y, el: b, n: per[k] }); y = top;
+  }
   const centers = geo.map((g) => (g.top + g.bot) / 2); const pos = centers.slice();
   for (let it = 0; it < 30; it++) { for (let k = 1; k < n; k++) { const gap = pos[k - 1] - pos[k]; if (gap < 14) { const d = (14 - gap) / 2; pos[k - 1] += d; pos[k] -= d; } } for (let k = 0; k < n; k++) pos[k] = Math.max(6, Math.min(H - 6, pos[k])); }
   geo.forEach((g, k) => {
     const l = document.createElement('div');
     l.className = 'yl ' + (k === 0 || k === n - 1 ? 'end' : 'mid');
     l.style.top = pos[k] + 'px';
-    l.textContent = Y0 + k;
+    l.textContent = k === 0 ? String(YS.first) : k === n - 1 ? String(YS.last) : String(g.step.to);
     st.appendChild(l); g.lab = l; g.pos = pos[k];
   });
   const rule = document.createElement('div'); rule.className = 'now-rule'; st.appendChild(rule);
@@ -1377,18 +1393,29 @@ function buildColumn() {
 }
 function updateScrub() {
   if (!colGeom) return;
-  const yf = Math.max(Y0 - 1, Math.min(Y1 + 0.999, S.year)), k = Math.floor(yf) - Y0, f = yf - Math.floor(yf);
-  let yy; if (k < 0) yy = colGeom.H; else { const g = colGeom.geo[Math.min(15, k)]; yy = g.bot - (g.bot - g.top) * (k > 15 ? 1 : Math.min(1, f + 0.001)); }
+  const n = colGeom.geo.length;
+  const yf = Math.max(YS.first - 1, Math.min(YS.end, S.year));
+  let yy;
+  if (yf < YS.first) {
+    yy = colGeom.H;
+  } else {
+    const k = YS.stepOf(Math.floor(yf));
+    const g = colGeom.geo[Math.min(n - 1, k)];
+    const spanStep = g.step.to - g.step.from + 1;
+    const frac = Math.max(0, Math.min(1, (yf - g.step.from) / spanStep));
+    yy = g.bot - (g.bot - g.top) * Math.min(1, frac + 0.001);
+  }
   const topStr = yy.toFixed(1) + 'px';
   if (colGeom.topStr !== topStr) { colGeom.topStr = topStr; colGeom.rule.style.top = topStr; }
   const yi = Math.floor(S.year);
-  const showYr = scrubbing || !!S.yearAnim || yi < Y1;
+  const showYr = scrubbing || !!S.yearAnim || yi < YS.last;
   if (colGeom.showYr !== showYr) { colGeom.showYr = showYr; $('#column').classList.toggle('show-yr', showYr); }
   if (colGeom.yi !== yi) {
     colGeom.yi = yi;
+    const activeK = yi < YS.first ? -1 : YS.stepOf(Math.min(YS.last, yi));
     for (const g of colGeom.geo) {
-      g.el.classList.toggle('future', Y0 + g.k > yi);
-      g.lab.classList.toggle('now', Y0 + g.k === Math.min(Y1, yi));
+      g.el.classList.toggle('future', g.step.from > yi);
+      g.lab.classList.toggle('now', g.k === activeK);
     }
   }
 }
@@ -1403,20 +1430,31 @@ function showColHover(e) {
   const r = $('#column .stack').getBoundingClientRect();
   const y = Math.max(0, Math.min(colGeom.H, e.clientY - r.top));
   const g = bandAtY(y); if (!g) return;
+  const lastK = colGeom.geo.length - 1;
   const col = $('#column'); col.classList.add('hovering');
   for (const o of colGeom.geo) {
     o.lab.classList.toggle('hov', o === g);
-    o.lab.classList.toggle('near-hov', o !== g && (o.k === 0 || o.k === 15) && Math.abs(o.pos - g.pos) < 16);
+    o.lab.classList.toggle('near-hov', o !== g && (o.k === 0 || o.k === lastK) && Math.abs(o.pos - g.pos) < 16);
   }
   colGeom.tip.style.top = g.pos + 'px';
-  colGeom.tip.textContent = `${Y0 + g.k} · ${fmt(W.yearTotals[g.k + 1])} records`;
+  colGeom.tip.textContent = `${g.step.label} · ${fmt(W.yearTotals[g.k + 1])} records`;
 }
 function hideColHover() {
   if (!colGeom || scrubbing) return;
   const col = $('#column'); col.classList.remove('hovering');
   for (const o of colGeom.geo) { o.lab.classList.remove('hov', 'near-hov'); }
 }
-function scrubTo(e) { const r = $('#column .stack').getBoundingClientRect(); const y = e.clientY - r.top; let yr = Y0 - 0.6; for (const g of colGeom.geo) if (y <= g.bot && y >= g.top) yr = Y0 + g.k + (g.bot - y) / (g.bot - g.top) * 0.999; if (y < 0) yr = Y1 + 0.999; S.year = Math.min(Y1 + 0.999, yr); S.yearAnim = null; dirty = true; showColHover(e); }
+function scrubTo(e) {
+  if (!colGeom) return;
+  const r = $('#column .stack').getBoundingClientRect(); const y = e.clientY - r.top;
+  let yr = YS.before;
+  for (const g of colGeom.geo) if (y <= g.bot && y >= g.top) {
+    const f = (g.bot - y) / Math.max(1e-6, g.bot - g.top);
+    yr = g.step.from + f * (g.step.to - g.step.from + 0.999);
+  }
+  if (y < 0) yr = YS.end;
+  S.year = Math.min(YS.end, yr); S.yearAnim = null; dirty = true; showColHover(e);
+}
 $('#column .stack').addEventListener('pointerdown', (e) => { scrubbing = true; $('#column').classList.add('scrubbing'); e.currentTarget.setPointerCapture(e.pointerId); scrubTo(e); userInput(); });
 $('#column .stack').addEventListener('pointermove', (e) => { if (scrubbing) scrubTo(e); else showColHover(e); });
 $('#column .stack').addEventListener('pointerup', () => { scrubbing = false; $('#column').classList.remove('scrubbing'); hideColHover(); });
@@ -1428,7 +1466,7 @@ function mulberry(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = 
 function startAmbient() { if (!W.massifs.length) return; S.ambient = true; S.amb = amb; document.body.classList.add('ambient'); deselect(); setHover({}); amb.act = null; amb.n = 0; amb.route = -1; amb.traveller = null; amb.lastMove = performance.now(); amb.at = amb.at ?? W.massifs[0].c; nextAct(); }
 function stopAmbient() {
   if (!S.ambient) return; S.ambient = false; S.amb = null; document.body.classList.remove('ambient'); amb.route = -1; amb.traveller = null; amb.act = null;
-  hideCaption(); if (S.yearAnim) { S.yearAnim = null; S.year = Y1 + 0.999; } S.fly = null; S.tLogD = S.logD; dirty = true;
+  hideCaption(); if (S.yearAnim) { S.yearAnim = null; S.year = YS.end; } S.fly = null; S.tLogD = S.logD; dirty = true;
   if (AG.G.proposal) AG.dismiss();
 }
 function userInput(e) {
@@ -1445,8 +1483,8 @@ function nextAct() {
 }
 function actYears() {
   const a = amb; a.act = 'years'; a.route = -1; a.traveller = null; home(false);
-  if (REDUCED) { S.year = Y1 + 0.999; showCaption(`<div class="q">The world as it stands: every record raises the ground where it is kept.</div><div class="who">${fmt(W.N)} records</div>`, 9, 0); after(10, nextAct); return; }
-  S.yearAnim = { from: Y0 - 0.6, to: Y1 + 0.999, t: 0, T: 14, done: () => after(2, nextAct) };
+  if (REDUCED || YS.single) { S.year = YS.end; showCaption(`<div class="q">The world as it stands: every record raises the ground where it is kept.</div><div class="who">${fmt(W.N)} records</div>`, 9, 0); after(10, nextAct); return; }
+  S.yearAnim = { from: YS.before, to: YS.end, t: 0, T: 14, done: () => after(2, nextAct) };
   S.spin = { axis: north(C.T), w: 0.05, hold: true };
   showCaption(`<div class="q">The world as it stood, year by year: every record raises the ground where it is kept.</div><div class="who">${fmt(W.N)} records</div>`, 9, 2.5);
 }
@@ -1571,9 +1609,9 @@ const tipEl = $('#tip'), briefEl = $('#brief');
 function frame(now, dt, wind) {
   const dtRaw = lastT ? (now - lastT) / 1000 : dt; lastT = now; S.frameDt = dt; S.time += dt; S.decoTime += dt * wind; ft[fti++ % 240] = dtRaw * 1000;
   for (let k = timeline.length - 1; k >= 0; k--) if (timeline[k].at <= S.time) { const t = timeline.splice(k, 1)[0]; t.fn(); }
-  if (S.introAt !== undefined && S.introAt !== null) { S.introAt += dt; const t = Math.min(1, S.introAt / 3.2); const e = 1 - (1 - t) ** 2.2; S.year = Y0 - 1 + e * (Y1 + 0.999 - (Y0 - 1)); C.turn(north(C.T), dt * 0.05 * (1 - t)); if (t >= 1) S.introAt = null; dirty = true; }
+  if (S.introAt !== undefined && S.introAt !== null) { S.introAt += dt; const t = Math.min(1, S.introAt / 3.2); const e = 1 - (1 - t) ** 2.2; S.year = YS.first - 1 + e * (YS.end - (YS.first - 1)); C.turn(north(C.T), dt * 0.05 * (1 - t)); if (t >= 1) S.introAt = null; dirty = true; }
   if (S.yearAnim) { const y = S.yearAnim; y.t = Math.min(1, y.t + dt / y.T); const t = y.t; S.year = y.from + (y.to - y.from) * (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2); if (t >= 1) { const d = y.done; S.yearAnim = null; d && d(); } dirty = true; }
-  if (Math.abs(S.year - S.yearShown) > 1e-4) { R.splat(S.year, false); S.yearShown = S.year; dirty = true; }
+  if (Math.abs(S.year - S.yearShown) > 1e-4) { R.splat(S.year, false, YS.recentFrom); S.yearShown = S.year; dirty = true; }
   if (S.ambient) ambientStep(dt);
   ease(dt);
   updateCamera(dt);
@@ -1624,7 +1662,7 @@ sched = createRest({
   busy: isBusy,
   hasDecor: () => S.decor && !REDUCED,
   keepWind: () => S.ambient,
-  onResize: () => { resize(); if (W) { buildColumn(); colGeom.yi = null; } },
+  onResize: () => { resize(); if (W) { buildColumn(); if (colGeom) colGeom.yi = null; } },
   onShow: () => { dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
   onHide: () => queueMicrotask(finishUnseen),
 });

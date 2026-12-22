@@ -244,16 +244,12 @@
         "from": {
           "type": "number",
           "required": false,
-          "min": 2011,
-          "max": 2026,
-          "description": "Start year of the replay (defaults to 2011)."
+          "description": "Start year of the replay (defaults to the archive's earliest year; clamped to the archive's span)."
         },
         "to": {
           "type": "number",
           "required": false,
-          "min": 2011,
-          "max": 2026,
-          "description": "End year shown or animated to (defaults to 2026; clamped at 2026.999)."
+          "description": "End year shown or animated to (defaults to the archive's latest year; clamped to the archive's span)."
         },
         "over": {
           "type": "number",
@@ -263,7 +259,7 @@
         }
       },
       "requiresAnyParam": false,
-      "notes": "Archive spans 2011 through 2026. Under reduced motion or instant replay, cuts directly to 'to'."
+      "notes": "Years are clamped to the archive's own span (never ending before the current year). Refused if every record in the archive belongs to one year. Under reduced motion or instant replay, cuts directly to 'to'."
     },
     "light": {
       "description": "Set the sun's azimuth, altitude, warmth, and seasonal polar tilt over the scene.",

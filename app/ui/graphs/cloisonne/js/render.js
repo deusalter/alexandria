@@ -18,7 +18,7 @@ const GLASS_FS = `#version 300 es
 precision highp float; precision highp int;
 in vec2 vW; flat in int vCell;
 uniform sampler2D uEdges, uCells, uState, uArr;
-uniform float uZoom, uTime, uDecor, uYear, uMeanR, uFocusOn, uLeadScale;
+uniform float uZoom, uTime, uDecor, uYear, uYearEnd, uMeanR, uFocusOn, uLeadScale;
 // the hour behind the window: day light, its tint, the sun's tint and strength, night (0 day .. 1 night), a lantern
 uniform float uDay, uSunK, uNight, uSpotOn; uniform vec3 uSkyTint, uSunTint;
 // weather/atmosphere behind the glass: x=cathedral shafts, y=rain streaks, z=overcast/mist softness, w=interior room lamp
@@ -426,9 +426,9 @@ void main(){
     float ignite = smoothstep(0.0, 0.48, lit) * (1.0 - smoothstep(0.52, 1.0, lit)) * decor;
     vec3 litGlow = col * 1.12 + (base + vec3(0.32, 0.28, 0.18)) * ignite * 0.45;
     col = mix(frosted, litGlow, lit);
-  } else if (!plain && uYear < 2026.8){
+  } else if (!plain && uYear < uYearEnd - 0.199){
     // already-lit panes during a relight sweep shine slightly crisper against frosted future panes
-    col *= 1.0 + 0.12 * (1.0 - smoothstep(2026.2, 2026.8, uYear));
+    col *= 1.0 + 0.12 * (1.0 - smoothstep(uYearEnd - 0.799, uYearEnd - 0.199, uYear));
   }
   // ---- the agent's arrangement (presentation only): plating, lantern, and whole-window cathedral/rain light
   vec4 ar = arrT(c);
@@ -1045,7 +1045,7 @@ export function createRenderer(canvas) {
     // glass
     const G = P.glass; gl.useProgram(G.p);
     gl.uniform2f(G.u.uCenter, cx, cy); gl.uniform1f(G.u.uZoom, zp); gl.uniform2f(G.u.uRes, w, h);
-    gl.uniform1f(G.u.uTime, v.time); gl.uniform1f(G.u.uDecor, v.decor); gl.uniform1f(G.u.uYear, v.year);
+    gl.uniform1f(G.u.uTime, v.time); gl.uniform1f(G.u.uDecor, v.decor); gl.uniform1f(G.u.uYear, v.year); gl.uniform1f(G.u.uYearEnd, v.yearEnd ?? v.year);
     gl.uniform1f(G.u.uMeanR, v.meanR); gl.uniform2f(G.u.uSun, v.sun[0], v.sun[1]); gl.uniform4f(G.u.uBounds, ...v.bounds);
     gl.uniform1f(G.u.uLeadScale, v.leadScale || 1); setNames(G, v);
     const Lh = v.light || { day: 1, sunK: 1, night: 0, sky: [1, 0.95, 0.88], sunTint: [1, 0.82, 0.55] };
