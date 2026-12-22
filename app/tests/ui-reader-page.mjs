@@ -27,7 +27,8 @@ await t.together([
   }),
   () => check('pages turn, two at a time in a wide window, and no line is cut', async () => {
     const p = await t.page(M + '42', { w: 1920, h: 1080 }); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); await settle(p);
-    ok(await p.evaluate(() => AX.state.page.page.classList.contains('spread')), 'two pages'); const a = await at(p); equal(a.sheet, 1, 'first'); await press(p, 'ArrowRight', 'ArrowRight'); equal((await at(p)).sheet, 3, 'third');
+    // A wide stand-in for the face of the book leaves room for one page only, until the face itself has come.
+    await p.waitForFunction(() => AX.state.page.page.classList.contains('spread')).catch(() => { throw new Error('two pages'); }); await settle(p); const a = await at(p); equal(a.sheet, 1, 'first'); await press(p, 'ArrowRight', 'ArrowRight'); equal((await at(p)).sheet, 3, 'third');
     const cut = await p.evaluate(() => { const c = AX.state.page.col.getBoundingClientRect(); return [...AX.state.page.col.querySelectorAll('.blk')].flatMap((b) => [...b.getClientRects()]).filter((r) => r.left >= c.left - 1 && r.left < c.right && r.bottom > c.bottom + 2).length; }); equal(cut, 0, 'lines past the foot');
     for (let i = a.sheets; i > 2; i--) await press(p, 'PageDown'); await active(p, 't-moby-dick-43'); equal((await at(p)).sheet, 1, 'next chapter begins at its first page'); await press(p, 'ArrowLeft'); await active(p, 't-moby-dick-42'); const e = await at(p); equal(e.sheet, e.sheets, 'and back is its last');
   }),
