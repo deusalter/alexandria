@@ -115,6 +115,14 @@ try {
     assert.equal(unregisteredAll, false);
   });
 
+  const waitFor = async (done, what, ms = 15000) => {
+    const end = Date.now() + ms;
+    while (!(await done())) {
+      assert.ok(Date.now() < end, `timed out: ${what}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+
   if (hasElectronBinary()) {
     await runner.check('quick-note live: Settings key change/off, save to daybook on Esc, ignore whitespace, and flush on quit', async () => {
       const archiveDir = path.join(tempRoot, 'qn-archive');
@@ -232,10 +240,35 @@ try {
         const afterSpaces = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'));
         assert.equal(afterSpaces.length, 2, 'Whitespace-only quick note must not create a file');
 
-        // 4. Write a third quick note and quit the app WITHOUT pressing Esc -> quit holds until saved!
+        // 3b. Closing a long slip with Alt+F4 and calling it back keeps its height.
+        const slipHeight = () => appInst.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('quick-note')).getBounds().height);
         await mainPage.evaluate(() => window.alexandriaDesktop.openQuickNote());
-        await qnPage.locator('#qn-body').fill('Third note saved cleanly while quitting.');
+        await qnPage.locator('#qn-body').fill(longNote);
+        // A scaled screen rounds by a pixel.
+        const tall = async () => Math.abs((await slipHeight()) - QUICK_NOTE_MAX_HEIGHT) <= 1;
+        await waitFor(tall, 'long slip at full height');
+        await appInst.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('quick-note')).close());
+        await mainPage.evaluate(() => window.alexandriaDesktop.openQuickNote());
+        assert.ok(await tall(), 'the slip comes back as tall as its words');
+        assert.equal(await qnPage.locator('#qn-body').inputValue(), longNote);
+
+        // 3c. A save too slow for quitting calls the quit off and leaves the slip editable.
+        let release;
+        const held = new Promise((r) => { release = r; });
+        await qnPage.route('**/api/memory', async (route) => { await held; await route.continue(); });
+        await qnPage.locator('#qn-body').fill('Third note, slow to save.');
         await appInst.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
+        const readOnly = () => qnPage.evaluate(() => document.getElementById('qn-body').readOnly);
+        await waitFor(readOnly, 'slip held while quitting');
+        await waitFor(async () => !(await readOnly()), 'slip editable once the quit is called off');
+
+        // 4. Add words and quit again while that save is still out: quit holds until all of it is saved.
+        await qnPage.locator('#qn-body').fill('Third note, slow to save.\nAdded after quitting was called off.');
+        await appInst.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
+        await waitFor(readOnly, 'slip held while quitting again');
+        release();
 
         const exited = await new Promise((resolve) => {
           if (proc.exitCode !== null) return resolve(true);
@@ -245,9 +278,10 @@ try {
         assert.equal(exited, true, 'App must exit cleanly without hanging on hidden quick-note window');
 
         const finalFiles = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'));
-        assert.equal(finalFiles.length, 3, 'Third quick note must be saved before quit finishes');
+        assert.equal(finalFiles.length, 4, 'The last quick note must be saved before quit finishes');
         const allText = (await Promise.all(finalFiles.map((f) => fsp.readFile(path.join(yoursDir, f), 'utf8')))).join('\n');
-        assert.ok(allText.includes('Third note saved cleanly while quitting.'));
+        assert.ok(allText.includes('Third note, slow to save.'));
+        assert.ok(allText.includes('Added after quitting was called off.'), 'words added after a called-off quit are saved');
       } finally {
         if (proc && proc.exitCode === null) await appInst.close().catch(() => {});
       }
