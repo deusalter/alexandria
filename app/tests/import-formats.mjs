@@ -864,6 +864,13 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       assert.ok(dText.includes('Wrapped cell'), `Lost w:sdt inside table cell: ${dText}`);
       assert.ok(dText.includes('Nested cell'), `Lost nested table inside cell: ${dText}`);
       assert.ok(dFns.includes('Cell footnote text.'), `Lost table-cell footnote: ${dFns}`);
+
+      // 7e. Lone H1 different from explicit frontmatter / <title> / Word Title must NOT be dropped
+      const mdThesis = '---\ntitle: My Thesis\n---\n\n# Introduction\n\n## Background\n\nContext text.\n\n## Methods\n\nMethod text.\n';
+      const rThesis = await importMarkdownBuffer(tmpArchive, Buffer.from(mdThesis, 'utf8'), 'thesis.md');
+      assert.equal(rThesis.work.title, 'My Thesis');
+      const thesisTocStr = JSON.stringify(rThesis.work.toc);
+      assert.ok(thesisTocStr.includes('Introduction'), `Lost lone H1 Introduction when frontmatter title differs: ${thesisTocStr}`);
     });
   } finally {
     await fs.rm(tmpArchive, { recursive: true, force: true });

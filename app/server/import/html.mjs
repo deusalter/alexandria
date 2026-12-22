@@ -288,6 +288,7 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
   const fileStem = collapseProseWhitespace(path.basename(filename || 'document.html', path.extname(filename || '.html')));
   const { detectedDocTitle, sections } = splitBlocksIntoChapters(contentItems, {
     fallbackTitle: headMeta.title || docData.docTitle || fileStem || 'Untitled',
+    explicitTitle: headMeta.title || docData.docTitle || '',
   });
 
   if (sections.length === 0) {

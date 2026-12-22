@@ -309,6 +309,7 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
   const fileStem = collapseProseWhitespace(path.basename(filename || 'document.txt', path.extname(filename || '.txt')));
   const { detectedDocTitle, sections } = splitBlocksIntoChapters(items, {
     fallbackTitle: pg.headerMeta.title || fileStem || 'Untitled',
+    explicitTitle: pg.headerMeta.title || '',
   });
 
   if (sections.length === 0) {

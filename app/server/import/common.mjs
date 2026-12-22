@@ -1485,7 +1485,7 @@ export const SCENE_BREAK_TEXT_RE =
  *   blocks inside their H2 chapter.
  * - Else -> single chapter.
  */
-export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled' } = {}) {
+export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', explicitTitle = '' } = {}) {
   const nonEmpty = items.filter((it) => {
     if (!it) return false;
     if (it.kind === 'break' || it.kind === 'image' || it.kind === 'table' || it.kind === 'fn-inline') return true;
@@ -1509,9 +1509,13 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled' } = 
     const h1Text = working[h1Indices[0]].text;
     const isExplicitDivision = Boolean(parseExplicitChapterInfo(h1Text));
     if (!isExplicitDivision) {
-      detectedDocTitle = cleanHeadingTitle(h1Text);
-      if (h2Count >= 1) {
-        // Remove the lone H1 document title so H2s form clean chapters
+      const cleanH1 = cleanHeadingTitle(h1Text);
+      const cleanExplicit = cleanHeadingTitle(explicitTitle || '');
+      const repeatsExplicitTitle = Boolean(cleanExplicit && cleanH1.toLowerCase() === cleanExplicit.toLowerCase());
+      detectedDocTitle = cleanH1;
+      // Only strip the lone H1 as a document title when no different explicit title exists (so a Word Title
+      // "My Thesis" + H1 "Introduction" + two H2s never drops "Introduction"!)
+      if (h2Count >= 1 && (!cleanExplicit || repeatsExplicitTitle)) {
         working = working.filter((_, idx) => idx !== h1Indices[0]);
       }
     }

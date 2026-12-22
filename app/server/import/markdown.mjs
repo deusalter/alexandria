@@ -942,6 +942,7 @@ export async function importMarkdownBuffer(archiveDir, buffer, filename = 'docum
 
   const { detectedDocTitle, sections } = splitBlocksIntoChapters(items, {
     fallbackTitle: fmTitle || fileStem || 'Untitled',
+    explicitTitle: fmTitle || '',
   });
 
   if (sections.length === 0) {

@@ -1191,6 +1191,7 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
   const fileStem = collapseProseWhitespace(path.basename(filename || 'document.docx', path.extname(filename || '.docx')));
   const { detectedDocTitle, sections } = splitBlocksIntoChapters(items, {
     fallbackTitle: inlineTitle || core.title || fileStem || 'Untitled',
+    explicitTitle: inlineTitle || core.title || '',
   });
 
   if (sections.length === 0) {
