@@ -7,7 +7,7 @@
      const pace = createPace();
      pace.grain('travels')              // 1: every pixel, 0.5: half as many each way
      pace.took(34, 'travels', now)      // what the last picture took, in milliseconds */
-const STEPS = [1, 0.8, 0.64, 0.5],
+const STEPS = [1, 0.8, 0.64, 0.5, 0.4],
   LONGEST = { travels: 19.5, drifts: 70 }, // milliseconds: sixty a second and fourteen, and a little
   ENOUGH = 9, // pictures that say how it goes
   AT_FIRST = 30000; // before it is tried otherwise again, and twice as long each time after that
@@ -41,8 +41,11 @@ export function createPace() {
       way.took.length = 0;
       if (!way.step) way.whole = takes;
       if (takes <= LONGEST[how] || now < way.given) return;
-      if (way.step < STEPS.length - 1) way.step++;
-      else if (takes > way.whole * 0.85) {
+      if (way.step < STEPS.length - 1) {
+        // Straight to the grain that should do, as a picture with half as many pixels each way takes a quarter of the time.
+        const should = STEPS.findIndex(k => takes * (k / STEPS[way.step]) ** 2 <= LONGEST[how]);
+        way.step = should < 0 ? STEPS.length - 1 : Math.max(should, way.step + 1);
+      } else if (takes > way.whole * 0.85) {
         // It is not the pixels that take the time, so it may have all of them.
         way.step = 0;
         way.given = now + (way.wait *= 2);
