@@ -158,6 +158,56 @@ async function resolveManuscriptChapters(msDir, meta) {
   return chapters;
 }
 
+function orderCitationsInReadingOrder(markdown, citations) {
+  if (!citations.length) return [];
+  const text = String(markdown || '');
+  const defRanges = [];
+  const lines = text.split('\n');
+  let offset = 0;
+  let active = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineStart = offset;
+    const lineEnd = offset + line.length;
+    const defMatch = /^\[\^([^\]\s]+)\]:[ \t]*/.exec(line);
+    if (defMatch) {
+      if (active) defRanges.push(active);
+      active = { label: defMatch[1], start: lineStart, end: lineEnd };
+    } else if (active) {
+      if (line.trim() === '' || /^(?: {2,}|\t)/.test(line)) {
+        active.end = lineEnd;
+      } else {
+        defRanges.push(active);
+        active = null;
+      }
+    }
+    offset = lineEnd + 1;
+  }
+  if (active) defRanges.push(active);
+  if (!defRanges.length) return citations;
+
+  const firstRefOffset = new Map();
+  const refRe = /\[\^([^\]\s]+)\](?!:)/g;
+  let m;
+  while ((m = refRe.exec(text)) !== null) {
+    const idx = m.index;
+    const inDef = defRanges.some((r) => idx >= r.start && idx <= r.end);
+    if (!inDef && !firstRefOffset.has(m[1])) {
+      firstRefOffset.set(m[1], idx);
+    }
+  }
+
+  return [...citations]
+    .map((c) => {
+      const def = defRanges.find((r) => c.start >= r.start && c.start <= r.end) || null;
+      const readingPos = def && firstRefOffset.has(def.label) ? firstRefOffset.get(def.label) : c.start;
+      const subOrder = def ? c.start - def.start : 0;
+      return { c, readingPos, subOrder };
+    })
+    .sort((a, b) => a.readingPos - b.readingPos || a.subOrder - b.subOrder || a.c.start - b.c.start)
+    .map((x) => x.c);
+}
+
 async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, httpError) {
   assertSafeId(manuscriptId, 'manuscriptId');
   const msDir = safeResolve(archiveDir, 'manuscripts', manuscriptId);
@@ -282,7 +332,7 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
     }
 
     for (const mKey of rendered.missing) missingSet.add(mKey);
-    for (const c of rendered.citations) {
+    for (const c of orderCitationsInReadingOrder(doc.markdown, rendered.citations)) {
       priorClusters.push({ items: c.items, inText: c.inText });
     }
 
@@ -464,10 +514,11 @@ export const routes = [
       }
       const ext = path.extname(filePath).toLowerCase();
       const mime = ATTACHMENT_MIME[ext] || 'application/octet-stream';
-      const safeName = path.basename(filePath).replace(/["\r\n\\]/g, '_');
-      const disposition = FORCE_DOWNLOAD_EXTS.has(ext)
-        ? `attachment; filename="${safeName}"`
-        : `inline; filename="${safeName}"`;
+      const baseName = path.basename(filePath);
+      const asciiName = baseName.replace(/[^\x20-\x7e]/g, '_').replace(/["\r\n\\]/g, '_') || 'attachment';
+      const encodedName = encodeURIComponent(baseName);
+      const dispType = FORCE_DOWNLOAD_EXTS.has(ext) ? 'attachment' : 'inline';
+      const disposition = `${dispType}; filename="${asciiName}"; filename*=UTF-8''${encodedName}`;
       res.writeHead(200, {
         'Content-Type': mime,
         'Content-Length': String(data.length),
@@ -489,13 +540,17 @@ export const routes = [
     async handler(req, res, { archiveDir, query, readRawBody, readJsonBody, httpError, sendJson }) {
       const ct = contentTypeOf(req);
       const headerFilename = typeof req.headers['x-filename'] === 'string' ? req.headers['x-filename'].trim() : '';
-      const queryFormat = String(query.get('format') || '').trim().toLowerCase();
+      const rawQueryFmt = String(query.get('format') || '').trim().toLowerCase();
+      const queryFormat = !rawQueryFmt || rawQueryFmt === 'auto' ? null : rawQueryFmt;
+      const isTextFormatQuery = Boolean(
+        queryFormat && ['bibtex', 'bib', 'ris', 'csl-json', 'csl', 'json'].includes(queryFormat)
+      );
       const isZipUpload =
         ct === 'application/zip' ||
         ct === 'application/x-zip-compressed' ||
-        ct === 'application/octet-stream' ||
         queryFormat === 'zotero-zip' ||
-        (ct !== 'application/json' && headerFilename.toLowerCase().endsWith('.zip'));
+        (ct === 'application/octet-stream' && !isTextFormatQuery) ||
+        (ct !== 'application/json' && !isTextFormatQuery && headerFilename.toLowerCase().endsWith('.zip'));
 
       if (isZipUpload) {
         const onDuplicate = parseDuplicateMode(query.get('onDuplicate'), httpError);
@@ -517,9 +572,11 @@ export const routes = [
           sendJson(res, 200, result);
           return;
         }
+        const rawBodyFmt = String(body.format ?? '').trim().toLowerCase();
+        const resolvedFormat = (!rawBodyFmt || rawBodyFmt === 'auto') ? queryFormat : rawBodyFmt;
         const result = await importSourcesFromText(archiveDir, {
           content: body.content,
-          format: body.format ?? query.get('format') ?? 'auto',
+          format: resolvedFormat,
           filename: body.filename || headerFilename || '',
           onDuplicate,
         });
@@ -532,7 +589,7 @@ export const routes = [
       const buf = await readRawBody(req, MAX_JSON_BYTES);
       const result = await importSourcesFromText(archiveDir, {
         content: buf.toString('utf8'),
-        format: query.get('format') || 'auto',
+        format: queryFormat,
         filename: headerFilename,
         onDuplicate,
       });

@@ -173,19 +173,35 @@ await check('Sources CRUD, from-work linking, Studio picker ranking, and trash o
 });
 
 await check('BibTeX/RIS/Zotero ZIP import, safe attachment serving, and bibliography export', async () => {
-  await withServer(async ({ baseUrl }) => {
-    // BibTeX import via JSON
-    const bibRes = await fetch(`${baseUrl}/api/scholar/import`, {
+  await withServer(async ({ archiveDir, baseUrl }) => {
+    // BibTeX import via JSON with omitted format (auto-detect) and explicit format:"auto"
+    const bibAutoRes = await fetch(`${baseUrl}/api/scholar/import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        format: 'bibtex',
         content: '@book{plato-phaedrus, author={Plato}, title={Phaedrus}, year={2011}, origdate={-370}}',
       }),
     });
-    assert.equal(bibRes.status, 200);
-    const bibBody = await bibRes.json();
+    assert.equal(bibAutoRes.status, 200);
+    const bibBody = await bibAutoRes.json();
     assert.equal(bibBody.imported.length, 1);
+
+    // Plain-text RIS upload without ?format= also auto-detects, and octet-stream with ?format=bibtex parses BibTeX
+    const risPlain = await fetch(`${baseUrl}/api/scholar/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: 'TY  - BOOK\nID  - aristotle-poetics\nTI  - Poetics\nAU  - Aristotle\nPY  - 1980\nER  - \n',
+    });
+    assert.equal(risPlain.status, 200);
+    assert.equal((await risPlain.json()).imported.length, 1);
+
+    const octBib = await fetch(`${baseUrl}/api/scholar/import?format=bibtex`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: '@book{oct-bib, author={Homer}, title={Odyssey}, year={1996}}',
+    });
+    assert.equal(octBib.status, 200);
+    assert.equal((await octBib.json()).imported.length, 1);
 
     // Zotero ZIP upload with both a PDF and an HTML snapshot
     const zip = new AdmZip();
@@ -222,11 +238,18 @@ await check('BibTeX/RIS/Zotero ZIP import, safe attachment serving, and bibliogr
     assert.equal(htmlRes.status, 200);
     assert.ok(htmlRes.headers.get('content-disposition').startsWith('attachment;'));
 
+    // Hand-placed non-Latin attachment filename serves cleanly with RFC 5987 Content-Disposition
+    const greekDir = path.join(archiveDir, 'scholar', 'files', 'reuss2019');
+    await fs.writeFile(path.join(greekDir, 'Πλάτων.pdf'), Buffer.from('%PDF-1.4\ngreek'));
+    const greekRes = await fetch(`${baseUrl}/api/scholar/files/reuss2019/${encodeURIComponent('Πλάτων.pdf')}`);
+    assert.equal(greekRes.status, 200);
+    assert.ok(greekRes.headers.get('content-disposition').includes("filename*=UTF-8''"));
+
     // Export as BibTeX JSON and raw download
     const expJson = await fetch(`${baseUrl}/api/scholar/export?format=bibtex`);
     assert.equal(expJson.status, 200);
     const expData = await expJson.json();
-    assert.equal(expData.count, 2);
+    assert.equal(expData.count, 4);
     assert.ok(expData.content.includes('@book{plato-phaedrus'));
 
     // Zotero directory import via JSON { dirPath }
@@ -363,6 +386,49 @@ await check('Live citation rendering, multi-chapter note continuity, and custom 
     assert.equal(msCite.chapters['02'][1].missing, true);
     assert.equal(msCite.works.length, 1);
     assert.ok(msCite.works[0].html && msCite.works[0].text);
+
+    // Cross-chapter footnote reading order: citation inside user footnote in chapter 1 must NOT steal Ibid. from later body citation
+    await fetch(`${baseUrl}/api/scholar/sources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'alpha', type: 'book', title: 'Alpha', author: [{ family: 'Abel', given: 'Ann' }] }),
+    });
+    await fetch(`${baseUrl}/api/scholar/sources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'beta', type: 'book', title: 'Beta', author: [{ family: 'Berg', given: 'Bo' }] }),
+    });
+    const fnMsDir = path.join(archiveDir, 'manuscripts', 'ms-fn-order');
+    await fs.mkdir(fnMsDir, { recursive: true });
+    await fs.writeFile(
+      path.join(fnMsDir, 'manuscript.json'),
+      JSON.stringify({
+        id: 'ms-fn-order',
+        title: 'Footnote Order',
+        chapters: [
+          { id: 'ms-fn-order/01', n: 1, title: 'One', file: '01-one.md' },
+          { id: 'ms-fn-order/02', n: 2, title: 'Two', file: '02-two.md' },
+        ],
+      }),
+      'utf8'
+    );
+    await fs.writeFile(path.join(fnMsDir, '01-one.md'), 'One.[^a] Two [@beta, 2].\n\n[^a]: See [@alpha, 1].\n', 'utf8');
+    await fs.writeFile(path.join(fnMsDir, '02-two.md'), 'Three [@alpha, 9].\n', 'utf8');
+
+    const fnAlphaRes = await (await fetch(`${baseUrl}/api/manuscripts/ms-fn-order/citations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts: { '02': 'Three [@alpha, 9].\n' } }),
+    })).json();
+    assert.ok(!fnAlphaRes.chapters['02'][0].note.includes('Ibid.'), `Expected short note for alpha, got: ${fnAlphaRes.chapters['02'][0].note}`);
+    assert.ok(fnAlphaRes.chapters['02'][0].note.includes('Alpha'));
+
+    const fnBetaRes = await (await fetch(`${baseUrl}/api/manuscripts/ms-fn-order/citations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts: { '02': 'Three [@beta, 9].\n' } }),
+    })).json();
+    assert.ok(fnBetaRes.chapters['02'][0].note.includes('Ibid.'), `Expected Ibid. for beta, got: ${fnBetaRes.chapters['02'][0].note}`);
 
     assert.equal((await fetch(`${baseUrl}/api/scholar/styles/apa`, { method: 'DELETE' })).status, 400);
     const delStyle = await fetch(`${baseUrl}/api/scholar/styles/mini-test`, { method: 'DELETE' });

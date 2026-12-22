@@ -165,7 +165,7 @@ curl -X POST http://127.0.0.1:4180/api/scholar/citations/render \
 ### 6. Opt-in DOI & ISBN look-up
 
 - `GET /api/scholar/lookup/info?doi=...` or `?isbn=...`
-  - Validates the identifier offline (including ISBN-10/ISBN-13 checksums) and returns the service disclosure `{ kind, identifier, service: { name, host, url, description }, disclosure }` without making any network request.
+  - Validates the identifier offline (including ISBN-10/ISBN-13 checksums) and returns the service disclosure `{ kind, normalized, service: { id, name, host, url, purpose } }` without making any network request.
 - `POST /api/scholar/lookup`
   - Body: `{ doi?, isbn?, confirm: true, save?: false, onDuplicate?: "rename"|"skip"|"overwrite" }`
   - Refuses with `400` naming `Crossref` or `Open Library` unless `confirm === true`.
