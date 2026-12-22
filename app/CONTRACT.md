@@ -50,6 +50,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | Method and path | Body | Answer |
 | --- | --- | --- |
 | `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
+| `GET /api/search` | | Full-text ranked search (`?q=&limit=60&offset=0&kind=&workId=&work=&manuscript=&author=&order=relevance\|reading`) across books (`passage`), notes (`note`), manuscripts (`manuscript`), memories and linked notes (`memory`), agent memory (`agent`), and agent replies (`answer`). Returns `{ query, total, tookMs, counts, hits }` with `snippet: [[text, isMatch], ...]`, exact `block`/`blockId`, and UTF-16 `start`/`end`. |
 | `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Pass `?mode=lean` to omit chapter `blocks`/`footnotes` (keeping chapter metadata including `chars` and `blockCount`) and load chapters on demand via `A.loadText(id)`. Never cached. |
 | `GET /api/corpus.json` | | JSON archive payload (`?mode=lean` by default, or `?mode=full`). Never cached. |
 | `GET /api/texts/:id` | | One chapter in full: metadata, `blocks`, `footnotes`, `annotations` on that chapter, and `prevId`/`nextId`. |
