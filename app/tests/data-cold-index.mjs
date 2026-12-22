@@ -116,6 +116,7 @@ async function run() {
   const tmp10 = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cold-10-'));
   const tmpResume = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cold-resume-'));
   const tmpCap = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cold-cap-'));
+  const tmpBig = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cold-big-'));
   let srv = null;
   let sse = null;
 
@@ -267,12 +268,88 @@ async function run() {
       srv = null;
       await fs.rm(tmpCap, { recursive: true, force: false });
     });
+
+    // 4. Aged large archive (60 books x 100 chapters): saves, chapter reads, and full chapter lists stay fast (< 1 s) while worker indexes
+    await check('large aged cold archive saves notes to disk and serves reads under 1 s without double-indexing on main thread', async () => {
+      const oldTime = new Date(Date.now() - 3 * 86400e3);
+      for (let w = 1; w <= 60; w++) {
+        const wid = `w-b${w}`;
+        const bookDir = path.join(tmpBig, 'books', wid);
+        const textDir = path.join(bookDir, 'text');
+        await fs.mkdir(textDir, { recursive: true });
+        const metaPath = path.join(bookDir, 'meta.json');
+        await fs.writeFile(metaPath, JSON.stringify({ id: wid, title: `Book ${w}`, author: 'Author' }));
+        await fs.utimes(metaPath, oldTime, oldTime);
+        for (let c = 1; c <= 100; c++) {
+          const tid = `t-b${w}-${c}`;
+          const cp = path.join(textDir, `${String(c).padStart(3, '0')}.json`);
+          await fs.writeFile(
+            cp,
+            JSON.stringify({
+              id: tid,
+              n: c,
+              title: tid,
+              blocks: Array.from({ length: 8 }, (_, i) => ({
+                id: `${tid}:${i + 1}`,
+                n: i + 1,
+                type: 'p',
+                text: 'the quick brown fox jumps over the lazy dog '.repeat(3),
+              })),
+            })
+          );
+          await fs.utimes(cp, oldTime, oldTime);
+        }
+      }
+
+      srv = await startServer({ archiveDir: tmpBig, port: 0, host: '127.0.0.1' });
+      const base = `http://127.0.0.1:${srv.port}`;
+      const auth = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
+      // Give the worker time to start reading aged files (triggering Windows atime watcher events if unfiltered)
+      await new Promise((r) => setTimeout(r, 350));
+
+      const tSave0 = performance.now();
+      const saveRes = await fetch(`${base}/api/annotations`, {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({ textId: 't-b55-3', quote: 'quick brown fox', note: 'mine' }),
+      });
+      const saveMs = Math.round(performance.now() - tSave0);
+      assert.equal(saveRes.status, 201, `Expected 201 saving note during cold index, got ${saveRes.status}`);
+      assert.ok(saveMs < 1500, `Saving note during cold index stalled: ${saveMs} ms`);
+
+      const onDisk = await fs.stat(path.join(tmpBig, 'notes', 'w-b55.jsonl')).then(() => true, () => false);
+      assert.equal(onDisk, true, 'Note file must be on disk immediately after POST /api/annotations');
+
+      const tRead0 = performance.now();
+      const chRes = await fetch(`${base}/api/texts/t-b1-1`, { headers: auth });
+      const readMs = Math.round(performance.now() - tRead0);
+      assert.equal(chRes.status, 200);
+      assert.ok(readMs < 1000, `Reading chapter during cold index stalled: ${readMs} ms`);
+
+      const tLean0 = performance.now();
+      const leanRes = await fetch(`${base}/api/corpus.js?mode=lean`, { headers: auth });
+      await leanRes.text();
+      const leanMs = Math.round(performance.now() - tLean0);
+      assert.equal(leanRes.status, 200);
+      assert.ok(leanMs < 1000, `Lean corpus reload during cold index stalled: ${leanMs} ms`);
+
+      // Full chapter list for an in-progress or unindexed book must never return a partial list
+      const wtRes = await fetch(`${base}/api/works/w-b55/texts`, { headers: auth });
+      assert.equal(wtRes.status, 200);
+      const wtJson = await wtRes.json();
+      assert.equal(wtJson.texts.length, 100, `Expected full 100 chapters for w-b55, got ${wtJson.texts.length}`);
+
+      await srv.close();
+      srv = null;
+      await fs.rm(tmpBig, { recursive: true, force: false });
+    });
   } finally {
     if (sse) sse.close();
     if (srv) await srv.close().catch(() => {});
     await fs.rm(tmp10, { recursive: true, force: true }).catch(() => {});
     await fs.rm(tmpResume, { recursive: true, force: true }).catch(() => {});
     await fs.rm(tmpCap, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(tmpBig, { recursive: true, force: true }).catch(() => {});
   }
 
   console.log(`failed: ${failed}`);

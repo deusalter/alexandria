@@ -177,6 +177,9 @@ export async function searchTextsByName(archiveDir, q, opts = {}) {
 export async function getWorkTexts(archiveDir, workId, { includeBlocks = false } = {}) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
+    if (idx.isColdIndexing() && !idx.isWorkFullyIndexed(workId)) {
+      return idx.readWorkTextsFromDiskAsync(workId, { includeBlocks });
+    }
     const texts = idx.getWorkTexts(workId, { includeBlocks });
     if (texts.length === 0 && idx.isColdIndexing()) {
       return idx.readWorkTextsFromDiskAsync(workId, { includeBlocks });

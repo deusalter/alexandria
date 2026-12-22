@@ -1415,6 +1415,19 @@ export class ArchiveIndex extends EventEmitter {
     return Boolean(this._coldIndexing.active);
   }
 
+  isWorkFullyIndexed(workId) {
+    if (!workId || this.closed || !this.db) return false;
+    const raw = String(workId);
+    const byEntity = this.db
+      .prepare("SELECT 1 AS ok FROM files WHERE kind = 'book_meta' AND entity_id = ? LIMIT 1")
+      .get(raw);
+    if (byEntity && byEntity.ok === 1) return true;
+    const byDir = this.db
+      .prepare("SELECT 1 AS ok FROM files WHERE rel_path = ? AND kind = 'book_meta' LIMIT 1")
+      .get(`books/${raw}/meta.json`);
+    return Boolean(byDir && byDir.ok === 1);
+  }
+
   async waitForColdIndex() {
     if (this._coldIndexPromise) {
       await this._coldIndexPromise.catch(() => {});
@@ -2142,7 +2155,31 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (dirtySet && dirtySet.size > 0) {
+      if (this._coldIndexing.active && !opts.dirtyPaths) {
+        for (const p of [...dirtySet]) {
+          if (p === 'books' || p.startsWith('books/')) dirtySet.delete(p);
+        }
+        if (dirtySet.size === 0) {
+          return {
+            changed: false,
+            revision: this.getRevision(),
+            changes: [],
+            filesScanned: 0,
+            filesUpdated: 0,
+            filesRemoved: 0,
+            ms: Math.round((performance.now() - t0) * 100) / 100,
+          };
+        }
+      }
       return this._doTargetedSync(dirtySet, t0, clientId);
+    }
+    if (this._coldIndexing.active && !opts.force) {
+      // While the cold-index worker owns `books/`, never walk `books/` a second time on the main thread.
+      return this._doTargetedSync(
+        new Set(['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json']),
+        t0,
+        clientId
+      );
     }
     return this._doFullStatSync(t0, clientId);
   }
@@ -4973,10 +5010,18 @@ export class ArchiveIndex extends EventEmitter {
     const onFsEvent = (_eventType, filename) => {
       if (this.closed) return;
       if (!filename) {
-        this._watchNeedsFullScan = true;
+        if (this._coldIndexing.active) {
+          // Watcher buffer overflow while worker reads books/: only mark editable non-book scopes dirty.
+          for (const scope of ['notes', 'manuscripts', 'memory/yours', 'memory/agents', 'summons', 'state.json']) {
+            this._watchDirtyPaths.add(scope);
+          }
+        } else {
+          this._watchNeedsFullScan = true;
+        }
       } else {
         const rel = toPosixRel(String(filename));
         if (isIgnoredWatchPath(rel)) return;
+        if (this._coldIndexing.active && (rel === 'books' || rel.startsWith('books/'))) return;
         this._watchDirtyPaths.add(rel);
       }
       this._scheduleWatchSync();
@@ -5010,10 +5055,16 @@ export class ArchiveIndex extends EventEmitter {
           const w = fs.watch(target, { persistent: false }, (_ev, fn) => {
             if (this.closed) return;
             if (!fn) {
-              this._watchNeedsFullScan = true;
+              if (this._coldIndexing.active) {
+                if (sub === 'books') return;
+                if (sub) this._watchDirtyPaths.add(sub);
+              } else {
+                this._watchNeedsFullScan = true;
+              }
             } else {
               const rel = toPosixRel(sub ? `${sub}/${fn}` : String(fn));
               if (isIgnoredWatchPath(rel)) return;
+              if (this._coldIndexing.active && (rel === 'books' || rel.startsWith('books/'))) return;
               this._watchDirtyPaths.add(rel);
             }
             this._scheduleWatchSync();
