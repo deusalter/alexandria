@@ -185,6 +185,16 @@ await check('a bookmark is kept, listed, and taken away with undo', async () => 
   await p.unroute('**/api/state');
   await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back');
 });
+await check('two windows on one book: each changes only its own bookmarks', async () => {
+  const a = await t.page(M + '50'), b = await t.page(M + '60');
+  const marks = async () => { const { state } = await a.evaluate(async () => (await fetch('/api/state')).json()); return (state['bookmarks.w-moby-dick'] || []).map((m) => +m.textId.split('-').at(-1)).sort().join(); };
+  const then = async (want, what) => { let got; for (let i = 0; i < 100 && (got = await marks()) !== want; i++) await a.waitForTimeout(80); equal(got, want, what); };
+  await then('41', 'the one already there'); await press(b, 'b'); await then('41,60', 'added in the other window');
+  await press(a, 'b'); await then('41,50,60', 'added in this one, and the other stays');
+  await press(b, 'b'); await then('41,50', 'taken away there, where this one was never seen');
+  await press(a, 'b'); await then('41', 'taken away here'); await a.click('.read-status >> text=Undo'); await then('41,50', 'undone here');
+  await a.close(); await b.close();
+});
 await check('opened from the Library, a book is where you left it, also after another', async () => {
   const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };
   await open(); await active(p, 't-moby-dick-55'); await settle(p); equal(await p.evaluate(() => AX.state.page.id), 't-moby-dick-55', 'Read'); await p.close();

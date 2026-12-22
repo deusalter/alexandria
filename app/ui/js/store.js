@@ -17,6 +17,7 @@ const inFlight = new Set();         // keys currently being sent, so a closing t
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
 let seqFloor = typeof META.seq === 'number' && Number.isSafeInteger(META.seq) && META.seq > 0 ? META.seq : 0;
 let sending = Promise.resolve();    // one after the other, so that an older value never arrives last
+const edits = Object.create(null);  // changes made here that have not been laid on what the archive has
 
 function readPending() {
   try {
@@ -122,24 +123,42 @@ if (!FRESH) {
   for (const k of replay) sending = sending.then(() => send(k)).catch(() => {});
 }
 
+// A new value, remembered here and kept in the browser until the server has it.
+function hold(key, value) {
+  const seq = nextSeq();
+  if (value === undefined) delete memory[key];
+  else memory[key] = value;
+  keySeq[key] = seq;
+  savePending(key, value, seq);
+  unsent.add(key);
+  clearTimeout(timers[key]);
+}
+
 export const store = {
   get(key, fallback) { return key in memory ? memory[key] : fallback; },
   /** Whether a saved reading place exists for this chapter. */
   hasPlace(textId) { return Object.entries(memory).some(([k, v]) => k.startsWith('place.') && v && v.textId === textId); },
   set(key, value, { immediate = false } = {}) {
     if (FORBIDDEN.has(key)) return;
-    const seq = nextSeq();
-    if (value === undefined) delete memory[key];
-    else memory[key] = value;
-    keySeq[key] = seq;
-    savePending(key, value, seq);
-    unsent.add(key);
-    clearTimeout(timers[key]);
+    hold(key, value);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
       return;
     }
     timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
+  },
+  /** Changes a value that another window may have changed too: change(old) makes only your own change
+      (and may be run twice), here at once and then on what the archive has now. Resolves when that is done. */
+  change(key, change) {
+    if (FORBIDDEN.has(key)) return Promise.resolve();
+    (edits[key] ||= []).push(change);
+    hold(key, change(memory[key])); // at once: for the screen, and for a window that closes now
+    return (sending = sending.then(async () => {
+      if (!edits[key].length) return;
+      const there = await api('GET', '/api/state').then(r => r.state, () => null), mine = edits[key].splice(0);
+      hold(key, there ? mine.reduce((value, f) => f(value), there[key]) : memory[key]);
+      await send(key);
+    }).catch(() => {}));
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
