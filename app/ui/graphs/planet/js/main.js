@@ -13,6 +13,7 @@ import { createRest } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
+import { compose, facts } from '../../composed.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the land; your notes are the ring (yours.js)
 const Q = new URLSearchParams(location.search);
@@ -100,6 +101,21 @@ window.addEventListener('message', async (ev) => {
   }
 });
 
+/* What an agent composed (../../composed.js), worn instead of the atlas. */
+let truths = null, wears = 0, tieMade = null;
+async function wear(composition) {
+  const c = composition && compose({ land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' }, ...composition });
+  truths ??= facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }));
+  await R.wear(c, truths);
+  W.nwPlain ??= W.nw.slice();
+  const rise = c?.parts.thing; const nw = W.nwPlain.map((v, i) => v * (rise ? Math.min(4, Math.max(0.02, rise.value('rise', truths.of(i)) || 0)) : 1));
+  if (nw.some((v, i) => Math.abs(v - W.nw[i]) > 1e-4)) { W.nw.set(nw); R.weigh(W.nw); setField(W, R.splat(Y1 + 0.999, true), RES.READ); analyse(W); R.setStrata(W); buildRoutes(W); findSeas(W); }
+  if (R.made) { R.made.n = ++wears; W.top = Math.max(W.seaLevel + 0.05, ...W.heads.filter((h) => h.top).map((h) => eFast(W, h.top))); }
+  const ties = c?.parts.ties, most = Math.max(1, ...W.routes.map((r) => r.count)), at = (n) => ({ strength: Math.sqrt(n / most), agent: 0 }), code = (v) => v.map((x) => { const y = Math.min(1, x); return y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055; });
+  tieMade = c && { of: (n) => code(ties?.value('colour', at(n)) || [0.75, 0.72, 0.66]), seen: (n) => ties?.value('seen', at(n)) ?? 0.8, halo: code((c.parts.sea.value('colour', { x: 0, y: 0, time: 20, gx: 0.3, gy: 0.3, gz: 0.6, rim: 0.2, sun: 0.6, day: 1, border: 0, depth: 0.7, coast: 0 }) || [0, 0, 0]).map((v) => v * 0.6)) };
+  dirty = true; sched.wake(); return true;
+}
+
 // ------------------------------------------------------------------ boot
 async function boot() {
   const letters = Promise.all(['600 20px "Cormorant Garamond"', '700 20px "Cormorant Garamond"', '400 14px "EB Garamond"', 'italic 400 14px "EB Garamond"', '400 11px "IBM Plex Mono"', '500 12px "EB Garamond"'].map((f) => document.fonts.load(f))).catch(() => {});   // local fonts; without them it goes on
@@ -132,6 +148,7 @@ async function boot() {
   $('#btn-agent').addEventListener('click', () => { userInput(); toggleLeaf('commission'); });
   $('#btn-legend').addEventListener('click', () => { userInput(); toggleLeaf('legend'); });
   window.graph = {
+    wear,
     direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); sched.wake(); return AG.direct(list, { instant: performance.now() - lastRevertAt <= 1000 }); },
     compose: (ask, agent, target) => AG.compose(ask, agent, target ? parseTarget(target) : undefined),
     brief: () => AG.brief(), verbs: VERBS, refused: REFUSED,
@@ -674,7 +691,7 @@ function pushPolyline(P, w, style, param, c, a, halo, keep, haloAlpha, count) {
     const X = LB.arr;
     if (halo) {
       const hw = w + halo, ha = haloAlpha != null ? haloAlpha : a * 0.5;
-      const b0 = BONE[0], b1 = BONE[1], b2 = BONE[2];
+      const [b0, b1, b2] = tieMade ? tieMade.halo : BONE;
       let o = LB.n * 14;
       for (let i = 0; i < segN; i++) {
         const k = spSegIdx[i];
@@ -790,7 +807,7 @@ function buildScene() {
     const cnt = r.byYear[yk];
     const w = (1.35 + 0.55 * Math.log2(1 + cnt)) * (1 - 0.25 * S.wRegion - 0.35 * S.wGround) * (hot ? 1.3 : 1) * (S.mode === 'orbit' ? 0.85 : 1);
     const P = routeP3(r);
-    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, ROAD, al, 2.4, S.routeScreen, al * 0.85);
+    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, tieMade ? tieMade.of(r.count) : ROAD, al * (tieMade ? tieMade.seen(r.count) : 1), 2.4, S.routeScreen, al * (tieMade ? tieMade.seen(r.count) * 0.7 : 0.85));
     S.routeScreen[S.routeScreen.length - 1].k = k;
   }
   // ---- the agent's expeditions: its own line (a crisp survey line threaded with open lozenges), only along real roads

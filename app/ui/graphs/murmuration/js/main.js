@@ -12,6 +12,8 @@ import { createRest } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
+import { compose, into, facts, factsTexture, lettering } from '../../composed.js';
+import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
 const Q = new URLSearchParams(location.search);
@@ -433,7 +435,28 @@ let st = [target(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F), target(gl, TEXW, TEXW, gl
 gl.bindTexture(gl.TEXTURE_2D, st[0].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 gl.bindTexture(gl.TEXTURE_2D, st[1].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 
-const { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+let { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+/* What an agent composed (../../composed.js), worn instead of the dusk: the same birds, drawn by its formulas. */
+let made = null, tFacts = null, truths = null;
+const plain = { pBird, pEdge, pBun, pComp };
+async function wear(composition) {
+  if (!composition) { made = null; ({ pBird, pEdge, pBun, pComp } = plain); letter(); return true; }
+  const c = compose({ sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' }, ...composition });
+  if (!tFacts) { truths = facts(G); tFacts = factsTexture(gl, truths); }
+  const [bird, edge, bundle, comp] = await Promise.all([['bird', SH.BIRD_VS, SH.BIRD_FS], ['edge', SH.EDGE_VS, SH.EDGE_FS], ['bundle', SH.BUNDLE_VS, SH.BUNDLE_FS], ['composite', SH.TRI_VS, SH.COMPOSITE_FS]].map(([name, vs, fs]) => programs.another('' + name, into(vs, c), into(fs, c, true))));
+  made = c; pBird = bird; pEdge = edge; pBun = bundle; pComp = comp; letter(); return true;
+}
+const skyAt = (x, y) => made.parts.sky.value('colour', { x, y, time: 20, high: clamp((y + 0.72) / 1.72, 0, 1), water: +(y < -0.72), hills: 0, near: Math.max(0, 1 - Math.hypot(x, y)), group: 0 });
+/** The names are written so that they can be read on this sky. */
+function letter() {
+  let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }
+  if (!made) { style.textContent = ''; return; }
+  const l = made.letters = lettering([-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.5, -0.1, 0.3, 0.7].map((y) => skyAt(x, y)))), glow = `0 0 2px ${l.halo}, 0 0 7px ${l.halo}, 0 0 16px ${l.halo}`;
+  const t = made.parts.ties, at = { strength: 0.6, agent: 0 };
+  made.tie = t ? [...(t.value('colour', at) || [0.5, 0.5, 0.5]), t.value('seen', at) ?? 0.6] : l.dark ? [0.62, 0.62, 0.6, 0.5] : [0.05, 0.05, 0.06, 0.55];
+  style.textContent = `body .cap i, body .cap.on-dark i { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}b0; text-shadow: ${glow}; } body .cap b, body .cap.on-dark b, body .bnum { color: ${l.soft}; text-shadow: ${glow}; -webkit-text-stroke-color: ${l.halo}b0; }
+    body .lab { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}d8; text-shadow: ${glow}; } .lead { background: ${l.ink}; }`;
+}
 
 const triVAO = gl.createVertexArray();
 const birdVAO = gl.createVertexArray();
@@ -752,8 +775,8 @@ function render() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, absT.fbo);
   gl.viewport(0, 0, absT.w, absT.h);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-  const rz = relZ();
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, made ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
+  const rz = relZ(), clock = REDUCED ? 20 : decoTime;
   // bundles: between landed roosts (mid) and landed flocks (far to mid); thinning as single relations take over
   gl.useProgram(pBun.p);
   bindTex(gl, 4, tClu, pBun.u.uClu);
@@ -762,7 +785,7 @@ function render() {
   gl.uniform1f(pBun.u.uG0, 0.42 * smooth(1.6, 2.6, rz) * (1 - 0.75 * smooth(6, 10, rz)));
   gl.uniform1f(pBun.u.uG1, 0.36 * (1 - 0.7 * smooth(2.6, 5, rz)));
   gl.uniform1f(pBun.u.uWScale, 0.11);
-  gl.uniform1f(pBun.u.uFocusOn, focusOn);
+  gl.uniform1f(pBun.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pBun.u.uTie, made.tie);
   gl.bindVertexArray(bunVAO);
   if (NBUN) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, NBUN);
   // single relations
@@ -773,7 +796,7 @@ function render() {
   gl.uniform1f(pEdge.u.uRoostG, 0.10 + 0.22 * smooth(2.5, 7, rz) + 0.1 * smooth(8, 14, rz));
   gl.uniform1f(pEdge.u.uNearG, 0.5 * smooth(5.5, 9, rz));
   gl.uniform1f(pEdge.u.uBridgeG, 0.9 * mix(0.3, 1, smooth(2, 5, rz)));
-  gl.uniform1f(pEdge.u.uFocusOn, focusOn);
+  gl.uniform1f(pEdge.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pEdge.u.uTie, made.tie);
   gl.bindVertexArray(edgeVAO);
   if (E > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, E);
   // birds
@@ -788,6 +811,7 @@ function render() {
   gl.uniform1i(pBird.u.uSel, linkEdge >= 0 ? T.edges[linkEdge * 2] : ui.sel);
   gl.uniform1i(pBird.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
   gl.uniform1i(pBird.u.uHov, hasAlone() ? -1 : ui.hoverN);
+  if (made) { bindTex(gl, 9, tFacts, pBird.u.uFacts ?? null); gl.uniform1f(pBird.u.uClock, clock); }
   gl.bindVertexArray(birdVAO);
   if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P);
   gl.disable(gl.BLEND);
@@ -809,6 +833,7 @@ function render() {
   gl.uniform3fv(pComp.u.uWB, WB);
   gl.uniform3fv(pComp.u.uFwd, skyCam.fwd); gl.uniform3fv(pComp.u.uRight, skyCam.right); gl.uniform3fv(pComp.u.uUp, skyCam.up);
   gl.uniform1f(pComp.u.uTanH, skyCam.tanH); gl.uniform1f(pComp.u.uAspect, W / H);
+  if (made) { bindTex(gl, 4, tClu, pComp.u.uClu ?? null); gl.uniform1f(pComp.u.uClock, clock); gl.uniform1i(pComp.u.uFlocks, C); gl.uniform4f(pComp.u.uCam, cam.x, cam.y, H / 2 / cam.zoom, W / H); }
   gl.bindVertexArray(triVAO);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindVertexArray(null);
@@ -1363,6 +1388,7 @@ const ownOf = cl.map(() => []); for (let i = 0; i < N; i++) ownOf[T.nodeCluster[
 const inflate = (r, m) => [r[0] - m, r[1] - m, r[2] + m, r[3] + m];
 const hitsR = (rects, r) => hitsAny(rects, r[0], r[1], r[2], r[3]);
 function isDarkAt(y) {
+  if (made) return made.letters.dark;
   if (!ui.deco) return false;
   if (sunEl < -5.5) return true;
   if (sunEl < -4.0) return y < HORIZON_Y * 0.48;
@@ -2612,6 +2638,7 @@ sched.loop(frame);
 yearsHost.appendChild(rulerNote);
 // the executor, for a model (or a person at the console): window.graph.direct([...directives])
 window.graph = {
+  wear: async (composition) => { const ok = await wear(composition); sched.wake(); return ok; },
   direct: (list, opt) => { sched.wake(); return choreo.direct(list, opt); },
   describe: () => choreo.describe(), compose: (agent, req, flock) => choreo.compose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)),
   request: (agent, req, flock) => { sched.wake(); return request(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },

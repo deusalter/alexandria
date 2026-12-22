@@ -3,6 +3,7 @@ import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_
 import { createRenderer } from './render.js';
 import { createRest } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { compose, facts } from '../../composed.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -1707,6 +1708,7 @@ function initRestoration() {
     recEl.addEventListener('pointerleave', () => { rest.recordHover = false; });
   }
   window.graph = {
+    wear: async (composition) => { await R.wear(composition && compose({ pane: { colour: 'lch(0.55, 0.12, one)' }, ...composition }), facts(W.g)); sched.wake(); return true; },
     direct: (list, opts) => { sched.wake(); return direct(list, opts); },
     context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
     ask: (id, agent) => { sched.wake(); return ask(id, agentOf(agent) || 1); },
