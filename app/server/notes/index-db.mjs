@@ -240,10 +240,23 @@ export async function openNoteIndex(archiveDir) {
     initSchema(db);
   }
 
-  const entry = { db, dbPath, lastSyncMs: 0, bgSync: null, watcher: null, watchTimer: null };
+  const entry = { db, dbPath, lastSyncMs: 0, bgSync: null, watcher: null, watchTimer: null, recentInAppPaths: new Map() };
   dbCache.set(key, entry);
   attachNotesWatcher(archiveDir, entry);
   return db;
+}
+
+function markInAppPath(archiveDir, relPath) {
+  const entry = dbCache.get(path.resolve(archiveDir));
+  if (!entry || !relPath) return;
+  const now = Date.now();
+  const norm = String(relPath).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+  entry.recentInAppPaths.set(norm, now + 600);
+  if (entry.recentInAppPaths.size > 256) {
+    for (const [k, exp] of entry.recentInAppPaths) {
+      if (exp <= now) entry.recentInAppPaths.delete(k);
+    }
+  }
 }
 
 function attachNotesWatcher(archiveDir, entry) {
@@ -257,19 +270,19 @@ function attachNotesWatcher(archiveDir, entry) {
       { recursive: process.platform === 'win32' || process.platform === 'darwin', persistent: false },
       (_eventType, filename) => {
         if (filename) {
-          const base = path.basename(String(filename));
+          const normFile = String(filename).replace(/\\/g, '/').replace(/^\/+/, '');
+          const base = path.posix.basename(normFile);
           if (base.startsWith('.') || base.endsWith('.tmp')) return;
+          const exp = entry.recentInAppPaths?.get(normFile.toLowerCase());
+          if (exp && exp > Date.now()) return;
         }
         const cur = dbCache.get(key);
         if (!cur || cur !== entry) return;
         if (cur.watchTimer) clearTimeout(cur.watchTimer);
-        const genAtEvent = getArchiveWriteGen(archiveDir);
         cur.watchTimer = setTimeout(() => {
           const latest = dbCache.get(key);
           if (!latest || latest !== entry) return;
           latest.watchTimer = null;
-          // Skip redundant full walk if an in-app write already updated the index right after this event
-          if (getArchiveWriteGen(archiveDir) !== genAtEvent) return;
           if (!latest.bgSync) {
             latest.bgSync = syncNoteIndex(archiveDir)
               .catch(() => {})
@@ -1047,6 +1060,7 @@ export async function recordIndexedFolder(archiveDir, folderPath) {
  */
 export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false } = {}) {
   const db = await openNoteIndex(archiveDir);
+  markInAppPath(archiveDir, relPath);
   const absPath = safeResolve(notesRootDir(archiveDir), relPath);
   const st = await fsp.stat(absPath);
   const rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
@@ -1080,6 +1094,7 @@ export async function indexSingleFile(archiveDir, relPath, { reResolveAll = fals
  */
 export async function removeIndexedPaths(archiveDir, relPaths) {
   const db = await openNoteIndex(archiveDir);
+  for (const p of relPaths) markInAppPath(archiveDir, p);
   const stmts = prepareStatements(db);
   db.exec('BEGIN IMMEDIATE');
   try {
