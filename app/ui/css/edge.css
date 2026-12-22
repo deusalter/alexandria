@@ -31,5 +31,8 @@
 .ed-list:focus-visible { outline: none !important; box-shadow: none !important; }
 .ed-list:focus-visible .ed-row.open[aria-selected=true] { outline: 2px solid var(--focus, var(--accent)); outline-offset: calc(-3 * var(--u)); }
 .page.days.alone .tw-same { color: var(--ground-ink); }
-.db-then { display: inline-block; margin-top: var(--s-1); font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; opacity: 0; }
-.db-day:is(:hover, :focus-within) .db-then { opacity: 1; } .db-then:hover { color: var(--ink); text-decoration: underline; text-underline-offset: .22em; }
+/* in the daybook: near a day, in the place of its weekday, so that no day grows by it */
+.db-day > :first-child:has(.db-then) { position: relative; }
+.db-then { position: absolute; right: var(--s-4); white-space: nowrap; font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); text-decoration: none; opacity: 0; }
+.db-day:is(:hover, :focus-within) .db-then { opacity: 1; } .db-day:is(:hover, :focus-within) .db-date:has(.db-then) > span { opacity: 0; }
+.db-then:hover { color: var(--ink); text-decoration: underline; text-underline-offset: .22em; }

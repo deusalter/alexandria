@@ -170,7 +170,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     );
     last = x.date;
     const yoursId = x.id === 'today' ? own?.id : x.m && isYours(x.m) && x.id;
-    if (yoursId) row.firstChild.append(h('a', { class: 'db-then', href: daysHref(yoursId) }, 'Earlier days'));
+    if (yoursId) row.firstChild.append(h('a', { class: 'db-then', href: daysHref(yoursId), 'aria-label': 'Earlier days' }, 'Earlier'));
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
