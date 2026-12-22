@@ -1078,13 +1078,68 @@ function resolveVariable(item, name, ctx) {
   return val;
 }
 
+const SHORT_TITLE_STOP_WORDS = new Set([
+  // English articles, conjunctions, prepositions
+  'a', 'an', 'the',
+  'and', 'or', 'nor', 'but', 'for', 'yet', 'so', 'as', 'than', 'that', 'whether',
+  'of', 'in', 'on', 'at', 'to', 'by', 'with', 'from', 'into', 'onto', 'upon',
+  'about', 'above', 'across', 'after', 'against', 'along', 'amid', 'among',
+  'around', 'before', 'behind', 'below', 'beneath', 'beside', 'between',
+  'beyond', 'during', 'except', 'inside', 'near', 'off', 'outside', 'over',
+  'past', 'per', 'since', 'through', 'throughout', 'toward', 'towards',
+  'under', 'underneath', 'until', 'up', 'versus', 'vs', 'via', 'within', 'without',
+  // Common French, German, Italian, Spanish articles, conjunctions, prepositions
+  'de', 'du', 'des', 'la', 'le', 'les', 'et', 'ou', 'en', 'au', 'aux', 'pour', 'par', 'sur', 'dans', 'avec', 'sans',
+  'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'und', 'oder', 'von', 'zu', 'zum', 'zur', 'mit', 'für', 'über', 'aus', 'bei', 'nach',
+  'del', 'della', 'delle', 'dei', 'di', 'da', 'il', 'lo', 'gli', 'el', 'los', 'las', 'y', 'e', 'o', 'con', 'por', 'para',
+]);
+
+function isShortTitleStopWord(word) {
+  const norm = String(word || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase();
+  return !norm || SHORT_TITLE_STOP_WORDS.has(norm);
+}
+
+function cleanShortTitleTail(str) {
+  return str.replace(/[\s,;:\u2013\u2014-]+$/, '').trim();
+}
+
 function shortTitleFallback(title) {
   const s = String(title || '').trim();
   if (!s) return '';
   const beforeColon = s.split(/[:;]/)[0].trim();
-  if (beforeColon && beforeColon.length <= 48) return beforeColon;
+  if (!beforeColon) return s;
+  if (beforeColon.length <= 48) return beforeColon;
   const words = beforeColon.split(/\s+/);
-  return words.slice(0, 4).join(' ');
+  if (words.length <= 4) return beforeColon;
+
+  const trimmed = words.slice(0, 4);
+  const endedOnStop = isShortTitleStopWord(trimmed[trimmed.length - 1]);
+  while (trimmed.length > 1 && isShortTitleStopWord(trimmed[trimmed.length - 1])) {
+    trimmed.pop();
+  }
+  const contentCount = trimmed.filter((w) => !isShortTitleStopWord(w)).length;
+
+  // When trimming trailing articles/prepositions/conjunctions leaves a complete
+  // phrase (at least two content words, e.g. "Sounding Leads"), prefer it.
+  if (contentCount >= 2) {
+    return cleanShortTitleTail(trimmed.join(' '));
+  }
+
+  // Otherwise, if the 4-word cut ended on a stop-word (e.g. "On the Genealogy of ..."),
+  // extend forward to include the next content word while keeping the short title compact.
+  if (endedOnStop) {
+    const extended = words.slice(0, 4);
+    for (let i = 4; i < words.length && extended.length < 7; i++) {
+      extended.push(words[i]);
+      if (!isShortTitleStopWord(words[i])) {
+        const candidate = cleanShortTitleTail(extended.join(' '));
+        if (candidate.length <= 48) return candidate;
+        break;
+      }
+    }
+  }
+
+  return cleanShortTitleTail((contentCount >= 1 ? trimmed : words.slice(0, 4)).join(' '));
 }
 
 function hasVariable(item, name, ctx) {

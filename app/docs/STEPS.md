@@ -2,7 +2,7 @@
 
 Honest verification of all 83 steps in `app/docs/steps.json` against the running app on `origin/master` at `ead00e0d`.
 
-Summary at `ead00e0d`: **61 finished**, **4 finished except one item**, **18 not finished**.
+Summary at `ead00e0d` (updated for `agents 2` at `6386776c`): **62 finished**, **4 finished except one item**, **17 not finished**.
 
 | area | step | state | what is missing | checked by | commit |
 | --- | --- | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ Summary at `ead00e0d`: **61 finished**, **4 finished except one item**, **18 not
 | connections | 4. Learns from your answers | finished | — | import thread | `ead00e0d` |
 | connections | 5. Quality proven | finished | — | import thread | `ead00e0d` |
 | agents | 1. Conversations | finished | — | import thread | `ead00e0d` |
-| agents | 2. Answer or rearrange | not finished | Agent-decided routing and expanded arrange vocabulary are still in open PRs #184 and #203. | import thread | `ead00e0d` |
+| agents | 2. Answer or rearrange | finished | — | agents thread | `6386776c` |
 | agents | 3. Their own memory | finished | — | import thread | `ead00e0d` |
 | agents | 4. Tools for reading the archive | finished | — | import thread | `ead00e0d` |
 | agents | 5. Seeing what is sent | finished | — | import thread | `ead00e0d` |
