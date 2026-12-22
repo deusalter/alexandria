@@ -1,6 +1,6 @@
 /* The keyboard: it runs commands, then the keys the open place answers to. While you type, only keys held
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
-import { answerVerdict, askOpen, closeAsk } from './ask.js';
+import { askOpen, closeAsk } from './ask.js';
 import { commandFor, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
@@ -36,8 +36,8 @@ addEventListener('pointerdown', () => { since = 9; }, true);
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
   if (searching()) searchFor(false);
-  else if (closeGraphSelection()) return true;
   else if (askOpen()) closeAsk();
+  else if (closeGraphSelection()) return true;
   else if (!document.getElementById('hand').hidden) hand.toggle(false);
   else if (state.route.surface === 'settings') back();
   else return false;
@@ -57,7 +57,6 @@ document.addEventListener('keydown', e => {
   if (burst) return;
   if (name === 'Esc' && closeOne()) return; // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
-  if (/^(Shift )?[KCX]$/.test(name) && answerVerdict(e.key.toUpperCase())) { e.preventDefault(); return; }
   const c = commandFor(name) || (name.startsWith('Alt ') && commandFor(name.slice(4))) || (name.startsWith('Shift ') && commandFor(name.slice(6)));
   if (c) { e.preventDefault(); if (number) since = 0; if (c.slow && !held) later(c.run); else c.run(); return; }
   if (e.ctrlKey || e.metaKey) return;

@@ -46,8 +46,8 @@ try {
     body: JSON.stringify(MOCK_AGENTS),
   }));
 
-  // 1. Ask on selected text: sends agent/prompt/anchor, streamed answer appears, Keep pins in margin, archived summon persists across reload, Go to offers last answer
-  await runner.check('Ask: @ on selected text sends agent/prompt/anchor, streamed answer appears, Keep pins in margin, archived summon survives reload, Go to offers last answer', async () => {
+  // 1. Ask on selected text: sends agent/prompt/anchor, streamed answer appears and stays in the margin, archived summon persists across reload, Go to offers last answer
+  await runner.check('Ask: @ on selected text sends agent/prompt/anchor, streamed answer appears and stays in the margin, archived summon survives reload, Go to offers last answer', async () => {
     let capturedSummonBody = null;
     const summonRecord = {
       id: 's-walk-01',
@@ -92,12 +92,12 @@ try {
       // Select passage text before pressing @
       await selectSubstringInBlock(page, '.column [data-block]:nth-of-type(1)', 'mark cut into stone');
       await pressShortcut(page, '@', { waitGuard: true });
-      await page.waitForSelector('.margin.left .summon.composer .ask-input', { timeout: 5000 });
-      await page.waitForSelector('.summon.composer .ask-agents button[data-agent="codex"]:not([disabled])', { timeout: 5000 });
+      await page.waitForSelector('.margin.left .dl-line', { timeout: 5000 });
+      await page.waitForSelector('.dl-who button[data-agent="codex"]', { timeout: 5000 });
 
       // Choose Codex by clicking its button
-      await page.locator('.summon.composer .ask-agents button[data-agent="codex"]').click();
-      const askInput = page.locator('.summon.composer .ask-input');
+      await page.locator('.dl-who button[data-agent="codex"]').click();
+      const askInput = page.locator('.dl-line');
       await askInput.fill('@codex What is the stone mark for?');
       await askInput.press('Enter');
 
@@ -122,10 +122,10 @@ try {
         throw new Error(`Expected /api/summon anchor.textId "${ch1Id}", got ${JSON.stringify(capturedSummonBody.anchor)}`);
       }
 
-      // Keep with K
-      await pressShortcut(page, 'K', { waitGuard: true });
+      // Esc closes it, and it stays in the margin
+      await page.keyboard.press('Escape');
       await page.waitForFunction(
-        () => document.querySelector('.margin.left .summon.answer') === null &&
+        () => document.querySelector('.margin.left .dlg') === null &&
               document.querySelector('.margin.left')?.innerText.includes('fixed tidal datum'),
         undefined,
         { timeout: 6000 }
@@ -159,8 +159,8 @@ try {
     }
   });
 
-  // 2. Ask: Contest (C, with an objection) and Dismiss (X)
-  await runner.check('Ask: contest with objection (C) and dismiss (X)', async () => {
+  // 2. Ask: an objection is a reply
+  await runner.check('Ask: an objection goes on under the answer, in your own words', async () => {
     await page.route('**/api/summon', route => route.fulfill({
       status: 200,
       headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
@@ -172,9 +172,9 @@ try {
 
     try {
       await page.locator('#ask').click();
-      await page.waitForSelector('.summon.composer .ask-input', { timeout: 5000 });
-      await page.waitForSelector('.summon.composer .ask-agents button[data-agent="claude"]:not([disabled])', { timeout: 5000 });
-      const askInput = page.locator('.summon.composer .ask-input');
+      await page.waitForSelector('.dl-line', { timeout: 5000 });
+      await page.waitForSelector('.dl-who button[data-agent="claude"]', { timeout: 5000 });
+      const askInput = page.locator('.dl-line');
       await askInput.fill('@claude When did they work?');
       await askInput.press('Enter');
       await page.waitForFunction(
@@ -183,37 +183,14 @@ try {
         { timeout: 6000 }
       );
 
-      // Contest with C and enter an objection
-      await pressShortcut(page, 'C', { waitGuard: true });
-      const objInput = page.locator('.summon.answer .contest input');
-      await objInput.waitFor({ state: 'visible', timeout: 4000 });
-      await objInput.fill('No — the text says calm weather, not winter.');
-      await objInput.press('Enter');
+      await askInput.fill('No — the text says calm weather, not winter.');
+      await askInput.press('Enter');
       await page.waitForFunction(
-        () => document.querySelector('.summon.answer .contest')?.innerText.includes('calm weather, not winter'),
+        () => [...document.querySelectorAll('.dl-q')].at(-1)?.textContent === 'No — the text says calm weather, not winter.' && !document.querySelector('.dl-form').hidden,
         undefined,
-        { timeout: 4000 }
-      );
-
-      // Open another Ask and Dismiss with X
-      const answersBefore = await page.locator('.summon.answer').count();
-      await page.locator('#ask').click();
-      await page.waitForSelector('.summon.composer .ask-input', { timeout: 5000 });
-      const askInput2 = page.locator('.summon.composer .ask-input');
-      await askInput2.fill('@claude What about fog?');
-      await askInput2.press('Enter');
-      await page.waitForFunction(
-        (prev) => document.querySelectorAll('.summon.answer').length > prev &&
-          document.querySelectorAll('.summon.answer')[document.querySelectorAll('.summon.answer').length - 1]?.querySelector('.vb') !== null,
-        answersBefore,
         { timeout: 6000 }
       );
-      await pressShortcut(page, 'X', { waitGuard: true });
-      await page.waitForFunction(
-        (expected) => document.querySelectorAll('.summon.answer').length === expected,
-        answersBefore,
-        { timeout: 4000 }
-      );
+      await page.keyboard.press('Escape');
     } finally {
       await page.unroute('**/api/summon');
     }
@@ -231,8 +208,8 @@ try {
 
     try {
       await page.locator('#ask').click();
-      await page.waitForSelector('.summon.composer .ask-input', { timeout: 5000 });
-      const askInput = page.locator('.summon.composer .ask-input');
+      await page.waitForSelector('.dl-line', { timeout: 5000 });
+      const askInput = page.locator('.dl-line');
       await askInput.fill('@claude Explain this line.');
       await askInput.press('Enter');
 
@@ -248,7 +225,7 @@ try {
   });
 
   // 4. Ask: cancel while running
-  await runner.check('Ask: cancel while running aborts the request and closes the answer', async () => {
+  await runner.check('Ask: Stop while an answer comes aborts the request and gives the line back', async () => {
     let pendingRoute = null;
     let requestAborted = false;
     const onReqFailed = req => {
@@ -256,31 +233,22 @@ try {
     };
     page.on('requestfailed', onReqFailed);
 
-    // Hold /api/summon open indefinitely (never auto-abort) until Cancel aborts it or finally cleans up
+    // Hold /api/summon open indefinitely (never auto-abort) until Stop aborts it or finally cleans up
     await page.route('**/api/summon', route => {
       pendingRoute = route;
     });
 
     try {
-      const answersBefore = await page.locator('.summon.answer').count();
       await page.locator('#ask').click();
-      await page.waitForSelector('.summon.composer .ask-input', { timeout: 5000 });
-      const askInput = page.locator('.summon.composer .ask-input');
+      await page.waitForSelector('.dl-line', { timeout: 5000 });
+      const askInput = page.locator('.dl-line');
       await askInput.fill('@claude Explain the whole chapter.');
       await askInput.press('Enter');
 
-      const cancelBtn = page.locator('.summon.answer').getByRole('button', { name: /Cancel/i });
-      await cancelBtn.waitFor({ state: 'visible', timeout: 5000 });
-      await cancelBtn.click();
-
-      // Answer card must be removed and the in-flight request aborted while the stub is still held open
-      await page.waitForFunction(
-        (expected) => document.querySelectorAll('.summon.answer').length === expected &&
-          document.querySelector('.summon.answer .ans-cancel') === null,
-        answersBefore,
-        { timeout: 3000 }
-      );
-      await waitForCondition(() => requestAborted, 'Clicking Cancel did not abort the /api/summon request', 3000);
+      await page.locator('.dlg').getByRole('button', { name: 'Stop' }).click();
+      await page.waitForSelector('.dl-line', { timeout: 3000 });
+      await waitForCondition(() => requestAborted, 'Stop did not abort the /api/summon request', 3000);
+      await page.keyboard.press('Escape');
     } finally {
       page.off('requestfailed', onReqFailed);
       if (pendingRoute) {
@@ -342,9 +310,9 @@ try {
       const beforeLeading = await page.evaluate(() => document.documentElement.style.getPropertyValue('--leading'));
 
       await page.locator('#ask').click();
-      await page.waitForSelector('.summon.composer .ask-input', { timeout: 5000 });
-      await page.waitForSelector('.summon.composer .ask-agents button[data-agent="claude"]:not([disabled])', { timeout: 5000 });
-      const askInput = page.locator('.summon.composer .ask-input');
+      await page.waitForSelector('.dl-line', { timeout: 5000 });
+      await page.waitForSelector('.dl-who button[data-agent="claude"]', { timeout: 5000 });
+      const askInput = page.locator('.dl-line');
       await askInput.fill('@claude set this page for reading late at night');
       await askInput.press('Enter');
 

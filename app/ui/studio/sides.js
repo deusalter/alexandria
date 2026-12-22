@@ -31,7 +31,7 @@ export function makeSides(o) {
   const layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), body = h('div', { class: 'reading-body desk-sides' }, layer, tethers, left, col, right), furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }); o.page.prepend(furniture); view.scrollDOM.append(body);
   const P = { view, page: o.page, furniture, body, col, left, right, tethers, items: { left: [], right: [] }, progress: 0, title: '' };
   let mine = [], said = [], frame = 0, dead = false;
-  const at = (it) => ({ nodeType: 1, isConnected: true, getClientRects() { const r = view.coordsAtPos(Math.min(it.from, view.state.doc.length), 1); return r ? [new DOMRect(r.left, r.top, 1, r.bottom - r.top)] : []; } });
+  const at = (it) => ({ nodeType: 1, isConnected: true, closest: () => null, matches: () => false, getClientRects() { const r = view.coordsAtPos(Math.min(it.from, view.state.doc.length), 1); return r ? [new DOMRect(r.left, r.top, 1, r.bottom - r.top)] : []; } });
 
   // ---- yours ----
   function collect() {
@@ -96,9 +96,9 @@ export function makeSides(o) {
     for (const x of want) { const it = old.get(x.key); if (it) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
     mine = next; body.style.height = view.contentDOM.offsetHeight + 'px';
-    for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { const f = document.activeElement === it.words; (docked ? o.dock : right).append(it.el); it.el.style.top = ''; it.el.hidden = false; if (f) it.words.focus({ preventScroll: true }); } } o.dock.hidden = !o.dock.childElementCount;
-    const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left) it.el.remove(); it.on = show; }
-    const others = P.items.left.filter((it) => !said.includes(it) && it.el?.isConnected); for (const it of others) if (it.from == null) { it.from = P.asked ?? st.selection.main.head; it.anchor = at(it); } P.items.left = [...others, ...said.filter((it) => it.on)]; P.items.right = mine.filter((it) => it.el.parentNode === right);
+    for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { const f = document.activeElement === it.words; (docked ? o.dock : right).append(it.el); it.el.style.top = ''; it.el.hidden = false; if (f) it.words.focus({ preventScroll: true }); } } for (const it of P.items.left) if (it.el?.isConnected && talk(it) && narrow !== (it.el.parentNode === o.dock)) { const f = it.el.contains(document.activeElement) && document.activeElement; (narrow ? o.dock : left).append(it.el); it.el.style.top = ''; it.el.hidden = false; if (f) f.focus({ preventScroll: true }); } o.dock.hidden = !o.dock.childElementCount;
+    const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left && !talk(it)) it.el.remove(); it.on = show || talk(it); it.anchor = at(it); }
+    const others = P.items.left.filter((it) => !said.includes(it) && it.el?.isConnected); for (const it of others) { it.from ??= P.asked ?? st.selection.main.head; it.anchor = at(it); } P.items.left = [...others, ...said.filter((it) => it.on)]; P.items.right = mine.filter((it) => it.el.parentNode === right);
     if (narrow) tethers.replaceChildren(); else { layoutMargins(P); body.style.minHeight = ''; } P.onNotes?.();
     P.title = o.title?.() || ''; const sc = view.scrollDOM; P.progress = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight);
   }
@@ -108,10 +108,16 @@ export function makeSides(o) {
     if (u.docChanged || u.viewportChanged || u.geometryChanged) soon();
   }
   // What agents said, each beside the words it was about, wherever those are now.
+  // A conversation that is open stays open where it is, and one you have just closed stands there once.
+  const talk = (it) => it.el.classList.contains('dlg');
+  function where(n, quote) { const st = view.state, s = sectionOf(st, 'chapter', n); if (!s) return null; const re = quote && pattern(quote.slice(0, 200)), m = re && re.exec(bodyOf(st, s)); return m ? s.body + m.index : s.name; }
   function remarks() {
-    for (const it of said) it.el.remove(); const st = view.state;
-    said = (o.remarks?.() || []).flatMap((r) => { const s = sectionOf(st, 'chapter', r.n); if (!s) return []; let from = s.name; const re = r.quote && pattern(r.quote.slice(0, 200)); if (re) { const m = re.exec(bodyOf(st, s)); if (m) from = s.body + m.index; } const it = { ...r, from, kind: 'agent' }; it.anchor = at(it); return [it]; }); soon();
+    const all = o.remarks?.() || [], had = [...new Set([...said, ...P.items.left])], open = had.filter(talk), shown = new Set(open.map((it) => it.summons)), known = new Set(all.map((r) => r.id)); const stay = had.filter((it) => talk(it) || (!said.includes(it) && !known.has(it.summons)));
+    for (const it of had) if (!stay.includes(it)) it.el.remove();
+    said = all.flatMap((r) => { const from = shown.has(r.id) ? null : where(r.n, r.quote); if (from == null) return []; const it = { ...r, summons: r.id, from, kind: 'agent' }; it.anchor = at(it); return [it]; }); P.items.left = stay; soon();
   }
+  // The line a conversation is about, to stand beside it.
+  P.lineOf = ({ textId, quote } = {}) => { const from = where(Number(String(textId || '').split('/')[1]) || 1, quote); if (from == null) return null; P.asked = from; const n = view.domAtPos(from).node; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line') || col; };
 
   const focus = (it) => { it.open = true; place(); it.words.focus({ preventScroll: true }); };
   // A note to self where you are writing, or after the words chosen; a footnote the same way.

@@ -96,6 +96,12 @@ export const stuck = (message, again) => h('div', { class: 'page reading reader'
 // The keyboard is at the page when nothing else has it.
 const focusHere = it => { if (document.activeElement === document.body) it.reader?.ready?.then(() => { if (now === it && document.activeElement === document.body) it.reader.focus(); }); };
 
+/** A chapter that stands on the page, also one you have not read on to yet. */
+function pageOf(it, id) {
+  const flow = it.reader?.flow, P = flow?.pageOf(id) || null;
+  if (P) P.lay ||= () => flow.settle(P);
+  return P;
+}
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   if (now && !now.reader && now.arg === route.arg) { /* its chapters are on their way */ }
@@ -112,6 +118,8 @@ export function mount(main, route, shell) {
   return {
     arriving: it.arriving,
     get page() { return it.page; },
+    pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
+    pageOf: id => pageOf(it, id),
     key: e => (it.reader?.key ? it.reader.key(e) : false),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
