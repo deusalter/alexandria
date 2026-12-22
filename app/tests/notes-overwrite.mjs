@@ -480,7 +480,7 @@ try {
     await page.keyboard.press('End');
     await page.keyboard.type(' and in-app words');
     const companionCreated = await waitFor(async () => {
-      const files = await fs.readdir(path.join(tmpArchive, 'memory', 'notes', 'field'));
+      const files = (await fs.readdir(path.join(tmpArchive, 'memory', 'notes', 'field'))).filter((f) => f.endsWith('.md'));
       return files.length >= 2 ? files : null;
     }, 6000);
     assert.ok(companionCreated, 'Same-mtime external edit must trigger 409 and create a companion note beside it');
@@ -494,7 +494,7 @@ try {
   });
 } finally {
   if (browser) await browser.close().catch(() => {});
-  if (srv) await srv.close().catch(() => {});
+  if (srv) await Promise.race([srv.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
   await fs.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
 }
 
