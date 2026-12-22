@@ -17,9 +17,13 @@ export function sheet({ text, ctx, onChange, complete }) {
     after = [];
   const el = h('div', { class: 'sheet' });
   let told = src; // what onChange last heard
+  const words = () => {
+    const s = bare() ? open.was : src;
+    return crlf ? s.replaceAll('\n', '\r\n') : s;
+  };
   const change = () => {
     told = src;
-    onChange(crlf ? src.replaceAll('\n', '\r\n') : src);
+    onChange(words());
   };
   const remember = () => {
     if (before.at(-1) !== src) before.push(src);
@@ -375,10 +379,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     el,
     close,
     isOpen: () => !!open,
-    text: () => {
-      const s = bare() ? open.was : src;
-      return crlf ? s.replaceAll('\n', '\r\n') : s;
-    },
+    text: words,
     start() {
       const i = blocks.findIndex(b => b.kind !== 'front');
       if (i < 0) atEnd();
