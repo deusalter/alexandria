@@ -44,17 +44,17 @@ function ahead({ state: st, dispatch }) {
 }
 // Everything means this chapter first, and the whole manuscript when pressed again.
 function all({ state: st, dispatch }) {
-  const r = st.selection.main, s = section(st, indexAt(st, r.head)), whole = section(st, st.field(places).findIndex((e) => e.kind === 'chapter'));
-  const a = r.head >= s.name && r.head <= s.head && !(r.from === s.name && r.to === s.head) && s.head > s.name ? [s.name, s.head] : !(r.from === s.body && r.to === s.end) && s.end > s.body ? [s.body, s.end] : [whole.body, st.doc.length];
+  const r = st.selection.main, s = section(st, indexAt(st, r.head)); if (!s) return true; const whole = section(st, st.field(places).findIndex((e) => e.kind === 'chapter'));
+  const a = r.head >= s.name && r.head <= s.head && !(r.from === s.name && r.to === s.head) && s.head > s.name ? [s.name, s.head] : !(r.from === s.body && r.to === s.end) && s.end > s.body ? [s.body, s.end] : whole ? [whole.body, st.doc.length] : [s.name, s.head];
   dispatch(st.update({ selection: EditorSelection.range(a[0], a[1]), userEvent: 'select' })); return true;
 }
 // Italics and bold: on for the words chosen (or the word at the caret), off when they have it already.
 const emphasise = (n) => ({ state: st, dispatch }) => {
   const sign = '*'.repeat(n), want = n === 1 ? 'em' : 'strong', specs = []; let sel = null;
-  let { from, to } = st.selection.main; if (from === to) { const w = st.wordAt(from); if (w) ({ from, to } = w); else { dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
+  let { from, to } = st.selection.main; if (from === to) { const w = st.wordAt(from); if (w) ({ from, to } = w); else if (around(st, from).here.e) return true; else { dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
   for (const x of lines(st, from, to)) {
-    if (x.hidden || x.e || x.line.to < from || x.kind === 'blank') continue; let a = Math.max(from, x.line.from), b = Math.min(to, x.line.to); const t = (p) => st.doc.sliceString(p, p + 1);
-    while (a < b && t(a) === ' ') a++; while (b > a && t(b - 1) === ' ') b--; if (a === b) continue;
+    if (x.hidden || x.e || x.line.to < from || x.kind === 'blank' || x.kind === 'break') continue; let a = Math.max(from, x.line.from + (LEAD[x.kind]?.exec(x.line.text)?.[0].length || 0)), b = Math.min(to, x.line.to); const t = (p) => st.doc.sliceString(p, p + 1);
+    while (a < b && t(a) === ' ') a++; while (b > a && t(b - 1) === ' ') b--; if (a >= b) continue;
     const has = pieces(x.line.text, x.line.from).find((p) => (p.kind === want || p.kind === 'both') && p.from <= a && p.to >= b);
     if (has) specs.push({ from: has.from, to: has.from + n }, { from: has.to - n, to: has.to }); else { specs.push({ from: a, insert: sign }, { from: b, insert: sign }); sel ||= [a + n, b + n]; }
   }
@@ -67,7 +67,7 @@ export const curl = Facet.define({ combine: (v) => v[0] ?? true });
 const curly = EditorView.inputHandler.of((view, from, to, text) => {
   const st = view.state; if (!st.facet(curl) || view.composing || !['"', "'", '-'].includes(text)) return false;
   const before = st.doc.sliceString(Math.max(0, from - 1), from), open = (s) => (s.match(/“/g) || []).length > (s.match(/”/g) || []).length, closes = /[—–]/.test(before) && open(st.doc.sliceString(st.doc.lineAt(from).from, from)), opens = !closes && (!before || /[\s([{—–“‘\uE001]/.test(before) || (/[*_]/.test(before) && /(^|\s)$/.test(st.doc.sliceString(Math.max(0, from - 2), from - 1))));
-  if (text === '-') { if (before !== '-' || /^\s*-$/.test(st.doc.sliceString(st.doc.lineAt(from).from, from))) return false; }
+  if (text === '-') { const typed = st.doc.sliceString(st.doc.lineAt(from).from, from); if (before !== '-' || /^\s*-+$|<!-$|<!--(?!.*-->)/.test(typed)) return false; }   // a rule, or a note to self written by hand
   const now = text === '"' ? (opens ? '“' : '”') : text === "'" ? (opens ? '‘' : '’') : '—';
   view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
   view.dispatch({ changes: { from: text === '-' ? from - 1 : from, to: from + 1, insert: now }, selection: { anchor: (text === '-' ? from - 1 : from) + 1 }, userEvent: 'input.curl', annotations: isolateHistory.of('before'), scrollIntoView: true }); return true;

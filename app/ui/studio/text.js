@@ -9,6 +9,7 @@ const MARK = /^\uE000([\uE002\uE003])([\uE010-\uE019]+)\uE001/, MARKS = /\uE000[
 const LINES = /\r\n?|\n/;
 export const markOf = (kind, n) => OPEN + KIND[kind] + [...String(n)].map((d) => String.fromCharCode(DIGIT + +d)).join('') + CLOSE;
 export const unmarked = (s) => s.replace(MARKS, '');
+export const copied = (s) => unguard(unmarked(s));
 const readMark = (line) => { const m = MARK.exec(line); return m && { kind: m[1] === KIND.part ? 'part' : 'chapter', n: Number([...m[2]].map((c) => c.charCodeAt(0) - DIGIT).join('')), len: m[0].length }; };
 const oneLine = (s) => unmarked(String(s ?? '')).replace(/\s*(\r\n?|\n)\s*/g, ' ');
 // A line of somebody's text that happens to begin like a mark is told apart, and given back as it was.
@@ -74,7 +75,9 @@ function kept(tr) {
   });
   return out.length ? out : true;
 }
-// The caret never stands inside a mark, a name stays on one line, and no mark comes in with pasted text.
+// The caret never stands before a name or inside its mark, a name stays on one line, and no mark comes in with pasted text.
+const clear = (l, p) => { const e = l.findLast((x) => x.pos <= p); return e ? Math.max(p, e.pos + e.len) : p; };
+const cleared = (l, sel) => sel.ranges.every((r) => clear(l, r.anchor) === r.anchor && clear(l, r.head) === r.head) ? null : EditorSelection.create(sel.ranges.map((r) => EditorSelection.range(clear(l, r.anchor), clear(l, r.head))), sel.mainIndex);
 const tidy = EditorState.transactionFilter.of((tr) => {
   if (tr.annotation(structural)) return tr;
   const st = tr.startState;
@@ -82,20 +85,20 @@ const tidy = EditorState.transactionFilter.of((tr) => {
     const specs = []; let odd = false;
     tr.changes.iterChanges((from, to, _a, _b, ins) => {
       const e = section(st, indexAt(st, from)), named = e && from >= e.name && from <= e.head, was = ins.toString(), now = named ? oneLine(was) : unmarked(was);
-      odd ||= now !== was; specs.push({ from, to, insert: st.toText(now) });
+      const at = clear(st.field(places), from); odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
     });
     if (!odd) return tr;
     const changes = st.changes(specs); return { changes, selection: { anchor: changes.mapPos(st.selection.main.to, 1) }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
   }
-  if (!tr.selection) return tr;
-  const fix = (p) => { const e = st.field(places)[indexAt(st, p)]; return e && p < e.pos + e.len ? e.pos + e.len : p; }, sel = tr.selection;
-  if (sel.ranges.every((r) => fix(r.anchor) === r.anchor && fix(r.head) === r.head)) return tr;
-  return [tr, { selection: EditorSelection.create(sel.ranges.map((r) => EditorSelection.range(fix(r.anchor), fix(r.head))), sel.mainIndex), sequential: true }];
+  const right = tr.selection && cleared(st.field(places), tr.selection); return right ? [tr, { selection: right, sequential: true }] : tr;
 });
 export const manuscript = [places, EditorState.changeFilter.of(kept), tidy];
 
 // ---- moving things about: each returns a transaction, or null when there is nothing to do ----
-const change = (changes, more) => ({ changes, annotations: structural.of(true), userEvent: 'structure', ...more });
+function change(state, changes, more) {
+  const spec = { changes, annotations: structural.of(true), userEvent: 'structure', ...more }, tr = state.update(spec), right = cleared(tr.state.field(places), tr.state.selection);
+  return right ? { ...spec, selection: right } : spec;
+}
 // How many entries go with this one: a part takes its chapters along.
 export function reach(state, i) { const l = state.field(places); let k = i + 1; if (l[i]?.kind === 'part') while (k < l.length && l[k].kind === 'chapter') k++; return k - i; }
 export function move(state, i, to) {
@@ -103,28 +106,29 @@ export function move(state, i, to) {
   const from = l[i].pos, last = i + k >= l.length, end = last ? len : l[i + k].pos - 1, words = state.doc.slice(from, end), nl = Text.of(['', '']);
   const out = last ? { from: from - 1, to: len } : { from, to: end + 1 };
   const into = to < l.length ? { from: l[to].pos, insert: words.append(nl) } : { from: len, insert: nl.append(words) };
-  const tr = state.update(change([out, into])); const at = tr.changes.mapPos(into.from, -1) + (to < l.length ? 0 : 1);
-  return change([out, into], { selection: { anchor: at + l[i].len }, scrollIntoView: true });
+  const tr = state.update(change(state, [out, into])); const at = tr.changes.mapPos(into.from, -1) + (to < l.length ? 0 : 1);
+  return change(state, [out, into], { selection: { anchor: at + l[i].len }, scrollIntoView: true });
 }
 export function add(state, after, kind, n, title = '') {
-  const s = section(state, after), mark = markOf(kind, n), insert = (s ? '\n' : '') + mark + oneLine(title) + (kind === 'chapter' ? '\n' : ''), at = s ? s.end : 0;
-  return change({ from: at, insert }, { selection: { anchor: at + (s ? 1 : 0) + mark.length + oneLine(title).length }, scrollIntoView: true });
+  const s = section(state, after), mark = markOf(kind, n), insert = (s ? '\n' : '') + mark + oneLine(title) + (kind === 'chapter' ? '\n' : '') + (!s && state.doc.length ? '\n' : ''), at = s ? s.end : 0;
+  return change(state, { from: at, insert }, { selection: { anchor: at + (s ? 1 : 0) + mark.length + oneLine(title).length }, scrollIntoView: true });
 }
-// A part goes and its chapters stay. The last chapter cannot go.
+// A part goes and its chapters stay. The last chapter cannot go. A caret that was in it goes on to what follows, or to the end of what is before.
 export function remove(state, i) {
   const l = state.field(places), s = section(state, i); if (!s || (s.kind === 'chapter' && l.filter((e) => e.kind === 'chapter').length < 2)) return null;
-  return change(i + 1 < l.length ? { from: s.pos, to: l[i + 1].pos } : { from: s.pos - 1, to: state.doc.length });
+  const next = section(state, i + 1), head = state.selection.main.head, inside = head >= s.pos && head <= s.end, from = next ? s.pos : Math.max(0, s.pos - 1);
+  return change(state, { from, to: next ? next.pos : state.doc.length }, inside && { selection: { anchor: next ? from + (next.kind === 'chapter' ? next.body : next.name) - next.pos : from } });
 }
 // The words after the caret become a chapter of their own.
 export function split(state, n, pos = state.selection.main.head) {
   const s = section(state, indexAt(state, pos)); if (!s || s.kind !== 'chapter' || pos < s.body) return null;
   let a = pos, b = pos; const ch = (p) => state.doc.sliceString(p, p + 1); while (a > s.body && ch(a - 1) === '\n') a--; while (b < s.end && ch(b) === '\n') b++;
-  const mark = markOf('chapter', n); return change({ from: a, to: b, insert: '\n' + mark + '\n' }, { selection: { anchor: a + 1 + mark.length }, scrollIntoView: true });
+  const mark = markOf('chapter', n); return change(state, { from: a, to: b, insert: '\n' + mark + '\n' }, { selection: { anchor: a + 1 + mark.length }, scrollIntoView: true });
 }
 // A chapter runs on from the one before it: only its name goes.
 export function joinUp(state, i) {
   const s = section(state, i), before = i > 0 && section(state, i - 1); if (!s || s.kind !== 'chapter' || !before || before.kind !== 'chapter') return null;
-  const gap = before.body === before.end || s.body === s.end ? '' : '\n\n'; return change({ from: before.end, to: s.body, insert: gap }, { selection: { anchor: before.end + gap.length }, scrollIntoView: true });
+  const gap = before.body === before.end || s.body === s.end ? '' : '\n\n'; return change(state, { from: before.end, to: s.body, insert: gap }, { selection: { anchor: before.end + gap.length }, scrollIntoView: true });
 }
 export function rename(state, i, title) { const s = section(state, i); return s && { changes: { from: s.name, to: s.head, insert: oneLine(title) }, userEvent: 'input.name' }; }
 
@@ -133,22 +137,22 @@ export function rename(state, i, title) { const s = section(state, i); return s 
 export function rewrite(state, i, text) {
   const s = section(state, i); if (!s || s.kind !== 'chapter') return null; const now = guard(text).replace(/\r\n?/g, '\n'), was = state.doc.sliceString(s.body, s.end, '\n'); if (now === was) return null;
   let a = 0, b = 0; const most = Math.min(now.length, was.length); while (a < most && now[a] === was[a]) a++; while (b < most - a && now.at(-1 - b) === was.at(-1 - b)) b++;
-  return change({ from: s.body + a, to: s.end - b, insert: state.toText(now.slice(a, now.length - b)) });
+  return change(state, { from: s.body + a, to: s.end - b, insert: state.toText(now.slice(a, now.length - b)) });
 }
 // One chapter as it was, name and words, in one change. If it is gone it stands again after the first of the chapters in
 // "after" that is still here (nearest first), or at the end.
 export function putBack(state, { n, title, text, after = [] }) {
   const s = sectionOf(state, 'chapter', n), l = state.field(places), words = guard(text).replace(/\r\n?/g, '\n');
-  if (s) { const t = rewrite(state, s.i, text); return change([{ from: s.name, to: s.head, insert: oneLine(title) }, ...(t ? [t.changes] : [])]); }
+  if (s) { const t = rewrite(state, s.i, text); return change(state, [{ from: s.name, to: s.head, insert: oneLine(title) }, ...(t ? [t.changes] : [])]); }
   const before = after.map((k) => l.findIndex((e) => e.kind === 'chapter' && e.n === k)).find((i) => i >= 0), i = before ?? (after.length ? l.length - 1 : Math.max(0, l.findIndex((e) => e.kind === 'chapter') - 1));
-  const first = !after.length && l[0]?.kind === 'chapter', mark = markOf('chapter', n) + oneLine(title) + '\n' + words; if (first) return change({ from: 0, insert: state.toText(mark + '\n') });
-  return change({ from: section(state, i).end, insert: state.toText('\n' + mark) });
+  const first = !after.length && l[0]?.kind === 'chapter', mark = markOf('chapter', n) + oneLine(title) + '\n' + words; if (first) return change(state, { from: 0, insert: state.toText(mark + '\n') });
+  return change(state, { from: section(state, i).end, insert: state.toText('\n' + mark) });
 }
-// The whole manuscript in another order or with other words. The caret keeps its chapter.
+// The whole manuscript in another order or with other words. The caret keeps its chapter, or goes to the one that stands there now.
 export function replace(state, order, texts) {
-  const doc = join(order, texts), head = state.selection.main.head, s = section(state, indexAt(state, head)); let anchor = 0;
-  if (s) { const at = doc.toString().indexOf(markOf(s.kind, s.n)); if (at >= 0) anchor = Math.min(doc.length, at + head - s.pos); }
-  return change({ from: 0, to: state.doc.length, insert: doc }, { selection: { anchor } });
+  const doc = join(order, texts), head = state.selection.main.head, s = section(state, indexAt(state, head)), now = EditorState.create({ doc, extensions: places }), t = s && (sectionOf(now, s.kind, s.n) || section(now, Math.min(s.i, now.field(places).length - 1)));
+  const anchor = !t ? 0 : t.kind !== s.kind || t.n !== s.n ? t.body : head >= s.body && t.kind === 'chapter' ? Math.min(t.end, t.body + head - s.body) : Math.min(t.head, t.name + head - s.name);
+  return change(state, { from: 0, to: state.doc.length, insert: doc }, { selection: { anchor } });
 }
 // The archive's way of writing the structure, read back.
 export const entries = (order) => order.map((e) => e.n == null ? { kind: 'part', n: e.part, title: e.title || '' } : { kind: 'chapter', n: e.n, title: e.title || '' });
@@ -167,5 +171,5 @@ export function scenes(state, s) {
 export function moveScene(state, s, i, to) {
   const l = scenes(state, s); if (!l[i] || to < 0 || to >= l.length || to === i) return null; const order = l.map((_, k) => k); order.splice(to, 0, order.splice(i, 1)[0]);
   const changes = order.flatMap((k, at) => k === at ? [] : [{ from: l[at].from, to: l[at].to, insert: state.doc.slice(l[k].from, l[k].to) }]); let anchor = l[0].from;
-  for (let at = 0; at < to; at++) anchor = anchor + (l[order[at]].to - l[order[at]].from) + (l[at + 1].from - l[at].to); return change(changes, { selection: { anchor }, scrollIntoView: true });
+  for (let at = 0; at < to; at++) anchor = anchor + (l[order[at]].to - l[order[at]].from) + (l[at + 1].from - l[at].to); return change(state, changes, { selection: { anchor }, scrollIntoView: true });
 }
