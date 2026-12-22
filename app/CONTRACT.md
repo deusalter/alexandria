@@ -166,7 +166,12 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/scholar/import`, `GET /api/scholar/export` | `{ content, format?, onDuplicate? }` or `{ dirPath }` or raw Zotero ZIP / `?format=bibtex|ris|csl-json&download=1` | `{ format, imported, skipped, errors, warnings }` / exported bibliography |
 | `GET /POST /api/scholar/styles`, `DELETE /api/scholar/styles/:id`, `POST /api/scholar/citations/render` | CSL XML / `{ markdown, style?, manuscriptId?, chapterId?, firstNote? }` | `{ styles }` / `{ style }` / live citations (`start`, `end`, `label`, `noteText`, `runs`), `notes`, `bibliography`, `missing` |
 | `POST /api/scholar/quotations/copy`, `GET /DELETE /api/scholar/quotations/:id`, `GET /api/scholar/quotations/resolve`, `POST /api/scholar/quotations/verify` | `{ workId, textId?, blockId, start?, end?, page?, quote?, style? }` / `{ markdown?, manuscriptId?, chapterId? }` | `{ quotation, citation, marker, markdown, html }` / target with `route: "#reader/<textId>?at=<blockId>"` / mismatch report |
-| `GET /POST /PATCH /DELETE /api/scholar/projects` & `/api/scholar/projects/:projectId/notes` | project & note JSON (`question`/`claim`/`evidence`, passage `links`, `tags`, `body`) | Plain-file projects and Markdown notes with lossless front-matter patching |
+| `GET /POST /PATCH /DELETE /api/scholar/projects` & `/api/scholar/projects/:projectId/notes` | project & note JSON (`question`/`claim`/`evidence`, passage `links`, `tags`, `body`, optional `proposedBy`) | Plain-file projects and Markdown notes with lossless front-matter patching |
+| `GET /api/scholar/projects/:projectId/table` | `?style=` | Reading table projected from the project's plain-file notes (one store, no copy): `{ project, style, rows, columns, cells, bibliography }` (see Reading Table below) |
+| `POST /api/scholar/projects/:projectId/table/sources`, `DELETE .../sources/:rowKey` | `{ sourceId?, workId? }` | Pins or unpins a source/book row in `project.json` `tableSources` without deleting notes |
+| `POST /api/scholar/projects/:projectId/table/cells`, `POST .../cells/:noteId/keep`, `DELETE .../checks` | passage & question JSON / `?rowKey=&questionId=` | Verifies verbatim passage against disk and saves an evidence note (`201 { note, entry }`) / keeps an agent-proposed cell (`status: 'verified'`) / clears a signed empty check |
+| `POST /api/scholar/projects/:projectId/table/propose/preview`, `POST .../propose`, `POST .../propose/:runId/stop` | `{ agent, cells: [{ rowKey, questionId }], confirm? }` | Previews exact outbound disclosure (`{ allowed, cells, excluded, totalChars, estimatedTokens }`) / streams verified proposals (`text/event-stream` or JSON with `?stream=0`, saving each cell atomically and signing honest empty checks) / stops an active run while keeping what arrived |
+| `GET /api/scholar/projects/:projectId/table/export` | `?format=docx\|csv&style=&includeProposed=0\|1` | Downloads a landscape Word table (repeating heading row, short citations with pages, bibliography beneath) or formula-guarded RFC 4180 CSV |
 | `GET /api/scholar/lookup/info`, `POST /api/scholar/lookup` | `?doi=` or `?isbn=` / `{ doi?, isbn?, confirm: true, save? }` | Offline service disclosure (`Crossref` / `Open Library`) / opt-in CSL-JSON lookup (400 unless `confirm: true`) |
 | `GET /api/discoveries` | `?status=&q=&limit=&cursor=` | `{ items, nextCursor, total, counts: { new, kept, contested, dismissed } }` backed by plain `discoveries/d-*.json` files and rebuildable `.alexandria/discoveries-index.json` |
 | `GET /api/discoveries/settings`, `PUT /api/discoveries/settings` | `{ mode?: 'off'\|'ask'\|'daily', perDay?, ceiling?, agent?, respectBattery?, idleSeconds?, localEmbeddings? }` | Current discovery limits, `usedToday`, `remainingToday`, `foundToday`, `supportedAgents`, `pausedReason`, `onBattery`, and `busy` (strictly `mode: 'off'` by default) |
@@ -176,6 +181,49 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, alreadyLinked?, ceilingReached?, modeOff?, localOnly? }` (passages under `note:` / `note-folder:` exclusions are never sent to any agent, nor their title or folder) |
 | `GET /api/discoveries/:id`, `DELETE /api/discoveries/:id` | | Read one discovery (`{ discovery }`) or move it to `trash/discoveries/` (`{ ok, id, trashedTo }`) |
 | `POST /api/discoveries/:id/verdict`, `POST /api/discoveries/:id/answer` | `{ verdict: 'kept'\|'contested'\|'dismissed'\|'new', reason?, answer?, agent? }` / `{ agent?, reason? }` | Saves your verdict and verbatim reason, updates preference learning (undone cleanly by `'new'`), and optionally asks the agent to answer a contested discovery (`answers[]`) |
+
+## Reading table (`/api/scholar/projects/:projectId/table`)
+
+Sources stand against your project's questions in one table projected directly from `scholar/projects/<id>/notes/*.md` and `project.json` (`tableSources`, `tableChecks`)—one store, zero duplicate copies.
+
+- **`GET /api/scholar/projects/:projectId/table?style=`** — Example answer:
+  ```json
+  {
+    "project": { "id": "proj-on-memory", "title": "On Memory", "description": "", "manuscriptId": "ms-essay" },
+    "style": "chicago-note-bibliography",
+    "rows": [{ "rowKey": "plato-phaedrus", "sourceId": "plato-phaedrus", "workId": "w-phaedrus", "title": "Phaedrus", "author": "Plato", "year": "2011", "shortCitation": "Plato, Phaedrus", "readable": true, "pinned": true }],
+    "columns": [{ "questionId": "rn-001", "title": "Did they fear writing?", "status": "open", "claims": [{ "id": "rn-002", "title": "Writing weakens memory.", "status": "draft" }] }],
+    "cells": {
+      "plato-phaedrus::rn-001": {
+        "rowKey": "plato-phaedrus",
+        "questionId": "rn-001",
+        "entries": [{ "noteId": "rn-003", "title": "Thamus warns Theuth", "body": "", "status": "verified", "proposedBy": null, "claimId": "rn-002", "relation": "supports", "quote": "this discovery of yours will create forgetfulness", "workId": "w-phaedrus", "sourceId": "plato-phaedrus", "textId": "t-phaedrus-2", "blockId": "t-phaedrus-2:358", "start": 102, "end": 152, "page": "275a", "shortCitation": "Plato, Phaedrus, 275a", "shortCitationRuns": [{ "text": "Plato, " }, { "text": "Phaedrus", "italic": true }, { "text": ", 275a" }], "updated": "2026-12-22T12:00:00.000Z" }],
+        "notFound": null
+      }
+    },
+    "bibliography": [{ "id": "plato-phaedrus", "text": "Plato. Phaedrus...", "html": "Plato. <i>Phaedrus</i>...", "runs": [{ "text": "Plato. " }, { "text": "Phaedrus", "italic": true }] }]
+  }
+  ```
+- **`POST /api/scholar/projects/:projectId/table/sources`** (`{ sourceId?, workId? }`) — Example answer:
+  `{ "row": { "rowKey": "plato-phaedrus", "sourceId": "plato-phaedrus", "workId": "w-phaedrus", "title": "Phaedrus", "author": "Plato", "year": "2011", "shortCitation": "Plato, Phaedrus", "readable": true, "pinned": true }, "tableSources": ["plato-phaedrus"] }`
+- **`DELETE /api/scholar/projects/:projectId/table/sources/:rowKey`** — Example answer:
+  `{ "ok": true, "rowKey": "plato-phaedrus", "tableSources": [] }`
+- **`POST /api/scholar/projects/:projectId/table/cells`** (`{ rowKey?, sourceId?, workId?, questionId, claimId?, textId?, blockId?, start?, end?, quote?, page?, title?, body?, relation? }`) — Example answer (`201`):
+  `{ "note": { "id": "rn-003", "kind": "evidence", "status": "verified", "proposedBy": null, "parentId": "rn-001", "links": [{ "ref": "rn-001", "relation": "supports", "sourceId": "plato-phaedrus", "workId": "w-phaedrus", "textId": "t-phaedrus-2", "blockId": "t-phaedrus-2:358", "start": 102, "end": 152, "page": "275a", "quote": "this discovery of yours will create forgetfulness" }] }, "entry": { "noteId": "rn-003", "shortCitation": "Plato, Phaedrus, 275a", "status": "verified" } }`
+- **`POST /api/scholar/projects/:projectId/table/cells/:noteId/keep`** — Example answer:
+  `{ "note": { "id": "rn-004", "kind": "evidence", "status": "verified", "proposedBy": "claude", "title": "Memory aid" } }`
+- **`DELETE /api/scholar/projects/:projectId/table/checks?rowKey=&questionId=`** — Example answer:
+  `{ "ok": true, "rowKey": "plato-phaedrus", "questionId": "rn-001" }`
+- **`POST /api/scholar/projects/:projectId/table/propose/preview`** (`{ agent, cells: [{ rowKey, questionId }] }`) — Example answer:
+  `{ "allowed": true, "blockedReason": null, "agent": "claude", "agentName": "Claude", "cellCount": 1, "allowedCount": 1, "cells": [{ "rowKey": "plato-phaedrus", "questionId": "rn-001", "sourceTitle": "Phaedrus", "questionTitle": "Did they fear writing?", "allowed": true, "blockedReason": null, "excerptCount": 1, "promptChars": 920, "willSend": [{ "ref": "t-phaedrus-2:358", "workId": "w-phaedrus", "kind": "passage", "id": "t-phaedrus-2:358", "title": "Phaedrus (275a)", "text": "For this discovery of yours...", "chars": 120 }, { "ref": "rn-001", "kind": "question", "id": "rn-001", "title": "Did they fear writing?", "text": "Did they fear writing?", "chars": 22 }, { "ref": "rn-002", "kind": "claim", "id": "rn-002", "title": "Writing weakens memory.", "text": "Writing weakens memory.", "chars": 23 }] }], "excluded": [], "totalChars": 920, "estimatedTokens": 230 }`
+- **`POST /api/scholar/projects/:projectId/table/propose`** (`{ agent, cells: [{ rowKey, questionId }], confirm: true }`) — Streams SSE (`started`, `cell`, `done`, `error`; or JSON with `?stream=0`). Example `cell` events:
+  `{ "runId": "tbl-m1a2b3-c4d5e6", "rowKey": "plato-phaedrus", "questionId": "rn-001", "status": "proposed", "agent": "claude", "note": { "id": "rn-004", "status": "proposed", "proposedBy": "claude" } }`
+  or when nothing is found (cell stays empty, signed):
+  `{ "runId": "tbl-m1a2b3-c4d5e6", "rowKey": "plato-phaedrus", "questionId": "rn-002", "status": "none", "agent": "claude", "notFound": { "rowKey": "plato-phaedrus", "questionId": "rn-002", "agent": "claude", "agentName": "Claude", "reason": "The dialogue does not discuss printing presses.", "checkedAt": "2026-12-22T12:01:00.000Z" } }`
+- **`POST /api/scholar/projects/:projectId/table/propose/:runId/stop`** — Example answer:
+  `{ "ok": true, "runId": "tbl-m1a2b3-c4d5e6", "stopped": true }`
+- **`GET /api/scholar/projects/:projectId/table/export?format=docx|csv&style=&includeProposed=0|1`** — Example response:
+  Binary attachment (`application/vnd.openxmlformats-officedocument.wordprocessingml.document` landscape `.docx` with repeating heading row, short citations + pages, and bibliography beneath; or `text/csv; charset=utf-8` with UTF-8 BOM and `'`-prefixed formula guard on cells starting with `=`, `+`, `-`, `@`, tab, or CR).
 
 ## Rules both sides keep
 

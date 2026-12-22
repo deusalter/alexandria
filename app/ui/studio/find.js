@@ -2,6 +2,7 @@
 // them can be left out, and one undo takes all of them back.
 import { StateEffect, StateField, RangeSetBuilder } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView } from '../vendor/codemirror/view.js';
+import { keyLabel } from '../js/commands.js';
 import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
 import { indexAt, section, sections } from './text.js';
@@ -36,7 +37,7 @@ export function makeFind(o) {
   const input = (name, more) => h('input', { type: 'text', class: 'pp-find', 'aria-label': name, placeholder: name, autocomplete: 'off', spellcheck: 'false', ...more });
   const field = input('Find', { role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'find-list' }), into = input('Replace with'), count = h('span', { class: 'pp-count', role: 'status' });
   const flip = (word, name, get, set) => { const b = h('button', { type: 'button', 'aria-pressed': 'false', title: name, onclick: () => { set(!get()); b.setAttribute('aria-pressed', String(get())); look(); field.focus(); } }, word); return b; };
-  const kinds = h('div', { class: 'pp-tabs pp-kinds' }, flip('Exactly', 'As typed: capitals and accents too', () => exact, (v) => { exact = v; }), flip('Whole words', 'Not inside longer words', () => whole, (v) => { whole = v; }), h('button', { type: 'button', class: 'pp-swap', title: 'Ctrl H', onclick: () => swap() }, 'Replace'));
+  const kinds = h('div', { class: 'pp-tabs pp-kinds' }, flip('Exactly', 'As typed: capitals and accents too', () => exact, (v) => { exact = v; }), flip('Whole words', 'Not inside longer words', () => whole, (v) => { whole = v; }), h('button', { type: 'button', class: 'pp-swap', title: keyLabel('Ctrl H'), onclick: () => swap() }, 'Replace'));
   const list = h('div', { class: 'pp-list', id: 'find-list', role: 'listbox', tabindex: '-1' }), all = h('button', { type: 'button', class: 'pp-do', onclick: () => make() }), act = h('div', { class: 'pp-foot', hidden: true }, all), second = h('div', { class: 'pp-top pp-second', hidden: true }, into);
   const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Find', hidden: true }, h('div', { class: 'pp-top' }, field, count), second, kinds, list, act); o.host.append(el);
 

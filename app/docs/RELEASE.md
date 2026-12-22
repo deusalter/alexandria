@@ -28,14 +28,21 @@ git push origin v0.1.0
 Builds are not code-signed yet.
 
 - **Windows:** Windows SmartScreen shows *"Windows protected your PC"*. Click **More info → Run anyway**.
-- **macOS:** Gatekeeper shows *"Alexandria cannot be opened because the developer cannot be verified"* (or on Apple silicon, *"Alexandria is damaged and can't be opened"*). Open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/Alexandria.app`.
+- **macOS (Sequoia 15 / Sonoma 14 and current macOS):**
+  1. Open the `.dmg` for your Mac (`arm64` for Apple silicon M1–M4, `x64` for Intel) and drag **Alexandria** into **Applications**.
+  2. Double-click **Alexandria** once. Gatekeeper blocks the first launch with *"Alexandria was not opened"* / *"Apple could not verify Alexandria is free of malware"*. Click **Done**.
+  3. Open **System Settings → Privacy & Security**, scroll down to the **Security** section, click **Open Anyway** beside Alexandria, and confirm with your Mac password or Touch ID. You only have to do this once per version.
+  4. If macOS instead reports *"Alexandria is damaged and can't be opened"* (common for unsigned ad-hoc Apple silicon bundles with the download quarantine attribute), clear the quarantine flag once in Terminal and then open the app normally:
+     ```
+     xattr -cr /Applications/Alexandria.app
+     ```
 
 ## Adding code signing and notarisation later
 
 The release workflow already reads these optional GitHub Actions secrets when present:
 
 - **Windows** (OV/EV certificate or Azure Trusted Signing, ~$200–400/yr): set `WIN_CSC_LINK` (base64-encoded `.pfx`) and `WIN_CSC_KEY_PASSWORD`.
-- **macOS** (Apple Developer Program, $99/yr + Developer ID Application certificate): set `MAC_CSC_LINK` (base64-encoded `.p12`), `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`.
+- **macOS** (Apple Developer Program, $99/yr + a **Developer ID Application** certificate exported as `.p12`, plus an App-Specific Password from appleid.apple.com): set `MAC_CSC_LINK` (base64-encoded `.p12`), `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. With these set, `.github/workflows/release.yml` signs both Apple silicon and Intel builds and notarises them with Apple so Gatekeeper opens them without warnings.
 
 ## Checking for new versions
 

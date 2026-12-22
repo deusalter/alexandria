@@ -58,6 +58,53 @@ html.desktop-focus-mode #main { top: 0 !important; }
 html.desktop-focus-mode[data-surface="graph"] .graph-bar { display: none !important; }
 `;
 
+const MAC_CHROME_CSS = `
+html.desktop-mac #head {
+  -webkit-app-region: drag;
+  padding-left: max(var(--edge), 112px);
+}
+html.desktop-mac #back {
+  left: calc(max(var(--edge), 112px) - 36px);
+  width: 32px;
+}
+html.desktop-mac #skip {
+  left: max(var(--edge), 112px);
+}
+html.desktop-mac #head a,
+html.desktop-mac #head button,
+html.desktop-mac #head input,
+html.desktop-mac #head [role="button"],
+html.desktop-mac #head [tabindex] {
+  -webkit-app-region: no-drag;
+}
+html.desktop-mac body.graph-wide #head,
+html.desktop-mac.desktop-focus-mode #head {
+  -webkit-app-region: no-drag;
+}
+html.desktop-mac #finder,
+html.desktop-mac #finder .fi-field,
+html.desktop-mac #finder .fi-field input {
+  -webkit-app-region: no-drag;
+}
+html.desktop-mac #finder .fi-field {
+  margin-left: max(var(--edge), 104px);
+}
+html.desktop-mac.desktop-fullscreen #head {
+  -webkit-app-region: no-drag;
+  padding-left: var(--edge);
+}
+html.desktop-mac.desktop-fullscreen #back {
+  left: 0;
+  width: var(--edge);
+}
+html.desktop-mac.desktop-fullscreen #skip {
+  left: var(--edge);
+}
+html.desktop-mac.desktop-fullscreen #finder .fi-field {
+  margin-left: var(--edge);
+}
+`;
+
 function parseDesktopArgs(argv, env = process.env) {
   let archiveDir =
     typeof env.ALEXANDRIA_ARCHIVE === 'string' && env.ALEXANDRIA_ARCHIVE.trim()
@@ -440,6 +487,7 @@ async function openSetupWindow({ canCancel = false } = {}) {
     minHeight: 480,
     title: canCancel ? 'Switch Archive — Alexandria' : 'Alexandria',
     ...(appIcon ? { icon: appIcon } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } } : {}),
     backgroundColor: currentLight === 'night' ? '#100C0A' : '#F3EDDD',
     show: false,
     webPreferences: getSecureWebPreferences(WELCOME_PRELOAD_PATH),
@@ -807,6 +855,7 @@ function rebuildMenu() {
       goBack: () => runPageCommand('back', { action: 'go-back' }),
       goForward: () => sendMenuAction({ action: 'go-forward' }),
       openGoto: () => runPageCommand('search', { action: 'open-goto' }),
+      openSettings: () => runPageCommand('settings', { action: 'open-settings' }),
       openHelp: () => runPageCommand('keys', { action: 'open-help' }),
       navigate: (hash) => {
         const map = {
@@ -1268,14 +1317,19 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     minHeight: MIN_WINDOW_HEIGHT,
     title: formatWindowTitle(serverInfo.archiveDir, getDefaultDocumentsArchive()),
     ...(appIcon ? { icon: appIcon } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4',
     show: false,
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
   });
 
-  // Inject focus-mode CSS cleanly without modifying app/ui/ files.
+  // Inject focus-mode and macOS traffic-light bar CSS cleanly without modifying app/ui/ files.
   win.webContents.on('did-finish-load', () => {
     void win.webContents.insertCSS(FOCUS_MODE_CSS).catch(() => {});
+    if (process.platform === 'darwin') {
+      void win.webContents.insertCSS(MAC_CHROME_CSS).catch(() => {});
+      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() });
+    }
     if (focusMode) {
       sendMenuAction({ action: 'focus-mode-changed', active: true });
     }
@@ -1335,8 +1389,13 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     Menu.buildFromTemplate(items).popup({ window: win });
   });
 
-  // Ensure leaving fullscreen always restores chrome cleanly.
+  // Keep macOS bar padding and focus chrome in sync with native full screen.
+  win.on('enter-full-screen', () => {
+    sendMenuAction({ action: 'fullscreen-changed', active: true });
+  });
+
   win.on('leave-full-screen', () => {
+    sendMenuAction({ action: 'fullscreen-changed', active: false });
     if (focusMode) {
       focusMode = false;
       sendMenuAction({ action: 'focus-mode-changed', active: false });
