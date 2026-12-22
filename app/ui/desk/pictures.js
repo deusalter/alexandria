@@ -69,7 +69,7 @@ export function makePictures(room) {
   async function learn(doc) { let any = false; for (const l of doc.iterLines()) if ((any = !!pictureIn(l))) break; if (!any) return; const r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures`).then((x) => x.json()).catch(() => null); for (const x of r?.pictures || []) sizes.set(x.name, [x.width, x.height]); }
   // The picture as it stands in the page. Its size is known before it is there, so the lines under it do not move.
   function draw(name, view) {
-    const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name); if (size && !img.src) img.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${size[0]}" height="${size[1]}"/>`)}`;
+    const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name); if (size) { img.style.setProperty('--w', size[0]); img.style.setProperty('--h', size[1]); img.classList.add('sized'); }
     img.addEventListener('load', () => { if (!sizes.has(name)) sizes.set(name, [img.naturalWidth, img.naturalHeight]); if (!dead) view.requestMeasure(); });
     img.addEventListener('error', () => { box.classList.add('gone'); box.replaceChildren(name + ' is missing'); if (!dead) view.requestMeasure(); }, { once: true });
     box.append(img); return box;

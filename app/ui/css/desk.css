@@ -14,7 +14,7 @@
 
 /* A picture as it will stand in print, and its caption, written in place. */
 .writing-page .ed-picture { text-align: center; text-indent: 0; text-wrap: balance; font-size: .88em; line-height: 1.45; padding: var(--line) calc(6px + 1.5em); }
-.writing-page .ed-plate { display: block; margin: 0 -1.5em .7em; cursor: default; } .writing-page .ed-plate img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(var(--measure) * 1.1); margin: 0 auto; user-select: none; }
+.writing-page .ed-plate { display: block; margin: 0 -1.5em .7em; cursor: default; } .writing-page .ed-plate img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(var(--measure) * 1.1); margin: 0 auto; user-select: none; } .writing-page .ed-plate img.sized { width: min(calc(var(--w) * 1px), 100%, calc(var(--measure) * 1.1 * var(--w) / var(--h))); aspect-ratio: var(--w) / var(--h); }
 .writing-page .ed-plate.gone { padding: calc(var(--line) * 1.5) var(--s-3); border: 1px dashed currentColor; color: var(--ink-soft); font-family: var(--f-label); font-size: var(--t-2); font-style: normal; }
 .writing-page .uncaptioned::after { content: "Caption"; color: var(--ink-soft); opacity: .6; } .desk-then .picture { font-family: var(--f-label); font-size: .85em; opacity: .75; }
 
