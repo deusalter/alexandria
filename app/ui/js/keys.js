@@ -1,6 +1,6 @@
 /* The keyboard: it runs commands, then the keys the open place answers to. While you type, only keys held
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
-import { answerVerdict, askOpen, closeAsk } from './ask.js';
+import { askOpen, closeAsk } from './ask.js';
 import { commandFor, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
@@ -50,7 +50,6 @@ document.addEventListener('keydown', e => {
   if (burst) return;
   if (name === 'Esc' && closeOne()) return; // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
-  if (/^(Shift )?[KCX]$/.test(name) && answerVerdict(e.key.toUpperCase())) { e.preventDefault(); return; }
   const c = commandFor(name) || (name.startsWith('Alt ') && commandFor(name.slice(4))) || (name.startsWith('Shift ') && commandFor(name.slice(6)));
   if (c) { e.preventDefault(); if (c.slow && !held) later(c.run); else c.run(); return; }
   if (e.ctrlKey || e.metaKey) return;

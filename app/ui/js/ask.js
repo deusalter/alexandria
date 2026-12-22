@@ -1,20 +1,22 @@
-/* Ask an agent: the question, the answer beside the words it is about, and what you do with it. */
+/* Asking an agent. A question is asked beside what it is about, the answer comes back there, and the two grow down
+   the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, closeArrange, shouldArrange, startArrange } from './arrange.js';
-import { addressee, blockIn, buildCard, cardButton, closeButton, marginPage, settleCard, standCard, takeCardAway, waiting, withoutHandle } from './card.js';
-import { h, lead, md } from './dom.js';
+import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
+import { h, lead } from './dom.js';
+import { dialogue, exchanges } from './mind/dialogue.js';
+import { apart, beside, twoOf } from './mind/open-out.js';
 import { agentGloss } from './page.js';
 import { toast } from './pieces.js';
-import { go, lastText, placeName } from './router.js';
+import { go, lastText } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer } from './stream.js';
 
-/* The open card, or null: { state: 'asking' | 'answering' | 'answered' | 'contested' | 'error', about, at, mark,
-   agent, prompt, reply, gloss, ctrl }. at is where it stands (card.js), mark the words it is about. */
+/* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out }. about is what it asks about
+   (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for. */
 let open = null;
-
-const firstWords = (text, n) => (text ? lead(String(text).replace(/\s+/g, ' ').trim(), n).lead : '');
+let draft = ''; // words you wrote and did not send
 
 // ---------- which agents are installed ----------
 let known = null; // { at, map: { id: { installed, version } } }
@@ -30,7 +32,7 @@ function findAgents() {
   }).finally(() => { asking = null; });
   return asking;
 }
-const installed = map => AGENTS.filter(id => map && map[id].installed === true);
+const installed = map => AGENTS.filter(id => map && map[id] && map[id].installed === true);
 function usualAgent(map) {
   const have = installed(map), last = store.get('lastAgent', null);
   return have.includes(last) ? last : have[0] || null;
@@ -51,17 +53,25 @@ function rangeOf(el, words) {
 }
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {
-  const text = el.textContent, stop = text.search(/[.;:!?—–()]/);
+  const said = el.cloneNode(true);
+  said.querySelectorAll('.pn').forEach(n => n.remove()); // the paragraph's number is not its words
+  const text = said.textContent, stop = text.search(/[.;:!?—–()]/);
   const words = (stop < 0 ? text : text.slice(0, stop + (/[.!?]/.test(text[stop]) ? 1 : 0))).trim().split(/\s+/);
   return (words.length > 16 ? words.slice(0, 12) : words).join(' ').replace(/^[,\s]+|[,\s]+$/g, '');
 }
 const openTextId = blockId => state.route.arg || lastText(state.route.surface) || (blockId ? blockId.split(/[:#]/)[0] : null);
 
+/** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
+function thing() {
+  const chosen = state.about || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
+  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || A.label(chosen.ref) || '' } : {};
+}
+
 /** The passage a question is about: { P, range, quote, block, blockId, textId, place }. P is null where
     there is no margin to answer in. */
 function passage() {
   const place = state.route.surface, P = marginPage();
-  if (!P) return { P: null, range: null, quote: '', block: null, blockId: null, textId: null, place };
+  if (!P) return { P: null, range: null, quote: '', block: null, blockId: null, textId: null, place, ...thing() };
   const about = (block, quote, range, textId) => {
     const el = block.closest('[data-block]'), blockId = el ? el.dataset.block : null;
     return { P, range, quote, block: el || block, blockId, textId: textId || openTextId(blockId), place };
@@ -100,260 +110,266 @@ function unmark(mark) {
   parent.normalize();
 }
 
-// ---------- closing ----------
+// ---------- where it stands ----------
+/** In the left margin beside its words, or at the right edge of a place that has no margin. */
+function stand(o) {
+  const { P, block } = o.about;
+  if (P) {
+    // The conversation may already stand there as a gloss: it opens where it is.
+    const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
+    if (item.el) item.el.remove();
+    if (!P.items.left.includes(item)) P.items.left.push(item);
+    Object.assign(item, { el: o.view.el, anchor: o.mark || block, agent: o.view.agent });
+    P.left.append(item.el);
+    o.at = { P, item, dock: null };
+  } else {
+    const dock = h('div', { class: 'dl-dock' }, o.view.el);
+    document.getElementById('main').append(dock);
+    document.body.classList.add('asking');
+    o.at = { P: null, item: null, dock };
+  }
+  settleCard(o.at);
+}
+/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. */
+function keepInView(o) {
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller');
+  if (!scroller) return;
+  const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
+  const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
+  if (by > 1) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+/** Takes it off the page. What was answered stays in the margin, in a few words. */
+function leave(o) {
+  if (o.out) o.out.remove();
+  o.out = null;
+  document.body.classList.remove('asking');
+  const said = o.turns.some(t => t.by !== 'you' && t.text), { P, item } = o.at;
+  if (!said) unmark(o.mark);
+  if (said && P && P.col.isConnected) {
+    if (!P.items.left.includes(item)) P.items.left.push(item);
+    item.summons = o.id;
+    item.el.remove();
+    item.anchor = o.mark || o.about.block;
+    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
+    P.left.append(item.el);
+  } else takeCardAway(o.at);
+  settleCard(o.at);
+}
+
 export const askOpen = () => !!open || arrangeOpen();
 
-/** Closes the open card, whatever it is doing. What you kept or contested stays in the margin. */
+/** Closes the open dialogue. An answer that is still coming goes on coming. */
 export function closeAsk() {
   closeArrange();
   if (!open) return;
   const o = open; open = null;
-  if (o.ctrl) o.ctrl.abort();
-  clearTimeout(o.laying);
-  takeCardAway(o.at);
-  unmark(o.mark);
-  settleCard(o.at);
+  draft = o.view.words.trim();
+  leave(o);
 }
-/** A place is about to be drawn: its margin goes, and any card in it. */
+/** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was. */
 export function askOnRedraw() {
   arrangeOnRedraw();
   if (!open) return;
-  const o = open; open = null;
-  if (o.ctrl) o.ctrl.abort();
-  clearTimeout(o.laying);
-  takeCardAway(o.at);
-}
-
-/** Puts a new card where the open one stands. */
-function swapCard(o, el, agent) {
-  const old = o.el;
-  o.el = el;
-  if (o.at.dock) { o.at.dock.setAttribute('aria-label', agentName(agent) + ' answer'); o.at.dock.replaceChildren(el); return; }
-  old.replaceWith(el);
-  o.at.item.el = el; o.at.item.agent = agent;
-  if (o.mark) o.mark.dataset.agent = agent;
-  settleCard(o.at);
+  const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement);
+  const here = r => r.surface + '/' + (r.arg || '');
+  open = null;
+  document.body.classList.remove('asking');
+  if (o.out) o.out.remove();
+  o.out = null;
+  if (o.hash !== here(state.route)) { draft = words.trim(); return; }
+  requestAnimationFrame(() => {
+    if (open || o.hash !== here(state.route)) return;
+    const P = marginPage(), block = P && blockIn(P.col, o.about.blockId);
+    if (o.about.P && !block) return;
+    Object.assign(o.about, { P: o.about.P && P, block });
+    o.mark = markWords(P && rangeOf(block, o.about.quote), o.view.agent);
+    open = o;
+    stand(o);
+    draw(o);
+    if (writing) o.view.focus(words);
+  });
 }
 
 // ---------- the question ----------
+function begin(about, { id = null, turns = [], crux = null } = {}) {
+  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: state.route.surface + '/' + (state.route.arg || '') };
+  o.view = dialogue({
+    send: words => send(o, words),
+    stop: () => stop(o),
+    again: t => ask(o, { agent: t.by, retry: t }),
+    too: agent => ask(o, { agent, blind: true }),
+    out: canOpen(about) ? () => openOut(o) : null,
+    close: () => (o.out ? o.back() : closeAsk()),
+    grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
+    typed: () => draw(o, ''),
+  });
+  o.back = () => openOut(o, false);
+  o.mark = markWords(about.range);
+  if (o.mark) getSelection().removeAllRanges();
+  document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
+  open = o;
+  stand(o);
+  draw(o);
+  return o;
+}
+const canOpen = about => !!(about.P && about.blockId && about.quote);
+function draw(o, notice) {
+  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, ...(notice == null ? {} : { notice }) });
+  if (o.at && o.at.item) o.at.item.agent = o.view.agent;
+  if (o.mark && o.view.agent) o.mark.dataset.agent = o.view.agent;
+  if (o.out && o.out.two !== twoOf(o) && !o.run) openOut(o); else if (o.out) o.out.draw();
+}
+async function findWho(o) {
+  let map = knownAgents();
+  try { map = map || (await findAgents()); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
+  const have = installed(map), last = [...o.turns].reverse().find(t => t.by !== 'you');
+  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : 'No agent is installed on this computer.' });
+  draw(o);
+}
+
 export function openAsk() {
+  const chosen = !getSelection().isCollapsed;
+  if (open && !chosen) { open.view.focus(); return; }
   const about = passage();
   closeAsk();
-  const mark = markWords(about.range);
-  if (mark) getSelection().removeAllRanges();
-  document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
-
-  let map = knownAgents(), agent = usualAgent(map), failed = false;
-
-  const chooser = h('div', { class: 'ask-agents', role: 'group', 'aria-label': 'Choose an agent' });
-  const input = h('input', { type: 'text', class: 'ask-input', 'aria-label': 'Your question', autocomplete: 'off' });
-  const send = h('button', { type: 'button', class: 'ask-send', onclick: () => submit() }, 'Ask');
-  const notice = h('div', { class: 'ask-notice', role: 'status', 'aria-live': 'polite', hidden: true });
-  const el = h('div', { class: 'summon composer' + (about.P ? '' : ' summon-bar') },
-    h('div', { class: 'ask-top' },
-      h('div', { class: 'label ask-heading' }, about.quote ? 'Ask about “' + firstWords(about.quote, 14) + '”' : 'Ask an agent · ' + placeName(state.route)),
-      closeButton(closeAsk)),
-    chooser, h('div', { class: 'ask-form-row' }, input, send), notice);
-
-  const o = open = {
-    state: 'asking', about, mark, el, agent, prompt: '', reply: '', gloss: '', ctrl: null, laying: 0,
-    at: standCard(el, { P: about.P, anchor: mark || about.block, agent, label: 'Ask an agent' }),
-  };
-  const live = () => open === o && o.state === 'asking';
-
-  function say(text, { wrong = false, retry = false } = {}) {
-    notice.hidden = !text;
-    notice.className = 'ask-notice' + (wrong ? ' is-err' : '');
-    notice.replaceChildren(h('span', null, text || ''), retry ? h('button', { type: 'button', class: 'ask-retry', onclick: load }, 'Retry') : '');
-  }
-  const addressTo = id => { input.value = '@' + id + ' ' + withoutHandle(input.value).replace(/^@\S*\s*/, ''); };
-  const focusEnd = () => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); };
-  function choose(id) { agent = id; addressTo(id); say(''); draw(); focusEnd(); }
-
-  function draw() {
-    const have = installed(map);
-    chooser.replaceChildren(...AGENTS.map(id => {
-      const can = have.includes(id), checking = !map && !failed, name = agentName(id);
-      return h('button', {
-        type: 'button', 'data-agent': id, disabled: !can, 'aria-pressed': can && id === agent ? 'true' : 'false',
-        class: 'ask-a mk-name' + (can && id === agent ? ' on' : '') + (checking ? ' is-checking' : can ? '' : ' is-unavailable'),
-        title: checking ? 'Checking whether ' + name + ' is installed…' : failed ? 'Could not check whether ' + name + ' is installed.'
-          : !can ? name + ' is not installed on this machine.' : name + (map[id].version ? ' (' + map[id].version + ')' : ''),
-        onmousedown: e => e.preventDefault(), // the question keeps the focus
-        onclick: () => choose(id),
-      }, h('span', { class: 'ask-a-name' }, name), map && !can ? h('span', { class: 'ask-unavail' }, 'unavailable') : null);
-    }));
-    if (agent) el.dataset.agent = agent; else delete el.dataset.agent;
-    if (mark && agent) mark.dataset.agent = agent;
-    if (o.at.item) o.at.item.agent = agent;
-    send.disabled = !have.length;
-    input.disabled = failed || (!!map && !have.length);
-    input.placeholder = map && !have.length ? 'No agent available' : 'Ask a question…';
-    settleCard(o.at);
-  }
-
-  async function load() {
-    map = null; failed = false; draw(); say('Checking installed agents…');
-    try { map = await findAgents(); } catch (e) { failed = true; }
-    if (!live()) return;
-    if (failed) { agent = null; draw(); say('Offline — could not check agents.', { wrong: true, retry: true }); return; }
-    if (!installed(map).includes(agent)) agent = usualAgent(map);
-    if (!agent) { draw(); say('No coding agent is installed on this machine.'); return; }
-    choose(agent);
-  }
-
-  function submit() {
-    if (!live() || !map || !agent) return;
-    const named = addressee(input.value);
-    if (named && !map[named].installed) return say(agentName(named) + ' is not installed on this machine.', { wrong: true });
-    const words = withoutHandle(input.value);
-    if (!words) { say('Type a question first.', { wrong: true }); input.focus(); return; }
-    if (named) agent = named;
-    if (!shouldArrange(words, about.place)) return ask(agent, words);
-    closeAsk();
-    startArrange({ agent, request: words, place: about.place, blockId: about.blockId });
-  }
-
-  input.addEventListener('input', () => {
-    const named = map && addressee(input.value);
-    if (named && !map[named].installed) return say(agentName(named) + ' is not installed on this machine.', { wrong: true });
-    say('');
-    if (named && named !== agent) { agent = named; draw(); }
-  });
-  el.addEventListener('keydown', e => {
-    if (e.isComposing) return;
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAsk(); }
-    if (e.target !== input) return;
-    if (e.key === 'Enter') { e.preventDefault(); submit(); }
-    // Tab goes round the installed agents; with one or none it moves on as usual.
-    const have = installed(map);
-    if (e.key === 'Tab' && !e.shiftKey && have.length > 1) { e.preventDefault(); choose(have[(have.indexOf(agent) + 1) % have.length]); }
-  });
-
-  if (agent) choose(agent); else { load(); input.focus(); }
+  const o = begin(about);
+  findWho(o);
+  o.view.focus(draft);
 }
 
-// ---------- the answer ----------
-const setReply = (body, text) => body.replaceChildren(...String(text).split(/\n{2,}/).map(p => p.trim()).filter(Boolean)
-  .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') })));
-const replyOf = s => [s.response, s.reply, s.text].map(x => (Array.isArray(x) ? x.join('\n\n') : x)).find(x => typeof x === 'string') || '';
-
-function ask(agent, prompt) {
-  const o = open, { about } = o;
+/** What you wrote is on its way: true if it could be sent. */
+function send(o, words) {
+  const named = addressee(words), agent = named || o.view.agent, say = withoutHandle(words);
+  if (!say) return false;
+  if (!agent) { // sent before it was known who is here
+    findWho(o).then(() => { if (open === o && o.view.agent) o.view.submit(); });
+    return false;
+  }
+  const have = installed(knownAgents() || {});
+  if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not installed on this computer.'); return false; }
+  draft = '';
   store.set('lastAgent', agent);
-  Object.assign(o, { state: 'answering', agent, prompt, reply: '', ctrl: new AbortController() });
-  const card = buildCard(agent, prompt, 'answering', { onClose: o.at.dock ? closeAsk : null });
-  const wait = waiting('waiting for ' + agentName(agent) + '…');
-  card.foot.append(wait.el, cardButton('Cancel', closeAsk, 'ans-cancel'));
-  swapCard(o, card.el, agent);
-  const laySoon = () => { o.laying = o.laying || setTimeout(() => { o.laying = 0; settleCard(o.at); }, 120); };
-
-  const add = text => {
-    if (!o.reply) wait.say('streaming…');
-    o.reply += text;
-    setReply(card.body, o.reply); laySoon();
-  };
-  const finish = summons => {
-    if (!o.reply && summons) { o.reply = replyOf(summons); setReply(card.body, o.reply); }
-    if (!o.reply.trim()) return fail('The agent returned an empty reply.');
-    o.gloss = (summons && summons.residue && summons.residue.gloss) || firstWords(o.reply, 28);
-    answered(o, card);
-    const { surface, arg, hash } = state.route;
-    store.set('lastAnswer', {
-      id: summons ? summons.id : null, agent, prompt, reply: o.reply, gloss: o.gloss, quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
-      hash: about.P ? '#' + surface + '/' + (arg || lastText(surface)) : hash.split('?')[0],
-    });
-    refresh().catch(e => console.error(e)); // the answer is in the archive now
-  };
-  const fail = message => {
-    o.state = 'error';
-    card.status('did not answer');
-    card.body.append(h('p', { class: 'live-summon-err' }, String(message)));
-    card.foot.replaceChildren(cardButton('Try again', () => ask(agent, prompt)), cardButton('Close (Esc)', closeAsk));
-    settleCard(o.at);
-  };
-
-  const anchor = about.P ? { textId: about.textId, block: about.blockId, quote: about.quote } : null;
-  askServer('/api/summon', { agent, prompt, anchor, place: about.place }, {
-    ctrl: o.ctrl, otherwise: 'delta', onFail: fail,
-    unfinished: () => (o.reply.trim() ? finish(null) : fail('Connection closed before the agent replied.')),
-    onEvent(kind, data) {
-      if (kind === 'done') { finish((data && data.summon) || (data && typeof data === 'object' ? data : null)); return true; }
-      const text = typeof data === 'string' ? data : data && (data.text || data.delta);
-      if (typeof text === 'string' && text) add(text);
-    },
-  });
-}
-
-function answered(o, card) {
-  o.state = 'answered';
-  card.status('answered');
-  card.foot.replaceChildren(...[['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']].map(([k, label]) => {
-    const b = cardButton(' ' + label, () => answerVerdict(k));
-    b.prepend(h('span', { class: 'k' }, k));
-    return b;
-  }));
-  settleCard(o.at);
-}
-
-/** K keeps the open answer, C contests it, X dismisses it. False when no answer is waiting for one. */
-export function answerVerdict(k) {
-  const o = open;
-  if (!o || o.state !== 'answered') return false;
-  if (k === 'X') closeAsk();
-  if (k === 'C') contest(o);
-  if (k === 'K' && o.at.dock) { closeAsk(); toast('Saved in the archive.'); }
-  else if (k === 'K') {
-    open = null; // it stays in the margin
-    swapCard(o, agentGloss(o.agent, { kind: 'kept today', text: o.gloss, fullText: o.reply, foot: 'asked: ' + o.prompt }), o.agent);
-    toast('Kept in the margin.');
-  }
+  o.view.draw({ agent, notice: '' });
+  // In the Graph a request is about the drawing, unless you chose something in it to ask about.
+  if (!o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
+    closeAsk();
+    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId });
+  } else ask(o, { agent, prompt: say });
   return true;
 }
 
-function contest(o) {
-  const there = o.el.querySelector('.contest input');
-  if (there) return there.focus();
-  const input = h('input', { type: 'text', class: 'ask-input mk-you', placeholder: 'Your objection — Enter sets it beside the answer', 'aria-label': 'Your objection' });
-  const box = h('div', { class: 'contest mk-you' }, h('div', { class: 'label' }, 'your objection'), input);
-  input.addEventListener('keydown', e => {
-    e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); box.remove(); settleCard(o.at); }
-    if (e.key !== 'Enter' || e.isComposing || !input.value.trim()) return;
-    e.preventDefault();
-    box.replaceChildren(h('div', { class: 'label' }, 'your objection, today · both stand'), h('p', null, input.value.trim()));
-    o.state = 'contested';
-    o.el.querySelector('.ans-foot').replaceChildren(...(o.at.dock ? [cardButton('Close (Esc)', closeAsk)] : []));
-    if (!o.at.dock) open = null; // it stays in the margin
-    settleCard(o.at);
+// ---------- the answer ----------
+const answerOf = s => [s.response, s.reply, s.text].map(x => (Array.isArray(x) ? x.join('\n\n') : x)).find(x => typeof x === 'string') || '';
+/** The turns of a conversation in the archive. One written before there were conversations has a question and an answer. */
+const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
+  : [{ id: 'turn-1', by: 'you', text: withoutHandle(String(s.prompt || '')), status: 'done' }, { id: 'turn-2', by: s.agent, text: answerOf(s), status: 'done' }]);
+
+const lastQuestion = o => ([...o.turns].reverse().find(t => t.by === 'you') || { text: '' }).text;
+/** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
+function ask(o, { agent, prompt = '', blind = false, retry = null }) {
+  const { about } = o, ctrl = new AbortController();
+  let turn = retry;
+  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null });
+  else {
+    if (prompt) o.turns.push({ id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done' });
+    o.turns.push((turn = { id: 'theirs-' + o.turns.length, by: agent, text: '', status: 'streaming' }));
+  }
+  o.crux = null;
+  const run = o.run = { ctrl, turn };
+  draw(o);
+  if (open === o) o.view.wait();
+
+  const ended = (status, error) => {
+    if (o.run !== run) return;
+    o.run = null;
+    Object.assign(turn, { status, error });
+    const attended = open === o && o.view.attended;
+    draw(o);
+    if (attended) o.view.focus();
+    remember(o);
+    refresh().catch(e => console.error(e)); // it is in the archive now
+    if (open === o) return;
+    if (o.at.P && o.at.P.col.isConnected && turn.text) leave(o);
+    if (status === 'done') toast(agentName(agent) + ' answered.');
+  };
+  run.stop = () => { ctrl.abort(); ended('stopped'); };
+  const anchor = about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
+    : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null;
+  const known = !!(retry && o.id); // the archive has the question already
+  askServer('/api/summon', { agent, prompt: retry && !known ? lastQuestion(o) : prompt, anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: false }, {
+    ctrl, otherwise: 'delta', onFail: message => ended('failed', message),
+    unfinished: () => ended(turn.text.trim() ? 'stopped' : 'failed'),
+    onEvent(kind, data) {
+      if (kind === 'started' && data) { o.id = data.threadId || o.id; turn.id = data.turnId || turn.id; return false; }
+      if (kind === 'done') {
+        const s = (data && (data.thread || data.summon)) || (data && typeof data === 'object' ? data : {});
+        o.id = s.id || o.id;
+        if (Array.isArray(s.turns) && s.turns.length) { o.turns = s.turns; o.crux = s.crux || null; turn = o.turns.find(t => data.turn && t.id === data.turn.id) || o.turns.at(-1); }
+        else turn.text = turn.text || answerOf(s);
+        ended(turn.text.trim() ? 'done' : 'failed', 'The answer was empty.');
+        return true;
+      }
+      const text = typeof data === 'string' ? data : data && (data.text || data.delta);
+      if (kind === 'delta' && typeof text === 'string' && text) { turn.text += text; o.view.more(turn); }
+      return false;
+    },
   });
-  o.el.append(box);
-  settleCard(o.at);
-  input.focus();
+}
+const stop = o => { if (o.run) o.run.stop(); };
+
+// ---------- opened out ----------
+/** The dialogue on the left and what it is about on the right; or two answers that differ, as two leaves. */
+function openOut(o, show = true) {
+  if (o.out) o.out.remove();
+  o.out = null;
+  if (!show) { stand(o); draw(o); o.view.focus(); return; }
+  o.out = twoOf(o) ? apart(o) : beside(o);
+  document.getElementById('main').append(o.out);
+  draw(o);
+  o.view.focus();
 }
 
-// ---------- back to the last answer ----------
-/** Opens the last answer again, beside the words it was about if they can be found. */
+// ---------- in the margin, and back again ----------
+const firstWords = (text, n) => lead(String(text || '').replace(/\s+/g, ' ').trim(), n).lead;
+/** A conversation as it stands in the margin: the first words of its last answer, and what was asked. */
+export function glossOf(s) {
+  const last = exchanges(turnsOf(s)).at(-1), t = last.answers.find(x => x.text) || last.answers[0];
+  const text = String((t && t.text) || '').trim(), short = firstWords(text, 36);
+  const el = agentGloss(t ? t.by : s.agent, { kind: '', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
+  el.append(h('button', { type: 'button', class: 'gloss-toggle', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : 'Reply'));
+  return el;
+}
+/** Opens a conversation again beside what it was about. */
+function openThread(s, el) {
+  const P = marginPage(), item = P && P.items.left.find(i => i.el === el);
+  closeAsk();
+  const a = s.anchor || {}, saved = A.get(s.id) || s, known = item && item.anchor && item.anchor.closest('[data-block]');
+  const blockId = known ? known.dataset.block : a.block || a.ref, block = P && blockIn(P.col, blockId);
+  if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
+  const quote = a.quote || (saved.anchor || {}).quote || '';
+  const o = begin({ P: block ? P : null, block, blockId, quote, range: block && rangeOf(block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+  findWho(o);
+  o.view.focus(draft);
+  return o;
+}
+
+function remember(o) {
+  const last = [...o.turns].reverse().find(t => t.by !== 'you'), { surface, arg, hash } = state.route, { about } = o;
+  if (!last || !last.text) return;
+  store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns[0].text, gloss: firstWords(last.text, 28), quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
+    hash: about.P ? '#' + about.place + '/' + about.textId : open === o ? hash.split('?')[0] : '#' + about.place });
+}
+/** Opens the last conversation again, beside the words it was about if they can be found. */
 export async function showLastAnswer() {
-  const last = store.get('lastAnswer', null);
-  if (!last || !last.agent) return;
+  const last = store.get('lastAnswer', null), saved = last && last.id && A.get(last.id);
+  if (!saved) return;
   const hash = last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : '');
   if (state.route.hash !== hash) go(hash);
-  closeAsk();
   if (state.place.arriving) { // the chapter's words are still coming, and the page is drawn again when they are here
     const { route } = state;
     await state.place.arriving;
     if (state.route !== route) return; // you have gone elsewhere
   }
-  const saved = (last.id && A.get(last.id)) || {}, reply = replyOf(saved) || last.reply;
-  const page = marginPage(), block = page && blockIn(page.col, last.target), P = block ? page : null;
-  const about = { P, quote: last.quote, block, blockId: last.target, textId: last.textId, place: last.place };
-  const mark = P && markWords(rangeOf(block, last.quote), last.agent);
-  const card = buildCard(last.agent, last.prompt, 'answered', { onClose: P ? null : closeAsk });
-  setReply(card.body, reply);
-  const o = open = {
-    state: 'answered', about, mark, el: card.el, agent: last.agent, prompt: last.prompt, reply, gloss: last.gloss || firstWords(reply, 28), ctrl: null, laying: 0,
-    at: standCard(card.el, { P, anchor: mark || block, agent: last.agent, label: agentName(last.agent) + ' answer' }),
-  };
-  answered(o, card);
+  openThread({ ...saved, anchor: { ...saved.anchor, block: last.target || (saved.anchor || {}).block } }, null);
 }

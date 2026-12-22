@@ -1,0 +1,219 @@
+#!/usr/bin/env node
+// UI test: asking. From words on a page, answered beside them; a second agent who has not seen the first answer;
+// what divides them; a reply; stopping, failing and trying again; closing, coming back; and a place with no margin.
+// The archive's own conversations answer; only the agents' words are recorded ones.
+import fs from 'node:fs';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { handleSummon } from '../server/agents.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+let srv = null,
+  browser = null,
+  agents = null;
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+
+/* The server's own conversations, with recorded words in place of the agents': `next` says what comes.
+   next.hold keeps an answer open, next.fail ends it. */
+const asked = [];
+let next = {};
+const words = async ({ prompt, onDelta, signal }) => {
+  if (prompt.includes('Compare their two answers')) return JSON.stringify({ crux: next.crux || null });
+  const text = next.text || 'An answer.';
+  if (next.fail) throw new Error(next.fail);
+  onDelta(text.slice(0, text.length / 2));
+  if (next.hold) await new Promise(done => signal.addEventListener('abort', done));
+  onDelta(text.slice(text.length / 2));
+};
+const start = () =>
+  new Promise(resolve => {
+    agents = createServer((req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', '*').setHeader('Access-Control-Allow-Headers', '*');
+      if (req.method === 'OPTIONS') return res.writeHead(204).end();
+      let raw = '';
+      req.on('data', c => (raw += c));
+      req.on('end', () => {
+        const q = JSON.parse(raw);
+        asked.push(q);
+        handleSummon(req, res, srv.archiveDir, q, { runner: words });
+      });
+    }).listen(0, '127.0.0.1', () => resolve(agents.address().port));
+  });
+const kept = id => JSON.parse(fs.readFileSync(path.join(srv.archiveDir, 'summons', id + '.json'), 'utf8'));
+
+try {
+  const port = await start();
+  srv = await startRealServer();
+  const res = await fetch(`${srv.baseUrl}/api/import`, {
+    method: 'POST',
+    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
+    body: createSampleEpub(),
+  });
+  if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(port => {
+    const real = window.fetch;
+    window.fetch = (url, o) => real(String(url).endsWith('/api/summon') ? `http://127.0.0.1:${port}/` : url, o);
+  }, port);
+  await page.route('**/api/agents', r =>
+    r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: id !== 'antigravity' })) }),
+  );
+  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
+  const book = await (async () => {
+    await at('library');
+    await page.waitForFunction(() => window.ALEXANDRIA?.works.length);
+    return page.evaluate(() => ({ work: ALEXANDRIA.works[0].id, title: ALEXANDRIA.works[0].title, text: ALEXANDRIA.texts[0].id }));
+  })();
+  const line = page.locator('.dl-line'),
+    slip = page.locator('.margin.left .dlg');
+  const ask = async words => {
+    await line.fill(words);
+    await line.press('Enter');
+  };
+  const rests = () => page.waitForFunction(() => document.querySelector('.dl-form') && !document.querySelector('.dl-form').hidden);
+  const wordsOf = () => page.locator('.dl-a .ans-body').allInnerTexts();
+
+  await at('reader/' + book.text);
+  await page.waitForSelector('[data-block]');
+  const quote = await page.evaluate(() => {
+    const block = [...document.querySelectorAll('p[data-block], [data-block]')].find(b => b.textContent.length > 60);
+    const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walk.nextNode()) && node.data.trim().length < 40);
+    const r = document.createRange();
+    r.setStart(node, 0);
+    r.setEnd(node, 24);
+    getSelection().addRange(r);
+    return r.toString().trim();
+  });
+
+  await runner.check('a question about words is answered beside them, and says which words', async () => {
+    next = { text: 'It says that a coast is a decision.' };
+    await page.keyboard.press('@');
+    await page.waitForSelector('.margin.left .dl-who button');
+    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex', 'the agents on this computer');
+    await ask('What is this about?');
+    await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('a coast is a decision'));
+    await rests();
+    const q = asked.at(-1);
+    must(q.agent === 'claude' && q.prompt === 'What is this about?' && !q.threadId, `sent ${JSON.stringify(q)}`);
+    must(q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
+    must((await page.locator('.asked').textContent()).trim() === quote, 'the words are not marked');
+    const near = await page.evaluate(() =>
+      Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.asked').getBoundingClientRect().top),
+    );
+    must(near < 40, `the slip stands ${near} px from the words`);
+  });
+
+  await runner.check('a second agent answers the same question unseen, and what divides them is said', async () => {
+    next = { text: 'It says that a coast is a habit.', crux: 'A decision, or a habit?' };
+    await page.click('.dl-foot >> text=Codex too');
+    await page.waitForSelector('.dl-crux');
+    const q = asked.at(-1);
+    must(q.agent === 'codex' && q.blind === true && !q.prompt && q.threadId, `sent ${JSON.stringify(q)}`);
+    must((await wordsOf()).length === 2 && (await page.textContent('.dl-crux')) === 'A decision, or a habit?', 'two answers and the crux');
+  });
+
+  await runner.check('opened out, the two answers face each other; Esc puts the page back', async () => {
+    await page.click('.dl-foot >> text=Open out');
+    const sides = await page.locator('.dl-side').allInnerTexts();
+    must(/decision/.test(sides[0]) && /habit/.test(sides[1]), `facing: ${sides}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-out', { state: 'detached' });
+    await slip.waitFor();
+  });
+
+  await runner.check('a reply goes on with the conversation, and what came before folds to a line that opens', async () => {
+    next = { text: 'In the second chapter.' };
+    await ask('@claude Where?');
+    await page.waitForFunction(() => /second chapter/.test(document.querySelector('.dl-said')?.innerText || ''));
+    await rests();
+    must(asked.at(-1).threadId === asked.at(-2).threadId && asked.at(-1).agent === 'claude' && asked.at(-1).prompt === 'Where?', 'the follow-up');
+    must(
+      (await wordsOf()).length === 1 && (await page.textContent('.dl-fold')) === 'What is this about?',
+      'the first exchange is not folded',
+    );
+    await page.click('.dl-fold');
+    must((await wordsOf()).length === 3, 'the fold does not open');
+    await page.click('.dl-foot >> text=Open out');
+    await page.waitForSelector('.dl-spread .leaf .lf-words');
+    must((await page.locator('.lf-words').innerText()).startsWith(quote), 'the leaf does not hold the words');
+    await page.keyboard.press('Escape');
+    await slip.waitFor();
+  });
+
+  await runner.check('Esc stops an answer and keeps what had come; trying again asks for that turn', async () => {
+    next = { text: 'It begins at the harbour, where the first mark was cut into the stone, and it goes on from there to the open sea.', hold: true };
+    await ask('And then?');
+    await page.waitForFunction(() => /It begins/.test(document.querySelector('.dl-said').innerText));
+    await page.keyboard.press('Escape');
+    await rests();
+    must((await wordsOf()).at(-1).includes('It begins'), 'what had come is gone');
+    next = { fail: 'Codex is signed out.' };
+    await page.click('.dl-again button');
+    await page.waitForSelector('.dl-failed');
+    must(asked.at(-1).retry === true && asked.at(-1).retryTurnId, `retry: ${JSON.stringify(asked.at(-1))}`);
+    must((await page.textContent('.dl-failed')) === 'Codex is signed out.', 'the reason is not said');
+    next = { text: 'It goes on.' };
+    await page.click('.dl-again button');
+    await page.waitForFunction(() => /It goes on/.test(document.querySelector('.dl-said').innerText));
+    await rests();
+  });
+
+  await runner.check('closed, it stays in the margin in a few words; words not sent are kept; it opens again', async () => {
+    await line.fill('Half a thought');
+    await page.keyboard.press('Escape');
+    const gloss = page.locator('.margin.left .gloss');
+    await gloss.waitFor();
+    must((await slip.count()) === 0 && /It goes on/.test(await gloss.innerText()), 'the gloss');
+    await gloss.locator('button').click();
+    await slip.waitFor();
+    must((await gloss.count()) === 0 && (await wordsOf()).length > 0, 'it did not open where it was');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+    await page.keyboard.press('@');
+    must((await line.inputValue()) === 'Half a thought', 'the words you had not sent are gone');
+    await line.fill('');
+    await page.keyboard.press('Escape');
+  });
+
+  await runner.check('a new theme leaves the dialogue open where it was', async () => {
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    const before = await page.locator('.dl-said').innerText();
+    await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
+    await page.waitForFunction(said => document.querySelector('.margin.left .dl-said')?.innerText === said, before);
+    await page.keyboard.press('Escape');
+  });
+
+  await runner.check('where there is no margin it is about what you chose there', async () => {
+    await at('library/' + book.work);
+    await page.waitForSelector('#main h1, .place-title');
+    next = { text: 'It is about charts.' };
+    await page.keyboard.press('@');
+    await page.waitForSelector('.dl-who button');
+    must((await page.textContent('.dl-dock .dl-title')) === book.title, 'it does not say what it is about');
+    await ask('What is this book about?');
+    await page.waitForFunction(() => /about charts/.test(document.querySelector('.dl-dock')?.innerText || ''));
+    must(asked.at(-1).anchor.ref === book.work, `anchor ${JSON.stringify(asked.at(-1).anchor)}`);
+  });
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+  if (agents) {
+    agents.closeAllConnections();
+    agents.close();
+  }
+}
+process.exit(runner.finish() ? 1 : 0);

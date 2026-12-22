@@ -57,6 +57,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   askOnRedraw();
   if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
   state.place = null;
+  state.about = null;
   clearPlaceKeys();
   main.innerHTML = '';
   try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }

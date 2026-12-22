@@ -1,7 +1,8 @@
 /* The reading page: one column, your notes on the right, the agents on the left.
    Position is identity: no agent word on the right, no word of yours on the left. */
-import { A, agentName, date } from './archive.js';
-import { h, lead, md } from './dom.js';
+import { A, agentName } from './archive.js';
+import { glossOf } from './ask.js';
+import { h, md } from './dom.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { slot } from './themes.js';
@@ -179,7 +180,7 @@ export function agentGloss(agent, opts) {
     }, 'Read the rest');
   }
   const el = h('div', { class: 'gloss mk-agent' + (opts.inferred !== false ? ' mk-inferred' : ''), 'data-agent': agent },
-    h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(agent)), ' · ' + (opts.kind || 'reading')), // its confidence is shown with a meter in its memory, not as a bare number here
+    h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(agent)), opts.kind === '' ? null : ' · ' + (opts.kind || 'reading')), // its confidence is shown with a meter in its memory, not as a bare number here
     opts.title ? h('div', { class: 'gt' }, opts.title) : null,
     gx,
     toggle,
@@ -216,16 +217,9 @@ export function standNote(P, el, anchor, { id = null, inline = false } = {}) {
     if (P.body.isConnected) layoutMargins(P);
   };
 }
-/** The answers agents gave about any of these texts or blocks, as { agent, id, target, el } for the left margin.
+/** The conversations about any of these texts or blocks, as { agent, id, target, el } for the left margin.
     find(anchor) returns the block one belongs to, or null. */
 export function answersFor(find) {
-  return A.summons.map(s => ({ s, target: s.anchor && find(s.anchor) })).filter(x => x.target).map(({ s, target }) => {
-    const reply = (Array.isArray(s.response) ? s.response.join('\n\n') : s.response || s.reply || '').trim();
-    const short = (s.residue && s.residue.gloss) || lead(reply, 36).lead;
-    const asked = String(s.prompt || '').replace(/^@\w+\s*/, '').trim();
-    return { agent: s.agent, id: s.id, target, el: agentGloss(s.agent, {
-      kind: 'kept gloss' + (s.date ? ', ' + date(s.date) : ''), text: short, fullText: reply && reply !== short.trim() ? reply : null,
-      foot: asked ? h('span', null, 'asked: ', h('i', null, asked)) : null,
-    }) };
-  });
+  return A.summons.map(s => ({ s, target: s.anchor && find(s.anchor) })).filter(x => x.target)
+    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, el: glossOf(s) }));
 }
