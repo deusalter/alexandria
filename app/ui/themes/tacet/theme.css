@@ -35,6 +35,9 @@ html[data-theme=tacet] {
   --t-claude-t: #7A5100;
   --t-codex-t: #1F3BB8;
   --t-ag-t: #006450;
+  --v-claude: var(--t-claude-t);
+  --v-codex: var(--t-codex-t);
+  --v-antigravity: var(--t-ag-t);
 
   --hl: transparent;
   --head-bg: var(--ground);
@@ -133,159 +136,10 @@ html[data-theme=tacet] ::selection {
 }
 
 /* ---------- Navigation head: top horizontal engraved stave with boxed rehearsal marks 1–7 ---------- */
-html[data-theme=tacet] #head {
-  background: var(--head-bg);
-  border-bottom: 1.5px solid var(--ink);
-  box-shadow: inset 0 -4px 0 0 var(--head-bg), inset 0 -5px 0 0 color-mix(in srgb, var(--ink) 45%, transparent);
-}
-
-html[data-theme=tacet] .head-row {
-  gap: 18px;
-  padding: 0 18px 0 24px;
-}
-
-html[data-theme=tacet] .wordmark {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-weight: 500;
-  font-size: 22px;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-  padding-right: 12px;
-  border-right: 2px solid var(--ink);
-}
-
-html[data-theme=tacet] .places {
-  position: relative;
-  gap: 2px;
-  align-items: center;
-}
 
 /* Horizontal engraved stave line threading behind the boxed rehearsal marks */
-html[data-theme=tacet] .places::before {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 12px;
-  top: 50%;
-  height: 1px;
-  background: var(--rule);
-  z-index: 0;
-  pointer-events: none;
-}
-
-html[data-theme=tacet] .place {
-  position: relative;
-  z-index: 1;
-  height: 100%;
-  gap: 6px;
-  padding: 0 9px;
-  font-family: var(--f-label);
-  font-size: 13px;
-  color: var(--ink-soft);
-  opacity: 1;
-  background: transparent;
-}
-
-html[data-theme=tacet] .place .nm {
-  background: var(--head-bg);
-  padding: 2px 3px;
-}
 
 /* The open text's name breaks the stave line as the place name does; the line must not strike it through. */
-html[data-theme=tacet] #head .place .sub {
-  background: var(--head-bg);
-  padding: 2px 3px;
-}
-
-html[data-theme=tacet] .place .n {
-  display: inline-grid;
-  place-items: center;
-  width: 21px;
-  height: 21px;
-  border: 1.5px solid var(--ink);
-  background: var(--head-bg);
-  font-family: var(--f-display);
-  font-weight: 700;
-  font-size: 12.5px;
-  line-height: 1;
-  color: var(--ink);
-  opacity: 1;
-  flex: none;
-  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-
-html[data-theme=tacet] .place:hover {
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .place:hover .n {
-  border-color: var(--p-you);
-}
-
-html[data-theme=tacet] .place.here {
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .place.here .n {
-  background: var(--ink);
-  color: var(--ground);
-  border-color: var(--ink);
-}
-
-html[data-theme=tacet] .place.here .nm {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-weight: 600;
-  font-size: 15px;
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .place.here::after {
-  height: 2px;
-  bottom: 7px;
-  left: 9px;
-  right: 9px;
-  background: var(--p-you);
-}
-
-html[data-theme=tacet] .head-tools {
-  gap: 2px;
-}
-
-html[data-theme=tacet] .tool {
-  font-family: var(--f-label);
-  font-size: 12.5px;
-  padding: 6px 8px;
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .tool .lbl {
-  font-family: var(--f-display);
-  font-style: italic;
-  opacity: 0.72;
-}
-
-html[data-theme=tacet] #theme-name {
-  font-family: var(--f-display);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-@media (max-width: 1420px) {
-  html[data-theme=tacet] .head-row { gap: 8px; padding: 0 10px 0 12px; }
-  html[data-theme=tacet] .wordmark { font-size: 18px; padding-right: 8px; }
-  html[data-theme=tacet] .places { gap: 0; }
-  html[data-theme=tacet] .place { padding: 0 3px; gap: 3px; font-size: 12px; }
-  html[data-theme=tacet] .place .n { width: 18px; height: 18px; font-size: 11px; }
-  html[data-theme=tacet] .place .nm { padding: 1px 2px; }
-  html[data-theme=tacet] #head .place .sub { padding: 1px 2px; margin-left: 2px; }
-  html[data-theme=tacet] .place.here::after { left: 3px; right: 3px; }
-  html[data-theme=tacet] .place.here .nm { font-size: 13px; }
-  html[data-theme=tacet] .tool { padding: 6px 4px; font-size: 11.5px; }
-  html[data-theme=tacet] .tool .k { font-size: 10.5px; }
-  html[data-theme=tacet] #theme-name { letter-spacing: 0.01em; }
-}
 
 /* ---------- Place headings ---------- */
 html[data-theme=tacet] .where {
@@ -315,104 +169,10 @@ html[data-theme=tacet] .place-title .ep {
 }
 
 /* ---------- Library: Full Score of Your Reading Life ---------- */
-html[data-theme=tacet] .page.library .where {
-  padding: 16px 38px 0;
-}
-
-html[data-theme=tacet] .page.library .place-title {
-  font-size: 46px;
-}
-
-html[data-theme=tacet] .page.library .lib-top {
-  padding-right: 38px;
-}
 
 html[data-theme=tacet] .page.library .shelf {
   margin: 6px 0 0;
   overflow: hidden;
-}
-
-html[data-theme=tacet] .find {
-  width: 240px;
-  font: 14px var(--f-label);
-  border-bottom: 1.5px solid var(--ink);
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .sorts {
-  font: 13px var(--f-label);
-  color: var(--ink-soft);
-}
-
-html[data-theme=tacet] .sort {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-size: 15px;
-  color: var(--ink-soft);
-  padding: 2px 0;
-  border-bottom: 2px solid transparent;
-}
-
-html[data-theme=tacet] .sort:hover { color: var(--ink); }
-html[data-theme=tacet] .sort.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--p-you); }
-
-html[data-theme=tacet] .lib-detail {
-  background: var(--leaf);
-  border-top: 2px solid var(--ink);
-  box-shadow: inset 0 4px 0 0 var(--leaf), inset 0 6px 0 0 var(--ink);
-  height: 204px;
-  padding: 18px 38px 16px;
-}
-
-html[data-theme=tacet] .ld-title {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-weight: 400;
-  font-size: 32px;
-  line-height: 1.06;
-  color: var(--ink);
-}
-
-html[data-theme=tacet] .ld-note p {
-  font-family: var(--f-you);
-  font-style: italic;
-  font-size: 16px;
-  line-height: 1.44;
-  color: var(--ink-you);
-  padding-left: 14px;
-  border-left: 3px solid var(--p-you);
-}
-
-html[data-theme=tacet] .open-btn {
-  background: var(--ink);
-  color: var(--ground);
-  border-left: 6px solid var(--p-you);
-  font: 500 14.5px var(--f-label);
-  padding: 12px 16px;
-  margin-bottom: 12px;
-  letter-spacing: 0.01em;
-}
-
-html[data-theme=tacet] .open-btn:hover {
-  background: var(--accent);
-  color: #F4F6F6;
-  filter: none;
-}
-
-html[data-theme=tacet][data-light=night] .open-btn:hover {
-  color: #0E1116;
-}
-
-html[data-theme=tacet] .ms-link .mt {
-  font-family: var(--f-you);
-  font-style: italic;
-  color: var(--ink-you);
-  font-size: 16px;
-}
-
-html[data-theme=tacet] .ms-link.on .mt {
-  text-decoration: underline 2px var(--p-you);
-  text-underline-offset: 3px;
 }
 
 /* Full Score Library SVG (.t-score) */
@@ -1587,18 +1347,6 @@ html[data-theme=tacet] .graph-btn {
 }
 
 /* ---------- Stamp, Hand, Keys, Menus, Toast ---------- */
-html[data-theme=tacet] #stamp {
-  background: var(--t-studio-leaf);
-  color: var(--ink);
-  border: 2px dashed var(--p-claude);
-  font-family: var(--f-label);
-  font-size: 12.5px;
-  padding: 8px 12px;
-}
-
-html[data-theme=tacet] #stamp[data-agent=codex] { border-color: var(--p-codex); }
-html[data-theme=tacet] #stamp[data-agent=antigravity] { border-color: var(--p-antigravity); }
-html[data-theme=tacet] #stamp b { font-family: var(--f-display); font-style: italic; font-size: 14px; }
 
 html[data-theme=tacet] .reading-body[data-arranged-by]::before {
   font-family: var(--f-display);
@@ -1613,9 +1361,7 @@ html[data-theme=tacet] .reading-body[data-arranged-by]::before {
 }
 
 html[data-theme=tacet] .menu,
-html[data-theme=tacet] #keys,
-html[data-theme=tacet] #hand,
-html[data-theme=tacet] .find-results {
+html[data-theme=tacet] #hand {
   background: var(--t-studio-leaf);
   border-color: var(--ink);
   border-width: 1.5px;
@@ -1625,9 +1371,7 @@ html[data-theme=tacet] #hand {
   border-left: 2px solid var(--ink);
 }
 
-html[data-theme=tacet] #graph-menu small.of,
-html[data-theme=tacet] #theme-menu .tn small,
-html[data-theme=tacet] #theme-menu .light-opt small {
+html[data-theme=tacet] #graph-menu small.of {
   opacity: 1;
   color: var(--ink-soft);
 }
@@ -1705,26 +1449,7 @@ html[data-theme=tacet] .t-playhead-line::before {
 }
 
 @media (max-width: 1360px), (max-height: 860px) {
-  html[data-theme=tacet] .page.library .where { padding: 10px 18px 0; }
-  html[data-theme=tacet] .page.library .place-title { font-size: 36px; }
-  html[data-theme=tacet] .page.library .lib-top { padding-right: 18px; }
   html[data-theme=tacet] .page.library .shelf { margin: 2px 0 0; }
-  html[data-theme=tacet] .lib-detail { height: 174px; padding: 12px 18px 10px; gap: 24px; }
-  html[data-theme=tacet] .ld-title { font-size: 27px; margin: 4px 0 5px; }
-  html[data-theme=tacet] .ld-note p { font-size: 14.5px; line-height: 1.38; margin: 4px 0 6px; }
-  html[data-theme=tacet] .open-btn { padding: 10px 14px; font-size: 14px; margin-bottom: 8px; }
-}
-
-@media (max-width: 1120px), (max-height: 750px) {
-  html[data-theme=tacet] .page.library .where { padding: 8px 14px 0; }
-  html[data-theme=tacet] .page.library .place-title { font-size: 30px; }
-  html[data-theme=tacet] .page.library .lib-top { padding-right: 14px; }
-  html[data-theme=tacet] .page.library .lib-tools { gap: 16px; padding-bottom: 3px; }
-  html[data-theme=tacet] .page.library .find { width: 176px; font-size: 13px; padding: 5px 2px; }
-  html[data-theme=tacet] .lib-detail { height: 156px; padding: 10px 14px 8px; gap: 18px; }
-  html[data-theme=tacet] .ld-title { font-size: 23px; margin: 2px 0 4px; }
-  html[data-theme=tacet] .ld-note p { font-size: 13.5px; line-height: 1.34; margin: 3px 0 4px; }
-  html[data-theme=tacet] .open-btn { padding: 8px 12px; font-size: 13.5px; margin-bottom: 6px; }
 }
 
 @media (max-width: 1360px) {
@@ -1735,15 +1460,6 @@ html[data-theme=tacet] .t-playhead-line::before {
 
 /* Large monitors (1920 & 2560): scale Library, Memory & Discoveries with --ax-scale so places fill the screen */
 @media (min-width: 1601px) {
-  html[data-theme=tacet] .page.library .place-title { font-size: calc(46px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .page.library .find { width: calc(240px * var(--ax-scale, 1)); font-size: calc(14px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .page.library .sorts { font-size: calc(13px * var(--ax-scale, 1)); gap: calc(12px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .page.library .sort { font-size: calc(15px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .lib-detail { height: calc(204px * var(--ax-scale, 1)); padding: calc(18px * var(--ax-scale, 1)) calc(38px * var(--ax-scale, 1)) calc(16px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .lib-detail .label { font-size: calc(12px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .ld-title { font-size: calc(32px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .ld-note p { font-size: calc(16px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .open-btn { font-size: calc(14.5px * var(--ax-scale, 1)); padding: calc(12px * var(--ax-scale, 1)) calc(16px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .t-lib-part .t-ptitle { font-size: calc(12.5px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .t-yr-num { font-size: calc(11.5px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .t-yr-comp { font-size: calc(11px * var(--ax-scale, 1)); }

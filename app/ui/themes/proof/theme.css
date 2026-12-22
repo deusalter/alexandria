@@ -39,58 +39,10 @@ html[data-theme=proof][data-light=night] {
 html[data-theme=proof] { font-synthesis: none; }
 /* keep every key glyph >= 10px and full contrast */
 html[data-theme=proof] .k { font-size: 1em; }
-html[data-theme=proof] .open-btn .k { opacity: 1; }
-html[data-theme=proof] .tool .lbl { opacity: 1; color: var(--ink-soft); }
-html[data-theme=proof] #head #back:disabled { opacity: 1; color: var(--ink-soft); }
-html[data-theme=proof] #theme-menu small, html[data-theme=proof] #graph-menu small { opacity: 1; color: var(--ink-soft); }
+html[data-theme=proof] #graph-menu small { opacity: 1; color: var(--ink-soft); }
 
 /* the slug line — calm registration mark for the active place (no abrasive solid block) */
-html[data-theme=proof] #head { border-bottom: 1px solid var(--ink); }
-html[data-theme=proof] .wordmark { font: 11px "Departure Mono"; letter-spacing: .06em; text-transform: uppercase; }
-html[data-theme=proof] .wordmark::after { content: "PROOF"; margin-left: 8px; background: var(--ink); color: var(--leaf); padding: 2px 5px; }
-html[data-theme=proof] .place { font: 11px "Departure Mono"; text-transform: uppercase; letter-spacing: 0; padding: 0 9px; opacity: 1; color: var(--head-ink); }
-html[data-theme=proof] .place .n { font-family: "Departure Mono"; font-size: 11px; opacity: 1; color: var(--accent); }
-html[data-theme=proof] .place:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
-html[data-theme=proof] .place.here {
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  color: var(--head-ink);
-  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--ink) 22%, transparent), inset -1px 0 0 color-mix(in srgb, var(--ink) 22%, transparent);
-}
-html[data-theme=proof] .place.here .n { color: var(--accent); }
-html[data-theme=proof] .place.here::after {
-  display: block; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--accent);
-}
-html[data-theme=proof][data-light=night] .place.here {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--ink) 26%, transparent), inset -1px 0 0 color-mix(in srgb, var(--ink) 26%, transparent);
-}
-html[data-theme=proof][data-surface=agent-memory] .place.here {
-  background: color-mix(in srgb, var(--p-claude) 9%, transparent);
-}
-html[data-theme=proof][data-surface=agent-memory] .place.here::after {
-  background: var(--p-claude);
-}
-html[data-theme=proof]:has(.page.memory.agents[data-agent=codex]) .place.here {
-  background: color-mix(in srgb, var(--p-codex) 10%, transparent);
-}
-html[data-theme=proof]:has(.page.memory.agents[data-agent=codex]) .place.here::after {
-  background: var(--p-codex);
-}
-html[data-theme=proof]:has(.page.memory.agents[data-agent=antigravity]) .place.here {
-  background: color-mix(in srgb, var(--p-antigravity) 10%, transparent);
-}
-html[data-theme=proof]:has(.page.memory.agents[data-agent=antigravity]) .place.here::after {
-  background: var(--p-antigravity);
-}
-html[data-theme=proof] .tool { font: 11px "Departure Mono"; text-transform: uppercase; letter-spacing: 0; padding: 7px 7px; }
 /* drop the PROOF badge cleanly before tools condense to icons */
-html[data-theme=proof][data-head=s2] .wordmark::after,
-html[data-theme=proof][data-head=s3] .wordmark::after,
-html[data-theme=proof][data-head=s4] .wordmark::after,
-html[data-theme=proof][data-head=c1] .wordmark::after,
-html[data-theme=proof][data-head=c2] .wordmark::after,
-html[data-theme=proof][data-head=c3] .wordmark::after,
-html[data-theme=proof][data-head=c4] .wordmark::after { display: none; }
 
 /* place titles and headers */
 html[data-theme=proof] .place-title { color: var(--accent); }
@@ -107,7 +59,9 @@ html[data-theme=proof] .tether.you { stroke: var(--p-you); stroke-dasharray: non
 html[data-theme=proof] .tether.agent { stroke-dasharray: 2 3; stroke-linecap: butt; }
 html[data-theme=proof] .chl { color: var(--ink); }
 html[data-theme=proof] .chl.st-unwritten, html[data-theme=proof] .chl.st-stalled { opacity: 1; color: var(--ink-soft); font-style: italic; }
-html[data-theme=proof] .ld-title, html[data-theme=proof] .entry-title, html[data-theme=proof] .disc-title, html[data-theme=proof] .am-h { font-family: "Newsreader"; }
+html[data-theme=proof] .entry-title,
+html[data-theme=proof] .disc-title,
+html[data-theme=proof] .am-h { font-family: "Newsreader"; }
 html[data-theme=proof] .modes a, html[data-theme=proof] .agent-switch a, html[data-theme=proof] .ask-a { opacity: 1; }
 html[data-theme=proof] .modes a { color: var(--ink-soft); }
 html[data-theme=proof] .modes a.on { color: var(--ink-you); border-bottom-color: var(--p-you); }
@@ -325,18 +279,6 @@ html[data-theme=proof] .node.prov-codex { border-top-color: color-mix(in srgb, v
 html[data-theme=proof] .node.prov-antigravity { border-top-color: color-mix(in srgb, var(--p-antigravity) 55%, var(--rule)); }
 
 /* ---------- Library & chrome ---------- */
-html[data-theme=proof] .open-btn { background: var(--accent); color: #E9E9E3; font: 12px "Departure Mono"; text-transform: uppercase; letter-spacing: .04em; padding: 14px 16px; }
-html[data-theme=proof][data-light=night] .open-btn { color: #0F1014; }
-html[data-theme=proof] .lib-detail { background: var(--leaf); border-top: 1px solid var(--ink); }
-html[data-theme=proof] .ld-title { font-size: 38px; }
-html[data-theme=proof] .ld-note p { font-family: "Literata"; font-style: italic; color: var(--p-you); font-size: 16px; }
-html[data-theme=proof] .ms-link .mt { font-family: "Literata"; color: var(--p-you); }
-html[data-theme=proof] .find { font: 13px "Departure Mono"; text-transform: uppercase; }
-html[data-theme=proof] .sort.on { background: var(--ink); color: var(--leaf); border: 0; padding: 1px 6px; }
-html[data-theme=proof] .sorts { font: 11px "Departure Mono"; text-transform: uppercase; white-space: nowrap; }
-html[data-theme=proof] #stamp { font: 11px "Departure Mono"; text-transform: uppercase; border: 1.5px dashed var(--p-claude); }
-html[data-theme=proof] #stamp[data-agent=codex] { border-color: var(--p-codex); }
-html[data-theme=proof] #stamp[data-agent=antigravity] { border-color: var(--p-antigravity); }
 html[data-theme=proof] #toast { font: 12px "Departure Mono"; text-transform: uppercase; }
 html[data-theme=proof] #hand .he .hw { color: var(--p-claude); }
 html[data-theme=proof] #hand .he[data-agent=codex] .hw { color: var(--p-codex); }
@@ -344,16 +286,7 @@ html[data-theme=proof] #hand .he[data-agent=antigravity] .hw { color: var(--p-an
 
 /* Large monitors (--ax-scale > 1): scale Library chrome, Memory & Discovery splits cleanly across full width */
 html[data-theme=proof] .page.library { --s: var(--ax-scale, 1); }
-html[data-theme=proof] .page.library .where { padding: calc(22px * var(--s)) 0 0 calc(56px * var(--s)); }
-html[data-theme=proof] .page.library .lib-top { padding-right: calc(56px * var(--s)); }
 html[data-theme=proof] .page.library .shelf { margin-top: calc(10px * var(--s)); }
-html[data-theme=proof] .page.library .find { width: calc(280px * var(--s)); font-size: calc(13px * var(--s)); }
-html[data-theme=proof] .page.library .sorts { font-size: calc(11px * var(--s)); gap: calc(12px * var(--s)); }
-html[data-theme=proof] .page.library .lib-detail { height: calc(200px * var(--s)); gap: calc(48px * var(--s)); padding: calc(16px * var(--s)) calc(56px * var(--s)) calc(18px * var(--s)); }
-html[data-theme=proof] .page.library .ld-title { font-size: calc(38px * var(--s)); }
-html[data-theme=proof] .page.library .ld-note p { font-size: calc(16px * var(--s)); line-height: 1.44; margin: calc(4px * var(--s)) 0 calc(8px * var(--s)); }
-html[data-theme=proof] .page.library .open-btn { font-size: calc(12px * var(--s)); padding: calc(14px * var(--s)) calc(16px * var(--s)); }
-html[data-theme=proof] .page.library .lib-detail .label { font-size: calc(11px * var(--s)); }
 
 html[data-theme=proof] .page.memory, html[data-theme=proof] .page.discovery { --s: var(--ax-scale, 1); }
 html[data-theme=proof] .page.memory .mem-split, html[data-theme=proof] .page.discovery .mem-split { grid-template-columns: calc(380px * var(--s)) 1fr; }
@@ -423,23 +356,9 @@ html[data-theme=proof] .page.memory .entry, html[data-theme=proof] .page.discove
 .p-reg::before, .p-reg::after { content: ""; position: absolute; background: var(--ink); }
 .p-reg::before { left: 4px; top: 0; width: 1px; height: 10px; } .p-reg::after { top: 4px; left: 0; height: 1px; width: 10px; }
 .p-fore { position: fixed; right: 20px; top: 76px; bottom: 24px; width: 40px; image-rendering: pixelated; }
-
-@media (max-width: 1340px) {
-  html[data-theme=proof] .place, html[data-theme=proof] .tool { font-size: 10.5px; }
-  html[data-theme=proof] .place { padding: 0 6px; }
-}
 @media (max-width: 1180px) {
-  html[data-theme=proof] .wordmark::after { display: none; }
   html[data-theme=proof] .where { padding: 18px 32px 0; gap: 18px; }
-  html[data-theme=proof] .page.library .where { padding: 14px 0 0 32px; }
-  html[data-theme=proof] .page.library .lib-top { padding-right: 32px; gap: 16px; }
   html[data-theme=proof] .page.library .shelf { margin-top: 8px; }
-  html[data-theme=proof] .page.library .lib-tools { gap: 16px; padding-bottom: 4px; }
-  html[data-theme=proof] .page.library .find { width: 170px; font-size: 12px; }
-  html[data-theme=proof] .page.library .sorts { gap: 8px; font-size: 10.5px; }
-  html[data-theme=proof] .page.library .lib-detail { height: 182px; padding: 14px 32px 14px; gap: 28px; }
-  html[data-theme=proof] .page.library .ld-title { font-size: 32px; }
-  html[data-theme=proof] .page.library .ld-note p { font-size: 15px; line-height: 1.42; margin: 4px 0 6px; }
   html[data-theme=proof] .p-galley { padding: 2px 32px 4px; column-gap: 20px; }
   html[data-theme=proof] .p-pager { padding: 4px 32px 6px; }
   html[data-theme=proof] .p-row { grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }

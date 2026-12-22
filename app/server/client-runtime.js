@@ -6,6 +6,8 @@
   var BACK = null;
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var LOAD_INFLIGHT = Object.create(null);
+  var WORK_TEXTS_INFLIGHT = Object.create(null);
+  var WORK_TEXTS_LOADED = Object.create(null);
   var PREFETCH_INFLIGHT = Object.create(null);
   var LOADED_ORDER = [];
   var PINNED_TEXTS = Object.create(null);
@@ -56,15 +58,27 @@
     if (!suffix) return null;
     var ix = index();
     var parentEntry = ix[prefix];
-    if (!parentEntry || parentEntry.type !== 'text') return null;
-    var isFn = /^fn/i.test(suffix);
-    return {
-      textId: prefix,
-      text: parentEntry.item,
-      type: isFn ? 'footnote' : 'block',
-      suffix: suffix,
-      mark: isFn ? suffix.slice(2) : suffix,
-    };
+    if (parentEntry && parentEntry.type === 'text') {
+      var isFn = /^fn/i.test(suffix);
+      return {
+        textId: prefix,
+        text: parentEntry.item,
+        type: isFn ? 'footnote' : 'block',
+        suffix: suffix,
+        mark: isFn ? suffix.slice(2) : suffix,
+      };
+    }
+    if (A.meta && A.meta.chaptersOnDemand && /^t-/.test(prefix)) {
+      var isFnLean = /^fn/i.test(suffix);
+      return {
+        textId: prefix,
+        text: null,
+        type: isFnLean ? 'footnote' : 'block',
+        suffix: suffix,
+        mark: isFnLean ? suffix.slice(2) : suffix,
+      };
+    }
+    return null;
   }
 
   /** textIdOf(id) -> containing chapter text id (works even before chapter blocks load), or null. */
@@ -81,6 +95,9 @@
     if (vr) return vr.textId;
     return null;
   }
+
+  /** Forget the cached id index and backlinks so callers can mutate A collections cleanly. */
+  function reindex() { INDEX = null; BACK = null; }
 
   /** entry(id) -> { id, type, item, parent } or null. */
   function entry(id) { return index()[id] || null; }
@@ -139,12 +156,17 @@
     if (!e) {
       var vr = parseVirtualRef(id);
       if (vr) {
-        var vw = get(vr.text.workId);
-        var bookPart = vw ? vw.short : vr.text.workId;
-        var chPart = vr.text.short || vr.text.title;
+        if (vr.text) {
+          var vw = get(vr.text.workId);
+          var bookPart = vw ? vw.short : vr.text.workId;
+          var chPart = vr.text.short || vr.text.title;
+          return vr.type === 'footnote'
+            ? bookPart + ' · ' + chPart + ' · note ' + vr.mark
+            : bookPart + ' · ' + chPart + ' · ¶' + vr.suffix;
+        }
         return vr.type === 'footnote'
-          ? bookPart + ' · ' + chPart + ' · note ' + vr.mark
-          : bookPart + ' · ' + chPart + ' · ¶' + vr.suffix;
+          ? vr.textId + ' · note ' + vr.mark
+          : vr.textId + ' · ¶' + vr.suffix;
       }
       return String(id);
     }
@@ -350,11 +372,101 @@
     target.blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
     target.footnotes = Array.isArray(payload.footnotes) ? payload.footnotes : [];
     target._blocksLoaded = true;
+    ix[target.id] = { id: target.id, type: 'text', item: target, parent: target.workId || null };
     target.blocks.forEach(function (b) { ix[b.id] = { id: b.id, type: 'block', item: b, parent: target.id }; });
     target.footnotes.forEach(function (f) { ix[f.id] = { id: f.id, type: 'footnote', item: f, parent: target.id }; });
+    if (Array.isArray(payload.annotations) && payload.annotations.length) {
+      payload.annotations.forEach(function (ann) {
+        if (!ann || !ann.id) return;
+        if (!ix[ann.id]) {
+          A.annotations.push(ann);
+          ix[ann.id] = { id: ann.id, type: 'annotation', item: ann, parent: ann.target || target.id };
+        }
+      });
+    }
     BACK = null;
     touchLoadedOrder(target.id);
     return target;
+  }
+
+  function isWorkTextsLoaded(workId) {
+    if (!workId) return false;
+    if (WORK_TEXTS_LOADED[workId]) return true;
+    var w = get(workId);
+    if (!w) return false;
+    if (A.meta && !A.meta.chaptersOnDemand) return true;
+    var expected = typeof w.chapterCount === 'number' ? w.chapterCount : 0;
+    if (expected === 0) return true;
+    var count = 0;
+    for (var i = 0; i < A.texts.length; i++) {
+      if (A.texts[i].workId === workId) count++;
+    }
+    return count >= expected;
+  }
+
+  function loadWorkTexts(workId, opts) {
+    opts = opts || {};
+    if (!workId || typeof workId !== 'string') {
+      return Promise.reject(new Error('No book was specified.'));
+    }
+    if (isWorkTextsLoaded(workId) && !opts.force) {
+      return Promise.resolve(A.texts.filter(function (t) { return t.workId === workId; }));
+    }
+    if (WORK_TEXTS_INFLIGHT[workId] && !opts.force) {
+      return WORK_TEXTS_INFLIGHT[workId];
+    }
+    if (typeof fetch !== 'function') {
+      return Promise.reject(new Error('Chapter list cannot be fetched in this environment.'));
+    }
+    var req = fetch('/api/works/' + encodeURIComponent(workId) + '/texts', { cache: 'no-store' })
+      .then(function (res) {
+        if (res.status === 404) throw new Error('Book not found.');
+        if (!res.ok) throw new Error('Could not load chapter list.');
+        return res.json();
+      }, function () {
+        throw new Error('Could not reach the local server.');
+      })
+      .then(function (data) {
+        delete WORK_TEXTS_INFLIGHT[workId];
+        var list = (data && Array.isArray(data.texts)) ? data.texts : [];
+        var ix = index();
+        var merged = [];
+        for (var i = 0; i < list.length; i++) {
+          var item = list[i];
+          if (!item || !item.id) continue;
+          var existing = ix[item.id] && ix[item.id].type === 'text' ? ix[item.id].item : null;
+          if (existing) {
+            var keepBlocks = existing._blocksLoaded === true;
+            var keys = Object.keys(item);
+            for (var k = 0; k < keys.length; k++) {
+              var key = keys[k];
+              if (keepBlocks && (key === 'blocks' || key === 'footnotes' || key === '_blocksLoaded')) continue;
+              existing[key] = item[key];
+            }
+            merged.push(existing);
+          } else {
+            item.blocks = Array.isArray(item.blocks) ? item.blocks : [];
+            item.footnotes = Array.isArray(item.footnotes) ? item.footnotes : [];
+            if (item._blocksLoaded === undefined) item._blocksLoaded = false;
+            A.texts.push(item);
+            ix[item.id] = { id: item.id, type: 'text', item: item, parent: item.workId || workId };
+            merged.push(item);
+          }
+        }
+        var w = get(workId);
+        if (w) {
+          w.anchorTexts = merged.map(function (t) { return t.id; });
+          w.chapterCount = merged.length;
+        }
+        WORK_TEXTS_LOADED[workId] = true;
+        BACK = null;
+        return merged;
+      }, function (err) {
+        delete WORK_TEXTS_INFLIGHT[workId];
+        throw err instanceof Error ? err : new Error('Could not load chapter list.');
+      });
+    WORK_TEXTS_INFLIGHT[workId] = req;
+    return req;
   }
 
   function pinText(id) {
@@ -462,10 +574,11 @@
   }
 
   var helpers = {
-    entry: entry, get: get, typeOf: typeOf, textIdOf: textIdOf, label: label, textOf: textOf, provenanceOf: provenanceOf, dateOf: dateOf,
+    entry: entry, get: get, typeOf: typeOf, textIdOf: textIdOf, reindex: reindex, label: label, textOf: textOf, provenanceOf: provenanceOf, dateOf: dateOf,
     refsFrom: refsFrom, backlinks: backlinks, annotationsOn: annotationsOn, byMotif: byMotif, timeline: timeline,
     locate: locate, agent: agent, formatDate: formatDate, wordCount: wordCount,
     isTextLoaded: isTextLoaded, loadText: loadText, prefetchNeighbours: prefetchNeighbours, pinText: pinText, unpinText: unpinText,
+    isWorkTextsLoaded: isWorkTextsLoaded, loadWorkTexts: loadWorkTexts,
   };
   Object.keys(helpers).forEach(function (k) {
     Object.defineProperty(A, k, { value: helpers[k], enumerable: false, writable: true, configurable: true });

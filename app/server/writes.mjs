@@ -51,7 +51,7 @@ export function enqueueWrite(key, fn) {
   return run;
 }
 
-function archiveQueueKey(archiveDir, scope) {
+export function archiveQueueKey(archiveDir, scope) {
   const resolved = path.resolve(archiveDir);
   return `${resolved.toLowerCase()}::${String(scope).toLowerCase()}`;
 }
@@ -444,7 +444,8 @@ export async function createManuscript(archiveDir, body) {
       status: 'drafting',
       started: todayIso(),
       words: 0,
-      targetWords: rawKind === 'novel' ? 80000 : 30000,
+      targetWords: null,
+      dayTarget: null,
       premise: body.premise != null ? String(body.premise) : '',
       synopsis: [],
       parts: [],
@@ -516,6 +517,9 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
   assertObject(body);
   if (typeof body.text !== 'string') {
     throw httpError(400, 'Chapter text must be a string.');
+  }
+  if (!body.text.isWellFormed()) {
+    throw httpError(400, 'Chapter text contains invalid Unicode (lone surrogate).');
   }
   if (body.title !== undefined && body.title !== null && typeof body.title !== 'string') {
     throw httpError(400, 'Chapter title must be a string.');
@@ -604,8 +608,8 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       }
     }
 
-    const words = wordCount(body.text);
     const newRevision = contentRevision(body.text);
+    const words = wordCount(body.text);
     const chapterEntry = {
       ...(existing || {}),
       id: chId,
@@ -613,8 +617,9 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       n: chNum,
       title,
       file: targetFile,
-      part: (existing && existing.part) || 1,
+      part: existing && existing.part !== undefined ? existing.part : 1,
       words,
+      rev: newRevision,
       status: existing && existing.status && existing.status !== 'unwritten' ? existing.status : 'drafted',
       lastEdited: todayIso(),
       summary: (existing && existing.summary) || '',
@@ -628,11 +633,11 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     } else {
       chapters.push(chapterEntry);
     }
-    chapters.sort((a, b) => (a.n || 0) - (b.n || 0));
 
     const updatedMeta = {
       ...meta,
       chapters,
+      ...(typeof meta.nextN === 'number' ? { nextN: Math.max(meta.nextN, chNum + 1) } : {}),
       words: chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0),
     };
 

@@ -139,7 +139,7 @@ function isBlockInterrupter(line, { includeList = false } = {}) {
   if (/^\s{0,3}>/.test(s)) return true;
   if (/^\s{0,3}(?:`{3,}|~{3,})/.test(s)) return true;
   if (/^\s{0,3}\[\^[^\s\]]+\]:/.test(s)) return true;
-  if (includeList && /^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(s)) return true;
+  if (includeList && /^\s{0,3}(?:[-*+]|1[.)])\s+/.test(s)) return true;
   return false;
 }
 
@@ -488,6 +488,25 @@ function findContainingFootnoteDef(offset, defRanges) {
 }
 
 /**
+ * Order citation clusters in reading order: citations inside a user Markdown footnote (`[^label]: ...`,
+ * including 1–3 space indented definitions and lazy wrapped continuation lines) are evaluated at the
+ * position where `[^label]` is first referenced in the body text.
+ */
+export function orderClustersInReadingOrder(markdown, clusters) {
+  const text = String(markdown ?? '');
+  const list = Array.isArray(clusters) ? clusters : [];
+  const { existingLabels, defRanges, firstRefOffset } = scanUserFootnotes(text);
+  const ordered = list.map((cluster) => {
+    const fnDef = findContainingFootnoteDef(cluster.start, defRanges);
+    const refPos = fnDef && firstRefOffset.has(fnDef.label) ? firstRefOffset.get(fnDef.label) : cluster.start;
+    const subOrder = fnDef ? (cluster.start - fnDef.start) : 0;
+    return { cluster, fnDef, inFootnote: Boolean(fnDef), readingPos: refPos, subOrder };
+  });
+  ordered.sort((a, b) => a.readingPos - b.readingPos || a.subOrder - b.subOrder || a.cluster.start - b.cluster.start);
+  return { existingLabels, defRanges, firstRefOffset, ordered };
+}
+
+/**
  * Parse all Pandoc-compatible citations in `markdown`.
  * Returns exact UTF-16 `start` and `end` offsets into the unmodified `markdown` string.
  */
@@ -728,18 +747,8 @@ export function renderManuscriptCitationsSync(
 
   const isNoteStyle = processor.style.isNoteStyle;
   const missingSet = new Set();
-  const { existingLabels, defRanges, firstRefOffset } = scanUserFootnotes(text);
+  const { existingLabels, ordered: clustersWithReadingOrder } = orderClustersInReadingOrder(text, parsedClusters);
   const useCitePrefix = existingLabels.size > 0;
-
-  // Order clusters by reading order: citations inside a user footnote `[^label]: ...`
-  // are evaluated at the position where `[^label]` appears in the body text!
-  const clustersWithReadingOrder = parsedClusters.map((cluster) => {
-    const fnDef = findContainingFootnoteDef(cluster.start, defRanges);
-    const refPos = fnDef && firstRefOffset.has(fnDef.label) ? firstRefOffset.get(fnDef.label) : cluster.start;
-    const subOrder = fnDef ? (cluster.start - fnDef.start) : 0;
-    return { cluster, fnDef, readingPos: refPos, subOrder };
-  });
-  clustersWithReadingOrder.sort((a, b) => a.readingPos - b.readingPos || a.subOrder - b.subOrder || a.cluster.start - b.cluster.start);
 
   const renderedByIndex = new Array(parsedClusters.length);
   const notes = [];
@@ -1049,18 +1058,10 @@ export async function collectPriorChapterState(archiveDir, manuscriptId, chapter
       }
 
       if (targetIdx !== -1 && idx < targetIdx) {
-        // Order chapter's citations in reading order before appending to priorClusters
-        const ordered = cites
-          .map((c) => {
-            const fnDef = findContainingFootnoteDef(c.start, defRanges);
-            const rp = fnDef && firstRefOffset.has(fnDef.label) ? firstRefOffset.get(fnDef.label) : c.start;
-            return { c, fnDef, rp, sub: fnDef ? c.start - fnDef.start : 0 };
-          })
-          .sort((a, b) => a.rp - b.rp || a.sub - b.sub || a.c.start - b.c.start);
-
-        for (const { c, fnDef } of ordered) {
-          priorClusters.push(c);
-          if (!fnDef) noteOffset += 1;
+        const { ordered } = orderClustersInReadingOrder(md, cites);
+        for (const { cluster, inFootnote } of ordered) {
+          priorClusters.push({ ...cluster, inFootnote });
+          if (!inFootnote) noteOffset += 1;
         }
       }
     } catch {

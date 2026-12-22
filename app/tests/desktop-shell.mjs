@@ -315,7 +315,7 @@ try {
     assert.deepEqual(res.languages, ['en-GB']);
   });
 
-  await runner.check('file-open: extracts EPUB/PDF argv paths, imports EPUB, and shows friendly PDF message', async () => {
+  await runner.check('file-open: extracts EPUB/PDF argv paths, imports EPUB and PDF, and reports corrupt PDF cleanly', async () => {
     assert.equal(isSupportedDocumentPath('Moby.EPUB'), true);
     assert.equal(isSupportedDocumentPath('paper.pdf'), true);
     assert.equal(isSupportedDocumentPath('notes.txt'), false);
@@ -333,6 +333,30 @@ try {
     const epubPath = path.join(tempRoot, 'northern.epub');
     await fsp.writeFile(epubPath, createSampleEpub({ title: 'Northern Soundings', author: 'Clara Fenwick' }));
 
+    const pdfPath = path.join(tempRoot, 'harbour-study.pdf');
+    {
+      const stream = 'BT /F1 12 Tf 72 720 Td (Harbour Study) Tj 0 -24 Td (Tide gauges along the stone breakwater recorded calm seas.) Tj ET';
+      const objs = [
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+        `<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}\nendstream`,
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        '<< /Title (Harbour Study) /Author (Elena Vance) >>',
+      ];
+      const parts = ['%PDF-1.4\n'];
+      const offsets = [0];
+      for (let i = 0; i < objs.length; i++) {
+        offsets.push(Buffer.byteLength(parts.join(''), 'utf8'));
+        parts.push(`${i + 1} 0 obj\n${objs[i]}\nendobj\n`);
+      }
+      const xref = Buffer.byteLength(parts.join(''), 'utf8');
+      parts.push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`);
+      for (let i = 1; i <= objs.length; i++) parts.push(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
+      parts.push(`trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+      await fsp.writeFile(pdfPath, Buffer.from(parts.join(''), 'utf8'));
+    }
+
     const server = await startServer({ archiveDir, port: 0 });
     try {
       const origin = `http://${server.host}:${server.port}`;
@@ -340,12 +364,17 @@ try {
       assert.ok(imported.work && imported.work.id);
       assert.equal(imported.work.title, 'Northern Soundings');
 
-      const fakePdf = path.join(tempRoot, 'not-yet.pdf');
+      const importedPdf = await importDocumentViaServer({ filePath: pdfPath, serverOrigin: origin });
+      assert.ok(importedPdf.work && importedPdf.work.id);
+      assert.equal(importedPdf.work.sourceFormat, 'pdf');
+      assert.equal(importedPdf.work.title, 'Harbour Study');
+
+      const fakePdf = path.join(tempRoot, 'corrupt.pdf');
       await fsp.writeFile(fakePdf, '%PDF-1.4\nstub\n');
       await assert.rejects(
         () => importDocumentViaServer({ filePath: fakePdf, serverOrigin: origin }),
         (err) => {
-          assert.match(err.message, /PDF import is not available/i);
+          assert.match(err.message, /not a valid PDF|could not|damaged/i);
           assert.ok(!/ADM-ZIP|END header/i.test(err.message), `Must not leak zip jargon: ${err.message}`);
           return true;
         }
@@ -549,17 +578,17 @@ try {
 
       const { electronApp, page, proc } = await launchElectronApp({ archiveDir, userDataDir: udDir });
       try {
-        // 1. Focus mode + Help (?): first Escape closes Help only; second Escape exits focus mode.
+        // 1. Focus mode + Keys (?): first Escape closes Settings only; second Escape exits focus mode.
         await page.evaluate(async () => { await window.alexandriaDesktop.toggleFocusMode(); });
         await page.waitForFunction(() => document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 4000 });
         await page.keyboard.press('?');
-        await page.waitForFunction(() => !document.getElementById('keys').hidden, null, { timeout: 4000 });
+        await page.waitForFunction(() => !!document.querySelector('.page.settings'), null, { timeout: 4000 });
         await page.keyboard.press('Escape');
-        await page.waitForFunction(() => document.getElementById('keys').hidden, null, { timeout: 4000 });
+        await page.waitForFunction(() => !document.querySelector('.page.settings'), null, { timeout: 4000 });
         assert.equal(
           await page.evaluate(() => document.documentElement.classList.contains('desktop-focus-mode')),
           true,
-          'First Escape must close Help only and keep focus mode active'
+          'First Escape must close Settings only and keep focus mode active'
         );
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 4000 });

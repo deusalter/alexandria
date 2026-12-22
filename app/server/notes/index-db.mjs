@@ -213,10 +213,28 @@ export async function openNoteIndex(archiveDir) {
     })();
     if (verRow && Number(verRow.value) !== SCHEMA_VERSION) {
       db.close();
-      await fsp.rm(dbPath, { force: true });
-      await fsp.rm(`${dbPath}-wal`, { force: true });
-      await fsp.rm(`${dbPath}-shm`, { force: true });
+      let removed = true;
+      try {
+        await fsp.rm(dbPath, { force: true });
+        await fsp.rm(`${dbPath}-wal`, { force: true });
+        await fsp.rm(`${dbPath}-shm`, { force: true });
+      } catch {
+        removed = false;
+      }
       db = new DatabaseSync(dbPath);
+      if (!removed) {
+        // Another handle held the old file open on Windows; reset schema cleanly in-place
+        db.exec(`
+          DROP TABLE IF EXISTS notes_fts;
+          DROP TABLE IF EXISTS fts_map;
+          DROP TABLE IF EXISTS files;
+          DROP TABLE IF EXISTS folders;
+          DROP TABLE IF EXISTS links;
+          DROP TABLE IF EXISTS tags;
+          DROP TABLE IF EXISTS tasks;
+          DROP TABLE IF EXISTS meta;
+        `);
+      }
     }
     initSchema(db);
   } catch {

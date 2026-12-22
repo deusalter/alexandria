@@ -1,0 +1,8 @@
+{
+  "enabled": false,
+  "provider": "github",
+  "owner": "deusalter",
+  "repo": "alexandria",
+  "feedUrl": null,
+  "releasePageUrl": "https://github.com/deusalter/alexandria/releases"
+}
