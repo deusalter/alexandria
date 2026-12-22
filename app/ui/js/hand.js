@@ -454,7 +454,8 @@ function sentence(d) {
 hand.sentence = sentence;
 
 // ---------- the executor ----------
-hand.direct = function (list) {
+/** stay: what is laid out elsewhere waits there, and you are not taken to it. */
+hand.direct = function (list, { stay = false } = {}) {
   if (!Array.isArray(list)) list = [list];
   if (!hand.base) hand.base = { theme: state.theme, light: state.light };
   const batchId = nextBatch++;
@@ -499,10 +500,10 @@ hand.direct = function (list) {
   // What was laid out is shown: you are taken there, and Step back takes you back.
   const laid = hand.log.filter(x => x.batch === batchId && x.status === 'applied' && LAID[x.d.verb]).pop();
   const to = laid && LAID[laid.d.verb].goes(laid.d.params);
-  if (to) laid.from = state.route.hash;
+  if (to && !stay) laid.from = state.route.hash;
   apply(derive(), { noRender: !!to });
   saveState();
-  if (to) go(to);
+  if (to && !stay) go(to);
   return results;
 };
 

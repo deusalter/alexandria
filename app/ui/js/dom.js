@@ -27,6 +27,8 @@ export function picture(src, attrs) {
 }
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // Light markdown used by the corpus: *italic* only.
+/** An agent's straight quotes as a book sets them. For drawing only: what is stored stays as it was written. */
+export const curly = s => String(s ?? '').replace(/(^|[\s([{“‘—–-])"(?=\S)/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{“—–-])'(?=\S)/g, '$1‘').replace(/'/g, '’');
 export const md = s => esc(s).replace(/\*([^*]+)\*/g, '<em>$1</em>');
 
 // Split long prose cleanly at a sentence or clause boundary (never mid-word, never with "…").

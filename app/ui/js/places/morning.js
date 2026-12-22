@@ -1,7 +1,7 @@
 /* The morning page: #morning. What leads has the page and gives it its form; the rest stands under a rule.
    What stands on it is in ../morning.js, how it looks in css/morning.css, and why in docs/design/morning.md. */
 import { agentName } from '../archive.js';
-import { h, md } from '../dom.js';
+import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
 import { clause, dayOf, madeFor, near, runs, today } from '../morning.js';
@@ -56,12 +56,12 @@ const DRAW = {
   ],
   found: (t, big) => [
     ...t.ends.flatMap((e, i) => [
-      i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, t.thought), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
+      i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, curly(t.thought)), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
       h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, big ? 60 : 30)), of(e.name, e.part)),
     ]),
   ],
   question: (t, big) => [
-    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.words) }),
+    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.agent ? curly(t.words) : t.words) }),
     of(t.agent ? agentName(t.agent) : t.name, t.part),
   ],
 };

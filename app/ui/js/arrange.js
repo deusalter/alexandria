@@ -8,6 +8,7 @@ import { hand } from './hand.js';
 import { LAID_VERBS } from './mind/laid.js';
 import { travel } from './mind/travel.js';
 import { standing } from './morning.js';
+import { toast } from './pieces.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { lastText } from './router.js';
 import { state } from './state.js';
@@ -312,10 +313,34 @@ async function carryOut(S, done) {
   return out;
 }
 
+// ---------- the morning page ----------
+let coming = null; // what a page was asked for with, until it comes
+/** Nobody watches a page being made. The one you have stands, and the other takes its place when it comes. If you have
+    gone on by then, it stands there when you come back; if none comes, nothing changes. */
+function composeAnew(agent, request) {
+  if (coming) coming.abort();
+  const ctrl = coming = new AbortController(), here = () => state.route.surface === 'morning', name = agentName(agent);
+  const say = () => toast(name + ' made no page.'), none = () => { if (coming === ctrl) { coming = null; say(); } };
+  toast('Asked ' + name + '.');
+  askServer('/api/arrange', { agent, request, ...arrangeState('morning') }, {
+    ctrl, otherwise: 'progress', onFail: none, unfinished: none,
+    onEvent(kind, data) {
+      if (kind !== 'done') return false;
+      if (coming !== ctrl) return true;
+      const list = ((data && Array.isArray(data.do) && data.do) || []).filter(d => d && (here() || d.verb === 'morning.compose')).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
+      const lay = () => hand.direct(list, { stay: true });
+      coming = null;
+      Promise.resolve(here() ? travel(lay) : lay()).then(did => { if (!did.some(r => r.status === 'applied')) say(); });
+      return true;
+    },
+  });
+}
+
 // ---------- asking ----------
 export function startArrange({ agent, request, place, blockId = null }) {
   closeArrange();
   store.set('lastAgent', agent);
+  if (place === 'morning') { composeAnew(agent, request); return; }
   const now = arrangeState(place);
   const S = active = { agent, request, place, graph: now.graph, blockId, ctrl: new AbortController(), at: null };
   const card = arrangeCard(S, 'arranging'), wait = waiting('arranging…');
