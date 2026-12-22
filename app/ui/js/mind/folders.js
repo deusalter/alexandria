@@ -60,6 +60,28 @@ async function level(folder, again) {
   levels.set(folder, it);
   return it;
 }
+/** Puts these in the list and leaves alone what is there already: a row that is being pressed, has the focus or an open
+    menu stays, and so does a name you are writing. */
+function settle(list, rows) {
+  const same = (a, b) => a.isEqualNode(b) || (/^nc-(here|recent)$/.test(a.className) && a.className === b.className && (a.className === 'nc-recent' || a.textContent === b.textContent)),
+    clear = (from, to) => {
+      for (let x = from, next; x && x !== to; x = next) {
+        next = x.nextElementSibling;
+        if (x.className !== 'nc-name') x.remove();
+      }
+    };
+  let at = list.firstElementChild;
+  for (const row of rows) {
+    let old = at;
+    while (old && !same(old, row)) old = old.nextElementSibling;
+    if (old) {
+      clear(at, old);
+      at = old.nextElementSibling;
+      while (at && at.className === 'nc-name') at = at.nextElementSibling;
+    } else list.insertBefore(row, at);
+  }
+  clear(at, null);
+}
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
   let turn = 0,
@@ -116,7 +138,7 @@ export function column(P) {
     let at;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
-      () => mine === turn && list.replaceChildren(h('p', { class: 'nc-none', role: 'status' }, 'Reading your notes')),
+      () => mine === turn && !list.querySelector('a') && list.replaceChildren(h('p', { class: 'nc-none', role: 'status' }, 'Reading your notes')),
       600,
     );
     try {
@@ -128,8 +150,10 @@ export function column(P) {
     if (mine !== turn) return;
     const up = P.folder ? P.folder.split('/') : [],
       day = state.route.arg || '';
-    list.replaceChildren(
-      ...[
+    P.at = at;
+    settle(
+      list,
+      [
         moving
           ? null
           : h('a', { class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new)/.test(day) ? ' on' : ''), href: HOME }, 'Daybook'),
@@ -151,7 +175,7 @@ export function column(P) {
                 ? null
                 : h(
                     'button',
-                    { type: 'button', class: 'nc-more', 'aria-label': 'This folder', onclick: e => folderMenu(P, at, e.currentTarget) },
+                    { type: 'button', class: 'nc-more', 'aria-label': 'This folder', onclick: e => folderMenu(P, e.currentTarget) },
                     '▾',
                   ),
             )
@@ -185,10 +209,10 @@ export function column(P) {
       here = new Set(at.notes.map(n => n.path)),
       notes = ((got && got.notes) || []).filter(n => isNote(n.path) && !here.has(n.path));
     if (!box.isConnected || !notes.length) return;
-    box.append(
+    settle(box, [
       h('h3', null, 'Recent'),
       ...notes.map(n => h('a', { class: 'nc-note', href: toNote(n.path) }, n.title || stem(n.path), h('small', null, n.folder.split('/').pop()))),
-    );
+    ]);
   }
   async function results(q, mine) {
     let found;
@@ -284,8 +308,9 @@ const newFolder = P =>
     await api('POST', '/api/notes/folder', { path: (P.folder ? P.folder + '/' : '') + name });
     await P.redrawColumn(true);
   });
-async function folderMenu(P, at, button) {
-  const { folders } = await ask('/api/notes/privacy').catch(() => ({ folders: at.folders.map(f => ({ folder: f.path, ...f })) })),
+async function folderMenu(P, button) {
+  const at = P.at,
+    { folders } = await ask('/api/notes/privacy').catch(() => ({ folders: at.folders.map(f => ({ folder: f.path, ...f })) })),
     shut = folders.some(f => f.folder.startsWith(P.folder + '/') && !f.allowAgents);
   if (!button.isConnected) return;
   openMenu(button, [

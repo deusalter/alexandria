@@ -201,6 +201,29 @@ try {
     must(has('Kitchen/Jam.md') && !has('Garden/Jam.md'), 'it was made in the wrong folder');
   });
 
+  await runner.check('while your words are on their way slowly, the menu opens where you pressed and a name you write stays', async () => {
+    put('Garden/Slow.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await row('.nc-note', 'Slow').waitFor();
+    await page.route('**/api/notes/**', async r => {
+      await new Promise(s => setTimeout(s, 900));
+      await r.continue().catch(() => {});
+    });
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Slowly said');
+    await page.click('.nc-here .nc-more'); // the note is made, and the column drawn again, while this waits
+    await page.click('.mind-menu >> text=New folder');
+    await page.keyboard.type('Half a na');
+    await page.waitForSelector('.nc-note.on');
+    await page.keyboard.type('me');
+    must((await page.inputValue('.nc-name')) === 'Half a name', 'the name you were writing went away');
+    must(await page.evaluate(() => document.activeElement.matches('.nc-name')), 'it lost the cursor');
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/notes/**');
+  });
+
   await runner.check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {
     const keep = () => page.evaluate(async () => {
       dispatchEvent(new CustomEvent('alexandria:keep'));
