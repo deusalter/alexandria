@@ -243,25 +243,34 @@ async function main() {
       assert.equal(dry.missingFileCount, 2, 'book 5 missing + book 6 traversal treated as missing');
       assert.deepEqual(dry.series, [{ name: 'Coast Trilogy', count: 2 }]);
 
-      const b1 = dry.books.find((b) => b.calibreId === 1);
-      assert.equal(b1.chosenFormat, 'EPUB', 'prefers EPUB over PDF and MOBI');
+      const b1 = dry.books.find((b) => b.id === 1);
+      assert.equal(b1.format, 'EPUB', 'prefers EPUB over PDF and MOBI');
+      assert.equal(b1.state, 'ready');
+      assert.equal(b1.workId, null);
       assert.equal(b1.series, 'Coast Trilogy');
       assert.equal(b1.seriesIndex, 1);
       assert.equal(b1.year, 1924);
       assert.equal(b1.language, 'French');
       assert.equal(b1.publisher, 'North Press');
       assert.equal(b1.isbn, '9780140449136');
-      assert.equal(b1.hasCover, true);
+      assert.equal(b1.cover, true);
       assert.deepEqual(b1.tags, ['Essays', 'Maritime']);
       assert.equal(b1.description, 'A study of coastal light & bells.');
 
-      const b2 = dry.books.find((b) => b.calibreId === 2);
-      assert.equal(b2.chosenFormat, 'KEPUB');
+      const b2 = dry.books.find((b) => b.id === 2);
+      assert.equal(b2.format, 'KEPUB');
+      assert.equal(b2.cover, false);
+      assert.equal(b2.state, 'ready');
       assert.equal(b2.seriesIndex, 2.5);
 
-      const b3 = dry.books.find((b) => b.calibreId === 3);
+      const b3 = dry.books.find((b) => b.id === 3);
       assert.equal(b3.year, null, 'Calibre 0101 sentinel date becomes null');
-      assert.equal(b3.chosenFormat, 'TXT');
+      assert.equal(b3.format, 'TXT');
+
+      const b4 = dry.books.find((b) => b.id === 4);
+      assert.equal(b4.state, 'unsupported');
+      const b5 = dry.books.find((b) => b.id === 5);
+      assert.equal(b5.state, 'missing');
 
       const afterDrySnap = await snapshotDir(calibreDir);
       assert.deepEqual(afterDrySnap, beforeSnap, 'Calibre folder must be completely unchanged after dry run');
@@ -282,6 +291,28 @@ async function main() {
       assert.equal(dr.status, 200);
       const drJson = await dr.json();
       assert.equal(drJson.readyCount, 3);
+
+      // HTTP cover preview before anything is copied
+      const covRes = await fetch(
+        `${baseUrl}/api/import/calibre/cover?folder=${encodeURIComponent(calibreDir)}&id=1`,
+        { headers: { 'X-Alexandria-Token': srv.token } }
+      );
+      assert.equal(covRes.status, 200);
+      assert.equal(covRes.headers.get('content-type'), 'image/png');
+      const covBuf = Buffer.from(await covRes.arrayBuffer());
+      assert.ok(covBuf.length > 20, 'returns non-empty PNG bytes');
+
+      // Book without cover returns 404; invalid id returns 400
+      const noCov = await fetch(
+        `${baseUrl}/api/import/calibre/cover?folder=${encodeURIComponent(calibreDir)}&id=2`,
+        { headers: { 'X-Alexandria-Token': srv.token } }
+      );
+      assert.equal(noCov.status, 404);
+      const badCov = await fetch(
+        `${baseUrl}/api/import/calibre/cover?folder=${encodeURIComponent(calibreDir)}&id=abc`,
+        { headers: { 'X-Alexandria-Token': srv.token } }
+      );
+      assert.equal(badCov.status, 400);
 
       // HTTP run (import all 3 ready books into collection "Calibre Shelf")
       const runRes = await fetch(`${baseUrl}/api/import/calibre/run`, {
@@ -329,10 +360,13 @@ async function main() {
       assert.equal(patched.work.series, 'Sea Quartet');
       assert.equal(patched.work.seriesIndex, 2);
 
-      // Second dry-run sees all 3 as already-here, and second run enqueues 0
+      // Second dry-run sees all 3 as 'here' with workId set, and second run enqueues 0
       const dr2 = await dryRunCalibreLibrary(archiveDir, { folder: calibreDir });
       assert.equal(dr2.readyCount, 0);
       assert.equal(dr2.alreadyInArchiveCount, 3);
+      const b1After = dr2.books.find((b) => b.id === 1);
+      assert.equal(b1After.state, 'here');
+      assert.equal(b1After.workId, b1Done.work.id);
 
       const run2 = await runCalibreImport(archiveDir, { folder: calibreDir });
       assert.equal(run2.enqueued, 0);

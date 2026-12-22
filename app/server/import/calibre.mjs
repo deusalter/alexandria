@@ -52,6 +52,30 @@ const ISO3_TO_ISO1 = {
 };
 
 const COVER_CANDIDATES = ['cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp'];
+const COVER_MIME = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+};
+
+// Bounded in-memory cover-path cache per (realFolder, dbMtimeMs, dbSize) so previewing many covers
+// during a dry run does not repeatedly copy metadata.db while still verifying paths inside the folder.
+const coverIndexCache = new Map(); // folder -> { stamp, expiresAt, map: Map<number, string> }
+const COVER_CACHE_TTL_MS = 2 * 60 * 1000;
+const COVER_CACHE_MAX_FOLDERS = 8;
+
+async function getDbStamp(dbPath) {
+  const st = await fs.stat(dbPath);
+  return `${st.size}:${Math.round(st.mtimeMs)}`;
+}
+
+function storeCoverCache(folder, stamp, map) {
+  if (coverIndexCache.size >= COVER_CACHE_MAX_FOLDERS && !coverIndexCache.has(folder)) {
+    coverIndexCache.delete(coverIndexCache.keys().next().value);
+  }
+  coverIndexCache.set(folder, { stamp, expiresAt: Date.now() + COVER_CACHE_TTL_MS, map });
+}
 
 function mapCalibreLanguage(rawCode) {
   const clean = String(rawCode || '').trim().toLowerCase();
@@ -525,11 +549,11 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
     const coverPath = await locateCoverFile(folder, b.relPath);
     let chosenFormat = null;
     let chosenFile = null;
-    let status = 'unsupported';
+    let state = 'unsupported';
     let reason = null;
 
     if (readable.length === 0) {
-      status = 'unsupported';
+      state = 'unsupported';
       reason = availableFormats.length
         ? `Only ${availableFormats.join(', ')} available (not readable here).`
         : 'No book file listed in Calibre.';
@@ -544,19 +568,20 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
         }
       }
       if (!chosenFile) {
-        status = 'missing-file';
+        state = 'missing';
         reason = 'The book file listed in Calibre is missing from its folder.';
         missingFileCount++;
       } else if (existingWorkId) {
-        status = 'already-here';
+        state = 'here';
         alreadyInArchiveCount++;
       } else {
-        status = 'ready';
+        state = 'ready';
         readyCount++;
       }
     }
 
     books.push({
+      id: b.calibreId,
       calibreId: b.calibreId,
       title: b.title,
       author: b.author,
@@ -571,17 +596,29 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       doi: b.doi,
       tags: b.tags,
       description: b.description,
+      cover: Boolean(coverPath),
       hasCover: Boolean(coverPath),
+      format: chosenFormat,
       chosenFormat,
       availableFormats,
-      status,
-      existingWorkId,
+      state,
+      workId: state === 'here' ? existingWorkId : null,
       reason,
       _filePath: chosenFile ? chosenFile.filePath : null,
       _importFilename: chosenFile ? chosenFile.importFilename : null,
       _coverPath: coverPath,
     });
   }
+
+  // Populate bounded cover cache so GET /api/import/calibre/cover is instant during dry-run preview
+  try {
+    const stamp = await getDbStamp(dbPath);
+    const coverMap = new Map();
+    for (const b of books) {
+      if (b._coverPath) coverMap.set(b.id, b._coverPath);
+    }
+    storeCoverCache(folder, stamp, coverMap);
+  } catch {}
 
   const series = [...seriesCounts.entries()]
     .map(([name, count]) => ({ name, count }))
@@ -642,12 +679,12 @@ export async function runCalibreImport(
   let skipped = 0;
 
   for (const b of plan.books) {
-    if (selectedIds && !selectedIds.has(b.calibreId)) continue;
-    if (!b._filePath || b.status === 'unsupported' || b.status === 'missing-file') {
+    if (selectedIds && !selectedIds.has(b.id)) continue;
+    if (!b._filePath || b.state === 'unsupported' || b.state === 'missing') {
       skipped++;
       continue;
     }
-    if (skipAlreadyHere && b.status === 'already-here') {
+    if (skipAlreadyHere && b.state === 'here') {
       skipped++;
       continue;
     }
@@ -683,6 +720,49 @@ export async function runCalibreImport(
     skipped,
     items,
   };
+}
+
+/**
+ * Read a book's cover image strictly inside the validated Calibre folder (for dry-run preview before copying).
+ */
+export async function readCalibreBookCover(archiveDir, { folder: rawFolder, id: rawId } = {}) {
+  const bookId = Number(rawId);
+  if (!Number.isInteger(bookId) || bookId <= 0) {
+    throw httpError(400, 'Book id must be a positive whole number.');
+  }
+  const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
+  const stamp = await getDbStamp(dbPath);
+  let cached = coverIndexCache.get(folder);
+  if (!cached || cached.stamp !== stamp || cached.expiresAt <= Date.now()) {
+    const rawBooks = await readCalibreMetadataFromCopy(dbPath);
+    const map = new Map();
+    for (const b of rawBooks) {
+      const cp = await locateCoverFile(folder, b.relPath);
+      if (cp) map.set(b.calibreId, cp);
+    }
+    storeCoverCache(folder, stamp, map);
+    cached = coverIndexCache.get(folder);
+  }
+
+  const coverPath = cached.map.get(bookId);
+  if (!coverPath) {
+    throw httpError(404, 'Cover not found.');
+  }
+  // Re-verify realpath is strictly inside the Calibre folder before reading
+  const realCover = await fs.realpath(coverPath).catch(() => null);
+  if (!realCover || !isInsideRealRoot(folder, realCover)) {
+    throw httpError(404, 'Cover not found.');
+  }
+  const ext = path.extname(realCover).toLowerCase();
+  const mime = COVER_MIME[ext];
+  if (!mime) {
+    throw httpError(404, 'Cover not found.');
+  }
+  const data = await fs.readFile(realCover);
+  if (!data.length) {
+    throw httpError(404, 'Cover not found.');
+  }
+  return { data, mime };
 }
 
 /**

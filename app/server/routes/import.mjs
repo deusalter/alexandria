@@ -6,7 +6,7 @@ import { notifyArchiveChanged } from '../archive.mjs';
 import { importBuffer, importFile, formatImportError } from '../import/index.mjs';
 import { getImportQueue } from '../import/queue.mjs';
 import { setWorkCover, deleteWorkCover } from '../import/works.mjs';
-import { dryRunCalibreLibrary, runCalibreImport } from '../import/calibre.mjs';
+import { dryRunCalibreLibrary, runCalibreImport, readCalibreBookCover } from '../import/calibre.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -171,6 +171,22 @@ export const routes = [
     method: 'POST',
     path: '/api/import/queue',
     handler: handleQueueEnqueue,
+  },
+  {
+    method: 'GET',
+    path: '/api/import/calibre/cover',
+    async handler(_req, res, { archiveDir, query }) {
+      const folder = query.get('folder') || '';
+      const id = query.get('id') || '';
+      const { data, mime } = await readCalibreBookCover(archiveDir, { folder, id });
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': String(data.length),
+        'Cache-Control': 'private, max-age=300',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(data);
+    },
   },
   {
     method: 'POST',

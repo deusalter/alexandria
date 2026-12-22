@@ -211,5 +211,6 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 
 ### Calibre library import
 
-- `POST /api/import/calibre/dry-run` (`{ folder }`) copies `metadata.db` to a temporary folder (never opening or modifying the Calibre library), inspects all books, selects the best readable format (`EPUB > KEPUB > PDF > DOCX > HTML > MD > TXT`), and returns `{ folder, libraryName, totalBooks, readyCount, alreadyInArchiveCount, unsupportedCount, missingFileCount, series, tags, formats, books }`.
+- `POST /api/import/calibre/dry-run` (`{ folder }`) copies `metadata.db` to a temporary folder (never opening or modifying the Calibre library), inspects all books, selects the best readable format (`EPUB > KEPUB > PDF > DOCX > HTML > MD > TXT`), and returns `{ folder, libraryName, totalBooks, readyCount, alreadyInArchiveCount, unsupportedCount, missingFileCount, series, tags, formats, books }`, where each book has `{ id, title, author, series, seriesIndex, tags, format, cover, state: 'ready' | 'here' | 'unsupported' | 'missing', workId }`.
+- `GET /api/import/calibre/cover?folder=...&id=...` serves a book's cover image read-only from strictly inside the validated Calibre folder for dry-run previews.
 - `POST /api/import/calibre/run` (`{ folder, bookIds?, collection?, skipAlreadyHere? }`) enqueues selected books into the archive's import queue with Calibre details (`series`, `seriesIndex`, `tags`, `publisher`, `isbn`, `year`, `language`, `description`) and covers (`cover.jpg`), returning `202 { folder, libraryName, enqueued, skipped, items }`.
