@@ -186,7 +186,8 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 
 ## Archive MCP server (`app/server/mcp/server.mjs`)
 
-- Speaks MCP JSON-RPC 2.0 over stdio (`node app/server/mcp/server.mjs --archive <dir> --agent <claude|codex|antigravity>`).
+- Speaks MCP JSON-RPC 2.0 over stdio (`node app/server/mcp/server.mjs --archive <dir> --agent <claude|codex|antigravity>`, or `--token <hex>` for isolated single-use handoff without passing the archive path in CLI arguments).
 - Exposes seven tools: `search_archive`, `read_passage`, `list_notes`, `propose_note`, `list_own_memory`, `add_own_memory`, and `revise_own_memory`.
-- Strictly read-only towards your books, notes, manuscripts, and personal memory; enforces `privacy/exclusions.json`, records outbound reads to `privacy/outbound.jsonl`, and fences all returned archival material inside `<archive-material>` blocks.
+- Covers books, marginal annotations, linked notes under `memory/notes/**` (`note:<path>`), manuscripts, and personal memory; enforces `privacy/exclusions.json` (including `note:` and `note-folder:` exclusions for text, titles, folder names, counts, and links), records outbound reads to `privacy/outbound.jsonl`, and fences all returned archival material inside `<archive-material>` blocks.
 - `GET /api/mcp/commands` returns one copyable registration command each for Claude Code (`claude mcp add`), Codex (`codex mcp add`), and Antigravity (`agy mcp add`).
+- `GET /api/agents` includes per-agent isolation fields (`isolated`, `canReadLocalFiles`, `isolationNote`, `allowedOnPrivateArchive`, `blockedOnArchive`, `blockedReason`). Any agent that can read other files on this computer is blocked (`403`) on archives with excluded items or Obsidian imports until allowed via `POST /api/privacy/agents` (`{ agent, allow: true|false }`).

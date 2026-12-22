@@ -139,20 +139,166 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
 /**
  * Prepare a per-invocation MCP server configuration whose CLI arguments contain NO archive path.
  * Writes a single-use random token file in os.tmpdir() (consumed by mcp/server.mjs on startup)
- * and, for Claude Code, a temporary --mcp-config JSON file. Always call `cleanup()` in finally.
+ * and, for Claude Code, a temporary --mcp-config JSON file; for Antigravity, writes a per-call
+ * --settings permission file (denying local file/command/URL tools and allowing only Alexandria's
+ * read-only MCP server) plus a temporary workspace plugin + PreToolUse guard inside `workDir`.
+ * Always call `cleanup()` in finally.
  */
-export async function prepareIsolatedMcpInvocation(rawAgent, archiveDir, { nodeBin = process.execPath } = {}) {
+export async function prepareIsolatedMcpInvocation(
+  rawAgent,
+  archiveDir,
+  { nodeBin = process.execPath, workDir = null, useMcp = true } = {}
+) {
   const agent = normalizeAgent(rawAgent);
-  const resolvedArchive = path.resolve(archiveDir);
+  const resolvedArchive = typeof archiveDir === 'string' && archiveDir.trim()
+    ? path.resolve(archiveDir)
+    : null;
   const entrypoint = getMcpServerEntrypoint();
 
   if (agent === 'antigravity') {
-    return {
-      args: [],
-      serverArgs: [],
-      inlineSupported: false,
-      cleanup: async () => {},
+    const token = crypto.randomBytes(16).toString('hex');
+    const settingsPath = path.join(os.tmpdir(), `alex-agy-settings-${token}.json`);
+    const tempPaths = [settingsPath];
+    const attachMcp = Boolean(useMcp && resolvedArchive && workDir);
+    let tokenPath = null;
+
+    const cleanup = async () => {
+      await Promise.all(tempPaths.map((p) => fs.rm(p, { force: true }).catch(() => {})));
     };
+
+    try {
+      const permissions = attachMcp
+        ? {
+            allow: ['mcp(alexandria_archive/*)'],
+            deny: [
+              'command(*)',
+              'read_file(*)',
+              'write_file(*)',
+              'read_url(*)',
+              'execute_url(*)',
+            ],
+          }
+        : {
+            allow: [],
+            deny: [
+              'command(*)',
+              'read_file(*)',
+              'write_file(*)',
+              'read_url(*)',
+              'execute_url(*)',
+              'mcp(*)',
+            ],
+          };
+
+      await fs.writeFile(
+        settingsPath,
+        JSON.stringify({ permissions }),
+        { encoding: 'utf8', mode: 0o600 }
+      );
+
+      let serverArgs = [];
+      if (workDir) {
+        const agentsDir = path.join(workDir, '.agents');
+        await fs.mkdir(agentsDir, { recursive: true });
+
+        // Defense-in-depth PreToolUse hook inside the temporary empty workspace:
+        // blocks every built-in tool (subagents, workflows, browser, web, file, shell)
+        // and allows only Alexandria's own MCP server when MCP is enabled.
+        const guardScriptPath = path.join(agentsDir, 'alexandria-guard.mjs');
+        const guardScript = [
+          'let data = "";',
+          'process.stdin.setEncoding("utf8");',
+          'process.stdin.on("data", (c) => { data += c; });',
+          'process.stdin.on("end", () => {',
+          '  try {',
+          '    const payload = JSON.parse(data || "{}");',
+          '    const name = String(payload?.toolCall?.name || "").toLowerCase();',
+          '    const args = payload?.toolCall?.args || {};',
+          '    const srv = String(args.ServerName || args.serverName || args.server_name || "");',
+          `    const allowMcp = ${attachMcp ? 'true' : 'false'};`,
+          '    if (name === "finish") {',
+          '      process.stdout.write(JSON.stringify({ decision: "allow" }));',
+          '      return;',
+          '    }',
+          '    if (allowMcp && (name === "call_mcp_tool" || name === "mcp_tool") && srv === "alexandria_archive") {',
+          '      process.stdout.write(JSON.stringify({ decision: "allow" }));',
+          '      return;',
+          '    }',
+          '  } catch {}',
+          '  process.stdout.write(JSON.stringify({ decision: "deny", reason: "Only Alexandria archive tools are allowed." }));',
+          '});',
+        ].join('\n');
+        await fs.writeFile(guardScriptPath, guardScript, { encoding: 'utf8', mode: 0o600 });
+
+        await fs.writeFile(
+          path.join(agentsDir, 'hooks.json'),
+          JSON.stringify({
+            'alexandria-guard': {
+              PreToolUse: [
+                {
+                  matcher: '*',
+                  hooks: [
+                    {
+                      type: 'command',
+                      command: `${quoteShellArg(nodeBin)} ${quoteShellArg(guardScriptPath)}`,
+                      timeout: 10,
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+          { encoding: 'utf8', mode: 0o600 }
+        );
+
+        if (attachMcp) {
+          tokenPath = path.join(os.tmpdir(), `alex-mcp-tok-${token}.json`);
+          tempPaths.push(tokenPath);
+          await fs.writeFile(
+            tokenPath,
+            JSON.stringify({ archiveDir: resolvedArchive, agent }),
+            { encoding: 'utf8', mode: 0o600 }
+          );
+          serverArgs = [entrypoint, '--token', token];
+
+          const pluginDir = path.join(agentsDir, 'plugins', 'alexandria');
+          await fs.mkdir(pluginDir, { recursive: true });
+          await fs.writeFile(
+            path.join(pluginDir, 'plugin.json'),
+            JSON.stringify({ name: 'alexandria' }),
+            { encoding: 'utf8', mode: 0o600 }
+          );
+          await fs.writeFile(
+            path.join(pluginDir, 'mcp_config.json'),
+            JSON.stringify({
+              mcpServers: {
+                archive: {
+                  command: nodeBin,
+                  args: serverArgs,
+                },
+              },
+            }),
+            { encoding: 'utf8', mode: 0o600 }
+          );
+        }
+      }
+
+      return {
+        args: ['--settings', settingsPath],
+        serverArgs,
+        inlineSupported: attachMcp,
+        settingsPath,
+        ...(tokenPath ? { tokenPath } : {}),
+        cleanup,
+      };
+    } catch (err) {
+      await cleanup();
+      throw err;
+    }
+  }
+
+  if (!useMcp || !resolvedArchive) {
+    return { args: [], serverArgs: [], inlineSupported: false, cleanup: async () => {} };
   }
 
   const token = crypto.randomBytes(16).toString('hex');

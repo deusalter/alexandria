@@ -411,7 +411,10 @@ export const routes = [
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
-      const exclusions = await setUnisolatedAgentAllowance(archiveDir, body.agent, body.allow === true);
+      if (typeof body.allow !== 'boolean') {
+        throw httpError(400, 'allow must be a boolean.');
+      }
+      const exclusions = await setUnisolatedAgentAllowance(archiveDir, body.agent, body.allow);
       const agents = await listAgents(archiveDir);
       sendJson(res, 200, { exclusions, agents });
     },

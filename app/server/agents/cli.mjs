@@ -31,14 +31,30 @@ export const AGENT_ISOLATION = {
     isolationNote: null,
   },
   antigravity: {
-    isolated: false,
-    canReadLocalFiles: true,
-    isolationNote: 'Can read other files on this computer.',
+    isolated: true,
+    canReadLocalFiles: false,
+    isolationNote: null,
   },
 };
 
+const isolationOverrides = new Map();
+
+export function setAgentIsolationOverride(rawAgent, override) {
+  const id = normalizeAgentId(rawAgent);
+  if (!id) return;
+  if (!override) isolationOverrides.delete(id);
+  else isolationOverrides.set(id, { ...override });
+}
+
+export function resetAgentIsolationOverrides() {
+  isolationOverrides.clear();
+}
+
 export function getAgentIsolation(rawAgent) {
   const id = normalizeAgentId(rawAgent);
+  if (id && isolationOverrides.has(id)) {
+    return isolationOverrides.get(id);
+  }
   return (id && AGENT_ISOLATION[id]) || {
     isolated: false,
     canReadLocalFiles: true,
@@ -425,6 +441,13 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     };
   }
 
+  if (/(headless mode cannot prompt|jetski:\s*no output produced|required the ["']?\w+["']? permission)/i.test(combined)) {
+    return {
+      code: 'tool_blocked',
+      message: `${name} tried to use a restricted tool and stopped without answering. Try asking again or choose another agent.`,
+    };
+  }
+
   const cleanLine = (cliError && String(cliError).trim()) ||
     String(stderr || '')
       .split(/\r?\n/)
@@ -548,6 +571,7 @@ export function buildAgentInvocation(
       ...bin.prefixArgs,
       '--mode', 'plan',
       '--sandbox',
+      '--disable-slash-commands',
       '--output-format', 'stream-json',
       ...effectiveMcpArgs,
       `-p=${fullPrompt}`,
@@ -778,8 +802,11 @@ export async function streamAgentReply({
   let mcpSession = null;
 
   try {
-    if (useMcp && resolvedArchiveDir) {
-      mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir);
+    if ((useMcp && resolvedArchiveDir) || agent === 'antigravity') {
+      mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir, {
+        workDir: emptyWorkDir,
+        useMcp: Boolean(useMcp && resolvedArchiveDir),
+      });
     }
 
     const invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {

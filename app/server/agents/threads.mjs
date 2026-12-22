@@ -20,6 +20,7 @@ import {
   loadArchiveExclusionMap,
   matchExclusion,
 } from '../memory/index.mjs';
+import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
 import {
@@ -114,6 +115,32 @@ function makeGloss(paragraphs) {
 async function loadAnchorContextBlocks(archiveDir, anchor) {
   if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, blocks: [] };
   const ref = anchor.ref || '';
+
+  if (ref.startsWith('note:')) {
+    try {
+      const exclusions = await getExclusions(archiveDir);
+      const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
+      const loaded = await readAllowedLinkedNote(archiveDir, ref, exclusions, archiveMap);
+      if (loaded.note && loaded.note.content.trim()) {
+        const clipped = loaded.note.content.length > MAX_CONTEXT_CHARS
+          ? loaded.note.content.slice(0, MAX_CONTEXT_CHARS)
+          : loaded.note.content;
+        return {
+          workId: null,
+          title: loaded.note.displayTitle,
+          blocks: [{
+            ref: loaded.note.ref,
+            kind: 'linked-note',
+            title: loaded.note.displayTitle,
+            isAnchored: true,
+            text: clipped,
+          }],
+        };
+      }
+    } catch {}
+    return { workId: null, title: null, blocks: [] };
+  }
+
   const textId = anchor.textId || (ref.startsWith('t-') ? ref.split(/[:#]/)[0] : '');
   const blockSpec = anchor.block || (ref.includes(':') ? ref : '');
   const quote = typeof anchor.quote === 'string' ? anchor.quote.trim() : '';

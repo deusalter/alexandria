@@ -271,6 +271,8 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
   const kind = (meta && typeof meta.kind === 'string' && meta.kind) || inferKindFromRef(cleanRef);
   if (kind === 'linked-note' || kind === 'note-folder' || cleanRef.startsWith('note:') || cleanRef.startsWith('note-folder:')) {
     push('all:linked-notes');
+    push('all:notes');
+    push('all:memory');
   }
   if (kind === 'memory' || cleanRef.startsWith('h-')) {
     push('all:memory');
@@ -521,17 +523,51 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const items = Array.isArray(exclusionsData?.items) ? exclusionsData.items : [];
   if (items.length === 0) return null;
 
-  const byExcluded = new Map(items.map((x) => [x.ref, x]));
-  const byAllowed = new Map((Array.isArray(exclusionsData?.allow) ? exclusionsData.allow : []).map((x) => [x.ref, x]));
+  const byExcluded = new Map();
+  const byExcludedNoteLower = new Map();
+  for (const x of items) {
+    byExcluded.set(x.ref, x);
+    if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
+      byExcludedNoteLower.set(x.ref.toLowerCase(), x);
+    }
+  }
+
+  const byAllowed = new Map();
+  const byAllowedNoteLower = new Map();
+  const caseInsensitiveAllow = process.platform === 'win32' || process.platform === 'darwin';
+  for (const x of Array.isArray(exclusionsData?.allow) ? exclusionsData.allow : []) {
+    byAllowed.set(x.ref, x);
+    if (caseInsensitiveAllow && (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:'))) {
+      byAllowedNoteLower.set(x.ref.toLowerCase(), x);
+    }
+  }
+
+  const findExcluded = (candidate) => {
+    if (byExcluded.has(candidate)) return byExcluded.get(candidate);
+    if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
+      return byExcludedNoteLower.get(candidate.toLowerCase()) || null;
+    }
+    return null;
+  };
+  const findAllowed = (candidate) => {
+    if (byAllowed.has(candidate)) return byAllowed.get(candidate);
+    if (caseInsensitiveAllow && (candidate.startsWith('note:') || candidate.startsWith('note-folder:'))) {
+      return byAllowedNoteLower.get(candidate.toLowerCase()) || null;
+    }
+    return null;
+  };
+
   const excludedWorkIds = items.filter((x) => x.ref.startsWith('w-')).map((x) => x.ref);
 
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
   for (const candidate of chain) {
-    if (byAllowed.has(candidate)) {
-      return null;
+    // Most-specific rule wins; deny wins on tie at the same specificity level.
+    const exHit = findExcluded(candidate);
+    if (exHit) {
+      return exHit;
     }
-    if (byExcluded.has(candidate)) {
-      return byExcluded.get(candidate);
+    if (findAllowed(candidate)) {
+      return null;
     }
   }
 

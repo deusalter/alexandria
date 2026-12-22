@@ -11,6 +11,9 @@ import {
   sanitizeChildEnv,
   streamAgentReply,
   listAgents,
+  classifyCliError,
+  setAgentIsolationOverride,
+  resetAgentIsolationOverrides,
   CODEX_DISABLED_FEATURES,
 } from '../server/agents/cli.mjs';
 import {
@@ -18,6 +21,7 @@ import {
   resetConversationRunner,
   runConversationTurn,
 } from '../server/agents.mjs';
+import { handleAgentMemoryRead } from '../server/agents/read-me.mjs';
 import { setAgentRunner, resetAgentRunner } from '../server/arrange.mjs';
 import {
   getMcpServerEntrypoint,
@@ -182,8 +186,13 @@ if (agent === 'claude') {
           });
           const info = JSON.parse(out);
 
-          // 1. cwd must be an empty directory outside archiveDir.
-          assert.deepEqual(info.entries, [], `${agent} must start in an empty directory`);
+          // 1. cwd must be a fresh temp directory outside archiveDir (empty for claude/codex;
+          // only temporary .agents/ guard+plugin for antigravity).
+          if (agent === 'antigravity') {
+            assert.deepEqual(info.entries, ['.agents'], 'antigravity temp cwd must contain only .agents guard/plugin');
+          } else {
+            assert.deepEqual(info.entries, [], `${agent} must start in an empty directory`);
+          }
           assert.ok(
             !info.cwd.toLowerCase().startsWith(archLower),
             `${agent} cwd (${info.cwd}) must be outside archiveDir (${resolvedArch})`
@@ -277,7 +286,221 @@ if (agent === 'claude') {
       assert.notEqual(badAgentCode, 0, '--agent without value must exit non-zero');
     });
 
-    await check('Honest isolation metadata & sensitive-archive gating: Antigravity is flagged and blocked on exclusions or Obsidian imports until opted in', async () => {
+    await check('Antigravity per-call isolation & plain-English error classification', async () => {
+      const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agy-unit-'));
+      try {
+        const sessionMcp = await prepareIsolatedMcpInvocation('antigravity', archiveDir, { workDir, useMcp: true });
+        try {
+          assert.equal(sessionMcp.inlineSupported, true);
+          assert.equal(sessionMcp.args[0], '--settings');
+          const settings = JSON.parse(await fs.readFile(sessionMcp.settingsPath, 'utf8'));
+          assert.deepEqual(settings.permissions.allow, ['mcp(alexandria_archive/*)']);
+          assert.ok(settings.permissions.deny.includes('command(*)'));
+          assert.ok(settings.permissions.deny.includes('read_file(*)'));
+          assert.ok(settings.permissions.deny.includes('write_file(*)'));
+          assert.ok(settings.permissions.deny.includes('read_url(*)'));
+          assert.ok(settings.permissions.deny.includes('execute_url(*)'));
+          const mcpCfg = JSON.parse(await fs.readFile(path.join(workDir, '.agents', 'plugins', 'alexandria', 'mcp_config.json'), 'utf8'));
+          assert.ok(mcpCfg.mcpServers.archive);
+          assert.ok(!JSON.stringify(mcpCfg).toLowerCase().includes(path.resolve(archiveDir).toLowerCase()));
+          assert.equal(await exists(path.join(workDir, '.agents', 'hooks.json')), true);
+        } finally {
+          await sessionMcp.cleanup();
+        }
+        assert.equal(await exists(sessionMcp.settingsPath), false, 'Antigravity temp settings file must be deleted');
+
+        const sessionNoMcp = await prepareIsolatedMcpInvocation('antigravity', archiveDir, { workDir, useMcp: false });
+        try {
+          const settings = JSON.parse(await fs.readFile(sessionNoMcp.settingsPath, 'utf8'));
+          assert.deepEqual(settings.permissions.allow, []);
+          assert.ok(settings.permissions.deny.includes('mcp(*)'));
+        } finally {
+          await sessionNoMcp.cleanup();
+        }
+
+        const classified = classifyCliError('antigravity', {
+          code: 1,
+          stderr: 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.',
+        });
+        assert.equal(classified.code, 'tool_blocked');
+        assert.ok(!/jetski/i.test(classified.message), 'Error shown to reader must never contain raw jetski jargon');
+        assert.ok(!/dangerously-skip-permissions/i.test(classified.message));
+      } finally {
+        await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('Linked notes in MCP (search_archive, read_passage, list_notes), Read me, and Ask: allowed notes reachable, exclusions hide text/titles/folders/counts/links', async () => {
+      const notesArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-linked-notes-'));
+      try {
+        await ensureArchiveLayout(notesArchive);
+        const ALLOWED_WORD = 'ZXALLOW112233';
+        const KEPT_WORD = 'ZXKEPT445566';
+        const notesRoot = path.join(notesArchive, 'memory', 'notes');
+        await fs.mkdir(path.join(notesRoot, 'Garden'), { recursive: true });
+        await fs.mkdir(path.join(notesRoot, 'Letters'), { recursive: true });
+        await fs.writeFile(
+          path.join(notesRoot, 'Garden', 'Pears.md'),
+          `# Pears\n\nThe pear tree flowers in April. Garden word is ${ALLOWED_WORD}.\n\nSee [[Letters/To nobody]] and [[Garden/Apples]].\n`,
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(notesRoot, 'Garden', 'Apples.md'),
+          '# Apples\n\nCrisp autumn apples in the orchard.\n',
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(notesRoot, 'Letters', 'To nobody.md'),
+          `# To nobody\n\nSecret lighthouse note ${KEPT_WORD}. Mentions [[Garden/Pears]].\n`,
+          'utf8'
+        );
+
+        await setExclusion(notesArchive, 'note-folder:Letters', true, { label: 'Letters' });
+
+        const mcp = createMcpDispatcher({ archiveDir: notesArchive, agent: 'claude' });
+
+        // 1. search_archive finds allowed note across kind=all and kind=note, and never leaks excluded note or folder.
+        for (const kind of ['all', 'note']) {
+          const searchRes = await mcp.handleMessage({
+            jsonrpc: '2.0',
+            id: 10,
+            method: 'tools/call',
+            params: { name: 'search_archive', arguments: { query: 'pear garden word', kind } },
+          });
+          assert.ok(!searchRes.result.isError, `search_archive kind=${kind} must succeed`);
+          const txt = searchRes.result.content[0].text;
+          assert.ok(txt.includes(ALLOWED_WORD), `search_archive kind=${kind} must return allowed note`);
+          assert.ok(!txt.includes(KEPT_WORD), `search_archive kind=${kind} must never leak excluded text`);
+          assert.ok(!txt.includes('To nobody'), `search_archive kind=${kind} must never leak excluded title`);
+        }
+
+        const secretSearch = await mcp.handleMessage({
+          jsonrpc: '2.0',
+          id: 11,
+          method: 'tools/call',
+          params: { name: 'search_archive', arguments: { query: 'lighthouse' } },
+        });
+        assert.ok(!secretSearch.result.isError);
+        assert.ok(!secretSearch.result.content[0].text.includes(KEPT_WORD));
+        assert.ok(!secretSearch.result.content[0].text.includes('Letters'));
+        assert.match(secretSearch.result.content[0].text, /0 shown/);
+
+        // 2. list_notes lists allowed linked notes only, with accurate non-excluded count and zero excluded folders/titles.
+        const listRes = await mcp.handleMessage({
+          jsonrpc: '2.0',
+          id: 12,
+          method: 'tools/call',
+          params: { name: 'list_notes', arguments: {} },
+        });
+        const listTxt = listRes.result.content[0].text;
+        assert.ok(listTxt.includes('note:Garden/Pears.md'));
+        assert.ok(listTxt.includes('note:Garden/Apples.md'));
+        assert.ok(listTxt.includes('2 shown'), 'list_notes count must exclude private notes');
+        assert.ok(!listTxt.includes('Letters'), 'list_notes must not leak excluded folder names');
+        assert.ok(!listTxt.includes('To nobody'), 'list_notes must not leak excluded note titles');
+        assert.ok(!listTxt.includes(KEPT_WORD));
+
+        // Listing an excluded folder directly returns empty (no existence leak).
+        const excludedFolderList = await mcp.handleMessage({
+          jsonrpc: '2.0',
+          id: 13,
+          method: 'tools/call',
+          params: { name: 'list_notes', arguments: { folder: 'Letters' } },
+        });
+        assert.match(excludedFolderList.result.content[0].text, /No non-excluded notes/);
+
+        // 3. read_passage reads allowed note and scrubs links/backlinks pointing to excluded notes.
+        const readAllowed = await mcp.handleMessage({
+          jsonrpc: '2.0',
+          id: 14,
+          method: 'tools/call',
+          params: { name: 'read_passage', arguments: { ref: 'note:Garden/Pears.md' } },
+        });
+        assert.ok(!readAllowed.result.isError);
+        const readTxt = readAllowed.result.content[0].text;
+        assert.ok(readTxt.includes(ALLOWED_WORD));
+        assert.ok(readTxt.includes('Links: note:Garden/Apples.md'), 'Allowed outgoing link must be preserved');
+        assert.ok(!readTxt.includes('Linked from:'), 'Backlink from excluded note must be scrubbed');
+        assert.ok(!readTxt.includes('Links: note:Letters'), 'Outgoing link to excluded note must be scrubbed');
+
+        // 4. read_passage refuses excluded note (exact case AND lowercase bypass attempt).
+        for (const badRef of ['note:Letters/To nobody.md', 'note:letters/to nobody.md', 'note:Letters\\To nobody.md']) {
+          const blocked = await mcp.handleMessage({
+            jsonrpc: '2.0',
+            id: 15,
+            method: 'tools/call',
+            params: { name: 'read_passage', arguments: { ref: badRef } },
+          });
+          assert.equal(blocked.result.isError, true, `read_passage must block ${badRef}`);
+          assert.ok(!blocked.result.content[0].text.includes(KEPT_WORD));
+        }
+
+        // 5. Ask anchored on allowed linked note includes its text; anchored on excluded linked note is refused (403).
+        let capturedPrompt = '';
+        await runConversationTurn(notesArchive, {
+          agent: 'claude',
+          prompt: 'What is in this note?',
+          anchor: { ref: 'note:Garden/Pears.md' },
+          place: 'note',
+          runner: async ({ prompt, onDelta }) => {
+            capturedPrompt = prompt;
+            onDelta('It mentions April pears.');
+          },
+        });
+        assert.ok(capturedPrompt.includes(ALLOWED_WORD), 'Ask anchored on allowed linked note must receive its text');
+        assert.ok(!capturedPrompt.includes(KEPT_WORD));
+
+        await assert.rejects(
+          () => runConversationTurn(notesArchive, {
+            agent: 'claude',
+            prompt: 'Read this',
+            anchor: { ref: 'note:Letters/To nobody.md' },
+            place: 'note',
+            runner: async ({ onDelta }) => { onDelta('nope'); },
+          }),
+          (err) => err?.statusCode === 403
+        );
+
+        // 6. Read me includes allowed linked notes and never sends excluded ones.
+        let readMePrompt = '';
+        const chunks = [];
+        const fakeRes = {
+          writableEnded: false,
+          writeHead() {},
+          write(c) { chunks.push(String(c)); },
+          end() { this.writableEnded = true; },
+          on() {},
+          off() {},
+        };
+        await handleAgentMemoryRead({}, fakeRes, notesArchive, { agent: 'claude' }, {
+          runner: async ({ prompt }) => {
+            readMePrompt = prompt;
+            return JSON.stringify({
+              claims: [{
+                claim: 'You keep seasonal observations in short garden notes.',
+                about: 'you',
+                sure: 0.7,
+                evidence: [{ ref: 'note:Garden/Pears.md', quote: 'The pear tree flowers in April.', for: true }],
+              }],
+            });
+          },
+        });
+        assert.ok(readMePrompt.includes(ALLOWED_WORD), 'Read me must include allowed linked notes');
+        assert.ok(!readMePrompt.includes(KEPT_WORD), 'Read me must never include excluded linked notes');
+        assert.ok(!readMePrompt.includes('To nobody'), 'Read me must never include excluded note titles');
+        assert.ok(chunks.join('').includes('event: claim'));
+
+        // 7. Outbound ledger recorded allowed reads and never sent kept text.
+        const ledger = await listOutbound(notesArchive, { limit: 100 });
+        const sentText = ledger.flatMap((r) => (r.items || []).map((it) => String(it.text || ''))).join('\n');
+        assert.ok(sentText.includes(ALLOWED_WORD), 'Outbound ledger must record sent linked-note text');
+        assert.ok(!sentText.includes(KEPT_WORD), 'Outbound ledger must never contain excluded note text');
+      } finally {
+        await fs.rm(notesArchive, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('Honest isolation metadata & sensitive-archive gating: any agent that can read local files is flagged and blocked on exclusions or Obsidian imports until opted in', async () => {
       const cleanDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-clean-gate-'));
       const obsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-obs-gate-'));
       let serverClean = null;
@@ -296,88 +519,117 @@ if (agent === 'claude') {
         serverObs = await startServer({ archiveDir: obsDir, port: 0, quiet: true });
         const cleanUrl = `http://127.0.0.1:${serverClean.port}`;
         const obsUrl = `http://127.0.0.1:${serverObs.port}`;
+        const authFetch = (srv, url, opts = {}) => {
+          const headers = new Headers(opts.headers || {});
+          headers.set('X-Alexandria-Token', srv.token);
+          return fetch(url, { ...opts, headers });
+        };
 
-        // 1. Clean archive: Antigravity honestly reports canReadLocalFiles + note, not blocked yet.
-        const cleanAgents = await (await fetch(`${cleanUrl}/api/agents`)).json();
-        const agyClean = cleanAgents.find((a) => a.id === 'antigravity');
-        const claudeClean = cleanAgents.find((a) => a.id === 'claude');
-        const codexClean = cleanAgents.find((a) => a.id === 'codex');
-        assert.equal(claudeClean.canReadLocalFiles, false);
-        assert.equal(codexClean.canReadLocalFiles, false);
-        assert.equal(agyClean.canReadLocalFiles, true);
-        assert.equal(agyClean.isolated, false);
-        assert.match(agyClean.isolationNote, /can read other files on this computer/i);
-        assert.equal(agyClean.blockedOnArchive, false);
+        // Default state: all three isolated agents report canReadLocalFiles: false.
+        const defaultAgents = await (await authFetch(serverClean, `${cleanUrl}/api/agents`)).json();
+        for (const id of ['claude', 'codex', 'antigravity']) {
+          const row = defaultAgents.find((a) => a.id === id);
+          assert.equal(row.canReadLocalFiles, false, `${id} should report isolated by default`);
+          assert.equal(row.isolated, true);
+          assert.equal(row.blockedOnArchive, false);
+        }
 
-        // 2. Adding an exclusion immediately blocks Antigravity across summon, arrange, read-me, and streamAgentReply.
-        await setExclusion(cleanDir, 'w-secret', true, { label: 'Secret Book' });
-        const exAgents = await (await fetch(`${cleanUrl}/api/agents`)).json();
-        const agyEx = exAgents.find((a) => a.id === 'antigravity');
-        assert.equal(agyEx.blockedOnArchive, true);
-        assert.match(agyEx.blockedReason, /can read other files on this computer/i);
+        // Simulate an agent whose CLI cannot disable local file reading.
+        setAgentIsolationOverride('antigravity', {
+          isolated: false,
+          canReadLocalFiles: true,
+          isolationNote: 'Can read other files on this computer.',
+        });
 
-        setConversationRunner(async ({ onDelta }) => { onDelta('should not run'); });
-        setAgentRunner(async () => '{"say":"nope","do":[]}');
         try {
-          const summonBlocked = await fetch(`${cleanUrl}/api/summon`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ agent: 'antigravity', prompt: 'Hello' }),
-          });
-          assert.equal(summonBlocked.status, 403, 'Antigravity must be blocked on /api/summon when archive has exclusions');
+          // 1. Clean archive: honestly reports canReadLocalFiles + note, not blocked yet.
+          const cleanAgents = await (await authFetch(serverClean, `${cleanUrl}/api/agents`)).json();
+          const agyClean = cleanAgents.find((a) => a.id === 'antigravity');
+          assert.equal(agyClean.canReadLocalFiles, true);
+          assert.equal(agyClean.isolated, false);
+          assert.match(agyClean.isolationNote, /can read other files on this computer/i);
+          assert.equal(agyClean.blockedOnArchive, false);
 
-          const arrangeBlocked = await fetch(`${cleanUrl}/api/arrange`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ agent: 'antigravity', request: 'Switch to night', place: 'reader' }),
-          });
-          assert.equal(arrangeBlocked.status, 403, 'Antigravity must be blocked on /api/arrange when archive has exclusions');
+          // 2. Adding an exclusion immediately blocks it across summon, arrange, read-me, and streamAgentReply.
+          await setExclusion(cleanDir, 'w-secret', true, { label: 'Secret Book' });
+          const exAgents = await (await authFetch(serverClean, `${cleanUrl}/api/agents`)).json();
+          const agyEx = exAgents.find((a) => a.id === 'antigravity');
+          assert.equal(agyEx.blockedOnArchive, true);
+          assert.match(agyEx.blockedReason, /can read other files on this computer/i);
 
-          const readBlocked = await fetch(`${cleanUrl}/api/agent-memory/read`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ agent: 'antigravity' }),
-          });
-          assert.equal(readBlocked.status, 403, 'Antigravity must be blocked on /api/agent-memory/read when archive has exclusions');
+          setConversationRunner(async ({ onDelta }) => { onDelta('should not run'); });
+          setAgentRunner(async () => '{"say":"nope","do":[]}');
+          try {
+            const summonBlocked = await authFetch(serverClean, `${cleanUrl}/api/summon`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent: 'antigravity', prompt: 'Hello' }),
+            });
+            assert.equal(summonBlocked.status, 403, 'Unisolated agent must be blocked on /api/summon when archive has exclusions');
 
-          // 3. Obsidian import archive (even with zero exclusions!) ALSO blocks Antigravity by default.
-          const obsAgents = await (await fetch(`${obsUrl}/api/agents`)).json();
-          assert.equal(obsAgents.find((a) => a.id === 'antigravity').blockedOnArchive, true);
-          const obsSummon = await fetch(`${obsUrl}/api/summon`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ agent: 'antigravity', prompt: 'Hello' }),
-          });
-          assert.equal(obsSummon.status, 403, 'Antigravity must be blocked on Obsidian-imported archives by default');
+            const arrangeBlocked = await authFetch(serverClean, `${cleanUrl}/api/arrange`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent: 'antigravity', request: 'Switch to night', place: 'reader' }),
+            });
+            assert.equal(arrangeBlocked.status, 403, 'Unisolated agent must be blocked on /api/arrange when archive has exclusions');
 
-          // 4. Opting Antigravity in via POST /api/privacy/agents unlocks it; revoking blocks it again.
-          const allowResp = await fetch(`${obsUrl}/api/privacy/agents`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ agent: 'antigravity', allow: true }),
-          });
-          assert.equal(allowResp.status, 200);
-          const allowBody = await allowResp.json();
-          assert.equal(allowBody.agents.find((a) => a.id === 'antigravity').blockedOnArchive, false);
+            const readBlocked = await authFetch(serverClean, `${cleanUrl}/api/agent-memory/read`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent: 'antigravity' }),
+            });
+            assert.equal(readBlocked.status, 403, 'Unisolated agent must be blocked on /api/agent-memory/read when archive has exclusions');
 
-          const obsAllowedSummon = await fetch(`${obsUrl}/api/summon`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ agent: 'antigravity', prompt: 'Hello' }),
-          });
-          assert.equal(obsAllowedSummon.status, 200);
-          await obsAllowedSummon.text();
+            // 3. Obsidian import archive (even with zero exclusions!) ALSO blocks unisolated agent by default.
+            const obsAgents = await (await authFetch(serverObs, `${obsUrl}/api/agents`)).json();
+            assert.equal(obsAgents.find((a) => a.id === 'antigravity').blockedOnArchive, true);
+            const obsSummon = await authFetch(serverObs, `${obsUrl}/api/summon`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent: 'antigravity', prompt: 'Hello' }),
+            });
+            assert.equal(obsSummon.status, 403, 'Unisolated agent must be blocked on Obsidian-imported archives by default');
 
-          await setUnisolatedAgentAllowance(obsDir, 'antigravity', false);
-          const obsReblocked = await fetch(`${obsUrl}/api/summon`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ agent: 'antigravity', prompt: 'Hello' }),
-          });
-          assert.equal(obsReblocked.status, 403);
+            // 4. Non-boolean allow must be rejected with 400.
+            const badAllow = await authFetch(serverObs, `${obsUrl}/api/privacy/agents`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent: 'antigravity', allow: 'yes' }),
+            });
+            assert.equal(badAllow.status, 400);
+
+            // 5. Opting in via POST /api/privacy/agents unlocks it; revoking blocks it again.
+            const allowResp = await authFetch(serverObs, `${obsUrl}/api/privacy/agents`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent: 'antigravity', allow: true }),
+            });
+            assert.equal(allowResp.status, 200);
+            const allowBody = await allowResp.json();
+            assert.equal(allowBody.agents.find((a) => a.id === 'antigravity').blockedOnArchive, false);
+
+            const obsAllowedSummon = await authFetch(serverObs, `${obsUrl}/api/summon`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent: 'antigravity', prompt: 'Hello' }),
+            });
+            assert.equal(obsAllowedSummon.status, 200);
+            await obsAllowedSummon.text();
+
+            await setUnisolatedAgentAllowance(obsDir, 'antigravity', false);
+            const obsReblocked = await authFetch(serverObs, `${obsUrl}/api/summon`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent: 'antigravity', prompt: 'Hello' }),
+            });
+            assert.equal(obsReblocked.status, 403);
+          } finally {
+            resetConversationRunner();
+            resetAgentRunner();
+          }
         } finally {
-          resetConversationRunner();
-          resetAgentRunner();
+          resetAgentIsolationOverrides();
         }
       } finally {
         if (serverClean) await serverClean.close().catch(() => {});
