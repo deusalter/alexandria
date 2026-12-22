@@ -42,7 +42,7 @@ try {
       ['2', '#reader', '.page.reader'],
       ['3', '#studio', '.page.studio'],
       ['4', '#human-memory', '.page.memory.her, .page.memory.you'],
-      ['5', '#agent-memory', '.page.memory.agents'],
+      ['5', '#agent-memory', '.page.minds'],
       ['6', '#discovery', '.page.finds'],
       ['7', '#graph', '.page.graph'],
       ['1', '#library', '.page.library'],

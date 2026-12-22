@@ -121,3 +121,78 @@ html[data-surface=discovery] #stamp { bottom: calc(56 * var(--u) + var(--s-2)); 
 @keyframes mind-open { from { clip-path: inset(50% -8px); } to { clip-path: inset(-8px); } }
 @keyframes mind-come { from { opacity: 0; } }
 
+/* ---------- Agents' memory ---------- */
+/* An agent's words alone on the page: its own face and ink on the bare ground, never on a leaf. */
+.voice[data-agent=claude] { font-family: var(--f-claude); color: var(--v-claude, var(--p-claude)); }
+.voice[data-agent=codex] { font-family: var(--f-codex); color: var(--v-codex, var(--p-codex)); }
+.voice[data-agent=antigravity] { font-family: var(--f-antigravity); color: var(--v-antigravity, var(--p-antigravity)); }
+.voices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: var(--s-6) max(var(--edge), calc((100% - 1500 * var(--u)) / 2)) var(--s-7); overflow-y: auto; }
+/* One of them forward. */
+.voices[data-front="1"] { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
+.voices[data-front="2"] { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); }
+.voices[data-front="3"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
+.vc { padding: 0 var(--s-5); border-left: 1px solid var(--rule); min-width: 0; }
+.vc:first-child { border: 0; padding-left: 0; }
+.vc:last-child { padding-right: 0; }
+.mind .vc h2 { font-size: var(--t-3); font-weight: 400; line-height: 1.3; margin-bottom: var(--s-5); }
+.vc h2 button { font: inherit; color: inherit; padding: 0; min-height: var(--control-h); }
+.vc h2 button:hover, .vc h2 button[aria-pressed=true] { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .28em; }
+.cl { margin-bottom: var(--s-5); }
+.cl-say { display: block; text-decoration: none; text-wrap: pretty; }
+.cl-say:hover > span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em; }
+/* The surer, the larger. A guess is still only a thread. */
+.cl.sure .cl-say { font-size: var(--t-5); line-height: 1.24; }
+.cl.fair .cl-say { font-size: var(--t-4); line-height: 1.34; }
+.cl.guess .cl-say { font-size: var(--t-3); line-height: 1.6; }
+.cl.guess .cl-say > span { text-decoration: underline dotted 1.5px; text-underline-offset: .34em; }
+@media (max-width: 1199px) {
+  .cl.sure .cl-say { font-size: var(--t-4); line-height: 1.34; }
+  .cl.fair .cl-say { font-size: var(--t-3); line-height: 1.45; }
+}
+/* What you said is not so grows small, and your own words stand in its place. */
+.cl[data-status=contested] .cl-say { font-size: var(--t-3); line-height: 1.45; }
+.cl[data-status=contested] .cl-say > span { text-decoration: line-through 1px; }
+.mind .cl[data-status=contested] .cl-reply { font-size: var(--t-4); line-height: 1.34; }
+.mind .cl-reply { margin: var(--s-3) 0 0; padding-left: var(--s-3); border-left: 2px solid var(--p-you); font-family: var(--f-you); font-size: var(--t-3); line-height: 1.45; color: var(--ground-ink); white-space: pre-wrap; }
+.vc .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+.vc .mbt:not(.main):hover { color: var(--ground-ink); }
+.l > .ev > .vc-more { justify-self: end; margin-right: calc(-1 * var(--s-3)); }
+.vc-more { display: flex; margin-bottom: var(--s-4); }
+.vc-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-3); font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
+.vc-titles { flex: 1 0 100%; list-style: none; margin: var(--s-3) 0 0; padding: 0; font-size: var(--t-1); line-height: 1.7; }
+.vc-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); }
+.mind .vc-ask p { flex: 1 0 100%; margin: 0; font: var(--t-3)/1.45 var(--f-label); color: var(--ground-ink); text-wrap: pretty; }
+.vc-away { font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
+/* Nothing said yet: the three names, and the one thing to do. */
+.voices.none { align-content: center; padding-bottom: var(--s-6); }
+.voices.none .vc { text-align: center; padding: 0 var(--s-4); border: 0; }
+.mind.voices.none .vc h2 { font-size: var(--t-6); line-height: 1.1; }
+/* one claim */
+.claimed { display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
+.claimed .fd-foot > a { justify-self: start; margin-left: calc(-1 * var(--s-3)); }
+.claim { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) calc(400 * var(--u)) minmax(0, 1fr); gap: 0 var(--s-6); align-items: center; width: 100%; max-width: calc(1560 * var(--u)); margin: 0 auto; padding: 0 var(--edge); min-height: 0; }
+.cm-side { display: grid; grid-template: auto minmax(0, auto) / minmax(0, 1fr); max-height: 100%; padding: var(--s-5) 0; }
+.mind .cm-side h3 { font: var(--t-2)/1.3 var(--f-label); color: var(--ground-soft); margin: 0 var(--s-3) var(--s-4); }
+.cm-side.l { text-align: right; }
+.ev { overflow-y: auto; scrollbar-width: none; padding: 0 var(--s-3); display: grid; gap: var(--s-5); align-content: start; }
+.ev-of { text-decoration: none; display: grid; gap: var(--s-1); color: inherit; text-align: inherit; justify-items: end; width: 100%; }
+.r > .ev > .ev-of { justify-items: start; }
+.ev-of q { quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ground-ink); text-wrap: pretty; max-width: calc(380 * var(--u)); }
+.mind .ev-note { margin: 0; font-size: var(--t-3); line-height: 1.5; text-wrap: pretty; max-width: calc(380 * var(--u)); }
+.ev-of .ev-title { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
+.ev-of[href]:hover .ev-words { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.cm-mid { z-index: 2; min-width: 0; }
+.claim .th-say p { font-size: var(--t-5); line-height: 1.28; }
+.mind .cm-sure { list-style: none; display: flex; justify-content: center; gap: var(--s-2); margin: var(--s-3) 0; padding: 0; font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); }
+.cm-sure li:last-child { color: var(--ground-ink); }
+.cm-sure li + li::before { content: "→"; margin-right: var(--s-2); color: var(--ground-soft); }
+/* What it wrote besides the claim. */
+.cm-more { max-height: 34vh; overflow-y: auto; margin: var(--s-3) 0; padding: 0 var(--s-2); font-size: var(--t-3); line-height: 1.5; }
+.mind .cm-more p { margin: 0 0 var(--s-3); white-space: pre-line; }
+.mind .cm-more .cm-found { padding-left: var(--s-3); border-left: 1px solid var(--rule); }
+.mind .cm-more .cm-from { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); margin-bottom: var(--s-1); }
+.cm-mid .cl-reply, .cm-slip { margin: var(--s-3) 0; }
+.cm-slip[hidden], .cm-mid .cl-reply[hidden] { display: none; }
+.cm-slip textarea { width: 100%; resize: none; overflow: hidden; border: 0; border-left: 2px solid var(--p-you); background: none; color: var(--ground-ink); padding: 0 0 0 var(--s-3); margin: 0 0 var(--s-2); font: var(--t-3)/1.45 var(--f-you); }
+.cm-slip textarea:focus { outline: none; }
+.th-acts .on { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 6px; }

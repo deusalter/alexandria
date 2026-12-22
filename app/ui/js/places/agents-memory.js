@@ -1,93 +1,468 @@
-/* Agents’ memory: what each agent holds, one thing open at a time in a reading column. Your replies stand
-   on the right. An agent's words are in its own face with its rule, never in your ink. */
-import { A, AGENTS, agentName, date } from '../archive.js';
-import { h, md } from '../dom.js';
+/* Agents' memory: what each agent takes you to be. The surer it is, the larger it is said, and it is yours to put right.
+     #agent-memory                  the three voices, side by side
+     #agent-memory/codex            the same, with one of them forward
+     #agent-memory/codex/cx-u-01    one claim, between what speaks for it and what speaks against it */
+import { A, AGENTS, agentName, api } from '../archive.js';
+import { on } from '../bus.js';
+import { h } from '../dom.js';
 import { hand } from '../hand.js';
-import { confMeter, emptyState, linkTo, restList, where } from '../pieces.js';
-import { redraw } from '../router.js';
+import { sureWord, thread, threads } from '../mind/join.js';
+import { failed, sayUndo } from '../mind/undo.js';
+import { linkTo, toast } from '../pieces.js';
+import { go, hrefFor, redraw } from '../router.js';
+import { state } from '../state.js';
+import { askServer } from '../stream.js';
 
-const ID = 'agent-memory';
-const when = x => x.updated || x.created || x.date || '';
-/** How sure it is now: the last entry of a hypothesis's history. */
-const sureness = x => (x.history && x.history.length ? x.history[x.history.length - 1].confidence : x.confidence) || 0;
-const KIND_WORD = { understanding: 'what it believes about you', hypothesis: 'a claim it is testing', interpretation: 'a reading', research: 'research' };
-const words = x => String(x.status || '').replace(/-/g, ' ');
+const ID = 'agent-memory',
+  HOME = '#' + ID,
+  FIRST = 20, // claims of one agent before the rest wait behind a line
+  EVIDENCE = 4; // passages on one side before the rest do
+const SIZE = { sure: 'sure', 'fairly sure': 'fair', 'a guess': 'guess' };
 
-/** [group id, heading, what is in it], in the order asked for. */
-function groupsOf(mem, order, only) {
-  const by = order === 'recent' ? (a, b) => when(b).localeCompare(when(a)) : order === 'confidence' ? (a, b) => sureness(b) - sureness(a) : null;
-  const sorted = (xs, usual) => (by || usual ? xs.sort(by || usual) : xs);
-  const list = (key, kind, title) => (mem[key] || []).map(x => ({ kind, title: x[title], ...x }));
-  const groups = [
-    ['understanding', 'Believes', sorted(list('understanding', 'understanding', 'title'))],
-    ['hypotheses', 'Testing', sorted(list('hypotheses', 'hypothesis', 'claim'), (a, b) => sureness(b) - sureness(a))],
-    ['interpretations', 'Readings', sorted(list('interpretations', 'interpretation', 'title'))],
-    ['research', 'Research', sorted(list('research', 'research', 'question'))],
-  ].filter(g => g[2].length);
-  const one = groups.filter(g => g[0] === only);
-  return one.length ? one : groups;
+// ---------- what the server knows ----------
+const known = { items: null, installed: null, failed: false, loading: null };
+const opened = new Set(); // agents whose further claims are showing
+const reading = new Map(); // agent → { ctrl, titles }, while it reads you
+let about = null; // the agent that will read you once you say so
+
+function load() {
+  known.loading ||= api('GET', '/api/agent-memory')
+    .then(
+      got => {
+        const was = known.items && JSON.stringify(known.items);
+        known.items = got.items;
+        known.failed = false;
+        return was !== null && was !== JSON.stringify(got.items);
+      },
+      () => {
+        known.failed = true;
+      },
+    )
+    .finally(() => {
+      known.loading = null;
+    });
+  return known.loading;
+}
+/** Which agents are on this computer. Asking them takes seconds, so nothing waits for it. */
+async function findAgents() {
+  const got = await api('GET', '/api/agents').catch(() => null),
+    list = got && (Array.isArray(got) ? got : got.agents);
+  if (!list) return;
+  known.installed = new Set(list.filter(a => a.installed).map(a => a.id));
+  if (here() && !typing() && known.items && known.installed.size < AGENTS.length) redraw();
+}
+const here = () => state.route && state.route.surface === ID;
+/** Reads them again, and draws again only when an agent has changed something meanwhile. */
+const again = () => load().then(changed => changed && here() && !typing() && redraw());
+on('archive:changed', () => known.items && again());
+const typing = () => !!document.querySelector('.cm-slip textarea');
+
+const KIND = { understanding: 'understanding', hypotheses: 'hypothesis', interpretations: 'interpretation', research: 'research' };
+const asked = () => hand.layout.lists[ID] || {}; // how an agent put them, when one did
+/** One agent's claims, the surest first. */
+const claimsOf = agent => {
+  const { group, order } = asked(),
+    newest = (x, y) => String(y.updated).localeCompare(String(x.updated));
+  return known.items
+    .filter(c => c.agent === agent && c.claim && (!KIND[group] || c.kind === KIND[group]))
+    .sort((x, y) => (order === 'recent' && newest(x, y)) || y.sure - x.sure);
+};
+const inOrder = () => AGENTS.flatMap(claimsOf);
+const at = c => `${HOME}/${c.agent}/${c.id}`;
+/** Words that are yours, and not a book's that you marked. */
+function isYours(e) {
+  const kind = A.typeOf(e.ref);
+  return ['memory', 'chapter', 'manuscript'].includes(kind) || (kind === 'annotation' && !(A.get(e.ref).quote || '').includes(e.quote));
+}
+const put = c => {
+  const i = known.items.findIndex(x => x.id === c.id);
+  if (i < 0) known.items.push(c);
+  else known.items[i] = c;
+};
+
+/** What you say to a claim: 'right', 'not-so', or null to take it back. */
+async function reply(c, stance, text = '') {
+  const was = { ...c };
+  Object.assign(c, {
+    status: stance === 'not-so' ? 'contested' : 'held',
+    reply: stance ? { stance, text } : null,
+  });
+  redraw();
+  try {
+    const id = encodeURIComponent(c.id);
+    put(
+      (
+        await (stance
+          ? api('POST', `/api/agent-memory/${id}/reply`, { stance, text })
+          : api('POST', '/api/agent-memory/restore', { id: c.id, clearReply: true }))
+      ).item,
+    );
+  } catch (e) {
+    put(was);
+    failed(e);
+  }
+  if (here() && !typing()) redraw();
+}
+async function forget(c) {
+  const all = claimsOf(c.agent),
+    next = all[all.indexOf(c) + 1] || all[all.indexOf(c) - 1];
+  try {
+    const { trashed } = await api('DELETE', '/api/agent-memory/' + encodeURIComponent(c.id));
+    known.items = known.items.filter(x => x.id !== c.id);
+    if (here()) go(next ? at(next) : HOME, { replace: true });
+    sayUndo('Forgotten.', async () => {
+      put((await api('POST', '/api/agent-memory/restore', { id: trashed.id })).item);
+      if (here()) go(at(c));
+    });
+  } catch (e) {
+    failed(e);
+  }
+}
+/** Lets one agent read what you wrote and marked, and say what it takes from it. Only you start this. */
+function read(agent) {
+  const it = { ctrl: new AbortController(), titles: [] };
+  about = null;
+  const end = line => {
+    reading.delete(agent);
+    if (line) toast(line, 6000);
+    if (here()) redraw();
+  };
+  reading.set(agent, it);
+  redraw();
+  askServer(
+    '/api/agent-memory/read',
+    { agent },
+    {
+      ctrl: it.ctrl,
+      onEvent(kind, data) {
+        if (kind === 'reading') {
+          it.titles.push(data.title);
+          document.querySelector(`.vc[data-agent=${agent}] .vc-titles`)?.append(h('li', null, data.title));
+        } else if (kind === 'claim') {
+          put(data.item);
+          if (here() && !typing()) redraw();
+        } else if (kind === 'none') end(data.reason || `${agentName(agent)} has nothing to add.`);
+        else if (kind === 'done') end();
+        return kind === 'none' || kind === 'done';
+      },
+      onFail: end,
+      unfinished: () => end(`${agentName(agent)} stopped before it was done.`),
+    },
+  );
 }
 
+// ---------- drawing ----------
+const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
+
 export function mount(main, r, ctx) {
-  const asked = hand.layout.lists[ID]; // how an agent set this list, if one did
-  const [named, item] = (r.arg || '').split('/');
-  const agent = [asked && asked.agent, named].find(x => AGENTS.includes(x)) || 'claude';
-  const yours = () => { hand.userSuperseded('list.arrange', ID); hand.layout.lists[ID] = null; }; // choosing an agent yourself ends what one chose
-  const choose = e => { yours(); if (location.hash === e.currentTarget.getAttribute('href')) { e.preventDefault(); redraw({ keepScroll: false }); } };
-  const turn = by => { if (asked && asked.agent) yours(); ctx.go('#agent-memory/' + AGENTS[(AGENTS.indexOf(agent) + by + AGENTS.length) % AGENTS.length], { replace: true }); };
-  ctx.onKey([']'], () => turn(1));
-  ctx.onKey(['['], () => turn(-1));
-
-  const index = h('div', { class: 'mem-index am-index scroller-y' }), pane = h('div', { class: 'mem-pane scroller' });
-  main.append(h('div', { class: 'page memory agents', 'data-agent': agent },
-    where(ID, h('div', { class: 'agent-switch' }, AGENTS.map(id => h('a', { href: '#agent-memory/' + id, class: 'as mk-name' + (id === agent ? ' on' : ''), 'data-agent': id, onclick: choose }, agentName(id))))),
-    h('div', { class: 'mem-split' }, index, pane)));
-
-  const groups = groupsOf((A.agent(agent) || {}).memory || {}, asked && asked.order, asked && asked.group);
-  const all = groups.flatMap(g => g[2]);
-  if (!all.length) {
-    index.append(h('div', { class: 'live-empty-quiet label' }, 'Nothing recorded yet.'));
-    pane.append(emptyState(agentName(agent) + ' has not kept anything in memory yet.'));
+  const page = h('div', { class: 'page mind minds even' });
+  main.append(page);
+  if (!known.installed) findAgents();
+  if (!known.items) {
+    load().then(() => {
+      if (!page.isConnected) return;
+      if (!known.failed) return redraw();
+      page.append(
+        h(
+          'div',
+          { class: 'mind-empty', 'data-empty': '' },
+          h('p', null, 'The agents’ memory could not be read.'),
+          b('Try again', () => redraw(), 'main big'),
+        ),
+      );
+    });
     return {};
   }
-  const open = all.find(x => x.id === item) || all[0];
-  for (const [, heading, xs] of groups) {
-    index.append(h('div', { class: 'yr am-g' }, heading));
-    xs.forEach(x => index.append(h('a', { href: '#agent-memory/' + agent + '/' + x.id, class: 'mi am-mi' + (x === open ? ' on' : '') + (x.kind === 'hypothesis' ? ' st-' + x.status : ''), 'data-id': x.id },
-      h('span', { class: 'md label' }, x.kind === 'research' ? date(x.date).replace(/^\d+ /, '') : ''), h('span', { class: 'mt' }, x.title),
-      x.kind === 'hypothesis' ? h('span', { class: 'mk label' }, words(x)) : null)));
-  }
-  pane.append(thing(agent, open));
-  const step = by => ctx.go('#agent-memory/' + agent + '/' + all[Math.max(0, Math.min(all.length - 1, all.indexOf(open) + by))].id, { replace: true });
-  ctx.onKey(['ArrowDown'], () => step(1));
-  ctx.onKey(['ArrowUp'], () => step(-1));
-  restList(index);
+  again();
+  const words = (r.arg || '').split('/'),
+    named = words.find(x => AGENTS.includes(x)),
+    c = known.items.find(x => x.id === words.at(-1) && (!named || x.agent === named));
+  if (c) return one(page, c, ctx);
+  const front = asked().agent || named || null;
+  voices(page, front);
+  const turn = by => bring(AGENTS[(AGENTS.indexOf(front || (by > 0 ? AGENTS.at(-1) : AGENTS[0])) + by + AGENTS.length) % AGENTS.length]);
+  ctx.onKey([']'], () => turn(1));
+  ctx.onKey(['['], () => turn(-1));
   return {};
 }
 
-function thing(agent, x) {
-  const guess = x.kind === 'hypothesis' || x.kind === 'interpretation';
-  const voice = text => h('div', { class: 'am-voice' + (guess ? ' mk-inferred' : ''), 'data-agent': agent }, h('p', { html: md(text) }));
-  const section = (title, body) => h('section', { class: 'am-sec' }, h('div', { class: 'label am-sh' }, title), body);
-  const history = (title, xs, meter) => (xs && xs.length ? section(title, h('ol', { class: 'am-hist' }, xs.map(v => h('li', null,
-    h('span', { class: 'label' }, date(v.date)), ' ', meter ? confMeter(v.confidence) : null, meter ? ' ' : null, h('span', { class: 'am-n', html: md(v.note) }))))) : null);
-  const evidence = (title, side) => {
-    const xs = (x.evidence || []).filter(e => (side > 0 ? e.weight > 0 : e.weight < 0));
-    return xs.length ? section(title, h('ul', { class: 'am-ev' }, xs.map(e => h('li', null, h('span', { html: md(e.note) }), ' ', e.ref ? linkTo(e.ref) : null)))) : null;
+/** Brings one agent forward, or none. Choosing yourself ends what an agent chose. */
+function bring(agent) {
+  if (hand.layout.lists[ID]) {
+    hand.userSuperseded('list.arrange', ID);
+    hand.layout.lists[ID] = null;
+  }
+  const to = agent ? `${HOME}/${agent}` : HOME;
+  if (location.hash === to) redraw({ keepScroll: false });
+  else go(to, { replace: true });
+}
+
+/** The three agents, each saying what it takes you to be. */
+function voices(page, front) {
+  const none = !known.items.length;
+  page.classList.add('scroller', 'voices');
+  if (none) page.classList.add('none');
+  if (front && !none) page.dataset.front = AGENTS.indexOf(front) + 1;
+  for (const agent of AGENTS) {
+    const all = claimsOf(agent),
+      more = all.length - FIRST > 0 && !opened.has(agent);
+    page.append(
+      h(
+        'section',
+        { class: 'vc', 'data-agent': agent },
+        h(
+          'h2',
+          { class: 'voice', 'data-agent': agent },
+          none
+            ? agentName(agent)
+            : h(
+                'button',
+                { type: 'button', 'aria-pressed': String(agent === front), onclick: () => bring(agent === front ? null : agent) },
+                agentName(agent),
+              ),
+        ),
+        (more ? all.slice(0, FIRST) : all).map(c =>
+          h(
+            'div',
+            { class: 'cl ' + SIZE[sureWord(c.sure)], 'data-status': c.status, 'data-id': c.id },
+            h('a', { class: 'cl-say voice', 'data-agent': agent, href: at(c) }, h('span', null, c.claim)),
+            c.reply && c.reply.text ? h('p', { class: 'cl-reply mk-you' }, c.reply.text) : null,
+          ),
+        ),
+        more ? b(`${all.length - FIRST} more`, () => (opened.add(agent), redraw()), 'vc-more') : null,
+        foot(agent, all.length, none),
+      ),
+    );
+  }
+  if (none) page.dataset.empty = '';
+}
+
+/** Under an agent's words: letting it read you. What it would be sent is said before it is sent. */
+function foot(agent, count, none) {
+  const now = reading.get(agent),
+    name = agentName(agent);
+  if (now)
+    return h(
+      'div',
+      { class: 'vc-reading' },
+      h('span', { role: 'status' }, 'Reading'),
+      b('Stop', () => {
+        now.ctrl.abort();
+        reading.delete(agent);
+        redraw();
+      }),
+      h(
+        'ul',
+        { class: 'vc-titles' },
+        now.titles.map(t => h('li', null, t)),
+      ),
+    );
+  if (known.installed && !known.installed.has(agent)) return h('span', { class: 'vc-away' }, 'Not on this computer');
+  if (about === agent)
+    return h(
+      'div',
+      { class: 'vc-ask' },
+      h('p', null, `Your latest notes, journal entries and drafts will be sent to ${name}.`),
+      b('Send them', () => read(agent), 'main'),
+      b('Not now', () => {
+        about = null;
+        redraw();
+      }),
+    );
+  return b(
+    count ? 'Read me again' : 'Read me',
+    () => {
+      about = agent;
+      redraw();
+      document.querySelector('.vc-ask .main')?.focus();
+    },
+    none ? 'main big' : 'vc-read',
+  );
+}
+
+/** One claim. What speaks for it stands on the left, what speaks against it on the right. */
+function one(page, c, ctx) {
+  const { onKey } = ctx;
+  const passage = e => {
+    const href = e.ref && hrefFor(e.ref),
+      own = !e.quote; // the agent's words about it, when it quoted nothing
+    return h(
+      href ? 'a' : 'div',
+      { class: 'ev-of', href },
+      own
+        ? h('p', { class: 'ev-note voice', 'data-agent': c.agent }, h('span', { class: 'ev-words' }, e.note))
+        : h('q', { class: 'ev-words ' + (isYours(e) ? 'mk-you' : 'mk-book') }, e.quote),
+      h('span', { class: 'ev-title' }, e.title || ''),
+    );
   };
-  const parts = {
-    understanding: () => [voice(x.text), history('How it changed its mind', x.revisions)],
-    hypothesis: () => [confMeter(sureness(x)), h('div', { class: 'label am-status' }, words(x)), evidence('For', 1), evidence('Against', -1), history('Confidence over time', x.history, true),
-      x.human ? h('aside', { class: 'am-you mk-you' }, h('div', { class: 'label' }, 'You replied, ' + date(x.human.date)), h('p', { html: md(x.human.text) })) : null],
-    interpretation: () => [x.target ? h('div', { class: 'am-on label' }, 'on ', linkTo(x.target)) : null, voice(x.text), x.confidence != null ? confMeter(x.confidence) : null],
-    research: () => [voice(x.summary),
-      x.findings && x.findings.length ? section('What it found', h('ul', { class: 'am-ev' }, x.findings.map(f => h('li', { html: md(f) })))) : null,
-      x.sources && x.sources.length ? section('Sources', h('ul', { class: 'am-src' }, x.sources.map(s => h('li', null, s.ref && A.get(s.ref) ? linkTo(s.ref) : h('span', null, s.title),
-        h('span', { class: 'label' }, ' · ' + [s.author, s.year].filter(Boolean).join(', ')))))) : null],
-  }[x.kind]();
-  return h('article', { class: 'entry am-entry', 'data-agent': agent, 'data-id': x.id },
-    h('div', { class: 'label' }, [KIND_WORD[x.kind], date(when(x))].filter(Boolean).join(' · ')),
-    h('h2', { class: 'entry-title am-title', 'data-agent': agent }, x.title),
-    h('div', { class: 'am-by' }, h('span', { class: 'am-badge mk-agent', 'data-agent': agent }, agentName(agent)), h('span', { class: 'label' }, guess ? 'inference, not yours' : '')),
-    parts);
+  const side = isFor => {
+    const all = (c.evidence || []).filter(e => !!e.for === isFor && (e.quote || e.note)),
+      list = h('div', { class: 'ev scroller-y' });
+    const show = n => list.replaceChildren(...all.slice(0, n).map(passage), all.length > n ? more(all.length - n) : '');
+    const more = left => b(`${left} more`, () => (show(all.length), settle()), 'vc-more');
+    if (all.length) show(all.length > EVIDENCE + 1 ? EVIDENCE : all.length);
+    list.addEventListener('scroll', () => settle(), { passive: true });
+    return h('div', { class: 'cm-side ' + (isFor ? 'l' : 'r') }, all.length ? h('h3', null, isFor ? 'For' : 'Against') : null, list);
+  };
+
+  const steps = (c.history || []).reduce((out, x) => {
+    // how sure it has been, a word each time the word changed
+    const word = sureWord(x.sure);
+    return out.length && out.at(-1).word === word ? out : [...out, { word, x }];
+  }, []);
+  if (!steps.length || steps.at(-1).word !== sureWord(c.sure)) steps.push({ word: sureWord(c.sure), x: {} });
+  const said = c.reply && c.reply.text ? h('p', { class: 'cl-reply mk-you' }, c.reply.text) : null;
+  const slip = h('div', { class: 'cm-slip', hidden: true });
+  const stance = (label, value, act, cls = '') =>
+    b(label, act, cls + (c.reply && c.reply.stance === value ? ' on' : ''), {
+      'aria-pressed': String(!!c.reply && c.reply.stance === value),
+    });
+  const right = () => (c.reply && c.reply.stance === 'right' && !c.reply.text ? reply(c, null) : reply(c, 'right'));
+  const notSo = () => {
+    if (!slip.hidden) return;
+    if (c.reply && c.reply.stance === 'not-so' && !c.reply.text) return reply(c, null);
+    const box = h('textarea', {
+      rows: 2,
+      class: 'mk-you',
+      placeholder: 'What is so?',
+      'aria-label': 'What is so instead',
+      spellcheck: 'true',
+    });
+    box.value = (c.reply && c.reply.stance === 'not-so' && c.reply.text) || '';
+    const close = () => {
+      slip.hidden = true;
+      acts.hidden = false;
+      slip.replaceChildren();
+      if (said) said.hidden = false;
+      settle();
+      acts.querySelector('button').focus();
+    };
+    const save = () => {
+      const text = box.value.trim() ? box.value : '';
+      close();
+      reply(c, 'not-so', text);
+    };
+    box.addEventListener('input', () => {
+      box.style.height = 'auto';
+      box.style.height = box.scrollHeight + 'px';
+      settle();
+    });
+    box.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        save();
+      } else if (e.key === 'Escape') {
+        e.stopPropagation();
+        close();
+      }
+    });
+    slip.replaceChildren(box, h('div', { class: 'th-acts' }, b('Save', save, 'main'), b('Cancel', close)));
+    slip.hidden = false;
+    acts.hidden = true;
+    if (said) said.hidden = true;
+    box.focus();
+    box.dispatchEvent(new Event('input'));
+  };
+  const acts = h(
+    'div',
+    { class: 'th-acts' },
+    stance('That is right', 'right', right, c.reply ? '' : 'main'),
+    stance('Not so', 'not-so', notSo),
+    b('Forget it', () => forget(c)),
+  );
+  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': c.agent }, h('p', null, c.claim));
+  const longer = [c.text, c.summary].find(t => typeof t === 'string' && t.trim() && t.trim() !== c.claim.trim());
+  const middle = h(
+    'div',
+    { class: 'cm-mid' },
+    h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': c.agent }, agentName(c.agent))),
+    say,
+    h(
+      'ol',
+      { class: 'cm-sure', 'aria-label': 'How sure it has been' },
+      steps.map(s => h('li', { title: s.x.note || null }, s.word)),
+    ),
+    longer || (c.findings || []).length || (c.sources || []).length
+      ? h(
+          'div',
+          { class: 'cm-more scroller-y voice', 'data-agent': c.agent, tabindex: '0' },
+          longer ? longer.split(/\n\s*\n/).map(p => h('p', null, p)) : null,
+          (c.findings || []).map(f => h('p', { class: 'cm-found' }, f)),
+          (c.sources || []).map(s =>
+            h('p', { class: 'cm-from' }, s.ref && A.get(s.ref) ? linkTo(s.ref) : [s.title, s.author, s.year].filter(Boolean).join(', ')),
+          ),
+        )
+      : null,
+    said,
+    slip,
+    acts,
+  );
+  const canvas = threads(),
+    el = h('div', {
+      class: 'claim',
+      'data-agent': c.agent,
+      'data-id': c.id,
+      'data-status': c.status === 'contested' ? 'contested' : c.reply ? 'kept' : 'new',
+    });
+  const left = side(true),
+    rightSide = side(false);
+  el.append(left, middle, rightSide, canvas);
+
+  const all = inOrder(),
+    i = all.indexOf(c),
+    to = n => all[n] && ctx.go(at(all[n]), { replace: true });
+  page.classList.add('claimed');
+  page.append(
+    el,
+    h(
+      'footer',
+      { class: 'fd-foot' },
+      h('a', { class: 'mbt', href: HOME }, 'All of it'),
+      all.length > 1
+        ? h(
+            'div',
+            { class: 'fd-step' },
+            b('←', () => to(i - 1), '', { disabled: i < 1, 'aria-label': 'The one before' }),
+            b('→', () => to(i + 1), '', { disabled: i === all.length - 1, 'aria-label': 'The next one' }),
+          )
+        : h('span'),
+      h('span'),
+    ),
+  );
+
+  /* A thread from every passage in sight to the claim. */
+  function settle() {
+    if (!el.isConnected) return;
+    const o = el.getBoundingClientRect(),
+      m = say.getBoundingClientRect();
+    canvas.replaceChildren();
+    canvas.setAttribute('width', o.width);
+    canvas.setAttribute('height', o.height);
+    for (const [col, isLeft] of [
+      [left, true],
+      [rightSide, false],
+    ]) {
+      const view = col.querySelector('.ev').getBoundingClientRect();
+      for (const q of col.querySelectorAll('.ev-words')) {
+        const range = document.createRange();
+        range.selectNodeContents(q);
+        const words = range.getBoundingClientRect(),
+          y = words.top + words.height / 2;
+        if (y < view.top || y > view.bottom) continue;
+        const within = Math.max(m.top + 16, Math.min(y, m.bottom - 16));
+        if (isLeft) thread(canvas, words.right + 9, y, m.left, within, 'l');
+        else thread(canvas, words.left - 9, y, m.right, within, 'r');
+      }
+    }
+  }
+  settle();
+  document.fonts.ready.then(settle);
+  const watch = new ResizeObserver(settle);
+  watch.observe(el);
+  onKey(['k', 'K'], right);
+  onKey(['c', 'C'], notSo);
+  onKey(['x', 'X'], () => forget(c));
+  onKey(['ArrowRight', ']'], () => to(i + 1));
+  onKey(['ArrowLeft', '['], () => to(i - 1));
+  return { destroy: () => watch.disconnect(), focus: () => acts.querySelector('button') };
 }
