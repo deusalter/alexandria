@@ -187,7 +187,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet li { margin: .15em 0; }
 .sheet li::marker { color: var(--ink-soft); }
 .md-task { list-style: none; margin-left: -1.4em !important; }
-.md-box { width: .95em; height: .95em; border: 1px solid var(--ink-soft); vertical-align: -.1em; margin-right: .5em; }
+.md-box { display: inline-block; width: .95em; height: .95em; border: 1px solid var(--ink-soft); vertical-align: -.1em; margin-right: .5em; }
 .md-task.done > .md-box { background: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--leaf); }
 .md-task.done > span { color: var(--ink-soft); }
 .sheet blockquote { margin: 0; padding-left: var(--s-4); border-left: 1px solid var(--ink-soft); }
