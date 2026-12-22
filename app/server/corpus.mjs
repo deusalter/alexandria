@@ -234,6 +234,7 @@ export async function buildCorpusData(archiveDir, opts = {}) {
       textOnDemand: !includeBlocks,
       chaptersOnDemand: !includeTexts,
       graphOnDemand: !includeBlocks,
+      ...(archive.indexing && archive.indexing.active ? { indexing: archive.indexing } : {}),
       today,
       earliest,
       alexandriaSince: earliest,
