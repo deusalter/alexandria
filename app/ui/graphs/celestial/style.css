@@ -34,7 +34,11 @@ body.hosted #errata,
 body.hosted #errata-stamp,
 body.hosted #brief,
 body.hosted #proposal,
-body.hosted #toast { display: none !important; }
+body.hosted #toast,
+body.hosted #entry,
+body.hosted #seek,
+body.hosted #leaf,
+body.hosted #loading { display: none !important; }
 
 /* ---------------------------------------------------------------- minimal title & legend mark */
 #title { position: fixed; left: 24px; top: 18px; pointer-events: none; z-index: 3; }

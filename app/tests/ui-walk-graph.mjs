@@ -88,7 +88,7 @@ try {
   // 1. Graph opens and draws its default graph
   await runner.check('Graph: opens and draws default graph iframe', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#graph`, { waitUntil: 'load' });
-    await page.waitForSelector('.page.graph .graph-btn', { timeout: 6000 });
+    await page.waitForSelector('.page.graph .gfoot-which', { timeout: 6000 });
     await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 15000 });
     const defaultId = await page.evaluate(() => document.getElementById('graph-host')?.dataset.graph);
     if (!defaultId) throw new Error('Default graph id not set on #graph-host');
@@ -97,12 +97,12 @@ try {
 
   // 2. Chooser switches among all five graphs and each draws
   await runner.check('Graph: chooser switches among all five graphs and each draws', async () => {
-    await page.locator('.graph-btn').click();
-    await page.waitForSelector('#graph-menu:not([hidden]) .graph-opt', { timeout: 4000 });
-    const menuIds = await page.locator('#graph-menu .graph-opt').evaluateAll(els => els.map(e => e.dataset.id));
+    await page.locator('.gfoot-which').click();
+    await page.waitForSelector('.mind-menu button', { timeout: 4000 });
+    const names = (await page.locator('.mind-menu button').allTextContents()).join(', ');
     for (const g of FIVE_GRAPHS) {
-      if (!menuIds.includes(g.id)) {
-        throw new Error(`Graph chooser missing "${g.id}"; found: ${menuIds.join(', ')}`);
+      if (!names.includes(g.name)) {
+        throw new Error(`Graph chooser missing "${g.name}"; found: ${names}`);
       }
     }
     await page.keyboard.press('Escape');
@@ -110,9 +110,8 @@ try {
     // Visit all five graphs, ending on celestial for the open & arrange checks
     const order = ['cloisonne', 'murmuration', 'pixelfield', 'planet', 'celestial'];
     for (const id of order) {
-      await page.locator('.graph-btn').click();
-      await page.waitForSelector('#graph-menu:not([hidden])', { timeout: 4000 });
-      await page.locator(`#graph-menu .graph-opt[data-id="${id}"]`).click();
+      await page.locator('.gfoot-which').click();
+      await page.locator('.mind-menu button', { hasText: FIVE_GRAPHS.find(g => g.id === id).name }).click();
       await waitForActiveGraphDrawn(page, id);
     }
   });
@@ -121,18 +120,16 @@ try {
   await runner.check('Graph: selecting and opening a node in celestial navigates to Reader and Back returns', async () => {
     const frame = await waitForActiveGraphDrawn(page, 'celestial');
 
-    // Focus the celestial canvas, open seek with /, search for "Northern", click the work/chapter star (not constellation), press Enter
+    // Press the drawing, press / for Find, take the chapter by its name, and Enter on it opens it
     await frame.locator('canvas#gl').click({ position: { x: 200, y: 200 } });
     await page.keyboard.press('/');
-    const seekInput = frame.locator('#seek-in');
-    await seekInput.waitFor({ state: 'visible', timeout: 5000 });
-    await seekInput.fill('Northern');
-    const starResult = frame.locator('#seek-out li').filter({ hasNotText: 'constellation' }).first();
-    await starResult.waitFor({ state: 'visible', timeout: 5000 });
-    await starResult.click();
-
-    // Press Enter on the selected star to trigger celestial's real openLeaf -> postMessage({ type: 'graph.open' })
-    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('gfoot-find'), undefined, { timeout: 5000 });
+    await page.keyboard.type('Northern');
+    const chapter = page.locator('.gfoot-hits button').filter({ hasText: 'chapter' }).first();
+    await chapter.waitFor({ state: 'visible', timeout: 5000 });
+    await chapter.click();
+    await page.waitForSelector('.gc h2', { timeout: 5000 });
+    await page.locator('.gc').getByRole('button', { name: 'Open' }).click();
 
     await page.waitForFunction(
       (id) => location.hash.startsWith('#reader/') && location.hash.includes(id),
