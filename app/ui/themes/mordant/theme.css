@@ -311,6 +311,9 @@ html[data-theme=mordant] .furniture { z-index: 2; pointer-events: none; }
 /* by day the madder of your note dates is bitten a shade deeper, so the small capitals read at 4.5:1 */
 html[data-theme=mordant]:not([data-light=night]) .note .nd { color: #A93E19; }
 
+/* Its face has only old figures, in which 11 is a Roman two. */
+html[data-theme=mordant] .db-date b { font-family: var(--f-text); }
+
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=mordant] { --f-sc: "Libertinus Serif", serif; --rail-r: 22; }
 /* ---------- the Library: books in painted cloth on an inked line (shelf.js) ---------- */
