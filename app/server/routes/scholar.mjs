@@ -16,6 +16,7 @@ import { exportSources, importSourcesFromText } from '../scholar/formats.mjs';
 import { importZoteroDirectory, importZoteroZip } from '../scholar/zotero.mjs';
 import { deleteCustomStyle, getStyleXml, listStyles, saveCustomStyle } from '../scholar/styles.mjs';
 import {
+  orderClustersInReadingOrder,
   parseCitations,
   renderManuscriptCitationsForArchive,
   renderManuscriptCitationsSync,
@@ -158,56 +159,6 @@ async function resolveManuscriptChapters(msDir, meta) {
   return chapters;
 }
 
-function orderCitationsInReadingOrder(markdown, citations) {
-  if (!citations.length) return [];
-  const text = String(markdown || '');
-  const defRanges = [];
-  const lines = text.split('\n');
-  let offset = 0;
-  let active = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const lineStart = offset;
-    const lineEnd = offset + line.length;
-    const defMatch = /^\[\^([^\]\s]+)\]:[ \t]*/.exec(line);
-    if (defMatch) {
-      if (active) defRanges.push(active);
-      active = { label: defMatch[1], start: lineStart, end: lineEnd };
-    } else if (active) {
-      if (line.trim() === '' || /^(?: {2,}|\t)/.test(line)) {
-        active.end = lineEnd;
-      } else {
-        defRanges.push(active);
-        active = null;
-      }
-    }
-    offset = lineEnd + 1;
-  }
-  if (active) defRanges.push(active);
-  if (!defRanges.length) return citations;
-
-  const firstRefOffset = new Map();
-  const refRe = /\[\^([^\]\s]+)\](?!:)/g;
-  let m;
-  while ((m = refRe.exec(text)) !== null) {
-    const idx = m.index;
-    const inDef = defRanges.some((r) => idx >= r.start && idx <= r.end);
-    if (!inDef && !firstRefOffset.has(m[1])) {
-      firstRefOffset.set(m[1], idx);
-    }
-  }
-
-  return [...citations]
-    .map((c) => {
-      const def = defRanges.find((r) => c.start >= r.start && c.start <= r.end) || null;
-      const readingPos = def && firstRefOffset.has(def.label) ? firstRefOffset.get(def.label) : c.start;
-      const subOrder = def ? c.start - def.start : 0;
-      return { c, readingPos, subOrder };
-    })
-    .sort((a, b) => a.readingPos - b.readingPos || a.subOrder - b.subOrder || a.c.start - b.c.start)
-    .map((x) => x.c);
-}
-
 async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, httpError) {
   assertSafeId(manuscriptId, 'manuscriptId');
   const msDir = safeResolve(archiveDir, 'manuscripts', manuscriptId);
@@ -332,8 +283,9 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
     }
 
     for (const mKey of rendered.missing) missingSet.add(mKey);
-    for (const c of orderCitationsInReadingOrder(doc.markdown, rendered.citations)) {
-      priorClusters.push({ items: c.items, inText: c.inText });
+    const { ordered } = orderClustersInReadingOrder(doc.markdown, rendered.citations);
+    for (const { cluster: c, inFootnote } of ordered) {
+      priorClusters.push({ items: c.items, inText: c.inText, inFootnote });
     }
 
     if (doc.includeInOutput) {

@@ -61,6 +61,9 @@ try {
       }
     }
     await page.setViewportSize({ width: 1024, height: 800 });
+    for (let i = 0; i < 2; i++) { // held twice within a moment, it answers both times, and says so however little room there is
+      await page.keyboard.down('u'); await page.waitForFunction(() => document.getElementById('stamp').innerText === 'As it was', null, { timeout: 5000 }); await page.keyboard.up('u'); await page.locator('.st-back').waitFor();
+    }
     for (const some of steps) { await page.locator('.st-back').click(); await page.waitForTimeout(60); }
     ok(await page.locator('#stamp').isHidden(), 'something is left'); await page.setViewportSize({ width: 1280, height: 800 });
   });

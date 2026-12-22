@@ -14,7 +14,7 @@ try {
 
   await runner.check('a book added from the empty Reader opens in the Reader', async () => {
     await at('#reader');
-    await page.locator('.live-import-input').first().setInputFiles({ name: 'soundings.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub() });
+    await page.locator('.lib-picker').first().setInputFiles({ name: 'soundings.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub() });
     await page.waitForSelector('.page.reader .column .blk', { timeout: 10000 });
   });
 

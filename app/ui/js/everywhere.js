@@ -11,7 +11,7 @@ import { currentTheme, nextTheme, toggleLight } from './themes.js';
 export function addEverywhere() {
   for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => go('#' + p.id) });
   const all = [
-    { id: 'search', name: 'Search', keys: ['G', 'Ctrl K'], group: 'Go', run: () => goTo(true) },
+    { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => goTo(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
@@ -30,7 +30,7 @@ export function addEverywhere() {
 export const HELD = { key: 'U', name: 'Without the agents' };
 
 export const PLACE_KEYS = {
-  library: [['← →', 'Choose a book'], ['Enter', 'Open it'], ['/', 'Find']],
+  library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it']],
   reader: [['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note']],
   studio: [['[ ]', 'Chapter'], ['Enter', 'Write'], ['Esc', 'Leave the text']],
   'human-memory': [['[ ]', 'Note']],
