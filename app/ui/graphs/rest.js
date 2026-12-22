@@ -189,7 +189,7 @@ export function createRest(opts = {}) {
     needDraw = false;
     inTick = true;
     try {
-      if (frameFn) frameFn(now, dt, windEased);
+      if (frameFn) frameFn(now, dt, windEased, real);
     } finally {
       inTick = false;
     }

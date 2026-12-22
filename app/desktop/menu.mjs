@@ -98,6 +98,8 @@ export function buildApplicationMenuTemplate({
             { role: 'about', label: 'About Alexandria' },
             { label: 'Check for Updates…', click: call('checkForUpdates') },
             { type: 'separator' },
+            { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: call('openSettings') },
+            { type: 'separator' },
             { role: 'services' },
             { type: 'separator' },
             { role: 'hide', label: 'Hide Alexandria' },
@@ -140,7 +142,7 @@ export function buildApplicationMenuTemplate({
       },
       { type: 'separator' },
       {
-        label: 'Reveal Archive Folder',
+        label: isMac ? 'Reveal Archive in Finder' : 'Reveal Archive Folder',
         click: call('revealArchiveFolder'),
       },
       { type: 'separator' },
@@ -245,7 +247,7 @@ export function buildApplicationMenuTemplate({
         click: call('openHelp'),
       },
       {
-        label: 'Reveal Logs Folder',
+        label: isMac ? 'Reveal Logs in Finder' : 'Reveal Logs Folder',
         click: call('revealLogsFolder'),
       },
       ...(!isMac
