@@ -8,7 +8,69 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/,
   ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)/,
   QUOTE = /^ {0,3}>/;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
-  NOTE_DEF = /^\[\^([^\]]+)\]:\s?/;
+  NOTE_DEF = /^\[\^([^\]]+)\]:[ \t]?/;
+
+const CALLOUT_ALIASES = {
+  note: 'note',
+  abstract: 'abstract',
+  summary: 'abstract',
+  tldr: 'abstract',
+  info: 'info',
+  todo: 'todo',
+  tip: 'tip',
+  hint: 'tip',
+  important: 'tip',
+  success: 'success',
+  check: 'success',
+  done: 'success',
+  question: 'question',
+  help: 'question',
+  faq: 'question',
+  warning: 'warning',
+  caution: 'warning',
+  attention: 'warning',
+  failure: 'failure',
+  fail: 'failure',
+  missing: 'failure',
+  danger: 'danger',
+  error: 'danger',
+  bug: 'bug',
+  example: 'example',
+  quote: 'quote',
+  cite: 'quote',
+};
+
+const CALLOUT_TONES = {
+  note: 'note',
+  info: 'note',
+  abstract: 'note',
+  todo: 'note',
+  tip: 'note',
+  question: 'note',
+  example: 'note',
+  success: 'good',
+  warning: 'care',
+  failure: 'bad',
+  danger: 'bad',
+  bug: 'bad',
+  quote: 'quote',
+};
+
+const TASK_MARK = /^\[([ xX/\-><?!*"lbiSIpcfkwud])\](\s+|$)/;
+const TASK_LABELS = {
+  ' ': 'Not done',
+  x: 'Done',
+  X: 'Done',
+  '-': 'Cancelled',
+  '/': 'In progress',
+  '>': 'Forwarded',
+  '<': 'Scheduled',
+  '?': 'Question',
+  '!': 'Important',
+};
+
+const footSlug = id => String(id).toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+const jumpBehavior = () => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
 /** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none. */
 export function blocksOf(src) {
@@ -89,9 +151,23 @@ export function blocksOf(src) {
         else break;
       }
       push('list', i, z);
+    } else if (NOTE_DEF.test(l.text)) {
+      for (;;) {
+        const n = lines[z + 1];
+        if (!n) break;
+        if (!blank(n)) {
+          if (NOTE_DEF.test(n.text) || (!/^(?: {2,}|\t)/.test(n.text) && opens(n, lines[z + 2]))) break;
+          z++;
+          continue;
+        }
+        const after = lines[z + 2];
+        if (after && !blank(after) && /^(?: {2,}|\t)/.test(after.text)) z += 2;
+        else break;
+      }
+      push('footnote', i, z);
     } else {
-      while (!blank(lines[z + 1]) && !opens(lines[z + 1], lines[z + 2])) z++;
-      push(NOTE_DEF.test(l.text) ? 'footnote' : 'text', i, z);
+      while (!blank(lines[z + 1]) && !NOTE_DEF.test(lines[z + 1].text) && !opens(lines[z + 1], lines[z + 2])) z++;
+      push('text', i, z);
     }
     i = z + 1;
   }
@@ -107,8 +183,10 @@ const INLINE = new RegExp(
     /!\[(?<alt>[^\]\n]*)\]\((?<img>[^)\n]+)\)/,
     /\[(?<text>[^\]\n]+)\]\((?<href>[^)\n]+)\)/,
     /\[\^(?<foot>[^\]\n]+)\]/,
+    /\^\[(?<ifoot>(?:\\[\[\]]|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\n]*\)|[^\]\n])+)\]/,
     /%%(?<hidden>[\s\S]*?)%%/,
-    /\$(?<math>[^$\n]+)\$/,
+    /(?<!\\)\$\$(?<dmath>[^$\n]+?)\$\$/,
+    /(?<!\\|\$)\$(?!\s)(?<math>(?:\\\$|[^$\n])+?)(?<!\s|\\)\$(?!\$|\d)/,
     /\*\*(?=\S)(?<b1>[\s\S]*?\S)\*\*(?!\*)/,
     /(?<![\p{L}\p{N}])__(?=\S)(?<b2>[\s\S]*?\S)__(?![\p{L}\p{N}])/,
     /~~(?=\S)(?<gone>[\s\S]*?\S)~~/,
@@ -150,8 +228,50 @@ export function inline(text, ctx) {
     else if (g.href) {
       const to = g.href.split(/\s+"/)[0];
       out.push(...(opensPage(to) ? [ctx.address(to, inline(g.text, ctx))] : inline(g.text, ctx)));
-    } else if (g.foot) out.push(h('sup', null, g.foot));
-    else if (g.math) out.push(h('code', { class: 'md-math' }, g.math));
+    } else if (g.foot) {
+      const id = g.foot;
+      out.push(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'md-fn-ref',
+            'data-footnote-id': id,
+            'aria-label': 'Footnote ' + id,
+            onclick: e => {
+              e.stopPropagation();
+              const root = e.currentTarget.closest('.sheet') || document;
+              const target = [...root.querySelectorAll('.md-foot')].find(x => x.dataset.footnoteId === id);
+              if (target) {
+                target.scrollIntoView({ block: 'nearest', behavior: jumpBehavior() });
+                target.focus?.({ preventScroll: true });
+              }
+            },
+          },
+          h('sup', null, id),
+        ),
+      );
+    } else if (g.ifoot) {
+      const body = h('span', { class: 'md-fn-inline-body', hidden: true }, inline(g.ifoot, ctx));
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'md-fn-inline',
+          'aria-expanded': 'false',
+          'aria-label': 'Inline footnote',
+          onclick: e => {
+            e.stopPropagation();
+            const show = body.hidden;
+            body.hidden = !show;
+            btn.setAttribute('aria-expanded', String(show));
+          },
+        },
+        h('sup', null, '†'),
+      );
+      out.push(h('span', { class: 'md-fn-inline-wrap' }, btn, body));
+    } else if (g.dmath) out.push(h('span', { class: 'md-math md-math-display', 'data-math': g.dmath.trim() }, g.dmath.trim()));
+    else if (g.math) out.push(h('code', { class: 'md-math', 'data-math': g.math }, g.math));
     else if (g.b1 || g.b2) out.push(h('strong', null, inline(g.b1 || g.b2, ctx)));
     else if (g.i1 || g.i2) out.push(h('em', null, inline(g.i1 || g.i2, ctx)));
     else if (g.gone) out.push(h('s', null, inline(g.gone, ctx)));
@@ -182,9 +302,10 @@ function list(src, ctx, base) {
     while (stack.length > 1 && stack.at(-1).depth >= depth) stack.pop();
     let text = line.slice(m[0].length),
       box = null;
-    const t = /^\[([ xX/-])\](\s+|$)/.exec(text);
+    const t = TASK_MARK.exec(text);
     if (t) {
-      box = { on: /[xX]/.test(t[1]), at: base + start + m[0].length + 1 };
+      const mark = t[1];
+      box = { on: /[xX]/.test(mark), mark, at: base + start + m[0].length + 1 };
       text = text.slice(t[0].length);
     }
     const item = { depth, ordered: /\d/.test(m[2]), n: parseInt(m[2], 10), box, body: [text], kids: [] };
@@ -205,14 +326,18 @@ function list(src, ctx, base) {
       kids.map(k =>
         h(
           'li',
-          { class: k.box ? 'md-task' + (k.box.on ? ' done' : '') : null },
+          {
+            class: k.box ? 'md-task' + (k.box.on ? ' done' : '') + (k.box.mark === '-' ? ' cancelled' : '') : null,
+            'data-task': k.box ? k.box.mark : null,
+          },
           k.box
             ? h('button', {
                 type: 'button',
                 class: 'md-box',
                 role: 'checkbox',
                 'aria-checked': String(k.box.on),
-                'aria-label': 'Done',
+                'aria-label': TASK_LABELS[k.box.mark] || 'Task',
+                'data-task': k.box.mark,
                 onclick: e => {
                   e.stopPropagation();
                   ctx.tick(k.box.at, !k.box.on);
@@ -228,58 +353,221 @@ function list(src, ctx, base) {
   return root.kids.length ? draw(root.kids) : h('p', null, src);
 }
 function table(src, ctx) {
-  const cells = l =>
-    l
-      .trim()
-      .replace(/^\|/, '')
-      .replace(/(?<!\\)\|$/, '')
-      .split(/(?<!\\)\|/)
-      .map(c => c.trim().replaceAll('\\|', '|'));
+  const cells = l => {
+    const trimmed = l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+    const out = [];
+    let cur = '',
+      inCode = false;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (ch === '\\' && trimmed[i + 1] === '|') {
+        cur += '|';
+        i++;
+        continue;
+      }
+      if (ch === '`') {
+        if (inCode || trimmed.indexOf('`', i + 1) >= 0) inCode = !inCode;
+        cur += ch;
+        continue;
+      }
+      if (ch === '|' && !inCode) {
+        out.push(cur.trim());
+        cur = '';
+        continue;
+      }
+      cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+  };
   const [top, rule, ...rows] = src.split('\n');
+  const headCells = cells(top);
+  const bodyRows = rows.map(cells);
+  const cols = Math.max(headCells.length, ...bodyRows.map(r => r.length));
   const align = cells(rule).map(c => (/^:.*:$/.test(c) ? 'center' : /:$/.test(c) ? 'right' : null));
-  const row = tag => l =>
-    h(
+  const row = (tag, pre) => l => {
+    const list = pre || l;
+    const padded = Array.from({ length: cols }, (_, i) => (i < list.length ? list[i] : ''));
+    return h(
       'tr',
       null,
-      cells(l).map((c, i) => h(tag, { style: align[i] ? { textAlign: align[i] } : null }, inline(c, ctx))),
+      padded.map((c, i) => h(tag, { style: align[i] ? { textAlign: align[i] } : null }, inline(c, ctx))),
     );
-  return h('div', { class: 'md-table' }, h('table', null, h('thead', null, row('th')(top)), h('tbody', null, rows.map(row('td')))));
+  };
+  return h('div', { class: 'md-table' }, h('table', null, h('thead', null, row('th', headCells)(top)), h('tbody', null, bodyRows.map(r => row('td', r)(r)))));
 }
-/** Front matter as the few things worth seeing: tags, then the other names and values. */
-function front(src, ctx) {
-  const lines = src.split('\n').slice(1, -1),
-    out = [];
-  let key = null;
-  for (const l of lines) {
-    const m = /^([\w -]+):\s*(.*)$/.exec(l),
-      i = /^\s*-\s+(.*)$/.exec(l);
-    if (m) {
-      key = [m[1], m[2] ? [m[2]] : []];
-      out.push(key);
-    } else if (i && key) key[1].push(i[1]);
+
+function unquoteYaml(raw) {
+  const s = raw.trim();
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    return s.slice(1, -1).replace(/\\(["\\])/g, '$1');
   }
-  const clean = v =>
-    v
-      .replace(/^\[|\]$/g, '')
-      .split(/,\s*/)
-      .map(x => x.replace(/^["']|["']$/g, '').trim())
-      .filter(Boolean);
-  return h(
-    'div',
-    { class: 'md-front' },
-    out.map(([k, v]) => {
-      const vs = v.flatMap(clean);
-      return vs.length
-        ? /^tags?$/i.test(k)
-          ? h(
-              'span',
-              null,
-              vs.flatMap(t => [ctx.tag(t.replace(/^#/, '')), ' ']),
-            )
-          : h('span', null, h('i', null, k), ' ', inline(vs.join(', '), ctx))
-        : null;
-    }),
-  );
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).replace(/''/g, "'");
+  }
+  return s;
+}
+
+function splitYamlInlineList(raw) {
+  const inner = raw.slice(1, -1).trim();
+  if (!inner) return [];
+  const out = [];
+  let cur = '',
+    quote = null;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
+        cur += "''";
+        i++;
+      } else if (quote === '"' && ch === '\\' && i + 1 < inner.length) {
+        cur += ch + inner[i + 1];
+        i++;
+      } else {
+        if (ch === quote) quote = null;
+        cur += ch;
+      }
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+    } else if (ch === ',') {
+      const val = unquoteYaml(cur);
+      if (val) out.push(val);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  const last = unquoteYaml(cur);
+  if (last) out.push(last);
+  return out;
+}
+
+function propTypeOf(key, item) {
+  if (/^tags?$/i.test(key)) return 'tags';
+  if (/^alias(es)?$/i.test(key)) return 'aliases';
+  if (item.nested.length) return 'object';
+  if (item.list.length) return 'list';
+  const v = item.value;
+  if (/^(true|false)$/i.test(v)) return 'boolean';
+  if (/^-?\d+(?:\.\d+)?$/.test(v)) return 'number';
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?$/.test(v)) return 'date';
+  if (/\[\[[^\]\n]+\]\]/.test(v)) return 'link';
+  return 'text';
+}
+
+/** Front matter as structured properties: tags, scalars, dates, booleans, lists, links, and nested mappings. */
+function front(src, ctx) {
+  const lines = src.split('\n').slice(1, -1);
+  const props = [];
+  let cur = null;
+  let blockMode = null;
+
+  for (const raw of lines) {
+    const line = raw.replace(/\r$/, '');
+    if (blockMode && cur) {
+      if (!line.trim()) {
+        cur.blockLines.push('');
+        continue;
+      }
+      if (/^[ \t]+/.test(line)) {
+        cur.blockLines.push(line.replace(/^[ \t]{1,4}/, ''));
+        continue;
+      }
+      cur.value = (blockMode === '>' ? cur.blockLines.join(' ') : cur.blockLines.join('\n')).trim();
+      blockMode = null;
+    }
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+
+    // Sequence items (`- val`, indented or zero-indented under the current key) MUST be tested
+    // before top-level keys so unindented `- garden` and `- name: Ada` attach to `cur`.
+    const seq = cur ? /^[ \t]*-[ \t]+(.*)$/.exec(line) : null;
+    if (seq) {
+      const val = unquoteYaml(seq[1]);
+      if (val) cur.list.push(val);
+      continue;
+    }
+
+    // Top-level key (no leading indentation)
+    const top = /^([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
+    if (top) {
+      const key = unquoteYaml(top[1]);
+      const rest = top[2].trim();
+      cur = { key, value: '', list: [], nested: [], blockLines: [] };
+      props.push(cur);
+      if (/^[|>][+-]?\d*$/.test(rest)) {
+        blockMode = rest[0];
+      } else if (rest.startsWith('[') && rest.endsWith(']')) {
+        cur.list = splitYamlInlineList(rest);
+      } else if (rest) {
+        cur.value = unquoteYaml(rest);
+      }
+      continue;
+    }
+
+    if (!cur) continue;
+    const sub = /^[ \t]+([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
+    if (sub) {
+      if (cur.list.length > 0) {
+        // Continuation property of the last object inside a list (e.g. `- name: Ada\n  role: lead`)
+        cur.list[cur.list.length - 1] += `, ${unquoteYaml(sub[1])}: ${unquoteYaml(sub[2])}`;
+      } else {
+        cur.nested.push({ key: unquoteYaml(sub[1]), value: unquoteYaml(sub[2]) });
+      }
+    }
+  }
+  if (blockMode && cur) {
+    cur.value = (blockMode === '>' ? cur.blockLines.join(' ') : cur.blockLines.join('\n')).trim();
+  }
+
+  const rows = props
+    .map(item => {
+      const type = propTypeOf(item.key, item);
+      if (type === 'tags') {
+        const tagList = item.list.length
+          ? item.list
+          : item.value
+            ? item.value.split(/[,\s]+/).filter(Boolean)
+            : [];
+        if (!tagList.length) return null;
+        return h(
+          'span',
+          { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': 'tags' },
+          h('i', { class: 'md-prop-key' }, item.key),
+          h(
+            'span',
+            { class: 'md-prop-val' },
+            tagList.flatMap((t, idx) => [idx > 0 ? ' ' : null, ctx.tag(t.replace(/^#/, ''))]),
+          ),
+        );
+      }
+      if (item.nested.length) {
+        return h(
+          'span',
+          { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': 'object' },
+          h('i', { class: 'md-prop-key' }, item.key),
+          h(
+            'span',
+            { class: 'md-prop-val' },
+            item.nested.flatMap((n, idx) => [
+              idx > 0 ? ', ' : null,
+              h('span', { class: 'md-prop-sub' }, h('i', null, n.key), ': ', inline(n.value, ctx)),
+            ]),
+          ),
+        );
+      }
+      const text = item.list.length ? item.list.join(', ') : item.value;
+      if (!text) return null;
+      return h(
+        'span',
+        { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': type },
+        h('i', { class: 'md-prop-key' }, item.key),
+        h('span', { class: 'md-prop-val' }, inline(text, ctx)),
+      );
+    })
+    .filter(Boolean);
+
+  return h('div', { class: 'md-front md-props', hidden: rows.length === 0 ? true : null }, rows);
 }
 
 /** Draws one block. */
@@ -294,11 +582,15 @@ export function draw(b, src, ctx) {
     }
     case 'code': {
       const lines = text.split('\n'),
-        closed = lines.length > 1 && FENCE.test(lines.at(-1));
-      return h('pre', null, h('code', null, lines.slice(1, closed ? -1 : undefined).join('\n')));
+        closed = lines.length > 1 && FENCE.test(lines.at(-1)),
+        fenceMatch = FENCE.exec(lines[0]),
+        lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
+      return h('pre', { 'data-lang': lang || null }, h('code', null, lines.slice(1, closed ? -1 : undefined).join('\n')));
     }
-    case 'math':
-      return h('pre', { class: 'md-math' }, text.replace(/^\s*\$\$|\$\$\s*$/g, '').trim());
+    case 'math': {
+      const expr = text.replace(/^\s*\$\$|\$\$\s*$/g, '').trim();
+      return h('pre', { class: 'md-math md-math-block', 'data-math': expr }, expr);
+    }
     case 'comment':
       return h('p', { class: 'md-aside' }, text.replace(/^\s*%%|%%\s*$/g, '').trim());
     case 'rule':
@@ -308,8 +600,67 @@ export function draw(b, src, ctx) {
     case 'list':
       return list(src.slice(b.start, b.end), ctx, b.start);
     case 'footnote': {
-      const m = NOTE_DEF.exec(text);
-      return h('p', { class: 'md-foot' }, h('sup', null, m[1]), ' ', inline(text.slice(m[0].length), ctx));
+      const rawBlock = src.slice(b.start, b.end);
+      const rawLines = rawBlock.split('\n');
+      const firstPlain = rawLines[0].replace(/\r$/, '');
+      const m = NOTE_DEF.exec(firstPlain);
+      const id = m[1];
+      const slug = footSlug(id);
+      const starts = []; // map offsets in bodySrc back to offsets in src so task ticking hits the exact character
+      let from = b.start,
+        to = 0;
+      const bodyLines = rawLines.map((rawLine, idx) => {
+        const plain = rawLine.replace(/\r$/, '');
+        const stripped = idx === 0 ? plain.slice(m[0].length) : plain.replace(/^(?: {1,4}|\t)/, '');
+        const prefixLen = plain.length - stripped.length;
+        starts.push([to, from + prefixLen]);
+        to += stripped.length + 1;
+        from += rawLine.length + 1;
+        return stripped;
+      });
+      const bodySrc = bodyLines.join('\n');
+      const tick = (at, on) => {
+        const hit = starts.findLast(([a]) => a <= at);
+        if (hit) ctx.tick(hit[1] + at - hit[0], on);
+      };
+      const bodyBlocks = blocksOf(bodySrc);
+      const back = h(
+        'a',
+        {
+          class: 'md-fn-back',
+          href: '#fnref-' + slug,
+          'aria-label': 'Back to footnote ' + id,
+          onclick: e => {
+            e.preventDefault();
+            e.stopPropagation();
+            const root = e.currentTarget.closest('.sheet') || document;
+            const ref = [...root.querySelectorAll('.md-fn-ref')].find(x => x.dataset.footnoteId === id);
+            if (ref) {
+              ref.scrollIntoView({ block: 'nearest', behavior: jumpBehavior() });
+              ref.focus?.({ preventScroll: true });
+            }
+          },
+        },
+        '↩',
+      );
+      if (bodyBlocks.length <= 1 && (!bodyBlocks[0] || bodyBlocks[0].kind === 'text')) {
+        return h(
+          'div',
+          { class: 'md-foot', id: 'fn-' + slug, 'data-footnote-id': id, tabindex: '-1' },
+          h('sup', { class: 'md-foot-id' }, id),
+          h('div', { class: 'md-foot-body' }, inline(bodySrc, ctx), ' ', back),
+        );
+      }
+      const rendered = bodyBlocks.map(k => draw(k, bodySrc, { ...ctx, tick }));
+      const last = rendered.at(-1);
+      if (last && last.tagName === 'P') last.append(' ', back);
+      else rendered.push(back);
+      return h(
+        'div',
+        { class: 'md-foot', id: 'fn-' + slug, 'data-footnote-id': id, tabindex: '-1' },
+        h('sup', { class: 'md-foot-id' }, id),
+        h('div', { class: 'md-foot-body' }, rendered),
+      );
     }
     case 'quote': {
       const starts = [], // where each line begins, here and in the source
@@ -319,7 +670,7 @@ export function draw(b, src, ctx) {
           .map(l => l.replace(/\r$/, ''))
           .map(l => l.replace(/^ {0,3}> ?/, ''))
           .join('\n'),
-        call = /^\[!([\w-]+)\][+-]?[ \t]*(.*)(?:\n|$)/.exec(inner),
+        call = /^\[!([\w-]+)\]([+-])?[ \t]*(.*)(?:\n|$)/.exec(inner),
         body = call ? inner.slice(call[0].length) : inner;
       let from = b.start,
         to = 0;
@@ -335,12 +686,45 @@ export function draw(b, src, ctx) {
         ctx.tick(z + here - a, on);
       };
       const kids = blocksOf(body).map(k => draw(k, body, { ...ctx, tick }));
-      return h(
-        'blockquote',
-        { class: call ? 'md-call' : null },
-        call ? h('p', { class: 'md-call-name' }, call[2] ? inline(call[2], ctx) : call[1][0].toUpperCase() + call[1].slice(1)) : null,
-        kids,
-      );
+      if (!call) {
+        return h('blockquote', null, kids);
+      }
+      const rawKind = call[1].toLowerCase();
+      const kind = CALLOUT_ALIASES[rawKind] || rawKind;
+      const tone = CALLOUT_TONES[kind] || 'note';
+      const fold = call[2] || '';
+      const labelNodes = call[3] ? inline(call[3], ctx) : [call[1][0].toUpperCase() + call[1].slice(1)];
+      const bodyEl = kids.length ? h('div', { class: 'md-call-body' }, kids) : null;
+      const quoteEl = h('blockquote', {
+        class: 'md-call' + (fold === '-' ? ' is-folded' : ''),
+        'data-callout': kind,
+        'data-callout-raw': rawKind,
+        'data-tone': tone,
+        'data-fold': fold || null,
+      });
+      if (fold) {
+        const chev = h('span', { class: 'md-call-chev', 'aria-hidden': 'true' });
+        const toggle = h(
+          'button',
+          {
+            type: 'button',
+            class: 'md-call-toggle',
+            'aria-expanded': String(fold !== '-'),
+            onclick: e => {
+              e.stopPropagation();
+              const folded = quoteEl.classList.toggle('is-folded');
+              toggle.setAttribute('aria-expanded', String(!folded));
+            },
+          },
+          h('span', { class: 'md-call-name' }, labelNodes),
+          chev,
+        );
+        quoteEl.append(h('div', { class: 'md-call-head' }, toggle));
+      } else {
+        quoteEl.append(h('p', { class: 'md-call-name' }, labelNodes));
+      }
+      if (bodyEl) quoteEl.append(bodyEl);
+      return quoteEl;
     }
     default:
       return h('p', null, inline(text, ctx));
