@@ -41,7 +41,7 @@ export function makeSources(given) {
   const near = (x) => { const a = x.getBoundingClientRect(), b = rows.getBoundingClientRect(); if (a.top < b.top || a.height > b.height) rows.scrollTop += a.top - b.top; else if (a.bottom > b.bottom) rows.scrollTop += a.bottom - b.bottom; };
 
   // Words that could not be kept wait for you, also when you have gone to another source or the page is drawn anew.
-  const leave = () => { const l = entry?.left() || []; if (l.length) unsent.set(chosen, l); entry = null; };
+  const leave = () => { const l = entry?.left() || []; if (l.length) unsent.set(entry.id, l); entry = null; };
 
   // ---- the list ----
   function draw(keep) {
@@ -64,6 +64,11 @@ export function makeSources(given) {
     rows.replaceChildren(...out); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }
     if (!shown.length) rows.append(h('p', { class: 'pp-none' }, list.length ? 'Nothing found' : 'No sources yet'));
   }
+  // The citations have been read, or read again. The list is drawn anew, but not under your hand, nor while you write in it.
+  let down = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
+  function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
+  // What was missing and no longer is goes, also while you are writing in another one.
+  function tidy() { const still = new Set(o.missing().map((k) => 'missing ' + k)), at = shown[on]; shown = shown.filter((x) => { if (!String(x.id).startsWith('missing ') || still.has(x.id)) return true; x.el.remove(); return false; }); on = shown.indexOf(at); }
   function select(i) { shown[on]?.el.setAttribute('aria-selected', 'false'); on = i; const x = shown[on]; if (!x) { field.removeAttribute('aria-activedescendant'); return; } x.el.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', x.el.id); near(x.el); }
 
   // ---- one of them, open ----
@@ -71,7 +76,7 @@ export function makeSources(given) {
     if (chosen === id && entry && focus) { entry.open(); return; } turn++; for (const x of shown) if (x.el.classList.contains('open')) { x.el.classList.remove('open'); x.el.querySelector('.src-open')?.remove(); }
     const it = shown.find((x) => x.id === id && x.r); if (!it) return; leave(); chosen = id; if (draft && id !== draft.id && !draft.touched) { list = list.filter((x) => x !== draft); const i = shown.findIndex((x) => x.id === draft.id); if (i >= 0) { shown[i].el.remove(); shown.splice(i, 1); on = -1; select(shown.indexOf(it)); } draft = null; tally(); }
     const s = it.r.s, uses = o.uses(it.r.key), work = it.r.workId; let at = -1;
-    entry = makeEntry(s, { change: (f, v) => mend(it.id, { [f]: v }), done: () => field.focus({ preventScroll: true }) });
+    entry = makeEntry(s, { change: (f, v) => mend(it.id, { [f]: v }), done: () => field.focus({ preventScroll: true }) }); entry.id = id;
     for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
     const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id)));
     acts.querySelector('.src-kind').addEventListener('focusin', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
@@ -89,7 +94,7 @@ export function makeSources(given) {
   function settle(id, source) {
     list = list.map((x) => x.id === id || x.id === source.id ? source : x); if (dead) return; const it = shown.find((x) => x.r && (x.id === id || x.id === source.id)); 
     if (!tally() && unfinished && !chosen) { draw(); return; } if (!it) return; // the last one is finished: all of them again
-    if (chosen === it.id) { chosen = source.id; entry?.now(source); } it.id = source.id; it.r = row(source); for (const c of [...it.el.children]) if (!c.classList.contains('src-open')) c.remove(); it.el.prepend(...cells(it.r));
+    if (chosen === it.id) { chosen = source.id; if (entry) { entry.id = source.id; entry.now(source); } } it.id = source.id; it.r = row(source); for (const c of [...it.el.children]) if (!c.classList.contains('src-open')) c.remove(); it.el.prepend(...cells(it.r));
   }
   const add = once(async (what) => { try { const { source } = await o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true }); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
   const take = once(async (workId) => { try { const { source } = await o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {}); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } });
@@ -134,5 +139,5 @@ export function makeSources(given) {
   function resize() { if (open && !o.page) el.style.width = o.width() + 'px'; }
   async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); draw(id); if (id) entry?.open(); }
   function close() { if (!open || o.page) return; if (el.contains(document.activeElement)) document.activeElement.blur(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
-  return { el, show, close, resize, focus: () => field, draw: () => open && !el.contains(document.activeElement) && draw(chosen), get open() { return open; }, destroy() { dead = true; const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
+  return { el, show, close, resize, focus: () => field, draw: renew, get open() { return open; }, destroy() { dead = true; const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
 }

@@ -1,0 +1,42 @@
+/* Citing: how a citation stands in the text, what is offered while one is typed, and the works at the end. */
+.writing-page .ed-cite { cursor: pointer; font-variant-numeric: oldstyle-nums; }
+.writing-page .ed-cite:hover { background: var(--wash-1); }
+.writing-page .cite-no { font-family: var(--f-label); font-size: .68em; line-height: 0; vertical-align: .5em; padding-inline: .1em; color: var(--accent); font-variant-numeric: lining-nums; }
+.writing-page :is(.ed-cite.and .cite-no, .ed-and)::before, .writing-page .ed-cite.then .cite-no::after { content: ','; } .writing-page .ed-cite.and .cite-no { padding-inline-start: 0; margin-inline-start: -.1em; }
+.writing-page .ed-cite.missing { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
+.desk-host .fnote.cited { cursor: pointer; } .desk-host .fnote.cited .nt { min-width: 0; overflow-wrap: anywhere; } .desk-host .fnote.missing .nt { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
+
+.cite-offer { position: absolute; z-index: 24; width: min(calc(540 * var(--u)), calc(100% - 24px)); background: var(--leaf); color: var(--ink); border: 1px solid color-mix(in srgb, var(--ink) 38%, transparent); font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-3); }
+.cite-offer[hidden] { display: none; }
+.cite-rows { max-height: calc(var(--row-h) * 6); overflow: hidden auto; scrollbar-width: thin; }
+.cite-row { display: grid; grid-template-columns: calc(132 * var(--u)) minmax(0, 1fr) auto; gap: var(--s-3); align-items: baseline; padding: calc(9 * var(--u)) var(--s-3); cursor: pointer; }
+.cite-row:hover { background: var(--wash-1); } .cite-row[aria-selected=true] { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
+.cite-who, .cite-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cite-what { font-style: italic; } .cite-when { font-size: var(--t-2); color: var(--ink-soft); font-variant-numeric: lining-nums tabular-nums; }
+.cite-row:not(.shelf) + .cite-row.shelf { border-top: 1px solid var(--rule); }
+.cite-foot { display: flex; align-items: baseline; gap: var(--s-4); padding: var(--s-2) var(--s-3) var(--s-3); border-top: 1px solid var(--rule); font-size: var(--t-2); line-height: 1.45; min-height: calc(1.45em + var(--s-2) + var(--s-3)); } .cite-foot[hidden] { display: none; }
+.cite-print { flex: 1; min-width: 0; color: var(--ink-soft); font-variant-numeric: oldstyle-nums; text-wrap: pretty; } .cite-acts { display: flex; gap: var(--s-4); } .cite-acts:empty { display: none; }
+
+/* A quotation hangs its mark at the edge: pressed, the book opens at the line. */
+.writing-page .ed-from { position: absolute; left: calc(var(--write) * -.95); width: calc(var(--write) * .9); height: var(--line); font-family: var(--f-display); font-style: normal; font-size: calc(var(--write) * 1.7); line-height: calc(var(--line) * 1.35); text-indent: 0; text-align: center; color: var(--ink-soft); cursor: pointer; user-select: none; }
+.writing-page .ed-from:hover, .writing-page .ed-from.changed { color: var(--accent); } .writing-page .ed-from.gone { opacity: .5; cursor: default; }
+.writing-page .ed-unlike { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
+::highlight(quoted) { background-color: color-mix(in srgb, var(--accent) 20%, transparent); }
+.quote-offer { padding: var(--s-3) var(--s-4); } .quote-book { font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-prose); max-height: calc(var(--l-prose) * 7em); overflow: auto; } .quote-book mark { background: none; color: var(--accent); } .quote-offer .cite-acts { margin-top: var(--s-2); }
+
+/* The works, set as they will be printed. */
+.writing-page .works { padding: calc(var(--line) * 3) 6px 0; font-family: var(--f-you); font-size: calc(var(--write) * .94); line-height: var(--line); color: var(--ink); white-space: normal; cursor: default; }
+.works-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-bottom: calc(var(--line) * .5); }
+.works-head h2 { margin: 0; font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: calc(var(--write) * 1.4); line-height: calc(var(--line) * 1.2); }
+.works-head .menu-word { font-family: var(--f-label); font-size: var(--t-2); color: var(--ink-soft); }
+.works .work { margin: 0; padding-inline-start: 1.5em; text-indent: -1.5em; overflow-wrap: anywhere; text-wrap: pretty; }
+.works-missing { margin: var(--line) 0 0; font-size: var(--t-2); line-height: var(--l-prose); color: var(--ink-soft); }
+
+/* The sources beside the page: as in sources.css, narrower. */
+.src-panel .src-style { margin-top: var(--s-2); font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); color: var(--ink-soft); } .src-panel .src-style .menu-word > button { min-height: calc(28 * var(--u)); }
+.desk-panel .pp-row.src { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--s-3); align-items: baseline; padding-block: var(--s-2); font-size: var(--t-3); line-height: var(--l-3); }
+.src-panel .src-when { font-size: var(--t-2); color: var(--ink-soft); } .src-panel .src-what { grid-column: 1; font-size: var(--t-2); line-height: var(--l-2); color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .src-panel .src-gaps { grid-column: 1; }
+.src-n { grid-column: 2; text-align: end; font-size: var(--t-1); color: var(--ink-soft); font-variant-numeric: lining-nums tabular-nums; }
+.src-rest { height: 1px; margin: var(--s-3) var(--s-4) var(--s-3) var(--edge, 46px); background: var(--rule); }
+.desk-panel .pp-row.src.open { background: none; cursor: default; padding-block: var(--s-3) var(--s-4); } .src-panel .src-open { grid-column: 1 / -1; min-width: 0; } .src-panel .src.open[aria-selected=true] { box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
+.src-panel .src-line { padding-inline-start: 1.2em; text-indent: -1.2em; font-size: var(--t-3); line-height: 1.6; } .src-panel .part.gap, .src-panel .src-more button { color: var(--ink-soft); }
+.src.lost .pp-t { font-family: var(--f-mono); font-size: var(--t-2); overflow-wrap: anywhere; } .src-panel.over { box-shadow: inset 0 0 0 2px var(--accent); }

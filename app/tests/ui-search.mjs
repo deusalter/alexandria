@@ -87,11 +87,12 @@ try {
   });
   await runner.check('what is done where you are leaves you there, and a click on All goes on by keyboard', async () => {
     await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); ok(await page.evaluate(() => document.activeElement.id) === 'to-settings', 'the focus is lost'); await page.keyboard.press('d');
+    await page.goto(page.url().replace(/#.*/, '#library')); await page.waitForSelector('.shelf [aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); await waitForCondition(() => page.evaluate(() => document.activeElement.matches('.shelf')), 'the shelf is drawn again, and the focus is not on it'); const lit = () => page.evaluate(() => document.documentElement.dataset.light), was = await lit(); await page.waitForTimeout(750); await page.keyboard.press('d'); await waitForCondition(async () => await lit() !== was, 'D does nothing'); ok(await page.evaluate(() => document.activeElement.matches('.shelf')), 'D takes the focus away');
     await page.keyboard.press('Control+k'); await type('light'); const all = page.locator('.fi-hit.more').first(); await all.click(); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'the keyboard is outside Search'); await page.keyboard.press('Escape');
   });
   await runner.check('the list stays where it is when more passages come', async () => {
     await type('lantern above'); const list = page.locator('.fi-list'); let at = 0;
-    for (let i = 0; i < 14; i++) { const now = await list.evaluate((e) => { const was = e.scrollTop; e.scrollTop = e.scrollHeight; return was; }); ok(now >= at - 2, `it jumped from ${at} to ${now}`); at = await list.evaluate((e) => e.scrollTop); await page.waitForTimeout(60); }
+    for (const end = Date.now() + 15000; Date.now() < end && await page.locator('.fi-hit').count() < 230;) { const now = await list.evaluate((e) => { const was = e.scrollTop; e.scrollTop = e.scrollHeight; return was; }); ok(now >= at - 2, `it jumped from ${at} to ${now}`); at = await list.evaluate((e) => e.scrollTop); await page.waitForTimeout(60); }
     ok(await page.locator('.fi-hit').count() >= 230, 'not all of them came: ' + await page.locator('.fi-hit').count()); await page.keyboard.press('Escape');
   });
   await runner.check('a phrase is marked from its first letter to its last, whatever stands between', () => {

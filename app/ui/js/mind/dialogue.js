@@ -2,6 +2,7 @@
    line to write on at the end. All but the last exchange fold to a line. docs/design/mind.md says why. */
 import { AGENTS, agentName } from '../archive.js';
 import { h, md } from '../dom.js';
+import { hand } from '../hand.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
@@ -19,7 +20,7 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { send(words, agent), stop(), again(turn), too(agent), out(), close() }. What it shows is given to draw():
+/* act: { send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close() }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
@@ -99,6 +100,7 @@ export function dialogue(act) {
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
       h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(t.by))),
       body,
+      t.status === 'done' && (t.directives || []).length ? h('div', { class: 'dl-lay' }, button(hand.brief(t.directives[0]), () => act.lay(t))) : null,
       ['failed', 'stopped'].includes(t.status)
         ? h(
             'div',

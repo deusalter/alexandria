@@ -341,6 +341,7 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
               ? `${formatInlineAuthorForNote(citedSourceMap.get(itemsWithStatus[0].key))}${toSuperscript(assignedNoteNumber)}`
               : String(assignedNoteNumber)))
           : formatted.text,
+        ...(isNoteStyle ? {} : { html: formatted.html }),
       };
       if (isNoteStyle && formatted.text) {
         entry.note = formatted.text;
