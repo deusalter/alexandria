@@ -10,7 +10,7 @@ export const FORMATS = [
   { id: 'pdf', name: 'Book', asks: [['trimSize', 'Size', size], ['font', 'Face', faces], ['fontSizePt', 'Text', [['', 'Regular'], ['small', 'Small'], ['large', 'Large']]]] },
   { id: 'epub', name: 'E-book', asks: [['coverStyle', 'Cover', [['classic', 'Cloth'], ['paper', 'Paper'], ['night', 'Slate']]], ['includeTocPage', 'Contents', [[true, 'Shown'], [false, 'Left out']]]] },
   { id: 'docx', name: 'Word', asks: [['preset', 'Layout', [['manuscript', 'Manuscript'], ['essay', 'Essay']]], ['paperSize', 'Paper', [['letter', 'Letter'], ['a4', 'A4']]], ['font', 'Face', [['auto'], ['Times New Roman', 'Times'], ['Courier Prime', 'Courier'], ['Georgia', 'Georgia'], ['Garamond', 'Garamond']]]] },
-  { id: 'markdown', name: 'Markdown', asks: [['layout', 'Files', [['single', 'One'], ['chapters', 'By chapter']]], ['frontMatter', 'Details', [[true, 'At the top'], [false, 'Left out']]]] },
+  { id: 'markdown', name: 'Markdown', asks: [['layout', 'Files', [['single', 'One'], ['chapters', 'By chapter']]], ['frontMatter', 'Details', [[true, 'At the top'], [false, 'Left out']]], ['preserveQuoteMarkers', 'Quote links', [[false, 'Left out'], [true, 'Kept']]]] },
 ];
 const TEXT = { '5x8': 10.2, '5.5x8.5': 10.6, '6x9': 11, 'trade-uk': 10.2, royal: 11, a5: 10.5 };
 /** What is asked of the server for these choices. Only what differs from what it does by itself. */
