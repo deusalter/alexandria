@@ -257,8 +257,28 @@ async function resolveRealIfPossible(targetPath) {
   }
 }
 
+function resolveRealIfPossibleSync(targetPath) {
+  const abs = path.resolve(targetPath);
+  const missingParts = [];
+  let cursor = abs;
+  while (true) {
+    try {
+      const real = fsSync.realpathSync.native ? fsSync.realpathSync.native(cursor) : fsSync.realpathSync(cursor);
+      return missingParts.length ? path.join(real, ...missingParts.reverse()) : real;
+    } catch (err) {
+      if (!err || (err.code !== 'ENOENT' && err.code !== 'ENOTDIR')) {
+        return abs;
+      }
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return abs;
+      missingParts.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
 export function deriveArchiveTag(archiveDir) {
-  const abs = path.resolve(archiveDir);
+  const abs = resolveRealIfPossibleSync(archiveDir);
   const norm = process.platform === 'win32' ? abs.toLowerCase() : abs;
   const hash = crypto.createHash('sha256').update(norm).digest('hex').slice(0, 6);
   const baseSlug = path
