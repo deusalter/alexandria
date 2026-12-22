@@ -4,7 +4,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
-import { slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 
 export const SCHEMA_VERSION = 5;
@@ -3562,23 +3562,25 @@ export class ArchiveIndex extends EventEmitter {
     const kind = typeof a.kind === 'string' && a.kind ? a.kind : 'note';
     const note = typeof a.note === 'string' ? a.note : (a.note != null ? safeToString(a.note) : '');
 
+    const norm = {
+      id,
+      date,
+      kind,
+      workId,
+      textId,
+      target,
+      targetType,
+      quote,
+      start,
+      end,
+      note,
+      motifs: Array.isArray(a.motifs) ? a.motifs : [],
+      links: Array.isArray(a.links) ? a.links : [],
+    };
+    norm.rev = annotationRevision(norm, fileWorkId);
     return {
       hasExplicitId,
-      norm: {
-        id,
-        date,
-        kind,
-        workId,
-        textId,
-        target,
-        targetType,
-        quote,
-        start,
-        end,
-        note,
-        motifs: Array.isArray(a.motifs) ? a.motifs : [],
-        links: Array.isArray(a.links) ? a.links : [],
-      },
+      norm,
     };
   }
 
@@ -4767,7 +4769,11 @@ export class ArchiveIndex extends EventEmitter {
       lines: row.lines,
       blocks,
       footnotes,
-      annotations: annRows.map((r) => parseCachedJson(r.data_json)),
+      annotations: annRows.map((r) => {
+        const a = parseCachedJson(r.data_json);
+        if (a && !a.rev) a.rev = annotationRevision(a);
+        return a;
+      }),
       prevId: prevRow ? prevRow.id : null,
       nextId: nextRow ? nextRow.id : null,
     };
@@ -4966,6 +4972,9 @@ export class ArchiveIndex extends EventEmitter {
       const a = parseCachedJson(annRows[i].data_json);
       if (!annRows[i].has_explicit_id || !a.id) {
         a.id = `a-${String(i + 1).padStart(3, '0')}`;
+        a.rev = annotationRevision(a);
+      } else if (!a.rev) {
+        a.rev = annotationRevision(a);
       }
       annotations[i] = a;
       const wList = worksById.get(a.workId);

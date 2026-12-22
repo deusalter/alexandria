@@ -3,7 +3,7 @@
    Everything an agent changes is listed in plain words, marked with that agent's name, can be stepped back
    and reverted, and U shows the interface as it was. What the limits forbid is refused, and the refusal is
    logged. window.alexandria is the same thing from outside. */
-import { agentName } from './archive.js';
+import { A, agentName } from './archive.js';
 import { on } from './bus.js';
 import { command } from './commands.js';
 import { h } from './dom.js';
@@ -35,7 +35,8 @@ const REGIONS = {
 };
 const TEXT_EDIT_VERBS = new Set(['text.edit', 'words.edit', 'memory.edit', 'note.edit', 'manuscript.edit']);
 const YOUR_WORD_REGIONS = new Set(['your-words', 'manuscript', 'text', 'words']);
-const LIBRARY_ORDERS = ['acquired', 'author', 'marked'];
+const LIBRARY_ORDERS = ['acquired', 'author', 'title', 'year', 'marked'];
+const LIST_SURFACE_ALIAS = { notes: 'human-memory' };
 const LIST_RULES = {
   'human-memory': {
     list: ['entries', 'notes'],
@@ -51,6 +52,54 @@ const LIST_RULES = {
     order: ['status', 'strength', 'recent', 'agent'],
   },
 };
+
+function normListSurface(surf) {
+  return LIST_SURFACE_ALIAS[surf] || surf;
+}
+
+function buildPullFromIds(ids, label, query, { allowUnloaded = false } = {}) {
+  const seen = new Set();
+  const kept = [];
+  let bookCount = 0;
+  let msCount = 0;
+  const archiveLoaded = (A.works && A.works.length > 0) || (A.manuscripts && A.manuscripts.length > 0);
+  for (const raw of Array.isArray(ids) ? ids : []) {
+    const id = typeof raw === 'string' ? raw.trim() : '';
+    if (!id || seen.has(id)) continue;
+    if (!archiveLoaded && allowUnloaded) {
+      seen.add(id);
+      kept.push(id);
+      if (id.startsWith('ms-')) msCount++;
+      else bookCount++;
+      continue;
+    }
+    const item = A.get(id);
+    if (!item) continue;
+    const isMs = id.startsWith('ms-') && (A.manuscripts || []).some(m => m.id === id);
+    const isWork = !isMs && (A.works || []).some(w => w.id === id);
+    if (!isMs && !isWork) continue;
+    seen.add(id);
+    kept.push(id);
+    if (isMs) msCount++;
+    else bookCount++;
+  }
+  const cleanLabel = typeof label === 'string' ? label.trim().slice(0, 80) : '';
+  const fallbackLabel = bookCount > 0 && msCount === 0
+    ? `${bookCount} ${bookCount === 1 ? 'book' : 'books'} pulled forward`
+    : bookCount > 0 && msCount > 0
+      ? `${bookCount} ${bookCount === 1 ? 'book' : 'books'} and ${msCount} ${msCount === 1 ? 'manuscript' : 'manuscripts'} pulled forward`
+      : msCount > 0
+        ? `${msCount} ${msCount === 1 ? 'manuscript' : 'manuscripts'} pulled forward`
+        : '';
+  return {
+    query: typeof query === 'string' ? query.trim() : '',
+    ids: kept,
+    bookCount,
+    msCount,
+    count: kept.length,
+    label: cleanLabel || fallbackLabel,
+  };
+}
 
 function untouchedState(theme, light) {
   return {
@@ -78,6 +127,51 @@ export const hand = {
   holding: false,
 };
 let nextBatch = 1;
+let nextN = 1;
+const MAX_STORED_HISTORY = 40;
+const replayedOnFrame = new WeakMap(); // iframe -> Set<entry>
+
+function cleanDirectiveForStore(d) {
+  if (!d || typeof d !== 'object') return d;
+  const params = {};
+  for (const [k, v] of Object.entries(d.params || {})) {
+    if (!k.startsWith('_')) params[k] = v;
+  }
+  return {
+    agent: d.agent,
+    verb: d.verb,
+    target: d.target || {},
+    params,
+    ...(d.why ? { why: d.why } : {}),
+    ...(d.reason ? { reason: d.reason } : {}),
+  };
+}
+
+function saveState() {
+  const isAct = e => e.status === 'applied' || e.status === 'sent';
+  const activeEntries = hand.log.filter(isAct);
+  const inactiveEntries = hand.log.filter(e => !isAct(e)).slice(-MAX_STORED_HISTORY);
+  const keepSet = new Set([...activeEntries, ...inactiveEntries]);
+  const keptLog = hand.log
+    .filter(e => keepSet.has(e))
+    .map(e => ({
+      n: e.n,
+      batch: e.batch,
+      d: cleanDirectiveForStore(e.d),
+      status: e.status,
+      why: e.why || null,
+      statusNote: e.statusNote || null,
+      at: e.at || '',
+      ...(e.graph ? { graph: e.graph } : {}),
+      ...(e.from ? { from: e.from } : {}),
+      ...(e.applied != null ? { applied: e.applied } : {}),
+      ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
+      ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
+    }));
+  const anyOn = effectiveActive().length > 0 || graphActiveAll().length > 0;
+  if (!anyOn) hand.base = null;
+  store.set('hand.state', { base: anyOn ? hand.base : null, nextBatch, nextN, log: keptLog }, { immediate: true });
+}
 
 function refuse(d, why) { return { ok: false, why }; }
 function check(d) {
@@ -113,13 +207,22 @@ function check(d) {
       return { ok: true };
     }
     case 'library.order': {
-      if (!p.by || !LIBRARY_ORDERS.includes(p.by)) return refuse(d, `The shelf stands by when acquired, author, or most marked — not “${p.by ?? ''}”.`);
+      if (!p.by || !LIBRARY_ORDERS.includes(p.by)) return refuse(d, `The shelf stands by when acquired, author, title, year, or most marked — not “${p.by ?? ''}”.`);
       return { ok: true };
     }
     case 'library.pull': {
       if (p.clear) return { ok: true };
+      if (Array.isArray(p.ids) && p.ids.length) {
+        const pull = buildPullFromIds(p.ids, p.label, p.query);
+        if (pull.count) {
+          d.params.ids = pull.ids.slice();
+          d.params._pull = pull;
+          return { ok: true };
+        }
+        if (!String(p.query || '').trim()) return refuse(d, 'None of those books or manuscripts exist in your library; nothing was invented.');
+      }
       const q = String(p.query || '').trim();
-      if (!q) return refuse(d, 'Pulling books forward needs a subject or question.');
+      if (!q) return refuse(d, 'Pulling books forward needs a subject, question, or real book ids.');
       const pull = computeLibraryPull(q);
       if (!pull || !pull.count) return refuse(d, `No books in your library touch “${q}”; nothing was invented.`);
       d.params._pull = {
@@ -128,14 +231,14 @@ function check(d) {
         bookCount: pull.bookCount || 0,
         msCount: pull.msCount || 0,
         count: pull.count,
-        label: pull.label || `${pull.count} book${pull.count === 1 ? '' : 's'} that touch ${q}`,
+        label: (typeof p.label === 'string' && p.label.trim().slice(0, 80)) || pull.label || `${pull.count} book${pull.count === 1 ? '' : 's'} that touch ${q}`,
       };
       return { ok: true };
     }
     case 'list.arrange': {
-      const surf = t.surface;
+      const surf = normListSurface(t.surface);
       const rules = LIST_RULES[surf];
-      if (!rules) return refuse(d, `“${surf ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, agent-memory, discovery.`);
+      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes, agent-memory, discovery.`);
       if (surf === 'agent-memory' && p.agent === 'claude-code') p.agent = 'claude';
       const keys = Object.keys(p).filter(k => !k.startsWith('_') && p[k] != null);
       if (!keys.length) return refuse(d, `Arranging ${surf} needs at least one option (${Object.keys(rules).join(', ')}).`);
@@ -215,12 +318,18 @@ function derive(upto) {
     if (d.verb === 'library.pull') {
       if (p.clear) { st.libraryPull = null; delete st.by.libraryPull; }
       else {
-        const pull = p._pull || computeLibraryPull(p.query);
-        if (pull && pull.count) { st.libraryPull = Object.assign({}, pull, { by: a }); st.by.libraryPull = a; }
+        const pull = p._pull || (Array.isArray(p.ids) && p.ids.length
+          ? buildPullFromIds(p.ids, p.label, p.query, { allowUnloaded: true })
+          : computeLibraryPull(p.query));
+        if (pull && pull.count) {
+          const labelled = (typeof p.label === 'string' && p.label.trim().slice(0, 80)) || pull.label;
+          st.libraryPull = Object.assign({}, pull, { label: labelled, by: a });
+          st.by.libraryPull = a;
+        }
       }
     }
     if (d.verb === 'list.arrange') {
-      const surf = t.surface;
+      const surf = normListSurface(t.surface);
       if (surf && Object.prototype.hasOwnProperty.call(st.lists, surf)) {
         const prev = Object.assign({}, st.lists[surf] || {});
         const next = Object.assign({}, prev);
@@ -291,16 +400,22 @@ function sentence(d) {
       }[r] || `asked to change “${r}”`);
     }
     case 'library.order': {
-      const ord = { acquired: 'when acquired', author: 'author', marked: 'most marked' }[p.by] || p.by;
+      const ord = { acquired: 'when acquired', author: 'author', title: 'title', year: 'year', marked: 'most marked' }[p.by] || p.by;
       return `${a} stood the Library by ${ord}`;
     }
     case 'library.pull': {
       if (p.clear) return `${a} cleared the pulled set in the Library`;
       if (p._pull && p._pull.label) return `${a} pulled forward ${p._pull.label}`;
+      if (p.label) return `${a} pulled forward ${p.label}`;
+      if (Array.isArray(p.ids) && p.ids.length) return `${a} pulled forward ${p.ids.length} item${p.ids.length === 1 ? '' : 's'} in the Library`;
+      if (p.query) {
+        const pull = computeLibraryPull(p.query);
+        if (pull && pull.label) return `${a} pulled forward ${pull.label}`;
+      }
       return `${a} asked to pull forward books touching “${p.query || ''}”`;
     }
     case 'list.arrange': {
-      const surf = t.surface;
+      const surf = normListSurface(t.surface);
       if (surf === 'human-memory') {
         const ord = { chronological: 'chronological', reverse: 'newest first', kind: 'by kind', count: 'most notes first', title: 'by title' }[p.order] || p.order;
         if (p.list === 'notes') return `${a} opened Your notes in books` + (ord ? `, ordered ${ord}` : '');
@@ -319,7 +434,7 @@ function sentence(d) {
         const parts = [grp || null, ord || null].filter(Boolean);
         return `${a} arranged Discoveries` + (parts.length ? `: ${parts.join(', ')}` : '');
       }
-      return `${a} asked to arrange “${surf || ''}”`;
+      return `${a} asked to arrange “${t.surface || ''}”`;
     }
     case 'view.keep': return `${a} kept this arrangement as “${p.name}”`;
     case 'graph.direct': {
@@ -344,7 +459,7 @@ hand.direct = function (list) {
   for (const d0 of list) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
     const c = check(d);
-    const e = { n: hand.log.length + 1, batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
+    const e = { n: nextN++, batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
     if (c.ok && d.verb === 'view.keep') {
       e.status = 'applied';
       const v = { name: d.params.name, by: AGENT_ALIAS[d.agent], directives: effectiveActive().map(x => x.d) };
@@ -383,6 +498,7 @@ hand.direct = function (list) {
   const to = laid && LAID[laid.d.verb].goes(laid.d.params);
   if (to) laid.from = state.route.hash;
   apply(derive(), { noRender: !!to });
+  saveState();
   if (to) go(to);
   return results;
 };
@@ -394,6 +510,7 @@ function stepBackEntries(entries) {
   });
   const from = entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).pop();
   apply(derive(), { noRender: !!from });
+  saveState();
   if (from) backTo(from);
   const last = entries[entries.length - 1];
   toast('Stepped back: ' + sentence(last.d));
@@ -423,6 +540,7 @@ hand.revertAll = function () {
   hand.log.filter(x => x.status === 'applied' || x.status === 'sent').forEach(x => { x.status = 'stepped-back'; });
   gids.forEach(gid => graphHost.post({ type: 'graph.control', op: 'revert' }, gid));
   apply(derive());
+  saveState();
   const hp = document.getElementById('hand'); if (hp) hp.scrollTop = 0; /* the panel opens on its heading again */
   toast('Reverted: as it was before any agent touched it.');
 };
@@ -441,7 +559,8 @@ hand.keep = function () {
 const isKept = act => hand.views.some(v => v.directives.length === act.length && JSON.stringify(v.directives) === JSON.stringify(act.map(x => x.d)));
 const offerViews = () => hand.views.forEach(v => command({ id: 'view.' + v.name, name: v.name, group: 'Kept', run: () => travel(() => hand.applyView(v.name)) }));
 
-hand.anyActive = () => effectiveActive().length > 0 || graphActive().length > 0;
+const graphActiveAll = () => hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb === 'graph.direct');
+hand.anyActive = () => effectiveActive().length > 0 || graphActiveAll().length > 0;
 
 // ---------- the graph's half of the log ----------
 // The graph answers each list once, in order; replies are matched first in, first out.
@@ -450,23 +569,50 @@ const graphQueues = {};
 const queueOf = gid => graphQueues[gid] || (graphQueues[gid] = []);
 const graphActive = (gid) => { gid = gid || (graphHost.gid); return hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb === 'graph.direct' && x.graph === gid); };
 hand.graphHeld = gid => graphActive(gid).length > 0;
-function sendGraph(e, list) {
-  const gid = graphHost.gid, q = queueOf(gid);
-  q.push(e);
-  graphHost.post({ type: 'graph.direct', list });
-  if (e) setTimeout(() => { if (e.status === 'sent') { e.status = 'silent'; const i = q.indexOf(e); if (i >= 0) q.splice(i, 1); hand.redraw(); } }, 45000);
+function markReplayed(frame, e) {
+  if (!frame) return;
+  let set = replayedOnFrame.get(frame);
+  if (!set) { set = new Set(); replayedOnFrame.set(frame, set); }
+  set.add(e);
 }
+function sendGraph(e, list, gid = graphHost.gid, isReplay = false) {
+  const q = queueOf(gid);
+  q.push({ entry: e, replay: isReplay });
+  const fr = graphHost.frames[gid] && graphHost.frames[gid].frame;
+  markReplayed(fr, e);
+  graphHost.post({ type: 'graph.direct', list }, gid);
+  if (e && !isReplay) setTimeout(() => { if (e.status === 'sent') { e.status = 'silent'; const i = q.findIndex(x => x.entry === e); if (i >= 0) q.splice(i, 1); saveState(); hand.redraw(); } }, 45000);
+}
+/** Replays any active graph.direct arrangements onto a freshly loaded or redrawn graph frame. */
+hand.replayGraph = function (gid) {
+  const rec = graphHost.frames[gid];
+  if (!rec || !rec.frame || !rec.ready) return;
+  const seen = replayedOnFrame.get(rec.frame);
+  if (!seen) graphQueues[gid] = [];
+  const activeForGraph = hand.log.filter(x => x.status === 'applied' && x.d.verb === 'graph.direct' && x.graph === gid);
+  for (const e of activeForGraph) {
+    if (seen && seen.has(e)) continue;
+    const rawList = (e.d.params && (e.d.params._sendList || e.d.params.list)) || [];
+    if (!rawList.length) continue;
+    const val = graphLooks.validateList(gid, rawList);
+    const badIdx = new Set((val.refused || []).map(r => r.index));
+    const sendList = rawList.filter((_, idx) => !badIdx.has(idx));
+    if (!sendList.length) continue;
+    sendGraph(e, sendList.map(x => Object.assign({ agent: e.d.agent }, x)), gid, true);
+  }
+};
 function graphControl(msg) { graphHost.post(Object.assign({ type: 'graph.control' }, msg)); }
 // Step back inside the graph: one agent request is one step, in every graph; one stepBack undoes it whole.
 function stepGraphBack(e) {
   if (e.applied === 0) return; // refused whole; a reply still on its way still counts (the graph takes messages in order)
+  if (!graphHost.frames[e.graph]) return;
   graphHost.post({ type: 'graph.control', op: 'stepBack' }, e.graph);
 }
 // Your graph was let go with an arrangement still on it: say so in the log, once.
 hand.graphLeft = function (gid) {
   let any = false;
   hand.log.forEach(e => { if (e.d.verb === 'graph.direct' && e.graph === gid && (e.status === 'applied' || e.status === 'sent')) { e.status = 'left'; any = true; } });
-  if (any) { drawStamp(); hand.redraw(); }
+  if (any) { saveState(); drawStamp(); hand.redraw(); }
 };
 hand.redraw = () => { if (!document.getElementById('hand').hidden) draw(); };
 // Every graph answers in one shape: { type:'graph.directed', ok, applied, refused:[{ index, verb, reason }] }.
@@ -474,13 +620,28 @@ window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type !== 'graph.directed') return;
   const gid = graphHost.gidOf(ev.source); if (!gid) return;
-  const e = queueOf(gid).shift(); if (!e) return;
-  e.applied = +m.applied || 0;
-  e.graphRefused = (m.refused || []).map(r => r.reason);
-  e.refusedIdx = (m.refused || []).map(r => r.index);
-  if (e.status === 'sent') {
-    e.status = e.applied > 0 ? 'applied' : 'refused';
-    if (e.status === 'refused') e.why = (GRAPHS[gid] || {}).name + ' refused it.';
+  const item = queueOf(gid).shift(); if (!item) return;
+  const e = item.entry;
+  if (!e) return;
+  if (!item.replay) {
+    e.applied = +m.applied || 0;
+    e.graphRefused = (m.refused || []).map(r => r.reason);
+    e.refusedIdx = (m.refused || []).map(r => r.index);
+    if (e.status === 'sent') {
+      e.status = e.applied > 0 ? 'applied' : 'refused';
+      if (e.status === 'refused') e.why = (GRAPHS[gid] || {}).name + ' refused it.';
+    }
+    saveState();
+  } else {
+    const appliedNow = +m.applied || 0;
+    if (appliedNow === 0 && e.status === 'applied') {
+      e.applied = 0;
+      e.graphRefused = (m.refused || []).map(r => r.reason);
+      e.refusedIdx = (m.refused || []).map(r => r.index);
+      e.status = 'refused';
+      e.why = (GRAPHS[gid] || {}).name + ' refused it.';
+      saveState();
+    }
   }
   drawStamp(); hand.redraw(); hand.applyLayout();
 });
@@ -512,19 +673,24 @@ hand.userChangedTheme = function (id) {
   hand.base.theme = id; hand.base.light = state.light;
   let any = false;
   hand.log.forEach(e => { if (e.status === 'applied' && e.d.verb === 'theme.switch') { e.status = 'superseded'; e.statusNote = STATUS.supersededTheme; any = true; } });
-  if (any) apply(derive(), { noRender: true }); else drawStamp();
+  if (any) { apply(derive(), { noRender: true }); saveState(); } else { saveState(); drawStamp(); }
 };
 hand.userSuperseded = function (verb, surface, opts = {}) {
+  const normSurf = surface ? normListSurface(surface) : null;
   let any = false;
   hand.log.forEach(e => {
     if (e.status !== 'applied') return;
     if (verb && e.d.verb !== verb) return;
-    if (surface && (!e.d.target || ![e.d.target.surface, e.d.target.region].includes(surface))) return;
+    if (normSurf) {
+      const t = e.d.target || {};
+      const tSurf = t.surface ? normListSurface(t.surface) : null;
+      if (tSurf !== normSurf && t.region !== normSurf) return;
+    }
     e.status = 'superseded';
     e.statusNote = STATUS.superseded;
     any = true;
   });
-  if (any) apply(derive(), opts);
+  if (any) { apply(derive(), opts); saveState(); }
 };
 hand.applyView = function (name) {
   const v = hand.views.find(x => x.name === name); if (!v) return;
@@ -534,7 +700,7 @@ hand.applyView = function (name) {
 };
 
 hand.describe = function () {
-  const st = derive(); const r = state.route;
+  const st = derive(); const r = state.route || { surface: 'library', arg: null };
   const lines = [
     `place: ${r.surface}${r.arg ? ' (' + r.arg + ')' : ''}`,
     `theme: ${st.theme} [${themeOrder.join(', ')}]; condition: ${st.light}`,
@@ -574,7 +740,7 @@ function drawStamp() {
   s.hidden = false; s.dataset.agent = agents[0]; s.innerHTML = '';
   // In the bar, on every place: whose it is (press it for the list), what was done, and the way back.
   if (hand.holding) { s.append(h('span', null, 'As it was')); return; }
-  const pull = state.route.surface === 'library' && hand.layout.libraryPull;
+  const pull = state.route && state.route.surface === 'library' && hand.layout.libraryPull;
   s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
     h('span', { class: 'st-what', title: sentence(act.at(-1).d) }, pull && pull.label ? pull.label : brief(act.at(-1).d)),
@@ -616,21 +782,70 @@ function draw() {
   el.append(h('details', { class: 'given' }, h('summary', { class: 'label', title: 'What an agent is given, and the log as JSON' }, 'Data'),
     h('pre', null, hand.describe()), h('pre', null, JSON.stringify(hand.log.map(e => Object.assign({ status: e.status }, e.d, e.why ? { refused: e.why } : {})), null, 1))));
 }
-hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (['reader', 'studio'].includes(state.route.surface)) redraw(); else if (graphHost.shown) dispatchEvent(new Event('resize')); };
+hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (state.route && ['reader', 'studio'].includes(state.route.surface)) redraw(); else if (graphHost.shown) dispatchEvent(new Event('resize')); };
 hand.toggle = function (show) {
   const el = document.getElementById('hand');
   show = show == null ? el.hidden : show;
   if (show) draw();
   el.hidden = !show; document.body.classList.toggle('hand-open', show);
-  if (document.body.classList.contains('hand-slim') && ['reader', 'studio'].includes(state.route.surface)) redraw();
+  if (document.body.classList.contains('hand-slim') && state.route && ['reader', 'studio'].includes(state.route.surface)) redraw();
   if (graphHost.shown) dispatchEvent(new Event('resize'));
 };
-/** Once, when the app starts: the views you kept, and the way in from outside. */
+/** Once, when the app starts: the views and active arrangements you kept, and the way in from outside. */
 hand.start = function () {
   hand.views = store.get('views', []);
   offerViews();
   document.body.classList.toggle('hand-slim', store.get('hand.slim', false));
-  on('theme', ({ id, chosen }) => { if (chosen) hand.userChangedTheme(id); });
+  const saved = store.get('hand.state', null);
+  if (saved && Array.isArray(saved.log) && saved.log.length) {
+    hand.log = saved.log
+      .filter(e => e && typeof e === 'object' && e.d && typeof e.d.verb === 'string')
+      .map((e, idx) => ({
+        n: Number(e.n) || idx + 1,
+        batch: Number(e.batch) || 1,
+        d: Object.assign({ target: {}, params: {} }, e.d),
+        status: e.status === 'sent' && e.d.verb === 'graph.direct' ? 'applied' : (e.status || 'applied'),
+        why: e.why || null,
+        statusNote: e.statusNote || null,
+        at: e.at || '',
+        ...(e.graph ? { graph: e.graph } : {}),
+        ...(e.from ? { from: e.from } : {}),
+        ...(e.applied != null ? { applied: e.applied } : {}),
+        ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
+        ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
+      }));
+    const maxBatch = hand.log.reduce((m, e) => Math.max(m, Number(e.batch) || 0), 0);
+    const maxN = hand.log.reduce((m, e) => Math.max(m, Number(e.n) || 0), 0);
+    nextBatch = Math.max(1, Number(saved.nextBatch) || 1, maxBatch + 1);
+    nextN = Math.max(1, Number(saved.nextN) || 1, maxN + 1);
+    const hasActive = effectiveActive().length > 0 || graphActiveAll().length > 0;
+    if (hasActive) {
+      const b = saved.base;
+      hand.base = b && themes[b.theme]
+        ? { theme: b.theme, light: themes[b.theme].conditions.includes(b.light) ? b.light : themes[b.theme].conditions[0] }
+        : { theme: state.theme, light: state.light };
+      apply(derive(), { noRender: true });
+    } else {
+      hand.base = null;
+      drawStamp();
+    }
+  }
+  on('theme', ({ id, light, chosen }) => {
+    if (chosen) hand.userChangedTheme(id);
+    else if (hand.base && light) {
+      // Light toggled (D / Settings / OS appearance): keep any active agent theme and update only the light.
+      hand.base.light = light;
+      hand.log.forEach(e => {
+        if (e.status === 'applied' && e.d.verb === 'theme.switch' && e.d.params && e.d.params.light) {
+          delete e.d.params.light;
+        }
+      });
+      saveState();
+    }
+  });
+  on('archive:changed', () => {
+    if (hand.anyActive()) apply(derive(), { noRender: true });
+  });
   window.alexandria = {
     direct: hand.direct, describe: hand.describe,
     get log() { return hand.log.map(e => ({ n: e.n, batch: e.batch, status: e.status, said: sentence(e.d), reason: e.d.reason, refused: e.why, shellRefused: e.shellRefused, graphRefused: e.graphRefused })); },
