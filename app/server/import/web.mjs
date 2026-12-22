@@ -381,16 +381,18 @@ function singlePinnedRequest(parsedUrl, bareHost, pinnedAddresses, { accept, max
       const status = res.statusCode || 0;
       const headers = res.headers || {};
 
-      // Redirect: consume/discard body and let caller validate & follow next hop
+      // Redirect: destroy connection immediately (do not keep downloading redirect body) and follow next hop
       if (status >= 300 && status < 400 && headers.location) {
-        res.resume();
+        res.destroy();
+        req.destroy();
         finish(null, { status, headers, buffer: Buffer.alloc(0) });
         return;
       }
 
       const contentLen = Number(headers['content-length']);
       if (Number.isFinite(contentLen) && contentLen > maxBytes) {
-        res.resume();
+        res.destroy();
+        req.destroy();
         finish(httpError(413, 'This web page is too large to save.'));
         return;
       }
@@ -534,11 +536,16 @@ export function resolveSafeCanonicalUrl(finalUrl, canonicalHref) {
 
 // ---------- HTML Metadata, JSON-LD, & Boilerplate Stripping ----------
 
-const BOILERPLATE_RE =
-  /\b(?:nav|navbar|navigation|menu|menubar|sidebar|side-bar|breadcrumb|breadcrumbs|cookie|consent|gdpr|banner|popup|modal|overlay|share|sharing|social|related|recommended|more-stories|read-next|comments?|disqus|respond|newsletter|subscribe|subscription|signup|sign-up|paywall|promo|advert|advertisement|ad-slot|ad-container|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list)\b/i;
+// Whole CSS class/id tokens representing page chrome (never matched on layout modifiers like "has-sidebar" or article headings/sections)
+const LAYOUT_MODIFIER_TOKEN_RE = /^(?:has|no|with|without|is|layout|page|grid|col|cols|show|hide)-/i;
+
+const BOILERPLATE_TOKEN_RE =
+  /^(?:nav|navbar|navigation|site-nav|main-nav|top-nav|menu|menubar|sidebar|side-bar|right-sidebar|left-sidebar|breadcrumb|breadcrumbs|cookie|cookies|cookie-banner|cookie-notice|cookie-consent|consent-banner|gdpr|gdpr-banner|popup|modal|overlay|share-bar|share-buttons|share-links|social-share|social-links|social-buttons|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|comments?|comment-list|comment-section|disqus|respond|newsletter|newsletter-box|subscribe-box|subscription-box|signup-box|sign-up-box|paywall|promo|promo-box|advert|advertisement|ad-slot|ad-container|ad-banner|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list|legal|legal-notice|legal-footer|copyright|disclaimer|privacy-notice|terms-notice)$/i;
 
 const POSITIVE_CONTENT_RE =
   /\b(?:article|article-body|article-content|post-content|post-body|entry-content|entry-body|story-body|story-content|main-content|page-content|markdown-body|prose|reading-body|rich-text|text-body|blog-post)\b/i;
+
+const EMPTY_APP_ROOT_ID_RE = /^(?:root|app|__next|__nuxt|gatsby-focus-wrapper|svelte|main-app)$/i;
 
 const PAYWALL_TEXT_RE =
   /\b(?:subscribe to continue|sign in to continue|log in to continue|create a free account to read|already a subscriber|this article is for subscribers|unlock this article|membership required|become a member to read|register to keep reading)\b/i;
@@ -574,6 +581,15 @@ function extractAuthorFromJsonLd(val) {
     if (Array.isArray(val.name)) return extractAuthorFromJsonLd(val.name);
   }
   return '';
+}
+
+function rawChildText(node) {
+  if (!node) return '';
+  if (node.type === 'text') return node.data || '';
+  if (!node.children) return '';
+  let out = '';
+  for (const ch of node.children) out += rawChildText(ch);
+  return out;
 }
 
 function collectJsonLdSignals(doc) {
@@ -619,7 +635,7 @@ function collectJsonLdSignals(doc) {
     if (isElement(node) && tagName(node) === 'script') {
       const t = getAttr(node, 'type').toLowerCase().split(';')[0].trim();
       if (t === 'application/ld+json') {
-        const text = extractPlainTextSimple(node).trim();
+        const text = rawChildText(node).trim();
         if (text && text.length <= 512 * 1024) {
           try {
             visitObj(JSON.parse(text));
@@ -669,7 +685,9 @@ function extractPageMetadataAndSignals(doc, finalUrl) {
   let hasPasswordInput = false;
   let scriptCount = 0;
   let noscriptJsRequired = false;
-  let hasPaywallClass = false;
+  let hasVisiblePaywallClass = false;
+  let hasEmptyAppRoot = false;
+  let hasSemanticArticleProse = false;
   let timeDate = '';
   let relAuthor = '';
 
@@ -682,7 +700,7 @@ function extractPageMetadataAndSignals(doc, finalUrl) {
         return;
       }
       if (t === 'noscript') {
-        const txt = extractPlainTextSimple(node);
+        const txt = rawChildText(node);
         if (JS_SHELL_RE.test(txt)) noscriptJsRequired = true;
         return;
       }
@@ -742,9 +760,23 @@ function extractPageMetadataAndSignals(doc, finalUrl) {
         }
       }
 
-      const idAndClass = `${getAttr(node, 'id')} ${getAttr(node, 'class')}`;
-      if (/\b(?:paywall|subscribe-wall|metered-wall|login-wall|regwall)\b/i.test(idAndClass)) {
-        hasPaywallClass = true;
+      const nodeId = getAttr(node, 'id').trim();
+      if (EMPTY_APP_ROOT_ID_RE.test(nodeId)) {
+        const rootTxt = collapseProseWhitespace(extractPlainTextSimple(node));
+        if (rootTxt.length <= 20) hasEmptyAppRoot = true;
+      }
+      if (t === 'article' || t === 'main' || getAttr(node, 'role').toLowerCase() === 'main') {
+        const artTxt = collapseProseWhitespace(extractPlainTextSimple(node));
+        if (wordCount(artTxt) >= MIN_ARTICLE_WORDS) hasSemanticArticleProse = true;
+      }
+
+      const idAndClass = `${nodeId} ${getAttr(node, 'class')}`;
+      if (
+        !isHiddenElement(node) &&
+        /\b(?:paywall|subscribe-wall|metered-wall|login-wall|regwall)\b/i.test(idAndClass) &&
+        collapseProseWhitespace(extractPlainTextSimple(node)).length > 10
+      ) {
+        hasVisiblePaywallClass = true;
       }
     }
     if (node.children) {
@@ -783,7 +815,11 @@ function extractPageMetadataAndSignals(doc, finalUrl) {
       hasPasswordInput,
       scriptCount,
       noscriptJsRequired,
-      isPaywalled: hasPaywallClass || jsonLd.isPaywalled,
+      hasEmptyAppRoot,
+      hasSemanticArticleProse,
+      jsonLdPaywalled: Boolean(jsonLd.isPaywalled),
+      hasVisiblePaywallClass,
+      isPaywalled: hasVisiblePaywallClass || Boolean(jsonLd.isPaywalled),
     },
   };
 }
@@ -791,6 +827,10 @@ function extractPageMetadataAndSignals(doc, finalUrl) {
 // ---------- Readable Article Container Scoring ----------
 
 const PRUNE_TAGS = new Set([
+  'head',
+  'title',
+  'meta',
+  'link',
   'script',
   'style',
   'noscript',
@@ -811,6 +851,32 @@ const PRUNE_TAGS = new Set([
   'dialog',
 ]);
 
+// Content-bearing tags must never be dropped solely by their id/class attributes
+const NEVER_BOILERPLATE_TAGS = new Set([
+  'html',
+  'body',
+  'main',
+  'article',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'blockquote',
+  'pre',
+  'table',
+  'figure',
+  'figcaption',
+  'ul',
+  'ol',
+  'li',
+  'dl',
+  'dt',
+  'dd',
+]);
+
 function isHiddenElement(node) {
   if (!isElement(node)) return false;
   if (node.attribs && Object.prototype.hasOwnProperty.call(node.attribs, 'hidden')) return true;
@@ -820,21 +886,57 @@ function isHiddenElement(node) {
   return false;
 }
 
-function isBoilerplateContainer(node) {
+function containsProtectedArticle(node) {
+  if (!node || !node.children) return false;
+  for (const ch of node.children) {
+    if (!isElement(ch)) continue;
+    const t = tagName(ch);
+    if (t === 'article' || t === 'main' || getAttr(ch, 'role').toLowerCase() === 'main') return true;
+    const sig = `${getAttr(ch, 'id')} ${getAttr(ch, 'class')}`;
+    if (sig.trim() && POSITIVE_CONTENT_RE.test(sig)) return true;
+    if (containsProtectedArticle(ch)) return true;
+  }
+  return false;
+}
+
+function isBoilerplateContainer(node, { insideArticle = false } = {}) {
   if (!isElement(node)) return false;
   const t = tagName(node);
-  if (t === 'html' || t === 'body' || t === 'main' || t === 'article') return false;
+  if (NEVER_BOILERPLATE_TAGS.has(t)) return false;
   const role = getAttr(node, 'role').toLowerCase();
   if (role === 'navigation' || role === 'banner' || role === 'complementary' || role === 'contentinfo' || role === 'search' || role === 'dialog') {
     return true;
   }
-  const sig = `${getAttr(node, 'id')} ${getAttr(node, 'class')}`;
-  if (!sig.trim()) return false;
+  // Never prune a <section> inside a chosen article unless it has an explicit chrome role or chrome class
+  const rawClass = getAttr(node, 'class').trim();
+  const rawId = getAttr(node, 'id').trim();
+  const sig = `${rawId} ${rawClass}`.trim();
+  if (!sig) return false;
   if (POSITIVE_CONTENT_RE.test(sig)) return false;
-  return BOILERPLATE_RE.test(sig);
+
+  // Check whole CSS class tokens (and id ONLY on non-section chrome divs, never on prose section anchors like id="related-work")
+  const classTokens = rawClass ? rawClass.split(/\s+/).filter(Boolean) : [];
+  const tokensToCheck = [...classTokens];
+  if (rawId && t !== 'section' && !insideArticle) {
+    tokensToCheck.push(rawId);
+  }
+
+  let matchedChrome = false;
+  for (const tok of tokensToCheck) {
+    if (LAYOUT_MODIFIER_TOKEN_RE.test(tok)) continue;
+    if (BOILERPLATE_TOKEN_RE.test(tok)) {
+      matchedChrome = true;
+      break;
+    }
+  }
+  if (!matchedChrome) return false;
+
+  // Never discard a wrapper container that actually wraps an <article>, <main>, or .entry-content!
+  if (containsProtectedArticle(node)) return false;
+  return true;
 }
 
-function computeTextStats(node) {
+function computeTextStats(node, { insideArticle = false } = {}) {
   let totalChars = 0;
   let linkChars = 0;
   let pCount = 0;
@@ -852,9 +954,15 @@ function computeTextStats(node) {
       if (m) commas += m.length;
       return;
     }
+    if (n.type === 'root') {
+      if (n.children) {
+        for (const ch of n.children) walk(ch, inLink);
+      }
+      return;
+    }
     if (!isElement(n)) return;
     const t = tagName(n);
-    if (PRUNE_TAGS.has(t) || isHiddenElement(n) || isBoilerplateContainer(n)) return;
+    if (PRUNE_TAGS.has(t) || isHiddenElement(n) || isBoilerplateContainer(n, { insideArticle })) return;
     if (t === 'p') {
       const pt = collapseProseWhitespace(extractPlainTextSimple(n));
       if (pt.length >= 25) {
@@ -874,28 +982,42 @@ function computeTextStats(node) {
 }
 
 function pickBestArticleNode(doc) {
-  const body = findFirstTag(doc, 'body') || doc;
+  const root = findFirstTag(doc, 'body') || findFirstTag(doc, 'html') || doc;
   const candidates = [];
 
   function walk(node) {
-    if (!node || !isElement(node)) return;
+    if (!node) return;
+    if (node.type === 'root') {
+      const stats = computeTextStats(node);
+      if (stats.totalChars >= 120) {
+        let score = (stats.pChars + stats.pCount * 40 + stats.commas * 12 + stats.totalChars * 0.25) * 0.85;
+        if (stats.linkDensity > 0.5) score *= 0.15;
+        else if (stats.linkDensity > 0.3) score *= 0.6;
+        candidates.push({ node, score, stats });
+      }
+      if (node.children) {
+        for (const ch of node.children) walk(ch);
+      }
+      return;
+    }
+    if (!isElement(node)) return;
     const t = tagName(node);
     if (PRUNE_TAGS.has(t) || isHiddenElement(node) || isBoilerplateContainer(node)) return;
 
-    if (t === 'article' || t === 'main' || t === 'section' || t === 'div' || t === 'body') {
-      const stats = computeTextStats(node);
+    if (t === 'article' || t === 'main' || t === 'section' || t === 'div' || t === 'body' || t === 'html') {
+      const isArt = t === 'article' || t === 'main' || getAttr(node, 'role').toLowerCase() === 'main';
+      const stats = computeTextStats(node, { insideArticle: isArt });
       if (stats.totalChars >= 120) {
-        let score = stats.pChars + stats.pCount * 40 + stats.commas * 12;
+        // Include a modest totalChars term so <br><br> essays without <p> tags still score cleanly
+        let score = stats.pChars + stats.pCount * 40 + stats.commas * 12 + stats.totalChars * 0.25;
         const role = getAttr(node, 'role').toLowerCase();
         const sig = `${getAttr(node, 'id')} ${getAttr(node, 'class')}`;
         if (t === 'article') score *= 1.35;
         else if (t === 'main' || role === 'main') score *= 1.25;
         if (POSITIVE_CONTENT_RE.test(sig)) score *= 1.25;
-        // Penalize link-heavy index/nav containers sharply
         if (stats.linkDensity > 0.5) score *= 0.15;
         else if (stats.linkDensity > 0.3) score *= 0.6;
-        // Slight preference for tighter containers over <body> when prose length is essentially identical
-        if (t === 'body') score *= 0.9;
+        if (t === 'body' || t === 'html') score *= 0.88;
         candidates.push({ node, score, stats });
       }
     }
@@ -903,11 +1025,11 @@ function pickBestArticleNode(doc) {
       for (const ch of node.children) walk(ch);
     }
   }
-  walk(body);
+  walk(root);
 
-  if (candidates.length === 0) return body;
+  if (candidates.length === 0) return { node: root, stats: computeTextStats(root) };
   candidates.sort((a, b) => b.score - a.score);
-  return candidates[0].node;
+  return candidates[0];
 }
 
 // ---------- Clean Fragment Serialization + Image URL Discovery ----------
@@ -923,6 +1045,8 @@ function escapeHtmlAttr(s) {
   return escapeHtmlText(s).replace(/"/g, '&quot;');
 }
 
+const PLACEHOLDER_IMG_RE = /(?:^|\/)(?:placeholder|spacer|blank|pixel|transparent|loading|lazy|1x1)(?:[._-][^/]*)?\.(?:gif|png|svg|webp)$/i;
+
 function pickImageUrlFromElement(node, baseUrl) {
   const wAttr = parseInt(getAttr(node, 'width'), 10);
   const hAttr = parseInt(getAttr(node, 'height'), 10);
@@ -930,12 +1054,17 @@ function pickImageUrlFromElement(node, baseUrl) {
     return null;
   }
 
-  let raw =
-    getAttr(node, 'src') ||
-    getAttr(node, 'data-src') ||
-    getAttr(node, 'data-original') ||
-    getAttr(node, 'data-lazy-src') ||
-    '';
+  const srcAttr = getAttr(node, 'src').trim();
+  const lazyAttr =
+    getAttr(node, 'data-src').trim() ||
+    getAttr(node, 'data-original').trim() ||
+    getAttr(node, 'data-lazy-src').trim();
+
+  // Prefer lazy real image over placeholder/data-URI src
+  let raw = srcAttr;
+  if (lazyAttr && (!raw || raw.startsWith('data:') || PLACEHOLDER_IMG_RE.test(raw.split(/[?#]/)[0]))) {
+    raw = lazyAttr;
+  }
 
   if (!raw || raw.startsWith('data:')) {
     const srcset = getAttr(node, 'srcset') || getAttr(node, 'data-srcset');
@@ -965,15 +1094,31 @@ const KEPT_ATTRS = new Set(['href', 'alt', 'title', 'lang', 'dir', 'colspan', 'r
 function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
   const seenImgSet = new Set();
 
-  function walk(node, isRoot) {
+  function walk(node, isRoot, insideArticle) {
     if (!node) return '';
     if (node.type === 'text') {
       return escapeHtmlText(node.data || '');
     }
+    if (node.type === 'root') {
+      let inner = '';
+      if (node.children) {
+        for (const ch of node.children) inner += walk(ch, false, insideArticle);
+      }
+      return inner;
+    }
     if (!isElement(node)) return '';
     const t = tagName(node);
     if (PRUNE_TAGS.has(t) || isHiddenElement(node)) return '';
-    if (!isRoot && isBoilerplateContainer(node)) return '';
+    if (!isRoot && isBoilerplateContainer(node, { insideArticle })) return '';
+
+    // Unwrap top-level html/body containers cleanly so valid HTML without <body> never emits nested <html>/<body>
+    if (t === 'html' || t === 'body') {
+      let inner = '';
+      if (node.children) {
+        for (const ch of node.children) inner += walk(ch, false, insideArticle);
+      }
+      return inner;
+    }
 
     // Skip <header> inside non-root boilerplate if it has navigation links and little prose
     if (!isRoot && t === 'header') {
@@ -992,6 +1137,48 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
       return `<img src="${escapeHtmlAttr(absUrl)}"${alt ? ` alt="${escapeHtmlAttr(alt)}"` : ''} />`;
     }
 
+    // Unwrap single-column 1990s layout tables (no <th>, max 1 cell per row, containing long prose)
+    // so essays laid out in <table><tr><td>...<br><br>...</td></tr></table> extract as paragraphs rather than one giant table cell.
+    if (t === 'table') {
+      let hasTh = false;
+      let maxCols = 0;
+      const walkTable = (n) => {
+        if (!n || !n.children) return;
+        for (const ch of n.children) {
+          if (!isElement(ch)) continue;
+          const ct = tagName(ch);
+          if (ct === 'th') hasTh = true;
+          else if (ct === 'tr') {
+            const cells = (ch.children || []).filter((c) => isElement(c) && (tagName(c) === 'td' || tagName(c) === 'th'));
+            if (cells.length > maxCols) maxCols = cells.length;
+            if (cells.some((c) => tagName(c) === 'th')) hasTh = true;
+          } else if (ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
+            walkTable(ch);
+          }
+        }
+      };
+      walkTable(node);
+      if (!hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300) {
+        let unwrapped = '';
+        const collectCells = (n) => {
+          if (!n || !n.children) return;
+          for (const ch of n.children) {
+            if (!isElement(ch)) continue;
+            const ct = tagName(ch);
+            if (ct === 'td') {
+              let cellHtml = '';
+              for (const c of ch.children || []) cellHtml += walk(c, false, true);
+              unwrapped += `<p>${cellHtml}</p>`;
+            } else if (ct === 'tr' || ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
+              collectCells(ch);
+            }
+          }
+        };
+        collectCells(node);
+        return unwrapped;
+      }
+    }
+
     const attrs = [];
     if (node.attribs) {
       for (const [k, v] of Object.entries(node.attribs)) {
@@ -1007,14 +1194,19 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
       return `<${t}${attrs.length ? ' ' + attrs.join(' ') : ''} />`;
     }
 
+    const nextInsideArticle = insideArticle || t === 'article' || t === 'main' || isRoot;
     let inner = '';
     if (node.children) {
-      for (const ch of node.children) inner += walk(ch, false);
+      for (const ch of node.children) inner += walk(ch, false, nextInsideArticle);
     }
     return `<${t}${attrs.length ? ' ' + attrs.join(' ') : ''}>${inner}</${t}>`;
   }
 
-  const bodyInner = walk(rootNode, true);
+  let bodyInner = walk(rootNode, true, true);
+  // Split classic <br><br> essay paragraphs (e.g. legacy HTML essays) into real <p> blocks
+  if (/(?:<br\s*\/>\s*){2,}/i.test(bodyInner)) {
+    bodyInner = bodyInner.replace(/(?:<br\s*\/>\s*){2,}/gi, '</p><p>');
+  }
   return `<!DOCTYPE html><html><body>${bodyInner}</body></html>`;
 }
 
@@ -1165,7 +1357,9 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
   assertSafeDomDepth(doc);
 
   const meta = extractPageMetadataAndSignals(doc, finalUrl);
-  const articleNode = pickBestArticleNode(doc);
+  const picked = pickBestArticleNode(doc);
+  const articleNode = picked.node;
+  const articleStats = picked.stats;
   const imageUrls = [];
   const cleanedHtml = serializeCleanedArticle(articleNode, finalUrl, imageUrls);
 
@@ -1180,10 +1374,22 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
   const probeItems = probeData.items.filter((it) => it.kind !== 'chapter-marker' && it.kind !== 'fn-inline');
   const proseWords = countExtractedWords(probeItems);
   const fullExtractedText = probeItems.map((it) => it.text || '').join(' ');
-  const looksPaywalled = meta.signals.isPaywalled || PAYWALL_TEXT_RE.test(fullExtractedText);
+  const hasPaywallCopy = PAYWALL_TEXT_RE.test(fullExtractedText);
+  const declaredPaywallTeaser =
+    (meta.signals.jsonLdPaywalled && (hasPaywallCopy || meta.signals.hasVisiblePaywallClass || proseWords < 600)) ||
+    (meta.signals.hasVisiblePaywallClass && hasPaywallCopy);
+
+  if (declaredPaywallTeaser) {
+    throw httpError(422, 'This page appears to require signing in or a subscription to read.');
+  }
+
+  // Script shell with an empty SPA mount (#root/#app) and <noscript> warning (even if legal/footer prose exists)
+  if (meta.signals.noscriptJsRequired && meta.signals.hasEmptyAppRoot && !meta.signals.hasSemanticArticleProse) {
+    throw httpError(422, 'This page needs scripts to load its text and could not be saved.');
+  }
 
   if (proseWords < MIN_ARTICLE_WORDS) {
-    if (meta.signals.hasPasswordInput || looksPaywalled) {
+    if (meta.signals.hasPasswordInput || meta.signals.isPaywalled || hasPaywallCopy) {
       throw httpError(422, 'This page appears to require signing in or a subscription to read.');
     }
     if (meta.signals.noscriptJsRequired || (meta.signals.scriptCount >= 3 && proseWords < 60)) {
@@ -1191,8 +1397,9 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
     }
     throw httpError(422, 'Could not find enough readable text on this page to save as a book.');
   }
-  if (looksPaywalled && proseWords < 300) {
-    throw httpError(422, 'This page appears to require signing in or a subscription to read.');
+
+  if (articleStats && articleStats.linkDensity > 0.55) {
+    throw httpError(422, 'This page looks like a list of links rather than an article.');
   }
 
   const sourceHash = computeSourceHash(htmlBuffer);
@@ -1291,7 +1498,7 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
 
   const result = await finalizeDocumentWork(archiveDir, {
     title,
-    author: meta.author || meta.siteName || 'Unknown',
+    author: meta.author || 'Unknown',
     year: meta.year,
     rawLang: meta.lang || docData.lang,
     subjects: meta.keywords,

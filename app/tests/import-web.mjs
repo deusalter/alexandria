@@ -608,6 +608,115 @@ async function main() {
         await srv.close();
       }
     });
+
+    await test('preserves article section/heading ids, has-sidebar wrappers, body-less HTML, and rejects paywall teasers & script shells with legal text', async () => {
+      const dir = await makeTmp('alex-web-regress-');
+      const p30 = 'Archival scholars examined coastal notebooks and recorded how steady observation across decades revealed weather shifts long before instruments arrived on the shore.';
+      const repeatP = (n) => Array.from({ length: n }, (_, i) => `<p>Paragraph ${i + 1}: ${p30}</p>`).join('\n');
+
+      // 1. Section & heading IDs containing "related", "cookie", "social", "share" must NEVER be dropped
+      const idHtml = `<!doctype html><html><head><title>Study</title></head><body><article>
+        <h1>Study</h1>
+        ${repeatP(6)}
+        <section id="related-work"><h2>Related work</h2>${repeatP(3)}</section>
+        <h2 id="the-cookie-problem">The cookie problem</h2>${repeatP(2)}
+        <h2 id="social-effects">Social effects</h2>
+        <section id="share-of-income">${repeatP(2)}</section>
+      </article></body></html>`;
+      const rIds = await importWebPage(dir, 'https://example.org/study', {
+        _prefetchedHtmlBuffer: Buffer.from(idHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/study',
+      });
+      const chIds = JSON.parse(await fs.readFile(path.join(dir, 'books', rIds.work.id, 'text', '001.json'), 'utf8'));
+      const txtIds = chIds.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtIds.includes('Related work'), 'Missing section#related-work heading');
+      assert.ok(txtIds.includes('The cookie problem'), 'Missing h2#the-cookie-problem');
+      assert.ok(txtIds.includes('Social effects'), 'Missing h2#social-effects');
+      assert.ok(chIds.blocks.length >= 13, `Expected all paragraphs and headings preserved, got ${chIds.blocks.length}`);
+      assert.equal(rIds.work.author, 'Unknown', 'Missing author must stay Unknown, not hostname');
+
+      // 2. Layout wrappers with "has-sidebar" and "no-sidebar" must NOT drop the article
+      for (const cls of ['content-area has-sidebar', 'layout no-sidebar']) {
+        const wrapHtml = `<!doctype html><html><head><title>Wrapped ${cls}</title></head><body>
+          <div class="${cls}"><div class="entry-content">${repeatP(10)}</div></div>
+        </body></html>`;
+        const rWrap = await importWebPage(dir, `https://example.org/${cls.replace(/\s+/g, '-')}`, {
+          _prefetchedHtmlBuffer: Buffer.from(wrapHtml, 'utf8'),
+          _prefetchedFinalUrl: `https://example.org/${cls.replace(/\s+/g, '-')}`,
+        });
+        assert.equal(rWrap.texts.length, 1);
+      }
+
+      // 3. Valid HTML omitting literal <body> tag must save cleanly
+      const noBodyHtml = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Input Lag Notes</title><main><h1>Input Lag Notes</h1>${repeatP(10)}</main>`;
+      const rNoBody = await importWebPage(dir, 'https://example.org/input-lag/', {
+        _prefetchedHtmlBuffer: Buffer.from(noBodyHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/input-lag/',
+      });
+      assert.equal(rNoBody.work.title, 'Input Lag Notes');
+      assert.equal(rNoBody.texts.length, 1);
+
+      // 4. Declared paywall teaser > 300 words MUST be refused
+      const paywallTeaserHtml = `<!doctype html><html><head>
+        <script type="application/ld+json">{"@type":"NewsArticle","isAccessibleForFree":false,"headline":"Locked"}</script>
+        <title>Locked</title>
+      </head><body><article>${repeatP(12)}<p>Subscribe to continue reading.</p></article></body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/locked', {
+          _prefetchedHtmlBuffer: Buffer.from(paywallTeaserHtml, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/locked',
+        }),
+        /signing in|subscription/i
+      );
+
+      // 5. Script shell with 200+ words of legal text MUST be refused
+      const scriptLegalHtml = `<!doctype html><html><head><title>App</title></head><body>
+        <div id="root"></div>
+        <noscript>You need to enable JavaScript to run this app.</noscript>
+        <div class="legal">${repeatP(10)}</div>
+      </body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/app-shell', {
+          _prefetchedHtmlBuffer: Buffer.from(scriptLegalHtml, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/app-shell',
+        }),
+        /scripts/i
+      );
+
+      // 6. Free article with empty hidden <div class="paywall" hidden></div> is NOT falsely refused
+      const hiddenPaywallHtml = `<!doctype html><html><head><title>Open Essay</title></head><body>
+        <div class="paywall" hidden></div>
+        <article>${repeatP(9)}</article>
+      </body></html>`;
+      const rFree = await importWebPage(dir, 'https://example.org/open-essay', {
+        _prefetchedHtmlBuffer: Buffer.from(hiddenPaywallHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/open-essay',
+      });
+      assert.equal(rFree.texts.length, 1);
+
+      // 7. <br><br> essay splits into multiple paragraph blocks
+      const brEssayHtml = `<!doctype html><html><head><title>Great Work</title></head><body>
+        <table><tr><td>${Array.from({ length: 10 }, (_, i) => `Section ${i + 1}: ${p30}`).join('<br><br>')}</td></tr></table>
+      </body></html>`;
+      const rBr = await importWebPage(dir, 'https://example.org/br-essay', {
+        _prefetchedHtmlBuffer: Buffer.from(brEssayHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/br-essay',
+      });
+      const chBr = JSON.parse(await fs.readFile(path.join(dir, 'books', rBr.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chBr.blocks.length >= 5, `Expected <br><br> essay to split into paragraphs, got ${chBr.blocks.length}`);
+
+      // 8. Link-heavy index page is refused
+      const indexHtml = `<!doctype html><html><head><title>News Index</title></head><body>
+        <div>${Array.from({ length: 50 }, (_, i) => `<div><a href="/item/${i}">Headline number ${i} about software systems and engineering news today</a></div>`).join('\n')}</div>
+      </body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/news-index', {
+          _prefetchedHtmlBuffer: Buffer.from(indexHtml, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/news-index',
+        }),
+        /list of links|readable text/i
+      );
+    });
   } finally {
     await new Promise((resolve) => mockWeb.close(resolve));
     for (const d of cleanupDirs) {
