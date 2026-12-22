@@ -12,7 +12,12 @@ import {
   trashWaitingHighlight,
   restoreWaitingHighlight,
 } from '../import/highlights.mjs';
-import { dryRunCalibreLibrary, runCalibreImport, readCalibreBookCover } from '../import/calibre.mjs';
+import {
+  dryRunCalibreLibrary,
+  runCalibreImport,
+  readCalibreBookCover,
+  findCalibreLibraryPath,
+} from '../import/calibre.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -224,6 +229,14 @@ export const routes = [
     paramLabels: { id: 'waiting highlight id' },
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const result = await restoreWaitingHighlight(archiveDir, params.id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/import/calibre/where',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await findCalibreLibraryPath(archiveDir);
       sendJson(res, 200, result);
     },
   },

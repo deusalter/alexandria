@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/index.mjs';
-import { dryRunCalibreLibrary, runCalibreImport } from '../server/import/calibre.mjs';
+import { dryRunCalibreLibrary, runCalibreImport, findCalibreLibraryPath } from '../server/import/calibre.mjs';
 import { closeImportQueue } from '../server/import/queue.mjs';
 import { updateWorkMeta } from '../server/import/works.mjs';
 
@@ -500,6 +500,125 @@ async function main() {
         () => dryRunCalibreLibrary(archiveDir, { folder: emptyDir }),
         (err) => err && err.statusCode === 400 && err.message.length < 90
       );
+    });
+
+    // 4. Subtitle-aware "here already" matching (only when short title is whole of one side + matching author)
+    await test('marks subtitled archive works as here when short title equals one whole side and author matches, without collapsing distinct works', async () => {
+      const subArch = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cal-subarch-'));
+      const subLib = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cal-sublib-'));
+      cleanupDirs.push(subArch, subLib);
+
+      const writeWorkMeta = async (id, title, author) => {
+        const dir = path.join(subArch, 'books', id);
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(
+          path.join(dir, 'meta.json'),
+          JSON.stringify({ id, title, author }, null, 2),
+          'utf8'
+        );
+      };
+
+      await writeWorkMeta('w-walden', 'Walden, and On The Duty Of Civil Disobedience', 'Henry David Thoreau');
+      await writeWorkMeta('w-moby-dick', 'Moby Dick; Or, The Whale', 'Herman Melville');
+      await writeWorkMeta('w-frankenstein', 'Frankenstein; or, the modern prometheus', 'Mary Wollstonecraft Shelley');
+      await writeWorkMeta('w-essays-1', 'Essays: First Series', 'Ralph Waldo Emerson');
+      await writeWorkMeta('w-chronicle', 'Chronicle', 'Elena Ward');
+      await writeWorkMeta('w-unknown', 'Notes', 'Unknown');
+
+      const db = new DatabaseSync(path.join(subLib, 'metadata.db'));
+      db.exec(`
+        CREATE TABLE library_id (id INTEGER PRIMARY KEY, uuid TEXT);
+        INSERT INTO library_id VALUES (1, 'lib-uuid-sub-match');
+        CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, pubdate TEXT, series_index REAL, author_sort TEXT, isbn TEXT, path TEXT, has_cover BOOL);
+        CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT);
+        CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
+        CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, uncompressed_size INTEGER, name TEXT);
+      `);
+
+      const entries = [
+        { id: 1, title: 'Walden', author: 'Henry David Thoreau', expectState: 'here', expectWorkId: 'w-walden' },
+        { id: 2, title: 'Moby-Dick', author: 'Herman Melville', expectState: 'here', expectWorkId: 'w-moby-dick' },
+        { id: 3, title: 'Frankenstein', author: 'Mary Shelley', expectState: 'here', expectWorkId: 'w-frankenstein' },
+        // Reverse direction: Calibre has subtitle, archive has short title
+        { id: 4, title: 'Chronicle: A Northern Study', author: 'Elena Ward', expectState: 'here', expectWorkId: 'w-chronicle' },
+        // Distinct volume in subtitle must NOT collapse into short work
+        { id: 5, title: 'Chronicle: Volume 2', author: 'Elena Ward', expectState: 'ready', expectWorkId: null },
+        // Two different subtitled works by the same author (neither side's whole title is the short title) must NOT collapse
+        { id: 6, title: 'Essays: Second Series', author: 'Ralph Waldo Emerson', expectState: 'ready', expectWorkId: null },
+        // Same title, different author must NOT match
+        { id: 7, title: 'Walden', author: 'Different Author', expectState: 'ready', expectWorkId: null },
+        // Unknown author must NOT collide on title alone
+        { id: 8, title: 'Notes', author: 'Unknown', expectState: 'ready', expectWorkId: null },
+      ];
+
+      for (const e of entries) {
+        const rel = `Author ${e.id}/Book (${e.id})`;
+        const bdir = path.join(subLib, rel);
+        await fs.mkdir(bdir, { recursive: true });
+        await fs.writeFile(path.join(bdir, `book-${e.id}.txt`), `${e.title}\n\nBody text.\n`, 'utf8');
+        db.prepare('INSERT INTO books VALUES (?, ?, ?, ?, 1.0, ?, ?, ?, 0)').run(
+          e.id, e.title, e.title, '1900-01-01', e.author, '', rel
+        );
+        db.prepare('INSERT INTO authors VALUES (?, ?, ?)').run(e.id, e.author, e.author);
+        db.prepare('INSERT INTO books_authors_link VALUES (?, ?, ?)').run(e.id, e.id, e.id);
+        db.prepare('INSERT INTO data VALUES (?, ?, ?, 50, ?)').run(e.id, e.id, 'TXT', `book-${e.id}`);
+      }
+      db.close();
+
+      const dry = await dryRunCalibreLibrary(subArch, { folder: subLib });
+      for (const e of entries) {
+        const got = dry.books.find((b) => b.id === e.id);
+        assert.equal(got.state, e.expectState, `book "${e.title}" by "${e.author}" expected state ${e.expectState}, got ${got.state}`);
+        assert.equal(got.workId, e.expectWorkId, `book "${e.title}" expected workId ${e.expectWorkId}, got ${got.workId}`);
+      }
+    });
+
+    // 5. GET /api/import/calibre/where & findCalibreLibraryPath (reads ONLY library_path from global.py.json)
+    await test('findCalibreLibraryPath reads only library_path from global.py.json and validates metadata.db', async () => {
+      const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cal-cfg-'));
+      cleanupDirs.push(cfgDir);
+      const cfgFile = path.join(cfgDir, 'global.py.json');
+
+      // Missing file -> null
+      assert.deepEqual(await findCalibreLibraryPath(archiveDir, { configPath: cfgFile }), { folder: null });
+
+      // Valid library_path -> returns canonical folder, ignores all other fields
+      await fs.writeFile(
+        cfgFile,
+        JSON.stringify({
+          library_path: calibreDir,
+          secret_other_setting: 'must-never-appear',
+        }),
+        'utf8'
+      );
+      const found = await findCalibreLibraryPath(archiveDir, { configPath: cfgFile });
+      assert.deepEqual(Object.keys(found), ['folder']);
+      assert.equal(found.folder, await fs.realpath(calibreDir));
+
+      // Points to folder without metadata.db -> null
+      const noDbDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cal-nodb-'));
+      cleanupDirs.push(noDbDir);
+      await fs.writeFile(cfgFile, JSON.stringify({ library_path: noDbDir }), 'utf8');
+      assert.deepEqual(await findCalibreLibraryPath(archiveDir, { configPath: cfgFile }), { folder: null });
+
+      // Points to Alexandria archive itself -> null
+      await fs.writeFile(cfgFile, JSON.stringify({ library_path: archiveDir }), 'utf8');
+      assert.deepEqual(await findCalibreLibraryPath(archiveDir, { configPath: cfgFile }), { folder: null });
+
+      // library_path is null or corrupt JSON -> null
+      await fs.writeFile(cfgFile, JSON.stringify({ library_path: null }), 'utf8');
+      assert.deepEqual(await findCalibreLibraryPath(archiveDir, { configPath: cfgFile }), { folder: null });
+      await fs.writeFile(cfgFile, '{not valid json', 'utf8');
+      assert.deepEqual(await findCalibreLibraryPath(archiveDir, { configPath: cfgFile }), { folder: null });
+
+      // HTTP endpoint returns 200 with ONLY `{ folder: string | null }`
+      const whereRes = await fetch(`http://127.0.0.1:${srv.port}/api/import/calibre/where`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
+      assert.equal(whereRes.status, 200);
+      const whereJson = await whereRes.json();
+      assert.deepEqual(Object.keys(whereJson), ['folder']);
+      assert.ok(whereJson.folder === null || typeof whereJson.folder === 'string');
     });
   } finally {
     if (srv) await srv.close().catch(() => {});
