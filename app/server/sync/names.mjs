@@ -499,7 +499,7 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'state', isAppendOnlyJsonl: false, openRoute: null };
   }
   if (top === 'scholar') {
-    return { domain: 'scholar', isAppendOnlyJsonl: false, openRoute: '#sources' };
+    return { domain: 'scholar', isAppendOnlyJsonl: rel.toLowerCase().endsWith('.jsonl'), openRoute: '#sources' };
   }
   if (top === 'summons') {
     return { domain: 'summon', isAppendOnlyJsonl: false, openRoute: '#human-memory' };

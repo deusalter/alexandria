@@ -18,6 +18,7 @@ import {
   wordCount,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
@@ -423,6 +424,8 @@ export async function createAnnotation(archiveDir, body) {
       note: body.note != null ? String(body.note) : '',
       motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
       links: Array.isArray(body.links) ? body.links.map(String) : [],
+      // The id is given again after a note is removed, and may change in a sync. This never does.
+      uids: [crypto.randomUUID()],
     };
 
     const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
@@ -664,7 +667,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     let restoredRaw = entry.raw;
     if (existing) {
       const freshId = await nextAnnotationId(archiveDir);
-      restoredObj = { ...parsed, id: freshId };
+      restoredObj = { ...parsed, id: freshId, uids: markUids(parsed) };
       restoredRaw = JSON.stringify(restoredObj);
     }
     lines.push(restoredRaw);

@@ -479,7 +479,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 16, high: 47, leading: 1.18, lines: 2 }),
         draw(w, b, { u, size: sizeOf, name }) {
           const mine = kit.A.manuscripts.find(m => m.id === w.id), size = Math.round(b.w * .7);
-          const body = h('span', { class: 'hb-body', style: { height: b.w * .78 + 'px' } }); if (!w.offered) body.innerHTML = mine ? colonySVG(mine, size) : workSVG(w, today, size);
+          const body = h('span', { class: 'hb-body', 'data-picture': true, style: { height: b.w * .78 + 'px' } }); if (!w.offered) body.innerHTML = mine ? colonySVG(mine, size) : workSVG(w, today, size);
           return [body, h('span', { class: 'hb-title', style: { fontSize: sizeOf(w) + 'px' } }, name(w)), h('span', { class: 'hb-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
         },
       });
