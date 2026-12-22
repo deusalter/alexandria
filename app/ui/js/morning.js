@@ -21,7 +21,6 @@ export const madeFor = async day => (await api('GET', '/api/morning?day=' + day)
     go where you stopped, or it could only be yesterday's page again and no agent made another. Asked once, at the start. */
 export async function opensHere(now = new Date()) {
   const day = dayOf(now), again = store.get('opened', null) === day;
-  if (location.hash.length > 1) return false; // asked for a place: the day is not begun with that
   if (!again) store.set('opened', day);
   const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length);
   if (again || !begun || store.get('opens', 'morning') !== 'morning') return false;
