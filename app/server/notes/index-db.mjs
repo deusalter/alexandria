@@ -1431,7 +1431,13 @@ export async function indexSingleFile(archiveDir, relPath, { reResolveAll = fals
  */
 export async function applyMoveIndexUpdate(
   archiveDir,
-  { deletedPaths = [], updatedPaths = [], removedFolderPrefix = null, addedFolders = [] } = {}
+  {
+    deletedPaths = [],
+    updatedPaths = [],
+    removedFolderPrefix = null,
+    renamedFolderTo = null,
+    addedFolders = [],
+  } = {}
 ) {
   const db = await openNoteIndex(archiveDir);
   for (const p of deletedPaths) markInAppPath(archiveDir, p);
@@ -1470,11 +1476,32 @@ export async function applyMoveIndexUpdate(
   const stmts = prepareStatements(db);
   db.exec('BEGIN IMMEDIATE');
   try {
+    const carriedFolders = [];
     if (removedFolderPrefix) {
-      db.prepare("DELETE FROM folders WHERE path = ? OR path LIKE ? ESCAPE '\\'").run(
+      // Exact case-sensitive prefix match (`'/'` = ASCII 47, `'0'` = ASCII 48) so on case-sensitive
+      // filesystems a sibling folder differing only in case is never deleted or rewritten.
+      const prefixSlash = `${removedFolderPrefix}/`;
+      const prefixEnd = `${removedFolderPrefix}0`;
+      if (renamedFolderTo) {
+        const movedFolderRows = db
+          .prepare('SELECT path FROM folders WHERE path = ? OR (path >= ? AND path < ?)')
+          .all(removedFolderPrefix, prefixSlash, prefixEnd);
+        for (const row of movedFolderRows) {
+          if (row.path === removedFolderPrefix) {
+            carriedFolders.push(renamedFolderTo);
+          } else if (row.path.startsWith(prefixSlash)) {
+            carriedFolders.push(`${renamedFolderTo}/${row.path.slice(prefixSlash.length)}`);
+          }
+        }
+      }
+      db.prepare('DELETE FROM folders WHERE path = ? OR (path >= ? AND path < ?)').run(
         removedFolderPrefix,
-        `${escapeSqlLike(removedFolderPrefix)}/%`
+        prefixSlash,
+        prefixEnd
       );
+    }
+    for (const fl of carriedFolders) {
+      recordAncestorsInDb(stmts, fl);
     }
     for (const fl of addedFolders) {
       recordAncestorsInDb(stmts, fl);

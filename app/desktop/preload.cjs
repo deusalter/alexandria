@@ -384,6 +384,8 @@ async function keepPageWords(freeze) {
 
 // Flush pending saves cleanly before window closes or switches archive.
 ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
+  // A note in a margin is saved when it is left.
+  if (document.activeElement && document.activeElement.matches('.nt')) document.activeElement.blur();
   const freeze = Boolean(opts && opts.freeze);
   const pageWords = keepPageWords(freeze);
   const ready = async (result) => {
