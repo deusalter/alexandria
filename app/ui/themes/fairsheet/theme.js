@@ -34,45 +34,6 @@ const yearsAgo = iso => {
 
 // Safe graph registration (theme.js loads before js/graph.js)
 
-// Order motifs around the 32-point rose so related motifs sit adjacent
-function orderMotifs(A) {
-  const ms = A.motifs || [];
-  const n = ms.length;
-  if (!n) return { deg: {}, list: [] };
-  const ix = {};
-  ms.forEach((m, i) => { ix[m.id] = i; });
-  const sim = ms.map(() => new Float32Array(n));
-  ms.forEach((m, i) => (m.related || []).forEach(r => {
-    if (ix[r] != null) { sim[i][ix[r]] += 3; sim[ix[r]][i] += 3; }
-  }));
-  (A.works || []).forEach(w => {
-    const wm = w.motifs || [];
-    for (let a = 0; a < wm.length; a++) {
-      for (let b = a + 1; b < wm.length; b++) {
-        const i = ix[wm[a]], j = ix[wm[b]];
-        if (i != null && j != null) { sim[i][j] += 0.5; sim[j][i] += 0.5; }
-      }
-    }
-  });
-  const used = new Uint8Array(n), path = [0];
-  used[0] = 1;
-  while (path.length < n) {
-    const last = path[path.length - 1];
-    let best = -1, bv = -1;
-    for (let j = 0; j < n; j++) if (!used[j] && sim[last][j] > bv) { bv = sim[last][j]; best = j; }
-    if (best < 0) break;
-    used[best] = 1;
-    path.push(best);
-  }
-  const deg = {};
-  const list = path.map((mi, k) => {
-    const d = (k / n) * 360;
-    deg[ms[mi].id] = d;
-    return { m: ms[mi], deg: d };
-  });
-  return { deg, list };
-}
-
 // Procedural outer-flank coastal wash SVG (uses CSS vars so day/night switch cleanly)
 function coastSvg(side, studio) {
   if (side === 'left') {
@@ -109,6 +70,26 @@ function coastSvg(side, studio) {
   return s;
 }
 
+function island(w, W, H, u) {
+  let n = hash(w.id) || 1; const r = () => ((n = Math.imul(n ^ n >>> 15, 2246822507) >>> 0) / 4294967296);
+  const size = clamp(.5 + .5 * Math.sqrt((w.pages || 260) / 800), .55, 1), cx = W / 2, cy = H / 2, far0 = Math.log2(1 + kit.chapterCount(w)), more = clamp(Math.round(far0 * .85) - 1, 0, 6), ry = H * .27 * size * (1 - more * .035), rx = Math.min(W * .28, ry * (1.15 + r() * .7)), tilt = (r() - .5) * .9;
+  const waves = [2, 3, 4, 5, 7, 11].map((k, i) => [k, r() * 6.28, (r() * .5 + .5) * [.16, .15, .1, .08, .05, .035][i]]);
+  const edge = (grow, rough = 1, dx = 0, dy = 0) => { // a closed curve through 60 points round the island
+    const p = Array.from({ length: 60 }, (_, i) => { const a = i / 60 * 6.283, k = 1 + rough * waves.reduce((s, [f, ph, m]) => s + m * Math.sin(f * a + ph), 0), x = Math.cos(a) * rx * k * grow, y = Math.sin(a) * ry * k * grow; return [cx + dx + x * Math.cos(tilt) - y * Math.sin(tilt), cy + dy + x * Math.sin(tilt) + y * Math.cos(tilt)]; });
+    return p.map(([x, y], i) => { const [q, z] = p[(i + 1) % 60]; return (i ? 'Q' : 'M' + f1((p[59][0] + x) / 2) + ' ' + f1((p[59][1] + y) / 2) + 'Q') + f1(x) + ' ' + f1(y) + ' ' + f1((x + q) / 2) + ' ' + f1((y + z) / 2); }).join('') + 'Z';
+  };
+  const g = svgEl('svg', { class: 'fs-isle', width: W, height: H, 'aria-hidden': 'true' }), far = clamp(w.progress || 0, 0, 1), dx = (r() - .5) * rx * .3, dy = (r() - .5) * ry * .3;
+  const from = r() * 6.28, islets = Array.from({ length: more }, (_, i) => { const a = from + i * (.55 + r() * .75), k = 1.42 + r() * .3, s = ry * (.1 + r() * .13); return [cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k, s * (1.1 + r() * .7), s, r() * 180]; });
+  const blob = (cls, grow) => islets.map(([x, y, a, b, t]) => svgEl('ellipse', { class: cls, cx: f1(x), cy: f1(y), rx: f1(a + grow), ry: f1(b + grow), transform: `rotate(${f1(t)} ${f1(x)} ${f1(y)})` }));
+  const high = 1 + clamp(Math.round((w.pages || 260) / 190), 1, 4), hills = Array.from({ length: high }, (_, i) => { const q = (i + 1) / (high + .4); return svgEl('path', { class: 'hill', d: edge(1 - q * .86, .8, dx * q * 1.6, dy * q * 1.6) }); });
+  g.append(...blob('sh1', 7 * u), svgEl('path', { class: 'sh1', d: edge(1.5, .55) }), ...blob('sh2', 3.4 * u), svgEl('path', { class: 'sh2', d: edge(1.24, .8) }), ...blob('land islet', 0), svgEl('path', { class: 'land', d: edge(1) }), ...hills);
+  const coast = edge(1); g.append(svgEl('path', { class: 'ring', d: edge(1.86, .3) }));
+  g.append(svgEl('path', { class: 'coast pecked', d: coast }));
+  if (far) g.append(svgEl('path', { class: 'coast', d: coast, pathLength: 100, 'stroke-dasharray': far >= .99 ? 'none' : far * 100 + ' 100' }));
+  for (let i = Math.min(14, Math.ceil(Math.sqrt(w.annotationCount || 0) * 1.3)); i > 0; i--) { const a = r() * 6.28, k = 1.45 + r() * .4; g.append(svgEl('circle', { class: 'sound', cx: f1(cx + Math.cos(a) * rx * k), cy: f1(cy + Math.sin(a) * ry * k), r: f1(1.5 * u) })); }
+  return g;
+}
+
 kit.registerTheme({
   id: 'fairsheet',
   name: 'Fair Sheet',
@@ -128,340 +109,23 @@ kit.registerTheme({
   },
   swatch: { ground: '#E6E2D0', leaf: '#F3F1E2', ink: '#17212B', accent: '#256278', chips: ['#F3F1E2', '#A9D5E2', '#A62F6E'] },
   graph: 'planet',
-  manuscriptsOnShelf: true,
+  outlines: true,
   reading: 'The book is set in upright STIX Two Text on flat open water. Your notes stand on the right in firm graphite Alegreya with continuous pencil underlines. Agents speak on the left in Admiralty magenta behind broken rules and distinct beacons — pecked for Claude Code (IBM Plex Sans), dotted for Codex (Commit Mono), dash-dot for Antigravity (Bricolage Grotesque); a dotted danger ring marks an inference.',
 
   slots: {
-    // ── Library: The Index (32-point motif compass rose + List of the Library) ──
+    // ── Library: an archipelago. A book is an island, larger for a longer one; its coast is drawn as far as you have read
+    //    and pecked where you have not been, and the soundings off it are your notes.
     shelf(el, ctx) {
-      const A = kit.A;
-      const wrap = document.createElement('div');
-      wrap.className = 'fs-index';
-
-      // Left: 32-point motif compass rose SVG
-      const roseWrap = document.createElement('div');
-      roseWrap.className = 'fs-rose-wrap';
-      const W = 600, H = 460, CX = 300, CY = 230, R = 148;
-      const rose = svgEl('svg', { class: 'fs-rose', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'xMidYMid meet' });
-
-      // Corner buff headlands framing the rose
-      const bg = svgEl('g');
-      bg.innerHTML =
-        '<path class="r-sh2" d="M518 0 H600 V112 C572 88 548 54 518 0 Z M0 366 C28 388 56 420 74 460 H0 Z M508 460 C534 420 564 390 600 366 V460 Z"/>' +
-        '<path class="r-sh1" d="M540 0 H600 V86 C578 66 560 38 540 0 Z M0 394 C22 412 40 436 52 460 H0 Z M532 460 C552 432 574 408 600 390 V460 Z"/>' +
-        '<path class="r-land" d="M562 0 H600 V60 C584 46 572 24 562 0 Z M0 420 C14 432 24 446 32 460 H0 Z M556 460 C570 442 586 426 600 412 V460 Z"/>';
-      rose.append(bg);
-
-      // Motif angular ordering around the 32-point rose
-      const ordered = orderMotifs(A);
-      const mDeg = ordered.deg;
-
-      // Compute station positions for all works and manuscripts
-      const works = ctx.works;
-      const mss = A.manuscripts || [];
-      const allItems = mss.map((m, i) => ({
-        id: m.id, title: m.title, short: m.title, author: 'Yours', authorSort: '',
-        yearLabel: String(m.started || '').slice(0, 4), progress: clamp((m.words || 0) / (m.targetWords || 1), 0, 1),
-        annotationCount: 0, status: 'reading', motifs: m.motifs || [],
-        isMs: true, msIndex: i,
-      })).concat(works.map(w => Object.assign({ isMs: false }, w)));
-
-      // Shoal density halo where most annotated works cluster
-      const pos = {};
-      const sectorCount = new Float32Array(32);
-      allItems.forEach((w, idx) => {
-        let sx = 0, sy = 0, cnt = 0;
-        (w.motifs || []).forEach(mid => {
-          if (mDeg[mid] != null) {
-            const a = (mDeg[mid] - 90) * Math.PI / 180;
-            sx += Math.cos(a); sy += Math.sin(a); cnt++;
-          }
-        });
-        let deg;
-        if (cnt > 0 && Math.hypot(sx, sy) > 0.08) {
-          deg = (Math.atan2(sy, sx) * 180 / Math.PI + 90 + 360) % 360;
-        } else {
-          deg = (hash(w.id) % 360);
-        }
-        // Small deterministic angular spread so co-motif works don't stack identically
-        deg = (deg + ((hash(w.id + ':a') % 17) - 8) * 1.15 + 360) % 360;
-        const weight = w.isMs ? 0.34 : clamp(1 - Math.log(1 + (w.annotationCount || 0)) / 5.2, 0.24, 0.9);
-        const jitter = ((hash(w.id + ':r') % 100) / 100 - 0.5) * 0.14;
-        const rad = clamp(weight + jitter, 0.22, 0.91) * (R - 14);
-        const [x, y] = polar(CX, CY, rad, deg);
-        pos[w.id] = { x, y, tx: x, ty: y, deg, rad };
-        const sec = Math.floor(deg / 11.25) % 32;
-        sectorCount[sec] += w.isMs ? 1.5 : (0.6 + Math.min(3, (w.annotationCount || 0) / 8));
+      kit.grid(el, ctx, {
+        spine: { font: 'italic 400 "STIX Two Text"' },
+        least: 136, most: 720, across: 12, down: 8, tall: w => w * .62 + 66,
+        title: w => ({ wide: w - 8, high: 46, leading: 1.16, lines: 2 }),
+        draw(w, b, { u, size, name: nameOf }) {
+          const name = nameOf(w), H = b.w * .62, mine = w.id.startsWith('ms-');
+          return [w.offered ? kit.h('i', { class: 'fs-shoal', style: { height: H + 'px' } }) : island(w, b.w, H, u),
+            kit.h('span', { class: 'fs-title', style: { fontSize: size(w) + 'px' } }, name), kit.h('span', { class: 'fs-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
+        },
       });
-
-      // Ease overlapping stations apart cleanly
-      const idsAll = allItems.map(w => w.id);
-      for (let it = 0; it < 36; it++) {
-        for (let a = 0; a < idsAll.length; a++) {
-          for (let b = a + 1; b < idsAll.length; b++) {
-            const p = pos[idsAll[a]], q = pos[idsAll[b]];
-            const dx = q.x - p.x, dy = q.y - p.y, dd = Math.hypot(dx, dy) || 0.01;
-            if (dd < 12.5) {
-              const f = ((12.5 - dd) / dd) * 0.45;
-              p.x -= dx * f; p.y -= dy * f; q.x += dx * f; q.y += dy * f;
-            }
-          }
-        }
-        idsAll.forEach(id => {
-          const p = pos[id];
-          p.x += (p.tx - p.x) * 0.08;
-          p.y += (p.ty - p.y) * 0.08;
-          const rr = Math.hypot(p.x - CX, p.y - CY);
-          if (rr > R - 12) { p.x = CX + (p.x - CX) * (R - 12) / rr; p.y = CY + (p.y - CY) * (R - 12) / rr; }
-          if (rr < 26) { p.x = CX + (p.x - CX) * 26 / (rr || 1); p.y = CY + (p.y - CY) * 26 / (rr || 1); }
-        });
-      }
-      idsAll.forEach(id => {
-        const p = pos[id];
-        p.deg = (Math.atan2(p.y - CY, p.x - CX) * 180 / Math.PI + 90 + 360) % 360;
-      });
-
-      // Smooth shoal-blue petal contour from real sector counts
-      const maxSec = Math.max(1, ...sectorCount);
-      const shoalPath = scale => {
-        const pts = [];
-        for (let k = 0; k < 32; k++) {
-          const sm = (sectorCount[(k + 31) % 32] + sectorCount[k] * 2 + sectorCount[(k + 1) % 32]) / 4;
-          const rr = 34 + (sm / maxSec) * (R * scale);
-          pts.push(polar(CX, CY, rr, k * 11.25));
-        }
-        return 'M' + pts.map(p => f1(p[0]) + ',' + f1(p[1])).join(' L') + ' Z';
-      };
-      rose.append(
-        svgEl('path', { class: 'r-sh2', d: shoalPath(0.76) }),
-        svgEl('path', { class: 'r-iso', d: shoalPath(0.76) }),
-        svgEl('path', { class: 'r-sh1', d: shoalPath(0.50) }),
-        svgEl('path', { class: 'r-iso', d: shoalPath(0.50) })
-      );
-
-      // 32-point rhumb lines (each maps to a 11.25-deg sector)
-      const rhumbLines = [];
-      for (let k = 0; k < 32; k++) {
-        const d = k * 11.25;
-        const r0 = k % 8 === 0 ? 14 : k % 4 === 0 ? 22 : k % 2 === 0 ? 54 : 102;
-        const [x1, y1] = polar(CX, CY, r0, d);
-        const [x2, y2] = polar(CX, CY, R, d);
-        const ln = svgEl('line', { class: 'r-rh', x1: f1(x1), y1: f1(y1), x2: f1(x2), y2: f1(y2) });
-        rose.append(ln);
-        rhumbLines.push(ln);
-      }
-
-      // Range rings + double graduated compass rim (ticks only; no arbitrary degree numerals)
-      [0.33, 0.66].forEach(f => rose.append(svgEl('circle', { class: 'r-ring', cx: CX, cy: CY, r: f1(R * f) })));
-      rose.append(
-        svgEl('circle', { class: 'r-rim', cx: CX, cy: CY, r: R }),
-        svgEl('circle', { class: 'r-rim2', cx: CX, cy: CY, r: R + 5 })
-      );
-      for (let d = 0; d < 360; d += 3) {
-        const len = d % 30 === 0 ? 5 : d % 15 === 0 ? 3.8 : 2.2;
-        const [x1, y1] = polar(CX, CY, R, d);
-        const [x2, y2] = polar(CX, CY, R + len, d);
-        rose.append(svgEl('line', { class: 'r-tk', x1: f1(x1), y1: f1(y1), x2: f1(x2), y2: f1(y2) }));
-      }
-
-      // 12 primary motif labels evenly spaced around the rim (highest work-count motif per 30° sector)
-      const motifCount = {};
-      allItems.forEach(w => (w.motifs || []).forEach(mid => { motifCount[mid] = (motifCount[mid] || 0) + 1; }));
-      const motifLabels = {};
-      const sectors = Array.from({ length: 12 }, () => []);
-      ordered.list.forEach(item => {
-        const si = Math.floor(((item.deg + 15) % 360) / 30);
-        sectors[si].push(item);
-      });
-      sectors.forEach((bucket, si) => {
-        if (!bucket.length) return;
-        bucket.sort((a, b) => (motifCount[b.m.id] || 0) - (motifCount[a.m.id] || 0));
-        const item = bucket[0];
-        const d = si * 30;
-        const [tx, ty] = polar(CX, CY, R + 16, d);
-        const anc = (d > 15 && d < 165) ? 'start' : (d > 195 && d < 345) ? 'end' : 'middle';
-        const name = item.m.name;
-        const txt = svgEl('text', { class: 'r-mot', x: f1(tx), y: f1(ty), 'text-anchor': anc });
-        // Wrap long side labels cleanly onto two lines so nothing ever touches the viewBox edge
-        if (anc !== 'middle' && name.length > 14 && name.includes(' ')) {
-          const words = name.split(' ');
-          const mid = Math.ceil(words.length / 2);
-          const l1 = words.slice(0, mid).join(' ');
-          const l2 = words.slice(mid).join(' ');
-          txt.append(
-            svgEl('tspan', { x: f1(tx), dy: '-2' }, l1),
-            svgEl('tspan', { x: f1(tx), dy: '15' }, l2)
-          );
-        } else {
-          const dy = d === 180 ? 13 : d === 0 ? -4 : 4;
-          txt.setAttribute('y', f1(ty + dy));
-          txt.textContent = name;
-        }
-        rose.append(txt);
-        bucket.forEach(b => { motifLabels[b.m.id] = txt; });
-      });
-
-      // Bearing overlay group (updated on selection/hover; fix ring + bearing line, no invented degree readout)
-      const brgGroup = svgEl('g');
-      rose.append(brgGroup);
-
-      // Plot all works and manuscripts on the rose; title shown cleanly for selected & hovered stations
-      const stnMap = {};
-      allItems.forEach(w => {
-        const p = pos[w.id];
-        const g = svgEl('g', {
-          class: 'r-stn' + (w.isMs ? ' ms' : ''),
-          transform: `translate(${f1(p.x)} ${f1(p.y)})`,
-        });
-        g.append(svgEl('title', null, w.title + (w.author ? ' — ' + w.author : '')));
-        g.append(svgEl('circle', { class: 'hit', r: 8 }));
-        if (w.isMs) {
-          g.append(svgEl('rect', { class: 'mk-s', x: -3.5, y: -3.5, width: 7, height: 7 }));
-        } else if (w.status === 'reading' || w.status === 'rereading') {
-          g.append(svgEl('circle', { class: 'mk-s', r: 3.2 }), svgEl('circle', { class: 'mk', r: 0.9 }));
-        } else if (w.status === 'reference') {
-          g.append(svgEl('path', { class: 'mk-s', d: 'M0 -3.6 L3.2 2.2 H-3.2 Z' }));
-        } else if (w.status === 'abandoned') {
-          g.append(svgEl('path', { class: 'mk-s', d: 'M-3.5 0 H3.5 M0 -2.5 V2.5' }));
-        } else {
-          g.append(svgEl('circle', { class: 'mk', r: 1.9 }));
-        }
-        // Anchor title inward toward center (or centered above/below near middle) and wrap long titles so it never crosses the rim
-        const labelTxt = w.short || w.title;
-        const nearMid = Math.abs(p.x - CX) < 54 && labelTxt.length > 18;
-        const anc = nearMid ? 'middle' : (p.x <= CX ? 'start' : 'end');
-        const lx = anc === 'middle' ? 0 : (anc === 'start' ? 10 : -10);
-        const above = p.y > CY;
-        const ly = nearMid ? (above ? -14 : 20) : (p.y < CY - R * 0.72 ? 14 : p.y > CY + R * 0.72 ? -8 : 4.5);
-        const labEl = svgEl('text', { class: 'r-lab', x: lx, y: ly, 'text-anchor': anc });
-        if (labelTxt.length > 22 && labelTxt.includes(' ')) {
-          const mid = Math.floor(labelTxt.length / 2);
-          let split = labelTxt.lastIndexOf(' ', mid);
-          if (split < 6) split = labelTxt.indexOf(' ', mid);
-          if (split > 0) {
-            labEl.append(
-              svgEl('tspan', { x: lx, dy: nearMid && above ? '-14' : '-5' }, labelTxt.slice(0, split)),
-              svgEl('tspan', { x: lx, dy: '16' }, labelTxt.slice(split + 1))
-            );
-          } else {
-            labEl.textContent = labelTxt;
-          }
-        } else {
-          labEl.textContent = labelTxt;
-        }
-        g.append(labEl);
-        g.addEventListener('click', () => ctx.select(w.id));
-        g.addEventListener('dblclick', () => ctx.open(w.id));
-        rose.append(g);
-        stnMap[w.id] = g;
-      });
-
-      // Center compass dot
-      rose.append(
-        svgEl('circle', { class: 'r-rim', cx: CX, cy: CY, r: 4.5, fill: 'var(--leaf)' }),
-        svgEl('circle', { cx: CX, cy: CY, r: 1.3, fill: 'var(--ink)' })
-      );
-      roseWrap.append(rose);
-
-      // Right: List of the Library sounding table (manuscripts, then works)
-      const listWrap = document.createElement('div');
-      listWrap.className = 'fs-list-wrap';
-      const head = document.createElement('div');
-      head.className = 'fs-list-head';
-      head.innerHTML = '<span>Work</span><span>Author</span><span>Year</span><span>Progress</span>';
-      const body = document.createElement('div');
-      body.className = 'fs-list-body';
-
-      const rowMap = {};
-      const rowList = [];
-      allItems.forEach((w, idx) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'fs-row' + (w.isMs ? ' ms' : '') + (w.isMs && w.msIndex === mss.length - 1 ? ' ms-end' : '');
-        const pct = Math.round(clamp(w.progress != null ? w.progress : (w.status === 'finished' ? 1 : 0.35), 0.04, 1) * 100);
-        const yrRaw = String(w.yearLabel || '');
-        const yrShort = yrRaw.length <= 9 ? yrRaw : typeof w.year === 'number' ? (w.year < 0 ? -w.year + ' BC' : String(w.year)) : yrRaw.slice(0, 8);
-        btn.innerHTML =
-          `<span class="ft">${kit.esc(w.title)}</span>` +
-          `<span class="fa">${kit.esc(w.isMs ? 'Yours' : (w.author || ''))}</span>` +
-          `<span class="fy" title="${kit.esc(yrRaw)}">${kit.esc(yrShort)}</span>` +
-          `<span class="fs-surv" title="${pct}%"><span class="fs-bar"><i style="width:${pct}%"></i></span></span>`;
-        btn.title = w.title + (w.author ? ' — ' + w.author : '');
-        btn.onclick = () => ctx.select(w.id);
-        btn.ondblclick = () => ctx.open(w.id);
-        body.append(btn);
-        rowMap[w.id] = btn;
-        rowList.push(btn);
-      });
-
-      listWrap.append(head, body);
-      wrap.append(roseWrap, listWrap);
-      el.append(wrap);
-
-      function update(c) {
-        const selId = c.selected;
-        const matches = c.matches;
-        const selWork = A.get(selId);
-        const activeMotifs = new Set((selWork && selWork.motifs) || []);
-
-        // Highlight rhumb lines & rim motif labels matching the selected work's motifs
-        const litSectors = new Set();
-        activeMotifs.forEach(mid => {
-          if (mDeg[mid] != null) litSectors.add(Math.round(mDeg[mid] / 11.25) % 32);
-        });
-        rhumbLines.forEach((ln, k) => ln.classList.toggle('lit', litSectors.has(k)));
-        const litTexts = new Set();
-        activeMotifs.forEach(mid => { if (motifLabels[mid]) litTexts.add(motifLabels[mid]); });
-        for (const mid in motifLabels) motifLabels[mid].classList.toggle('lit', litTexts.has(motifLabels[mid]));
-
-        // Update bearing line & fix ring to selected station
-        brgGroup.innerHTML = '';
-        const sp = pos[selId];
-        if (sp) {
-          const [ex, ey] = polar(CX, CY, R, sp.deg);
-          brgGroup.append(
-            svgEl('line', { class: 'r-brg', x1: CX, y1: CY, x2: f1(ex), y2: f1(ey) }),
-            svgEl('circle', { class: 'r-fix', cx: f1(sp.x), cy: f1(sp.y), r: 7 })
-          );
-        }
-
-        // Update stations & list rows (selected always at full strength even when Find doesn't match)
-        for (const id in stnMap) {
-          const isOn = id === selId;
-          const isDim = !!(matches && !matches.has(id) && !isOn);
-          stnMap[id].classList.toggle('on', isOn);
-          stnMap[id].classList.toggle('dim', isDim);
-          if (isOn && stnMap[id].parentNode) stnMap[id].parentNode.append(stnMap[id]);
-        }
-        for (const id in rowMap) {
-          const isOn = id === selId;
-          const isDim = !!(matches && !matches.has(id) && !isOn);
-          rowMap[id].classList.toggle('on', isOn);
-          rowMap[id].classList.toggle('dim', isDim);
-        }
-        const activeRow = rowMap[selId];
-        if (activeRow) {
-          const top = activeRow.offsetTop;
-          const h = body.clientHeight;
-          if (top < body.scrollTop || top + activeRow.offsetHeight > body.scrollTop + h) {
-            const want = Math.max(0, top - h * 0.35);
-            // Snap scrollTop to a whole row so the first visible row is never half-cut
-            let snap = 0;
-            for (const row of rowList) {
-              if (row.offsetTop <= want) snap = row.offsetTop;
-              else break;
-            }
-            if (top + activeRow.offsetHeight > snap + h) {
-              for (const row of rowList) {
-                if (row.offsetTop >= top + activeRow.offsetHeight - h) { snap = row.offsetTop; break; }
-              }
-            }
-            body.scrollTop = snap;
-          }
-        }
-      }
-      el._update = update;
-      requestAnimationFrame(() => update(ctx));
     },
 
     // ── Ornament: Admiralty double neat line & outer-flank coastal washes ──

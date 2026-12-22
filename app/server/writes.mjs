@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -8,12 +9,14 @@ import {
   copyToTrash,
   moveToTrash,
   renameWithRetry,
+  annotationRevision,
   contentRevision,
   readJsonIfExists,
   slugify,
   todayIso,
   wordCount,
 } from './fs-atomic.mjs';
+import { getActiveArchiveIndex } from './archive.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -68,6 +71,25 @@ function conflictError(currentRevision, currentText, message = 'This chapter cha
   err.currentRevision = currentRevision;
   err.currentText = currentText;
   return err;
+}
+
+function annotationConflictError(currentObj, currentRev, message = 'This note changed since you opened it.') {
+  const err = httpError(409, message);
+  err.conflict = true;
+  err.currentRev = currentRev;
+  err.annotation = { ...currentObj, rev: currentRev };
+  return err;
+}
+
+async function trashAnnotationLine(archiveDir, workId, id, rawLine) {
+  const trashDir = safeResolve(archiveDir, '.trash');
+  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
+  const unique = crypto.randomBytes(4).toString('hex');
+  const safeWork = slugify(workId, 'work').slice(0, 40);
+  const safeId = slugify(id, 'note').slice(0, 32);
+  const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-notes__${safeWork}__${safeId}.jsonl`);
+  await atomicWriteFile(trashPath, `${rawLine}\n`, 'utf8');
+  return trashPath;
 }
 
 async function readTextIfExists(filePath) {
@@ -185,14 +207,23 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
     throw httpError(400, 'Invalid textId.');
   }
 
-  const booksDir = safeResolve(archiveDir, 'books');
-  const entries = await listDirEntries(booksDir);
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const workDirName = entry.name;
-    if (!isSafeIdSegment(workDirName)) continue;
-    const workDir = safeResolve(booksDir, workDirName);
+  // Fast path 1: check active SQLite index (O(1) lookup)
+  try {
+    const idx = getActiveArchiveIndex(archiveDir);
+    if (idx && !idx.closed && idx.db) {
+      const row = idx.db.prepare('SELECT work_id FROM texts WHERE id = ? LIMIT 1').get(textId);
+      if (row && typeof row.work_id === 'string' && isSafeIdSegment(row.work_id)) {
+        return row.work_id;
+      }
+    }
+  } catch {
+    // Fall through to disk lookup if index is unavailable
+  }
 
+  const booksDir = safeResolve(archiveDir, 'books');
+  const checkBookDir = async (workDirName) => {
+    if (!isSafeIdSegment(workDirName)) return null;
+    const workDir = safeResolve(booksDir, workDirName);
     const meta = await readJsonIfExists(safeResolve(workDir, 'meta.json'), null);
     if (meta) {
       const textLists = [meta.textIds, meta.anchorTexts];
@@ -202,8 +233,15 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
         }
       }
     }
-
     const textDir = safeResolve(workDir, 'text');
+    const numMatch = /-(\d+)$/.exec(textId);
+    if (numMatch) {
+      const guessFile = `${String(Number(numMatch[1])).padStart(3, '0')}.json`;
+      const guessJson = await readJsonIfExists(safeResolve(textDir, guessFile), null);
+      if (guessJson && guessJson.id === textId) {
+        return meta && isSafeIdSegment(meta.id) ? meta.id : workDirName;
+      }
+    }
     const textFiles = await listDirEntries(textDir);
     for (const tf of textFiles) {
       if (!tf.isFile() || !tf.name.endsWith('.json')) continue;
@@ -212,6 +250,30 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
         return meta && isSafeIdSegment(meta.id) ? meta.id : workDirName;
       }
     }
+    return null;
+  };
+
+  // Fast path 2: check direct candidate book folder from `t-<slug>-<n>` before scanning every book
+  const checkedDirs = new Set();
+  if (textId.startsWith('t-')) {
+    const noT = textId.slice(2);
+    const lastDash = noT.lastIndexOf('-');
+    const stem = lastDash > 0 ? noT.slice(0, lastDash) : noT;
+    for (const cand of [`w-${stem}`, stem]) {
+      if (!isSafeIdSegment(cand) || checkedDirs.has(cand)) continue;
+      checkedDirs.add(cand);
+      const found = await checkBookDir(cand);
+      if (found) return found;
+    }
+  }
+
+  const entries = await listDirEntries(booksDir);
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const workDirName = entry.name;
+    if (checkedDirs.has(workDirName)) continue;
+    const found = await checkBookDir(workDirName);
+    if (found) return found;
   }
 
   throw httpError(404, 'Text not found.');
@@ -279,8 +341,15 @@ async function findAnnotationFile(archiveDir, id) {
   return null;
 }
 
+// Notes that named themselves when they were sent, so that one whose answer was lost is not made twice.
+const madeNotes = new Map();
+const MADE_NOTES_KEPT = 1000;
+
 export async function createAnnotation(archiveDir, body) {
   assertObject(body);
+  const madeKey = typeof body.key === 'string' && body.key && body.key.length <= 128
+    ? `${path.resolve(archiveDir)}\n${body.key}`
+    : null;
 
   const textId = body.textId !== undefined && body.textId !== null && body.textId !== ''
     ? String(body.textId).trim()
@@ -297,6 +366,13 @@ export async function createAnnotation(archiveDir, body) {
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const already = madeKey && madeNotes.get(madeKey) ? await findAnnotationFile(archiveDir, madeNotes.get(madeKey)) : null;
+    if (already) {
+      const existing = already.items[already.index].obj;
+      const fallbackWork = path.basename(already.filePath, '.jsonl');
+      return { annotation: { ...existing, rev: annotationRevision(existing, fallbackWork) } };
+    }
+
     const workId = await resolveWorkIdForAnnotation(archiveDir, textId, body.workId);
 
     let target;
@@ -348,8 +424,12 @@ export async function createAnnotation(archiveDir, body) {
 
     existingLines.push(JSON.stringify(annotation));
     await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8');
+    if (madeKey) {
+      madeNotes.set(madeKey, id);
+      if (madeNotes.size > MADE_NOTES_KEPT) madeNotes.delete(madeNotes.keys().next().value);
+    }
 
-    return { annotation };
+    return { annotation: { ...annotation, rev: annotationRevision(annotation) } };
   });
 }
 
@@ -365,32 +445,20 @@ export async function updateAnnotation(archiveDir, id, body) {
     }
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
-    const found = await findAnnotationFile(archiveDir, id);
-    if (!found) {
-      throw httpError(404, 'Annotation not found.');
+  const rawExpected =
+    body.rev !== undefined
+      ? body.rev
+      : body.expectedRev !== undefined
+        ? body.expectedRev
+        : body.baseRevision;
+  let checkRev = false;
+  let expectedRev = null;
+  if (rawExpected !== undefined) {
+    if (typeof rawExpected !== 'string' || !rawExpected.trim()) {
+      throw httpError(400, 'Annotation revision must be a non-empty string.');
     }
-
-    const { filePath, items, index } = found;
-    const updated = { ...items[index].obj };
-    if (body.note !== undefined) {
-      updated.note = body.note === null ? '' : String(body.note);
-    }
-    if (body.kind !== undefined) {
-      updated.kind = body.kind;
-    }
-
-    items[index] = { raw: JSON.stringify(updated), obj: updated };
-    const output = items.map((x) => x.raw).join('\n') + '\n';
-    await atomicWriteFile(filePath, output, 'utf8');
-
-    return { annotation: updated };
-  });
-}
-
-export async function deleteAnnotation(archiveDir, id) {
-  if (typeof id !== 'string' || !/^a-[a-z0-9-]+$/i.test(id)) {
-    throw httpError(400, 'Invalid annotation id.');
+    checkRev = true;
+    expectedRev = rawExpected.trim();
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
@@ -400,13 +468,100 @@ export async function deleteAnnotation(archiveDir, id) {
     }
 
     const { filePath, items, index } = found;
+    const workKey = path.basename(filePath, '.jsonl');
+    const current = items[index].obj;
+    const currentRev = annotationRevision(current, workKey);
+    if (checkRev && expectedRev !== currentRev) {
+      throw annotationConflictError(current, currentRev);
+    }
+
+    const updated = { ...current };
+    delete updated.rev;
+    if (body.note !== undefined) {
+      updated.note = body.note === null ? '' : String(body.note);
+    }
+    if (body.kind !== undefined) {
+      updated.kind = body.kind;
+    }
+
+    const nextRaw = JSON.stringify(updated);
+    const prevRaw = items[index].raw;
+    let trashBackupPath = null;
+    if (!checkRev && nextRaw !== prevRaw) {
+      trashBackupPath = await trashAnnotationLine(archiveDir, workKey, id, prevRaw);
+    }
+
+    items[index] = { raw: nextRaw, obj: updated };
+    const output = items.map((x) => x.raw).join('\n') + '\n';
+    try {
+      await atomicWriteFile(filePath, output, 'utf8');
+    } catch (writeErr) {
+      await safeUnlink(trashBackupPath);
+      throw writeErr;
+    }
+
+    return { annotation: { ...updated, rev: annotationRevision(updated, workKey) } };
+  });
+}
+
+export async function deleteAnnotation(archiveDir, id, opts = {}) {
+  if (typeof id !== 'string' || !/^a-[a-z0-9-]+$/i.test(id)) {
+    throw httpError(400, 'Invalid annotation id.');
+  }
+
+  const rawExpected =
+    opts && typeof opts === 'object'
+      ? (opts.rev !== undefined
+          ? opts.rev
+          : opts.expectedRev !== undefined
+            ? opts.expectedRev
+            : opts.baseRevision)
+      : undefined;
+  let checkRev = false;
+  let expectedRev = null;
+  if (rawExpected !== undefined) {
+    if (typeof rawExpected !== 'string' || !rawExpected.trim()) {
+      throw httpError(400, 'Annotation revision must be a non-empty string.');
+    }
+    checkRev = true;
+    expectedRev = rawExpected.trim();
+  }
+
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const found = await findAnnotationFile(archiveDir, id);
+    if (!found) {
+      throw httpError(404, 'Annotation not found.');
+    }
+
+    const { filePath, items, index } = found;
+    const workKey = path.basename(filePath, '.jsonl');
+    const current = items[index].obj;
+    const currentRev = annotationRevision(current, workKey);
+    if (checkRev && expectedRev !== currentRev) {
+      throw annotationConflictError(current, currentRev);
+    }
+
+    const removedRaw = items[index].raw;
     items.splice(index, 1);
+    // The next note may be given this id.
+    const here = `${path.resolve(archiveDir)}\n`;
+    for (const [key, made] of madeNotes) if (made === id && key.startsWith(here)) madeNotes.delete(key);
 
     if (items.length === 0) {
       await moveToTrash(archiveDir, filePath);
     } else {
+      let trashBackupPath = null;
+      if (!checkRev) {
+        const workKey = path.basename(filePath, '.jsonl');
+        trashBackupPath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw);
+      }
       const output = items.map((x) => x.raw).join('\n') + '\n';
-      await atomicWriteFile(filePath, output, 'utf8');
+      try {
+        await atomicWriteFile(filePath, output, 'utf8');
+      } catch (writeErr) {
+        await safeUnlink(trashBackupPath);
+        throw writeErr;
+      }
     }
 
     return { ok: true };

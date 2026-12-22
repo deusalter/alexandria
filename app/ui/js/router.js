@@ -36,7 +36,7 @@ export function bookName(id) {
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
-  if (!p) return { settings: 'Settings', export: 'Export', 'bring-in': 'Your draft' }[r.surface] || 'Library';
+  if (!p) return { settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side' }[r.surface] || 'Library';
   let what = '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
@@ -101,6 +101,12 @@ export function back() {
   history.back();
 }
 
+/** Goes back to where you were at an address, as you left it; or there, if you never were. */
+export function backTo(hash) {
+  for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) return history.go(i - trail.at);
+  return go(hash);
+}
+
 // Browser back and forward, a link in the page, or an address typed by hand: all land here.
 function onBrowserMove() {
   const st = history.state, here = location.hash || '#library';
@@ -121,7 +127,7 @@ function onBrowserMove() {
 /** An address you come back to: where you had read to, not the note or passage you first came for. */
 function whereYouWere(hash) {
   const r = parse(hash);
-  if (!r.query.has('at') || (store.get('scroll.' + r.arg, null) == null && store.get('last.reader', null) !== r.arg)) return hash;
+  if (!r.query.has('at') || (store.get('scroll.' + r.arg, null) == null && !store.hasPlace(r.arg))) return hash;
   r.query.delete('at');
   return '#' + r.surface + '/' + r.arg + (r.query.size ? '?' + r.query : '');
 }
@@ -198,6 +204,7 @@ export function hrefFor(id) {
     case 'discovery': return '#discovery/' + id;
     case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return '#agent-memory/' + x.agent + '/' + id;
     case 'summons': return x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
-    default: return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
+    default: if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
+      return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
   }
 }

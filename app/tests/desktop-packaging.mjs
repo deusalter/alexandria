@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright-core';
+import { resolveStarterLibraryPath } from '../server/starters.mjs';
 import { createRunner } from './ui-harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -58,8 +60,9 @@ await runner.check('packaging: NSIS installer.nsh protects user files, refuses a
   assert.match(nsh, /customUnInstall/);
   assert.match(nsh, /customRemoveFiles/);
   assert.ok(!/RMDir\s+\/r\s+"?\$INSTDIR"?\s*$/im.test(nsh), 'Must never run recursive RMDir /r on $INSTDIR');
-  assert.match(nsh, /CheckSafeInstallDir/);
+  assert.match(nsh, /CheckSafeTargetDir/);
   assert.match(nsh, /\.onVerifyInstDir/);
+  assert.match(nsh, /alexandria-updater/);
   assert.match(nsh, /electron_wer\.dll/);
   assert.match(nsh, /book\.ico/);
 
@@ -132,6 +135,205 @@ await runner.check('packaging: RELEASE.md covers unsigned warnings, signing secr
   assert.match(doc, /update-config\.json/);
   assert.ok(!/C:\\Users\\[^\\]+/i.test(doc), 'RELEASE.md must never contain a personal home-folder path');
 });
+
+await runner.check('packaging: starters.mjs resolves starter-library in packaged resources/ when excluded from app.asar', async () => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-starters-path-'));
+  try {
+    const fakeResources = path.join(tmp, 'resources');
+    const packagedStarter = path.join(fakeResources, 'starter-library');
+    await fsp.mkdir(packagedStarter, { recursive: true });
+    await fsp.writeFile(path.join(packagedStarter, 'library.json'), '{}', 'utf8');
+
+    // Packaged layout: app.asar has NO starter-library/, resources/starter-library/ exists.
+    const missingAsarDir = path.join(tmp, 'resources', 'app.asar', 'starter-library');
+    const resolved = resolveStarterLibraryPath({
+      envDir: '',
+      resourcesPath: fakeResources,
+      devDir: missingAsarDir,
+    });
+    assert.equal(resolved, packagedStarter);
+
+    // Development fallback when resourcesPath has no starter-library.
+    const devFallback = resolveStarterLibraryPath({
+      envDir: '',
+      resourcesPath: path.join(tmp, 'no-resources'),
+      devDir: path.join(APP_DIR, 'starter-library'),
+    });
+    assert.equal(devFallback, path.join(APP_DIR, 'starter-library'));
+  } finally {
+    await fsp.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+function hasElectronAndAsar() {
+  if (process.env.ELECTRON_SKIP_BINARY_DOWNLOAD === '1') return false;
+  if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return false;
+  try {
+    const binPath = require('electron');
+    require.resolve('@electron/asar');
+    return typeof binPath === 'string' && fs.existsSync(binPath);
+  } catch {
+    return false;
+  }
+}
+
+async function collectRuntimePackages(appDir) {
+  const pkg = JSON.parse(await fsp.readFile(path.join(appDir, 'package.json'), 'utf8'));
+  const queue = Object.keys(pkg.dependencies || {});
+  const seen = new Set();
+  while (queue.length) {
+    const name = queue.shift();
+    if (!name || seen.has(name)) continue;
+    const modDir = path.join(appDir, 'node_modules', ...name.split('/'));
+    if (!fs.existsSync(modDir)) continue;
+    seen.add(name);
+    const modPkgPath = path.join(modDir, 'package.json');
+    if (fs.existsSync(modPkgPath)) {
+      const modPkg = JSON.parse(await fsp.readFile(modPkgPath, 'utf8'));
+      for (const dep of Object.keys(modPkg.dependencies || {})) {
+        if (!seen.has(dep)) queue.push(dep);
+      }
+      for (const dep of Object.keys(modPkg.optionalDependencies || {})) {
+        if (!seen.has(dep)) queue.push(dep);
+      }
+    }
+  }
+  return [...seen];
+}
+
+async function buildTempPackagedApp(stageRoot) {
+  const { createPackage } = require('@electron/asar');
+  const electronDist = path.dirname(require('electron'));
+  const appOut = path.join(stageRoot, 'app-out');
+  const resourcesDir = path.join(appOut, 'resources');
+  const asarSrc = path.join(stageRoot, 'asar-src');
+
+  await fsp.mkdir(resourcesDir, { recursive: true });
+  await fsp.mkdir(asarSrc, { recursive: true });
+
+  // Copy Electron runtime files (keep only en-US locale for speed and parity with after-pack.cjs).
+  const distEntries = await fsp.readdir(electronDist, { withFileTypes: true });
+  for (const entry of distEntries) {
+    if (entry.name === 'resources') continue;
+    if (entry.name === 'locales') {
+      await fsp.mkdir(path.join(appOut, 'locales'), { recursive: true });
+      const enUs = path.join(electronDist, 'locales', 'en-US.pak');
+      if (fs.existsSync(enUs)) {
+        await fsp.copyFile(enUs, path.join(appOut, 'locales', 'en-US.pak'));
+      }
+      continue;
+    }
+    await fsp.cp(path.join(electronDist, entry.name), path.join(appOut, entry.name), { recursive: true });
+  }
+
+  // Place starter-library in resources/ (outside app.asar), matching electron-builder extraResources.
+  await fsp.cp(path.join(APP_DIR, 'starter-library'), path.join(resourcesDir, 'starter-library'), { recursive: true });
+
+  // Stage app.asar contents without starter-library/ or devDependencies.
+  await fsp.copyFile(path.join(APP_DIR, 'package.json'), path.join(asarSrc, 'package.json'));
+  for (const dir of ['desktop', 'server', 'ui']) {
+    await fsp.cp(path.join(APP_DIR, dir), path.join(asarSrc, dir), { recursive: true });
+  }
+  const runtimePkgs = await collectRuntimePackages(APP_DIR);
+  for (const name of runtimePkgs) {
+    const srcMod = path.join(APP_DIR, 'node_modules', ...name.split('/'));
+    const dstMod = path.join(asarSrc, 'node_modules', ...name.split('/'));
+    await fsp.mkdir(path.dirname(dstMod), { recursive: true });
+    await fsp.cp(srcMod, dstMod, { recursive: true });
+  }
+
+  await createPackage(asarSrc, path.join(resourcesDir, 'app.asar'));
+  await fsp.rm(asarSrc, { recursive: true, force: true });
+
+  const exeName = process.platform === 'win32' ? 'electron.exe' : path.basename(require('electron'));
+  return { appOut, exePath: path.join(appOut, exeName), resourcesDir };
+}
+
+if (hasElectronAndAsar() && process.platform === 'win32') {
+  await runner.check('packaging live: app.asar + resources/starter-library first start opens a classic from the shelf', async () => {
+    const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-pkg-live-'));
+    let appInst = null;
+    try {
+      const { exePath, appOut } = await buildTempPackagedApp(tmpRoot);
+      const udDir = path.join(tmpRoot, 'ud');
+      const archiveDir = path.join(tmpRoot, 'empty-archive');
+      const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' };
+      delete env.ELECTRON_RUN_AS_NODE;
+      delete env.ALEXANDRIA_ARCHIVE;
+      delete env.ALEXANDRIA_STARTER_LIBRARY;
+
+      appInst = await electron.launch({
+        executablePath: exePath,
+        args: ['--user-data-dir', udDir],
+        cwd: appOut,
+        env,
+        timeout: 60000,
+      });
+
+      const setupPage = await appInst.firstWindow({ timeout: 45000 });
+      await setupPage.locator('#path-input').waitFor({ state: 'visible', timeout: 30000 });
+      await setupPage.fill('#path-input', archiveDir);
+      await setupPage.waitForFunction(
+        () => document.getElementById('open-btn') && !document.getElementById('open-btn').disabled,
+        null,
+        { timeout: 20000 }
+      );
+
+      const mainWinPromise = appInst.waitForEvent('window', { timeout: 45000 });
+      await setupPage.click('#open-btn');
+      const mainPage = await mainWinPromise;
+
+      const failedHttp = [];
+      const pageErrors = [];
+      mainPage.on('response', (res) => {
+        if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+      });
+      mainPage.on('pageerror', (err) => pageErrors.push(err.message));
+
+      await mainPage.waitForFunction(
+        () => Boolean(window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.live),
+        null,
+        { timeout: 45000, polling: 25 }
+      );
+
+      // Empty Library opens on Ten classics loaded from resources/starter-library/.
+      const actBtn = mainPage.locator('.lib-act');
+      await actBtn.waitFor({ state: 'visible', timeout: 25000 });
+      assert.equal((await actBtn.textContent()).trim(), 'Add');
+      await actBtn.click();
+
+      // Wait until the chosen classic is added and the button changes to Read.
+      await mainPage.waitForFunction(
+        () => {
+          const btn = document.querySelector('.lib-act');
+          return btn && btn.textContent.trim() === 'Read' && Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.length >= 1;
+        },
+        null,
+        { timeout: 45000, polling: 50 }
+      );
+
+      // Click Read and confirm the book opens in the Reader with real text.
+      await actBtn.click();
+      await mainPage.waitForFunction(
+        () => {
+          if (document.documentElement.getAttribute('data-surface') !== 'reader') return false;
+          const main = document.getElementById('main');
+          return Boolean(main && main.innerText.trim().length > 100);
+        },
+        null,
+        { timeout: 30000, polling: 50 }
+      );
+
+      assert.deepEqual(failedHttp, [], `Unexpected HTTP errors in packaged app: ${failedHttp.join(', ')}`);
+      assert.deepEqual(pageErrors, [], `Unexpected page errors in packaged app: ${pageErrors.join('; ')}`);
+      await appInst.close();
+      appInst = null;
+    } finally {
+      if (appInst) await appInst.close().catch(() => {});
+      await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+}
 
 const failed = runner.finish();
 process.exit(failed ? 1 : 0);

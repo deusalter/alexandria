@@ -31,6 +31,9 @@ import {
   listObsidianReports,
   stopObsidianImport,
   getObsidianImportProgress,
+  registerPendingObsidianImport,
+  releasePendingObsidianImport,
+  recordObsidianImportFailure,
 } from '../notes/obsidian.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
@@ -107,11 +110,34 @@ export const routes = [
       if (typeof body.path !== 'string' || !body.path.trim()) {
         throw httpError(400, 'Note path is required.');
       }
-      const note = await saveNote(archiveDir, body.path, body.content, {
-        expectedMtimeMs: body.expectedMtimeMs ?? null,
-        allowEncodingConversion: Boolean(body.allowEncodingConversion),
-      });
-      sendJson(res, 200, { note });
+      const expectedRev =
+        body.expectedRev !== undefined
+          ? body.expectedRev
+          : body.baseRevision !== undefined
+            ? body.baseRevision
+            : body.rev !== undefined
+              ? body.rev
+              : null;
+      try {
+        const note = await saveNote(archiveDir, body.path, body.content, {
+          expectedRev,
+          expectedMtimeMs: body.expectedMtimeMs ?? null,
+          allowEncodingConversion: Boolean(body.allowEncodingConversion),
+        });
+        sendJson(res, 200, { note });
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.conflict) {
+          sendJson(res, 409, {
+            error: err.message || 'This note changed on disk since you opened it.',
+            conflict: true,
+            currentRev: err.currentRev ?? null,
+            currentContent: err.currentContent ?? null,
+            diskMtimeMs: err.diskMtimeMs ?? null,
+          });
+          return;
+        }
+        throw err;
+      }
     },
   },
 
@@ -353,11 +379,20 @@ export const routes = [
     async handler(req, res, { archiveDir, query, readJsonBody, httpError, sendJson }) {
       const body = await readJsonBody(req);
       if (typeof body.vaultPath !== 'string' || !body.vaultPath.trim()) {
-        throw httpError(400, 'Vault path is required.');
+        const err = httpError(400, 'Vault path is required.');
+        recordObsidianImportFailure(archiveDir, err, '');
+        throw err;
       }
       const folders = body.folders ?? [];
-      await validateObsidianVaultPath(archiveDir, body.vaultPath);
-      validateFolderChoices(folders);
+      const runToken = registerPendingObsidianImport(archiveDir);
+      try {
+        await validateObsidianVaultPath(archiveDir, body.vaultPath);
+        validateFolderChoices(folders);
+      } catch (err) {
+        releasePendingObsidianImport(archiveDir, runToken);
+        recordObsidianImportFailure(archiveDir, err, body.vaultPath);
+        throw err;
+      }
 
       const accept = String(req.headers.accept || '').toLowerCase();
       const wantsStream = accept.includes('text/event-stream') || parseBoolParam(query.get('stream'), false);
@@ -366,6 +401,7 @@ export const routes = [
         const report = await importObsidianVault(archiveDir, {
           vaultPath: body.vaultPath,
           folders,
+          _runToken: runToken,
         });
         sendJson(res, 200, { report });
         return;
@@ -395,6 +431,7 @@ export const routes = [
           vaultPath: body.vaultPath,
           folders,
           onProgress: (progress) => sendSse('progress', progress),
+          _runToken: runToken,
         });
         sendSse('done', { report });
       } catch (err) {

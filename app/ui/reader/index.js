@@ -20,7 +20,7 @@ export function mount(host, route, ctx) {
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
   if (!book) { ctx.empty(host); return { destroy() { host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
   const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id, leaf: 'leaf.' + book.work.id, original: 'original.' + book.work.id };
-  let type = fit(store.get('type', {})), at = null, trail = [], dead = false, sheetKept = 0, named = null;
+  let type = fit(store.get('type', {})), at = null, trail = [], dead = false, sheetKept = 0, named = null, asked = null;
 
   // ---- the parts ----
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
@@ -62,7 +62,10 @@ export function mount(host, route, ctx) {
     if (trail.length) place.replaceChildren(h('button', { type: 'button', class: 'way-back', title: 'Alt with the left arrow', onclick: back }, 'Back to ' + (trail.at(-1).textId === trail.at(-1).to ? 'where you were' : book.chapter(trail.at(-1).textId).label || book.chapter(trail.at(-1).textId).title)));
     else place.replaceChildren(...(name ? [h('span', { class: 'read-name' }, name)] : []), h('span', { class: 'read-n' }, where));
     const m = here(); buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(!!m)); ribbon.hidden = !m;
-    keep(); clearTimeout(sheetKept); const address = () => { if (!dead) ctx.replace?.('#reader/' + (named = at.textId), { state: { block: at.block, at: at.at } }); };
+    keep(); clearTimeout(sheetKept);
+    // The address you came by stays while its chapter is on its way; one that names a passage, until you read on.
+    if (asked && (asked.coming || (asked.passage === at.textId && !at.read))) return; asked = null;
+    const address = () => { if (!dead) ctx.replace?.('#reader/' + (named = at.textId), { state: { block: at.block, at: at.at } }); };
     if (named !== at.textId) address(); else sheetKept = setTimeout(address, 250);   // the chapter at once, the words when you rest
   }
   const keep = () => store.set(KEY.place, { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 });   // at once: the window may close
@@ -148,7 +151,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('pointermove', onMove, { passive: true });
 
   // ---- keys ----
-  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), m: () => { if (notes.held) return; const s = notes.current(); if (s) notes.mark(s); }, n: () => notes.note(notes.current() || sentence()), a: () => notes.ask(notes.current() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
+  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), m: () => { if (notes.held) return; const s = notes.current(); if (s) notes.mark(s); }, n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }); };
   function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
   // True when the key was the Reader's.
@@ -156,7 +159,7 @@ export function mount(host, route, ctx) {
   function keys(e, done) {
     if (dead || e.defaultPrevented || ctx.over?.(e)) return;
     const k = e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) { if (low === 'f') { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); } return; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) { if (low === 'f' && !scan) { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); } return; }
     if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
     if (e.altKey && k === 'ArrowLeft' && trail.length) { done(); back(); return; }
     if (typing && !(e.altKey && letters[low])) return;
@@ -179,25 +182,26 @@ export function mount(host, route, ctx) {
   const ro = new ResizeObserver(() => { paint(); panel.resize(); original?.resize(); }); ro.observe(root);
 
   // ---- opening it ----
-  async function show(r) {
-    named = r.arg;   // the address you came by says it already
+  async function show(r, again = () => show(r)) {
+    named = r.arg; const mine = asked = { coming: true, passage: null };   // the address you came by says it already
     const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null;
-    if (id && q) { const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q);   // a mark made just now is not in the index yet
+    if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q);   // a mark made just now is not in the index yet
        p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: 0, flash: q }; }
     else if (id && st?.block) p = { textId: id, block: st.block, at: st.at || 0 };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = kept;
     p ||= { textId: id || book.chapters[0].id };
     let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
-    const there = await go(p, () => show(r)); coming?.remove(); if (!there || dead) return;
+    const there = await go(p, again); coming?.remove(); if (dead) return false;
+    mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (now) { at = now; tellPlace(); } if (!there) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (b?.kind === 'pdf-page') original.go(b.page); }
     if (p.flash) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
-    wake();
+    wake(); return true;
   }
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
 
   return {
     ready, flow, notes, key, work: book.work.id,
-    show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); leave(r.arg); show(r); } return true; },
+    show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); tellPlace(); paint(); if (flow.active) ctx.opened?.(flow.active); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },

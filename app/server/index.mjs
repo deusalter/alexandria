@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { serveStatic } from './static.mjs';
 import {
+  cancelDeferredTempCleanup,
   ensureArchiveLayout,
   retainArchiveIndex,
   releaseArchiveIndex,
@@ -12,6 +13,7 @@ import {
   endArchiveMutation,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
+import { closeNoteIndex } from './notes/index-db.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
@@ -299,6 +301,7 @@ export async function startServer({
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     closeEventStreams(resolvedArchiveDir);
+    closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
   };
 
@@ -332,12 +335,14 @@ export async function startServer({
 
   const close = () =>
     new Promise((resolve, reject) => {
+      cancelDeferredTempCleanup(resolvedArchiveDir);
       closeEventStreams(resolvedArchiveDir);
       server.close(async (err) => {
         try {
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
+          await archiveIndex.stopColdWorker().catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
         } finally {
           releaseIndexOnce();

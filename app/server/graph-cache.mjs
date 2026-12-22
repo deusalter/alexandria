@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { naturalSort, splitParagraphs } from './index-db.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import {
   STOP_WORDS,
@@ -13,12 +14,15 @@ import {
 
 const TERMS_BATCH_SIZE = 48;
 const LARGE_ARCHIVE_THRESHOLD = 2000;
-const LARGE_SAMPLE_PER_WORK = 12;
-const LARGE_MAX_TERMS_PER_CHAPTER = 60;
-const GRAPH_CACHE_VERSION = 6;
+const LARGE_SAMPLE_PER_WORK = 5;
+const LARGE_MAX_TERMS_PER_CHAPTER = 50;
+const MAX_NOTE_TERM_DOCS = 800;
+const MAX_LINKS_PER_NOTE_TERM = 3;
+const GRAPH_CACHE_VERSION = 8;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
+const NOTE_OPENING_CHARS = 300;
 
 function yieldEventLoop() {
   return new Promise((resolve) => setImmediate(resolve));
@@ -198,22 +202,37 @@ async function syncGraphTerms(idx) {
       : null;
 
     if (isLarge) {
-      // Fast SQLite batch extraction from search_docs.content with event-loop yields between chunks
-      const CHUNK = 150;
+      // Async disk batch extraction for sampled chapters with event-loop yields between chunks
+      // (book chapter full text lives on disk rather than duplicated in search_docs.content).
+      const CHUNK = 48;
       for (let i = 0; i < toExtract.length; i += CHUNK) {
         const slice = toExtract.slice(i, i + CHUNK);
-        const ph = slice.map(() => '?').join(',');
-        const refKeys = slice.map((t) => `text-file:${t.dir_name}/${t.file_name}`);
-        const docRows = idx.db
-          .prepare(`SELECT text_id, content FROM search_docs WHERE ref_key IN (${ph})`)
-          .all(...refKeys);
-        const contentById = new Map(docRows.map((d) => [d.text_id, d.content]));
-
-        const computed = [];
-        for (const t of slice) {
-          const content = contentById.get(t.text_id) || '';
-          computed.push([t, extractTermsFromPlainText(content, LARGE_MAX_TERMS_PER_CHAPTER)]);
-        }
+        const computed = await Promise.all(
+          slice.map(async (t) => {
+            const filePath = path.join(idx.archiveDir, 'books', t.dir_name, 'text', t.file_name);
+            let content = '';
+            try {
+              const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+              const parts = [];
+              if (Array.isArray(raw && raw.blocks)) {
+                for (const b of raw.blocks) {
+                  if (!b || typeof b !== 'object') continue;
+                  if (typeof b.text === 'string' && b.text) parts.push(b.text);
+                  else if (Array.isArray(b.lines)) {
+                    for (const l of b.lines) {
+                      if (typeof l === 'string') parts.push(l);
+                      else if (l && typeof l.text === 'string') parts.push(l.text);
+                    }
+                  }
+                }
+              }
+              content = parts.join('\n');
+            } catch {
+              content = '';
+            }
+            return [t, extractTermsFromPlainText(content, LARGE_MAX_TERMS_PER_CHAPTER)];
+          })
+        );
 
         if (persistActive) {
           try {
@@ -416,35 +435,69 @@ function computeRelationsFromDb(idx, works, texts, syncInfo) {
     }
   });
 
-  const pairAcc = new Map();
-  for (const [w, list] of inv) {
+  // Two-pass pair accumulation: count co-occurring terms with primitive SMIs first,
+  // and allocate full accumulator objects ONLY for pairs sharing >= 3 distinctive words
+  // (avoids hundreds of thousands of short-lived objects/arrays/Maps and cuts peak RAM by ~80 MB).
+  const pairCounts = new Map();
+  for (const list of inv.values()) {
     if (list.length > maxPosting) continue;
     for (let i = 0; i < list.length; i++) {
-      const [aIdx, aVal, idf, aBlk] = list[i];
+      const aIdx = list[i][0];
       const aWi = textWorkIdx[aIdx];
       for (let j = i + 1; j < list.length; j++) {
-        const [bIdx, bVal, , bBlk] = list[j];
-        const bWi = textWorkIdx[bIdx];
-        if (aWi === bWi) continue;
+        const bIdx = list[j][0];
+        if (aWi === textWorkIdx[bIdx]) continue;
         const lo = aIdx < bIdx ? aIdx : bIdx;
         const hi = aIdx < bIdx ? bIdx : aIdx;
-        const loBlk = aIdx < bIdx ? aBlk : bBlk;
-        const hiBlk = aIdx < bIdx ? bBlk : aBlk;
         const key = lo * T + hi;
-        let acc = pairAcc.get(key);
-        if (!acc) {
-          acc = { lo, hi, dot: 0, idfSum: 0, words: [], loBlocks: new Map(), hiBlocks: new Map() };
-          pairAcc.set(key, acc);
-        }
-        const contrib = aVal * bVal;
-        acc.dot += contrib;
-        acc.idfSum += idf;
-        acc.words.push([w, contrib]);
-        if (loBlk) acc.loBlocks.set(loBlk, (acc.loBlocks.get(loBlk) || 0) + contrib);
-        if (hiBlk) acc.hiBlocks.set(hiBlk, (acc.hiBlocks.get(hiBlk) || 0) + contrib);
+        pairCounts.set(key, (pairCounts.get(key) || 0) + 1);
       }
     }
   }
+
+  const pairAcc = new Map();
+  for (const [key, cnt] of pairCounts) {
+    if (cnt >= 3) {
+      const hi = key % T;
+      const lo = (key - hi) / T;
+      pairAcc.set(key, { lo, hi, dot: 0, idfSum: 0, words: [], loBlocks: null, hiBlocks: null });
+    }
+  }
+  pairCounts.clear();
+
+  if (pairAcc.size > 0) {
+    for (const [w, list] of inv) {
+      if (list.length > maxPosting) continue;
+      for (let i = 0; i < list.length; i++) {
+        const [aIdx, aVal, idf, aBlk] = list[i];
+        const aWi = textWorkIdx[aIdx];
+        for (let j = i + 1; j < list.length; j++) {
+          const [bIdx, bVal, , bBlk] = list[j];
+          if (aWi === textWorkIdx[bIdx]) continue;
+          const lo = aIdx < bIdx ? aIdx : bIdx;
+          const hi = aIdx < bIdx ? bIdx : aIdx;
+          const key = lo * T + hi;
+          const acc = pairAcc.get(key);
+          if (!acc) continue;
+          const contrib = aVal * bVal;
+          acc.dot += contrib;
+          acc.idfSum += idf;
+          acc.words.push([w, contrib]);
+          const loBlk = aIdx < bIdx ? aBlk : bBlk;
+          const hiBlk = aIdx < bIdx ? bBlk : aBlk;
+          if (loBlk) {
+            if (!acc.loBlocks) acc.loBlocks = new Map();
+            acc.loBlocks.set(loBlk, (acc.loBlocks.get(loBlk) || 0) + contrib);
+          }
+          if (hiBlk) {
+            if (!acc.hiBlocks) acc.hiBlocks = new Map();
+            acc.hiBlocks.set(hiBlk, (acc.hiBlocks.get(hiBlk) || 0) + contrib);
+          }
+        }
+      }
+    }
+  }
+  inv.clear();
 
   const minDot = W === 2 ? 0.045 : 0.055;
   const candidates = [];
@@ -457,6 +510,7 @@ function computeRelationsFromDb(idx, works, texts, syncInfo) {
   candidates.sort((a, b) => b.dot - a.dot || a.lo - b.lo || a.hi - b.hi);
 
   const pickBestBlock = (scoreMap) => {
+    if (!scoreMap) return '';
     let bestId = '';
     let bestVal = -1;
     for (const [id, val] of scoreMap) {
@@ -553,7 +607,348 @@ function writeCachedJson(idx, cacheKey, revision, value) {
   }
 }
 
-function buildMinimalCorpusForGraph(archiveData) {
+function loadLinkedNotesForGraph(idx) {
+  let noteRows = [];
+  let linkRows = [];
+  try {
+    noteRows = idx.db
+      .prepare('SELECT id, rel_path, folder, title, created, updated, mtime_ms FROM linked_notes ORDER BY rel_path ASC')
+      .all();
+    linkRows = idx.db
+      .prepare("SELECT src_id, target_id, line, alias, kind FROM note_links WHERE status = 'resolved' AND target_id IS NOT NULL")
+      .all();
+  } catch {
+    return { linkedNotes: [], noteLinks: [] };
+  }
+  const linkedNotes = noteRows.map((r) => ({
+    id: r.id,
+    relPath: r.rel_path,
+    folder: r.folder || '',
+    title: r.title || r.rel_path,
+    created: r.created || '',
+    updated: r.updated || '',
+    mtimeMs: Number(r.mtime_ms) || 0,
+  }));
+  const noteLinks = linkRows.map((r) => ({
+    srcId: r.src_id,
+    targetId: r.target_id,
+    line: Number(r.line) || 1,
+    alias: r.alias || null,
+    kind: r.kind || 'wikilink',
+  }));
+  return { linkedNotes, noteLinks };
+}
+
+function rankLinkedNotesForGraph(linkedNotes, noteLinks) {
+  const deg = new Map();
+  for (let i = 0; i < noteLinks.length; i++) {
+    const l = noteLinks[i];
+    if (!l || !l.srcId || !l.targetId || l.srcId === l.targetId) continue;
+    deg.set(l.srcId, (deg.get(l.srcId) || 0) + 1);
+    deg.set(l.targetId, (deg.get(l.targetId) || 0) + 1);
+  }
+  const recency = (n) => {
+    if (n.mtimeMs > 0) return n.mtimeMs;
+    if (n.updated) {
+      const t = Date.parse(n.updated);
+      if (Number.isFinite(t)) return t;
+    }
+    return 0;
+  };
+  return linkedNotes.slice().sort(
+    (a, b) =>
+      (deg.get(b.id) || 0) - (deg.get(a.id) || 0) ||
+      recency(b) - recency(a) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
+}
+
+/**
+ * Compute shared distinctive rare-term ties between linked notes and book chapters / manuscript drafts.
+ * Reads at most `MAX_NOTE_TERM_DOCS` top notes (most-linked, most-recent) via the unique `ref_key` index
+ * so even 500 books + 5,000 notes stays well under 2 seconds on a cold first build.
+ */
+async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscripts, termSync) {
+  if (!linkedNotes.length) return [];
+  const rankedNotes = rankLinkedNotesForGraph(linkedNotes, noteLinks);
+  const sampleNotes = rankedNotes.slice(0, MAX_NOTE_TERM_DOCS);
+
+  // 1. Build target rare-term inverted index over sampled book chapters + manuscript chapters
+  const targetIds = [];
+  const targetTerms = []; // parallel array of [word, count] lists
+
+  const textIdSet = new Set(texts.map((t) => t.id));
+  if (termSync && termSync.canPersist) {
+    const stmt = idx.db.prepare('SELECT text_id, terms_json FROM graph_terms');
+    for (const row of stmt.iterate()) {
+      if (!textIdSet.has(row.text_id)) continue;
+      let list;
+      try { list = JSON.parse(row.terms_json); } catch { continue; }
+      if (list && list.length > 0) {
+        targetIds.push(row.text_id);
+        targetTerms.push(list);
+      }
+    }
+  } else if (termSync && termSync.inMemTerms) {
+    for (const [textId, list] of termSync.inMemTerms) {
+      if (!textIdSet.has(textId) || !list || list.length === 0) continue;
+      targetIds.push(textId);
+      targetTerms.push(list);
+    }
+  }
+
+  for (const ms of manuscripts || []) {
+    for (const ch of ms.chapters || []) {
+      if (!ch || !ch.id) continue;
+      const body = typeof ch.rawText === 'string'
+        ? ch.rawText
+        : (Array.isArray(ch.text) ? ch.text.join('\n\n') : (Array.isArray(ch.opening) ? ch.opening.join('\n\n') : ''));
+      if (!body) continue;
+      const terms = extractTermsFromPlainText(body, 40);
+      if (terms.length > 0) {
+        targetIds.push(ch.id);
+        targetTerms.push(terms);
+      }
+    }
+  }
+
+  if (targetIds.length === 0) return [];
+
+  const T = targetIds.length;
+  const df = new Map();
+  for (let i = 0; i < T; i++) {
+    const list = targetTerms[i];
+    for (let k = 0; k < list.length; k++) {
+      const w = list[k][0];
+      df.set(w, (df.get(w) || 0) + 1);
+    }
+  }
+
+  const maxDf = Math.max(8, Math.floor(T * 0.08));
+  const maxPosting = 24;
+  const inv = new Map();
+  for (let i = 0; i < T; i++) {
+    const list = targetTerms[i];
+    const scored = [];
+    for (let k = 0; k < list.length; k++) {
+      const w = list[k][0];
+      const count = list[k][1];
+      const d = df.get(w) || 0;
+      if (d === 0 || d > maxDf) continue;
+      const idf = Math.log(1 + T / d);
+      scored.push([w, (1 + Math.log(count)) * idf, idf]);
+    }
+    scored.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    const top = scored.slice(0, 24);
+    let norm2 = 0;
+    for (let k = 0; k < top.length; k++) norm2 += top[k][1] * top[k][1];
+    const norm = Math.sqrt(norm2) || 1;
+    for (let k = 0; k < top.length; k++) {
+      const [w, val, idf] = top[k];
+      let arr = inv.get(w);
+      if (!arr) {
+        arr = [];
+        inv.set(w, arr);
+      }
+      if (arr.length < maxPosting) {
+        arr.push([i, val / norm, idf]);
+      }
+    }
+  }
+
+  // 2. Fetch note bodies in chunks via unique `ref_key` index and match against rare target terms
+  const out = [];
+  const CHUNK = 200;
+  for (let i = 0; i < sampleNotes.length; i += CHUNK) {
+    const slice = sampleNotes.slice(i, i + CHUNK);
+    const refKeys = slice.map((n) => `note-doc:${n.relPath}`);
+    const ph = refKeys.map(() => '?').join(',');
+    const rows = idx.db
+      .prepare(`SELECT entity_id, content FROM search_docs WHERE ref_key IN (${ph})`)
+      .all(...refKeys);
+    const contentById = new Map(rows.map((r) => [r.entity_id, r.content || '']));
+
+    for (const n of slice) {
+      const body = contentById.get(n.id);
+      if (!body) continue;
+      const nTerms = extractTermsFromPlainText(body, 36);
+      if (nTerms.length < 3) continue;
+
+      const scored = [];
+      for (let k = 0; k < nTerms.length; k++) {
+        const w = nTerms[k][0];
+        const postings = inv.get(w);
+        if (!postings) continue;
+        const d = df.get(w) || 1;
+        const idf = Math.log(1 + T / d);
+        scored.push([w, (1 + Math.log(nTerms[k][1])) * idf, postings]);
+      }
+      if (scored.length < 3) continue;
+
+      let norm2 = 0;
+      for (let k = 0; k < scored.length; k++) norm2 += scored[k][1] * scored[k][1];
+      const norm = Math.sqrt(norm2) || 1;
+
+      const accMap = new Map();
+      for (let k = 0; k < scored.length; k++) {
+        const [w, val, postings] = scored[k];
+        const nv = val / norm;
+        for (let pi = 0; pi < postings.length; pi++) {
+          const [ti, tv] = postings[pi];
+          let acc = accMap.get(ti);
+          if (!acc) {
+            acc = { ti, dot: 0, words: [] };
+            accMap.set(ti, acc);
+          }
+          const contrib = nv * tv;
+          acc.dot += contrib;
+          acc.words.push([w, contrib]);
+        }
+      }
+
+      const cands = [];
+      for (const acc of accMap.values()) {
+        if (acc.words.length < 3 || acc.dot < 0.06) continue;
+        acc.words.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+        cands.push(acc);
+      }
+      cands.sort((a, b) => b.dot - a.dot || a.ti - b.ti);
+      for (let ci = 0; ci < cands.length && ci < MAX_LINKS_PER_NOTE_TERM; ci++) {
+        const c = cands[ci];
+        const shown = c.words.slice(0, 5).map((x) => x[0]);
+        const weight = Math.min(0.88, Math.max(0.42, 0.36 + c.dot * 2.0));
+        out.push({
+          noteId: n.id,
+          targetId: targetIds[c.ti],
+          weight: Math.round(weight * 1000) / 1000,
+          terms: shown,
+          why: `Shares distinctive terms (${c.words.length}): ${shown.join(', ')}`,
+        });
+      }
+    }
+    await yieldEventLoop();
+  }
+
+  return out;
+}
+
+function loadGraphArchiveInputs(idx, discoveries) {
+  const db = idx.db;
+  const works = [];
+  for (const r of db.prepare('SELECT id, title, short, author, year, year_label, acquired, meta_json FROM works ORDER BY dir_name ASC').all()) {
+    let subjects = [];
+    let motifs = [];
+    if (r.meta_json) {
+      try {
+        const m = JSON.parse(r.meta_json);
+        if (Array.isArray(m.subjects)) subjects = m.subjects;
+        if (Array.isArray(m.motifs)) motifs = m.motifs;
+      } catch {}
+    }
+    works.push({
+      id: r.id,
+      title: r.title,
+      short: r.short,
+      author: r.author,
+      year: r.year,
+      yearLabel: r.year_label,
+      acquired: r.acquired,
+      subjects,
+      motifs,
+    });
+  }
+
+  const texts = db
+    .prepare('SELECT id, work_id AS workId, title, short, n FROM texts ORDER BY dir_name ASC, seq ASC')
+    .all();
+
+  const annotations = [];
+  const annRows = db
+    .prepare('SELECT file_name, seq, id, has_explicit_id, work_id, text_id, target, kind, date, quote, note, data_json FROM annotations')
+    .all();
+  annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
+  for (let i = 0; i < annRows.length; i++) {
+    const r = annRows[i];
+    let links;
+    let motifs;
+    if (typeof r.data_json === 'string' && (r.data_json.includes('"links"') || r.data_json.includes('"motifs"'))) {
+      try {
+        const parsed = JSON.parse(r.data_json);
+        if (Array.isArray(parsed.links) && parsed.links.length) links = parsed.links;
+        if (Array.isArray(parsed.motifs) && parsed.motifs.length) motifs = parsed.motifs;
+      } catch {}
+    }
+    annotations.push({
+      id: r.has_explicit_id && r.id ? r.id : `a-${String(i + 1).padStart(3, '0')}`,
+      workId: r.work_id,
+      textId: r.text_id,
+      target: r.target,
+      kind: r.kind,
+      date: r.date,
+      quote: r.quote,
+      note: r.note,
+      ...(links ? { links } : {}),
+      ...(motifs ? { motifs } : {}),
+    });
+  }
+
+  const msRows = db.prepare('SELECT dir_name, data_json FROM manuscripts ORDER BY dir_name ASC').all();
+  const chByDir = new Map();
+  for (const r of db.prepare('SELECT dir_name, data_json FROM manuscript_chapters ORDER BY dir_name ASC, seq ASC').all()) {
+    try {
+      const ch = JSON.parse(r.data_json);
+      let arr = chByDir.get(r.dir_name);
+      if (!arr) { arr = []; chByDir.set(r.dir_name, arr); }
+      arr.push(ch);
+    } catch {}
+  }
+  const manuscripts = [];
+  for (const r of msRows) {
+    try {
+      const m = JSON.parse(r.data_json);
+      m.chapters = chByDir.get(r.dir_name) || [];
+      manuscripts.push(m);
+    } catch {}
+  }
+
+  const memories = [];
+  for (const r of db.prepare('SELECT rel_path, id, raw_id, slug, date, data_json FROM memories ORDER BY date ASC, id ASC').all()) {
+    try {
+      const m = JSON.parse(r.data_json);
+      if (!m.id) m.id = r.id;
+      memories.push(m);
+    } catch {}
+  }
+
+  const agentMemory = {
+    claude: { understanding: [], interpretations: [], hypotheses: [], research: [] },
+    codex: { understanding: [], interpretations: [], hypotheses: [], research: [] },
+    antigravity: { understanding: [], interpretations: [], hypotheses: [], research: [] },
+  };
+  for (const r of db.prepare('SELECT agent_id, bucket, data_json FROM agent_memory ORDER BY file_name ASC, seq ASC').all()) {
+    if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
+      try { agentMemory[r.agent_id][r.bucket].push(JSON.parse(r.data_json)); } catch {}
+    }
+  }
+
+  const summons = [];
+  for (const r of db.prepare('SELECT data_json FROM summons ORDER BY date ASC, id ASC').all()) {
+    try { summons.push(JSON.parse(r.data_json)); } catch {}
+  }
+
+  return {
+    works,
+    texts,
+    annotations,
+    manuscripts,
+    memories,
+    agentMemory,
+    summons,
+    discoveries: discoveries || [],
+  };
+}
+
+function buildMinimalCorpusForGraph(archiveData, linkedNotes = [], noteLinks = []) {
   const agents = ['claude', 'codex', 'antigravity'].map((id) => ({
     id,
     name: id === 'claude' ? 'Claude Code' : id === 'codex' ? 'Codex' : 'Antigravity',
@@ -564,6 +959,8 @@ function buildMinimalCorpusForGraph(archiveData) {
     motifs: [],
     works: archiveData.works || [],
     texts: archiveData.texts || [],
+    linkedNotes,
+    noteLinks,
     manuscripts: archiveData.manuscripts || [],
     annotations: archiveData.annotations || [],
     memories: archiveData.memories || [],
@@ -576,13 +973,20 @@ function buildMinimalCorpusForGraph(archiveData) {
 const _inflightGraphBuilds = new Map();
 
 /**
- * Return the cached, grouped & thinned graph for an archive (or full contents for one group).
+ * Return the cached, grouped & thinned graph for an archive (or full contents for one group, or
+ * a paged linked-note slice via `notesOffset` / `notesLimit`).
  * Rebuilds incrementally when the archive revision changes, keeping existing node positions put.
  */
-export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}) {
+export async function getCachedGraph(archiveDir, { seed = 1, group = null, notesOffset = null, notesLimit = null } = {}) {
   const normSeed = (seed != null ? Number(seed) : 1) | 0;
   const groupKey = typeof group === 'string' && group.trim() ? group.trim() : null;
-  const inflightKey = `${path.resolve(archiveDir)}::${groupKey || 'default'}`;
+  const hasNotesPaging =
+    (notesOffset !== null && notesOffset !== undefined && Number.isFinite(Number(notesOffset))) ||
+    (notesLimit !== null && notesLimit !== undefined && Number.isFinite(Number(notesLimit)));
+  const normOffset = hasNotesPaging ? Math.max(0, Math.floor(Number(notesOffset) || 0)) : null;
+  const normLimit = hasNotesPaging ? Math.max(1, Math.min(2000, Math.floor(Number(notesLimit) || 500))) : null;
+  const sliceKey = hasNotesPaging ? `notes:${normOffset}:${normLimit}` : null;
+  const inflightKey = `${path.resolve(archiveDir)}::${sliceKey || groupKey || 'default'}`;
 
   if (_inflightGraphBuilds.has(inflightKey)) {
     const built = await _inflightGraphBuilds.get(inflightKey);
@@ -590,6 +994,9 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
   }
 
   const runPromise = withArchiveIndex(archiveDir, async (idx) => {
+    if (idx.isColdIndexing()) {
+      await idx.waitForColdIndex();
+    }
     await idx.sync();
     ensureGraphTables(idx);
     const rev = idx.getRevision();
@@ -602,8 +1009,9 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
       ? crypto.createHash('sha1').update(activeDiscSig).digest('hex').slice(0, 12)
       : '';
     const defaultKey = discHash ? `default:d:${discHash}` : 'default';
-    const cacheKey = groupKey
-      ? (discHash ? `group:${groupKey}:d:${discHash}` : `group:${groupKey}`)
+    const baseKey = sliceKey || (groupKey ? `group:${groupKey}` : '');
+    const cacheKey = baseKey
+      ? (discHash ? `${baseKey}:d:${discHash}` : baseKey)
       : defaultKey;
 
     // 1. Warm cache hit
@@ -616,34 +1024,48 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
     let defaultGraph = readCachedJson(idx, defaultKey, rev);
     let cachedRelations = readCachedJson(idx, 'relations', rev);
     let archiveData = null;
+    let noteData = null;
 
     if (!defaultGraph || !cachedRelations) {
       const prevDefault = readCachedJson(idx, defaultKey, null) || readCachedJson(idx, 'default', null);
       const prevPositions = extractPrevPositions(prevDefault);
-      archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: true });
-      archiveData.discoveries = discoveries;
-      const corpus = buildMinimalCorpusForGraph(archiveData);
+      archiveData = loadGraphArchiveInputs(idx, discoveries);
+      noteData = loadLinkedNotesForGraph(idx);
+      const corpus = buildMinimalCorpusForGraph(archiveData, noteData.linkedNotes, noteData.noteLinks);
       let rel;
+      let noteTermLinks;
       let isLarge = false;
       if (cachedRelations) {
         rel = {
           links: cachedRelations.links || [],
           workKeywords: new Map(Object.entries(cachedRelations.workKeywords || {})),
         };
+        noteTermLinks = Array.isArray(cachedRelations.noteTermLinks) ? cachedRelations.noteTermLinks : [];
         isLarge = Boolean(cachedRelations.isLarge);
       } else {
         const termSync = await syncGraphTerms(idx);
         isLarge = Boolean(termSync.isLarge);
         rel = computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
+        noteTermLinks = await computeNoteTermLinks(
+          idx,
+          noteData.linkedNotes,
+          noteData.noteLinks,
+          corpus.texts,
+          corpus.manuscripts,
+          termSync
+        );
         cachedRelations = {
           links: rel.links,
           workKeywords: Object.fromEntries(rel.workKeywords),
+          noteTermLinks,
           isLarge,
         };
       }
       defaultGraph = buildRealGraph(corpus, {
         seed: 1,
         precomputedRelations: rel,
+        noteTermLinks,
+        totalLinkedNotes: noteData.linkedNotes.length,
         prevPositions,
         maxClusters: 36,
         maxNodes: 6000,
@@ -653,7 +1075,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
 
       if (!idx.readOnly) {
         try {
-          idx.db.prepare("DELETE FROM graph_cache WHERE cache_key LIKE 'group:%' AND revision != ?").run(rev);
+          idx.db.prepare("DELETE FROM graph_cache WHERE (cache_key LIKE 'group:%' OR cache_key LIKE 'notes:%') AND revision != ?").run(rev);
           idx.db.prepare("DELETE FROM graph_cache WHERE cache_key LIKE 'default:d:%' AND cache_key != ?").run(defaultKey);
         } catch {}
         writeCachedJson(idx, defaultKey, rev, defaultGraph);
@@ -661,28 +1083,102 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
       }
     }
 
-    if (!groupKey) {
+    if (!groupKey && !hasNotesPaging) {
       return defaultGraph;
     }
 
-    // 3. Group drill-down: resolve cluster by id, numeric index, or member workId
+    if (!archiveData) {
+      archiveData = loadGraphArchiveInputs(idx, discoveries);
+    }
+    if (!noteData) {
+      noteData = loadLinkedNotesForGraph(idx);
+    }
+
+    // 2b. Paged linked-notes slice (`?notesOffset=&notesLimit=`) so the graph can request the rest of thousands of notes
+    if (hasNotesPaging) {
+      const ranked = rankLinkedNotesForGraph(noteData.linkedNotes, noteData.noteLinks);
+      const slicedNotes = ranked.slice(normOffset, normOffset + normLimit);
+      const sliceIds = new Set(slicedNotes.map((n) => n.id));
+      const sliceNoteLinks = noteData.noteLinks.filter((l) => sliceIds.has(l.srcId) && sliceIds.has(l.targetId));
+      const sliceTermLinks = (cachedRelations.noteTermLinks || []).filter((l) => sliceIds.has(l.noteId));
+      const touchedTextIds = new Set(sliceTermLinks.map((l) => l.targetId).filter((id) => id.startsWith('t-')));
+      const fullCorpus = buildMinimalCorpusForGraph(archiveData, slicedNotes, sliceNoteLinks);
+      const subTexts = fullCorpus.texts.filter((t) => touchedTextIds.has(t.id));
+      const subWorkIds = new Set(subTexts.map((t) => t.workId));
+      const subWorks = fullCorpus.works.filter((w) => subWorkIds.has(w.id));
+      const subCorpus = {
+        ...fullCorpus,
+        works: subWorks,
+        texts: subTexts,
+        manuscripts: [],
+        memories: [],
+        annotations: [],
+        summons: [],
+        discoveries: [],
+        agents: [],
+      };
+      const kwMap = new Map(Object.entries(cachedRelations.workKeywords || {}));
+      const sliceGraph = buildRealGraph(subCorpus, {
+        seed: 1,
+        precomputedRelations: { links: [], workKeywords: kwMap },
+        noteTermLinks: sliceTermLinks,
+        totalLinkedNotes: slicedNotes.length,
+        maxClusters: 36,
+        maxNodes: Math.max(4000, slicedNotes.length + subTexts.length + subWorks.length + 200),
+        maxEdges: Math.max(15000, sliceNoteLinks.length + sliceTermLinks.length + 1000),
+      });
+      sliceGraph.slice = { offset: normOffset, limit: normLimit, total: ranked.length };
+      writeCachedJson(idx, cacheKey, rev, sliceGraph);
+      return sliceGraph;
+    }
+
+    // 3. Group drill-down: resolve cluster by id, numeric index, folder name, or member workId
     const targetCluster = defaultGraph.clusters.find(
       (c) =>
         c.id === groupKey ||
         String(c.index) === groupKey ||
+        (c.kind === 'folder' && (c.folder === groupKey || (Array.isArray(c.folders) && c.folders.includes(groupKey)))) ||
         (Array.isArray(c.workIds) && c.workIds.includes(groupKey))
     );
     if (!targetCluster) return null;
 
-    if (!archiveData) {
-      archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: true });
-      archiveData.discoveries = discoveries;
-    }
-    const fullCorpus = buildMinimalCorpusForGraph(archiveData);
+    const fullCorpus = buildMinimalCorpusForGraph(archiveData, noteData.linkedNotes, noteData.noteLinks);
     const groupWorkIds = Array.isArray(targetCluster.workIds) ? new Set(targetCluster.workIds) : null;
+    const groupFolders = targetCluster.kind === 'folder' && Array.isArray(targetCluster.folders)
+      ? new Set(targetCluster.folders)
+      : null;
 
     let subCorpus;
-    if (groupWorkIds && groupWorkIds.size > 0) {
+    let subNoteTermLinks = [];
+    if (groupFolders) {
+      const topFolderOf = (n) => {
+        const raw = typeof n.folder === 'string' ? n.folder.trim().replace(/^\/+|\/+$/g, '') : '';
+        if (!raw) return '';
+        const slash = raw.indexOf('/');
+        return slash >= 0 ? raw.slice(0, slash) : raw;
+      };
+      const subNotes = noteData.linkedNotes.filter((n) => groupFolders.has(topFolderOf(n)));
+      const subNoteIds = new Set(subNotes.map((n) => n.id));
+      const subNoteLinks = noteData.noteLinks.filter((l) => subNoteIds.has(l.srcId) && subNoteIds.has(l.targetId));
+      subNoteTermLinks = (cachedRelations.noteTermLinks || []).filter((l) => subNoteIds.has(l.noteId));
+      const touchedTextIds = new Set(subNoteTermLinks.map((l) => l.targetId).filter((id) => id.startsWith('t-')));
+      const subTexts = fullCorpus.texts.filter((t) => touchedTextIds.has(t.id));
+      const subWorkIds = new Set(subTexts.map((t) => t.workId));
+      const subWorks = fullCorpus.works.filter((w) => subWorkIds.has(w.id));
+      subCorpus = {
+        ...fullCorpus,
+        works: subWorks,
+        texts: subTexts,
+        linkedNotes: subNotes,
+        noteLinks: subNoteLinks,
+        manuscripts: [],
+        memories: [],
+        annotations: [],
+        summons: [],
+        discoveries: [],
+        agents: [],
+      };
+    } else if (groupWorkIds && groupWorkIds.size > 0) {
       const subWorks = fullCorpus.works.filter((w) => groupWorkIds.has(w.id));
       const subTexts = fullCorpus.texts.filter((t) => groupWorkIds.has(t.workId));
       const subTextIds = new Set(subTexts.map((t) => t.id));
@@ -706,6 +1202,8 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
         ...fullCorpus,
         works: subWorks,
         texts: subTexts,
+        linkedNotes: [],
+        noteLinks: [],
         manuscripts: [],
         memories: [],
         annotations: subAnnotations,
@@ -714,11 +1212,11 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
         agents: [],
       };
     } else if (targetCluster.id === 'c-manuscripts') {
-      subCorpus = { ...fullCorpus, works: [], texts: [], memories: [], annotations: [], summons: [], discoveries: [], agents: [] };
+      subCorpus = { ...fullCorpus, works: [], texts: [], linkedNotes: [], noteLinks: [], memories: [], annotations: [], summons: [], discoveries: [], agents: [] };
     } else if (targetCluster.id === 'c-memory') {
-      subCorpus = { ...fullCorpus, works: [], texts: [], manuscripts: [], annotations: [], summons: [], discoveries: [], agents: [] };
+      subCorpus = { ...fullCorpus, works: [], texts: [], linkedNotes: [], noteLinks: [], manuscripts: [], annotations: [], summons: [], discoveries: [], agents: [] };
     } else {
-      subCorpus = { ...fullCorpus, works: [], texts: [], manuscripts: [], memories: [] };
+      subCorpus = { ...fullCorpus, works: [], texts: [], linkedNotes: [], noteLinks: [], manuscripts: [], memories: [] };
     }
 
     const subTextIdSet = new Set(subCorpus.texts.map((t) => t.id));
@@ -730,11 +1228,20 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
     const groupGraph = buildRealGraph(subCorpus, {
       seed: 1,
       precomputedRelations: { links: subLinks, workKeywords: kwMap },
-      maxClusters: Math.max(36, subCorpus.works.length + 4),
-      maxNodes: Math.max(10000, subCorpus.texts.length + subCorpus.works.length + subCorpus.annotations.length + 500),
-      maxEdges: Math.max(30000, subCorpus.texts.length * 4),
+      noteTermLinks: subNoteTermLinks,
+      totalLinkedNotes: subCorpus.linkedNotes.length,
+      maxClusters: Math.max(36, subCorpus.works.length + (groupFolders ? groupFolders.size : 0) + 4),
+      maxFolderClusters: groupFolders ? Math.max(12, groupFolders.size + 1) : 12,
+      maxNodes: Math.max(10000, subCorpus.texts.length + subCorpus.linkedNotes.length + subCorpus.works.length + subCorpus.annotations.length + 500),
+      maxEdges: Math.max(30000, (subCorpus.texts.length + subCorpus.linkedNotes.length) * 4),
     });
-    groupGraph.group = { id: targetCluster.id, name: targetCluster.name, workIds: targetCluster.workIds || [] };
+    groupGraph.group = {
+      id: targetCluster.id,
+      name: targetCluster.name,
+      ...(targetCluster.kind ? { kind: targetCluster.kind } : {}),
+      ...(targetCluster.folders ? { folders: targetCluster.folders } : {}),
+      workIds: targetCluster.workIds || [],
+    };
 
     writeCachedJson(idx, cacheKey, rev, groupGraph);
     return groupGraph;
@@ -749,6 +1256,82 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
       _inflightGraphBuilds.delete(inflightKey);
     }
   }
+}
+
+/**
+ * Hydrate compact linked-note records (with ~300-char opening) for every linked-note node (`note:*`)
+ * present in `graph`, so `/api/corpus.js?mode=graph` answers `A.get`, `A.label`, and `A.textOf` synchronously.
+ */
+export async function loadGraphLinkedNotes(archiveDir, graph) {
+  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return [];
+  const noteIds = [];
+  for (const nd of graph.nodes) {
+    if (nd && typeof nd.id === 'string' && nd.id.startsWith('note:')) {
+      noteIds.push(nd.id);
+    }
+  }
+  if (noteIds.length === 0) return [];
+
+  return withArchiveIndex(archiveDir, async (idx) => {
+    ensureGraphTables(idx);
+    const rev = idx.getRevision();
+    const cached = readCachedJson(idx, 'graph_node_notes', rev);
+    if (Array.isArray(cached)) return cached;
+
+    const metaById = new Map();
+    const openingById = new Map();
+    const CHUNK = 400;
+    for (let i = 0; i < noteIds.length; i += CHUNK) {
+      const slice = noteIds.slice(i, i + CHUNK);
+      const ph = slice.map(() => '?').join(',');
+      const rows = idx.db
+        .prepare(`SELECT id, rel_path, folder, title, created, updated, mtime_ms FROM linked_notes WHERE id IN (${ph})`)
+        .all(...slice);
+      const refKeys = [];
+      for (const r of rows) {
+        if (!metaById.has(r.id)) {
+          metaById.set(r.id, r);
+          refKeys.push(`note-doc:${r.rel_path}`);
+        }
+      }
+      if (refKeys.length > 0) {
+        const rph = refKeys.map(() => '?').join(',');
+        const oRows = idx.db
+          .prepare(
+            `SELECT entity_id, substr(content, 1, ${NOTE_OPENING_CHARS + 60}) AS opening
+             FROM search_docs WHERE ref_key IN (${rph})`
+          )
+          .all(...refKeys);
+        for (const r of oRows) {
+          if (!openingById.has(r.entity_id)) openingById.set(r.entity_id, r.opening || '');
+        }
+      }
+      await yieldEventLoop();
+    }
+
+    const out = [];
+    for (const id of noteIds) {
+      const r = metaById.get(id);
+      if (!r) continue;
+      const raw = String(openingById.get(id) || '').trim();
+      const opening = raw.length > NOTE_OPENING_CHARS
+        ? raw.slice(0, NOTE_OPENING_CHARS).replace(/\s+\S*$/, '') + '…'
+        : raw;
+      out.push({
+        id: r.id,
+        relPath: r.rel_path,
+        folder: r.folder || '',
+        title: r.title || r.rel_path,
+        created: r.created || '',
+        updated: r.updated || '',
+        mtimeMs: Number(r.mtime_ms) || 0,
+        opening,
+      });
+    }
+
+    writeCachedJson(idx, 'graph_node_notes', rev, out);
+    return out;
+  });
 }
 
 /**
@@ -824,36 +1407,79 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
       await yieldEventLoop();
     }
 
-    // Read full JSON only for chapters that have marked block/footnote nodes in the graph
-    const fullByText = new Map();
+    // Read marked chapters asynchronously in bounded batches and retain ONLY the marked
+    // blocks/footnotes so peak memory never holds thousands of full chapter JSONs at once.
+    const pickedByText = new Map();
     const markedTextIds = [...blockNodesByText.keys()].filter((tid) => metaById.has(tid));
-    if (markedTextIds.length > 0) {
-      for (const ch of idx.getTextsByIds(markedTextIds)) {
-        if (ch && ch.id) fullByText.set(ch.id, ch);
+    const MARKED_BATCH = 32;
+    for (let i = 0; i < markedTextIds.length; i += MARKED_BATCH) {
+      const slice = markedTextIds.slice(i, i + MARKED_BATCH);
+      const loaded = await Promise.all(
+        slice.map(async (tid) => {
+          const r = metaById.get(tid);
+          const wanted = blockNodesByText.get(tid);
+          if (!r || !wanted) return null;
+          const filePath = path.join(idx.archiveDir, 'books', r.dir_name, 'text', r.file_name);
+          try {
+            const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+            const pickedBlocks = [];
+            let firstFallback = null;
+            if (Array.isArray(raw && raw.blocks)) {
+              for (let bi = 0; bi < raw.blocks.length; bi++) {
+                const b = raw.blocks[bi];
+                if (!b || typeof b !== 'object') continue;
+                const bn = typeof b.n === 'number' && Number.isFinite(b.n) ? b.n : bi + 1;
+                const bid = typeof b.id === 'string' && b.id ? b.id : `${tid}:${bn}`;
+                if (!firstFallback) {
+                  firstFallback = { id: bid, n: bn, type: 'p', kind: 'p', text: blockPlainText(b).slice(0, GRAPH_OPENING_CHARS) };
+                }
+                if (wanted.has(bid)) {
+                  pickedBlocks.push({ ...b, id: bid, n: bn });
+                }
+              }
+            }
+            const pickedFns = [];
+            if (Array.isArray(raw && raw.footnotes)) {
+              for (let fi = 0; fi < raw.footnotes.length; fi++) {
+                const f = raw.footnotes[fi];
+                if (!f || typeof f !== 'object') continue;
+                const fid = typeof f.id === 'string' && f.id ? f.id : `${tid}:fn${fi + 1}`;
+                if (wanted.has(fid)) {
+                  const paragraphs = Array.isArray(f.paragraphs)
+                    ? f.paragraphs.map((p) => String(p ?? ''))
+                    : (typeof f.text === 'string' ? splitParagraphs(f.text) : []);
+                  pickedFns.push({ ...f, id: fid, paragraphs });
+                }
+              }
+            }
+            return {
+              tid,
+              blocks: pickedBlocks.length > 0 ? pickedBlocks : (firstFallback ? [firstFallback] : []),
+              footnotes: pickedFns,
+            };
+          } catch {
+            return null;
+          }
+        })
+      );
+      for (const item of loaded) {
+        if (item) pickedByText.set(item.tid, item);
       }
+      await yieldEventLoop();
     }
 
     const out = [];
     for (const tid of ids) {
       const r = metaById.get(tid);
       if (!r) continue;
-      const wantedRefs = blockNodesByText.get(tid);
-      const fullCh = wantedRefs ? fullByText.get(tid) : null;
+      const picked = pickedByText.get(tid);
 
       let blocks = [];
       let footnotes = [];
 
-      if (fullCh && wantedRefs) {
-        const pickedBlocks = (fullCh.blocks || []).filter((b) => wantedRefs.has(b.id));
-        const pickedFns = (fullCh.footnotes || []).filter((f) => wantedRefs.has(f.id));
-        if (pickedBlocks.length === 0 && fullCh.blocks && fullCh.blocks.length > 0) {
-          const b0 = fullCh.blocks[0];
-          const raw = blockPlainText(b0).slice(0, GRAPH_OPENING_CHARS);
-          blocks = [{ id: b0.id, n: b0.n || 1, type: 'p', kind: 'p', text: raw }];
-        } else {
-          blocks = pickedBlocks;
-        }
-        footnotes = pickedFns;
+      if (picked) {
+        blocks = picked.blocks;
+        footnotes = picked.footnotes;
       } else {
         const rawOpening = String(openingById.get(tid) || '').trim();
         const clipped = rawOpening.length > GRAPH_OPENING_CHARS
@@ -1136,6 +1762,57 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
       }
     }
 
+    // 6. Linked notes explicit [[links]] & backlinks + shared rare-term ties to books/drafts
+    try {
+      const nlRows = idx.db
+        .prepare(
+          `SELECT l.src_id, l.target_id, l.alias, l.line,
+                  sn.title AS src_title, tn.title AS target_title
+           FROM note_links l
+           LEFT JOIN linked_notes sn ON sn.id = l.src_id
+           LEFT JOIN linked_notes tn ON tn.id = l.target_id
+           WHERE l.status = 'resolved' AND l.target_id IS NOT NULL AND (l.src_id = ? OR l.target_id = ?)`
+        )
+        .all(targetRef, targetRef);
+      for (const r of nlRows) {
+        if (!r.src_id || !r.target_id || r.src_id === r.target_id) continue;
+        const isOut = r.src_id === targetRef;
+        const srcLabel = r.src_title || r.src_id;
+        const tgtLabel = r.alias || r.target_title || r.target_id;
+        rawLinks.push({
+          id: `nlink:${r.src_id}:${r.target_id}`,
+          kind: 'links',
+          why: isOut ? `Links to ${tgtLabel}` : `Linked from ${srcLabel}`,
+          provenance: 'human',
+          discovery: false,
+          priority: 3,
+          weight: 0.9,
+          hereRef: isOut ? r.src_id : r.target_id,
+          thereRef: isOut ? r.target_id : r.src_id,
+        });
+      }
+    } catch {
+      // ignore if linked_notes/note_links tables are absent
+    }
+
+    for (const ntl of rel.noteTermLinks || []) {
+      const matchNote = ntl.noteId === targetRef;
+      const matchTgt = matchesRef(ntl.targetId);
+      if (!matchNote && !matchTgt) continue;
+      rawLinks.push({
+        id: `nterm:${ntl.noteId}:${ntl.targetId}`,
+        kind: 'echoes',
+        why: ntl.why || 'Shared distinctive terms',
+        provenance: 'human',
+        discovery: false,
+        priority: 2,
+        weight: ntl.weight || 0.65,
+        terms: ntl.terms || [],
+        hereRef: matchNote ? ntl.noteId : ntl.targetId,
+        thereRef: matchNote ? ntl.targetId : ntl.noteId,
+      });
+    }
+
     const seen = new Set();
     const deduped = [];
     for (const item of rawLinks) {
@@ -1147,9 +1824,14 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
     const top = deduped.slice(0, cap);
 
     const neededTextIds = new Set();
+    const neededNoteIds = new Set();
     for (const item of top) {
       for (const r of [item.hereRef, item.thereRef]) {
         if (!r) continue;
+        if (r.startsWith('note:')) {
+          neededNoteIds.add(r);
+          continue;
+        }
         const tid = r.includes(':') ? r.split(':')[0] : r;
         if (tid.startsWith('t-')) neededTextIds.add(tid);
       }
@@ -1160,11 +1842,28 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
         if (ch && ch.id) textMap.set(ch.id, ch);
       }
     }
+    const noteContentMap = new Map();
+    if (neededNoteIds.size > 0) {
+      const nRefKeys = [...neededNoteIds].map((id) => `note-doc:${id.slice(5)}`);
+      const ph = nRefKeys.map(() => '?').join(',');
+      try {
+        for (const r of idx.db
+          .prepare(`SELECT entity_id, content FROM search_docs WHERE ref_key IN (${ph})`)
+          .all(...nRefKeys)) {
+          noteContentMap.set(r.entity_id, r.content || '');
+        }
+      } catch {}
+    }
 
     const resolveEndpoint = (refStr, preset, terms) => {
       if (preset && preset.quote) return preset;
       const r = String(refStr || '');
       if (!r) return { ref: '', start: 0, end: 0, quote: '' };
+      if (r.startsWith('note:')) {
+        const body = noteContentMap.get(r) || '';
+        const span = locateTermSpan(body, terms);
+        return { ref: r, start: span.start, end: span.end, quote: span.quote };
+      }
       const tid = r.includes(':') ? r.split(':')[0] : r;
       const ch = textMap.get(tid);
       if (ch) {

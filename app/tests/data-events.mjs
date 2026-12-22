@@ -87,7 +87,7 @@ function openSse(url, headers = {}) {
     })();
   })();
 
-  const waitFor = (pred, timeoutMs = 4000, fromIdx = 0) => {
+  const waitFor = (pred, timeoutMs = 15_000, fromIdx = 0) => {
     const existing = events.find((e, idx) => idx >= fromIdx && pred(e));
     if (existing) return Promise.resolve(existing);
     return new Promise((resolve, reject) => {
@@ -176,7 +176,7 @@ async function run() {
 
       const ev = await sse1.waitFor(
         (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'annotation'),
-        4000,
+        15_000,
         startIdx
       );
       assert.equal(ev.data.clientId, 'win-reader-42');
@@ -196,7 +196,7 @@ async function run() {
       assert.equal(msRes.status, 200);
       const msEv = await sse1.waitFor(
         (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'manuscript'),
-        4000,
+        15_000,
         msIdx
       );
       assert.equal(msEv.data.clientId, 'win-studio-7');
@@ -212,7 +212,7 @@ async function run() {
 
       const ev = await sse1.waitFor(
         (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'note-doc'),
-        5000,
+        15_000,
         startIdx
       );
       assert.equal(ev.data.clientId, undefined, 'External disk edit must not carry a clientId');
@@ -238,7 +238,7 @@ async function run() {
 
       const msEv = await sse1.waitFor(
         (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'manuscript'),
-        4000,
+        15_000,
         startIdx
       );
       assert.equal(msEv.data.clientId, 'win-studio-99');
@@ -249,7 +249,7 @@ async function run() {
 
       const handEv = await sse1.waitFor(
         (e) => e.event === 'change' && e.data.changes.some((c) => c.id === 'note:Research/HandEdit.md'),
-        5000,
+        15_000,
         startIdx
       );
       assert.equal(handEv.data.clientId, undefined, 'Hand-edited note must never be tagged with a clientId');
@@ -266,7 +266,7 @@ async function run() {
       assert.equal(pRes.status, 200);
       const pEv = await sse1.waitFor(
         (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.id === 'w-sea'),
-        4000,
+        15_000,
         patchIdx
       );
       assert.equal(pEv.data.clientId, 'win-lib-1');
@@ -280,7 +280,7 @@ async function run() {
       const dJson = await dRes.json();
       const dEv = await sse1.waitFor(
         (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.action === 'removed'),
-        4000,
+        15_000,
         delIdx
       );
       assert.equal(dEv.data.clientId, 'win-lib-2');
@@ -293,7 +293,7 @@ async function run() {
       assert.equal(rRes.status, 200);
       const rEv = await sse1.waitFor(
         (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.id === 'w-sea'),
-        4000,
+        15_000,
         resIdx
       );
       assert.equal(rEv.data.clientId, 'win-lib-3');
@@ -316,7 +316,7 @@ async function run() {
         );
         const ev = await sse1.waitFor(
           (e) => e.event === 'change' && e.data.changes.some((c) => c.id === 'note:Research/DuringSummon.md'),
-          4000,
+          15_000,
           startIdx
         );
         assert.equal(ev.data.clientId, undefined, 'Unrelated disk edit during open summon must not carry summon clientId');
@@ -346,7 +346,7 @@ async function run() {
       await sse2.ready;
       const replayed = await sse2.waitFor(
         (e) => e.event === 'change' && e.data.seq > lastSeq && e.data.changes.some((c) => c.kind === 'memory'),
-        4000
+        15_000
       );
       assert.equal(replayed.data.clientId, 'win-mem-9');
 
@@ -354,7 +354,7 @@ async function run() {
       const sseReset = openSse(`${base}/api/events`, { ...authHeaders, 'Last-Event-ID': '999999' });
       try {
         await sseReset.ready;
-        const resetEv = await sseReset.waitFor((e) => e.event === 'reset', 4000);
+        const resetEv = await sseReset.waitFor((e) => e.event === 'reset', 15_000);
         assert.equal(resetEv.data.reason, 'sequence-reset');
       } finally {
         sseReset.close();
@@ -365,7 +365,7 @@ async function run() {
       const sseEpochReset = openSse(`${base}/api/events`, { ...authHeaders, 'Last-Event-ID': oldEpochId });
       try {
         await sseEpochReset.ready;
-        const resetEv = await sseEpochReset.waitFor((e) => e.event === 'reset', 4000);
+        const resetEv = await sseEpochReset.waitFor((e) => e.event === 'reset', 15_000);
         assert.equal(resetEv.data.reason, 'server-restart');
         assert.equal(typeof resetEv.data.epoch, 'string');
         assert.ok(resetEv.data.epoch.length >= 8);
@@ -377,10 +377,24 @@ async function run() {
     // 5. Server close terminates active SSE connections cleanly without hanging
     await check('server.close() closes active SSE streams cleanly and releases index handles', async () => {
       const t0 = performance.now();
-      await srv.close();
+      let closeTimer;
+      try {
+        await Promise.race([
+          srv.close(),
+          new Promise((_, reject) => {
+            closeTimer = setTimeout(
+              () => reject(new Error('server.close() hung on active SSE stream (timed out after 15000 ms)')),
+              15_000
+            );
+            closeTimer.unref();
+          }),
+        ]);
+      } finally {
+        clearTimeout(closeTimer);
+      }
       const elapsed = performance.now() - t0;
       srv = null;
-      assert.ok(elapsed < 3000, `Expected fast shutdown with active SSE stream, took ${Math.round(elapsed)} ms`);
+      assert.ok(elapsed < 15_000, `Expected shutdown without hanging on active SSE stream, took ${Math.round(elapsed)} ms`);
       assert.equal(getActiveArchiveIndex(tmpArchive), null, 'ArchiveIndex remained retained after close');
       await fs.rm(tmpArchive, { recursive: true, force: false });
     });

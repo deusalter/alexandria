@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // The page starts without the words of any book, and brings a chapter's when it is opened.
+import fs from 'node:fs';
+import path from 'node:path';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, selectSubstringInBlock, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
@@ -160,16 +162,20 @@ try {
   });
 
   await check('the last answer opens beside its words in a chapter that has to be brought', async () => {
+    const a = await inPage(() => window.ALEXANDRIA.annotations[0]), date = new Date().toISOString(), anchor = { textId: two, block: a.target, quote: a.quote };
+    const turns = [{ id: 't1', by: 'you', text: 'Why twelve?', date, status: 'done' }, { id: 't2', by: 'claude', text: 'Because it was deep.', date, status: 'done' }];
+    fs.mkdirSync(path.join(srv.archiveDir, 'summons'), { recursive: true });
+    fs.writeFileSync(path.join(srv.archiveDir, 'summons', 's-12.json'), JSON.stringify({ id: 's-12', agent: 'claude', prompt: 'Why twelve?', date, anchor, response: ['Because it was deep.'], turns }));
     const letGo = await hold(two);
     await start('#library');
     await page.waitForSelector('.page.library');
     await inPage(async ({ id, block, quote }) => {
-      (await import('/ui/js/store.js')).store.set('lastAnswer', { agent: 'claude', prompt: 'Why twelve?', gloss: 'Because it was deep.', reply: 'Because it was deep.', hash: '#reader/' + id, target: block, textId: id, quote });
+      (await import('/ui/js/store.js')).store.set('lastAnswer', { id: 's-12', agent: 'claude', prompt: 'Why twelve?', gloss: 'Because it was deep.', hash: '#reader/' + id, target: block, textId: id, quote });
       (await import('/ui/js/ask.js')).showLastAnswer();
-    }, { id: two, ...await inPage(() => { const a = window.ALEXANDRIA.annotations[0]; return { block: a.target, quote: a.quote }; }) });
+    }, { id: two, block: a.target, quote: a.quote });
     await page.waitForSelector('.reader-wait', { state: 'attached' });
     await letGo();
-    await page.locator('.summon.answer', { hasText: 'Because it was deep.' }).waitFor({ timeout: 5000 });
+    await page.locator('.dlg', { hasText: 'Because it was deep.' }).waitFor({ timeout: 5000 });
   });
 
   await check('when that chapter cannot be brought at first, the answer comes with its words', async () => {
@@ -180,10 +186,10 @@ try {
     await inPage(async () => { (await import('/ui/js/ask.js')).showLastAnswer(); });
     const again = page.locator('.live-empty button', { hasText: 'Try again' });
     await again.waitFor();
-    equal(await page.locator('.summon.answer').count(), 0, 'Answers standing over Try again');
+    equal(await page.locator('.dlg').count(), 0, 'Answers standing over Try again');
     await page.unroute(url);
     await again.click();
-    await page.locator('.summon.answer', { hasText: 'Because it was deep.' }).waitFor({ timeout: 5000 });
+    await page.locator('.dlg', { hasText: 'Because it was deep.' }).waitFor({ timeout: 5000 });
   });
 
   await check('a note taken away while the archive is read stays away', async () => {

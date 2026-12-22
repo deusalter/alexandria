@@ -2,6 +2,7 @@
 // Search (docs/design/frame.md): what is found, by name and by the words inside, that every hit can be reached and
 // seen in its place, and that Enter opens exactly it.
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+import { marked, termsOf } from '../ui/js/match.js';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
@@ -33,6 +34,22 @@ try {
     ok(/A datum for the whole coast\. Your note, The Northern Soundings/.test((await type('datum'))[0]), (await rows())[0]); ok((await seen()).includes('mark cut into stone'), 'the words it is about are missing');
     ok(/harbourmaster spoke.*Morning on the pier/.test((await type('harbourmaster'))[0]), (await rows())[0]);
   });
+  await runner.check('a note in your folders is found by its name and its words, is read beside, and Enter opens it', async () => {
+    await post('/api/notes/file', { path: 'Coast/Spring tides.md', content: 'See [[Neaps]].\n\nThe perigee pulls the water up the slip.\n' });
+    ok(/^Spring tides Coast/.test((await type('spring tid')).find((r) => /Spring/.test(r)) || ''), (await rows()).join(' / '));
+    ok(/perigee pulls.*Spring tides, Coast/.test((await type('perigee'))[0]), (await rows())[0]); await waitForCondition(async () => /up the slip/.test(await seen()), 'it is not shown');
+    const { hits } = await (await fetch(srv.baseUrl + '/api/search?q=perigee', { headers: srv.headers })).json();
+    await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.ns'); ok(await page.evaluate(() => location.hash) === '#human-memory/n/Coast/Spring%20tides.md' && hits[0].open === '#human-memory/n/Coast/Spring%20tides.md', hits[0].open);
+  });
+  await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
+    const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
+    await page.click('.ns-title'); await page.keyboard.press('Control+a'); await page.keyboard.type('King tides'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /King%20tides/.test(location.hash));
+    let r = await open('perigee'); ok(/King tides, Coast/.test(r[0]) && !/Spring/.test(r[0]), 'its old name: ' + r[0]); ok((await type('"water the pulls"')).length === 0, 'a phrase is any words'); await back();
+    await page.locator('.sheet .md-block').last().click(); await page.waitForSelector('.md-edit:focus'); await page.keyboard.press('End'); await page.keyboard.type(' Isobaric.'); await page.waitForTimeout(740); await page.keyboard.press('Escape');
+    await open('isobaric'); await waitForCondition(async () => /King tides/.test((await rows())[0] || ''), 'words just written are not found'); await back();
+    await page.click('.ns-head .nc-more'); await page.click('.mind-menu >> text=Move to the trash'); await page.waitForSelector('#toast >> text=Undo');
+    await open('perigee'); await waitForCondition(async () => !(await rows()).some((x) => /tides/.test(x)), 'it is still found'); await back();
+  });
   await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
     ok((await type('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await type('lanter ')).length === 0, 'finished');
   });
@@ -52,7 +69,7 @@ try {
     await page.waitForSelector('.page.reader'); ok(/cafe/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));
   });
   await runner.check('narrowing to one kind shows all of that kind', async () => {
-    await type('lantern'); const chip = page.locator('.fi-chips [role=radio]', { hasText: 'Yours' }); await chip.click(); const r = await rows(); ok(r.length === 1 && /pier/.test(r[0]), r.join(' / '));
+    await type('lantern'); const chip = page.locator('.fi-chips [role=radio]', { hasText: 'Notes' }); await chip.click(); const r = await rows(); ok(r.length === 1 && /pier/.test(r[0]), r.join(' / '));
     await page.locator('.fi-chips [role=radio]', { hasText: 'Everything' }).click();
   });
   await runner.check('Enter opens the very paragraph', async () => {
@@ -68,6 +85,20 @@ try {
     ok(await page.evaluate(() => document.getElementById('main').inert && document.getElementById('head').inert), 'the page under it answers');
     await page.keyboard.press('Escape'); ok(await page.evaluate(() => document.activeElement.id === 'to-settings' && !document.getElementById('main').inert), 'the focus is lost');
   });
+  await runner.check('what is done where you are leaves you there, and a click on All goes on by keyboard', async () => {
+    await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); ok(await page.evaluate(() => document.activeElement.id) === 'to-settings', 'the focus is lost'); await page.keyboard.press('d');
+    await page.goto(page.url().replace(/#.*/, '#library')); await page.waitForSelector('.shelf [aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); await waitForCondition(() => page.evaluate(() => document.activeElement.matches('.shelf')), 'the shelf is drawn again, and the focus is not on it'); const lit = () => page.evaluate(() => document.documentElement.dataset.light), was = await lit(); await page.waitForTimeout(750); await page.keyboard.press('d'); await waitForCondition(async () => await lit() !== was, 'D does nothing'); ok(await page.evaluate(() => document.activeElement.matches('.shelf')), 'D takes the focus away');
+    await page.keyboard.press('Control+k'); await type('light'); const all = page.locator('.fi-hit.more').first(); await all.click(); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'the keyboard is outside Search'); await page.keyboard.press('Escape');
+  });
+  await runner.check('the list stays where it is when more passages come', async () => {
+    await type('lantern above'); const list = page.locator('.fi-list'); let at = 0;
+    for (const end = Date.now() + 15000; Date.now() < end && await page.locator('.fi-hit').count() < 230;) { const now = await list.evaluate((e) => { const was = e.scrollTop; e.scrollTop = e.scrollHeight; return was; }); ok(now >= at - 2, `it jumped from ${at} to ${now}`); at = await list.evaluate((e) => e.scrollTop); await page.waitForTimeout(60); }
+    ok(await page.locator('.fi-hit').count() >= 230, 'not all of them came: ' + await page.locator('.fi-hit').count()); await page.keyboard.press('Escape');
+  });
+  await runner.check('a phrase is marked from its first letter to its last, whatever stands between', () => {
+    const said = (text, typed) => marked(text, termsOf(typed)).filter((p) => p[1]).map((p) => p[0]).join('|');
+    ok(said('See a, — b here.', '"a b"') === 'a, — b', said('See a, — b here.', '"a b"')); ok(said('See a b here.', '"a, — b"') === 'a b', said('See a b here.', '"a, — b"'));
+  });
   await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^Reader · /.test(x)), r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
     const lean = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(lean.context(), srv); lean.on('pageerror', (e) => pageErrors.push('lean: ' + e.message));
@@ -78,6 +109,75 @@ try {
     await lean.locator('#finder input').fill('zzzz'); await lean.waitForSelector('.fi-none');
     await lean.locator('#finder input').evaluate((i) => { i.value = 'lantern quay'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await waitForCondition(() => lean.evaluate(() => /^#reader\/.*\?at=/.test(location.hash)), 'Enter was lost'); await lean.close();
+  });
+  await runner.check('first passage search asks for 60 hits and rapid typing settles cleanly on the final query', async () => {
+    const limits = [];
+    const onReq = (req) => {
+      if (req.url().includes('/api/search?')) {
+        const u = new URL(req.url());
+        limits.push({ q: u.searchParams.get('q'), limit: Number(u.searchParams.get('limit')), offset: Number(u.searchParams.get('offset')) });
+      }
+    };
+    page.on('request', onReq);
+    try {
+      await page.keyboard.press('Control+k');
+      const input = page.locator('#finder input');
+      await input.fill('grey');
+      await page.waitForTimeout(5);
+      await input.fill('channel');
+      await page.waitForTimeout(5);
+      await input.fill('skerries');
+      await page.waitForSelector('.fi-list[aria-busy=false]');
+      ok(/outer skerries/.test(await page.locator('.fi-hit').first().innerText()), 'final query did not win');
+      const initial = limits.filter((r) => r.offset === 0);
+      ok(initial.length > 0 && initial.every((r) => r.limit === 60), `expected initial limit=60, got ${JSON.stringify(initial)}`);
+
+      // A query with >60 hits must not eagerly fetch offset=60 before scrolling, and scrolling to the bottom must load more.
+      limits.length = 0;
+      await input.fill('above the quay');
+      await page.waitForSelector('.fi-list[aria-busy=false]');
+      await page.waitForTimeout(80);
+      ok(limits.length === 1 && limits[0].offset === 0 && limits[0].limit === 60, `expected single initial fetch, got ${JSON.stringify(limits)}`);
+      await page.locator('#finder .fi-list').evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')); });
+      await waitForCondition(async () => (await page.locator('#finder .fi-hit').count()) > 60, 'scrolling did not load passages past 60');
+
+      // Pressing Enter before results arrive, then closing and reopening Search, must not auto-open a passage.
+      await input.evaluate((el) => {
+        el.value = 'conscientious';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      await page.waitForSelector('#finder', { state: 'hidden' });
+      await page.keyboard.press('Control+k');
+      await page.waitForSelector('.fi-list[aria-busy=false]');
+      ok(await page.locator('#finder').isVisible(), 'reopened search auto-opened a passage');
+      ok(/hydrographer/.test(await page.locator('.fi-hit').first().innerText()), 'reopened search stayed blank');
+
+      // An archive refresh arriving while a search request is in flight must still fill in results cleanly.
+      let delayedOnce = false;
+      const delayRoute = async (route) => {
+        if (!delayedOnce && route.request().url().includes('lantern')) {
+          delayedOnce = true;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        await route.continue();
+      };
+      await page.route('**/api/search?*', delayRoute);
+      try {
+        await page.locator('#finder input').fill('lantern above');
+        await page.waitForTimeout(40);
+        await page.evaluate(() => window.AX.live.refreshCorpus());
+        await page.waitForSelector('.fi-list[aria-busy=false]', { timeout: 6000 });
+        const count = await page.locator('#finder .fi-hit').count();
+        ok(count >= 60, `mid-flight refresh left search incomplete (hits: ${count})`);
+      } finally {
+        await page.unroute('**/api/search?*', delayRoute);
+      }
+    } finally {
+      page.off('request', onReq);
+      await page.keyboard.press('Escape');
+    }
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }

@@ -42,8 +42,8 @@ try {
 
     const expected = [
       ['2', '#reader', '.page.reader'],
-      ['3', '#studio', '.page.studio'],
-      ['4', '#human-memory', '.page.memory.her, .page.memory.you'],
+      ['3', '#studio', '.page.studio, .desk-begin'],
+      ['4', '#human-memory', '.page.days'],
       ['5', '#agent-memory', '.page.minds'],
       ['6', '#discovery', '.page.finds'],
       ['7', '#graph', '.page.graph'],
@@ -196,7 +196,7 @@ try {
     await page.locator('#places a[href="#reader"]').click();
     await page.waitForSelector('.page.reader', { timeout: 6000 });
     await page.locator('#places a[href="#human-memory"]').click();
-    await page.waitForSelector('.page.memory', { timeout: 6000 });
+    await page.waitForSelector('.page.days', { timeout: 6000 });
 
     // Back button -> #reader
     await page.locator('#back').click();
@@ -220,13 +220,13 @@ try {
     }
     await page.goto('about:blank');
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#human-memory`, { waitUntil: 'load' });
-    await page.waitForSelector('.page.memory', { timeout: 6000 });
+    await page.waitForSelector('.page.days', { timeout: 6000 });
     const top = await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 300; return s.scrollTop; });
     if (top < 100) throw new Error('Nothing to scroll: ' + top);
     await page.locator('#places a[href="#library"]').click();
     await page.waitForSelector('.page.library', { timeout: 6000 });
     await page.locator('#back').click();
-    await page.waitForSelector('.page.memory', { timeout: 6000 });
+    await page.waitForSelector('.page.days', { timeout: 6000 });
     await page.waitForFunction(t => Math.abs(document.querySelector('#main .scroller').scrollTop - t) < 3, top, { timeout: 5000 });
   });
 

@@ -1,14 +1,16 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { backup } from '../../desk/backup.js';
-import { A, AGENTS, agentName, api, hasWords, isChapter, openChapter } from '../archive.js';
+import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { every, keyLabel, run } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
-import { choice, markChoice, roam } from '../pieces.js';
+import { choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { state } from '../state.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
+import { command, mayRead, sent } from './agents-see.js';
+import { putBack } from './details.js';
 
 const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
 const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what));
@@ -66,13 +68,17 @@ function look(host) {
 function agents(host) {
   const list = h('div', { class: 'set-lines' }); host.append(list);
   const rows = AGENTS.map(id => {
-    const said = h('span', { class: 'set-soft' });
-    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, said)));
-    return { id, said };
+    const said = h('span', { class: 'set-soft' }), what = h('div', { class: 'set-what' }, said);
+    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), what));
+    return { id, said, what };
   });
+  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); };
+  wide('Private', mayRead);
+  wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
-  api('GET', '/api/agents').then(found => rows.forEach(({ id, said }) => {
+  Promise.all([api('GET', '/api/agents'), api('GET', '/api/mcp/commands').catch(() => ({}))]).then(([found, commands]) => rows.forEach(({ id, said, what }) => {
     const a = found.find(x => x.id === id);
+    if (a && a.installed && commands[id]) what.append(command(commands[id].command));
     said.textContent = a && a.installed ? (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed';
   })).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
 }
@@ -80,12 +86,20 @@ function agents(host) {
 // ---------- archive ----------
 function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span');
-  host.append(lines(line('Folder', where), line('Holds', holds)));
+  host.append(lines(line('Folder', where), line('Holds', holds), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
-  api('GET', '/api/health').then(x => {
+  const count = () => api('GET', '/api/health').then(x => {
     where.textContent = x.archive;
     holds.textContent = [n(x.counts.works, 'book'), n(x.counts.manuscripts, 'manuscript'), n(x.counts.annotations, 'mark'), n(x.counts.memory, 'note'), n(x.counts.summons, 'answer')].filter(Boolean).join(', ') || 'Nothing yet';
   }).catch(e => { where.textContent = e.message; });
+  count();
+  // What you removed can be put back.
+  const removed = h('div', { class: 'set-removed' }), kept = line('Removed', removed); kept.hidden = true; host.lastChild.append(kept);
+  api('GET', '/api/trash').then(({ items }) => {
+    kept.hidden = !items.length;
+    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(x.trashedAt)].filter(Boolean).map(s => '  ' + s))),
+      h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { at.remove(); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
+  }).catch(() => {});
 }
 
 // ---------- keys ----------

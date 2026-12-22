@@ -55,3 +55,6 @@
 .t6 { font-size: var(--t-6); line-height: var(--l-6); }
 .t7 { font-size: var(--t-7); line-height: var(--l-7); }
 .prose { line-height: var(--l-prose); }
+
+/* A bar to scroll by is a thin line in the ink of what it stands beside, on no track of its own: the system's is white, by night too. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 32%, transparent) transparent; }

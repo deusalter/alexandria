@@ -10,15 +10,17 @@
        bend           a shelf that is an arc: its radius in widths of the page; look.arc(below) is that arc as a path
        row(at, look)  adds to a row what stands behind its books or under them; look also has floor, top, wide and runs [{ x, end }], one for a group
        lit(books, look)  after books were drawn or another was chosen: [{ el, w, b }] of those on the page
-       title(w, h)    the room a title has in a cell, in units: { wide, high, sizes, leading, lines }; look.size(book) is then its size, the same for nearly all of a page
+       title(w, h)    the room a title has in a cell, in units: { wide, high, sizes, leading, lines }; look.size(book) is then its size, the same for nearly all of a page, and look.name(book) its words
        draw(w, b, look)  what is in a cell b.w by b.h
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
+import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
-import { beside, layGrid, plan } from './shelf-plan.js';
+import { beside, layGrid, linesOf, plan, spineTitle } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
-/** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page, small and large, says how far it is off. */
+/** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page at three sizes says how far it is off;
+    where letters are set to whole pixels, the smallest are the widest. */
 export function ruler({ font, caps = false, track = 0 }, el) {
   const cut = font.search(/"/), known = new Map(), at = font.slice(0, cut) + '100px ' + font.slice(cut); let off = null;
   const wide = text => { pen.font = at; return pen.measureText(caps ? text.toUpperCase() : text).width / 100; };
@@ -28,15 +30,16 @@ export function ruler({ font, caps = false, track = 0 }, el) {
         const line = h('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: font.slice(0, cut) + size + 'px ' + font.slice(cut), fontSizeAdjust: '.47', textTransform: caps ? 'uppercase' : 'none', letterSpacing: '0' } }, say);
         el.append(line); const ratio = line.getBoundingClientRect().width / size / wide(say) * 1.02 || 1; line.remove(); return ratio;
       };
-      off = [at(17), at(57)];
+      off = [at(12) * 1.01, at(17), at(57)];
     }
     let w = known.get(text);
     if (w == null) known.set(text, w = wide(text));
-    return (w * (off[0] + (off[1] - off[0]) * Math.max(0, Math.min(1, (px - 17) / 40))) + text.length * track) * px;
+    const k = px < 17 ? off[1] + (off[0] - off[1]) * Math.min(1, (17 - px) / 5) : off[1] + (off[2] - off[1]) * Math.min(1, (px - 17) / 40);
+    return (w * k + text.length * track) * px;
   };
 }
 const titleOf = w => w.short || w.title || 'Untitled';
-export const hasPicture = w => !!w.cover && w.binding !== 'cloth' && !w.offered;
+export const hasPicture = w => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered;
 
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
 export const sizesFor = (width, low = 13) => { const top = Math.round(Math.max(15, Math.min(24, width / 8.5))); return Array.from({ length: Math.max(1, top - low + 1) }, (_, i) => top - i); };
@@ -50,6 +53,17 @@ export function fitTitle(title, room, height, u, measure, sizes = [40, 34, 28, 2
   }
   return sizes.at(-1) * u;
 }
+/** A title too long for its room even when small: up to its colon if that is enough, or as many words as fit and three dots. */
+export function shorten(title, room, height, px, measure, leading = 1.12) {
+  const most = Math.max(1, Math.floor(height / (px * leading) + .05)), fits = text => linesOf(text, px, room * .92, measure) <= most;
+  if (fits(title)) return title;
+  const head = title.split(/\s*[:;(]\s*/)[0]; if (head.length > 3 && fits(head)) return head;
+  const words = title.split(/\s+/); while (words.length > 1 && !fits(words.join(' ') + '…')) words.pop();
+  return words.join(' ').replace(/[\s,;:.–—-]+$/, '') + '…';
+}
+
+/** The words of a title on a cover, where it is set at this size: at the smallest it takes less than half of the board. */
+export const onBoard = (title, room, height, u, px, measure) => (px > 14 * u ? title : shorten(title, room, Math.min(height, (height + 110 * u) * .42), px, measure));
 
 export function grid(el, ctx, { least, most, tall, grow, good, across, down, head, middle, title, ...how }) {
   // One size for a page of titles: the largest that all but the longest can have. Those are set smaller.
@@ -57,6 +71,7 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
     const b = p.rows[0].books[0], { u } = look, at = title(b.w / u, b.h / u), own = w => fitTitle(titleOf(w), at.wide * u, at.high * u, u, look.measure, at.sizes || sizesFor(b.w / u), at.leading, at.lines);
     const sizes = all.map(own).sort((a, b) => a - b), most = sizes[sizes.length > 12 ? Math.floor(sizes.length * .15) : 0], usual = Math.max(most, sizes[sizes.length >> 1] * .72);
     look.size = w => Math.min(usual, own(w));
+    const least = (at.sizes || sizesFor(b.w / u)).at(-1) * u; look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
   };
   const low = o => (ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
   stand(el, ctx, { ...how, ready: title && sizing, lay: o => layGrid({ ...o, least, most, tall, grow, good, across, down, head, middle, ...low(o) }) });
@@ -79,7 +94,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
 
   function layout() {
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
-    const books = now.all.map(w => ({ id: w.id, title: titleOf(w), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
+    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
     const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, chosen: now.selected, still: now.still, air, apart, measure: onSpine });
     let across = W; p = at(W);
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }
@@ -89,14 +104,17 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px');
   }
   const workOf = id => now.all.find(w => w.id === id);
-  const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, w.cover && w.cover.file, w.progress, w.annotationCount].join('|');
+  const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
   function book(w, b) {
     const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
     if (inside) it.append(...[inside(w, b, look)].flat());
-    else if (b.face && hasPicture(w)) it.append(picture(`/api/works/${encodeURIComponent(w.workId || w.id)}/cover`, { draggable: 'false' }));
-    else if (b.face) it.append(h('span', { class: 'st-title', style: { fontSize: fitTitle(titleOf(w), b.w - 48 * u, b.h - 110 * u, u, onCover) + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'st-author' }, w.author || ''));
-    else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px' } }, h('span', {}, titleOf(w))));
+    else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
+    else if (b.face) {
+      const room = b.w - 48 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
+      it.append(h('span', { class: 'st-title', style: { fontSize: px + 'px' } }, onBoard(titleOf(w), room, high, u, px, onCover).replace(/-/g, '\u2011')), h('span', { class: 'st-author' }, w.author || ''));
+    }
+    else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, spineTitle(titleOf(w)))));
     dress(it, w, b, look);
     return it;
   }
@@ -152,15 +170,20 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); }
     const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
   }
+  // A cover whose file has gone: the book is drawn again without one.
+  function lost(w) {
+    w.coverLost = true; const r = p.mode === 'case' && rows.find(x => x.plan.books.some(b => b.id === w.id));
+    if (r) { fill(r); mark(); } else if (el.isConnected) draw();
+  }
   el._update = c => {
     const same = c.all === now.all && c.groups === now.groups; now = c;
     if (!p) return;
-    if (p.mode === 'case' && same) { mark(); bringIn(c.selected, true, c.first); } else draw();
+    if (p.mode === 'case' && same && !c.alone) { mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
-  const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2'));
+  const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2')); faces.push('17px ' + getComputedStyle(el).getPropertyValue('--f-label')); // the letters or years beside it are set in that
   Promise.all(faces.map(f => document.fonts.load(f))).catch(() => {}).then(() => {
     if (!el.isConnected) return;
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));

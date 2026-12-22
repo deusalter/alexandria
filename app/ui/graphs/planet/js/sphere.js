@@ -238,7 +238,7 @@ export function buildRoutes(W) {
   for (let e = 0; e < E; e++) {
     let a = cl[src[e]], b = cl[dst[e]]; if (a === b) continue; if (a > b) { const t = a; a = b; b = t; }
     const key = a * C + b; let p = pairs.get(key);
-    if (!p) { p = { a, b, count: 0, kinds: new Uint16Array(9), provs: new Uint16Array(5), edges: [] }; pairs.set(key, p); }
+    if (!p) { p = { a, b, count: 0, kinds: new Uint16Array(10), provs: new Uint16Array(5), edges: [] }; pairs.set(key, p); }
     p.count++; p.kinds[ek[e]]++; p.provs[ep[e]]++; p.edges.push(e);
   }
   const list = [...pairs.values()].sort((p, q) => q.count - p.count);

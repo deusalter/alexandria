@@ -1,6 +1,6 @@
 /* The keyboard: it runs commands, then the keys the open place answers to. While you type, only keys held
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
-import { answerVerdict, askOpen, closeAsk } from './ask.js';
+import { askOpen, closeAsk } from './ask.js';
 import { commandFor, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
@@ -27,11 +27,17 @@ function typingBurst(e) {
 }
 const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pending = null; fn(); }, 380); };
 
+// A number brought you to a place that puts the caret into your words. Another number pressed next, before anything else,
+// goes on from there as it would from anywhere, and is not written down.
+let since = 9; // how many keys ago that was
+addEventListener('keydown', () => { since++; }, true);
+addEventListener('pointerdown', () => { since = 9; }, true);
+
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
   if (searching()) searchFor(false);
-  else if (closeGraphSelection()) return true;
   else if (askOpen()) closeAsk();
+  else if (closeGraphSelection()) return true;
   else if (!document.getElementById('hand').hidden) hand.toggle(false);
   else if (state.route.surface === 'settings') back();
   else return false;
@@ -44,15 +50,15 @@ document.addEventListener('keydown', e => {
   // The open place sees every key first, unless something lies over it.
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
   const name = keyName(e), held = /^(Ctrl|Alt) /.test(name);
-  if (typing(e) && !held) { if (name === 'Esc') e.target.blur(); return; }
-  const burst = !held && typingBurst(e);
+  const number = /^[1-7]$/.test(name), onward = number && since === 1 && typing(e);
+  if (typing(e) && !held && !onward) { if (name === 'Esc') e.target.blur(); return; }
+  const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
   if (burst) return;
   if (name === 'Esc' && closeOne()) return; // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
-  if (/^(Shift )?[KCX]$/.test(name) && answerVerdict(e.key.toUpperCase())) { e.preventDefault(); return; }
   const c = commandFor(name) || (name.startsWith('Alt ') && commandFor(name.slice(4))) || (name.startsWith('Shift ') && commandFor(name.slice(6)));
-  if (c) { e.preventDefault(); if (c.slow && !held) later(c.run); else c.run(); return; }
+  if (c) { e.preventDefault(); if (number) since = 0; if (c.slow && !held) later(c.run); else c.run(); return; }
   if (e.ctrlKey || e.metaKey) return;
   for (const k of placeKeys) if (k.keys.includes(e.key)) {
     const at = document.activeElement;

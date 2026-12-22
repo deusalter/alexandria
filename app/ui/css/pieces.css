@@ -1,10 +1,11 @@
 /* Pieces every place shares. They take the ink they stand in, and are used inside `even`. */
 /* The one thing to do here. A theme may set --act and --on-act. */
 .primary { display: inline-flex; align-items: center; height: var(--action-h); padding: 0 var(--s-4); white-space: nowrap; background: var(--act, var(--ground-ink)); color: var(--on-act, var(--ground)); font-family: var(--f-label); font-size: var(--t-4); font-style: var(--bar-style, normal); text-decoration: none; transition: filter var(--m-1); }
-.primary:hover { filter: brightness(1.12); } .primary:disabled { opacity: .5; cursor: default; filter: none; }
+.primary:hover { filter: brightness(1.12); } .primary:is(:disabled, [aria-disabled=true]) { opacity: .5; cursor: default; filter: none; }
 /* Anything else you can do: a word. Its wash reaches past it, so that words line up with what is above them. */
 .word { display: inline-flex; align-items: center; height: var(--control-h); padding: 0 var(--s-2); margin: 0 calc(var(--s-2) * -1); white-space: nowrap; font-family: var(--f-label); font-style: var(--bar-style, normal); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: .22em; transition: background-color var(--m-1); }
-.word:hover { background: var(--wash-1); text-decoration-color: currentColor; } .word:disabled { opacity: .5; cursor: default; background: none; }
+.word:hover { background: var(--wash-1); text-decoration-color: currentColor; } .word:is(:disabled, [aria-disabled=true]) { opacity: .5; cursor: default; background: none; }
+.primary[hidden], .word[hidden] { display: none; }
 /* One of a few, side by side. */
 .choice { display: flex; gap: var(--s-1); margin-left: calc(var(--s-3) * -1); }
 .choice button { position: relative; height: var(--control-h); padding: 0 var(--s-3); font-style: var(--bar-style, normal); color: var(--ground-soft); transition: background-color var(--m-1); }

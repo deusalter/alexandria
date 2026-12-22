@@ -7,6 +7,13 @@
 const FACE = .66;                                   // a cover's width for its height
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
+/** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
+export function spineTitle(title) {
+  if (title.length <= 125) return title;
+  const cut = title.slice(0, 110), at = cut.lastIndexOf(' ');
+  return (at > 40 ? cut.slice(0, at) : cut).replace(/[\s,;:.–—-]+$/, '') + '…';
+}
+
 /** How many lines a title takes along a spine of this length. A word longer than the spine is broken. */
 export function linesOf(title, px, length, measure) {
   const gap = measure(' ', px);
@@ -52,7 +59,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
           w = Math.max((b.thick || 20) * k * 1.02 * big, px * (.62 + 1.12 * lines) + 3 * u);
         }
         const last = row.books.at(-1);
-        const gap = !last ? 0 : first && mode !== 'faces' ? apart * u : face || last.face ? wide : 3 * u;
+        const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, apart * u) : face || last.face ? wide : 3 * u;
         if (mode !== 'row' && last && x + gap + w > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else { x += gap; if (first) owed = null; }
         // A group that runs on is named again only in a row that would otherwise name nothing.
         const runsOn = first && b !== g.books[0] && !owed;

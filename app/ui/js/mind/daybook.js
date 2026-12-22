@@ -1,0 +1,470 @@
+/* The daybook: your days, newest first, with what you wrote beside a book standing on the day you wrote it.
+   Today is always open. An older day opens for writing where you press it, on the words exactly as its file has them. */
+import { A, AGENTS, agentName, api, refresh } from '../archive.js';
+import { emit } from '../bus.js';
+import { h } from '../dom.js';
+import { noteActions } from '../notes.js';
+import { toast } from '../pieces.js';
+import { go, hrefFor, redraw } from '../router.js';
+import { keeps } from './keeping.js';
+import { blocksOf, draw, inline } from './markdown.js';
+import { sheet } from './sheet.js';
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const iso = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dayOf = s => new Date(s.slice(0, 10) + 'T12:00:00');
+export const longDate = s => {
+  const d = dayOf(s);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+};
+const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
+
+// ---------- keeping your words ----------
+/* id → { id, was: what its file has, text: what you have written, timer, busy, late }. Outlives the page. */
+const kept = new Map();
+const place = id => '/api/memory/' + encodeURIComponent(id);
+const unsaved = k => k.text !== k.was;
+
+async function opened(id) {
+  const busy = () => kept.has(id) && (unsaved(kept.get(id)) || kept.get(id).busy);
+  if (!busy()) {
+    const { body } = await api('GET', place(id));
+    if (!busy()) kept.set(id, { id, was: body, text: body });
+  }
+  return kept.get(id);
+}
+function write(id, text) {
+  const k = kept.get(id);
+  k.text = text;
+  clearTimeout(k.timer);
+  k.timer = setTimeout(send, 700, k);
+}
+async function send(k) {
+  clearTimeout(k.timer);
+  if (k.busy || !unsaved(k)) return;
+  k.busy = true;
+  let again = 0;
+  const text = (k.sent = k.text);
+  try {
+    await api('PUT', place(k.id), { body: text, was: k.was });
+    k.was = text;
+    k.late = false;
+    const m = A.get(k.id);
+    if (m) m.text = text.split(/\r?\n\s*\r?\n/).filter(p => p.trim());
+    emit('notes:changed');
+  } catch (e) {
+    if (e.status === 409 || e.status === 404) again = await beside(k).catch(() => 4000);
+    else again = 4000;
+    if (again) {
+      if (!k.late) toast('Not saved yet. Trying again.');
+      k.late = true;
+    }
+  }
+  k.busy = false;
+  if (unsaved(k)) k.timer = setTimeout(send, again || 300, k);
+}
+/** The file changed or went away while you wrote: it stays as it is, and your words become an entry of the same day. */
+async function beside(k) {
+  const old = k.id,
+    m = A.get(old) || {},
+    date = m.date || iso(),
+    text = k.text;
+  const { entry } = await api('POST', '/api/memory', { date, title: m.title || longDate(date), body: text });
+  k.id = entry.id; // what you go on writing goes there
+  k.was = text;
+  kept.set(entry.id, k);
+  await refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
+  kept.delete(old);
+  toast('That day changed somewhere else. What you wrote is beside it.', 9000);
+  redraw();
+  return 0;
+}
+
+let fresh = null; // today before it has a file: { date, text, making, timer, late }
+async function begin() {
+  const f = fresh;
+  clearTimeout(f.timer);
+  if (f.making || f.id || !f.text.trim()) return;
+  f.making = true;
+  const text = f.text;
+  try {
+    const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
+    kept.set(entry.id, { id: entry.id, was: text, text });
+    f.id = entry.id;
+    if (f.text !== text) write(f.id, f.text);
+    refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
+  } catch (e) {
+    if (!f.late) toast('Not saved yet. Trying again.');
+    f.late = true;
+    f.timer = setTimeout(begin, 4000);
+  }
+  f.making = false;
+}
+addEventListener('beforeunload', e => {
+  const last = (method, url, body) => {
+    const small = JSON.stringify(body);
+    if (small.length < 60000)
+      fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: small, keepalive: true }).catch(() => {});
+    return small.length < 60000;
+  };
+  let safe = true;
+  for (const k of new Set(kept.values()))
+    if (unsaved(k)) safe = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso() }) && !k.late && safe;
+  if (fresh && !fresh.id && fresh.text.trim())
+    safe =
+      !fresh.making &&
+      last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text }) &&
+      !fresh.late &&
+      safe;
+  if (!safe) e.preventDefault();
+});
+
+const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && fresh.text.trim());
+keeps(async () => {
+  const all = () => [...new Set(kept.values())];
+  for (let i = 0; i < 3 && loose(); i++) {
+    while ((fresh && fresh.making) || all().some(k => k.busy)) await new Promise(r => setTimeout(r, 25));
+    if (fresh && !fresh.id) await begin();
+    await Promise.all(all().map(send));
+    if ((fresh && !fresh.id && fresh.late) || all().some(k => k.late)) break; // it could not be saved: you are asked
+  }
+  return !loose();
+});
+
+// ---------- the page ----------
+/* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries' or 'notes'.
+   order: as an agent asked for it. */
+export function daybook(P, { entry = null, book = null, only = null, order = null } = {}) {
+  const today = iso();
+  const days = [];
+  if (!book && only !== 'notes')
+    for (const m of A.memories) if (m.turns || (m.text || []).length || kept.has(m.id)) days.push({ date: m.date || today, id: m.id, m });
+  if (only !== 'entries')
+    for (const a of A.annotations)
+      if (a.date && (book ? a.workId === book && (a.note || a.quote) : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
+  days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : x.id < y.id ? 1 : -1));
+  if (order === 'chronological') days.reverse();
+  const heading = grouped(days, order);
+
+  const scroll = h('div', { class: 'db scroller' }),
+    at = [];
+  let head = '',
+    last = '';
+  const add = (x, el, size) => {
+    const d = dayOf(x.date),
+      now = heading(x);
+    if (now !== head) {
+      head = now;
+      last = '';
+      scroll.append(h('h2', { class: 'db-month' }, now));
+    }
+    const row = h(
+      'section',
+      { class: 'db-day' + (x.date === today ? ' today' : ''), 'data-id': x.id, 'data-date': x.date },
+      x.date === last ? h('div') : h('div', { class: 'db-date' }, h('b', null, d.getDate()), h('span', null, DAYS[d.getDay()])),
+      el,
+    );
+    last = x.date;
+    scroll.append(row);
+    at.push({ date: x.date, row, size });
+  };
+  const writing = !book && only !== 'notes',
+    own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)));
+  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), 1);
+  for (const x of days) {
+    if (own && x.id === own.id) continue;
+    if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), (x.m.text || []).join(' ').length);
+    else add(x, inBook(x.a, book), (x.a.note || x.a.quote || '').length);
+  }
+  if (!writing && !days.length)
+    scroll.append(
+      h(
+        'div',
+        { class: 'mind-empty' },
+        h('h1', null, 'No notes yet'),
+        h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library'),
+      ),
+    );
+  P.leaf.append(scroll);
+  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
+  if (entry) {
+    const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
+    if (row) {
+      scroll.scrollTop = row.offsetTop - 60;
+      row.classList.add('found');
+    }
+  }
+  // Left open overnight, the page turns when you come back to it.
+  const turn = () => iso() !== today && !P.leaf.contains(document.activeElement) && redraw();
+  addEventListener('focus', turn);
+  P.stop.push(() => removeEventListener('focus', turn));
+}
+/** Puts days in the order an agent asked for, and says what each is headed by. */
+function grouped(days, order) {
+  if (order === 'kind') {
+    const kind = x => (x.a ? 'In your books' : (x.m.kind || 'journal').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()));
+    days.sort((x, y) => kind(x).localeCompare(kind(y)));
+    return x => (x.id === 'today' ? monthOf(x.date) : kind(x));
+  }
+  if (order === 'count' || order === 'title') {
+    const n = {},
+      of = x => (x.a && x.a.workId) || '',
+      name = id => (A.get(id) || {}).title || id;
+    for (const x of days) n[of(x)] = (n[of(x)] || 0) + 1;
+    days.sort((x, y) => (order === 'count' && n[of(y)] - n[of(x)]) || name(of(x)).localeCompare(name(of(y))));
+    return x => (of(x) ? name(of(x)) : monthOf(x.date));
+  }
+  return x => monthOf(x.date);
+}
+const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
+const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date ? h('h3', null, m.title) : null);
+/** Opens the note a day links to. */
+async function follow(target) {
+  const at = await api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null);
+  if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/'));
+  else toast(`There is no note called ${target.split('#')[0]}.`);
+}
+const plain = {
+  link: (t, s) => h('a', { class: 'wl', href: '#human-memory', onclick: e => (e.preventDefault(), follow(t)) }, s),
+  tag: t => '#' + t,
+  address: (u, kids) =>
+    /^[a-z]+:/i.test(u) ? h('a', { href: u, target: '_blank', rel: 'noreferrer noopener' }, kids) : h('span', null, kids),
+  embed: (t, alt) => h('span', null, alt || t),
+  tick() {},
+};
+
+/** Your own words on a day: a page until you press it, then the same page under your hands. */
+function yours(P, m) {
+  const k = kept.get(m.id),
+    text = k && (unsaved(k) || !m.text) ? k.text : (m.text || []).join('\n\n');
+  const still = h('div', { class: 'sheet', tabindex: '0', role: 'group', 'aria-label': 'Your words, ' + longDate(m.date || iso()) });
+  still.append(
+    ...blocksOf(text).map(b => {
+      const el = draw(b, text, plain);
+      el.classList.add('md-block');
+      return el;
+    }),
+    h('div', { class: 'sheet-end' }),
+  );
+  const open = async (at, box = -1) => {
+    let k;
+    try {
+      k = await opened(m.id);
+    } catch (e) {
+      toast(e.message);
+      return;
+    }
+    if (!still.isConnected) return;
+    const s = sheet({ text: k.text, ctx: plain, onChange: t => write(m.id, t) });
+    P.stop.push(() => {
+      s.close();
+      s.destroy();
+    });
+    still.replaceWith(s.el);
+    if (box >= 0) return s.el.querySelectorAll('.md-box')[box]?.click();
+    if (!at) return s.el.lastChild.click();
+    let under = document.elementFromPoint(at.clientX, at.clientY);
+    if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= at.clientY); // between two paragraphs
+    (under && s.el.contains(under) ? under : s.el.lastChild).dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: at.clientX, clientY: at.clientY }),
+    );
+  };
+  // A box is ticked where it stands, open or not.
+  still.addEventListener(
+    'click',
+    e => {
+      const box = e.target.closest('.md-box');
+      if (!box) return;
+      e.stopPropagation();
+      open(null, [...still.querySelectorAll('.md-box')].indexOf(box));
+    },
+    true,
+  );
+  still.addEventListener('click', e => {
+    if (!e.target.closest('a') && getSelection().isCollapsed) open(e);
+  });
+  still.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.target !== still) return;
+    e.preventDefault();
+    open();
+  });
+  return h('div', { class: 'db-text' }, titleOf(m), still);
+}
+/** A letter you were sent, or a conversation: whoever said it is named, and nothing in it can be written over. */
+function theirs(m) {
+  const people = (A.meta && A.meta.correspondents) || [],
+    you = who => ['you', 'human', 'owner'].includes(who);
+  const name = who => (you(who) ? 'You' : (people.find(p => p.id === who) || {}).name || agentName(who) || who);
+  const from = !m.turns && (m.with ? name(m.with) : null);
+  return h(
+    'div',
+    { class: 'db-text' },
+    titleOf(m),
+    from ? h('p', { class: 'db-who' }, from) : null,
+    m.turns
+      ? m.turns.map(t => {
+          const agent = AGENTS.includes(t.who);
+          return h(
+            'div',
+            { class: 'db-turn ' + (agent ? 'mk-agent' : you(t.who) ? 'mk-you' : 'mk-correspondent'), 'data-agent': agent ? t.who : null },
+            h('p', { class: 'db-who' }, name(t.who)),
+            h('p', null, inline(t.text || '', plain)),
+          );
+        })
+      : h(
+          'div',
+          { class: 'mk-correspondent' },
+          (m.text || []).map(p => h('p', null, inline(p, plain))),
+        ),
+  );
+}
+/** What you wrote beside a book, with the words it was written beside. */
+function inBook(a, alone) {
+  const w = A.get(a.workId) || {},
+    t = A.get(a.textId) || {},
+    href = hrefFor(a.id) || '#reader/' + (a.textId || a.workId),
+    quote = a.quote || a.text || '';
+  const where = [alone ? null : w.short || w.title, t.title && t.title !== w.short && t.title !== w.title ? t.title : null]
+    .filter(Boolean)
+    .join(' · ');
+  const row = h(
+    'div',
+    { class: 'db-note' },
+    quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
+    a.note ? h('p', { class: 'mk-you' }, a.note) : null,
+  );
+  row.append(
+    h('div', { class: 'live-hn-actions db-do' }, h('a', { class: 'db-from', href }, where || 'Open'), noteActions(a, row, redraw)),
+  );
+  return row;
+}
+
+/** Today is always open to be written on. Its file is made with the first words. */
+function writeToday(P, has) {
+  const today = iso();
+  if (fresh && fresh.date !== today && !fresh.making && (fresh.id || !fresh.text.trim())) fresh = null;
+  const made = has || (fresh && fresh.id && fresh.date === today ? { id: fresh.id, date: today, title: longDate(today) } : null);
+  const says = made && (kept.has(made.id) ? kept.get(made.id).text : ((A.get(made.id) || {}).text || []).join('\n'));
+  if (made && says.trim()) return yours(P, made);
+  if (made) fresh = { date: today, text: '', id: made.id }; // everything in it was taken out again
+  fresh ||= { date: today, text: '' };
+  const f = fresh;
+  const box = h('textarea', { class: 'mk-you db-write', rows: 3, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
+  box.value = f.text;
+  const fit = () => {
+    box.style.height = 'auto';
+    box.style.height = box.scrollHeight + 'px';
+  };
+  box.addEventListener('input', () => {
+    fit();
+    f.text = box.value;
+    if (kept.has(f.id)) return write(f.id, f.text);
+    if (f.id)
+      return opened(f.id).then(
+        k => {
+          if (k.was.trim() && !unsaved(k)) k.was = ''; // the page was empty: what came into its file since then is not yours to replace
+          write(f.id, f.text);
+        },
+        () => ((f.id = null), begin()),
+      );
+    clearTimeout(f.timer);
+    f.timer = setTimeout(begin, 700);
+  });
+  return box;
+}
+/** Puts the cursor where today is written. */
+export function toToday(P) {
+  const box = P.leaf.querySelector('.today .db-write, .today .md-edit');
+  P.leaf.querySelector('.db').scrollTop = 0;
+  if (box) return box.focus();
+  const page = P.leaf.querySelector('.today .sheet');
+  if (!page) return;
+  const end = page.querySelector('button.sheet-end');
+  if (end) end.click();
+  else page.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+}
+
+/* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
+function foreEdge(P, scroll, at) {
+  const edge = h('div', { class: 'fe' }),
+    draw = () => {
+      if (!edge.isConnected) return;
+      edge.replaceChildren();
+      const years = new Set(at.map(x => x.date.slice(0, 4))).size,
+        room = Math.max(40, edge.clientHeight - years * 30),
+        each = Math.max(1, Math.ceil((at.length * 3.4) / room)),
+        months = new Set(at.map(x => x.date.slice(0, 7))).size,
+        named = at.length * 3.4 + months * 22 < room, // each month by its name, when there is room
+        jump = (cls, say, row) => h('button', { type: 'button', class: cls, onclick: () => (scroll.scrollTop = row.offsetTop - 60) }, say),
+        most = Math.max(...at.map(x => x.size), 1);
+      let year = '',
+        mo = '';
+      P.lines = [];
+      for (let i = 0, some; i < at.length; i += some.length) {
+        const d = at[i].date;
+        some = at.slice(i, i + each);
+        const turns = some.findIndex(x => x.date.slice(0, 4) !== d.slice(0, 4)); // every year has a line of its own
+        if (turns > 0) some = some.slice(0, turns);
+        if (d.slice(0, 4) !== year) {
+          year = d.slice(0, 4);
+          edge.append(jump('fe-year', year, some[0].row));
+        }
+        const starts = d.slice(0, 7) !== mo;
+        if (named && starts) edge.append(jump('fe-year fe-month', MONTHS[+d.slice(5, 7) - 1], some[0].row));
+        const size = Math.max(...some.map(x => x.size)),
+          line = h('i', {
+            class: starts && each === 1 && !named ? 'first' : null,
+            style: { width: 14 + 86 * Math.sqrt(size / most) + '%' },
+          });
+        mo = d.slice(0, 7);
+        P.lines.push({ line, some });
+        edge.append(line);
+      }
+      where();
+    };
+  const where = () => {
+    const a = scroll.scrollTop,
+      z = a + scroll.clientHeight;
+    for (const { line, some } of P.lines || [])
+      line.classList.toggle(
+        'on',
+        some.some(x => x.row.offsetTop < z - 40 && x.row.offsetTop + x.row.offsetHeight > a + 40),
+      );
+  };
+  const tip = h('span', { class: 'fe-tip', hidden: true }),
+    nearest = y =>
+      (P.lines || []).reduce((best, l) => {
+        const r = l.line.getBoundingClientRect(),
+          d = Math.abs(r.top - y);
+        return !best || d < best.d ? { d, l, r } : best;
+      }, null);
+  edge.addEventListener('pointermove', e => {
+    if (e.target.closest('.fe-year')) {
+      tip.hidden = true;
+      return;
+    }
+    const n = nearest(e.clientY);
+    if (!n) return;
+    const d = dayOf(n.l.some[0].date);
+    tip.textContent = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+    tip.hidden = false;
+    tip.style.top = n.r.top - P.side.getBoundingClientRect().top + 'px';
+    if (e.buttons) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+  });
+  edge.addEventListener('pointerleave', () => {
+    tip.hidden = true;
+  });
+  edge.addEventListener('pointerdown', e => {
+    if (e.target.closest('.fe-year')) return;
+    const n = nearest(e.clientY);
+    if (n) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+  });
+  scroll.addEventListener('scroll', where, { passive: true });
+  if (at.length < 2) return;
+  P.side.append(edge, tip);
+  const watch = new ResizeObserver(draw);
+  watch.observe(edge);
+  P.stop.push(() => watch.disconnect());
+}
