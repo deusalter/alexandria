@@ -212,6 +212,92 @@ async function run() {
       assert.ok(ev.data.changes.some((c) => c.kind === 'note-doc' && c.id === 'note:Research/Signals.md' && c.relPath === 'Research/Signals.md'));
     });
 
+    // 3b. Hand edit followed immediately by a client save keeps them separate (hand edit has no clientId)
+    await check('hand edit followed immediately by a client save emits hand edit without clientId and client save with clientId', async () => {
+      const startIdx = sse1.events.length;
+      await atomicWriteFile(
+        path.join(tmpArchive, 'memory', 'notes', 'Research', 'HandEdit.md'),
+        '# Hand Edited Note\n\nEdited on disk right before an HTTP save.\n'
+      );
+      const saveRes = await fetch(`${base}/api/manuscripts/${encodeURIComponent(ms.manuscript.id)}/chapters/1`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Alexandria-Client': 'win-studio-99',
+        },
+        body: JSON.stringify({ title: 'Opening', text: 'Updated right after hand edit.' }),
+      });
+      assert.equal(saveRes.status, 200);
+
+      const msEv = await sse1.waitFor(
+        (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'manuscript'),
+        4000,
+        startIdx
+      );
+      assert.equal(msEv.data.clientId, 'win-studio-99');
+      assert.ok(
+        !msEv.data.changes.some((c) => c.kind === 'note-doc'),
+        'Hand-edited note must not be bundled into the client-tagged manuscript event'
+      );
+
+      const handEv = await sse1.waitFor(
+        (e) => e.event === 'change' && e.data.changes.some((c) => c.id === 'note:Research/HandEdit.md'),
+        5000,
+        startIdx
+      );
+      assert.equal(handEv.data.clientId, undefined, 'Hand-edited note must never be tagged with a clientId');
+    });
+
+    // 3c. Work PATCH, DELETE (trash), and restore all carry clientId and do not duplicate
+    await check('PATCH, DELETE, and restore work endpoints carry clientId without duplicate events', async () => {
+      const patchIdx = sse1.events.length;
+      const pRes = await fetch(`${base}/api/works/w-sea`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-Alexandria-Client': 'win-lib-1' },
+        body: JSON.stringify({ short: 'Sea Log' }),
+      });
+      assert.equal(pRes.status, 200);
+      const pEv = await sse1.waitFor(
+        (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.id === 'w-sea'),
+        4000,
+        patchIdx
+      );
+      assert.equal(pEv.data.clientId, 'win-lib-1');
+
+      const delIdx = sse1.events.length;
+      const dRes = await fetch(`${base}/api/works/w-sea`, {
+        method: 'DELETE',
+        headers: { 'X-Alexandria-Client': 'win-lib-2' },
+      });
+      assert.equal(dRes.status, 200);
+      const dJson = await dRes.json();
+      const dEv = await sse1.waitFor(
+        (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.action === 'removed'),
+        4000,
+        delIdx
+      );
+      assert.equal(dEv.data.clientId, 'win-lib-2');
+
+      const resIdx = sse1.events.length;
+      const rRes = await fetch(`${base}/api/trash/${encodeURIComponent(dJson.id)}/restore`, {
+        method: 'POST',
+        headers: { 'X-Alexandria-Client': 'win-lib-3' },
+      });
+      assert.equal(rRes.status, 200);
+      const rEv = await sse1.waitFor(
+        (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.id === 'w-sea'),
+        4000,
+        resIdx
+      );
+      assert.equal(rEv.data.clientId, 'win-lib-3');
+
+      // Verify PATCH emitted only once (no duplicate event for w-sea before DELETE)
+      const patchEvents = sse1.events
+        .slice(patchIdx, delIdx)
+        .filter((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.id === 'w-sea'));
+      assert.equal(patchEvents.length, 1, `Expected 1 work change event on PATCH, got ${patchEvents.length}`);
+    });
+
     // 4. Last-Event-ID replays missed events across reconnects
     await check('Last-Event-ID replays missed change events when a client reconnects', async () => {
       const lastSeq = sse1.events.filter((e) => e.event === 'change').at(-1).data.seq;
