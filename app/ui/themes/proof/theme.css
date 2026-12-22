@@ -214,4 +214,4 @@ html[data-theme=proof] .st-book.offered:not([aria-selected=true]) .p-plate { out
 html[data-theme=proof] { --f-sc: "Source Serif 4", serif; --rail-r: 22; }
 
 /* Its months are set in a wide face. */
-html[data-theme=proof] .edge { --ed-names: calc(48 * var(--u)); }
+html[data-theme=proof] .edge { --eg-names: calc(48 * var(--u)); }
