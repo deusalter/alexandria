@@ -6,6 +6,7 @@ Thumbs.db
 # Local archives hold a person's own books, notes and agent replies.
 app/dev-archive/
 app/dist/
+app/ui/THIRD-PARTY-LICENSES.txt
 app/tests/stills/
 .env*
 

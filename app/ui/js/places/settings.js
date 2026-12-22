@@ -290,6 +290,28 @@ function about(host) {
     rows.push(line('Updates', btn, status));
   }
 
+  let sheet = null;
+  const view = word('View', async () => {
+    if (sheet) {
+      sheet.remove();
+      sheet = null;
+    } else {
+      const text = sheet = h('pre', { class: 'set-licences', tabindex: '0', 'aria-label': 'Licences' });
+      host.append(text);
+      try {
+        const res = await fetch('/ui/THIRD-PARTY-LICENSES.txt');
+        if (!res.ok) throw new Error(String(res.status));
+        text.textContent = await res.text();
+      } catch {
+        text.textContent = 'Not written yet. From a source checkout: npm run licences';
+      }
+    }
+    view.textContent = sheet ? 'Hide' : 'View';
+    view.setAttribute('aria-expanded', String(Boolean(sheet)));
+  });
+  view.setAttribute('aria-expanded', 'false');
+  rows.push(line('Licences', view));
+
   host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(...rows));
   return stopProgress;
 }

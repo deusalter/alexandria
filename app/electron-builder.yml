@@ -9,6 +9,7 @@ asar: true
 compression: maximum
 npmRebuild: false
 buildDependenciesFromSource: false
+beforePack: desktop/before-pack.cjs
 afterPack: desktop/after-pack.cjs
 
 files:
@@ -16,6 +17,7 @@ files:
   - desktop/**/*
   - "!desktop/launch.mjs"
   - "!desktop/installer.nsh"
+  - "!desktop/before-pack.cjs"
   - "!desktop/after-pack.cjs"
   - "!desktop/icons/*.icns"
   - "!desktop/icons/book.ico"
@@ -64,6 +66,8 @@ files:
   - "!tests/**"
 
 extraResources:
+  - from: ui/THIRD-PARTY-LICENSES.txt
+    to: THIRD-PARTY-LICENSES.txt
   - from: starter-library
     to: starter-library
     filter:

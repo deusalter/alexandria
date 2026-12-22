@@ -102,6 +102,30 @@ await runner.check('packaging: one version everywhere, from package.json to what
   }
 });
 
+await runner.check('packaging: the third-party notices name every program, vendored folder, font and book that ships', async () => {
+  const { buildLicences, programs, vendored, fonts, starterBooks } = await import('../scripts/licences.mjs');
+  const text = buildLicences();
+  const lock = JSON.parse(await fsp.readFile(path.join(APP_DIR, 'package-lock.json'), 'utf8'));
+  for (const name of Object.keys(JSON.parse(await fsp.readFile(path.join(APP_DIR, 'package.json'), 'utf8')).dependencies)) {
+    assert.ok(programs().some((p) => p.name === name), `${name} missing`);
+  }
+  for (const p of programs()) assert.ok(text.includes(`\n${p.name} ${p.version} (`) && p.text.length > 200, `${p.name}: no notice`);
+  for (const v of vendored()) assert.ok(text.includes(`\n${v.name}\n`), `ui/vendor/${v.name} missing`);
+  const folders = (await fsp.readdir(path.join(APP_DIR, 'ui', 'fonts'), { withFileTypes: true })).filter((e) => e.isDirectory());
+  assert.equal(fonts().length, folders.length);
+  for (const f of folders) assert.ok(text.includes(`\n${f.name} (`), `font ${f.name} missing`);
+  assert.equal(starterBooks().length, 10);
+  assert.ok(text.includes(lock.packages['node_modules/electron'].version));
+  assert.match(text, /SIL OPEN FONT LICENSE Version 1\.1/);
+  assert.match(text, /Apache License\s+Version 2\.0/);
+
+  const yml = await fsp.readFile(path.join(APP_DIR, 'electron-builder.yml'), 'utf8');
+  assert.match(yml, /^beforePack:\s*desktop\/before-pack\.cjs/m);
+  assert.match(yml, /to:\s*THIRD-PARTY-LICENSES\.txt/);
+  const nsh = await fsp.readFile(path.join(APP_DIR, 'desktop', 'installer.nsh'), 'utf8');
+  assert.match(nsh, /resources\\THIRD-PARTY-LICENSES\.txt/);
+});
+
 await runner.check('packaging: after-pack.cjs strips unused Chromium locale packs while keeping en-US and en-GB', async () => {
   const afterPack = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs')).default;
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-afterpack-'));

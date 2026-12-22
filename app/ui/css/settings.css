@@ -33,3 +33,4 @@
 @media (max-width: 1099px) { .page.settings { grid-template-columns: calc(148 * var(--u)) minmax(0, 1fr); gap: var(--s-5); } .set-line { grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr); } }
 .set-line[hidden] { display: none; } .set-removed { flex: 1; } .set-removed > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: var(--row-h); }
 .set-removed .set-soft { font-size: var(--t-2); white-space: pre-wrap; }
+.set-licences { max-height: 55vh; overflow: auto; margin: var(--s-4) 0 0; padding: var(--s-3) 0; border-block: 1px solid var(--rule); white-space: pre-wrap; overflow-wrap: anywhere; font: var(--t-2)/1.5 var(--f-mono); color: var(--ground-soft); }
