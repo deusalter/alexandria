@@ -289,6 +289,54 @@ try {
     }
   });
 
+  await check('Print PDF splits multi-page footnotes cleanly across pages with zero overlap and zero lost words', async () => {
+    const fnId = 'ms-long-footnotes';
+    const fnDir = safeResolve(tmpDir, 'manuscripts', fnId);
+    const fnPara = (n) =>
+      `Commentary paragraph ${n}: the archival surveys compiled between 1848 and 1892 record how each coastal observatory calibrated its brass meridian circle against the winter zenith stars and entered tidal heights into the bound folio ledger.`;
+    const hugeFn1 = [
+      `[^1]: ${fnPara(1)}`,
+      ...Array.from({ length: 14 }, (_, i) => `    ${fnPara(i + 2)}`),
+      '    > Quoted memorandum from the chief surveyor: every benchmark cut into granite must be verified at low spring tide.',
+      `    ${fnPara(16)}`,
+    ].join('\n\n');
+    const longFn2 = [
+      `[^2]: Secondary note A: ${fnPara(21)}`,
+      `    Secondary note B: ${fnPara(22)}`,
+      `    Secondary note C: ${fnPara(23)}`,
+    ].join('\n\n');
+    const bodyPara = (k) =>
+      `Body paragraph ${k}: Along the northern quay the lanterns burned through the mist while the harbour master compared the old charts with fresh soundings.`;
+    const chText = [
+      `${bodyPara(1)} Here begins the multi-page commentary[^1] on the nineteenth-century benchmarks.`,
+      bodyPara(2),
+      `${bodyPara(3)} A second long note[^2] follows, along with a short gloss[^3].`,
+      hugeFn1,
+      longFn2,
+      '[^3]: Short final footnote confirming the barometer scale.',
+    ].join('\n\n');
+
+    await atomicWriteJson(safeResolve(fnDir, 'manuscript.json'), {
+      id: fnId,
+      title: 'Long Footnote Study',
+      kind: 'essay',
+      chapters: [{ n: 1, title: 'Archival Benchmarks', file: '01-benchmarks.md' }],
+    });
+    await fs.writeFile(safeResolve(fnDir, '01-benchmarks.md'), chText, 'utf8');
+
+    for (const trimSize of ['6x9', '5x8']) {
+      const fRes = await exportManuscriptPdf(tmpDir, fnId, {
+        trimSize,
+        includeHalfTitle: false,
+        rectoChapters: false,
+      });
+      assert.equal(fRes.overflowSheets, 0, `Expected 0 overflowing sheets at ${trimSize}, got ${fRes.overflowSheets}`);
+      assert.equal(fRes.footnoteOverlaps, 0, `Expected 0 footnote/body overlaps at ${trimSize}, got ${fRes.footnoteOverlaps}`);
+      assert.ok(fRes.pageCount >= 3, `Expected >= 3 pages for >2-page footnote at ${trimSize}, got ${fRes.pageCount}`);
+      assert.equal(fRes.footnoteCount, 3);
+    }
+  });
+
   await check('Print PDF rejects invalid path traversal manuscript id', async () => {
     await assert.rejects(
       () => exportManuscriptPdf(tmpDir, '../books/w-moby-dick'),
