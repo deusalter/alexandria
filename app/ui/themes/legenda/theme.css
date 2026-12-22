@@ -1059,3 +1059,6 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
 
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=legenda] .even { font-variation-settings: "opsz" 13; }
+
+/* People: no columns, so no rules between them */
+html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark) { display: none; }

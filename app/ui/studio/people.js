@@ -5,7 +5,7 @@ import { bodyOf, section, sectionOf, sections } from './text.js';
 import { shape, stops, thickness, yarn } from './strand.js';
 import { alsoCalled, areOne, areTwo, isA, noName, same } from './said.js';
 
-const KINDS = ['people', 'places', 'threads'], ONE = { people: 'Person', places: 'Place', threads: 'Thread' }, PITCH = 27, ROOM = 186, TOP = 88, FOOT = 18;
+const KINDS = ['people', 'places', 'threads'], ONE = { people: 'Person', places: 'Place', threads: 'Thread' }, PITCH = 27, ROOM = 194, TOP = 88, FOOT = 18;
 const bare = (s) => s.replace(/^The (?=\p{Lu})/u, ''), clean = (t) => t.replace(/<!--[\s\S]*?(?:-->|$)|\[\^[^\]]*\]|\[[^[\]\n]*@[^[\]\n]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').replace(/[\uE000-\uF8FF]/g, '').replace(/\s+/g, ' ');
 
 // o: { page, view, draft, essay, api, id, store, scale(), slot(name, el, ctx, plain), go(pos, how), nameOf(section), num(n), say(text, act), onClose(from) }
@@ -20,9 +20,9 @@ export function makePeople(o) {
     try { const kept = await o.api('GET', url); if (!fits(kept)) return; await o.draft.save(); if (mine === asked && open) fits(await o.api('GET', url + '?now=1')); } catch { if (mine === asked && open && !data) { list.replaceChildren(h('p', { class: 'pl-none' }, 'The names could not be read.')); } }
   }
   // What you say is shown at once as far as it can be, and counted properly after.
-  async function tell(said, what, undoing) {
+  async function tell(said, what, undoing, fresh) {
     const was = data.said, mine = ++asked; let r; try { r = await o.api('PUT', url, { rev: data.rev, said }); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); load(); return; }
-    data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push(was); if (what) o.say(what, { word: 'Undo', fn: () => back() }); } try { const now = await o.api('GET', url + '?now=1'); if (mine === asked && open) { data = now; draw(); } } catch { /* the lines stay as they are until the next time */ }
+    data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push(was); if (what) o.say(what, { word: 'Undo', fn: () => back() }); } try { const now = await o.api('GET', url + '?now=1'); if (mine === asked && open) { data = now; if (fresh && !now.lines.some((l) => l.name === fresh && hitsOf(l).length)) o.say(`“${fresh}” is not in the text yet.`); draw(); } } catch { /* the lines stay as they are until the next time */ }
   }
   function back() { const was = before.pop(); if (was) tell(was, '', true); list.focus({ preventScroll: true }); }
 
@@ -50,7 +50,7 @@ export function makePeople(o) {
 
   // ---- drawing it ----
   function draw() {
-    if (!open || !data || !o.page.clientWidth) return; const held = more.contains(document.activeElement); measure(); const u = geo.u, { by, pick, runs, small, across } = choose(), name = wideIn('pl-name'); rows = []; const lines = [];
+    if (!open || !data || !o.page.clientWidth) return; const was = document.activeElement, field = el.contains(was) && was.matches('input') && [was.className, was.value], held = more.contains(was); measure(); const u = geo.u, { by, pick, runs, small, across } = choose(), name = wideIn('pl-name'); rows = []; const lines = [];
     for (const k of KINDS) { const mine = by[k].filter((l) => pick.has(l)).map((l) => ({ l, kind: k, hits: hitsOf(l) })).sort((a, b) => a.hits[0].f - b.hits[0].f); lines.push(...mine); rows.push(...mine); const rest = by[k].filter((l) => !pick.has(l)), offers = k === 'threads' ? data.offered : []; if (rest.length || offers.length || (k === 'threads' && data.lines.length)) rows.push({ run: k, rest, offers }); }
     // The names stand before their lines, so the lines begin where the longest of them leaves room.
     let left = Math.min(geo.W * .17, 210 * u); for (const r of lines) { const f = r.hits[0].f, wants = Math.min(name(r.l.name), geo.W * .3) + 14 * u + geo.edge; if (f < .6) left = Math.max(left, (wants - f * geo.right) / (1 - f)); } geo.left = Math.min(left, geo.W * .36);
@@ -59,7 +59,7 @@ export function makePeople(o) {
       if (r.run) { drawRun(r, runs[r.run], small, across); continue; } r.half = (x) => Math.min(6.4 * u, gain * Math.pow(r.dens(x), .62)); r.stops = stops(r.x, r.dens, 15 * u); r.label = h('span', { class: 'pl-name' }, r.l.name); const svg = shape('svg', { class: 'pl-strand', 'aria-hidden': 'true' }), g = shape('g'); svg.append(g);
       r.el = h('div', { class: 'pl-line is-' + r.kind, role: 'option', id: 'pl-' + i++, 'aria-selected': 'false', 'aria-label': inWords(r) }, r.label, svg); r.el._r = r; r.label.style.maxWidth = r.x[0] - 10 * u - geo.edge * .5 + 'px'; list.append(r.el); o.slot('strand', g, { from: r.x[0], to: r.x.at(-1), hits: r.x, half: r.half, seed: seedOf(r.l.name), unit: u, kind: r.kind, scale: u }, yarn);
     }
-    if (!lines.length && data.fresh) list.append(h('p', { class: 'pl-none' }, 'Nobody is named yet.')); if (on && !lines.some((r) => r.l.name === on)) on = null; ruler(); settle(); if (held && on) more.querySelector('input, button')?.focus({ preventScroll: true });
+    if (!lines.length && data.fresh) list.append(h('p', { class: 'pl-none' }, 'Nobody is named yet.')); if (on && !lines.some((r) => r.l.name === on)) on = null; ruler(); settle(); const again = field && el.querySelector('.' + field[0]); if (again) { again.value = field[1]; again.focus({ preventScroll: true }); } else if (held || field) list.focus({ preventScroll: true });
   }
   const seedOf = (s) => { let n = 7; for (const c of s) n = (n * 31 + c.codePointAt(0)) % 997; return n; };
   function drawRun(r, high, small, across) {
@@ -70,7 +70,7 @@ export function makePeople(o) {
     if (!items.length) r.el.style.paddingLeft = geo.left + 'px'; r.high = Math.max(high, 1); list.append(r.el);
   }
   // Something that is no line yet becomes a thread, because you say so.
-  function take(name) { const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, name))); on = there ? there.name : name; drawn.add(on); if (there) { draw(); list.focus({ preventScroll: true }); return; } tell(isA(data.said, { name, also: [], kind: 'threads' }, 'threads'), ''); list.focus({ preventScroll: true }); }
+  function take(name) { const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, name))); on = there ? there.name : name; drawn.add(on); if (there) { draw(); list.focus({ preventScroll: true }); return; } tell(isA(data.said, { name, also: [], kind: 'threads' }, 'threads'), '', false, name); list.focus({ preventScroll: true }); }
 
   const no = (n) => geo.chapters.findIndex((c) => c.n === n) + 1;
   function ruler() {
@@ -87,24 +87,24 @@ export function makePeople(o) {
   }
 
   // ---- the open one: where it is, the place you are at in it, and what you say of it ----
-  function passage(l, { n, off }) {
+  function passage(l, { n, off }, most = 190) {
     const s = sectionOf(st(), 'chapter', Number(n)); if (!s) return null; const t = bodyOf(st(), s), names = [bare(l.name), ...l.also.map(bare)].sort((a, b) => b.length - a.length), here = names.find((x) => t.slice(off, off + x.length).replace(/\s/g, ' ').toLowerCase() === x.toLowerCase()), long = here ? here.length : /^[\p{L}\p{M}\p{N}'’\-]*/u.exec(t.slice(off, off + 60))[0].length; if (!long) return null;
     const end = off + long, stopAt = /[.!?…]["”’)*_]*\s+|\n\s*\n/g; let a = Math.max(0, off - 400), b = Math.min(t.length, end + 400), cutA = a > 0, cutB = b < t.length; const head = t.slice(a, off); for (const m of head.matchAll(stopAt)) { a = off - head.length + m.index + m[0].length; cutA = false; } const tail = new RegExp(stopAt.source).exec(t.slice(end, b)); if (tail) { b = end + tail.index + tail[0].trimEnd().length; cutB = false; }
-    let pre = clean(t.slice(a, off)), post = clean(t.slice(end, b)); const most = 168; if (pre.length + post.length > most) { const keep = Math.max(50, Math.min(pre.length, most - Math.min(post.length, 70))); if (pre.length > keep) { pre = pre.slice(-keep).replace(/^\S*\s/, ''); cutA = true; } if (pre.length + post.length > most) { post = post.slice(0, most - pre.length).replace(/\s\S*$/, ''); cutB = true; } }
+    let pre = clean(t.slice(a, off)), post = clean(t.slice(end, b)); if (pre.length + post.length > most) { const keep = Math.max(50, Math.min(pre.length, most - Math.min(post.length, 70))); if (pre.length > keep) { pre = pre.slice(-keep).replace(/^\S*\s/, ''); cutA = true; } if (pre.length + post.length > most) { post = post.slice(0, most - pre.length).replace(/\s\S*$/, ''); cutB = true; } }
     return { s, pos: s.body + off, long, pre: (cutA ? '… ' : '') + pre.trimStart(), word: clean(t.slice(off, end)), post: post.trimEnd() + (cutB ? ' …' : '') };
   }
   const runsOf = (r) => { const out = []; for (const n of new Set(r.hits.map((x) => x.n))) { const k = no(n), l = out.at(-1); if (l && l[1] === k - 1) l[1] = k; else out.push([k, k]); } return out; };
   function detail(r) {
-    const u = geo.u, l = r.l, at = r.hits[r.stops[Math.min(stop, r.stops.length - 1)]], x = X(at.f), p = passage(l, at), wide = Math.min(372 * u, geo.right - geo.left - 40 * u), px = Math.max(Math.min(geo.left + 40 * u, geo.right - wide), Math.min(x - 40 * u, geo.right - wide)), y = r.y, k = no(at.n);
+    const u = geo.u, l = r.l, at = r.hits[r.stops[Math.min(stop, r.stops.length - 1)]], x = X(at.f); let p = passage(l, at); const wide = Math.min(430 * u, geo.right - geo.left - 40 * u), px = Math.max(Math.min(geo.left + 40 * u, geo.right - wide), Math.min(x - 40 * u, geo.right - wide)), y = r.y, k = no(at.n);
     const jump = (n) => { const i = r.stops.findIndex((s) => r.hits[s].n === n); if (i >= 0) stop = i; else { r.stops = [...r.stops, r.hits.findIndex((x) => x.n === n)].sort((a, b) => a - b); stop = r.stops.findIndex((s) => r.hits[s].n === n); } settle(); list.focus({ preventScroll: true }); }, num = (i) => h('button', { type: 'button', tabindex: '-1', class: i === k ? 'here' : '', onclick: () => jump(geo.chapters[i - 1].n) }, String(i));
     const index = h('div', { class: 'pl-index' }, ...(geo.chapters.length > 1 ? runsOf(r).flatMap(([a, b], i, all) => { const comma = i < all.length - 1 ? ',' : ''; return b > a + 1 ? [h('span', null, num(a), '–', num(b), comma), ' '] : b > a ? [h('span', null, num(a), ','), ' ', h('span', null, num(b), comma), ' '] : [h('span', null, num(a), comma), ' ']; }) : [])); const inside = runsOf(r).some(([a, b]) => k > a && k < b); if (inside) index.append(' ', h('span', { class: 'here' }, `(${k})`));
-    const title = p ? o.nameOf(p.s) : '', words = p && h('button', { type: 'button', class: 'pl-passage', title: 'Go there (Enter)', onclick: () => leave(p) }, h('span', { class: 'pl-where' }, o.essay || title === 'Chapter ' + k ? title : k + '  ' + title), h('span', { class: 'pl-words', dir: 'auto' }, p.pre, h('u', null, p.word), p.post));
+    const title = p ? o.nameOf(p.s) : '', words = p && h('button', { type: 'button', class: 'pl-passage', title: 'Go there (Enter)', onclick: () => leave(p) }, h('span', { class: 'pl-where' }, o.essay || title === 'Chapter ' + k ? title : k + '  ' + title), h('span', { class: 'pl-words', dir: 'auto' }));
     const kinds = h('div', { class: 'pl-kinds', role: 'radiogroup', 'aria-label': 'What it is' }, ...KINDS.map((kind) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(kind === l.kind), onclick: () => { if (kind !== l.kind) { on = l.name; drawn.add(on); tell(isA(data.said, l, kind), `${l.name}: a ${ONE[kind].toLowerCase()}.`); } } }, ONE[kind])));
     const add = h('input', { type: 'text', class: 'pl-add', 'aria-label': 'Also called', placeholder: 'Also called', autocomplete: 'off', maxlength: '120', onkeydown: (e) => { if (e.key !== 'Enter' || !add.value.trim()) return; e.preventDefault(); e.stopPropagation(); joined(l, add.value.trim()); } });
     const maybe = data.perhaps.filter((x) => x.includes(l.name)).map((x) => x.find((n) => n !== l.name)), also = h('div', { class: 'pl-also' }, ...l.also.map((n) => h('span', { class: 'pl-other' }, n, h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell(areTwo(data.said, l, n), `${n} is not ${l.name}.`) }, '×'))), ...maybe.map((n) => h('span', { class: 'pl-other maybe' }, h('button', { type: 'button', class: 'yes', 'aria-label': `${n} is ${l.name}`, title: 'The same', onclick: () => joined(l, n) }, n + '?'), h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell(areTwo(data.said, l, n), `${n} is not ${l.name}.`) }, '×'))), add);
     const never = h('button', { type: 'button', class: 'pl-never', onclick: () => { on = null; tell(noName(data.said, l), `${l.name} is left out.`); list.focus({ preventScroll: true }); } }, 'Not a name'), acts = h('div', { class: 'pl-acts' }, also, kinds, never);
-    more.replaceChildren(index, words || '', acts); more.hidden = false; const set = (e, s) => Object.assign(e.style, s); set(index, { left: geo.edge + 'px', top: y + 34 * u + 'px', width: Math.max(90 * u, geo.left - geo.edge + 14 * u) + 'px' }); index.classList.toggle('many', index.scrollHeight > 139 * u); if (words) set(words, { left: px + 'px', top: y + 44 * u + 'px', width: wide + 'px' }); set(acts, { left: geo.left + 40 * u + 'px', top: y + ROOM * u - 46 * u + 'px', right: geo.W - geo.right + 'px' });
-    tie.setAttribute('width', geo.W); tie.setAttribute('height', geo.H); tie.replaceChildren(...(words ? [shape('path', { d: `M${x.toFixed(1)} ${y + 9 * u}C${x.toFixed(1)} ${y + 32 * u} ${px.toFixed(1)} ${y + 22 * u} ${px.toFixed(1)} ${y + 50 * u}V${y + 44 * u + words.offsetHeight}` })] : []));
+    more.replaceChildren(index, words || '', acts); more.hidden = false; const set = (e, s) => Object.assign(e.style, s); set(index, { left: geo.edge + 'px', top: y + 34 * u + 'px', width: Math.max(90 * u, geo.left - geo.edge + 14 * u) + 'px' }); index.classList.toggle('many', index.scrollHeight > 139 * u); if (words) set(words, { left: px + 'px', top: y + 38 * u + 'px', width: wide + 'px' }); const text = words && words.lastChild; for (let most = 190; words; most -= 20) { text.replaceChildren(p.pre, h('u', null, p.word), p.post); if (text.offsetHeight < 84 * u || most < 60) break; p = passage(l, at, most - 20); } set(acts, { left: geo.left + 40 * u + 'px', top: y + (ROOM - 48) * u + 'px', right: geo.W - geo.right + 'px' });
+    tie.setAttribute('width', geo.W); tie.setAttribute('height', geo.H); tie.replaceChildren(...(words ? [shape('path', { d: `M${x.toFixed(1)} ${y + 9 * u}C${x.toFixed(1)} ${y + 32 * u} ${px.toFixed(1)} ${y + 20 * u} ${px.toFixed(1)} ${y + 46 * u}V${y + 38 * u + words.offsetHeight}` })] : []));
   }
   function joined(l, name) { const other = data.lines.find((x) => x !== l && [x.name, ...x.also].some((n) => same(n, name))); on = l.name; drawn.add(on); if (other) tell(areOne(data.said, l, other), `${other.name} is ${l.name}.`); else tell(alsoCalled(data.said, l, name), ''); list.focus({ preventScroll: true }); }
   function leave(p) { close(true); o.go(p.pos, { to: p.pos + p.long }); }

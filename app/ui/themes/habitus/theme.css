@@ -1167,3 +1167,6 @@ html[data-theme=habitus] { --f-sc: "STIX Two Text", serif; --rail-r: 30; }
 
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
+
+/* People: the leaf is as wide as the lines on it */
+html[data-theme=habitus] .writing-page.names .hb-leaf { left: calc(12 * var(--u)) !important; right: calc(12 * var(--u)); width: auto !important; }
