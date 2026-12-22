@@ -63,22 +63,11 @@ try {
     await page.locator('.read-status', { hasText: 'Try now' }).waitFor({ timeout: 8000 });
     page.once('dialog', d => d.accept());
     await page.reload();
-<<<<<<< origin/master
-    await ed.waitFor();
-    if (await ed.inputValue() !== 'Nobody remembered when it was cut.') throw new Error('Lost on reload: ' + await ed.inputValue());
-    // Failing again as the place is drawn again, then answered: drawn once more, the words arrive with nothing typed.
-    await ed.fill('Nobody remembered who cut it.');
-    await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
-    await page.waitForFunction(() => document.querySelector('textarea.live-editor')?.value === 'Nobody remembered who cut it.');
-    const arrives = page.waitForResponse(r => /chapters/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 15000 });
-    await page.unroute(chapters);
-=======
     await says('Nobody remembered when it was cut.');
     // Failing again as the place is drawn again, then answered: the words arrive with nothing typed.
     await ed.focus();
     await page.keyboard.press('Control+End');
     await page.keyboard.type(' Nobody asked.');
->>>>>>> page/studio-now
     await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
     await says('Nobody asked.');
     const arrives = page.waitForResponse(r => /draft/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 40000 });
