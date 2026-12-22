@@ -288,6 +288,12 @@ export const routes = [
       if (typeof result.chapterCount === 'number') {
         extraHeaders['X-Export-Chapter-Count'] = String(result.chapterCount);
       }
+      if (Array.isArray(result.warnings) && result.warnings.length > 0) {
+        const encoded = JSON.stringify(result.warnings).replace(/[^\x20-\x7E]/g, (ch) =>
+          `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+        );
+        extraHeaders['X-Export-Warnings'] = encoded;
+      }
       sendBinary(res, 200, result.buffer, {
         contentType: result.contentType,
         filename: result.filename,

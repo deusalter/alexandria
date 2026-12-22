@@ -81,41 +81,131 @@ function deterministicUuid(seed) {
   ].join('-');
 }
 
-function wrapSvgLines(text, maxChars, maxLines) {
-  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return [];
+function charVisualUnits(ch) {
+  const cp = ch.codePointAt(0) || 0;
+  // Wide CJK / fullwidth characters take roughly two Latin glyphs
+  if (
+    (cp >= 0x3000 && cp <= 0x9fff) ||
+    (cp >= 0xac00 && cp <= 0xd7af) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xff01 && cp <= 0xff60)
+  ) {
+    return 1.85;
+  }
+  return 1;
+}
+
+function measureVisualUnits(str) {
+  let u = 0;
+  for (const ch of str) u += charVisualUnits(ch);
+  return u;
+}
+
+function wrapSvgLines(text, maxUnits, maxLines) {
+  const cleaned = String(text || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return { lines: [], truncated: false };
+
+  // Split into tokens that preserve spaces for Latin while allowing character-level wrapping for unspaced CJK/long words.
+  const words = cleaned.split(' ');
   const lines = [];
   let cur = '';
-  for (const w of words) {
-    if (!cur) {
-      cur = w.length > maxChars ? `${w.slice(0, maxChars - 1)}\u2026` : w;
-    } else if (cur.length + 1 + w.length <= maxChars) {
-      cur += ` ${w}`;
+  let truncated = false;
+
+  const pushLine = (line) => {
+    lines.push(line);
+  };
+
+  for (let wi = 0; wi < words.length; wi++) {
+    const w = words[wi];
+    const candidate = cur ? `${cur} ${w}` : w;
+    if (measureVisualUnits(candidate) <= maxUnits) {
+      cur = candidate;
+      continue;
+    }
+
+    if (cur) {
+      pushLine(cur);
+      cur = '';
+      if (lines.length >= maxLines) {
+        truncated = true;
+        break;
+      }
+    }
+
+    if (measureVisualUnits(w) <= maxUnits) {
+      cur = w;
     } else {
-      lines.push(cur);
-      if (lines.length >= maxLines) break;
-      cur = w.length > maxChars ? `${w.slice(0, maxChars - 1)}\u2026` : w;
+      // Long unspaced token (e.g. Japanese/Chinese title or compound word): wrap across lines cleanly.
+      let chunk = '';
+      for (const ch of w) {
+        if (measureVisualUnits(chunk + ch) > maxUnits && chunk) {
+          pushLine(chunk);
+          chunk = '';
+          if (lines.length >= maxLines) {
+            truncated = true;
+            break;
+          }
+        }
+        chunk += ch;
+      }
+      if (truncated) break;
+      cur = chunk;
     }
   }
-  if (cur && lines.length < maxLines) lines.push(cur);
-  return lines;
+
+  if (!truncated && cur) {
+    if (lines.length < maxLines) {
+      pushLine(cur);
+    } else {
+      truncated = true;
+    }
+  }
+
+  if (truncated && lines.length > 0) {
+    let last = lines[lines.length - 1].replace(/[,;:\-\s]+$/, '');
+    while (last.length > 1 && measureVisualUnits(`${last}\u2026`) > maxUnits) {
+      last = Array.from(last).slice(0, -1).join('').replace(/[,;:\-\s]+$/, '');
+    }
+    lines[lines.length - 1] = `${last}\u2026`;
+  }
+
+  return { lines, truncated };
 }
 
 /**
  * Generate a crisp, self-contained typographic SVG cover (1200x1800, 2:3 book ratio).
+ * Scales font size down gracefully for long titles and appends an ellipsis + warning if still truncated.
  */
-function buildCoverSvg(ms, styleId) {
+function buildCoverSvg(ms, styleId, warnings = null) {
   const theme = COVER_THEMES[styleId] || COVER_THEMES.classic;
-  const titleLines = wrapSvgLines(ms.title || 'Untitled', 18, 5);
-  const subtitleLines = ms.subtitle ? wrapSvgLines(ms.subtitle, 30, 3) : [];
-  const authorLines = ms.author ? wrapSvgLines(ms.author.toUpperCase(), 26, 2) : [];
+  const rawTitle = ms.title || 'Untitled';
+  let titleFontSize = 78;
+  let titleLead = 96;
+  let wrappedTitle = wrapSvgLines(rawTitle, 18, 5);
+  if (wrappedTitle.truncated) {
+    titleFontSize = 62;
+    titleLead = 78;
+    wrappedTitle = wrapSvgLines(rawTitle, 23, 6);
+  }
+  if (wrappedTitle.truncated) {
+    titleFontSize = 50;
+    titleLead = 64;
+    wrappedTitle = wrapSvgLines(rawTitle, 29, 7);
+  }
+  if (wrappedTitle.truncated && warnings) {
+    warnings.push('Cover title was shortened with an ellipsis to fit the cover.');
+  }
 
-  const titleStartY = 560 - Math.max(0, titleLines.length - 2) * 44;
+  const titleLines = wrappedTitle.lines;
+  const subtitleLines = ms.subtitle ? wrapSvgLines(ms.subtitle, 30, 3).lines : [];
+  const authorLines = ms.author ? wrapSvgLines(ms.author.toUpperCase(), 26, 2).lines : [];
+
+  const titleStartY = 560 - Math.max(0, titleLines.length - 2) * Math.round(titleLead * 0.45);
   const titleSvg = titleLines
-    .map((line, i) => `<text x="600" y="${titleStartY + i * 96}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="78" fill="${theme.title}">${escapeXml(line)}</text>`)
+    .map((line, i) => `<text x="600" y="${titleStartY + i * titleLead}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="${titleFontSize}" fill="${theme.title}">${escapeXml(line)}</text>`)
     .join('\n  ');
 
-  const ruleY = titleStartY + titleLines.length * 96 + 34;
+  const ruleY = titleStartY + titleLines.length * titleLead + 34;
   const subStartY = ruleY + 78;
   const subtitleSvg = subtitleLines
     .map((line, i) => `<text x="600" y="${subStartY + i * 48}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="36" fill="${theme.subtitle}">${escapeXml(line)}</text>`)
@@ -472,6 +562,8 @@ ${bodyHtml}
 
 function createChapterRenderContext({ citationStyle, sourcesMap, smartTypography, citedSources }) {
   const footnotes = []; // { num, blocks }
+  const usedFootnoteLabels = new Set();
+  let imageAltCount = 0;
   const addFootnote = (blocks) => {
     const num = footnotes.length + 1;
     footnotes.push({ num, blocks });
@@ -482,7 +574,17 @@ function createChapterRenderContext({ citationStyle, sourcesMap, smartTypography
     const key = src.id || src.title;
     if (key && !citedSources.has(key)) citedSources.set(key, src);
   };
-  return { citationStyle, sourcesMap, smartTypography, footnotes, addFootnote, recordSource };
+  return {
+    citationStyle,
+    sourcesMap,
+    smartTypography,
+    footnotes,
+    usedFootnoteLabels,
+    markImageAlt: () => { imageAltCount += 1; },
+    getImageAltCount: () => imageAltCount,
+    addFootnote,
+    recordSource,
+  };
 }
 
 function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true, inLink = false, deferredNotes = null) {
@@ -505,6 +607,7 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
     } else if (node.type === 'code') {
       out += `<code>${escapeXml(node.text)}</code>`;
     } else if (node.type === 'image') {
+      ctx.markImageAlt?.();
       if (node.alt) out += escapeXml(node.alt);
     } else if (node.type === 'lineBreak') {
       out += '<br/>';
@@ -523,6 +626,7 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
       }
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
+        ctx.usedFootnoteLabels?.add(node.label);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const num = ctx.addFootnote(fnBlocks);
         const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
@@ -627,12 +731,58 @@ function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = tr
   return { blocks, headingInlines: null };
 }
 
-function detectCoverExtension(mimeType) {
-  const m = String(mimeType || '').toLowerCase();
-  if (m === 'image/png') return { ext: 'png', mediaType: 'image/png' };
-  if (m === 'image/jpeg' || m === 'image/jpg') return { ext: 'jpg', mediaType: 'image/jpeg' };
-  if (m === 'image/svg+xml') return { ext: 'svg', mediaType: 'image/svg+xml' };
+function sniffImageType(buf) {
+  if (!buf || buf.length < 4) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { ext: 'png', mediaType: 'image/png' };
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: 'jpg', mediaType: 'image/jpeg' };
+  }
+  // SVG: XML/SVG markup near the start
+  const head = buf.subarray(0, Math.min(buf.length, 512)).toString('utf8').trimStart();
+  if (/^(?:<\?xml[\s\S]*?)?<svg\b/i.test(head)) {
+    return { ext: 'svg', mediaType: 'image/svg+xml' };
+  }
   return null;
+}
+
+function detectCoverExtension(mimeType, bytes) {
+  const m = String(mimeType || '').toLowerCase().trim();
+  const declared =
+    m === 'image/png'
+      ? { ext: 'png', mediaType: 'image/png' }
+      : m === 'image/jpeg' || m === 'image/jpg'
+        ? { ext: 'jpg', mediaType: 'image/jpeg' }
+        : m === 'image/svg+xml'
+          ? { ext: 'svg', mediaType: 'image/svg+xml' }
+          : null;
+  const sniffed = sniffImageType(bytes);
+  if (!sniffed) {
+    const err = new Error('Custom cover image bytes are not a valid PNG, JPEG, or SVG file.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (declared && declared.mediaType !== sniffed.mediaType) {
+    const err = new Error(
+      `Custom cover image bytes (${sniffed.mediaType}) do not match declared coverMimeType (${declared.mediaType}).`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+  return sniffed;
 }
 
 /**
@@ -655,6 +805,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
 
   const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
   const citedSources = new Map();
+  const warnings = [];
 
   const manifest = [];
   const spine = [];
@@ -666,8 +817,11 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   oebpsFiles.push({ relPath: 'styles/book.css', data: buildBookCss() });
 
   // 2. Cover image + cover.xhtml
-  const customCover = options.coverImage && (Buffer.isBuffer(options.coverImage) || options.coverImage instanceof Uint8Array)
-    ? detectCoverExtension(options.coverMimeType)
+  const hasCustomCoverBytes = Boolean(
+    options.coverImage && (Buffer.isBuffer(options.coverImage) || options.coverImage instanceof Uint8Array)
+  );
+  const customCover = hasCustomCoverBytes
+    ? detectCoverExtension(options.coverMimeType, Buffer.from(options.coverImage))
     : null;
 
   let coverImgHref;
@@ -680,7 +834,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   } else {
     coverImgHref = 'images/cover.svg';
     coverImgMediaType = 'image/svg+xml';
-    coverImgData = buildCoverSvg({ title: displayTitle, subtitle: displaySubtitle, author: displayAuthor }, coverStyle);
+    coverImgData = buildCoverSvg({ title: displayTitle, subtitle: displaySubtitle, author: displayAuthor }, coverStyle, warnings);
   }
 
   manifest.push({ id: 'cover-image', href: coverImgHref, mediaType: coverImgMediaType, properties: 'cover-image' });
@@ -781,6 +935,22 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
     const bodyContent = renderBlocksHtml(blocks, ctx, chapterFootnotes, { firstAfterHeading: true });
     const fnHtml = renderFootnotesSectionHtml(ctx);
     totalFootnotes += ctx.footnotes.length;
+
+    if (chapterFootnotes && chapterFootnotes.size > 0) {
+      for (const label of chapterFootnotes.keys()) {
+        if (!ctx.usedFootnoteLabels.has(label)) {
+          warnings.push(
+            `Chapter ${chOrder} (${tocLabel}): footnote [^${label}] is defined but never referenced, so it was omitted.`
+          );
+        }
+      }
+    }
+    const imgCount = ctx.getImageAltCount();
+    if (imgCount > 0) {
+      warnings.push(
+        `Chapter ${chOrder} (${tocLabel}): ${imgCount} image${imgCount === 1 ? ' was' : 's were'} exported as alt text rather than embedded.`
+      );
+    }
 
     const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
     const headerParts = [];
@@ -950,5 +1120,6 @@ ${spineXml}
     chapterCount: ms.chapters.length,
     footnoteCount: totalFootnotes,
     identifier: bookUuid,
+    warnings,
   };
 }

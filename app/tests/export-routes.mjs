@@ -168,6 +168,28 @@ try {
       body: JSON.stringify({ format: 'markdown' }),
     });
     assert.equal(missingMs.status, 404);
+
+    // 6. X-Export-Warnings header carries warnings as ASCII-safe JSON when content is omitted
+    const { manuscript: warnMs } = await createManuscript(archiveDir, { title: 'Warnings Check', kind: 'essay' });
+    try {
+      await saveManuscriptChapter(archiveDir, warnMs.id, 1, {
+        title: 'One',
+        text: 'Body with ![sketch](s.png).\n\n[^unused]: Unused note.',
+      });
+      const warnRes = await fetch(`${baseUrl}/api/export/manuscript/${warnMs.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ format: 'docx' }),
+      });
+      assert.equal(warnRes.status, 200);
+      const warningsHeader = warnRes.headers.get('x-export-warnings');
+      assert.ok(warningsHeader, 'Expected X-Export-Warnings header when warnings exist');
+      const parsedWarnings = JSON.parse(warningsHeader);
+      assert.ok(parsedWarnings.some((w) => /never referenced/i.test(w)));
+      assert.ok(parsedWarnings.some((w) => /image/i.test(w)));
+    } finally {
+      await fs.rm(safeResolve(archiveDir, 'manuscripts', warnMs.id), { recursive: true, force: true });
+    }
   });
 
   await check('POST /api/export/citation formats archive passages in Chicago, MLA, APA, and Plain', async () => {

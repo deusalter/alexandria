@@ -738,6 +738,59 @@ try {
     assert.ok(md.content.includes('Kept quoted paragraph.'), 'Stray <!-- deleted text in Markdown');
     assert.ok(!md.content.includes('secret') && !md.content.includes('second private para'), 'Private comments leaked in Markdown');
   });
+
+  await check('no-words-lost: nested comments, blank-line inline comments, stray heading/quote/arrow openers, heading footnotes, and export warnings', async () => {
+    const { manuscript: m5 } = await createManuscript(tmpDir, { title: 'No Words Lost', kind: 'essay' });
+    const body = [
+      "# Don't Look[^1]",
+      '',
+      '<!-- outer <!-- inner --> still private -->',
+      '',
+      'Before <!-- first draft',
+      '',
+      'second draft --> after.',
+      '',
+      '# Heading <!-- stray',
+      '',
+      'Kept after heading.',
+      '',
+      '<!-- stray',
+      '> Quoted paragraph kept.',
+      '',
+      '<!-- line-start stray',
+      '',
+      'Kept before arrow.',
+      '',
+      'A --> B arrow kept.',
+      '',
+      'See ![harbour sketch](harbour.png) here.',
+      '',
+      '[^1]: Heading note kept.',
+      '',
+      '[^orphan]: Unreferenced note.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, m5.id, 1, { title: "Don't Look", text: body });
+
+    const docx = await exportManuscriptDocx(tmpDir, m5.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const fnXml = xmlText.get('word/footnotes.xml');
+
+    assert.ok(!docXml.includes('still private'), 'Nested HTML comment leaked private text in Word');
+    assert.ok(!docXml.includes('first draft') && !docXml.includes('second draft'), 'Blank-line inline comment leaked in Word');
+    assert.ok(docXml.includes('Before ') && docXml.includes('after.'), 'Text around blank-line inline comment was lost');
+    assert.ok(docXml.includes('Kept after heading.'), 'Stray <!-- on heading line swallowed prose');
+    assert.ok(docXml.includes('Quoted paragraph kept.'), 'Stray <!-- before blockquote swallowed quote');
+    assert.ok(docXml.includes('Kept before arrow.'), 'Line-start stray <!-- before A --> B swallowed paragraph');
+    assert.ok(fnXml && fnXml.includes('Heading note kept.'), 'Duplicate chapter heading footnote dropped in Word');
+    assert.ok(Array.isArray(docx.warnings) && docx.warnings.some((w) => /never referenced/i.test(w)), `Missing unreferenced footnote warning: ${JSON.stringify(docx.warnings)}`);
+    assert.ok(docx.warnings.some((w) => /image/i.test(w)), `Missing image alt-text warning: ${JSON.stringify(docx.warnings)}`);
+
+    const md = await exportManuscriptMarkdown(tmpDir, m5.id);
+    assert.ok(!md.content.includes('still private'), 'Nested HTML comment leaked in Markdown');
+    assert.ok(!md.content.includes('first draft') && !md.content.includes('second draft'), 'Blank-line inline comment leaked in Markdown');
+    assert.ok(md.content.includes('Kept after heading.') && md.content.includes('Quoted paragraph kept.') && md.content.includes('Kept before arrow.'));
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }

@@ -3,6 +3,7 @@ import {
   escapeXml,
   formatBibliographyInlines,
   formatCitationInlines,
+  inlinesToPlainText,
   isNoteCitationStyle,
   normalizeHref,
   loadArchiveSources,
@@ -207,6 +208,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
     } else if (node.type === 'code') {
       xml += renderTextRun(node.text, { ...styleState, rStyle: 'InlineCode' });
     } else if (node.type === 'image') {
+      ctx.chapterImageAltCount = (ctx.chapterImageAltCount || 0) + 1;
       if (node.alt) xml += renderTextRun(node.alt, styleState);
     } else if (node.type === 'lineBreak') {
       xml += '<w:r><w:br/></w:r>';
@@ -221,6 +223,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
       }
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
+        ctx.chapterUsedFootnotes?.add(node.label);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const fnId = ctx.addFootnote(fnBlocks);
         xml += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
@@ -1006,16 +1009,18 @@ function buildEssayTitleBlock(ms, options, smartTypography) {
   return body;
 }
 
-function stripDuplicateChapterHeading(blocks, chapterTitle) {
-  if (!blocks.length) return blocks;
+function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = true) {
+  if (!blocks.length || !chapterTitle) return { blocks, headingInlines: null };
   const first = blocks[0];
   if (first.type === 'heading' && first.level === 1) {
-    const text = first.inlines.map((n) => n.text || '').join('').trim().toLowerCase();
-    if (text === String(chapterTitle || '').trim().toLowerCase()) {
-      return blocks.slice(1);
+    const text = inlinesToPlainText(first.inlines).trim().toLowerCase();
+    const rawTarget = String(chapterTitle).trim().toLowerCase();
+    const smartTarget = smartTypography ? smartenText(chapterTitle).trim().toLowerCase() : rawTarget;
+    if (text === rawTarget || text === smartTarget) {
+      return { blocks: blocks.slice(1), headingInlines: first.inlines };
     }
   }
-  return blocks;
+  return { blocks, headingInlines: null };
 }
 
 /**
@@ -1045,6 +1050,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
 
   const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
   const ctx = createDocxContext({ preset, font, citationStyle, sourcesMap, smartTypography });
+  const warnings = [];
 
   const bodyParas = [];
 
@@ -1064,8 +1070,11 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
 
   ms.chapters.forEach((ch, idx) => {
     const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
-    const blocks = stripDuplicateChapterHeading(rawBlocks, ch.title);
+    const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, ch.title, smartTypography);
     const chTitle = smartTypography ? smartenText(ch.title) : ch.title;
+    const chLabel = chTitle || `Chapter ${ch.order || idx + 1}`;
+    ctx.chapterUsedFootnotes = new Set();
+    ctx.chapterImageAltCount = 0;
 
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart) {
       currentPart = ch.part;
@@ -1079,20 +1088,29 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     const showChapterHeading = preset === 'manuscript' || ms.chapters.length > 1 || (ch.title && ch.title.toLowerCase() !== ms.title.toLowerCase());
     if (showChapterHeading) {
       if (preset === 'manuscript') {
-        const headingText = !chTitle
-          ? `Chapter ${ch.order}`
-          : /^chapter\b/i.test(chTitle)
-            ? chTitle
-            : `Chapter ${ch.order} \u2014 ${chTitle}`;
-        bodyParas.push(renderParagraph(renderTextRun(headingText), {
+        const headingRuns = headingInlines
+          ? (/^chapter\b/i.test(chTitle)
+            ? renderInlines(headingInlines, ctx, chapterFootnotes, {}, true)
+            : renderTextRun(`Chapter ${ch.order} \u2014 `) + renderInlines(headingInlines, ctx, chapterFootnotes, {}, true))
+          : renderTextRun(!chTitle ? `Chapter ${ch.order}` : /^chapter\b/i.test(chTitle) ? chTitle : `Chapter ${ch.order} \u2014 ${chTitle}`);
+        bodyParas.push(renderParagraph(headingRuns, {
           pStyle: 'Heading1',
           pageBreakBefore: idx > 0,
         }));
       } else if (chTitle) {
-        bodyParas.push(renderParagraph(renderTextRun(chTitle), {
+        const headingRuns = headingInlines
+          ? renderInlines(headingInlines, ctx, chapterFootnotes, {}, true)
+          : renderTextRun(chTitle);
+        bodyParas.push(renderParagraph(headingRuns, {
           pStyle: 'Heading1',
           pageBreakBefore: idx > 0 && Boolean(options.pageBreakChapters),
         }));
+      }
+    } else if (headingInlines) {
+      // Carry any footnote/citation attached to a stripped duplicate heading into the first heading even when title matches book title
+      const headingFns = headingInlines.filter((n) => n.type === 'footnoteRef' || n.type === 'citation');
+      if (headingFns.length) {
+        bodyParas.push(renderParagraph(renderInlines(headingInlines, ctx, chapterFootnotes, {}, true), { pStyle: 'Heading1' }));
       }
     }
 
@@ -1100,6 +1118,21 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
       sceneBreakGlyph,
       firstAfterHeading: true,
     }));
+
+    if (chapterFootnotes && chapterFootnotes.size > 0) {
+      for (const label of chapterFootnotes.keys()) {
+        if (!ctx.chapterUsedFootnotes.has(label)) {
+          warnings.push(
+            `Chapter ${ch.order || idx + 1} (${chLabel}): footnote [^${label}] is defined but never referenced, so it was omitted.`
+          );
+        }
+      }
+    }
+    if (ctx.chapterImageAltCount > 0) {
+      warnings.push(
+        `Chapter ${ch.order || idx + 1} (${chLabel}): ${ctx.chapterImageAltCount} image${ctx.chapterImageAltCount === 1 ? ' was' : 's were'} exported as alt text rather than embedded.`
+      );
+    }
   });
 
   if (ms.chapters.length === 0) {
@@ -1174,5 +1207,6 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     wordCount: ms.words,
     chapterCount: ms.chapters.length,
     footnoteCount: ctx.footnotes.length,
+    warnings,
   };
 }

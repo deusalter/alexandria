@@ -848,20 +848,48 @@ function findCodeSpanEnd(line, pos) {
 }
 
 /**
- * Find the index of `-->` on `line` starting at `startIdx`, skipping inline code spans
- * and stopping if a nested `<!--` appears first.
- * When `requireLineEnd` is true (multi-line block comments), `-->` must end the line (trailing whitespace allowed),
- * so an ordinary arrow like `A --> B` never closes an unclosed line-start `<!--`.
+ * True when `-->` at `closeIdx` looks like an ordinary prose arrow (`A --> B`)
+ * rather than a comment terminator (`-->` at start/end of line or after sentence text).
  */
-function findCommentCloseOnLine(line, startIdx) {
+function isProseArrowClose(line, closeIdx) {
+  const before = line.slice(0, closeIdx);
+  const after = line.slice(closeIdx + 3);
+  const beforeTrim = before.trim();
+  const afterTrim = after.trim();
+  if (!beforeTrim || !afterTrim) return false;
+  if (!/\s$/.test(before) || !/^\s/.test(after)) return false;
+  if (/[.!?;:,]$/.test(beforeTrim)) return false;
+  // Prose arrows typically have a single short token on the left (e.g. `A --> B`).
+  if (beforeTrim.split(/\s+/).length > 1) return false;
+  return true;
+}
+
+/**
+ * Scan a line from `startIdx` for comment openers (`<!--`) and closers (`-->`) outside inline code spans.
+ * Updates `depth` in place and returns the index where `depth` reaches 0, or -1 if still open.
+ */
+function advanceCommentDepthOnLine(line, startIdx, state, { ignoreProseArrows = false } = {}) {
   let i = startIdx;
   while (i < line.length) {
     if (line[i] === '`') {
       const endCode = findCodeSpanEnd(line, i);
       if (endCode !== -1) { i = endCode; continue; }
     }
-    if (line.startsWith('<!--', i)) return -1;
-    if (line.startsWith('-->', i)) return i;
+    if (line.startsWith('<!--', i)) {
+      state.depth += 1;
+      i += 4;
+      continue;
+    }
+    if (line.startsWith('-->', i)) {
+      if (ignoreProseArrows && state.sawBlank && state.depth === 1 && isProseArrowClose(line, i)) {
+        i += 3;
+        continue;
+      }
+      state.depth -= 1;
+      if (state.depth <= 0) return i;
+      i += 3;
+      continue;
+    }
     i++;
   }
   return -1;
@@ -869,15 +897,13 @@ function findCommentCloseOnLine(line, startIdx) {
 
 function isInlineCommentBoundary(line) {
   const trimmed = line.trim();
-  if (!trimmed) return true;
-  // Empty blockquote separator line (`>`, `> >`, etc.)
-  if (/^(?:>\s*)+$/.test(trimmed)) return true;
-  const unquoted = trimmed.replace(/^(?:>\s*)+/, '');
-  if (!unquoted) return true;
-  if (isHeadingLine(unquoted) || isSceneBreakLine(unquoted) || isUnorderedListLine(unquoted) || isFenceLine(unquoted)) {
+  if (!trimmed) return false; // Allow genuine multi-paragraph inline comments (Text <!-- a\n\nb --> c)
+  // Blockquote line with no blank line before it stops stray openers cleanly
+  if (trimmed.startsWith('>')) return true;
+  if (isHeadingLine(trimmed) || isSceneBreakLine(trimmed) || isUnorderedListLine(trimmed) || isFenceLine(trimmed)) {
     return true;
   }
-  const om = isOrderedListLine(unquoted);
+  const om = isOrderedListLine(trimmed);
   if (om && parseInt(om[2], 10) === 1) return true;
   return false;
 }
@@ -886,9 +912,16 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  const state = { depth: 1, sawBlank: false };
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
+    if (!line.trim()) {
+      state.sawBlank = true;
+      continue;
+    }
     if (!isBlockComment && isInlineCommentBoundary(line)) return false;
+    // A line-start stray `<!--` immediately before a blockquote with no blank line must not swallow prose unless a real end-of-line closer exists
+    if (isBlockComment && li === startLineIdx && line.trim().startsWith('>')) return false;
     const fence = isFenceLine(line, { allowQuoted: true });
     if (fence) {
       if (!inFence) {
@@ -902,30 +935,15 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
     }
     if (inFence) continue;
 
-    // Scan line using the exact same closer rule as the stripping loop.
-    if (findCommentCloseOnLine(line, 0) !== -1) return true;
-    // Abort if a nested `<!--` appears before any closer on this line.
-    let i = 0;
-    while (i < line.length) {
-      if (line[i] === '`') {
-        const endCode = findCodeSpanEnd(line, i);
-        if (endCode !== -1) { i = endCode; continue; }
-      }
-      if (line.startsWith('<!--', i)) return false;
-      i++;
-    }
+    const closeIdx = advanceCommentDepthOnLine(line, 0, state, { ignoreProseArrows: true });
+    if (closeIdx !== -1) return true;
   }
   return false;
 }
 
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`) outside fenced code blocks
- * and inline code spans.
- * - A line-starting multi-line comment (`^\s*<!--`) closes only where `-->` ends a line
- *   (so an unclosed `<!--` never swallows prose up to an ordinary `A --> B` arrow).
- * - A mid-line comment closes only within the same paragraph (never across blank lines,
- *   `>`-only quote breaks, headings, lists, or scene breaks).
- * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
+ * and inline code spans, while ensuring stray `<!--` openers never swallow ordinary prose.
  * Set `keepScholar: true` to keep `<!-- ax-... -->` comments while stripping notes to self.
  */
 export function stripHtmlComments(text, { keepScholar = false } = {}) {
@@ -934,13 +952,16 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
-  let inComment = false;
-  let inBlockComment = false;
+  const commentState = { depth: 0, sawBlank: false };
   let keepCurrentComment = false;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
-    if (!inComment) {
+    const inComment = () => commentState.depth > 0;
+    if (inComment() && !line.trim()) {
+      commentState.sawBlank = true;
+    }
+    if (!inComment()) {
       const fence = isFenceLine(line, { allowQuoted: true });
       if (fence) {
         if (!inFence) {
@@ -961,18 +982,19 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
       }
     }
 
+    const lineIsHeading = isHeadingLine(line.trim());
     let res = '';
     let i = 0;
     while (i < line.length) {
-      if (inComment) {
-        const end = findCommentCloseOnLine(line, i);
+      if (inComment()) {
+        const end = advanceCommentDepthOnLine(line, i, commentState, { ignoreProseArrows: true });
         if (end === -1) {
           if (keepCurrentComment) res += line.slice(i);
           i = line.length;
         } else {
           if (keepCurrentComment) res += line.slice(i, end + 3);
-          inComment = false;
-          inBlockComment = false;
+          commentState.depth = 0;
+          commentState.sawBlank = false;
           keepCurrentComment = false;
           i = end + 3;
         }
@@ -1000,19 +1022,20 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
       if (line.startsWith('<!--', i)) {
         const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
-        const sameLineEnd = findCommentCloseOnLine(line, i + 4);
+        const probe = { depth: 1, sawBlank: false };
+        const sameLineEnd = advanceCommentDepthOnLine(line, i + 4, probe, { ignoreProseArrows: false });
         const isBlockStart = line.slice(0, i).trim() === '';
         if (sameLineEnd !== -1) {
           if (isScholar) res += line.slice(i, sameLineEnd + 3);
           i = sameLineEnd + 3;
-        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart)) {
-          inComment = true;
-          inBlockComment = isBlockStart;
+        } else if (!lineIsHeading && hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart)) {
+          commentState.depth = probe.depth;
+          commentState.sawBlank = false;
           keepCurrentComment = isScholar;
           if (isScholar) res += line.slice(i);
           i = line.length;
         } else {
-          // Unclosed opener: leave literal text intact so nothing is ever silently deleted.
+          // Unclosed opener (or stray opener on a heading line): leave literal so prose is never swallowed.
           res += '<!--';
           i += 4;
         }
@@ -1024,7 +1047,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     }
 
     // If the entire line was inside/only a stripped comment, omit it; otherwise preserve blank lines.
-    if (res.trim() !== '' || (line.trim() === '' && !inComment)) {
+    if (res.trim() !== '' || (line.trim() === '' && !inComment())) {
       out.push(res);
     }
   }
