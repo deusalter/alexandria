@@ -1,5 +1,5 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
-import { backup } from '../../desk/backup.js';
+import { backup, holds as heldIn } from '../../desk/backup.js';
 import { A, AGENTS, agentName, api, hasWords, isChapter, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { every, keyLabel, run } from '../commands.js';
@@ -80,12 +80,15 @@ function agents(host) {
 // ---------- archive ----------
 function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span');
+  let here = '';
   host.append(lines(line('Folder', where), line('Holds', holds)));
+  const stop = backup(host, { api, again: () => location.reload(), here: () => here });
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   api('GET', '/api/health').then(x => {
-    where.textContent = x.archive;
+    where.textContent = x.archive; here = heldIn({ ...x.counts, memories: x.counts.memory });
     holds.textContent = [n(x.counts.works, 'book'), n(x.counts.manuscripts, 'manuscript'), n(x.counts.annotations, 'mark'), n(x.counts.memory, 'note'), n(x.counts.summons, 'answer')].filter(Boolean).join(', ') || 'Nothing yet';
   }).catch(e => { where.textContent = e.message; });
+  return stop;
 }
 
 // ---------- keys ----------
@@ -103,7 +106,7 @@ function about(host) {
 }
 
 let inNav = false; // the focus was in the list of parts, and stays there
-const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['backup', 'Backup', host => backup(host, { api, again: () => location.reload() })], ['keys', 'Keys', keys], ['about', 'About', about]];
+const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['keys', 'Keys', keys], ['about', 'About', about]];
 
 export function mount(main, route, ctx) {
   const to = p => { inNav = nav.contains(document.activeElement); ctx.go('#settings/' + p, { replace: true }); };
