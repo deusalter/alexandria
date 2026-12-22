@@ -90,10 +90,10 @@ async function assertInsideArchiveRealpath(archiveDir, targetPath, allowOutsideA
     archiveRealRoot = await fs.realpath(archiveDir);
     targetReal = await fs.realpath(targetPath);
   } catch {
-    throw httpError(400, 'File path escapes the archive directory.');
+    throw httpError(403, 'Import path escapes the archive directory.');
   }
   if (!isInsideRealRoot(archiveRealRoot, targetReal)) {
-    throw httpError(400, 'File path escapes the archive directory.');
+    throw httpError(403, 'Import path escapes the archive directory.');
   }
 }
 
@@ -297,7 +297,7 @@ export class ImportQueue extends EventEmitter {
 
   async enqueuePath(filePath, { collections = [], allowOutsideArchive = false } = {}) {
     await this.ensureLoaded();
-    if (!filePath || typeof filePath !== 'string' || !filePath.trim()) {
+    if (!filePath || typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0')) {
       throw httpError(400, 'Import path must be a non-empty string.');
     }
     const resolved = allowOutsideArchive ? path.resolve(filePath) : safeResolve(this.archiveDir, filePath);
@@ -345,7 +345,7 @@ export class ImportQueue extends EventEmitter {
 
   async enqueueFolder(folderPath, { collections = null, recursive = true, allowOutsideArchive = false } = {}) {
     await this.ensureLoaded();
-    if (!folderPath || typeof folderPath !== 'string' || !folderPath.trim()) {
+    if (!folderPath || typeof folderPath !== 'string' || !folderPath.trim() || folderPath.includes('\0')) {
       throw httpError(400, 'Folder path must be a non-empty string.');
     }
     const resolvedFolder = allowOutsideArchive

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { httpError, safeResolve } from './common.mjs';
+import { IMPORT_LIMITS } from '../import-guard.mjs';
 import { importEpubBuffer } from './epub.mjs';
 import { importDocxBuffer } from './docx.mjs';
 import { importMarkdownBuffer } from './markdown.mjs';
@@ -171,17 +172,37 @@ export async function importBuffer(archiveDir, buffer, filename = 'book.epub', o
 
 export async function importFile(archiveDir, filePath, options = {}) {
   assertNotAborted(options.signal);
-  if (!archiveDir || typeof archiveDir !== 'string') {
+  if (!archiveDir || typeof archiveDir !== 'string' || archiveDir.includes('\0')) {
     throw httpError(400, 'Archive directory is required.');
   }
-  if (!filePath || typeof filePath !== 'string' || !filePath.trim()) {
+  if (!filePath || typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0')) {
     throw httpError(400, 'Import path must be a non-empty string.');
   }
 
   const resolved = options.allowOutsideArchive ? path.resolve(filePath) : safeResolve(archiveDir, filePath);
-  let stat;
+  let lstat;
   try {
-    stat = await fs.stat(resolved);
+    lstat = await fs.lstat(resolved);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      throw httpError(404, 'File could not be found. Check that it was not moved.');
+    }
+    if (err && err.code === 'ENOTDIR') {
+      throw httpError(400, 'Import path is not valid.');
+    }
+    throw err;
+  }
+
+  if (lstat.isDirectory()) {
+    throw httpError(400, 'Choose a file or use folder import for a folder.');
+  }
+  if (!lstat.isFile() && !lstat.isSymbolicLink()) {
+    throw httpError(400, 'Path does not point to a readable file.');
+  }
+
+  let realTarget;
+  try {
+    realTarget = await fs.realpath(resolved);
   } catch (err) {
     if (err && err.code === 'ENOENT') {
       throw httpError(404, 'File could not be found. Check that it was not moved.');
@@ -189,24 +210,31 @@ export async function importFile(archiveDir, filePath, options = {}) {
     throw err;
   }
 
+  if (!options.allowOutsideArchive) {
+    const archiveReal = await fs.realpath(archiveDir);
+    const rel = path.relative(archiveReal, realTarget);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw httpError(403, 'Import path escapes the archive directory.');
+    }
+    if (!rel) {
+      throw httpError(400, 'Choose a file or use folder import for a folder.');
+    }
+  }
+
+  const stat = await fs.stat(realTarget);
   if (stat.isDirectory()) {
-    return importFolder(archiveDir, filePath, options);
+    throw httpError(400, 'Choose a file or use folder import for a folder.');
   }
   if (!stat.isFile()) {
     throw httpError(400, 'Path does not point to a readable file.');
   }
-  if (!options.allowOutsideArchive) {
-    const archiveReal = await fs.realpath(archiveDir);
-    const targetReal = await fs.realpath(resolved);
-    const rel = path.relative(archiveReal, targetReal);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) {
-      throw httpError(400, 'File path escapes the archive directory.');
-    }
+  if (stat.size > IMPORT_LIMITS.maxArchiveBytes) {
+    throw httpError(413, 'This file is too large to import.');
   }
 
-  const buf = await fs.readFile(resolved);
+  const buf = await fs.readFile(realTarget);
   return importBuffer(archiveDir, buf, path.basename(resolved), {
     ...options,
-    sourceDir: path.dirname(resolved),
+    sourceDir: path.dirname(realTarget),
   });
 }
