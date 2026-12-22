@@ -92,17 +92,17 @@ export function confMeter(c) {
 /** A word that opens a short list under it, to put another in its place. options: [[id, label], …] */
 export function pick(name, options, chosen, choose) {
   const label = (options.find(o => o[0] === chosen) || options[0])[1];
-  if (options.length < 2) return h('span', { class: 'pick' }, label);
+  if (options.length < 2) return h('span', { class: 'menu-word' }, label);
   const button = h('button', { type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': name + ': ' + label, html: '' }, label);
   button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5 4 5.5 7 2.5"/></svg>');
-  const root = h('span', { class: 'pick' }, button);
+  const root = h('span', { class: 'menu-word' }, button);
   let list = null, at = 0;
   const mark = () => { [...list.children].forEach((o, i) => o.classList.toggle('at', i === at)); list.setAttribute('aria-activedescendant', list.children[at].id); list.children[at].scrollIntoView({ block: 'nearest' }); };
   const close = focus => { if (!list) return; list.remove(); list = null; button.setAttribute('aria-expanded', 'false'); removeEventListener('pointerdown', away, true); if (focus) button.focus(); };
   const away = e => { if (!root.contains(e.target)) close(false); };
   const open = () => {
     at = Math.max(0, options.findIndex(o => o[0] === chosen));
-    list = h('div', { class: 'pick-list even', role: 'listbox', tabindex: -1, 'aria-label': name,
+    list = h('div', { class: 'menu-list even', role: 'listbox', tabindex: -1, 'aria-label': name,
       onkeydown: e => {
         const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
         const typed = /^\S$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey ? options.findIndex((o, i) => i > at && o[1].toLowerCase().startsWith(e.key.toLowerCase())) : -1;

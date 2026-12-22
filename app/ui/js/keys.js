@@ -27,13 +27,15 @@ function typingBurst(e) {
 }
 const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pending = null; fn(); }, 380); };
 
-/** Esc closes the last thing that opened, whatever it is. */
+/** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
-  if (goToOpen()) return goTo(false);
-  if (closeGraphMenus() || closeGraphSelection()) return;
-  if (askOpen()) return closeAsk();
-  if (!document.getElementById('hand').hidden) return hand.toggle(false);
-  if (state.route.surface === 'settings') back();
+  if (goToOpen()) goTo(false);
+  else if (closeGraphMenus() || closeGraphSelection()) return true;
+  else if (askOpen()) closeAsk();
+  else if (!document.getElementById('hand').hidden) hand.toggle(false);
+  else if (state.route.surface === 'settings') back();
+  else return false;
+  return true;
 }
 
 const pressable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"]';
@@ -46,7 +48,7 @@ document.addEventListener('keydown', e => {
   const burst = !held && typingBurst(e);
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
   if (burst) return;
-  if (name === 'Esc') return closeOne();
+  if (name === 'Esc' && closeOne()) return; // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   if (/^(Shift )?[KCX]$/.test(name) && answerVerdict(e.key.toUpperCase())) { e.preventDefault(); return; }
   const c = commandFor(name) || (name.startsWith('Alt ') && commandFor(name.slice(4))) || (name.startsWith('Shift ') && commandFor(name.slice(6)));

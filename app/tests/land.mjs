@@ -16,7 +16,7 @@ const [, , , route, , method] = process.argv; const file = process.env.FAKE_HUB;
 const [where, query = ''] = route.replace('repos/{owner}/{repo}/', '').split('?'); const page = Number(new URLSearchParams(query).get('page')) || 1; const parts = where.split('/');
 const say = (x) => { fs.writeFileSync(file, JSON.stringify(hub)); console.log(JSON.stringify(x)); process.exit(0); };
 const refuse = (why) => { fs.writeFileSync(file, JSON.stringify(hub)); console.error(why); process.exit(1); };
-const part = (list) => say((list || []).slice((page - 1) * 100, page * 100)); const pr = hub.prs[parts[1]];
+const part = (list) => say((list || []).map((c) => ({ author_association: 'OWNER', ...c })).slice((page - 1) * 100, page * 100)); const pr = hub.prs[parts[1]];
 if (method === 'PUT' && parts[2] === 'update-branch') { if (pr.conflict) refuse('HTTP 422: merge conflict'); pr.head = pr.head + '+' + hub.master; pr.on = hub.master; say({}); }
 if (method === 'PUT' && parts[2] === 'merge') { if (pr.on !== hub.master) refuse('merged untested'); pr.state = 'closed'; pr.merged = true; hub.master = 'm' + parts[1]; hub.log.push(parts[1]); say({ sha: 'm' + parts[1] + '000000' }); }
 if (where === 'git/ref/heads/master') say({ object: { sha: hub.master } });
@@ -51,6 +51,7 @@ const checks = {
   'one file of code among a hundred documents needs one': () => refused({ files: [...Array.from({ length: 100 }, (_, i) => ({ filename: `${i}.md` })), ...code], comments: [] }, /nobody has reviewed/),
   'nobody has reviewed it': () => refused({ comments: [] }, /nobody has reviewed/),
   'the last review asks for changes': () => refused({ comments: [...yes, c('VERDICT: changes', '11:00')] }, /asks for changes/),
+  'a stranger cannot approve, or hold up, a request': async () => { await refused({ comments: [{ ...yes[0], author_association: 'NONE' }] }, /nobody has reviewed/); await refused({ comments: [], reviews: [{ body: 'VERDICT: merge', submitted_at: '2026-01-01T11:00:00Z', author_association: 'CONTRIBUTOR' }] }, /nobody has reviewed/); await landed({ comments: [...yes, { ...c('VERDICT: changes', '11:00'), author_association: 'NONE' }] }); },
   'quoting a verdict is not giving one': () => refused({ comments: [c('**VERDICT: changes**', '09:00'), c('Fixed, ready for `VERDICT: merge`.', '11:00')] }, /asks for changes/),
   'a verdict given as a GitHub review counts, in order of time': async () => { await landed({ comments: [c('VERDICT: changes', '09:00')], reviews: [{ body: 'VERDICT: merge', submitted_at: '2026-01-01T11:00:00Z' }] }); await refused({ reviews: [{ body: 'VERDICT: changes', submitted_at: '2026-01-01T11:00:00Z' }] }, /asks for changes/); },
   'a conflict, failed checks, a draft and another base are refused': () => Promise.all([refused({ on: 'old', conflict: true }, /conflicts with master/), refused({ fails: true }, /checks failed/), refused({ draft: true }, /draft/), refused({ base: 'other' }, /goes into other/)]),

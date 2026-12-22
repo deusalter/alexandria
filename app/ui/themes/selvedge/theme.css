@@ -201,8 +201,7 @@ html[data-theme=selvedge] #hand {
   border-color: var(--ink);
   box-shadow: inset 0 3px 0 0 var(--accent);
 }
-html[data-theme=selvedge] .menu-foot,
-html[data-theme=selvedge] .req {
+html[data-theme=selvedge] .menu-foot {
   border-color: var(--rule);
   border-style: dashed;
 }

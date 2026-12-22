@@ -26,6 +26,7 @@ const desktopApi = Object.freeze({
   getState: () => ipcRenderer.invoke('desktop:get-state'),
   toggleFocusMode: () => ipcRenderer.invoke('desktop:toggle-focus-mode'),
   openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),
+  switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
   onMenuAction: (listener) => {
     if (typeof listener !== 'function') return () => {};
     const wrapped = (_event, payload) => {
@@ -309,14 +310,42 @@ function scheduleDraftSync() {
   }
 }
 
+function findOpenUnsavedComposers() {
+  const fields = [];
+  const candidates = document.querySelectorAll('textarea, form.live-mem-form input[type="text"]');
+  for (const el of candidates) {
+    if (el.matches('textarea.live-editor, textarea.manuscript, textarea.live-ch-title')) continue;
+    if (el.disabled || el.hidden) continue;
+    if (el.offsetParent === null) continue;
+    if (String(el.value || '').trim().length > 0) {
+      fields.push(el);
+    }
+  }
+  return fields;
+}
+
 // Flush pending saves cleanly before window closes or switches archive.
-ipcRenderer.on('desktop:prepare-close', () => {
+ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
+  const freeze = Boolean(opts && opts.freeze);
   const info = syncTrackedEditor();
+  if (freeze && info) {
+    info.editor.readOnly = true;
+    if (info.titleEl) info.titleEl.readOnly = true;
+  }
+  const openComposers = findOpenUnsavedComposers();
+  if (freeze && openComposers.length) {
+    for (const field of openComposers) field.readOnly = true;
+  }
+
   const mark = document.querySelector('.live-save-mark');
   const markState = readMarkState(mark);
-  const dirty = Boolean(info && (isEditorDirty(info) || markState === 'saving' || markState === 'error'));
+  const studioDirty = Boolean(info && (isEditorDirty(info) || markState === 'saving' || markState === 'error'));
 
-  if (!info || !dirty) {
+  if (!studioDirty) {
+    if (openComposers.length > 0) {
+      ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'open-composer' });
+      return;
+    }
     ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
     return;
   }
@@ -339,23 +368,43 @@ ipcRenderer.on('desktop:prepare-close', () => {
       const currentInfo = activeStudioEditorInfo();
       if (st === 'saved' && (!currentInfo || !isEditorDirty(currentInfo))) {
         ipcRenderer.send('desktop:clear-draft', { key: info.key });
-        ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+        if (openComposers.length > 0) {
+          ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'open-composer' });
+        } else {
+          ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+        }
         return;
       }
       if (st === 'error' || Date.now() >= deadline) {
         // Keep recovery draft safely on disk; let main/will-prevent-unload notify the user.
-        ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true });
+        ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'save-failed' });
         return;
       }
       if (st !== 'saving' && !document.querySelector('.live-recovery')) {
-        ipcRenderer.send('desktop:close-ready', { saved: !isEditorDirty(currentInfo), dirty: isEditorDirty(currentInfo) });
+        const stillDirty = isEditorDirty(currentInfo);
+        ipcRenderer.send('desktop:close-ready', {
+          saved: !stillDirty && openComposers.length === 0,
+          dirty: stillDirty || openComposers.length > 0,
+          reason: stillDirty ? 'save-failed' : (openComposers.length > 0 ? 'open-composer' : undefined),
+        });
         return;
       }
       setTimeout(waitFinish, 50);
     };
     setTimeout(waitFinish, 80);
   } catch {
-    ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true });
+    ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'save-failed' });
+  }
+});
+
+ipcRenderer.on('desktop:unfreeze-editor', () => {
+  const info = activeStudioEditorInfo();
+  if (info) {
+    info.editor.readOnly = false;
+    if (info.titleEl) info.titleEl.readOnly = false;
+  }
+  for (const field of document.querySelectorAll('textarea, form.live-mem-form input[type="text"]')) {
+    field.readOnly = false;
   }
 });
 

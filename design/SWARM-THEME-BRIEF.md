@@ -10,7 +10,7 @@ Alexandria is a design prototype (plain HTML/CSS/JS, no build step) of a local-f
 
 ## How to look at it
 
-Run from the repo root (`C:\Users\abhin\.t3\projects\alexandria`). Python is not available; use node.
+Run from the repo root (`~\.t3\projects\alexandria`). Python is not available; use node.
 
 - One still: `node design/tools/shot.mjs "design/shell/index.html?theme=<id>&nohint&light=<day|night>#<place>" <out.png> --scale 1 --wait 2500 --w 1280 --h 800 --quiet`
   Places: `library`, `reader`, `studio`, `human-memory`, `agent-memory`, `discovery`, `graph`.

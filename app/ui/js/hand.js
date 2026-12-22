@@ -3,7 +3,7 @@
    Everything an agent changes is listed in plain words, marked with that agent's name, can be stepped back
    and reverted, and U shows the interface as it was. What the limits forbid is refused, and the refusal is
    logged. window.alexandria is the same thing from outside. */
-import { A, AGENTS, agentName } from './archive.js';
+import { agentName } from './archive.js';
 import { on } from './bus.js';
 import { h } from './dom.js';
 import { graphLooks } from './graph-looks.js';
@@ -561,128 +561,6 @@ hand.applyView = function (name) {
   toast('View “' + name + '” restored.');
 };
 
-// ---------- requests, generated from the current state ----------
-hand.requests = function () {
-  const st = derive(); const r = state.route;
-  const cur = st.theme;
-  const nightOf = id => themes[id].conditions.includes('night');
-  const notes = A.annotationsOn(r.surface === 'reader' && r.arg ? r.arg : 't-moby-dick-42');
-  const withWords = notes.filter(a => a.note).length;
-  const legible = themeOrder.map(id => ({ id, r: ratio(hex2rgb(themes[id].swatch.ink), hex2rgb(themes[id].swatch.leaf)) }));
-  const mostLegible = legible.filter(x => x.r <= BOUNDS.maxContrastRatio).sort((a, b) => b.r - a.r)[0];
-  const otherThan = (id) => themeOrder.filter(x => x !== id);
-  const furthest = cur === 'zwischenraum' ? 'proof' : 'zwischenraum';
-  const size = st.tune.size || parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--text-size')) || 19;
-  const out = [];
-  const G = graphHost, g = G.spec();
-  if (r.surface === 'graph' && g && g.embed && G.ready) {
-    const plans = {};
-    for (const a of AGENTS) {
-      const list = G.compose(a); if (!list) continue;
-      const ak = list[0].agent;
-      const L = list.slice();
-      if (a === 'antigravity' && g.refusal && !list.some(x => x.verb === g.refusal.verb && g.refusalNative)) L.push(Object.assign({ agent: ak, target: g.refusalTarget ? list[0].target : null, reason: g.reasons.antigravity }, g.refusal));
-      plans[a] = [{ agent: a === 'claude' ? 'claude-code' : a, verb: 'graph.direct', target: { graph: G.gid }, params: { list: L }, reason: g.reasons[a] }];
-    }
-    if (Object.keys(plans).length === 3) out.push({ id: 'graph', text: 'Make this the subject.', plans });
-  }
-  if (r.surface === 'library') {
-    out.push({
-      id: 'library-pull', text: 'What bears on whiteness?', plans: {
-        claude: [
-          { agent: 'claude-code', verb: 'library.pull', target: { surface: 'library' }, params: { query: 'whiteness' }, reason: 'Every book and draft that touches whiteness, brought forward.' }],
-        codex: [
-          { agent: 'codex', verb: 'library.pull', target: { surface: 'library' }, params: { query: 'whiteness' }, reason: 'Works touching whiteness in motif, title, or note.' },
-          { agent: 'codex', verb: 'library.order', target: { surface: 'library' }, params: { by: 'marked' }, reason: 'Stood by annotation count, most marked first.' }],
-        antigravity: [
-          { agent: 'antigravity', verb: 'library.pull', target: { surface: 'library' }, params: { query: 'blank' }, reason: 'Try the blank on the map beside whiteness.' },
-          { agent: 'antigravity', verb: 'library.order', target: { surface: 'library' }, params: { by: 'author' }, reason: 'Ordered by author so neighbours surface.' }],
-      },
-    });
-  }
-  if (r.surface === 'studio') {
-    out.push({
-      id: 'studio-draft', text: 'Set the page for drafting.', plans: {
-        claude: [
-          { agent: 'claude-code', verb: 'tokens.tune', target: { surface: 'studio' }, params: { measure: 62, size: 20, leading: 1.7 }, reason: 'A calm drafting column with room to breathe.' },
-          { agent: 'claude-code', verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'folded' }, reason: 'Chapter list folded to a mark while writing.' },
-          { agent: 'claude-code', verb: 'layout.arrange', target: { region: 'chrome' }, params: { state: 'quiet' }, reason: 'Navigation quiet while drafting.' }],
-        codex: [
-          { agent: 'codex', verb: 'tokens.tune', target: { surface: 'studio' }, params: { measure: 66, size: 19, leading: 1.62 }, reason: 'Mid-range 66-character measure for revision.' },
-          { agent: 'codex', verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'folded' }, reason: 'Chapters folded out of the right margin.' }],
-        antigravity: [
-          { agent: 'antigravity', verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'hidden' }, reason: 'Clear the chapter list altogether.' },
-          { agent: 'antigravity', verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'folded' }, reason: 'Folded to a mark, then.' },
-          { agent: 'antigravity', verb: 'tokens.tune', target: { surface: 'studio' }, params: { measure: 60, size: 21, leading: 1.72 }, reason: 'Larger type and shorter lines for drafting.' }],
-      },
-    });
-  }
-  if (r.surface === 'human-memory') {
-    out.push({
-      id: 'memory-order', text: 'Put the most important first.', plans: {
-        claude: [{ agent: 'claude-code', verb: 'list.arrange', target: { surface: 'human-memory' }, params: { list: 'entries', order: 'reverse' }, reason: 'Newest entries at the top of the index.' }],
-        codex: [{ agent: 'codex', verb: 'list.arrange', target: { surface: 'human-memory' }, params: { list: 'notes', order: 'count' }, reason: 'Your notes in books, most annotated first.' }],
-        antigravity: [{ agent: 'antigravity', verb: 'list.arrange', target: { surface: 'human-memory' }, params: { list: 'entries', order: 'kind' }, reason: 'Grouped by kind: journals, letters, conversations.' }],
-      },
-    });
-  }
-  if (r.surface === 'agent-memory') {
-    out.push({
-      id: 'agent-memory-order', text: 'Put the most important first.', plans: {
-        claude: [{ agent: 'claude-code', verb: 'list.arrange', target: { surface: 'agent-memory' }, params: { group: 'understanding', order: 'confidence' }, reason: 'What is believed, highest confidence first.' }],
-        codex: [{ agent: 'codex', verb: 'list.arrange', target: { surface: 'agent-memory' }, params: { agent: 'codex', group: 'research', order: 'recent' }, reason: 'Codex’s research, most recent first.' }],
-        antigravity: [{ agent: 'antigravity', verb: 'list.arrange', target: { surface: 'agent-memory' }, params: { group: 'hypotheses', order: 'confidence' }, reason: 'Claims under test, ordered by confidence.' }],
-      },
-    });
-  }
-  if (r.surface === 'discovery') {
-    out.push({
-      id: 'discovery-order', text: 'Put the most important first.', plans: {
-        claude: [{ agent: 'claude-code', verb: 'list.arrange', target: { surface: 'discovery' }, params: { group: 'all', order: 'strength' }, reason: 'Strongest discoveries first.' }],
-        codex: [{ agent: 'codex', verb: 'list.arrange', target: { surface: 'discovery' }, params: { group: 'kept', order: 'strength' }, reason: 'Kept discoveries, ordered by strength.' }],
-        antigravity: [{ agent: 'antigravity', verb: 'list.arrange', target: { surface: 'discovery' }, params: { group: 'new', order: 'recent' }, reason: 'Unreviewed discoveries, most recent first.' }],
-      },
-    });
-  }
-  return out.concat([
-    { id: 'night', text: 'Make this easier on my eyes tonight.', plans: {
-      claude: [
-        { agent: 'claude-code', verb: 'tokens.tune', target: { surface: 'reader' }, params: { warmth: 0.6, contrast: 0.92, leading: 1.72 }, reason: `Warmer paper, less glare; ink stays above 7:1.` },
-        { agent: 'claude-code', verb: 'layout.arrange', target: { region: 'chrome' }, params: { state: 'quiet' }, reason: 'Navigation out of the way at night.' }],
-      codex: nightOf(cur) ? [
-        { agent: 'codex', verb: 'theme.switch', target: {}, params: { theme: cur, light: 'night' }, reason: `Its own night condition, measured within 7–16:1.` },
-        { agent: 'codex', verb: 'tokens.tune', target: { surface: 'reader' }, params: { size: Math.min(24, Math.round(size + 1)) }, reason: `One pixel larger: light text on dark reads thinner.` }] : [
-        { agent: 'codex', verb: 'theme.switch', target: {}, params: { theme: otherThan(cur).find(nightOf), light: 'night' }, reason: `The nearest theme with a night condition.` }],
-      antigravity: [
-        { agent: 'antigravity', verb: 'theme.switch', target: {}, params: { theme: cur === 'zwischenraum' ? 'mordant' : 'zwischenraum', light: 'night' }, reason: 'A dark room and one lit page.' },
-        { agent: 'antigravity', verb: 'tokens.tune', target: { surface: 'reader' }, params: { warmth: 0.9, contrast: 0.6 }, reason: 'Sodium light: very warm, very soft.' },
-        { agent: 'antigravity', verb: 'tokens.tune', target: { surface: 'reader' }, params: { warmth: 0.5 }, reason: 'Warm only, then.' }] } },
-    { id: 'notes', text: 'Bring my notes beside the text.', plans: {
-      claude: [
-        { agent: 'claude-code', verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'inline' }, reason: `Your ${withWords} notes, under the paragraphs they answer.` },
-        { agent: 'claude-code', verb: 'tokens.tune', target: { surface: 'reader' }, params: { measure: 62 }, reason: 'A shorter line, to make room.' }],
-      codex: [
-        { agent: 'codex', verb: 'layout.arrange', target: { surface: 'reader', region: 'glosses' }, params: { state: 'folded' }, reason: `${withWords} of ${notes.length} marks have words; ours fold to make room.` },
-        { agent: 'codex', verb: 'tokens.tune', target: { surface: 'reader' }, params: { measure: 66 }, reason: '66 characters, mid-range.' }],
-      antigravity: [
-        { agent: 'antigravity', verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'left' }, reason: 'Notes on the left, where each line starts.' },
-        { agent: 'antigravity', verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'inline' }, reason: 'Under each paragraph, then.' },
-        { agent: 'antigravity', verb: 'layout.arrange', target: { surface: 'reader', region: 'glosses' }, params: { state: 'folded' }, reason: 'Ours folded, so yours stand beside the text.' }] } },
-    { id: 'better', text: 'Make this look better.', plans: {
-      claude: [
-        { agent: 'claude-code', verb: 'tokens.tune', target: { surface: 'reader' }, params: { size: Math.min(24, Math.round(size + 1)), leading: 1.66 }, reason: `Your theme, a larger and looser page.` },
-        { agent: 'claude-code', verb: 'layout.arrange', target: { region: 'chrome' }, params: { state: 'quiet' }, reason: 'Less furniture while reading.' },
-        { agent: 'claude-code', verb: 'view.keep', target: {}, params: { name: 'Claude — a quieter page' }, reason: 'Kept, to return to or ignore.' }],
-      codex: [
-        { agent: 'codex', verb: 'theme.switch', target: {}, params: { theme: mostLegible.id === cur ? otherThan(cur)[0] : mostLegible.id }, reason: `Highest measured body contrast: ${themes[mostLegible.id === cur ? otherThan(cur)[0] : mostLegible.id].name}.` },
-        { agent: 'codex', verb: 'view.keep', target: {}, params: { name: 'Codex — most legible' }, reason: 'Named for what it optimises.' }],
-      antigravity: [
-        { agent: 'antigravity', verb: 'theme.switch', target: {}, params: { theme: furthest }, reason: `The furthest from here.` },
-        { agent: 'antigravity', verb: 'layout.arrange', target: { region: 'graph' }, params: { graph: 'celestial' }, reason: 'The sky for the graph.' },
-        { agent: 'antigravity', verb: 'layout.arrange', target: { region: 'marks' }, params: { provenance: 'hidden' }, reason: 'Drop the voice labels; they clutter.' }] } },
-  ]);
-};
-
 hand.describe = function () {
   const st = derive(); const r = state.route;
   const lines = [
@@ -730,10 +608,6 @@ function draw() {
   const slim = document.body.classList.contains('hand-slim');
   el.append(h('div', { class: 'hand-head' }, h('h2', null, slim ? 'Agents’ hand' : 'The agents’ hand'),
     h('span', { class: 'hb' }, h('button', { class: 'slim-btn', onclick: () => hand.slim(!slim) }, slim ? 'Full' : 'Slim'), h('button', { class: 'x', onclick: () => hand.toggle(false) }, 'Esc ×'))));
-  const reqs = h('div', { class: 'reqs' }); // each request carries its agents' buttons; no heading needed
-  hand.requests().forEach(q => reqs.append(h('div', { class: 'req' }, h('div', { class: 'rq mk-you' }, '“' + q.text + '”'),
-    h('div', { class: 'ra' }, AGENTS.map(a => h('button', { class: 'ask-a mk-name', 'data-agent': a, onclick: () => { hand.direct(q.plans[a]); } }, agentName(a)))))));
-  el.append(reqs);
   const log = h('ol', { class: 'hlog' });
   hand.log.forEach(e => {
     const a = AGENT_ALIAS[e.d.agent] || 'claude';
@@ -771,7 +645,7 @@ hand.start = function () {
   document.body.classList.toggle('hand-slim', store.get('hand.slim', false));
   on('theme', ({ id, chosen }) => { if (chosen) hand.userChangedTheme(id); });
   window.alexandria = {
-    direct: hand.direct, describe: hand.describe, requests: hand.requests,
+    direct: hand.direct, describe: hand.describe,
     get log() { return hand.log.map(e => ({ n: e.n, batch: e.batch, status: e.status, said: sentence(e.d), reason: e.d.reason, refused: e.why, shellRefused: e.shellRefused, graphRefused: e.graphRefused })); },
     stepBack: hand.stepBack, stepBackBatch: hand.stepBackBatch, revert: hand.revertAll, views: () => hand.views, bounds: BOUNDS,
     theme: id => userSetTheme(id), themes: () => themeOrder.slice(),

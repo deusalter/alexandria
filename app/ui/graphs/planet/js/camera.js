@@ -69,7 +69,8 @@ export function createCamera(S, W) {
     C.ZS = C.zsOf(rel);
     C.fpx = (S.vh / 2) / Math.tan(FOV / 2);
     const rT = C.groundR(C.T);
-    C.rT = C.ok && dt ? C.rT + (rT - C.rT) * (1 - Math.exp(-dt / 0.3)) : rT;
+    if (!C.ok || !dt || Math.abs(rT - C.rT) < 1e-4) C.rT = rT;
+    else C.rT += (rT - C.rT) * (1 - Math.exp(-dt / 0.3));
     const O = C.place(C.T, C.rT); C.O = O;
     // the sheet's own basis at T (for the projection morph and the shader's local plane)
     C.E2 = C.N; C.E1 = cross(C.N, C.T);

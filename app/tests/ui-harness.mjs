@@ -204,10 +204,10 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
     const m = stdout.match(/http:\/\/127\.0\.0\.1:(\d+)/);
     if (m) resolve(Number(m[1]));
   }));
-  chosenPort = await Promise.race([bound, new Promise((r) => setTimeout(() => r(0), 8000)), new Promise((r) => proc.once('exit', () => r(0)))]);
+  chosenPort = await Promise.race([bound, new Promise((r) => setTimeout(() => r(0), patient(8000)).unref()), new Promise((r) => proc.once('exit', () => r(0)))]);
   if (!chosenPort) { proc.kill(); throw new Error(`Server did not start: ${stderr}`); }
   const baseUrl = `http://127.0.0.1:${chosenPort}`;
-  const deadline = Date.now() + 8000;
+  const deadline = Date.now() + patient(8000);
   while (Date.now() < deadline) {
     if (proc.exitCode != null) throw new Error(`Server exited early (${proc.exitCode}): ${stderr}`);
     const h = await checkHealth(baseUrl);
@@ -238,16 +238,35 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   throw new Error(`Timed out waiting for server at ${baseUrl}. stderr: ${stderr}`);
 }
 
+// GitHub's machines draw without a graphics card and run several suites at once, so a page can take many times longer
+// there. A wait ends as soon as what it waits for is there, so a longer limit costs a passing check nothing.
+const PATIENCE = 20000;
+const patient = (ms) => (process.env.CI ? Math.max(ms, PATIENCE) : ms);
+async function bePatient(browser) {
+  const page = await browser.newPage();
+  for (const thing of [page, page.mainFrame(), page.locator('html')]) {
+    const kind = Object.getPrototypeOf(thing); if (kind.patient) continue; kind.patient = true;
+    for (const name of Object.getOwnPropertyNames(kind)) {
+      if (!/^(waitFor|click|dblclick|fill|press|hover|focus|check|type|goto|reload|selectOption|setInputFiles|innerText|textContent|inputValue|getAttribute)/.test(name) || typeof kind[name] !== 'function') continue;
+      const plain = kind[name];
+      kind[name] = function (...args) { return plain.apply(this, args.map((a) => (a && Object.getPrototypeOf(a) === Object.prototype && a.timeout > 0 ? { ...a, timeout: patient(a.timeout) } : a))); };
+    }
+  }
+  await page.close();
+  return browser;
+}
+
 export async function launchBrowser() {
-  return chromium.launch({
+  const browser = await chromium.launch({
     channel: 'msedge',
     headless: true,
     args: [
-      ...(process.platform === 'win32' ? ['--enable-gpu', '--use-angle=d3d11'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist',
+      ...(process.platform === 'win32' && !process.env.ALEX_TEST_NO_GPU ? ['--enable-gpu', '--use-angle=d3d11'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows', '--hide-scrollbars',
     ],
   });
+  return process.env.CI ? bePatient(browser) : browser;
 }
 
 export function createRunner() {
@@ -280,7 +299,7 @@ export const UI_SELECTORS = {
 
   // Elements whose class names may lose the live- prefix or change mk-her -> mk-you
   emptyState: '.live-empty, [data-empty], .empty-state',
-  fileInput: 'input[type="file"][accept*="epub"]',
+  fileInput: 'input[type="file"][accept*="epub"], .live-import-input',
   humanMark: '.mk-her, .mk-you',
   chapNav: 'nav[aria-label="Chapters"], .live-chap-nav',
   editor: 'textarea[aria-label="Chapter text"], .live-editor',
@@ -373,10 +392,9 @@ export async function pressShortcut(page, key, { waitGuard = true } = {}) {
   await page.keyboard.press(key);
 }
 
-// Wait for a condition with a clear error message on timeout. A machine without a graphics card draws several
-// times more slowly, so there the wait is longer.
+// Wait for a condition with a clear error message on timeout.
 export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs = 50) {
-  const deadline = Date.now() + timeoutMs * (process.env.CI ? 4 : 1);
+  const deadline = Date.now() + patient(timeoutMs);
   let lastErr = null;
   while (Date.now() < deadline) {
     try {
