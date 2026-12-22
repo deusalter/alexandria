@@ -67,6 +67,9 @@
     };
   }
 
+  /** reindex() -> looks through the collections again, after the page itself added or removed something. */
+  function reindex() { INDEX = null; BACK = null; }
+
   /** textIdOf(id) -> containing chapter text id (works even before chapter blocks load), or null. */
   function textIdOf(id) {
     if (!id) return null;
@@ -465,7 +468,7 @@
     entry: entry, get: get, typeOf: typeOf, textIdOf: textIdOf, label: label, textOf: textOf, provenanceOf: provenanceOf, dateOf: dateOf,
     refsFrom: refsFrom, backlinks: backlinks, annotationsOn: annotationsOn, byMotif: byMotif, timeline: timeline,
     locate: locate, agent: agent, formatDate: formatDate, wordCount: wordCount,
-    isTextLoaded: isTextLoaded, loadText: loadText, prefetchNeighbours: prefetchNeighbours, pinText: pinText, unpinText: unpinText,
+    isTextLoaded: isTextLoaded, loadText: loadText, prefetchNeighbours: prefetchNeighbours, pinText: pinText, unpinText: unpinText, reindex: reindex,
   };
   Object.keys(helpers).forEach(function (k) {
     Object.defineProperty(A, k, { value: helpers[k], enumerable: false, writable: true, configurable: true });

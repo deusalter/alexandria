@@ -1,5 +1,5 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. */
-import { A, AGENTS, agentName, date, defaultText, defaultWork } from '../archive.js';
+import { A, AGENTS, agentName, canOpen, date, defaultText, defaultWork, hasWords, isChapter, keepChapter, openChapter } from '../archive.js';
 import { openAsk } from '../ask.js';
 import { emit } from '../bus.js';
 import { esc, h, lead, md } from '../dom.js';
@@ -307,11 +307,45 @@ function nearby(work) {
 }
 
 // ---------- the place ----------
-/** What an address opens: a chapter, or a book of which only passages are on file. */
+/** What an address opens: a chapter (perhaps one of which only the id is known yet), or a book of which only passages are on file. */
 function whatToOpen(arg) {
-  const thing = [arg, lastText('reader'), defaultText(), defaultWork()].map(id => id && A.get(id)).find(x => x && (x.blocks || x.passages || x.anchorTexts));
-  if (!thing || thing.blocks) return thing;
-  return (!(thing.passages || []).length && A.get((thing.anchorTexts || [])[0])) || thing;
+  const chapter = id => A.get(id) || { id };
+  const id = [arg, lastText('reader'), defaultText(), defaultWork()].find(x => canOpen(x) && (isChapter(x) || A.typeOf(x) === 'work'));
+  if (!id) return null;
+  if (isChapter(id)) return chapter(id);
+  const work = A.get(id), first = (work.anchorTexts || [])[0];
+  return !(work.passages || []).length && canOpen(first) ? chapter(first) : work;
+}
+/** The book a chapter is in. */
+const bookOf = text => A.get(text.workId) || A.works.find(w => (w.anchorTexts || []).includes(text.id))
+  || { id: text.id, title: text.title, author: text.author, anchorTexts: [text.id] };
+const chaptersOf = work => (work.anchorTexts || []).map(id => A.get(id)).filter(Boolean);
+
+/** What stands over a text: its book, its place in it, its title, and the way to the other chapters. */
+function textHead(work, open, line, nav) {
+  const title = open.title || work.title || '';
+  const running = [work.author, work.title, work.yearLabel || work.year].filter(Boolean).join(' · ');
+  return h('header', { class: 'text-head' },
+    running ? h('div', { class: 'running label' }, running) : null,
+    line && line.trim().toLowerCase() !== title.trim().toLowerCase() ? h('div', { class: 'chap label' }, line) : null,
+    h('h1', { class: 'text-title' }, title), nav);
+}
+
+/** A chapter whose words are not here yet: its title and place at once, and the page as soon as they are. */
+function mountWaiting(main, open, ctx) {
+  const work = bookOf(open), chapters = chaptersOf(work), P = readingPage('reader');
+  P.col.append(textHead(work, open, open.label, chapters.length > 1 ? chapterNav(work, open, chapters) : null));
+  main.append(h('div', { class: 'scroller' }, P.page));
+  settle(P);
+  let left = false, failed = null;
+  const bring = () => openChapter(open.id).then(() => { if (!left) ctx.again(); }, e => {
+    if (left) return;
+    if (!canOpen(open.id)) return ctx.again(); // not in the archive any more: open what is
+    failed = emptyState(e.message, { label: 'Try again', onclick: () => { failed.remove(); bring(); } });
+    P.col.append(failed);
+  });
+  bring();
+  return { page: P, destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
 }
 
 let arrivedAt = null; // the arrival whose ?at= has been shown: drawing the place again must not jump there again
@@ -323,23 +357,20 @@ export function mount(main, r, ctx) {
     main.append(h('div', { class: 'scroller' }, h('div', { class: 'page reading reader live-reader-empty' }, empty)));
     return { focus: () => empty.querySelector('button') };
   }
-  const isText = !!open.blocks, work = isText ? A.get(open.workId) || { id: open.id, title: open.title, author: open.author, anchorTexts: [open.id] } : open;
-  const chapters = (work.anchorTexts || []).map(id => A.get(id)).filter(Boolean), footnotes = open.footnotes || [];
+  const isText = isChapter(open.id);
+  if (isText && !hasWords(open.id)) return mountWaiting(main, open, ctx);
+  const work = isText ? bookOf(open) : open;
+  const chapters = chaptersOf(work), footnotes = open.footnotes || [];
   const blocks = isText ? open.blocks : (work.passages || []).map((p, i) => ({ id: p.id, n: p.n || i + 1, kind: p.form === 'verse' ? 'verse' : 'para', text: p.text, loc: p.loc }));
 
   const P = readingPage('reader'), L = hand.layout;
   const title = open.title || work.title || '';
   Object.assign(P, { title, textId: open.id, workId: work.id, kind: isText ? 'text' : 'work', inline: L.notes === 'inline' });
   if (L.glosses === 'folded') P.page.classList.add('glosses-folded');
+  if (isText) P.cleanups.push(keepChapter(open.id));
 
   // ----- the text -----
-  const running = [work.author, work.title, work.yearLabel || work.year].filter(Boolean).join(' · ');
-  const line = isText ? open.label || '' : blocks.length ? 'Your passages from this book' : '';
-  const head = h('header', { class: 'text-head' },
-    running ? h('div', { class: 'running label' }, running) : null,
-    line && line.trim().toLowerCase() !== title.trim().toLowerCase() ? h('div', { class: 'chap label' }, line) : null,
-    h('h1', { class: 'text-title' }, title), chapterNav(work, open, chapters));
-  P.col.append(head);
+  P.col.append(textHead(work, open, isText ? open.label : blocks.length ? 'Your passages from this book' : '', chapterNav(work, open, chapters)));
   if (!isText && !blocks.length) {
     const none = h('p', { class: 'no-text label' }, 'No text on file.');
     P.col.append(none);
@@ -413,9 +444,12 @@ export function mount(main, r, ctx) {
   }
 
   const turn = by => {
-    const texts = isText && chapters.length > 1 ? chapters : A.texts, i = texts.indexOf(open);
-    if (texts === chapters && !texts[i + by]) return toast(by > 0 ? 'Last chapter of this book.' : 'First chapter of this book.');
-    if (texts.length > 1) go('#reader/' + texts[i < 0 ? 0 : (i + by + texts.length) % texts.length].id);
+    if (isText && chapters.length > 1) {
+      const to = chapters[chapters.indexOf(open) + by];
+      return to ? go('#reader/' + to.id) : toast(by > 0 ? 'Last chapter of this book.' : 'First chapter of this book.');
+    }
+    const books = A.works.filter(w => w.anchorTexts && w.anchorTexts.length), i = books.indexOf(work); // a book of one chapter: the next book
+    if (books.length > 1) go('#reader/' + books[i < 0 ? 0 : (i + by + books.length) % books.length].anchorTexts[0]);
   };
   const scroll = top => scroller.scrollBy({ top });
   ctx.onKey([']'], () => turn(1));

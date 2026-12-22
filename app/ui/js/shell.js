@@ -1,7 +1,7 @@
 /* The frame around every place: the head, drawing the open place, and starting the app.
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { askOnRedraw, openAsk } from './ask.js';
-import { A } from './archive.js';
+import { A, known } from './archive.js';
 import { on } from './bus.js';
 import { h } from './dom.js';
 import { hand } from './hand.js';
@@ -72,7 +72,7 @@ function drawHead() {
 // Under Reader and Studio: the text each will open (what you had open last).
 function openText(id) {
   if (!['reader', 'studio'].includes(id)) return null;
-  const x = A.get(lastText(id)); if (!x) return null;
+  const x = known(lastText(id)); if (!x) return null;
   let book, loc = '';
   if (id === 'studio') { const ms = A.get(x.manuscriptId); book = ms ? ms.title : ''; if (x.n) loc = ' · ' + x.n; }
   else { const w = x.workId ? A.get(x.workId) : x; book = w.short || w.title; if (x.short && x.workId) loc = ' · ' + x.short; }
@@ -85,7 +85,10 @@ function openText(id) {
 const ctx = {
   go, replace, back, onKey,
   furniture: drawFurniture,
+  /** Draws the open place once more, now that what it waited for is here, where it was to be scrolled to. */
+  again: () => render({ restore: landing }),
 };
+let landing = null; // where the last drawing was to be scrolled to
 
 function render({ restore = null, keepScroll = false } = {}) {
   const r = state.route, main = document.getElementById('main');
@@ -103,7 +106,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   slot('ornament', ornament, { surface: r.surface, light: state.light });
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
-  const scroll = restore != null ? restore : keep != null ? keep : savedScroll(r);
+  const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
   if (scroll != null) requestAnimationFrame(() => { const s = main.querySelector('.scroller'); if (s) s.scrollTop = scroll; });
@@ -161,6 +164,7 @@ export async function start() {
   wireHead();
   on('route', render);
   on('route', rememberPlace);
+  on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => render({ keepScroll: true }));
   startRouter({ fresh });
