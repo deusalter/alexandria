@@ -44,6 +44,19 @@ import {
   updateResearchNote,
 } from '../scholar/notes.mjs';
 import { describeLookup, lookupSource } from '../scholar/lookup.mjs';
+import {
+  addTableSource,
+  clearTableCheck,
+  exportReadingTableCsv,
+  exportReadingTableDocx,
+  fillTableCell,
+  getReadingTable,
+  keepTableCell,
+  previewTableProposals,
+  removeTableSource,
+  runTableProposals,
+  stopTableProposalRun,
+} from '../scholar/table.mjs';
 import { assertSafeId } from '../scholar/util.mjs';
 
 const VALID_DUPLICATE_MODES = new Set(['rename', 'skip', 'overwrite']);
@@ -891,6 +904,174 @@ export const routes = [
     async handler(req, res, { archiveDir, params, sendJson }) {
       const result = await deleteResearchNote(archiveDir, params.projectId, params.noteId);
       sendJson(res, 200, result);
+    },
+  },
+
+  // -------------------------------------------------------------------------
+  // Reading Table (Sources x Questions over the same plain-file notes)
+  // -------------------------------------------------------------------------
+  {
+    method: 'GET',
+    path: '/api/scholar/projects/:projectId/table',
+    paramLabels: { projectId: 'project id' },
+    async handler(req, res, { archiveDir, params, query, sendJson }) {
+      const table = await getReadingTable(archiveDir, params.projectId, {
+        style: query.get('style') || null,
+      });
+      sendJson(res, 200, table);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/scholar/projects/:projectId/table/sources',
+    paramLabels: { projectId: 'project id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await addTableSource(archiveDir, params.projectId, body);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/scholar/projects/:projectId/table/sources/:rowKey',
+    paramLabels: { projectId: 'project id', rowKey: 'row key' },
+    async handler(req, res, { archiveDir, params, sendJson }) {
+      const result = await removeTableSource(archiveDir, params.projectId, params.rowKey);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/scholar/projects/:projectId/table/cells',
+    paramLabels: { projectId: 'project id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await fillTableCell(archiveDir, params.projectId, body);
+      sendJson(res, 201, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/scholar/projects/:projectId/table/cells/:noteId/keep',
+    paramLabels: { projectId: 'project id', noteId: 'note id' },
+    async handler(req, res, { archiveDir, params, sendJson }) {
+      const result = await keepTableCell(archiveDir, params.projectId, params.noteId);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/scholar/projects/:projectId/table/checks',
+    paramLabels: { projectId: 'project id' },
+    async handler(req, res, { archiveDir, params, query, sendJson }) {
+      const result = await clearTableCheck(archiveDir, params.projectId, {
+        rowKey: query.get('rowKey') || '',
+        questionId: query.get('questionId') || '',
+      });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/scholar/projects/:projectId/table/propose/preview',
+    paramLabels: { projectId: 'project id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const preview = await previewTableProposals(archiveDir, params.projectId, body);
+      sendJson(res, 200, preview);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/scholar/projects/:projectId/table/propose',
+    paramLabels: { projectId: 'project id' },
+    async handler(req, res, { archiveDir, params, query, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const wantsSse = query.get('stream') !== '0'
+        && !String(req.headers.accept || '').toLowerCase().includes('application/json');
+
+      if (!wantsSse) {
+        const abortController = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) abortController.abort(); });
+        const summary = await runTableProposals(archiveDir, params.projectId, body, {
+          signal: abortController.signal,
+        });
+        sendJson(res, 200, summary);
+        return;
+      }
+
+      // Validate before opening the SSE stream so 400/403/404 errors return normal JSON
+      if (body.confirm !== true) {
+        sendJson(res, 400, { error: 'Preview what will be sent first, then pass confirm: true to ask the agent.' });
+        return;
+      }
+      await previewTableProposals(archiveDir, params.projectId, body);
+
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+      let ended = false;
+      const abortController = new AbortController();
+      const sendSse = (eventName, dataObj) => {
+        if (ended || res.writableEnded) return;
+        res.write(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
+      };
+      const onClose = () => {
+        if (!ended) abortController.abort();
+      };
+      res.on('close', onClose);
+
+      try {
+        await runTableProposals(archiveDir, params.projectId, body, {
+          signal: abortController.signal,
+          onEvent: (eventName, dataObj) => sendSse(eventName, dataObj),
+        });
+      } catch (err) {
+        sendSse('error', { message: err?.message || 'Could not propose reading table cells.' });
+      } finally {
+        ended = true;
+        res.off('close', onClose);
+        if (!res.writableEnded) res.end();
+      }
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/scholar/projects/:projectId/table/propose/:runId/stop',
+    paramLabels: { projectId: 'project id', runId: 'run id' },
+    async handler(req, res, { params, sendJson }) {
+      const result = stopTableProposalRun(params.projectId, params.runId);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/scholar/projects/:projectId/table/export',
+    paramLabels: { projectId: 'project id' },
+    async handler(req, res, { archiveDir, params, query, httpError }) {
+      const format = String(query.get('format') || 'docx').trim().toLowerCase();
+      const style = query.get('style') || null;
+      const includeProposed = parseBoolParam(query.get('includeProposed'));
+      let exported;
+      if (format === 'docx') {
+        exported = await exportReadingTableDocx(archiveDir, params.projectId, { style, includeProposed });
+      } else if (format === 'csv') {
+        exported = await exportReadingTableCsv(archiveDir, params.projectId, { style, includeProposed });
+      } else {
+        throw httpError(400, 'Table export format must be docx or csv.');
+      }
+      res.writeHead(200, {
+        'Content-Type': exported.contentType,
+        'Content-Disposition': `attachment; filename="${exported.filename}"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Length': exported.buffer.length,
+      });
+      res.end(exported.buffer);
     },
   },
 
