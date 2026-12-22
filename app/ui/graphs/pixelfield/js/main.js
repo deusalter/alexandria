@@ -2,10 +2,10 @@
 import { Renderer, IDX } from './gl.js';
 import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
+import { HOSTED, hosted } from '../../hosted.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
-const HOSTED = Q.get('hosted') === '1';
 const EMBED = Q.get('embed') === '1' || HOSTED;
 if (EMBED) document.body.classList.add('embed');
 if (HOSTED) document.body.classList.add('hosted');
@@ -451,7 +451,9 @@ function toWorld(sx, sy) { const z = zoom(); return [cam.x + (sx - Wc / 2) / z, 
 
 // ------------------------------------------------------------------ focus (hover / selection)
 const focus = new Uint8Array(N).fill(128);
-let hover = -1, selected = -1, focusNode = -1;
+let hover = -1, selected = -1, focusNode = -1, linkEdge = -1, litSet = null, lastFree = null, app = null;
+const hasAlone = () => linkEdge >= 0 || !!(litSet && litSet.size);
+const focusActive = () => focusNode >= 0 || hasAlone();
 // A hub stays readable: at most FOCUS_MAX of its relations are drawn (bridges first, then relations to
 // real records, then by weight); the rest are listed in the panel, grouped by kind and destination.
 const FOCUS_MAX = 40;
@@ -462,17 +464,20 @@ function relationsOf(i) {
   all.sort((a, b) => score(b) - score(a) || a[0] - b[0]);
   return { drawn: all.slice(0, FOCUS_MAX), rest: all.slice(FOCUS_MAX), all };
 }
-let focusRel = null;
-function setFocusNode(i) {
-  if (i === focusNode) return;
-  focusNode = i; if (sched) sched.nudge();   // one more frame: the plate and its names follow what is in focus
-  if (i < 0) { focusRel = null; focus.fill(128); R.setFocus(focus); R.setFocusEdges([]); return; }
-  focus.fill(60);
-  focusRel = relationsOf(i);
-  for (const [j] of focusRel.all) focus[j] = 200;
-  focus[i] = 255;
-  R.setFocus(focus); R.setFocusEdges(focusRel.drawn.map((p) => p[1]));
+let focusRel = null, focusEdgeList = [];
+function syncFocus() {
+  if (linkEdge >= 0) {
+    focusNode = -1; focusRel = null; focus.fill(60); focus[src[linkEdge]] = focus[dst[linkEdge]] = 255; focusEdgeList = [linkEdge];
+  } else if (selected >= 0 || (!hasAlone() && hover >= 0 && (shownP <= 2 || state.fromNode != null))) {
+    const i = selected >= 0 ? selected : hover; focusNode = i; focus.fill(60); focusRel = relationsOf(i);
+    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = 255; focusEdgeList = focusRel.drawn.map((p) => p[1]);
+  } else if (litSet && litSet.size) {
+    focusNode = -1; focusRel = null; focus.fill(60); for (const j of litSet) focus[j] = 220; focusEdgeList = [];
+  } else { focusNode = -1; focusRel = null; focus.fill(128); focusEdgeList = []; }
+  R.setFocus(focus); R.setFocusEdges(focusEdgeList); lastDeclutter = 0;
+  if (sched) sched.nudge();   // one more frame: the plate and its names follow what is in focus
 }
+function setFocusNode(i) { if (hasAlone() || i !== focusNode) syncFocus(); }
 
 // ------------------------------------------------------------------ dust (decoration)
 const noise = createNoise3D(mulberry(SEED * 7919));
@@ -604,7 +609,7 @@ function traceOverlap(q, v, sem) {
 function drawOverlay(v, sem, now) {
   // Overlay canvas runs at 1 CSS pixel per overlay pixel (K = v.P) regardless of dpr so title sizes
   // scale predictably with the viewport at both --scale 1 and --scale 2 while keeping crisp 1-bit pixel type.
-  const K = v.P >= 4 ? 4 : (v.P === 2 ? 2 : 1);
+  const K = v.P <= 8 ? v.P : 4;
   if (ov.width !== v.w * K || ov.height !== v.h * K) { ov.width = v.w * K; ov.height = v.h * K; }
   ov.style.width = (v.w * v.pd / dpr) + 'px'; ov.style.height = (v.h * v.pd / dpr) + 'px';
   octx.setTransform(1, 0, 0, 1, 0, 0); octx.imageSmoothingEnabled = false;
@@ -617,6 +622,11 @@ function drawOverlay(v, sem, now) {
     const el = $(id); if (!el || el.hidden) continue; const b = el.getBoundingClientRect(), s = dpr / v.pd;
     if (b.width <= 0 || b.height <= 0) continue;
     const m = (id === '#mast' ? 12 : (id === '#glass' ? 10 : 8)) * s; occ.push([b.left * s - m, b.top * s - m, b.right * s + m, b.bottom * s + m]);
+  }
+  if (lastFree) {
+    const s = dpr / v.pd, f = lastFree;
+    if (f.x > 1) occ.push([0, 0, f.x * s, v.h]); if (f.x + f.w < Wc - 1) occ.push([(f.x + f.w) * s, 0, v.w, v.h]);
+    if (f.y > 1) occ.push([0, 0, v.w, f.y * s]); if (f.y + f.h < Hc - 1) occ.push([0, (f.y + f.h) * s, v.w, v.h]);
   }
   const hit = (r, list = occ) => list.some((o) => r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]);
   const letterOcc = [];
@@ -634,7 +644,7 @@ function drawOverlay(v, sem, now) {
     }
   }
   // cluster titles: placed BEFORE agent figure captions so no agent bracket or caption ever evicts a subject title.
-  if (sem.titleFade > 0.01 && !sortActive && C > 0) {
+  if (sem.titleFade > 0.01 && !sortActive && !hasAlone() && C > 0) {
     const bySize = CL.slice().sort((a, b) => b.size - a.size);
     const maxS = Math.max(1, bySize[0].size);
     const farCount = Math.min(C, Wc < 980 ? 3 : 4);
@@ -804,13 +814,14 @@ function drawOverlay(v, sem, now) {
         octx.setTransform(K, 0, 0, K, 0, 0);
       } else drawFaded(b, x, y, tf, v);
     });
-  } else if (v.P === 1 && !sortActive && !state.ambient) {
+  } else if (v.P === 1 && !sortActive && !state.ambient && !hasAlone()) {
     // At 1:1 grain, anchor a quiet motif header so the reader always knows which continent they are inside
     const ctxC = selected >= 0 ? comm[selected] : nearestCluster(cam.x, cam.y);
     if (ctxC >= 0) {
       const hdrPx = Math.max(22, Math.round(Math.min(Wc, Hc) * 0.028));
       const b = makeBitmap(CL[ctxC].name, TITLE_FONT, hdrPx, 'plate', null, 700);
-      const hx = Math.round(clamp((v.w - b.w) / 2, 10, v.w - b.w - 10));
+      const cxH = lastFree ? (lastFree.x + lastFree.w / 2) * dpr / v.pd : v.w / 2;
+      const hx = Math.round(clamp(cxH - b.w / 2, 10, v.w - b.w - 10));
       const hy = EMBED ? 12 : 30;
       const hr = [hx - 3, hy - 2, hx + b.w + 3, hy + b.h + 2];
       if (!hit(hr)) {
@@ -859,50 +870,61 @@ function drawOverlay(v, sem, now) {
     for (let y = oy; y < v.h; y += 8) { const big = (((y - v.hy + v.ay) / 8) % 8 + 8) % 8 === 0; if (y < inset || y > v.h - inset) continue; octx.fillRect(0, y, big ? 2 : 1, 1); octx.fillRect(v.w - (big ? 2 : 1), y, big ? 2 : 1, 1); }
   }
   // node labels (Departure Mono on its native 11-px grid = one buffer pixel per font pixel)
-  if (v.P <= 2 && !sortActive) {
+  const focOn = focusActive();
+  if ((v.P <= 2 || focOn) && !sortActive) {
     const isDupMotif = (i) => {
-      if (i === focusNode || i === hover) return false;
+      if (i === focusNode || i === hover || linkEdge >= 0 || (litSet && litSet.has(i))) return false;
       if (placedMotifs.has(comm[i]) && T.nodeType[i] === 7) return true;
       return placedMotifNames.has(shortLabel(i, focusNode).trim().toLowerCase());
     };
     const max = state.ambient ? (v.P === 2 ? 8 : 12) : (v.P === 2 ? 20 : 32);
-    const labelPos = (bx, by, s, b, side) => {
-      const gap = (s >> 1) + 3;
-      if (side === 1) return [Math.round(bx - gap - b.w + 0.5), Math.round(by - 0.5 - b.baseline + 4)];
+    const labelPos = (bx, by, s, b, side, marked = false) => {
+      const gap = (s >> 1) + (marked ? (v.P >= 4 ? 6 : 9) : (v.P >= 4 ? 4 : 3));
+      const midY = K > 1 ? Math.round(by - b.h / 2) : Math.round(by - 0.5 - b.baseline + 4);
+      if (side === 1) return [Math.round(bx - gap - b.w + 0.5), midY];
       if (side === 2) return [Math.round(bx - b.w / 2), Math.round(by - gap - b.h)];
       if (side === 3) return [Math.round(bx - b.w / 2), Math.round(by + gap + 1)];
-      return [Math.round(bx + gap - 0.5), Math.round(by - 0.5 - b.baseline + 4)];
+      return [Math.round(bx + gap - 0.5), midY];
     };
+    const isMarked = (i) => i === selected || (linkEdge >= 0 && (i === src[linkEdge] || i === dst[linkEdge]));
+    const focusKey = `${focusNode}|${linkEdge}|${litSet ? litSet.size : 0}|${selected}`;
     const declutterMs = state.camMoving ? 55 : 95;
-    if (now - lastDeclutter > declutterMs || state.lastLabelP !== v.P || state.lastFocus !== focusNode) {
+    if (now - lastDeclutter > declutterMs || state.lastLabelP !== v.P || state.lastFocus !== focusKey) {
       state.lastLabelP = v.P;
-      state.lastFocus = focusNode;
+      state.lastFocus = focusKey;
       lastDeclutter = now;
       const plan = [], next = new Set(), usedTexts = new Set();
       const planOcc = occ.slice();
       const want = [];
-      if (focusNode >= 0) { want.push(focusNode); if (focusRel) for (const [j] of focusRel.drawn) want.push(j); }
-      if (hover >= 0) want.push(hover);
-      for (const i of shownLabels) want.push(i);
-      const lim = Math.min(N, v.P === 2 ? Math.min(sem.showCount, 900) : sem.showCount);
-      for (let k = 0; k < lim; k++) want.push(byW[k]);
+      if (linkEdge >= 0) { want.push(src[linkEdge], dst[linkEdge]); }
+      else if (focusNode >= 0) { want.push(focusNode); if (focusRel) for (const [j] of focusRel.drawn) want.push(j); }
+      else if (litSet && litSet.size) {
+        const ls = [...litSet].sort((a, b) => ((g.nodes[b].ref ? 1 : 0) - (g.nodes[a].ref ? 1 : 0)) || T.nodeWeight[b] - T.nodeWeight[a]);
+        for (const j of ls) want.push(j);
+      } else {
+        if (hover >= 0) want.push(hover);
+        for (const i of shownLabels) want.push(i);
+        const lim = Math.min(N, v.P === 2 ? Math.min(sem.showCount, 900) : sem.showCount);
+        for (let k = 0; k < lim; k++) want.push(byW[k]);
+      }
+      const cap = linkEdge >= 0 ? 2 : (litSet && litSet.size && focusNode < 0) ? 24 : focOn ? 22 : max;
       const seen = new Set();
       for (const i of want) {
-        if (seen.has(i) || plan.length >= (focusNode >= 0 ? 22 : max)) continue; seen.add(i);
+        if (seen.has(i) || plan.length >= cap) continue; seen.add(i);
         if (isDupMotif(i)) continue;
-        const s = sizeOf(i, sem, focusNode >= 0); if (!s) continue;
-        if (focusNode >= 0 && focus[i] < 150 && i !== hover) continue;
+        const s = sizeOf(i, sem, focOn); if (!s) continue;
+        if (focOn && focus[i] < 150 && i !== hover) continue;
         const [bx, by] = toBuf(v, X[i], Y[i]);
         if (bx < -20 || by < -10 || bx > v.w + 10 || by > v.h + 10) continue;
         const text = shortLabel(i, focusNode);
         const tk = text.trim().toLowerCase();
-        if (usedTexts.has(tk)) continue;
+        if (usedTexts.has(tk) && linkEdge < 0) continue;
         const nodePx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
         const rawB = makeBitmap(text, LABEL_FONT, nodePx, 'tab', (T.nodeType[i] === 9) ? pal().red : null);
         const b = K > 1 ? { ...rawB, k: K, w: Math.ceil(rawB.w / K), h: Math.ceil(rawB.h / K), baseline: rawB.baseline / K } : rawB;
         let chosen = null, chosenTr = Infinity;
         for (let side = 0; side < 4; side++) {
-          const [x, y] = labelPos(bx, by, s, b, side);
+          const [x, y] = labelPos(bx, by, s, b, side, isMarked(i));
           const r = [x - 1, y - 1, x + b.w + 1, y + b.h + 1];
           if (r[0] < 3 || r[1] < 3 || r[2] > v.w - 3 || r[3] > v.h - 3) continue;
           if (hit(r, planOcc)) continue;
@@ -916,10 +938,10 @@ function drawOverlay(v, sem, now) {
     }
     const drawOcc = occ.slice(), drawnTexts = new Set();
     for (const [i, b, tk, side] of labelPlan) {
-      if (isDupMotif(i) || drawnTexts.has(tk)) continue;
-      const s = sizeOf(i, sem, focusNode >= 0); if (!s) continue;
+      if (isDupMotif(i) || (drawnTexts.has(tk) && linkEdge < 0)) continue;
+      const s = sizeOf(i, sem, focOn); if (!s) continue;
       const [bx, by] = toBuf(v, X[i], Y[i]);
-      const [x, y] = labelPos(bx, by, s, b, side);
+      const [x, y] = labelPos(bx, by, s, b, side, isMarked(i));
       const r = [x - 1, y - 1, x + b.w + 1, y + b.h + 1];
       if (r[0] < 3 || r[1] < 3 || r[2] > v.w - 3 || r[3] > v.h - 3) continue;
       if (hit(r, drawOcc)) continue;
@@ -1022,6 +1044,7 @@ function vanWijk(a, b, rho) {
   return { at, length: Math.abs(S) };
 }
 const ZMIN = () => {
+  if (HOSTED) return Math.log(z0 * 0.4);
   const ins = pressInset();
   const base = z0;
   return Math.log(ins > 0 ? Math.min(base, plateFit(ins).z) : base);
@@ -1039,12 +1062,16 @@ function countVisibleNodes(cx, cy, hw, hh, cap = 4) {
   }
   return n;
 }
+function syncFly(now = performance.now()) {
+  if (!cam.fly) return false;
+  const t = clamp((now - cam.fly.t0) / cam.fly.ms, 0, 1);
+  if (t >= 1) { const dest = cam.fly.dest; cam.x = dest.x; cam.y = dest.y; cam.logZ = cam.tLogZ = Math.log(z0 * dest.rel); }
+  else { const e = t * t * t * (t * (6 * t - 15) + 10), p = cam.fly.path.at(e); cam.x = p.x; cam.y = p.y; cam.logZ = cam.tLogZ = Math.log(Wc / p.w); }
+  return t >= 1;
+}
 function updateCamera(dt, now) {
   if (cam.fly) {
-    const t = clamp((now - cam.fly.t0) / cam.fly.ms, 0, 1), e = t * t * t * (t * (6 * t - 15) + 10);
-    const p = cam.fly.path.at(e);
-    cam.x = p.x; cam.y = p.y; cam.logZ = cam.tLogZ = Math.log(Wc / p.w);
-    if (t >= 1) { const d = cam.fly.done; cam.fly = null; d && d(); }
+    if (syncFly(now)) { const d = cam.fly.done; cam.fly = null; d && d(); }
     return true;
   }
   // keyboard pan
@@ -1077,7 +1104,7 @@ function updateCamera(dt, now) {
   }
   // keep the mind on the sheet, and never let the camera rest on blank sea
   let pulled = false;
-  if (!cam.fly) {
+  if (!cam.fly && !cam.brought) {
     const zz = zoom(), hw = Wc / 2 / zz, hh = Hc / 2 / zz, mx = 0.08 * (world.fx1 - world.fx0), my = 0.08 * (world.fy1 - world.fy0);
     const ins = pressInset(), shiftX = ins > 0 ? (ins / 2) / zz : 0;
     const cx0 = (world.fx0 + world.fx1) / 2 - shiftX, cy0 = (world.fy0 + world.fy1) / 2;
@@ -1108,7 +1135,7 @@ function pickNode(sx, sy) {
   let best = -1, bd = Infinity;
   for (let r = Math.max(0, r0); r <= Math.min(g2.gh - 1, r1); r++) for (let c = Math.max(0, c0); c <= Math.min(g2.gw - 1, c1); c++) {
     for (let i = g2.head[r * g2.gw + c]; i >= 0; i = g2.nxt[i]) {
-      const s = sizeOf(i, sem, focusNode >= 0); if (!s) continue;
+      const s = sizeOf(i, sem, focusActive()); if (!s) continue;
       const [bx, by] = toBuf(v, X[i], Y[i]);
       const d = Math.hypot(bufToCss(v, bx) - sx, bufToCss(v, by) - sy);
       const lim = Math.max(7, bufToCss(v, s / 2 + 2));
@@ -1140,7 +1167,7 @@ let down = null, lastMove = 0, hoverT = 0, pendingHover = -1, lastWheelAt = 0;
 const wheelGesture = { tLast: 0, startLvl: 1 };
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault(); exitAmbient();
-  cam.fly = null;
+  cam.fly = null; cam.brought = false;
   const now = performance.now();
   lastWheelAt = now;
   const dz = clamp(-e.deltaY * (e.deltaMode === 1 ? 0.045 : 0.0014), -0.22, 0.22);
@@ -1171,7 +1198,7 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   if (state.ambient && performance.now() - state.ambientSince > 1500 && (Math.abs(e.movementX) + Math.abs(e.movementY) > 2)) exitAmbient();
   if (down) {
-    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) down.moved = true;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
     if (down.moved) {
       const z = zoom(), dx = -e.movementX / z, dy = -e.movementY / z;
       cam.x += dx; cam.y += dy;
@@ -1193,8 +1220,16 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('pointercancel', () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; });
 addEventListener('blur', () => { cam.drag = false; down = null; cam.keys.clear(); state.loupe = false; });
 canvas.addEventListener('pointerleave', () => { state.pointer = null; state.loupe = false; });
-canvas.addEventListener('dblclick', (e) => { const i = pickNode(e.clientX, e.clientY); if (i >= 0) { select(i); openPage(i); } });
+canvas.addEventListener('dblclick', (e) => { const i = pickNode(e.clientX, e.clientY); if (i >= 0) { if (app) app.opened(i); else { select(i); openPage(i); } } });
 function click(sx, sy) {
+  if (app) {
+    const i = pickNode(sx, sy);
+    if (i >= 0) { app.pressed(i, sx, sy); return; }
+    if (selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
+    const tc = titleAt(sx, sy); if (tc >= 0 && ratio() < 2.2) { flyCluster(tc); return; }
+    const c = clusterAt(sx, sy); if (c >= 0 && ratio() < 2.2) { flyCluster(c); return; }
+    return;
+  }
   const tc = titleAt(sx, sy);
   if (tc >= 0 && ratio() < 2.2) { if (selected >= 0) deselect(); flyCluster(tc); return; }
   const i = pickNode(sx, sy);
@@ -1204,11 +1239,11 @@ function click(sx, sy) {
   if (c >= 0 && ratio() < 2.2) { flyCluster(c); return; }
 }
 function select(i, { fly = false } = {}) {
-  selected = i; setFocusNode(i); openPanel(i);
+  selected = i; syncFocus(); if (!HOSTED) openPanel(i);
   if (!$('#press').hidden) { ARR.lockedTarget = { c: comm[i], i }; renderPress(); }
   if (fly) flyNode(i);
 }
-function deselect() { selected = -1; setFocusNode(hover >= 0 ? hover : -1); closePanel(); }
+function deselect() { selected = -1; syncFocus(); if (!HOSTED) closePanel(); }
 function flyNode(i, r = 6.4) {
   const z = z0 * r, panelW = Math.min(480, Wc * 0.34);
   flyTo(X[i] + (panelW / 2) / z, Y[i], z);
@@ -1696,7 +1731,7 @@ function hideCaption() { const el = $('#caption'); if (!el.hidden) develop(el, f
 let glassNode = -1;
 function updateGlass(v, sem) {
   const el = $('#glass');
-  const want = state.loaded && !state.ambient && selected < 0 && v.P === 1 && ratio() >= 4.75 && !cam.drag && !cam.fly && !state.camMoving && (performance.now() - lastWheelAt > 500);
+  const want = !HOSTED && state.loaded && !state.ambient && selected < 0 && v.P === 1 && ratio() >= 4.75 && !cam.drag && !cam.fly && !state.camMoving && (performance.now() - lastWheelAt > 500);
   let best = -1;
   if (want) {
     let bd = Infinity;
@@ -1831,12 +1866,12 @@ function frame(now, dt, wind) {
   if (state.loaded && !state.ambient && state.pointer && !cam.drag && !cam.fly) {
     const h = pickNode(state.pointer[0], state.pointer[1]);
     if (h !== pendingHover) { pendingHover = h; hoverT = now; }
-    if (now - hoverT > 70 && h !== hover) { hover = h; if (selected < 0) setFocusNode(shownP <= 2 ? hover : -1); }
-    const clickable = h >= 0 || (ratio() < 2.2 && (titleAt(state.pointer[0], state.pointer[1]) >= 0 || clusterAt(state.pointer[0], state.pointer[1]) >= 0));
+    if (now - hoverT > 70 && h !== hover) { hover = h; if (selected < 0 && !hasAlone()) syncFocus(); }
+    const clickable = h >= 0 || (app && pickLink(state.pointer[0], state.pointer[1]) >= 0) || (ratio() < 2.2 && (titleAt(state.pointer[0], state.pointer[1]) >= 0 || clusterAt(state.pointer[0], state.pointer[1]) >= 0));
     const cur = clickable ? 'pointer' : 'crosshair';
     if (cur !== lastCursor) { lastCursor = cur; canvas.style.cursor = cur; }
-  } else if (!state.pointer && hover >= 0 && state.fromNode == null) { hover = -1; if (selected < 0) setFocusNode(-1); }
-  if (selected < 0 && focusNode >= 0 && shownP > 2 && state.fromNode == null) setFocusNode(-1);
+  } else if (!state.pointer && hover >= 0 && state.fromNode == null) { hover = -1; if (selected < 0 && !hasAlone()) syncFocus(); }
+  if (selected < 0 && !hasAlone() && focusNode >= 0 && shownP > 2 && state.fromNode == null) syncFocus();
 
   // decoration clock (12 fps steps)
   tickAcc += dt * wind; if (tickAcc > 1 / 12) { const n = Math.floor(tickAcc * 12); tickAcc -= n / 12; tick += n; if (state.deco) stepDust(decoTime, n / 12); }
@@ -1844,16 +1879,18 @@ function frame(now, dt, wind) {
   // render
   const sem = semantics(state.loaded ? r : 1, shownP);
   const v = viewFor(shownP); state.view = v; state.sem = sem;
-  const focusOn = focusNode >= 0;
+  if (HOSTED && state.loaded && !app) app = joinApp();
+  const focusOn = focusActive();
   const marks = [];
   if (state.loaded) {
-    if (hover >= 0 && hover !== selected) { const s = sizeOf(hover, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[hover], Y[hover]); marks.push({ x: bx, y: by, size: s + 6 + ((s + 6) % 2 ? 0 : 1), idx: IDX.INK }); }
-    if (selected >= 0) { const s = sizeOf(selected, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[selected], Y[selected]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
+    if (hover >= 0 && hover !== selected && !hasAlone()) { const s = sizeOf(hover, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[hover], Y[hover]); marks.push({ x: bx, y: by, size: s + 6 + ((s + 6) % 2 ? 0 : 1), idx: IDX.INK }); }
+    const mNodes = linkEdge >= 0 ? [src[linkEdge], dst[linkEdge]] : (selected >= 0 ? [selected] : []);
+    for (const ni of mNodes) { const s = sizeOf(ni, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[ni], Y[ni]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
   const flowGF = FGF * (Wc > 1800 ? 0.56 : 0.72);
   const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
-    flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0, dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
+    flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
   const L1 = R.level(Pdev(shownP), Wd, Hd); L1.P = Pdev(shownP);
   R.drawScene(L1, { ...common, ...v });
@@ -2197,7 +2234,7 @@ function agentStroke(ctx, a, x0, y0, x1, y1, avoid = []) {
   }
 }
 const txt = (v, s, col, mode = 'tab') => {
-  const K = v.P >= 4 ? 4 : (v.P === 2 ? 2 : 1);
+  const K = v.P <= 8 ? v.P : 4;
   if (v.P >= 4) {
     const sc = Wc >= 2100 ? 3 : 2;
     const b = makeBitmap(s.toUpperCase(), '"Tiny5"', 8, mode, col);
@@ -2909,6 +2946,46 @@ window.graph = {
   restore: (name) => { sched.wake(); return restoreView(name); },
   original: (on) => { sched.wake(); return showOriginal(on); },
 };
+const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 1e-6 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); };
+function pickLink(x, y) {
+  const v = state.view, sem = state.sem; if (!v || !sem || !state.loaded) return -1;
+  let best = -1, near = 7;
+  const test = (e, stub) => {
+    const [ax, ay] = toBuf(v, X[src[e]], Y[src[e]]), [bx, by] = toBuf(v, X[dst[e]], Y[dst[e]]);
+    const x0 = bufToCss(v, ax), y0 = bufToCss(v, ay), x1 = bufToCss(v, bx), y1 = bufToCss(v, by);
+    if (x < Math.min(x0, x1) - 8 || x > Math.max(x0, x1) + 8 || y < Math.min(y0, y1) - 8 || y > Math.max(y0, y1) + 8) return;
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    const d = (stub && sem.maxLen > 0 && len > sem.maxLen && len > 1e-3)
+      ? ((k) => Math.min(segDist(x, y, x0, y0, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k), segDist(x, y, x1, y1, x1 - (x1 - x0) * k, y1 - (y1 - y0) * k)))(Math.min(0.45, bufToCss(v, 8) / len))
+      : segDist(x, y, x0, y0, x1, y1);
+    if (d < near) { near = d; best = e; }
+  };
+  if (focusActive()) for (const e of focusEdgeList) test(e, false);
+  else if (shownP === 1) { for (let k = 0; k < Math.min(sem.edgeCount, rest.length); k++) test(rest[k], true); for (let k = 0; k < Math.min(sem.bridgeCount, bridges.length); k++) test(bridges[k], false); }
+  return best;
+}
+const joinApp = () => hosted({
+  graph: g, sched, pickLink,
+  choose: (i) => (i >= 0 ? select(i) : deselect()), chooseLink: (e) => { linkEdge = e; syncFocus(); }, light: (set) => { litSet = set; syncFocus(); },
+  bring(list, free) {
+    lastFree = free; cam.brought = true;
+    const m = Math.min(60, 0.12 * Math.min(free.w, free.h)), uw = Math.max(40, free.w - 2 * m), uh = Math.max(40, free.h - 2 * m), fx = free.x + free.w / 2, fy = free.y + free.h / 2;
+    let cx, cy, z;
+    if (list.length <= 1) { const i = list[0]; cx = X[i]; cy = Y[i]; z = clamp(z0 * 6.2, z0 * 6.15, Math.exp(ZMAX())); }
+    else {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const i of list) { x0 = Math.min(x0, X[i]); x1 = Math.max(x1, X[i]); y0 = Math.min(y0, Y[i]); y1 = Math.max(y1, Y[i]); }
+      cx = (x0 + x1) / 2; cy = (y0 + y1) / 2; z = clamp(Math.min(uw / Math.max(1e-3, x1 - x0), uh / Math.max(1e-3, y1 - y0)), Math.exp(ZMIN()), z0 * 7.5);
+    }
+    flyTo(cx - (fx - Wc / 2) / z, cy - (fy - Hc / 2) / z, z, { ms: 700 });
+  },
+  at(i) { if (i < 0 || i >= N || !state.view) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
+  view: () => { syncFly(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
+  giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
+  move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
+  zoom: (times) => { cam.brought = false; zoomBy(Math.log(times)); },
+  whole: () => { cam.brought = false; lastFree = null; resetView(); },
+});
 
 // embed postMessage bridge: accepts only { type: 'graph.direct', list: [...] } from window.parent when embedded (or self when top-level)
 window.addEventListener('message', async (e) => {
