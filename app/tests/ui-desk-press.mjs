@@ -1,0 +1,49 @@
+// Getting work out, in the running app: the real pages, turned and looked at closely, a few choices, and a saved file.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { equal, ok } from './helpers/bare.mjs';
+
+const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-press-')), browser = await launchBrowser(), { check, finish } = createRunner(), errors = [], servers = [];
+// Every check has an archive and a server of its own, so that they can run beside each other.
+async function archive(ms) {
+  const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS), file = (c) => `${String(c.n).padStart(2, '0')}.md`; fs.mkdirSync(at, { recursive: true }); for (const c of ms.chapters) fs.writeFileSync(path.join(at, file(c)), c.text);
+  fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: ms.title, kind: 'novel', parts: [], chapters: ms.chapters.map((c) => ({ id: `${MS}/${String(c.n).padStart(2, '0')}`, n: c.n, title: c.title, file: file(c) })) }));
+  const server = await startRealServer({ archiveDir: dir, keepArchive: true }); servers.push(server); return { base: server.baseUrl, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')) };
+}
+const TEXT = 'The river ran on past the mill, and nobody at the mill was awake to hear it go. '.repeat(9);
+const LONG = { title: 'The Long Water', chapters: ['Rain', 'Mill', 'Weir'].map((title, i) => ({ n: i + 1, title, text: Array.from({ length: 14 }, () => TEXT).join('\n\n') })) };
+const ready = (p, format) => p.waitForFunction((f) => { const x = document.querySelector('.press-frame:not(.coming)'); return x && !document.querySelector('.press-frame.coming') && x.src.includes('format=' + f) && AX.state.place.press.info; }, format);
+async function open(ms = LONG, how = {}, hash) { const a = await archive(ms), p = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', ...how })).newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint${hash || '#export/' + MS}`, { timeout: 45000 }); return { a, p }; }
+const press = (p) => p.evaluate(() => { const { at, info } = AX.state.place.press; return { at, count: info.count, starts: info.starts.map((s) => s.title), over: info.over }; });
+const saved = async (p) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('.press-do .primary')]); return { name: d.suggestedFilename(), head: fs.readFileSync(await d.path()).subarray(0, 5).toString('latin1') }; };
+
+const checks = [
+  () => check('the book lies open at its first chapter, and turns by key, by hand and along its length', async () => {
+    const { p } = await open(); await ready(p, 'pdf'); let x = await press(p); equal(x.starts, ['Rain', 'Mill', 'Weir'], 'chapters'); equal(x.over, 0, 'nothing runs off a page'); equal(await p.textContent('.press-where'), 'Rain', 'where'); const was = x.at;
+    await p.keyboard.press('ArrowRight'); equal((await press(p)).at, was + 1, 'on'); await p.keyboard.press('End'); equal((await press(p)).at, x.count, 'the end'); await p.keyboard.press('Home'); equal((await press(p)).at, 1, 'the start');
+    const box = await p.locator('.press-hold').boundingBox(); await p.mouse.click(box.x + box.width * .8, box.y + 200); equal((await press(p)).at, 2, 'a page pressed'); const r = await p.locator('.press-track').boundingBox(); await p.mouse.click(r.x + r.width - 1, r.y + r.height / 2); equal((await press(p)).at, x.count, 'along it');
+    await p.keyboard.press('z'); equal(await p.textContent('.press-near'), 'Whole', 'closer'); await p.keyboard.press('Escape'); equal(await p.textContent('.press-near'), 'Closer', 'Esc steps back'); ok(await p.evaluate(() => location.hash.startsWith('#export')), 'and stays');
+  }),
+  () => check('another size sets the book again, at the same chapter, and is remembered', async () => {
+    const { p } = await open(); await ready(p, 'pdf'); const a = await press(p); 
+    await p.focus('.press-track'); while (await p.textContent('.press-where') !== 'Mill') await p.keyboard.press('ArrowRight'); await p.click('.press-ask:has-text("Size") button'); await p.click('.press-ask [role=option]:has-text("5 × 8 in")'); await p.waitForFunction((n) => AX.state.place.press.info.count > n, a.count);
+    equal(await p.textContent('.press-where'), 'Mill', 'the same chapter'); await p.reload(); await ready(p, 'pdf'); ok((await p.textContent('.press-ask')).includes('5 × 8 in'), 'remembered');
+  }),
+  () => check('e-book, Word and Markdown show their own pages and are saved as files', async () => {
+    const { p } = await open(); await ready(p, 'pdf'); for (const [id, ext, head] of [['epub', '.epub', 'PK'], ['docx', '.docx', 'PK'], ['markdown', '.md', '---']]) { await p.click(`.press-kinds [data-id=${id}]`); await ready(p, id); ok((await press(p)).count >= 1, id); const f = await saved(p); ok(f.name.endsWith(ext) && f.head.startsWith(head), f.name + ' ' + f.head); await p.waitForFunction((n) => document.querySelector('.press-say').textContent === n, f.name); }
+  }),
+  () => check('the book is saved as a PDF, with the pages that were shown', async () => { const { p } = await open(); await ready(p, 'pdf'); const n = (await press(p)).count, [r, f] = await Promise.all([p.waitForResponse((x) => x.request().method() === 'POST' && x.url().includes('/api/export/manuscript/'), { timeout: 60000 }), saved(p)]); equal(f.head, '%PDF-', 'a PDF'); equal(Number(r.headers()['x-export-page-count']), n, 'pages'); }),
+  () => check('your name is written once, is kept, and stands on the title page', async () => {
+    const { a, p } = await open(); await ready(p, 'pdf'); await p.fill('.press-by', 'Ada Marsh'); await p.keyboard.press('Enter'); await p.waitForFunction(() => [...document.querySelectorAll('.press-frame:not(.coming)')].some((f) => f.contentDocument.documentElement.outerHTML.includes('Ada Marsh') || f.contentWindow.stage)); for (let i = 0; i < 100 && a.meta().byline !== 'Ada Marsh'; i++) await p.waitForTimeout(50); equal(a.meta().byline, 'Ada Marsh', 'kept');
+    await p.keyboard.press('Home'); await p.waitForFunction(() => { const f = document.querySelector('.press-frame:not(.coming)'); if (!f || document.querySelector('.press-frame.coming')) return false; f.contentWindow.stage.show(3); return /Ada Marsh/i.test(f.contentDocument.getElementById('open').textContent); });
+  }),
+  () => check('a server that cannot: it says so, and the choices stay; a piece that is not there leads back', async () => {
+    const { p } = await open(LONG, {}, '#export/ms-none'); await p.waitForSelector('.live-empty a[href="#studio"]'); await p.route('**/api/export/manuscript/**', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })); await p.evaluate((id) => { location.hash = '#export/' + id; }, MS); await ready(p, 'pdf');
+    await p.click('.press-do .primary'); await p.waitForFunction(() => /could not be saved\. The disk is full\./.test(document.querySelector('.press-say').textContent)); ok(await p.isEnabled('.press-do .primary'), 'again'); await p.route('**/api/export/preview/**', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No."}' })); await p.click('.press-kinds [data-id=epub]'); await p.waitForFunction(() => /could not be drawn/.test(document.querySelector('.press-say').textContent)); equal(await p.locator('.press-kinds button').count(), 4, 'the choices');
+  }),
+];
+await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
+if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | '));
+await browser.close(); for (const s of servers) await s.stop(false); fs.rmSync(root, { recursive: true, force: true }); process.exit(finish() || errors.length ? 1 : 0);
