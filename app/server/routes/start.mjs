@@ -35,7 +35,7 @@ const PLACE_ENTRY = {
 };
 
 const PLACE_CSS_CANDIDATES = {
-  library: ['css/library.css', 'css/stand.css'],
+  library: ['css/library.css', 'css/stand.css', 'css/details.css'],
   reader: ['css/notes.css', 'css/page.css'],
   studio: ['css/notes.css', 'css/studio.css', 'css/desk.css', 'css/page.css'],
   'human-memory': ['css/notes.css', 'css/mind.css'],

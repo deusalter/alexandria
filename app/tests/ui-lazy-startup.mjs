@@ -73,7 +73,7 @@ try {
     });
 
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=glossa&light=night&fresh=1&nohint#human-memory`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.page.memory', { timeout: 8000 });
+    await page.waitForSelector('.page.mind', { timeout: 8000 });
     painted = true;
 
     const themeCss = beforePaint.filter((p) => /^\/ui\/themes\/[^/]+\/theme\.css$/.test(p));

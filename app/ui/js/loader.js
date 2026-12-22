@@ -21,6 +21,7 @@ const PLACE_CSS_ORDER = [
   'css/library.css',
   'css/notes.css',
   'css/stand.css',
+  'css/details.css',
   'css/studio.css',
   'css/desk.css',
   'css/ask.css',
@@ -37,7 +38,7 @@ const PLACE_CSS_ORDER = [
 ];
 
 const PLACE_SPECS = {
-  library: { css: ['css/library.css', 'css/stand.css'], load: () => import('./places/library.js') },
+  library: { css: ['css/library.css', 'css/stand.css', 'css/details.css'], load: () => import('./places/library.js') },
   reader: { css: ['css/notes.css', 'css/page.css'], load: () => import('./places/reader.js') },
   studio: { css: ['css/notes.css', 'css/studio.css', 'css/page.css'], load: () => import('./places/studio.js') },
   'human-memory': { css: ['css/notes.css', 'css/mind.css'], load: () => import('./places/your-memory.js') },
