@@ -128,6 +128,29 @@ try {
     await page.locator('.mg-from').first().focus();
     for (let i = 0; i < 14; i++) await page.keyboard.press('Tab');
     await waitForCondition(seen, 'Tab goes where nothing is seen');
+    // Beside a page that turns, the margin is back at its top when the page is.
+    put('Garden/Hub.md', 'See [[Seen]].\n\n' + 'A line of it.\n\n'.repeat(24));
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Hub.md');
+    await page.locator('.mg-more').focus();
+    await page.keyboard.press('Enter');
+    const inSight = () => page.evaluate(() => {
+      const a = document.activeElement.getBoundingClientRect(),
+        b = document.querySelector('.nt-side').getBoundingClientRect();
+      return document.activeElement.matches('.mg-from') && a.top >= b.top && a.bottom <= b.bottom;
+    });
+    await page.waitForFunction(() => document.querySelectorAll('.mg-from').length === 15);
+    must(await inSight(), 'the first of the rest is not in sight');
+    const leaf = await page.locator('.nt-leaf').boundingBox();
+    await page.mouse.move(leaf.x + 200, leaf.y + 200);
+    const top = () => page.evaluate(() => document.querySelector('.ns').scrollTop);
+    await page.mouse.wheel(0, 5000);
+    await waitForCondition(async () => (await top()) > 50, 'the page does not turn');
+    await page.mouse.wheel(0, 5000);
+    await waitForCondition(seen, 'the last is not reached over the page');
+    await page.mouse.wheel(0, -(await top()));
+    await waitForCondition(async () => (await top()) === 0, 'the page is not at its top');
+    await waitForCondition(() => page.evaluate(() => /translateY\(-?0px\)/.test(document.querySelector('.mg').style.transform)), 'the margin stayed behind');
   });
 
   await runner.check('what a line leads to stands beside it as soon as it is saved, however the link is written', async () => {
@@ -176,6 +199,67 @@ try {
     await page.locator('.sheet .wl').nth(1).click();
     await open('Kitchen/Jam.md');
     must(has('Kitchen/Jam.md') && !has('Garden/Jam.md'), 'it was made in the wrong folder');
+  });
+
+  await runner.check('while your words are on their way slowly, the menu opens where you pressed and a name you write stays', async () => {
+    put('Garden/Slow.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await row('.nc-note', 'Slow').waitFor();
+    await page.route('**/api/notes/**', async r => {
+      await new Promise(s => setTimeout(s, 900));
+      await r.continue().catch(() => {});
+    });
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Slowly said');
+    await page.click('.nc-here .nc-more'); // the note is made, and the column drawn again, while this waits
+    await page.click('.mind-menu >> text=New folder');
+    await page.keyboard.type('Half a na');
+    await page.waitForSelector('.nc-note.on');
+    await page.keyboard.type('me');
+    must((await page.inputValue('.nc-name')) === 'Half a name', 'the name you were writing went away');
+    must(await page.evaluate(() => document.activeElement.matches('.nc-name')), 'it lost the cursor');
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/notes/**');
+  });
+
+  await runner.check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {
+    const keep = () => page.evaluate(async () => {
+      dispatchEvent(new CustomEvent('alexandria:keep'));
+      while (document.documentElement.dataset.keeping === 'yes') await new Promise(r => setTimeout(r, 20));
+      return document.documentElement.dataset.keeping || 'kept';
+    });
+    put('Garden/Still.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Still.md');
+    await page.click('.sheet-end');
+    await page.waitForSelector('.md-edit:focus');
+    must((await keep()) === 'kept' && read('Garden/Still.md') === 'Once.\n', 'the file was changed: ' + JSON.stringify(read('Garden/Still.md')));
+    await page.keyboard.type('Twice.');
+    must((await keep()) === 'kept' && read('Garden/Still.md') === 'Once.\n\nTwice.', 'what was written there is not kept');
+    // a name that is refused
+    await page.route('**/api/notes/move', r => r.abort());
+    await page.click('.ns-title');
+    await page.keyboard.type(' water');
+    must((await keep()) === 'failed', 'a new name was lost without a word');
+    await page.unroute('**/api/notes/move');
+    // a name and nothing else
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await page.route('**/api/notes/file', r => r.abort());
+    await page.keyboard.type('Only a name');
+    must((await keep()) === 'failed', 'a name alone was lost without a word');
+    await page.unroute('**/api/notes/file');
+    must((await keep()) === 'kept' && has('Garden/Only a name.md'), 'the name was not kept');
+    // today, which is tried once
+    await at('');
+    let tries = 0;
+    await page.route('**/api/memory', r => (tries++, r.abort()));
+    await page.locator('.today .db-write').fill('Not yet.');
+    must((await keep()) === 'failed' && tries <= 2, `tried ${tries} times`);
+    await page.unroute('**/api/memory');
+    must((await keep()) === 'kept', 'today was not kept');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

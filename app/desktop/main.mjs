@@ -779,6 +779,8 @@ function rebuildMenu() {
               cancelId: 1,
             });
             if (res !== 0) return;
+            bypassUnloadPrompt = true; // asked and answered
+            win.webContents.once('did-finish-load', () => { bypassUnloadPrompt = false; });
           }
           lastCloseSaveFailed = Boolean(
             flushResult && flushResult.saved === false && flushResult.dirty === true && flushResult.reason !== 'open-composer'
@@ -1265,6 +1267,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
             quitRequested = false;
             return;
           }
+          bypassUnloadPrompt = true; // asked and answered
         }
         lastCloseSaveFailed = Boolean(flushResult && flushResult.saved === false && flushResult.dirty === true && flushResult.reason !== 'open-composer');
         await new Promise((r) => setTimeout(r, 30));
@@ -1286,6 +1289,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       mainWindow = null;
       windowStateTracker = null;
       closeFlushed = false;
+      bypassUnloadPrompt = false;
       lastCloseSaveFailed = false;
       flushingClose = false;
       if (quitRequested || process.platform !== 'darwin') {

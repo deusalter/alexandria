@@ -263,10 +263,11 @@ try {
           `Words typed during archive switch seeding must be saved to disk, got: ${savedOldChapter}`
         );
 
-        // 3. Write on today and try switching -> Stay cancels switch and preserves text!
+        // 3. Write on today while it cannot be saved and try switching -> Stay cancels switch and preserves text!
         await mainPage.evaluate(() => { window.location.hash = '#human-memory'; });
         const memBody = mainPage.locator('.today .db-write');
         await memBody.waitFor({ state: 'visible', timeout: 20000 });
+        await mainPage.route('**/api/memory', (r) => r.abort());
         await memBody.fill('Half-written note that must not vanish on archive switch.');
 
         await run1.electronApp.evaluate(({ dialog }) => {
@@ -294,8 +295,30 @@ try {
         assert.equal(await memBody.inputValue(), 'Half-written note that must not vanish on archive switch.');
         assert.equal(await memBody.evaluate((el) => el.readOnly), false, 'Choosing Stay must keep composer editable');
 
-        // Clear the composer and switch back to archiveEmpty via Recent Archives menu.
-        await memBody.fill('');
+        // Reload Anyway is asked once: the page does not ask again, or promise a copy that is not there.
+        await run1.electronApp.evaluate(({ dialog }) => {
+          dialog.showMessageBoxSync = (_win, opts) => {
+            globalThis.__composerDialogs.push(opts);
+            return 0;
+          };
+        });
+        await Promise.all([
+          mainPage.waitForEvent('load', { timeout: 30000 }),
+          run1.electronApp.evaluate(({ Menu }) => {
+            const find = (items) => items.flatMap((i) => [i, ...(i.submenu ? find(i.submenu.items) : [])]);
+            find(Menu.getApplicationMenu().items).find((i) => i.label === 'Reload').click();
+          }),
+        ]);
+        assert.deepEqual(
+          await run1.electronApp.evaluate(() => globalThis.__composerDialogs.splice(1).map((d) => d.buttons[0])),
+          ['Reload Anyway'],
+          'Reload must be asked about once'
+        );
+        await memBody.waitFor({ state: 'visible', timeout: 20000 });
+
+        // Once it can be saved, nobody is asked: the last words are in their file before the archive is switched.
+        await mainPage.unroute('**/api/memory');
+        await memBody.fill('Written just before the switch.');
         await Promise.all([
           mainPage.waitForEvent('load', { timeout: 30000 }),
           run1.electronApp.evaluate(({ Menu }, targetName) => {
@@ -310,6 +333,11 @@ try {
           null,
           { timeout: 30000 }
         );
+
+        assert.equal(await run1.electronApp.evaluate(() => globalThis.__composerDialogs.length), 1, 'Saved words must not be asked about');
+        const days = path.join(archiveSeeded, 'memory', 'yours');
+        const written = await Promise.all((await fsp.readdir(days)).map((n) => fsp.readFile(path.join(days, n), 'utf8')));
+        assert.equal(written.filter((t) => t.includes('Written just before the switch.')).length, 1, 'The last words must be in their file');
 
         // 4. Open switcher and quit while switcher is open -> app must exit cleanly.
         const switchWin2Promise = run1.electronApp.waitForEvent('window', { timeout: 30000 });
