@@ -138,6 +138,7 @@ try {
     for (const word of ['λόγος', 'λογος', 'ΛΟΓΟΣ', 'λόγου']) assert.equal((await look(word, 'grc')).entries[0]?.word, 'λόγος', word);
     const [entry] = (await look('λόγος', 'grc')).entries;
     assert.equal(entry.texts[0], 'word\nreckoning account');
+    assert.equal(unmarked('<sense n="I">Lit.</sense><sense n="II">Fig.</sense>').trim(), 'I. Lit.\nII. Fig.');
     assert.match(unmarked('a &amp; <style>p{}</style><p>b</p>'), /^a & \s*b\s*$/);
   });
 

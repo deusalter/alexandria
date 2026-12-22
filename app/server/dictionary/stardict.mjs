@@ -97,6 +97,7 @@ async function zipped(file, size) {
 }
 
 const BLOCK = new Set(['br', 'p', 'div', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'dt', 'dd', 'def', 'ex']);
+// Lewis and Short marks each sense as an element of its own and prints its number by stylesheet.
 const HIDDEN = new Set(['script', 'style', 'iframe', 'object', 'noscript', 'template', 'rref']);
 
 /** The words of a piece of HTML, Pango or XDXF. `lines` keeps the source's own line breaks, which HTML does not. */
@@ -104,8 +105,9 @@ export function unmarked(markup, lines = false) {
   let out = '';
   let hidden = 0;
   const parser = new Parser({
-    onopentag(name) {
+    onopentag(name, attributes) {
       if (HIDDEN.has(name)) hidden++;
+      else if (name === 'sense') out += `\n${attributes.n && !hidden ? `${attributes.n}. ` : ''}`;
       else if (BLOCK.has(name)) out += '\n';
     },
     ontext(text) {
