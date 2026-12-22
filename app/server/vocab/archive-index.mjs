@@ -1,4 +1,5 @@
 import { loadArchive } from '../archive.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 
 export const PASSAGE_REF_TYPES = new Set([
   'block',
@@ -267,7 +268,13 @@ function createIndexApi(byRef, textBlocks, workAndManuscriptIds, chapterIds, tex
  * library.group, or desk.set.
  */
 export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500 } = {}) {
-  const archive = await loadArchive(archiveDir);
+  const [archive, exclusions] = await Promise.all([
+    loadArchive(archiveDir),
+    getExclusions(archiveDir),
+  ]);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
+  const isExcluded = (ref, meta) =>
+    exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
   const lines = [];
   let used = 0;
 
@@ -282,44 +289,59 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   // Prioritize the open chapter's blocks first so page.fold sees every block in long chapters.
   const openTextId = state?.openText?.id || null;
   const openText = openTextId ? archive.texts.find((t) => t.id === openTextId) : null;
-  if (openText) {
-    const allBlocks = openText.blocks || [];
+  if (openText && !isExcluded(openText.id, { workId: openText.workId, textId: openText.id, kind: 'text' })) {
+    const allBlocks = (openText.blocks || []).filter(
+      (b) => !isExcluded(b.id, { workId: openText.workId, textId: openText.id, kind: 'block' })
+    );
     const openBudget = Math.floor(maxChars * 0.8);
     const idOverhead = openText.id.length + 10;
     const snippetMax = allBlocks.length > 0
       ? Math.max(12, Math.min(80, Math.floor((openBudget - 120) / allBlocks.length) - idOverhead))
       : 60;
-    push(`Open chapter blocks (${openText.id}, ${allBlocks.length} blocks, use for page.fold / passages.gather):`, openBudget);
-    for (const b of allBlocks) {
-      const txt = clipVerbatim(blockPlainText(b), snippetMax);
-      if (!push(`- ${b.id}: ${txt}`, openBudget)) break;
+    if (allBlocks.length > 0) {
+      push(`Open chapter blocks (${openText.id}, ${allBlocks.length} blocks, use for page.fold / passages.gather):`, openBudget);
+      for (const b of allBlocks) {
+        const txt = clipVerbatim(blockPlainText(b), snippetMax);
+        if (!push(`- ${b.id}: ${txt}`, openBudget)) break;
+      }
     }
   }
 
-  if (archive.works.length > 0) {
+  const visibleWorks = archive.works.filter((w) => !isExcluded(w.id, { workId: w.id, kind: 'work' }));
+  if (visibleWorks.length > 0) {
     push('Works (use for library.group):');
-    for (const w of archive.works.slice(0, 40)) {
+    for (const w of visibleWorks.slice(0, 40)) {
       if (!push(`- ${w.id}: ${clipText(w.title, 60)} (${clipText(w.author, 35)})`)) break;
     }
   }
 
-  if (archive.manuscripts.length > 0) {
+  const visibleManuscripts = archive.manuscripts.filter(
+    (ms) => !isExcluded(ms.id, { manuscriptId: ms.id, kind: 'manuscript' })
+  );
+  if (visibleManuscripts.length > 0) {
     push('Manuscripts & chapters (use chapter ids for desk.set):');
-    for (const ms of archive.manuscripts.slice(0, 15)) {
+    for (const ms of visibleManuscripts.slice(0, 15)) {
       if (!push(`- ${ms.id}: ${clipText(ms.title, 60)}`)) break;
       for (const ch of (ms.chapters || []).slice(0, 10)) {
+        if (isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' })) continue;
         if (!push(`  - ${ch.id}: ${clipText(ch.title, 60)}`)) break;
       }
     }
   }
 
   // Include opening block refs from other works so passages.gather / thread.follow have real refs.
-  const otherTexts = archive.texts.filter((t) => t.id !== openTextId);
+  const otherTexts = archive.texts.filter(
+    (t) => t.id !== openTextId && !isExcluded(t.id, { workId: t.workId, textId: t.id, kind: 'text' })
+  );
   const seenWorks = new Set(openText ? [openText.workId] : []);
   const sampleBlocks = [];
   for (const t of otherTexts) {
     if (seenWorks.has(t.workId)) continue;
-    const firstBlock = (t.blocks || []).find((b) => blockPlainText(b).trim().length > 20);
+    const firstBlock = (t.blocks || []).find(
+      (b) =>
+        blockPlainText(b).trim().length > 20 &&
+        !isExcluded(b.id, { workId: t.workId, textId: t.id, kind: 'block' })
+    );
     if (!firstBlock) continue;
     seenWorks.add(t.workId);
     sampleBlocks.push({ textId: t.id, title: t.title, block: firstBlock });
@@ -333,17 +355,23 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     }
   }
 
-  if (archive.annotations.length > 0) {
+  const visibleNotes = archive.annotations.filter(
+    (a) =>
+      !isExcluded(a.id, { workId: a.workId, textId: a.textId, kind: 'note' }) &&
+      !(a.target && isExcluded(a.target, { workId: a.workId, textId: a.textId }))
+  );
+  if (visibleNotes.length > 0) {
     push('Recent notes (use for desk.set / passages.gather):');
-    for (const a of archive.annotations.slice(-10)) {
+    for (const a of visibleNotes.slice(-10)) {
       const txt = clipVerbatim(a.note || a.quote, 80);
       if (!push(`- ${a.id} on ${a.target}: ${txt}`)) break;
     }
   }
 
-  if (archive.memories.length > 0 && place !== 'graph') {
+  const visibleMemories = archive.memories.filter((m) => !isExcluded(m.id, { kind: 'memory' }));
+  if (visibleMemories.length > 0 && place !== 'graph') {
     push('Personal memories:');
-    for (const m of archive.memories.slice(-6)) {
+    for (const m of visibleMemories.slice(-6)) {
       if (!push(`- ${m.id}: ${clipText(m.title, 60)}`)) break;
     }
   }
