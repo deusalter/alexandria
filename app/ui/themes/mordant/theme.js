@@ -11,7 +11,7 @@ const svg = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (
 // Pools of colour that ran to the edges of the sheet: [pigment, x, y, size], as parts of the sheet, size in units.
 // They keep to the margins, where nothing is written.
 const POOLS = { ochre: [.95, .72, .3], rose: [.93, .55, .45], sage: [.62, .75, .68], slate: [.65, .72, .8] };
-const EDGES = [['sage', 1.012, .2, 84], ['ochre', -.014, .56, 92], ['rose', 1.02, .93, 96], ['slate', -.012, 1.02, 84]];
+const EDGES = [['sage', 1.012, .2, 84], ['ochre', -.014, .42, 92], ['rose', 1.02, .74, 96], ['slate', -.016, .8, 84]];
 let pools = null; // painted once for a size and a light, away from the page, then carried from place to place
 function washes(host) {
   const w = host.clientWidth, H = host.clientHeight, u = kit.scale, night = kit.state.light === 'night', key = [w, H, u, night].join();

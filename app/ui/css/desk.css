@@ -22,7 +22,7 @@
 .writing-page .ed-mark { display: inline-block; width: .5em; height: .5em; margin-inline: .12em; vertical-align: .12em; background: var(--p-you); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); cursor: pointer; }
 
 /* The page in the place: the text in the middle, its margins beside it, and the leaf the theme lays under it. */
-html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - 48 * var(--u, 1px)); min-height: 0; padding: 0; zoom: 1; overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - var(--page-fade, 30px)), transparent); mask-image: linear-gradient(#000 calc(100% - var(--page-fade, 30px)), transparent); }
+html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - 48 * var(--u, 1px)); min-height: 0; padding: 0; zoom: 1; overflow: hidden; }
 .writing-page .cm-scroller { position: relative; } .writing-page .cm-content.ed { position: relative; z-index: 1; }
 html .writing-page .desk-sides { position: absolute; inset: 0 0 auto 0; z-index: 0; padding: 0; min-height: 0; pointer-events: none; zoom: 1; }
 .desk-sides .note-layer { position: absolute; left: 0; top: 0; }

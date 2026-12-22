@@ -1,7 +1,8 @@
 // Puts what stands in the margins beside the line it belongs to. Yours and the book's notes on the right, agents on
 // the left, in every layout. Items never overlap. When they would be pushed far from their lines, they fold instead.
 const NS = 'http://www.w3.org/2000/svg';
-const GAP = 14, FAR = 200, LONG = 230;
+const GAP = 14, FAR = 200, LONG = 230;   // as they are at 1280; on a large screen they grow with what stands there
+const tall = (it) => it.el.getBoundingClientRect().height;
 
 const topOf = (it) => {
   const a = it.anchor; if (!a) return null;
@@ -17,6 +18,7 @@ export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fo
 export function layoutMargins(P, { view = null, tethers = true } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
   const height = view ? view.bottom - body.top : Infinity;
+  const z = [...P.items.left, ...P.items.right].map((it) => it.el.isConnected && it.el.currentCSSZoom).find(Boolean) || 1, gap = GAP * z;
   for (const side of ['left', 'right']) {
     const items = P.items[side].filter((it) => !it.el.classList.contains('under')), off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     // read everything first, write afterwards
@@ -28,36 +30,36 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
     const shown = items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0));
     // A long footnote does not take the margin until it is asked for.
-    for (const it of shown) if (it.kind === 'book' && !it.open && it.el.offsetHeight > LONG) fold(it, true);
+    for (const it of shown) if (it.kind === 'book' && !it.open && tall(it) > LONG * z) fold(it, true);
     // On a spread your notes on the left page stand across the right one: a number joins them to their words.
     let no = 0; for (const it of items) if (!it._shown) { delete it.el.dataset.no; }
     for (const it of shown) if (it.kind === 'yours') { const far = view?.spread && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
-    const measure = () => shown.forEach((it) => { it._h = it.el.offsetHeight; });
-    const stack = () => { let floor = -Infinity; for (const it of shown) { it._top = Math.max(it._y, floor); floor = it._top + it._h + GAP; } return floor - GAP; };
+    const measure = () => shown.forEach((it) => { it._h = tall(it); });
+    const stack = () => { let floor = -Infinity; for (const it of shown) { it._top = Math.max(it._y, floor); floor = it._top + it._h + gap; } return floor - gap; };
     measure(); let end = stack();
     // Too many: fold the longest of those that crowd, until everything stands near its line again.
-    const crowded = () => end > height || shown.some((it) => it._top - it._y > FAR);
+    const crowded = () => end > height || shown.some((it) => it._top - it._y > FAR * z);
     if (crowded()) {
       for (const it of shown.filter((x) => x.fold !== false && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h)) {
-        fold(it, true); it._h = it.el.offsetHeight; end = stack();
+        fold(it, true); it._h = tall(it); end = stack();
         if (!crowded()) break;
       }
     }
     // Still too long for the page: the last ones rise. More than the page holds: they follow each other from its top, and this margin scrolls.
-    const brim = !!view && shown.reduce((n, it) => n + it._h + GAP, -GAP) > height - off; P[side].classList.toggle('brim', brim);
-    if (brim) { let y = off; for (const it of shown) { it._top = y; y += it._h + GAP; } }
-    else if (view && end > height) { let ceil = height; for (const it of [...shown].reverse()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - GAP; } }
-    for (const it of shown) it.el.style.top = Math.round(it._top - off) + 'px';
+    const brim = !!view && shown.reduce((n, it) => n + it._h + gap, -gap) > height - off; P[side].classList.toggle('brim', brim);
+    if (brim) { let y = off; for (const it of shown) { it._top = y; y += it._h + gap; } }
+    else if (view && end > height) { let ceil = height; for (const it of [...shown].reverse()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - gap; } }
+    for (const it of shown) it.el.style.top = Math.round(it._top - off) / z + 'px';
     P[side].classList.toggle('empty', !shown.length);
   }
   if (!view) {
     const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 40;
     P.body.style.minHeight = need > col.height ? need + 'px' : '';
   } else P.body.style.minHeight = '';
-  if (tethers) drawTethers(P, body, col, view);
+  if (tethers) drawTethers(P, body, col, view, z);
 }
 
-function drawTethers(P, body, col, view) {
+function drawTethers(P, body, col, view, z) {
   const svg = P.tethers; svg.replaceChildren();
   svg.setAttribute('width', body.width); svg.setAttribute('height', body.height);
   const line = (x1, y1, x2, y2, cls) => { const p = document.createElementNS(NS, 'path'), mx = (x1 + x2) / 2; p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
@@ -66,13 +68,13 @@ function drawTethers(P, body, col, view) {
     if (!it._shown || it.kind !== 'yours') continue;
     // On a spread a line from the left page would cross the right one: that note answers to a number instead.
     if (view?.spread && it._ar.left < view.middle) continue;
-    line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, it.el.getBoundingClientRect().left - body.left - 6, it._top + 11, 'you');
+    line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, it.el.getBoundingClientRect().left - body.left - 6, it._top + 11 * z, 'you');
   }
   // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; if (who) { if (far) who.dataset.no = ++no; else delete who.dataset.no; }
     if (far) { const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
-    line(it.el.getBoundingClientRect().right - body.left + 6, it._top + 12, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
+    line(it.el.getBoundingClientRect().right - body.left + 6, it._top + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }
