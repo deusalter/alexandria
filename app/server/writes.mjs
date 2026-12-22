@@ -279,8 +279,15 @@ async function findAnnotationFile(archiveDir, id) {
   return null;
 }
 
+// Notes that named themselves when they were sent, so that one whose answer was lost is not made twice.
+const madeNotes = new Map();
+const MADE_NOTES_KEPT = 1000;
+
 export async function createAnnotation(archiveDir, body) {
   assertObject(body);
+  const madeKey = typeof body.key === 'string' && body.key && body.key.length <= 128
+    ? `${path.resolve(archiveDir)}\n${body.key}`
+    : null;
 
   const textId = body.textId !== undefined && body.textId !== null && body.textId !== ''
     ? String(body.textId).trim()
@@ -297,6 +304,9 @@ export async function createAnnotation(archiveDir, body) {
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const already = madeKey && madeNotes.get(madeKey) ? await findAnnotationFile(archiveDir, madeNotes.get(madeKey)) : null;
+    if (already) return { annotation: already.items[already.index].obj };
+
     const workId = await resolveWorkIdForAnnotation(archiveDir, textId, body.workId);
 
     let target;
@@ -348,6 +358,10 @@ export async function createAnnotation(archiveDir, body) {
 
     existingLines.push(JSON.stringify(annotation));
     await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8');
+    if (madeKey) {
+      madeNotes.set(madeKey, id);
+      if (madeNotes.size > MADE_NOTES_KEPT) madeNotes.delete(madeNotes.keys().next().value);
+    }
 
     return { annotation };
   });
@@ -401,6 +415,9 @@ export async function deleteAnnotation(archiveDir, id) {
 
     const { filePath, items, index } = found;
     items.splice(index, 1);
+    // The next note may be given this id.
+    const here = `${path.resolve(archiveDir)}\n`;
+    for (const [key, made] of madeNotes) if (made === id && key.startsWith(here)) madeNotes.delete(key);
 
     if (items.length === 0) {
       await moveToTrash(archiveDir, filePath);
