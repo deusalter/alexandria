@@ -76,7 +76,7 @@ export function makeFlow(scroller, o) {
     const els = [];
     for (let i = 0; i < chapter.blocks.length; i++) {
       const b = chapter.blocks[i], bn = b.n ?? i + 1;
-      if (i === 0 && skipFirstHead) { P.blocks.set(b.id, { el: head, b, n: bn, leaves: [], skipped: true }); continue; }
+      if (i === 0 && skipFirstHead) continue;
       const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
       const el = setBlock(b, { soften, marks: marks.get(b.id), asset: o.asset, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves }); els.push(el);
     }

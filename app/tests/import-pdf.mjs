@@ -709,6 +709,48 @@ try {
         );
       }
     }
+
+    // Replacing or trashing+re-importing an older archived PDF whose block 1 was the duplicate heading
+    // preserves :2, :3... block IDs so existing marks and notes stay anchored to the exact same paragraph!
+    const ch1Path = path.join(tmpDir, 'books', w.id, 'text', '001.json');
+    const ch1Now = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    const firstParaText = ch1Now.blocks[0].text;
+    const legacyCh1 = {
+      ...ch1Now,
+      blocks: [
+        { id: `${ch1Now.id}:1`, n: 1, type: 'heading', kind: 'h', level: 2, page: 1, pageLabel: 'i', text: ch1Now.title },
+        ...ch1Now.blocks.map((b, idx) => ({ ...b, id: `${ch1Now.id}:${idx + 2}`, n: idx + 2 })),
+      ],
+    };
+    await fs.writeFile(ch1Path, JSON.stringify(legacyCh1, null, 2));
+    await fs.mkdir(path.join(tmpDir, 'notes'), { recursive: true });
+    await fs.writeFile(
+      path.join(tmpDir, 'notes', `${w.id}.jsonl`),
+      JSON.stringify({
+        id: 'a-replace-1',
+        kind: 'highlight',
+        workId: w.id,
+        textId: ch1Now.id,
+        target: `${ch1Now.id}:2`,
+        start: 0,
+        end: Math.min(18, firstParaText.length),
+        quote: firstParaText.slice(0, Math.min(18, firstParaText.length)),
+        date: '2026-01-01',
+      }) + '\n'
+    );
+
+    // 1. Replace in-place: duplicate heading stays removed AND first prose paragraph stays at :2
+    await importPdfBuffer(tmpDir, buf, 'optics.pdf', { replaceWorkId: w.id });
+    const ch1Replaced = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    assert.equal(ch1Replaced.blocks[0].id, `${ch1Now.id}:2`, 'Replace must preserve :2 block ID for existing marks');
+    assert.equal(ch1Replaced.blocks[0].text, firstParaText);
+
+    // 2. Remove book folder (simulating trash) and re-import same file: notes keep :2 anchored
+    await fs.rm(path.join(tmpDir, 'books', w.id), { recursive: true, force: true });
+    await importPdfBuffer(tmpDir, buf, 'optics.pdf', { replaceWorkId: w.id });
+    const ch1Reimp = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    assert.equal(ch1Reimp.blocks[0].id, `${ch1Now.id}:2`, 'Re-import after removal must preserve :2 block ID for existing marks');
+    assert.equal(ch1Reimp.blocks[0].text, firstParaText);
   });
 
   // 5. Scanned / image-only PDF
