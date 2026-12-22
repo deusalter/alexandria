@@ -54,6 +54,15 @@ await Promise.all([
     const b = await book({ 1: 'It was late.' }); await b.write({ 1: 'It was late. The wind' }, at('09:00')); await b.write({ 1: 'It was late. The window was opne' }, at('09:01')); await b.write({ 1: 'It was late. The window was open and nobody spoke.' }, at('09:02'));
     const { days, before, today } = await b.days(at('10:00')); deepEqual(days, [{ day: D, written: 7, out: 0, began: { n: 1, words: 'The window was open and nobody spoke' } }]); equal(before, 3); equal(today, D);
   }),
+  check('a sitting that begins with a chapter moved or named counts its words once, that day and over midnight', async () => {
+    const b = await book({ 1: words(30, 'old'), 2: 'Two.' }), order = async (t, name) => { const d = await getDraft(b.dir, ID); await saveDraft(b.dir, ID, { base: Object.fromEntries(Object.entries(d.texts).map(([k, v]) => [k, v.rev])), order: d.manuscript.chapters.map((c) => ({ n: c.n, title: name + c.n })), texts: {} }, { now: t }); await noted(b.dir, ID); };
+    await order(at('09:00'), 'Part '); await order(at('09:01'), 'Named '); await b.write({ 1: words(30, 'old') + '\n\nThe gulls came early ' + words(12) }, at('09:20')); let [d] = (await b.days(at('10:00'))).days; deepEqual([d.written, d.untold, d.began?.n], [16, undefined, 1]); equal((await b.days(at('10:00'))).days.length, 1);
+    b.restart(); await order(at('23:50'), 'Again '); const now = (await getDraft(b.dir, ID)).texts['02'].text; await b.write({ 2: now + '\n\n' + words(9, 'night') }, local('2026-11-17', '00:10')); deepEqual((await b.days(local('2026-11-17', '09:00'))).days.map((x) => [x.day, x.written, x.untold]), [[D, 16, undefined], ['2026-11-17', 9, undefined]]);
+  }),
+  check('the first words of a day are not told as yours when words came in whole', async () => {
+    const b = await book({ 1: 'Start.' }); await b.write({ 1: 'Start.\n\n> Call me Ishmael. ' + words(20) }, at('09:00'), { came: [{ how: 'quoted', words: 23 }] }); const [d] = (await b.days(at('10:00'))).days; equal(d.came.quoted, 23); ok(!d.began?.words, JSON.stringify(d.began));
+    await b.write({ 1: 'Start.\n\n> Call me Ishmael. ' + words(20) + '\n\nMine now.' }, at('09:10'), {}); deepEqual((await b.days(at('10:00'))).days[0].began, { n: 1, words: null });
+  }),
   check('words taken out are told beside words added, and an evening does not hide a morning', async () => {
     const b = await book({ 1: words(300, 'old') }); await b.write({ 1: words(300, 'old') + '\n\n' + words(80) }, at('09:00')); await b.write({ 1: words(300, 'old') }, at('20:00'));
     const [d] = (await b.days(at('21:00'))).days; deepEqual([d.written, d.out], [80, 80]);
