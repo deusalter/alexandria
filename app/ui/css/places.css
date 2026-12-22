@@ -46,6 +46,7 @@
   background: transparent;
   cursor: pointer;
 }
+.live-action[hidden], .live-btn-quiet[hidden] { display: none; }
 .live-btn-quiet:hover {
   border-color: var(--ink);
   background: color-mix(in srgb, var(--ink) 7%, transparent);

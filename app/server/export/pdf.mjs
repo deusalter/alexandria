@@ -162,6 +162,8 @@ function toRoman(num) {
 
 function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources }) {
   const footnotes = []; // { id, num, html }
+  const usedFootnoteLabels = new Set();
+  let imageAltCount = 0;
   const addFootnote = (blocks, renderBlocksFn) => {
     const num = footnotes.length + 1;
     const id = `fn-${num}`;
@@ -174,7 +176,18 @@ function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyph
     const key = src.id || src.title;
     if (key && !citedSources.has(key)) citedSources.set(key, src);
   };
-  return { citationStyle, sourcesMap, smartTypography, hyphenate, footnotes, addFootnote, recordSource };
+  return {
+    citationStyle,
+    sourcesMap,
+    smartTypography,
+    hyphenate,
+    footnotes,
+    usedFootnoteLabels,
+    markImageAlt: () => { imageAltCount += 1; },
+    getImageAltCount: () => imageAltCount,
+    addFootnote,
+    recordSource,
+  };
 }
 
 function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen = true) {
@@ -199,6 +212,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
     } else if (node.type === 'code') {
       out += `<code>${escapeXml(node.text)}</code>`;
     } else if (node.type === 'image') {
+      ctx.markImageAlt?.();
       if (node.alt) out += escapeXml(node.alt);
     } else if (node.type === 'lineBreak') {
       out += '<br/>';
@@ -212,6 +226,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
       }
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
+        ctx.usedFootnoteLabels?.add(node.label);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const { id, num } = ctx.addFootnote(fnBlocks, renderBlocksFn);
         out = out.replace(/ +$/, '');
@@ -313,16 +328,18 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
   return renderBlocksFn(blocks, true, true);
 }
 
-function stripDuplicateChapterHeading(blocks, chapterTitle) {
-  if (!blocks.length || !chapterTitle) return blocks;
+function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = true) {
+  if (!blocks.length || !chapterTitle) return { blocks, headingInlines: null };
   const first = blocks[0];
   if (first.type === 'heading' && first.level === 1) {
     const text = inlinesToPlainText(first.inlines).trim().toLowerCase();
-    if (text === String(chapterTitle).trim().toLowerCase()) {
-      return blocks.slice(1);
+    const rawTarget = String(chapterTitle).trim().toLowerCase();
+    const smartTarget = smartTypography ? smartenText(chapterTitle).trim().toLowerCase() : rawTarget;
+    if (text === rawTarget || text === smartTarget) {
+      return { blocks: blocks.slice(1), headingInlines: first.inlines };
     }
   }
-  return blocks;
+  return { blocks, headingInlines: null };
 }
 
 /**
@@ -332,7 +349,7 @@ function stripDuplicateChapterHeading(blocks, chapterTitle) {
  * recto chapter openings, widows/orphans control, full justification across split paragraphs,
  * and per-page bottom footnotes above a short hairline rule.
  */
-function buildPaginatorScript({ rectoChapters, bookRunningHead, includeHalfTitle }) {
+export function buildPaginatorScript({ rectoChapters, bookRunningHead, includeHalfTitle }) {
   const safeBookHead = JSON.stringify(bookRunningHead).replace(/</g, '\\u003c');
   return `
 window.__ALEX_PAGINATE__ = function paginateBook() {
@@ -561,6 +578,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
 
     const restEl = document.createElement('p');
     restEl.className = contClass;
+    if (pEl.dataset.look) { restEl.dataset.look = pEl.dataset.look; restEl.classList.add(pEl.dataset.look); } // a Word paragraph keeps its style
     restEl.appendChild(tailFrag);
     // Trim leading whitespace on continuation half
     const rightTexts = collectTextNodes(restEl);
@@ -1574,10 +1592,10 @@ async function printWithPlaywright(htmlPath, pdfPath, statsPath) {
 }
 
 /**
- * Export a manuscript to a print-ready book PDF using Electron's Chromium
- * (with automatic Playwright Chromium fallback when Electron binary is absent, e.g. in CI).
+ * The whole book as one page of HTML that lays itself out into sheets (window.__ALEX_PAGINATE__). The PDF is printed
+ * from it, and the preview shows it, so that what is seen before saving is what is saved.
  */
-export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
+export async function buildBook(archiveDir, msId, options = {}) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
   const trimId = TRIM_SIZES[options.trimSize] ? options.trimSize : '6x9';
   const trim = TRIM_SIZES[trimId];
@@ -1597,6 +1615,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
   const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
   const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
   const citedSources = new Map();
+  const warnings = [];
 
   const sections = [];
 
@@ -1618,7 +1637,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
     const year = new Date().getFullYear();
     const colophonHtml = epiText
       ? `<div class="front-epigraph"><p>${escapeXml(smartTypography ? smartenText(epiText) : epiText)}</p>${epiSrc ? `<p class="epi-src">\u2014 ${escapeXml(smartTypography ? smartenText(epiSrc) : epiSrc)}</p>` : ''}</div>`
-      : `<div class="front-colophon"><p>${escapeXml(displayTitle)}${displayAuthor ? ` \u00B7 ${escapeXml(displayAuthor)}` : ''}</p><p>Set in ${escapeXml(fontFamily)} \u00B7 ${escapeXml(trim.label)}</p><p>${year}</p></div>`;
+      : `<div class="front-colophon"><p>${escapeXml(displayTitle)}${displayAuthor ? ` \u00B7 ${escapeXml(displayAuthor)}` : ''}</p><p>Set in ${escapeXml(fontFamily)}</p><p>${year}</p></div>`;
     sections.push(`<section data-kind="colophon">${colophonHtml}</section>`);
   }
 
@@ -1645,20 +1664,39 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
     }
 
     const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
-    const blocks = stripDuplicateChapterHeading(rawBlocks, ch.title);
+    const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, ch.title, smartTypography);
     const chDisplayTitle = ch.title ? (smartTypography ? smartenText(ch.title) : ch.title) : '';
     const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
     const untitledLabel = isNovel ? `Chapter ${toRoman(chOrder).toUpperCase()}` : `Chapter ${chOrder}`;
     const runningLabel = chDisplayTitle || untitledLabel;
 
     const ctx = createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources });
+    const h1Html = headingInlines
+      ? renderInlines(headingInlines, ctx, chapterFootnotes, true, (b, af) => renderChapterBlocks(b, ctx, chapterFootnotes, { smallCapsLeadIn: false }), false)
+      : escapeXml(chDisplayTitle || untitledLabel);
     const flowHtml = renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn });
     totalFootnotes += ctx.footnotes.length;
+
+    if (chapterFootnotes && chapterFootnotes.size > 0) {
+      for (const label of chapterFootnotes.keys()) {
+        if (!ctx.usedFootnoteLabels.has(label)) {
+          warnings.push(
+            `Chapter ${chOrder} (${runningLabel}): footnote [^${label}] is defined but never referenced, so it was omitted.`
+          );
+        }
+      }
+    }
+    const imgCount = ctx.getImageAltCount();
+    if (imgCount > 0) {
+      warnings.push(
+        `Chapter ${chOrder} (${runningLabel}): ${imgCount} image${imgCount === 1 ? ' was' : 's were'} exported as alt text rather than embedded.`
+      );
+    }
 
     const numLine = isNovel && chDisplayTitle && !/^chapter\b/i.test(chDisplayTitle)
       ? `<p class="ch-num">Chapter ${toRoman(chOrder)}</p>`
       : '';
-    const titleLine = `<h1>${escapeXml(chDisplayTitle || untitledLabel)}</h1>`;
+    const titleLine = `<h1>${h1Html}</h1>`;
 
     const fnTemplates = ctx.footnotes
       .map((fn) => {
@@ -1712,7 +1750,15 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
     bookRunningHead,
     includeHalfTitle,
   });
+  return { html, ms, trimId, trim, fontFamily, totalFootnotes, warnings };
+}
 
+/**
+ * Export a manuscript to a print-ready book PDF using Electron's Chromium
+ * (with automatic Playwright Chromium fallback when Electron binary is absent, e.g. in CI).
+ */
+export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
+  const { html, ms, trimId, fontFamily, totalFootnotes, warnings } = await buildBook(archiveDir, msId, options);
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-pdf-export-'));
   const htmlPath = path.join(workDir, 'book.html');
   const pdfPath = path.join(workDir, 'book.pdf');
@@ -1758,6 +1804,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       wordCount: ms.words,
       chapterCount: ms.chapters.length,
       footnoteCount: totalFootnotes,
+      warnings,
     };
   } finally {
     await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});

@@ -28,18 +28,20 @@ npm ci
 npm run seed                    ten public-domain books into app/dev-archive (ignored by git)
 npm start -- --port <yours>     never 4180 or 4173: the owner uses those
 npm run check                   parses every script, about a second
-npm test                        all suites in parallel, about ten seconds
+node tests/run.mjs reader notes   the suites with these words in their names
 ```
 
 - Every worktree uses its own port and its own archive. Tests take a free port from the system and a temporary archive.
-- Many threads share this computer. Run one test run and one browser at a time, close browsers and servers you start, and stop only processes you started.
+- Many threads share this computer, and it is the slowest thing we have. **Do not run all the tests here**: GitHub runs every suite on six machines, in about two minutes, each time you push to a pull request. Here, run the suites your change touches.
+- GitHub has no desktop window and no Windows. If your change touches `desktop/`, or how files are written, moved or locked, also run `desktop`, `durability` and `export-backup` here.
+- Run one browser at a time, close browsers and servers you start, and stop only processes you started.
 - Keep checks quick: wait for a condition, not a fixed time. Split long ones so they run side by side.
 
 ## Pull requests
 
 1. One concern per pull request, from a fresh branch off `origin/master`: `area/short-name`. Small and merged beats large and waiting.
 2. Behaviour needs a test. Interface work needs you to look at your own screenshots at 1280×800 and 1920×1080, day and night, in Mordant and at least two other themes. Do not commit screenshots.
-3. Merge `origin/master` into your branch, then `npm run check` and `npm test`, before opening and again before merging.
+3. Merge `origin/master` into your branch, run `npm run check` and the suites your change touches, and push. Wait for GitHub's checks before you ask for a review. They run again on the exact commit that lands.
 4. **Two open pull requests per area at most.** Merge before you start more. Keep them under about 1,000 lines; split what is larger.
 5. The description carries one line for each step it works on, from `app/docs/steps.json`, counting from 1: `Step: data 1 finishes` when merging it completes the step for the person using the app, `Step: data 1 part` when it does not. The owner's progress page is drawn from these lines, so only write `finishes` when it is true.
 6. The description says what changes for the person using the app, how you checked it, and what you did not check. Plain sentences.
@@ -47,7 +49,7 @@ npm test                        all suites in parallel, about ten seconds
 8. **Blind review.** When the pull request is open and checks pass, start one reviewer from a different model family with `delegate_task`. Give it only the pull request link, the task text and this file. Do not tell it what you think, what worried you, or what to look for.
    - Written by Gemini: reviewed by `claude-sonnet-5-6` (`claude-opus-5-6` if it changes how anything looks).
    - Written by Claude: reviewed by `gemini-4-neon`.
-   - The reviewer checks out the branch in its own worktree, runs it, tries to break it, and posts one comment on the pull request ending in `VERDICT: merge` or `VERDICT: changes`, with each problem reproducible.
+   - The reviewer checks out the branch in its own worktree, runs the app, tries to break it (GitHub has already run the tests: read their result, do not repeat them), and posts one comment on the pull request ending in `VERDICT: merge` or `VERDICT: changes`, with each problem reproducible.
    - The reviewer sorts what it finds. **Blocking**: in ordinary use, a person could lose or have changed what they wrote, have something private leak, hit a crash, or find that the main thing this pull request is for does not work. It also blocks if it breaks `master`. **Later**: everything else, including unusual input that is merely shown wrongly. The verdict is `changes` only if something is blocking.
 9. Fix what blocks and answer the rest. Put everything under **Later** that you do not fix now in one open issue for your area, titled `<area>: known gaps`. If the blocking fixes were substantial, get a new reviewer, give it the earlier findings, and ask it to check those fixes and what they touched.
    - From the third review on, only a blocking problem that the last changes caused, or an earlier blocking one that is still there, holds the merge. The rest goes to the issue.
