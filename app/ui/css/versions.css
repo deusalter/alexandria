@@ -26,7 +26,7 @@ p#two { color: var(--ground-soft); border-top-color: var(--tw-line); }
 /* where they part */
 .tw-fork { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--s-6); margin: var(--s-3) 0 calc(var(--s-3) + .7em); }
 .tw-side { display: grid; align-content: start; text-align: left; font: inherit; color: var(--ground-ink); white-space: pre-wrap; padding: var(--s-3) var(--s-4); box-shadow: inset calc(3 * var(--u)) 0 0 var(--tw-line); min-height: var(--control-h); }
-.tw-side:hover { background: var(--wash-1); }
+button.tw-side:hover { background: var(--wash-1); }
 .tw-side mark { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: calc(2 * var(--u)); text-underline-offset: .22em; }
 .tw-side[aria-pressed=true] { box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); background: var(--wash-1); }
 .tw-fork.chosen .tw-side[aria-pressed=false] { color: var(--ground-soft); }

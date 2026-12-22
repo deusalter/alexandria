@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+// A page two computers wrote on: a tab on that page and nowhere else, both versions, and each way of settling it.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner(), errors = [];
+const must = (ok, what) => { if (!ok) throw new Error(what); };
+let srv = null, browser = null;
+try {
+  srv = await startRealServer();
+  const root = path.join(srv.archiveDir, 'memory', 'notes', 'Bar');
+  fs.mkdirSync(root, { recursive: true });
+  const file = name => path.join(root, name), read = name => fs.readFileSync(file(name), 'utf8');
+  const COPY = 'sync-conflict-20261221-214205-LAPTOP7';
+  const same = Array.from({ length: 12 }, (_, i) => `Sounding ${i + 1} brought up sand.`).join('\n\n');
+  const mine = `${same}\n\nNine feet at the post.\n\nThe pilot laughed.\n`, theirs = `${same}\n\nSeven feet at the post.\n\nThe pilot laughed.\n\nBox 14.\n`;
+  const two = name => { fs.writeFileSync(file(name + '.md'), mine); fs.writeFileSync(file(`${name}.${COPY}.md`), theirs); };
+  for (const name of ['This', 'Other', 'Both', 'Hand', 'Late']) two(name);
+  fs.writeFileSync(file('One.md'), 'Nobody else wrote here.\n');
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  const goTo = hash => page.evaluate(x => { location.hash = x; }, hash);
+  const note = name => '#human-memory/n/Bar/' + name + '.md';
+  const at = name => page.waitForFunction(x => decodeURIComponent(location.hash) === x, note(name));
+  const open = async name => { await goTo(note(name)); await page.waitForSelector('a#two'); await page.focus('a#two'); await page.keyboard.press('Enter'); await page.waitForSelector('.tw-fork'); };
+  const button = name => page.getByRole('button', { name, exact: true });
+
+  await runner.check('the tab stands on the page with two versions, and nowhere else', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${note('This')}`);
+    await page.waitForSelector('a#two');
+    must((await page.textContent('#two')) === 'Two versions', 'what the tab says');
+    for (const [hash, sel] of [[note('One'), '.ns .sheet'], ['#human-memory/f/Bar', '.fp-row'], ['#library', '.page.library, .page']]) {
+      await goTo(hash); await page.waitForSelector(sel);
+      must((await page.locator('#two').count()) === 0, 'a tab at ' + hash);
+    }
+    must((await page.locator('.nc-note, .fp-row').filter({ hasText: 'conflict' }).count()) === 0, 'the copy is listed as a page');
+  });
+  await runner.check('it is one text, and parts where they differ; only that is marked', async () => {
+    await open('This');
+    must((await page.locator('.tw-fork').count()) === 2, 'the places they part');
+    must((await page.locator('.tw-tops b').allTextContents()).join() === 'This page,LAPTOP7', 'whose they are: ' + await page.locator('.tw-tops b').allTextContents());
+    must((await page.locator('.tw-side mark').allTextContents()).join('|') === 'Nine|Seven|Box 14.', 'marked: ' + await page.locator('.tw-side mark').allTextContents());
+    must((await page.locator('.tw-same p').count()) < 12, 'all of what is the same is shown');
+    await page.locator('.tw-more').press('Enter');
+    must((await page.locator('.tw-same p').count()) === 13, 'the rest of what is the same');
+  });
+  await runner.check('this one is kept as it was', async () => {
+    await page.locator('.tw-keep').nth(0).press('Enter');
+    await at('This'); await page.waitForFunction(() => !document.getElementById('two'));
+    must(read('This.md') === mine && !fs.existsSync(file(`This.${COPY}.md`)), 'the files');
+  });
+  await runner.check('the other one is kept as it was', async () => {
+    await open('Other'); await page.locator('.tw-keep').nth(1).press('Enter');
+    await at('Other');
+    must(read('Other.md') === theirs && !fs.existsSync(file(`Other.${COPY}.md`)), 'the files');
+  });
+  await runner.check('both are kept, as two pages', async () => {
+    await open('Both'); await button('Keep both').press('Enter');
+    await at('Both');
+    const kept = fs.readdirSync(root).filter(x => x.startsWith('Both')).map(read);
+    must(kept.length === 2 && kept.includes(mine) && kept.includes(theirs), 'the files: ' + kept.length);
+  });
+  await runner.check('one page out of both, by hand; Escape goes back and forgets neither what you took nor what you wrote', async () => {
+    await open('Hand');
+    const side = i => page.locator('.tw-side').nth(i);
+    await side(1).press('Space'); await side(3).press('Enter');
+    await button('Put together').press('Enter');
+    must((await page.inputValue('.tw-hand')) === theirs, 'what you took: ' + await page.inputValue('.tw-hand'));
+    await page.keyboard.press('Control+End'); await page.keyboard.type('Ask the clerk.');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.tw-fork');
+    must((await side(1).getAttribute('aria-pressed')) === 'true' && (await side(0).getAttribute('aria-pressed')) === 'false', 'what you took is forgotten');
+    await button('Put together').press('Enter');
+    must((await page.inputValue('.tw-hand')).endsWith('Ask the clerk.'), 'what you wrote is forgotten');
+    await button('Keep this').press('Enter');
+    await at('Hand');
+    must(read('Hand.md') === theirs + 'Ask the clerk.', 'the file: ' + read('Hand.md').slice(-60));
+  });
+  await runner.check('when a file changes meanwhile nothing is decided, and what you wrote stays', async () => {
+    await open('Late'); await button('Put together').press('Enter');
+    await page.fill('.tw-hand', 'Mine by hand.');
+    fs.writeFileSync(file(`Late.${COPY}.md`), theirs + '\nAnd more.\n');
+    await button('Keep this').press('Enter');
+    await page.waitForFunction(() => /just changed/.test(document.body.textContent));
+    must(read('Late.md') === mine && fs.existsSync(file(`Late.${COPY}.md`)), 'something was decided');
+    must((await page.inputValue('.tw-hand')) === 'Mine by hand.', 'your words are gone');
+    await button('Back to both').press('Enter');
+    must((await page.locator('.tw-side').last().textContent()).includes('And more.'), 'the new words are not shown');
+  });
+  await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
+} catch (e) {
+  await runner.check('the page could be driven', () => { throw e; });
+} finally {
+  if (browser) await browser.close();
+  if (srv) await (srv.close ? srv.close() : srv.stop());
+}
+process.exit(runner.finish() ? 1 : 0);
