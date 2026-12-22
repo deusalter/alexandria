@@ -36,4 +36,4 @@ button.tw-side:hover { background: var(--wash-1); }
 .tw-hand { display: block; width: min(100%, 34em); margin: 0 auto; border: 0; background: none; resize: none; overflow: hidden; font: inherit; color: var(--ground-ink); caret-color: var(--accent); }
 .tw-hand:focus-visible { outline: none !important; box-shadow: none !important; }
 /* in the daybook the day itself says it, under its date */
-.db-two { display: inline-block; margin-top: var(--s-2); font: var(--t-2)/1.4 var(--f-label); color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .22em; white-space: nowrap; }
+.db-two { display: inline-block; margin-top: var(--s-2); font: var(--t-2)/1.4 var(--f-label); color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .22em; }
