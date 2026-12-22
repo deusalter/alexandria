@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
-import { copiesLeftAlone, copyOfEntry, copyOfNote } from './sync/pages.mjs';
+import { copiesLeftAlone, copyOfEntry, copyOfNote, entriesInOrder } from './sync/pages.mjs';
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 5;
@@ -1144,9 +1144,10 @@ CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_id);
 /** The person's entries with the ids the page knows them by: [{ rel_path, m }]. Two files may ask for the same id. */
 export function memoryEntries(db) {
   const rows = db.prepare('SELECT rel_path, raw_id, slug, date, data_json FROM memories').all();
-  rows.sort((a, b) => naturalSort(a.rel_path, b.rel_path));
+  const byRel = new Map(rows.map((r) => [r.rel_path, r]));
   const seen = new Set();
-  return rows.map((r) => {
+  return entriesInOrder([...byRel.keys()], naturalSort).map((rel) => {
+    const r = byRel.get(rel);
     const m = parseCachedJson(r.data_json);
     let id = r.raw_id || m.id;
     if (seen.has(id)) {
@@ -2779,7 +2780,7 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...st.changes);
     } else {
       const alone = await copiesLeftAlone(this.archiveDir, [...touchedMemPaths]);
-      for (const relPath of new Set([...touchedMemPaths, ...alone])) {
+      for (const relPath of entriesInOrder(new Set([...touchedMemPaths, ...alone]), naturalSort)) {
         const stats = await this._syncSingleMemoryFile(relPath, existingFiles);
         filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
         changes.push(...stats.changes);
@@ -2911,9 +2912,8 @@ export class ArchiveIndex extends EventEmitter {
       for (const name of rawNames) if (await copyOfEntry(memDir, name, rawNames)) copies.add(name);
       const entries = rawNames
         .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && !copies.has(name))
-        .map((name) => `${memRelDir}/${name}`)
-        .sort(naturalSort);
-      diskMemRels.push(...entries);
+        .map((name) => `${memRelDir}/${name}`);
+      diskMemRels.push(...entriesInOrder(entries, naturalSort));
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
@@ -3087,9 +3087,8 @@ export class ArchiveIndex extends EventEmitter {
       const memDir = path.join(this.archiveDir, ...memRelDir.split('/'));
       const entries = (await safeReadDir(memDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-        .map((d) => `${memRelDir}/${d.name}`)
-        .sort(naturalSort);
-      diskMemRels.push(...entries);
+        .map((d) => `${memRelDir}/${d.name}`);
+      diskMemRels.push(...entriesInOrder(entries, naturalSort));
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();

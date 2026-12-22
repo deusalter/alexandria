@@ -27,6 +27,7 @@ import {
   restoreMemoryEntry,
   deleteMemoryEntry,
   getExclusions,
+  listAlike,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,
@@ -35,6 +36,7 @@ import {
   updateProposedNoteStatus,
   deleteProposedNote,
 } from '../memory/index.mjs';
+import { loadArchive } from '../archive.mjs';
 import { buildMcpCommands } from '../mcp/index.mjs';
 import { handleAgentMemoryRead, enrichMemoryEvidenceTitles } from '../agents/read-me.mjs';
 
@@ -367,7 +369,8 @@ export const routes = [
     path: '/api/privacy/exclusions',
     async handler(_req, res, { archiveDir, sendJson }) {
       const exclusions = await getExclusions(archiveDir);
-      sendJson(res, 200, exclusions);
+      const entries = exclusions.items.some((x) => x.ref.startsWith('h-')) ? (await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false })).memories : [];
+      sendJson(res, 200, { ...exclusions, alike: await listAlike(archiveDir, exclusions, entries.map((m) => m.id)) });
     },
   },
   {
