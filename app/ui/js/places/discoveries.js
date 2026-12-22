@@ -60,11 +60,10 @@ function load() {
     });
   return known.loading;
 }
-/** All your notes as one, and each folder an agent may read. */
+/** All your notes as one, and each folder of them: those an agent may read. */
 function foldersOf(notes) {
-  const all = notes ? [...(notes.folders || []), ...(notes.files || [])] : [];
-  if (!all.length) return [];
-  const open = (notes.folders || []).filter(f => f.notes && f.allowAgents !== false);
+  const open = (notes?.folders || []).filter(f => f.notes && f.allowAgents !== false);
+  if (!open.length && !(notes?.files || []).some(f => f.allowAgents !== false)) return [];
   return [{ id: 'note-folder:.', title: 'Your notes' }, ...open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }))];
 }
 /** The agents that can look. */

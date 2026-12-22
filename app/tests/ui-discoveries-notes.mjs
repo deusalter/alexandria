@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+// UI test: Discoveries between your own notes and a book. The notes and the discoveries are real files of an archive,
+// read through the real endpoints; only what an agent would say is made up here.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createRunner, createSampleEpub, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+let srv = null,
+  browser = null;
+
+const POND = `---
+title: "On keeping a pond"
+tags: [attention]
+---
+
+# On keeping a pond
+
+He measures everything. I used to read this as **thrift**, and now I [[Soundings|think again]].
+
+> A thing you have measured can no longer *flatter* you.
+
+- the bean-field
+`;
+const SAID = 'I used to read this as **thrift**, and now I [[Soundings|think again]].';
+const MARGIN = 'Every margin is a conversation.\n';
+const LONG = 'Whether a government that knows very well it is wrong will ever be the one to say so first, or wait for its pilots';
+
+try {
+  srv = await startRealServer();
+  const file = (...name) => path.join(srv.archiveDir, ...name);
+  const write = (name, text) => {
+    fs.mkdirSync(path.dirname(file(name)), { recursive: true });
+    fs.writeFileSync(file(name), text);
+  };
+  const call = async (method, place, body) => {
+    const res = await fetch(srv.baseUrl + place, {
+      method,
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`${method} ${place}: ${await res.text()}`);
+    return res.json();
+  };
+  write('memory/notes/Reading/On keeping a pond.md', POND);
+  write('memory/notes/Essays/Margins.md', MARGIN);
+  write('memory/notes/Diary/Tuesday.md', 'Nobody’s business.\n');
+  await call('GET', '/api/notes/tree?sync=1');
+  await call('PUT', '/api/notes/privacy', { folder: 'Diary', allowAgents: false });
+  const imported = await fetch(`${srv.baseUrl}/api/import`, {
+    method: 'POST',
+    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
+    body: createSampleEpub(),
+  });
+  if (!imported.ok) throw new Error(`import failed: ${await imported.text()}`);
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
+
+  await at('library');
+  await page.waitForFunction(() => window.ALEXANDRIA?.works.length);
+  const book = await page.evaluate(async () => {
+    const w = ALEXANDRIA.works[0],
+      t = await ALEXANDRIA.loadText(w.anchorTexts[0]),
+      b = t.blocks.find(b => b.kind !== 'head' && b.text && b.text.length > 40),
+      quote = b.text.split(/(?<=\.)\s/)[0],
+      start = b.text.indexOf(quote);
+    return { id: w.id, name: w.short || w.title, node: { ref: b.id, start, end: start + quote.length, quote, role: '' } };
+  });
+  const words = (folder, title, text, quote) => {
+    const start = text.indexOf(quote);
+    return { ref: `note:${folder}/${title}.md`, start, end: start + quote.length, quote, role: '', title, folder };
+  };
+  const pond = words('Reading', 'On keeping a pond', POND, SAID),
+    margin = words('Essays', 'Margins', MARGIN, 'Every margin is a conversation.');
+  const put = (id, more) =>
+    write(
+      `discoveries/${id}.json`,
+      JSON.stringify({
+        id,
+        date: '2026-12-01',
+        agent: 'claude',
+        kind: 'resonance',
+        title: 'A measure',
+        thesis: 'What joins them.',
+        explanation: '',
+        strength: 0.8,
+        status: 'new',
+        motifs: [],
+        answers: [],
+        nodes: [pond, book.node],
+        ...more,
+      }),
+    );
+  put('d-001');
+  put('d-002', { status: 'kept', title: LONG, nodes: [pond, margin] });
+  put('d-003', { status: 'contested', title: 'Two of yours', nodes: [margin, pond], response: { text: 'Counting is  not\na guard.' } });
+
+  await runner.check('a note stands across from a book as a page of its own, without its marks', async () => {
+    await at('discovery/d-001');
+    await page.waitForSelector('.leaf.l strong');
+    const l = page.locator('.leaf.l');
+    must((await l.locator('.lf-book').innerText()) === 'On keeping a pond', 'the note is not named');
+    must((await l.locator('.lf-chapter').innerText()).toLowerCase() === 'reading', 'its folder is not named');
+    must(
+      (await l.locator('.lf-words').innerText()) === 'I used to read this as thrift, and now I think again.',
+      'its words are not read as a page',
+    );
+    const all = await l.locator('.lf-text').innerText();
+    must(!/[*[\]>#]|tags:/.test(all), `marks are showing: ${all}`);
+    must(all.includes('can no longer flatter you.') && !all.includes('On keeping a pond'), `the page is not whole: ${all}`);
+    must((await l.locator('.lf-text.mk-you').count()) === 1, 'your words do not look like yours');
+    must((await page.locator('.leaf.r .lf-text.mk-book').count()) === 1, 'the book does not look like a book');
+  });
+
+  await runner.check('its head leads to the note', async () => {
+    await page.click('.leaf.l .lf-head');
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Reading/On keeping a pond.md');
+    await page.waitForSelector('.sheet');
+  });
+
+  await runner.check('a note that was changed since is found again, and words you took out still stand', async () => {
+    write(
+      'memory/notes/Reading/On keeping a pond.md',
+      POND.replace('He measures everything.', 'He measures everything he can see from the door.'),
+    );
+    await at('discovery/d-001');
+    await page.waitForSelector('.leaf.l strong');
+    must(
+      (await page.innerText('.leaf.l .lf-words')) === 'I used to read this as thrift, and now I think again.',
+      'the wrong words are lifted',
+    );
+    must((await page.innerText('.leaf.l .lf-text')).includes('from the door'), 'the page is not the note as it is now');
+    write('memory/notes/Reading/On keeping a pond.md', 'Something else.\n');
+    await at('discovery/d-001');
+    await page.waitForSelector('.leaf.l strong');
+    must(
+      (await page.innerText('.leaf.l .lf-text')).trim() === 'I used to read this as thrift, and now I think again.',
+      'the words do not stand alone',
+    );
+    write('memory/notes/Reading/On keeping a pond.md', POND);
+  });
+
+  await runner.check('in the index a note goes by its name, and no title is cut', async () => {
+    await at('discovery/kept');
+    await page.waitForSelector('.ix-row');
+    must((await page.locator('.ix-book').allInnerTexts()).join('|') === 'On keeping a pond|Margins', 'the notes are not named');
+    must(!/[*[\]]/.test(await page.innerText('.ix-words.l')), 'marks are showing');
+    const cut = await page.evaluate(() => {
+      const t = document.querySelector('.ix-title'),
+        row = t.closest('.ix-row').getBoundingClientRect(),
+        r = t.getBoundingClientRect();
+      return t.scrollWidth > t.clientWidth + 1 || r.top < row.top - 1 || r.bottom > row.bottom + 1;
+    });
+    must(!cut && (await page.innerText('.ix-title')) === LONG, 'the title is cut');
+    await page.fill('.ix-find', 'margins');
+    await page.waitForFunction(() => document.querySelectorAll('.ix-row').length === 1);
+  });
+
+  await runner.check('an agent answers what you said against it, when you let it', async () => {
+    let asked = null;
+    await page.route(/\/api\/discoveries\/d-003\/answer$/, route => {
+      asked = route.request().postDataJSON();
+      const answer = { agent: 'claude', text: 'Then I read you wrongly.' },
+        was = JSON.parse(fs.readFileSync(file('discoveries/d-003.json'), 'utf8'));
+      return route.fulfill({ json: { ok: true, answer, discovery: { ...was, answers: [answer] } } });
+    });
+    await at('discovery/d-003');
+    await page.waitForSelector('.th-reply');
+    must((await page.locator('.th-answer').count()) === 0, 'there is an answer already');
+    must(!asked, 'it was asked by itself');
+    await page.click('text=Let Claude Code answer');
+    await page.waitForSelector('.th-answer');
+    must(asked.agent === 'claude', 'another agent was asked');
+    must((await page.innerText('.th-answer')).trim() === 'Then I read you wrongly.', 'the answer is not there');
+    must((await page.textContent('.th-reply')) === 'Counting is  not\na guard.', 'your words were changed');
+    must((await page.locator('text=Let Claude Code answer').count()) === 0, 'it is offered twice');
+  });
+
+  await runner.check('you choose a folder of yours and a book, and only agents that can look are offered', async () => {
+    await call('PUT', '/api/discoveries/settings', { mode: 'off' }); // as an archive starts
+    const sent = [];
+    let look = { reason: 'Nothing worth your time.' };
+    await page.route(/\/api\/discoveries\/look$/, async route => {
+      sent.push({ ...route.request().postDataJSON(), mode: (await call('GET', '/api/discoveries/settings')).mode });
+      return route.fulfill({ contentType: 'text/event-stream', body: `event: none\ndata: ${JSON.stringify(look)}\n\n` });
+    });
+    await page.route(/\/api\/discoveries\/settings$/, async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const res = await route.fetch();
+      return route.fulfill({ response: res, json: { ...(await res.json()), supportedAgents: ['claude', 'codex'] } });
+    });
+    await at('discovery/look');
+    const first = page.locator('.pick').nth(0),
+      second = page.locator('.pick').nth(1);
+    await first.waitFor();
+    must(
+      (await first.getByRole('radio').allInnerTexts()).join('|') === ['Anything', 'Your notes', 'Essays', 'Reading', book.name].join('|'),
+      `offered: ${await first.getByRole('radio').allInnerTexts()}`,
+    );
+    await page.click('.th-acts [aria-haspopup=menu]');
+    await page.waitForSelector('.mind-menu');
+    must(
+      (await page.locator('.mind-menu button, .mind-menu [role^=menuitem]').allInnerTexts()).length === 2,
+      'an agent that cannot look is offered',
+    );
+    await page.keyboard.press('Escape');
+    await first.getByRole('radio', { name: 'Reading' }).click();
+    await second.getByRole('radio', { name: 'Reading' }).click();
+    await page.click('text=Look between them');
+    await page.waitForSelector('text=Choose two different folders.');
+    must(!sent.length, 'one folder was looked at against itself');
+    await second.getByRole('radio', { name: book.name }).click();
+    await page.click('text=Look between them');
+    await page.waitForSelector('.th-working.ended');
+    must((await page.innerText('.th-working')) === 'Nothing worth your time.', 'it does not say how it ended');
+    must(JSON.stringify(sent[0].between) === JSON.stringify(['note-folder:Reading', book.id]), `sent: ${JSON.stringify(sent[0])}`);
+    must(sent[0].mode === 'ask', 'asking did not turn it on');
+
+    look = { reason: 'Known.', existingDiscoveryId: 'd-002' };
+    await page.click('text=Look elsewhere');
+    await page.click('text=Look between them');
+    await page.waitForFunction(() => location.hash === '#discovery/d-002');
+    await page.waitForSelector('.join .th-title');
+  });
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);
