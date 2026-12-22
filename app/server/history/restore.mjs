@@ -779,6 +779,7 @@ async function finishInterruptedRestore(base, current, jPath) {
       return report;
     }
 
+    const madePrivate = rulesAdded.filter((rel) => left.has(rel));
     await forgetRestoreRules(base, rulesAdded.filter((rel) => !left.has(rel)));
     if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
     await fs.unlink(jPath).catch(() => {});
@@ -794,6 +795,7 @@ async function finishInterruptedRestore(base, current, jPath) {
       day: current.day,
       at: recoveredAt,
       preservedAt: current.preservedRel || null,
+      madePrivate,
       message: 'A whole-archive restore stopped halfway through and was rolled back cleanly to the previous state.',
     };
     await writeRestoreReport(base, report);

@@ -130,6 +130,51 @@ try {
     assert.equal(await isNoteAllowedForAgents(dir, 'Edited.md'), true, 'A page that was only written on stays as open as it was');
   });
 
+  const LETTER = 'The letter I never sent is under the stairs.';
+  const cases = {
+    'the new note has the same heading': {
+      day: { Journal: `# Journal\n\n${LETTER}\nNobody in the house knows about it.\n` },
+      move: ['Journal', 'Private/Journal'],
+      now: { 'Private/Journal': '# Journal\n\nA wholly different entry today.\nAnd a second new sentence.\n', Journal: '# Journal\n\nShopping: bread and two lemons.\n' },
+    },
+    'the new note is only a heading': {
+      day: { Journal: `# Journal\n\n${LETTER}\n` },
+      move: ['Journal', 'Private/Journal'],
+      now: { 'Private/Journal': '# Journal\n\nA wholly different entry today.\n', Journal: '# Journal\n' },
+    },
+    'one line of it is still in the private note': {
+      day: { Journal: `# Journal\n\n${LETTER}\n- mum\n` },
+      move: ['Journal', 'Private/Diary'],
+      now: { 'Private/Diary': `# Diary\n\n${LETTER}\n- dad\n`, Journal: '# Journal\nShopping: bread and two lemons.\n' },
+    },
+    'the line was cut out and put into a private note': {
+      day: { Journal: `# Journal\n\nBread.\n${LETTER}\n`, 'Private/Diary': '# Diary\n\nRain all of Monday.\n' },
+      now: { 'Private/Diary': `# Diary\n\nRain all of Monday.\n${LETTER}\n`, Journal: '# Journal\n\nBread.\n' },
+    },
+    'its words went into a private note and it was deleted': {
+      day: { Journal: `${LETTER}\n`, 'Private/Diary': 'Rain all of Monday.\n' },
+      now: { 'Private/Diary': `Rain all of Monday.\n${LETTER}\n` },
+      gone: 'Journal',
+    },
+  };
+  await check('words that now stand only in a private note are not opened again', async () => {
+    for (const [i, [name, c]] of Object.entries(cases).entries()) {
+      const dir = await archive(`private-words-${i}`, Object.fromEntries(Object.entries(c.day).map(([n, text]) => [note(n), text])));
+      await fs.mkdir(abs(dir, 'memory/notes/Private'), { recursive: true });
+      await setFolderAgentAccess(dir, 'Private', false);
+      const day = await captureArchiveSnapshot(dir, daysOf);
+      if (c.move) await moveNoteOrFolder(dir, `${c.move[0]}.md`, `${c.move[1]}.md`);
+      if (c.gone) await fs.unlink(abs(dir, note(c.gone)));
+      for (const [n, text] of Object.entries(c.now)) await write(dir, note(n), text);
+      const there = await restoreArchiveToDaySafe(dir, day.id);
+      assert.deepEqual(there.madePrivate, [note('Journal')], name);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false, name);
+      const back = await restoreArchiveToDaySafe(dir, there.checkpointId);
+      assert.deepEqual(back.madePrivate, [], `${name}: the undo makes nothing private`);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), true, name);
+    }
+  });
+
   await check('a private note edited between a crash and the next start stays private', async () => {
     const dir = await archive('private-crash', { [note('Journal')]: JOURNAL, [note('Other')]: 'day\n' });
     const day = await captureArchiveSnapshot(dir, daysOf);
@@ -139,7 +184,8 @@ try {
     await assert.rejects(restoreArchiveToDaySafe(dir, day.id, { _faultAfter: 'mid-swap' }), { code: 'SIMULATED_CRASH' });
     assert.equal(await read(dir, note('Journal')), JOURNAL);
     await fs.appendFile(abs(dir, note('Journal')), 'One more line.\n');
-    assert.equal((await recoverInterruptedHistoryRestore(dir)).endedIn, 'old');
+    const recovered = await recoverInterruptedHistoryRestore(dir);
+    assert.deepEqual([recovered.endedIn, recovered.madePrivate], ['old', [note('Journal')]]);
     assert.equal(await read(dir, note('Journal')), `${JOURNAL}One more line.\n`);
     assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false);
   });
