@@ -43,14 +43,11 @@ export function settle(P) {
 export function followScroll(P, scroller, id) {
   store.set('last.' + state.route.surface, id);
   const text = A.get(id); if (text && text.workId) store.set('last.' + text.workId, id); // each book is opened again where you left it
-  let timer = null;
   scroller.addEventListener('scroll', () => {
     P.progress = scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight);
     if (P.onProgress) P.onProgress(P.progress);
-    clearTimeout(timer);
-    timer = setTimeout(() => store.set('scroll.' + id, Math.round(scroller.scrollTop)), 250);
+    store.set('scroll.' + id, Math.round(scroller.scrollTop));
   }, { passive: true });
-  P.cleanups.push(() => clearTimeout(timer));
 }
 
 // Place margin items at the height of their anchors, without overlap; draw tethers.

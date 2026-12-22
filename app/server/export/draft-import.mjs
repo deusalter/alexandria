@@ -682,7 +682,7 @@ function isRomanHeadingLine(line, requireDotOrMulti = false) {
   return true;
 }
 
-function isPartHeading(line) {
+export function isPartHeading(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed || trimmed.length > 60) return false;
   if (/[.!?]$/.test(trimmed)) return false;
@@ -1544,6 +1544,34 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     bodyStart++;
   }
 
+  // Skip an explicit author byline paragraph immediately after Title/Subtitle when it matches
+  // the document's own author metadata and is followed by a heading or split.
+  if (bodyStart > 0 && coreProps.author && bodyStart < paras.length) {
+    const authorNorm = coreProps.author.trim().toLowerCase();
+    const cur = paras[bodyStart];
+    const next = paras[bodyStart + 1];
+    if (cur && cur.headingLevel === null && !cur.isQuote && !cur.listInfo) {
+      const curText = cur.plainText.trim().toLowerCase();
+      if (
+        curText === 'by' &&
+        next &&
+        next.headingLevel === null &&
+        next.plainText.trim().toLowerCase() === authorNorm &&
+        bodyStart + 2 < paras.length
+      ) {
+        leadingTitleFns.push(...collectTokenFootnoteIds(cur.tokens), ...collectTokenFootnoteIds(next.tokens));
+        bodyStart += 2;
+      } else if (
+        (curText === authorNorm || curText === `by ${authorNorm}` || curText.startsWith(`${authorNorm} \u00b7 `)) &&
+        bodyStart + 1 < paras.length &&
+        (paras[bodyStart + 1].headingLevel !== null || isPartHeading(paras[bodyStart + 1].plainText) || isExplicitChapterHeading(paras[bodyStart + 1].plainText))
+      ) {
+        leadingTitleFns.push(...collectTokenFootnoteIds(cur.tokens));
+        bodyStart += 1;
+      }
+    }
+  }
+
   const bodyParas = paras.slice(bodyStart);
   const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || titleFromFilename(filename);
   const finalSubtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || subtitle || '';
@@ -2109,20 +2137,34 @@ function redistributeMarkdownFootnotes(rawChapters) {
   });
 }
 
-function findPartH1LinesInMarkdown(headings) {
+function findPartLinesInMarkdown(headings, partLevel = 1) {
+  const chapterLevel = partLevel + 1;
   const partLines = new Set();
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
-    if (h.level !== 1 || !isPartHeading(h.title)) continue;
+    if (h.level !== partLevel || !isPartHeading(h.title)) continue;
     for (let j = i + 1; j < headings.length; j++) {
-      if (headings[j].level === 1) break;
-      if (headings[j].level === 2) {
+      if (headings[j].level <= partLevel) break;
+      if (headings[j].level === chapterLevel) {
         partLines.add(h.lineIndex);
         break;
       }
     }
   }
   return partLines;
+}
+
+function isLeadingTitleMetaOnly(lines, { byline, subtitle }) {
+  const nonEmpty = lines.map((l) => l.trim()).filter(Boolean);
+  if (nonEmpty.length === 0) return true;
+  const bylineNorm = String(byline || '').trim().toLowerCase();
+  const subNorm = String(subtitle || '').trim().toLowerCase();
+  return nonEmpty.every((line) => {
+    const low = line.toLowerCase();
+    if (bylineNorm && (low === `by ${bylineNorm}` || low === bylineNorm)) return true;
+    if (subNorm && (low === `*${subNorm}*` || low === `_${subNorm}_` || low === subNorm)) return true;
+    return false;
+  });
 }
 
 function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
@@ -2165,11 +2207,15 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
   }
 
   const partH1Lines =
-    splitMode === 'auto' || splitMode === 'h2' ? findPartH1LinesInMarkdown(headings) : new Set();
+    splitMode === 'auto' || splitMode === 'h2' ? findPartLinesInMarkdown(headings, 1) : new Set();
+  const partH2Lines =
+    splitMode === 'auto' && partH1Lines.size === 0 ? findPartLinesInMarkdown(headings, 2) : new Set();
 
   let splitLevel = null;
   let bookTitleHeadingIdx = -1;
   let mixedPartMode = false;
+  let activePartLines = partH1Lines;
+  let activePartLevel = 1;
 
   if (splitMode === 'h1') {
     if (h1s.length > 0) splitLevel = 1;
@@ -2186,6 +2232,18 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
     if (partH1Lines.size > 0) {
       mixedPartMode = true;
       splitLevel = 1;
+    } else if (
+      partH2Lines.size > 0 &&
+      (h1s.length === 0 || (h1s.length === 1 && h1s[0].lineIndex === firstNonBlankIdx))
+    ) {
+      if (h1s.length === 1) {
+        bookTitleHeadingIdx = h1s[0].lineIndex;
+        if (!title) title = extractHeadingFootnoteRefs(h1s[0].title).title;
+      }
+      mixedPartMode = true;
+      activePartLines = partH2Lines;
+      activePartLevel = 2;
+      splitLevel = 2;
     } else if (h1s.length >= 2) {
       splitLevel = 1;
     } else if (h1s.length === 1 && h1s[0].lineIndex === firstNonBlankIdx && h2s.length >= 1) {
@@ -2221,13 +2279,22 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
   const headingByLine = new Map(headings.map((h) => [h.lineIndex, h]));
 
   let currentPart = 1;
-  let inPartWithH2 = false;
+  let inPartWithSubChapters = false;
   let currentTitle = null;
   let currentHeadingRefs = [];
   let pendingPartRefs = [];
   let currentLines = [];
 
   function flushChapter(fallback) {
+    if (
+      currentTitle === null &&
+      rawChapters.length === 0 &&
+      bookTitleHeadingIdx >= 0 &&
+      isLeadingTitleMetaOnly(currentLines, { byline, subtitle })
+    ) {
+      currentLines = [];
+      return;
+    }
     if (currentTitle !== null || currentLines.join('\n').trim()) {
       rawChapters.push({
         title: currentTitle || fallback,
@@ -2249,13 +2316,13 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
     }
     const h = headingByLine.get(i);
 
-    if (h && mixedPartMode && partH1Lines.has(i)) {
+    if (h && mixedPartMode && activePartLines.has(i)) {
       flushChapter('Opening');
       const { title: partTitle, refs } = extractHeadingFootnoteRefs(h.title);
       const partNum = parts.length + 1;
       parts.push({ n: partNum, title: partTitle });
       currentPart = partNum;
-      inPartWithH2 = true;
+      inPartWithSubChapters = true;
       pendingPartRefs.push(...refs);
       continue;
     }
@@ -2263,13 +2330,13 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
     const startsChapter =
       h &&
       (mixedPartMode
-        ? h.level === 1 || (inPartWithH2 && h.level === 2)
+        ? h.level === activePartLevel || (inPartWithSubChapters && h.level === activePartLevel + 1)
         : h.level === splitLevel);
 
     if (startsChapter) {
       flushChapter('Opening');
-      if (mixedPartMode && h.level === 1) {
-        inPartWithH2 = false;
+      if (mixedPartMode && h.level === activePartLevel) {
+        inPartWithSubChapters = false;
       }
       const { title: cleanTitle, refs } = extractHeadingFootnoteRefs(h.title);
       currentTitle = cleanTitle;

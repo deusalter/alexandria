@@ -5,14 +5,20 @@ import { command } from './commands.js';
 import { searchFor } from './search.js';
 import { hand } from './hand.js';
 import { graphHost } from './places/graph.js';
-import { PLACES, back, behind, go } from './router.js';
+import { PLACES, back, behind, go, lastText } from './router.js';
+import { state } from './state.js';
 import { currentTheme, nextTheme, toggleLight } from './themes.js';
+
+/** The manuscript that is open in the Studio. */
+const piece = () => (state.route?.arg || lastText('studio') || '').split('/')[0];
 
 export function addEverywhere() {
   for (const p of PLACES) command({ id: 'go.' + p.id, name: p.name, keys: [p.key], group: 'Go', run: () => go('#' + p.id) });
   const all = [
     { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
+    { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Go', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
+    { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
@@ -34,7 +40,7 @@ export const PLACE_KEYS = {
   reader: [['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note']],
   studio: [['[ ]', 'Chapter'], ['Enter', 'Write'], ['Esc', 'Leave the text']],
   'human-memory': [['[ ]', 'Note']],
-  'agent-memory': [['[ ]', 'Agent'], ['↑ ↓', 'Thought']],
+  'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
   graph: [['/', 'Find'], ['F', 'The whole window'], ['Shift D', 'Ornament'], ['Esc', 'Let go']],
 };

@@ -276,6 +276,9 @@ export function sheet({ text, ctx, onChange, complete }) {
       found = await complete(m[1]);
     if (turn !== asked || !open || open.box !== box) return;
     if (box.selectionStart !== at) return hide();
+    // The one you had moved to stays chosen when the names for your last letter come after it.
+    const moved = choosing && choosing.i ? choosing.found[choosing.i].insert : null,
+      on = Math.max(0, moved ? found.findIndex(f => f.insert === moved) : 0);
     if (choosing) choosing.el.remove();
     if (!found.length) {
       choosing = null;
@@ -295,7 +298,7 @@ export function sheet({ text, ctx, onChange, complete }) {
             {
               type: 'button',
               role: 'option',
-              class: i ? null : 'on',
+              class: i === on ? 'on' : null,
               onmousedown: e => {
                 e.preventDefault();
                 take(i);
@@ -309,7 +312,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     document.body.append(list);
     const size = list.getBoundingClientRect();
     if (size.bottom > innerHeight) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
-    choosing = { el: list, found, i: 0, box, from: at - m[1].length, words: m[1] };
+    choosing = { el: list, found, i: on, box, from: at - m[1].length, words: m[1] };
   }
   function take(i) {
     const { box, found, from } = choosing;
