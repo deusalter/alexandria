@@ -303,15 +303,40 @@ export async function setEntityAgentAccess(archiveDir, entries) {
     const itemsMap = new Map(doc.items.map((x) => [x.ref.toLowerCase(), x]));
     const allowMap = new Map(doc.allow.map((x) => [x.ref.toLowerCase(), x]));
     const today = todayIso();
+    let changed = false;
 
     for (const { ref, kind, label, allowAgents } of list) {
       const refLower = ref.toLowerCase();
-      itemsMap.delete(refLower);
-      allowMap.delete(refLower);
-      if (!allowAgents) {
-        itemsMap.set(refLower, { ref, kind, label: label || ref, added: today });
+      const prevItem = itemsMap.get(refLower);
+      const prevAllow = allowMap.get(refLower);
+      if (allowAgents) {
+        if (prevItem) {
+          itemsMap.delete(refLower);
+          changed = true;
+        }
+        if (prevAllow) {
+          allowMap.delete(refLower);
+          changed = true;
+        }
+      } else {
+        if (prevAllow) {
+          allowMap.delete(refLower);
+          changed = true;
+        }
+        const nextLabel = label || ref;
+        if (!prevItem || prevItem.ref !== ref || prevItem.kind !== kind || prevItem.label !== nextLabel) {
+          itemsMap.set(refLower, {
+            ref,
+            kind,
+            label: nextLabel,
+            added: prevItem?.added || today,
+          });
+          changed = true;
+        }
       }
     }
+
+    if (!changed) return doc;
 
     const items = [...itemsMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));
     const allow = [...allowMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));

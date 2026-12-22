@@ -1,10 +1,11 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
    in what order, the strip below it holds the book you chose. */
-import { A, agentName, api, defaultWork, refresh } from '../archive.js';
+import { addingLine, chooseFiles, chooseFolder, takeDrops } from '../adding.js';
+import { A, defaultWork } from '../archive.js';
 import { on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
-import { pick, toast } from '../pieces.js';
+import { count, pick } from '../pieces.js';
 import { chapterCount, openLabel, openTarget, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -13,7 +14,6 @@ import { mountClassics } from './classics.js';
 import { mountDetails } from './details.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
-const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
 const joined = parts => parts.map(x => String(x == null ? '' : x).trim()).filter(Boolean).join(' · ');
 
 // ---------- which books, in what order ----------
@@ -26,7 +26,7 @@ const came = w => String(w.acquired || w.started || '');
 const century = y => (y < 0 ? 'Before our era' : y < 500 ? 'Antiquity' : y < 1500 ? 'Middle ages' : y < 1700 ? Math.floor(y / 100) + '00s' : Math.floor(y / 20) * 20 + '');
 /** name, how two compare, and the name of the group one belongs to. */
 const ORDERS = {
-  acquired: ['as they came', (a, b) => came(a).localeCompare(came(b)) || byTitle(a, b), w => came(w).slice(0, 4)],
+  acquired: ['by date added', (a, b) => came(a).localeCompare(came(b)) || byTitle(a, b), w => came(w).slice(0, 4)],
   author: ['by author', (a, b) => last(a, author(a)) - last(b, author(b)) || author(a).localeCompare(author(b)) || byTitle(a, b), w => (author(w) ? letter(author(w)) : isManuscript(w) ? 'Yours' : 'No author')],
   title: ['by title', byTitle, w => letter(filed(w))],
   year: ['by year', (a, b) => last(a, Number.isFinite(a.year)) - last(b, Number.isFinite(b.year)) || (Number.isFinite(a.year) && !isManuscript(a) ? a.year - b.year : 0) || byTitle(a, b), w => (isManuscript(w) ? 'Yours' : Number.isFinite(w.year) ? century(w.year) : 'No year')],
@@ -50,53 +50,6 @@ function groupsOf(list, nameOf) {
   const out = [];
   for (const w of list) { const name = nameOf(w); if (!out.length || out.at(-1).name !== name) out.push({ name, ids: [] }); out.at(-1).ids.push(w.id); }
   return out;
-}
-
-// ---------- adding a book ----------
-let importing = false;
-function setImporting(on) {
-  importing = on;
-  document.querySelectorAll('.lib-import').forEach(b => { b.disabled = on; b.textContent = on ? 'Adding…' : b.dataset.label; b.setAttribute('aria-busy', String(on)); });
-}
-const importButton = (label, cls) => h('button', { type: 'button', class: 'lib-import ' + cls, 'data-label': label, disabled: importing, onclick: chooseBook }, importing ? 'Adding…' : label);
-
-const picker = h('input', { type: 'file', multiple: true, accept: '.epub,application/epub+zip', class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', onchange: () => { importBooks([...picker.files]); picker.value = ''; } });
-document.body.append(picker);
-/** Asks for books, then adds them to the shelf. */
-export const chooseBook = () => { if (!importing) picker.click(); };
-async function importBooks(files) {
-  if (importing || !files.length) return;
-  setImporting(true);
-  const added = [], failed = [];
-  for (const file of files) try {
-    added.push((await api('POST', '/api/import', await file.arrayBuffer(), {
-      raw: true, headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file.name.replace(/[^\x20-\x7e]/g, '_') },
-    })).work);
-  } catch (e) { failed.push([file.name, e.message]); }
-  try {
-    if (added.length) {
-      await refresh();
-      store.set('libSel', added[0].id); store.set('libShow', 'all');
-      if (state.route.surface === 'library' && state.route.arg) replace('#library/' + added[0].id);
-      if (['library', 'reader'].includes(state.route.surface)) redraw(); // a Reader with no book opens it
-      if (state.route.surface !== 'library') toast(added.length > 1 ? `${added.length} added to your books.` : `Added “${added[0].title}”.`);
-    }
-  } catch (e) { toast(e.message); } finally { setImporting(false); }
-  if (failed.length) toast(files.length === 1 ? failed[0][1] : `${failed.length} not added. ${failed[0][0]}: ${failed[0][1]}`, 8000);
-}
-/** Dropping a book anywhere on the place adds it. */
-function takeDrops(page) {
-  let depth = 0;
-  const over = on => page.classList.toggle('is-drop-target', on);
-  const files = fn => e => { if (e.dataTransfer && e.dataTransfer.types.includes('Files')) { e.preventDefault(); fn(e); } };
-  page.addEventListener('dragenter', files(() => { depth++; over(true); }));
-  page.addEventListener('dragover', files(e => { e.dataTransfer.dropEffect = 'copy'; over(true); }));
-  page.addEventListener('dragleave', files(() => { depth = Math.max(0, depth - 1); if (!depth) over(false); }));
-  page.addEventListener('drop', files(e => {
-    depth = 0; over(false);
-    const all = [...e.dataTransfer.files], books = all.filter(f => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip');
-    importBooks(books.length ? books : all);
-  }));
 }
 
 // ---------- the shelf, for a theme with none of its own ----------
@@ -126,7 +79,7 @@ export function inHand(w, open, more = null) {
 /** The title in the strip on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut. */
 export function fitTitle(strip) {
   const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case';
-  for (const size of ['', 'long', 'longer']) {
+  for (const size of ['', 'long', 'longer', 'longest']) {
     title.className = 'lib-title ' + size;
     if (inCase ? book.scrollWidth <= book.clientWidth : Math.round(lines()) <= (size ? 2 : 1)) break;
   }
@@ -136,7 +89,7 @@ export function mount(main, r, app) {
   const page = h('div', { class: 'page library even' });
   main.append(page);
   takeDrops(page);
-  if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, chooseBook, fitTitle);
+  if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) return mountDetails(page, app, A.get(about));
 
@@ -158,9 +111,10 @@ export function mount(main, r, app) {
   // ----- the line above -----
   const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
   const choose = (key, was) => id => { unname(); store.set(key, id); if (was) hand.userSuperseded(was); redraw({ keepScroll: false }); };
+  const adding = addingLine();
   const lead = h('div', { class: 'lib-lead' },
     h('h1', null, pick('Which books', shows, show[0], choose('libShow')), ' ', pick('Order', Object.entries(ORDERS).map(([id, [name]]) => [id, name]), sort, choose('libSort', 'library.order'))),
-    h('div', { class: 'lib-do' }, importButton('Add books', 'word')));
+    h('div', { class: 'lib-do' }, adding.el, h('button', { type: 'button', class: 'word', onclick: chooseFolder }, 'Add a folder'), h('button', { type: 'button', class: 'word lib-import', onclick: chooseFiles }, 'Add books')));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand', 'aria-live': 'polite' });
   page.append(lead, shelf, strip);
 
@@ -198,19 +152,19 @@ export function mount(main, r, app) {
   const hold = () => {
     state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
     if (!index.hidden) markIndex();
+    const at = document.activeElement, on = strip.contains(at) && (at.matches('.primary') ? '.primary' : '.lib-go .word');
     strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? null : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
+    if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand
   };
   const draw = () => { hold(); if (shelf._update) shelf._update(ctx); };
   slot('shelf', shelf, ctx, plainShelf);
   hold();
 
-  // One Tab stop for the shelf, however many books a theme draws, and one for each button that turns it:
-  // arrows choose, Enter opens.
-  const PAGERS = '.luc-more, .gl-pg-btn, .hb-pg, .p-pg, .sv-edge-turn, .sv-bay-btn';
+  // One Tab stop for the shelf, however many books a theme draws: arrows choose, Enter opens.
   shelf.tabIndex = 0;
   shelf.setAttribute('role', 'listbox');
   shelf.setAttribute('aria-label', 'Your books');
-  const tame = () => shelf.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])').forEach(el => { if (!el.matches(PAGERS)) el.tabIndex = -1; });
+  const tame = () => shelf.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])').forEach(el => { el.tabIndex = -1; });
   tame();
   const watch = new MutationObserver(tame);
   watch.observe(shelf, { childList: true, subtree: true });
@@ -232,7 +186,7 @@ export function mount(main, r, app) {
   app.onKey(['Enter'], () => ctx.open(ctx.selected));
   app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
-    destroy: () => { watch.disconnect(); unhear(); },
+    destroy: () => { adding.leave(); watch.disconnect(); unhear(); },
     focus: () => strip.querySelector('.primary'),
   };
 }

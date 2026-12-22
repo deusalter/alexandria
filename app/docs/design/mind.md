@@ -25,7 +25,7 @@ One drawing carries everything that connects two things: **two open leaves, and 
 - The agent's thought stands in the gutter between the leaves. A dotted thread in the agent's ink runs from the words, to the thought, to the other words.
 - Both phrases stand level, at 42 percent of the leaf.
 - The head of a leaf names book and chapter. Pressing it opens that page in the Reader, at those words. Coming back finds the join as it was.
-- Not every leaf is a book's. A note or a chapter you wrote is in your face, without cloth, and opens in Notes or the Studio. An agent's answer is in that agent's face. A link between whole chapters opens each at its beginning with nothing lifted out. Words that are no longer in the archive stand alone on an empty leaf.
+- Not every leaf is a book's. A note or a chapter you wrote is in your face and opens in Notes or the Studio; a note has your own colour at its edge where a book has its cloth. An agent's answer is in that agent's face. A link between whole chapters opens each at its beginning with nothing lifted out. Words that are no longer in the archive stand alone on an empty leaf.
 - The thread says how things stand: dotted while it is only a thought, whole once you keep it, broken when you contest it, gone when you dismiss it.
 
 It is used for a discovery, for the reason behind a link in the Graph, and, opened out, for two agents who disagree (their answers are the leaves, and what divides them stands between). The code is one module, `ui/js/mind/join.js`. Nobody draws a second one.
@@ -57,6 +57,7 @@ Your own words. It holds your days and your folders. In the bar it takes the pla
 - To the right of a note stands each note it leads to, by name and with how it begins, level with the line that names it. A thread runs to it from the edge of the page, never over your words. Under them, in the first room that holds all of them, stand the sentences that lead here: four, and the rest behind *12 more*. Pointing at a note lights its link.
 - The headings of a long note unfold under its name in the column.
 - *Find*, `F`, takes the place of the column as you type, titles first, then the words in their sentence, as they are read and not as they are typed.
+- A PDF among your notes is shown under its name, page below page, each drawn when you come to it. One that cannot be read is named, and can be saved as a copy.
 - `N` starts a note in the open folder with the cursor in it. A note has no name until it has a first line.
 - **Moving in** from another program is one page: every folder, what it holds and where it goes (*Notes*, *Your days*, *Studio*, *Library*, *Leave out*), and beside it what stays behind, by the reason it does. A folder follows the one above it until you say otherwise. A box beside each folder says whether agents may read it, and one above them says it for all. They are empty. Each folder can be told otherwise later, from its own menu. Nothing is written before *Copy them in*, and the folder you came from is never touched. The report opens when it is done.
 

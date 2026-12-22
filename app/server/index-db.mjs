@@ -7,9 +7,11 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
+
+const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
 const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 const MEMORY_DIRS = ['memory/yours', 'memory/her'];
@@ -1058,12 +1060,14 @@ CREATE TABLE IF NOT EXISTS search_docs (
   title TEXT NOT NULL DEFAULT '',
   subtitle TEXT NOT NULL DEFAULT '',
   date TEXT NOT NULL DEFAULT '',
-  content TEXT NOT NULL DEFAULT ''
+  content TEXT NOT NULL DEFAULT '',
+  has_cjk INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_search_docs_kind ON search_docs(kind);
 CREATE INDEX IF NOT EXISTS idx_search_docs_work ON search_docs(work_id);
 CREATE INDEX IF NOT EXISTS idx_search_docs_text ON search_docs(text_id);
 CREATE INDEX IF NOT EXISTS idx_search_docs_meta ON search_docs(doc_id, kind, work_id, author);
+CREATE INDEX IF NOT EXISTS idx_search_docs_cjk ON search_docs(has_cjk) WHERE has_cjk = 1;
 
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
   title,
@@ -1289,13 +1293,17 @@ export class ArchiveIndex extends EventEmitter {
         }
         return null;
       } catch (err) {
-        if (isCorruptDbError(err) || isLockedOrBusyError(err)) {
+        if (isCorruptDbError(err)) {
           if (this._removeDbFiles(candidatePath)) {
             try {
               const res = initDb(candidatePath);
               if (res.db) return { db: res.db, path: candidatePath };
             } catch {}
           }
+          return null;
+        }
+        if (isLockedOrBusyError(err)) {
+          // Do not delete a healthy database file that is only transiently busy; fall back to a sibling.
           return null;
         }
         if (isReadOnlyFsError(err)) return { readOnly: true };
@@ -1357,13 +1365,13 @@ export class ArchiveIndex extends EventEmitter {
 
       getSearchDocId: db.prepare('SELECT doc_id FROM search_docs WHERE ref_key = ?'),
       insertSearchDoc: db.prepare(`
-        INSERT INTO search_docs (ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date, content)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO search_docs (ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date, content, has_cjk)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
       updateSearchDoc: db.prepare(`
         UPDATE search_docs SET
           kind = ?, entity_id = ?, work_id = ?, text_id = ?, block_id = ?,
-          author = ?, title = ?, subtitle = ?, date = ?, content = ?
+          author = ?, title = ?, subtitle = ?, date = ?, content = ?, has_cjk = ?
         WHERE doc_id = ?
       `),
       insertSearchFts: db.prepare('INSERT INTO search_fts(rowid, title, author, content) VALUES (?, ?, ?, ?)'),
@@ -1471,7 +1479,10 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   _upsertSearchDoc(refKey, kind, entityId, workId, textId, blockId, author, title, subtitle, date, content) {
-    const fullContent = typeof content === 'string' ? content : '';
+    const rawContent = typeof content === 'string' ? content : '';
+    const fullContent = /[^\x00-\x7f]/.test(rawContent) ? rawContent.normalize('NFC') : rawContent;
+    const ftsTitle = typeof title === 'string' && /[^\x00-\x7f]/.test(title) ? title.normalize('NFC') : title;
+    const ftsAuthor = typeof author === 'string' && /[^\x00-\x7f]/.test(author) ? author.normalize('NFC') : author;
     // Book chapters live on disk as JSON files; keep only the opening excerpt in search_docs
     // (used for graph tooltips) while feeding the full text into contentless search_fts so
     // book text is not duplicated in index.db.
@@ -1479,18 +1490,24 @@ export class ArchiveIndex extends EventEmitter {
       kind === 'book' && typeof refKey === 'string' && refKey.startsWith('text-file:') && fullContent.length > 520
         ? fullContent.slice(0, 520)
         : fullContent;
+    const hasCjk =
+      CJK_RE.test(fullContent) ||
+      (typeof ftsTitle === 'string' && CJK_RE.test(ftsTitle)) ||
+      (typeof ftsAuthor === 'string' && CJK_RE.test(ftsAuthor))
+        ? 1
+        : 0;
     const prev = this._stmts.getSearchDocId.get(refKey);
     if (prev) {
       this._stmts.deleteSearchFtsByRowid.run(prev.doc_id);
       this._stmts.updateSearchDoc.run(
-        kind, entityId, workId, textId, blockId, author, title, subtitle, date, storedContent, prev.doc_id
+        kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk, prev.doc_id
       );
-      this._stmts.insertSearchFts.run(prev.doc_id, title, author, fullContent);
+      this._stmts.insertSearchFts.run(prev.doc_id, ftsTitle, ftsAuthor, fullContent);
     } else {
       const info = this._stmts.insertSearchDoc.run(
-        refKey, kind, entityId, workId, textId, blockId, author, title, subtitle, date, storedContent
+        refKey, kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk
       );
-      this._stmts.insertSearchFts.run(info.lastInsertRowid, title, author, fullContent);
+      this._stmts.insertSearchFts.run(info.lastInsertRowid, ftsTitle, ftsAuthor, fullContent);
     }
   }
 

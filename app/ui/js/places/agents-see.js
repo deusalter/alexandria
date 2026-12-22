@@ -1,0 +1,175 @@
+/* Settings, Agents: what they may read, what was sent to them, and the command that lets each read the archive. */
+import { A, agentName, api, date } from '../archive.js';
+import { h } from '../dom.js';
+import { forget } from '../mind/folders.js';
+import { choice, markChoice, toast } from '../pieces.js';
+import { hrefFor } from '../router.js';
+
+const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
+const agentOf = id => (id === 'claude-code' ? 'claude' : id);
+
+// ---------- the command ----------
+/** The command an agent is given once, to read the archive from its own window. */
+export function command(text) {
+  const code = h('code', { class: 'see-command', title: text }, text);
+  const copy = word('Copy', () => {
+    // The desktop window grants no page the clipboard, but lets what is selected be copied.
+    getSelection().selectAllChildren(code);
+    const done = document.execCommand('copy');
+    if (!done) { toast('It is selected. Press Ctrl C.'); return; }
+    getSelection().removeAllRanges(); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1600);
+  });
+  return h('div', { class: 'see-connect' }, code, copy);
+}
+
+// ---------- what they may read ----------
+const FOLDER = 'note-folder:', NOTE = 'note:';
+const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your notes', 'all:linked-notes': 'All your folders', 'all:manuscripts': 'All your manuscripts', 'all:agent-memory': 'All that agents remember' };
+const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) || ref.startsWith(NOTE);
+const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
+const low = ref => (isFiled(ref) ? ref.toLowerCase() : ref);
+const last = path => path.split('/').pop();
+const above = path => path.split('/').slice(0, -1).join(' / ');
+
+/** What stands over something, nearest first: its folders, and all of its kind. */
+function over(ref) {
+  const out = [];
+  if (isFiled(ref)) {
+    const parts = pathOf(ref).split('/');
+    for (let i = parts.length - 1; i > 0; i--) out.push(FOLDER + parts.slice(0, i).join('/'));
+    if (ref !== FOLDER + '.') out.push(FOLDER + '.');
+    out.push('all:linked-notes', 'all:notes', 'all:memory');
+  } else if (A.typeOf(ref) === 'memory') out.push('all:memory');
+  else if (A.typeOf(ref) === 'manuscript') out.push('all:manuscripts');
+  else if (A.typeOf(ref) === 'annotation') out.push('all:notes');
+  return out;
+}
+/** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */
+function reader(rules) {
+  const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => low(x.ref)));
+  const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(low(ref))) return true; } return true; };
+  return { may: ref => first([ref, ...over(ref)]), mayAbove: ref => first(over(ref)) };
+}
+function named(ref, label, vaults) {
+  if (SCOPES[ref]) return { ref, name: SCOPES[ref], under: '' };
+  if (isFiled(ref)) {
+    const path = pathOf(ref);
+    if (path === '.') return { ref, name: 'All your folders', under: '' };
+    return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(path.toLowerCase()) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
+  }
+  const x = A.get(ref), kind = A.typeOf(ref);
+  if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
+  if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
+  if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
+  return { ref, name: (x && (x.title || x.note || x.quote)) || label || ref, under: '' };
+}
+const LIMIT = 12;
+
+export function mayRead(host) {
+  const list = h('div', { class: 'see-list' });
+  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', oninput: () => draw() });
+  host.append(find, list);
+  let rules = null, vaults = new Set(), files = null, all = false;
+  const turned = new Set(); // what you changed here stays in the list, to be changed back
+
+  const take = async () => { rules = await api('GET', '/api/privacy/exclusions'); };
+  /** Every folder and note there is, read once, when you begin to look for one. */
+  const filed = () => (files ||= api('GET', '/api/notes/list?recursive=1&sort=name&limit=5000').then(({ notes }) => {
+    const folders = new Set();
+    for (const n of notes) for (let p = n.folder; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') folders.add(p);
+    return [...[...folders].sort().map(p => FOLDER + p), ...notes.map(n => NOTE + n.path)];
+  }).catch(e => { files = null; toast(e.message); return []; }));
+
+  let line = Promise.resolve(); // one after the other, in the order you chose them
+  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw)); };
+  async function put({ ref, name }, may) {
+    const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
+    if (isFolder(ref)) {
+      // A folder made private closes all that is in it. One that is opened leaves a private one in it private.
+      const inside = may ? [] : rules.allow.filter(x => isFiled(x.ref) && low(x.ref) !== low(ref) && (ref === FOLDER + '.' || pathOf(x.ref).toLowerCase().startsWith(pathOf(ref).toLowerCase() + '/'))).map(x => x.ref);
+      const folder = r => (r === FOLDER + '.' ? '' : pathOf(r));
+      await api('PUT', '/api/notes/privacy', { folders: [ref, ...inside.filter(isFolder)].map(r => ({ folder: folder(r), allowAgents: may })) });
+      for (const r of inside.filter(x => !isFolder(x))) await send('DELETE', { ref: r, allow: '1' });
+      forget();
+    } else if (may) await send('DELETE', { ref });
+    else await send('POST', { ref, label: name });
+    await take();
+    if (may && !reader(rules).may(ref)) await send('POST', { ref, label: name, allow: true }); // something over it is private
+  }
+
+  function row(x, may) {
+    const chosen = choice(x.name, [['no', 'Private'], ['yes', 'Agents may read']], may ? 'yes' : 'no', id => {
+      if ((id === 'yes') === !!chosen._may) return;
+      chosen._may = id === 'yes'; markChoice(chosen, id); set(x, id === 'yes');
+    });
+    chosen._may = may;
+    return h('div', { class: 'see-row', 'data-ref': x.ref }, h('div', { class: 'see-what' }, h('span', { class: 'see-name' }, x.name), x.under ? h('span', { class: 'see-under' }, x.under) : null), chosen);
+  }
+  let turn = 0;
+  async function draw() {
+    if (!rules) return;
+    const mine = ++turn, words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const said = new Map([...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
+    let refs;
+    if (words.length) {
+      const fits = x => { const t = (x.name + ' ' + x.under).toLowerCase(); return words.every(w => t.includes(w)); };
+      refs = [...A.works.map(w => w.id), ...A.manuscripts.map(m => m.id), ...await filed(), ...A.memories.map(m => m.id)];
+      if (mine !== turn) return;
+      refs = refs.map(ref => named(ref, '', vaults)).filter(fits);
+      const starts = x => !x.name.toLowerCase().startsWith(words[0]);
+      refs.sort((x, y) => starts(x) - starts(y));
+    } else {
+      // What stands in a private folder is private with it, and is not said again.
+      const now = reader(rules), seen = new Set(said.keys()); for (const r of turned) seen.add(r);
+      refs = [...seen].filter(r => turned.has(r) || now.may(said.get(r).ref) !== now.mayAbove(said.get(r).ref)).map(r => named(said.get(r)?.ref || known.get(r) || r, said.get(r)?.label, vaults));
+      const kind = x => (SCOPES[x.ref] ? 0 : isFiled(x.ref) ? 1 : 2);
+      refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : x.name.localeCompare(y.name)));
+    }
+    for (const x of refs) known.set(low(x.ref), x.ref);
+    const is = reader(rules), at = document.activeElement, held = list.contains(at) && [at.closest('.see-row')?.dataset.ref, at.dataset.id];
+    const some = all && !words.length ? refs : refs.slice(0, LIMIT);
+    list.replaceChildren(...some.map(x => row(x, is.may(x.ref))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
+      ...(!words.length && refs.length > some.length ? [word(`All ${refs.length}`, () => { all = true; draw(); })] : []));
+    if (held) [...list.querySelectorAll('.see-row')].find(r => r.dataset.ref === held[0])?.querySelector('[aria-checked=true]')?.focus({ preventScroll: true });
+  }
+  const known = new Map(); // a name as it is written, by its name in small letters
+  Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
+    for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(f.toLowerCase());
+  }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+}
+
+// ---------- what was sent ----------
+const clock = at => { const d = new Date(at); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const dayOf = r => { const d = new Date(r.at); return isNaN(d) ? r.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const titled = x => { const t = A.get(x.ref), w = x.workId && A.get(x.workId); return x.title && x.title !== x.ref ? x.title : (t && t.title) || (w && w.title) || x.ref || ''; };
+
+export function sent(host) {
+  const list = h('div', { class: 'see-list' }); host.append(list);
+  const open = new Set();
+  let ask = 50;
+  const load = () => api('GET', '/api/privacy/outbound?limit=' + ask).then(({ records }) => {
+    if (!records.length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
+    list.replaceChildren(...records.map(entry), ...(records.length === ask && ask < 1000 ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(1000, ask * 5); load(); })] : []));
+  }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', load)); });
+
+  function entry(r) {
+    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.map(titled).filter(Boolean))];
+    const body = h('div', { class: 'see-sent', hidden: true });
+    const say = h('button', { type: 'button', class: 'see-row see-open', 'aria-expanded': 'false', onclick: () => show(body.hidden) },
+      h('span', { class: 'see-agent voice', 'data-agent': id }, agentName(id)),
+      h('span', { class: 'see-name' }, names.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages')),
+      h('span', { class: 'see-when' }, date(dayOf(r)) + '  ' + clock(r.at)));
+    const show = on => {
+      body.hidden = !on; say.setAttribute('aria-expanded', String(on)); if (on) open.add(r.id); else open.delete(r.id);
+      if (on && !body.firstChild) body.append(...items.map(passage), ...((r.excluded || []).length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(r.excluded.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []));
+      if (on && !body.firstChild) body.append(h('p', { class: 'see-under' }, 'No passages'));
+    };
+    if (open.has(r.id)) show(true);
+    return h('div', { class: 'see-entry' }, say, body);
+  }
+  function passage(x) {
+    const href = x.ref && hrefFor(x.ref), name = titled(x);
+    return h('div', { class: 'see-passage' }, h(href ? 'a' : 'span', { class: 'see-of', href }, name), h('p', null, x.text || x.excerpt || ''));
+  }
+  load();
+}

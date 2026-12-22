@@ -1,5 +1,6 @@
 /* The frame around every place: the head, drawing the open place, and starting the app.
    What a place must provide, and what it is given, is in docs/PLACES.md. */
+import { goOnAdding } from './adding.js';
 import { askOnRedraw } from './ask.js';
 import { on } from './bus.js';
 import { commands, keyLabel, run } from './commands.js';
@@ -142,4 +143,5 @@ export function start() {
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else render({ keepScroll: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh });
+  goOnAdding();
 }

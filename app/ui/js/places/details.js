@@ -1,5 +1,5 @@
 /* What a book is called, whose it is and how it is bound, for you to put right. Every field keeps itself. */
-import { api, coverOf, nameless, refresh } from '../archive.js';
+import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { emit } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
@@ -60,14 +60,14 @@ export function mountDetails(page, app, w) {
 
   // ----- keeping -----
   let writing = Promise.resolve(); // one at a time, in the order you made them
+  const everyCopy = () => new Set([w, A.get(w.id) || w]); // the books may have been read again since, while others were added
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
-    Object.assign(w, patch); // every place shows it at once
+    for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      for (const k of KEPT) if (k in work) w[k] = work[k];
-      nameless(w);
+      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
-    }, e => { for (const k in before) if (w[k] === patch[k]) w[k] = before[k]; throw e; });
+    }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
     writing = done.catch(() => {}); return done;
   };
   const rows = [];
@@ -107,7 +107,7 @@ export function mountDetails(page, app, w) {
     another.disabled = true;
     try {
       const { work } = await api('PUT', `/api/works/${encodeURIComponent(w.id)}/cover`, file, { raw: true, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
-      Object.assign(w, { cover: work.cover, spineColor: work.spineColor, coverSeen: Date.now() }); await write({ binding: 'picture' });
+      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor, coverLost: false }); newCover(w); await write({ binding: 'picture' });
     } catch (e) { toast(e.message, 6000); }
     another.disabled = false; if (document.activeElement === document.body) another.focus({ preventScroll: true }); draw();
   }
