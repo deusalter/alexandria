@@ -826,6 +826,22 @@ async function run() {
           `Expected Origin of Species as top answer to reader island question, got ${topAnswer.workTitle} (${topAnswer.ref})`
         );
 
+        // Default multi-signal `about` request (no `signals` filter) must ALSO rank Origin of Species #1!
+        const darwinDefaultRes = await generateCandidates(qArchive, {
+          archiveDir: tmpDevCache,
+          about: 'a-darwin-q',
+          limit: 5,
+          useCache: true,
+        });
+        assert.ok(darwinDefaultRes.candidates.length >= 1, 'Expected default multi-signal results for reader island question');
+        const topDefault = darwinDefaultRes.candidates[0].left.ref === 'a-darwin-q'
+          ? darwinDefaultRes.candidates[0].right
+          : darwinDefaultRes.candidates[0].left;
+        assert.ok(
+          /origin of species/i.test(topDefault.workTitle || '') || /darwin/i.test(topDefault.author || ''),
+          `Expected Origin of Species #1 on default multi-signal reader question, got ${topDefault.workTitle} (${topDefault.ref}) [${darwinDefaultRes.candidates[0].signal}]`
+        );
+
         // Zero boilerplate phrases, critics' opinions of Emerson, or pronoun characters like "They"
         for (const c of r1.candidates) {
           if (c.signal === 'character-drift') {
@@ -851,6 +867,8 @@ async function run() {
           { id: 'w-gifts', title: 'Moral Essays', author: 'Ralph Essayist', year: 1844 },
           { id: 'w-ship', title: 'The Long Voyage', author: 'Herman Sailor', year: 1851 },
           { id: 'w-author-intro', title: 'Letters from the Coast', author: 'Jane Walker', year: 1892 },
+          { id: 'w-plural-intro', title: 'Joint Field Notes', author: 'Clara Bennett', year: 1904 },
+          { id: 'w-editor-we-intro', title: 'Treatise on Method', author: 'Thomas Browne', year: 1642 },
           { id: 'w-king-author', title: 'Chronicles of Winter', author: 'Martin King', year: 1880 },
         ],
         texts: [
@@ -869,9 +887,26 @@ async function run() {
             title: 'Introduction',
             blocks: [
               { id: 't-author-intro:1', kind: 'p', text: 'When I first walked the winter coast, I kept small notebooks in my coat pocket to record how tides rearrange the shingle.' },
-              { id: 't-author-intro:2', kind: 'p', text: 'I tried to describe ordinary mornings plainly, without borrowing grand manners from travel books.' },
+              { id: 't-author-intro:2', kind: 'p', text: 'I tried to describe ordinary mornings plainly, echoing a verse translated by an old neighbor along the quay, though I distrust the translator’s preface in most books.' },
               { id: 't-author-intro:3', kind: 'p', text: 'I read the works of many poets by the fire, and I found criticism less useful than rain.' },
               { id: 't-author-intro:4', kind: 'p', text: 'Before this volume was published, I revised every chapter along the harbor wall.' },
+            ],
+          },
+          {
+            id: 't-plural-intro',
+            workId: 'w-plural-intro',
+            title: 'Introduction',
+            blocks: [
+              { id: 't-plural-intro:1', kind: 'p', text: 'In these pages we set down our observations of winter estuaries across three northern seasons.' },
+              { id: 't-plural-intro:2', kind: 'p', text: 'We consulted earlier works of coastal naturalists and tested our measurements against tide tables.' },
+            ],
+          },
+          {
+            id: 't-editor-we-intro',
+            workId: 'w-editor-we-intro',
+            title: 'Introduction',
+            blocks: [
+              { id: 't-editor-we-intro:1', kind: 'p', text: 'In this edition we have followed the text of the second printing. Our notes explain the treatise, and we give a biography of the philosopher, who was born in 1605.' },
             ],
           },
           {
@@ -938,7 +973,9 @@ async function run() {
 
       const units = extractArchiveUnits(noiseArchive);
       assert.equal(units.some((u) => u.textId === 't-dial-intro'), false, 'Translator/editor INTRODUCTION must be excluded');
-      assert.equal(units.some((u) => u.textId === 't-author-intro'), true, 'Author’s own first-person Introduction must be preserved');
+      assert.equal(units.some((u) => u.textId === 't-author-intro'), true, 'Author’s own first-person Introduction (even mentioning another translation or translator preface) must be preserved');
+      assert.equal(units.some((u) => u.textId === 't-plural-intro'), true, 'Author’s own first-person plural ("we") Introduction must be preserved');
+      assert.equal(units.some((u) => u.textId === 't-editor-we-intro'), false, 'Editor Introduction written as "we" ("in this edition", "our notes explain", "who was born in") must be excluded');
       assert.equal(units.some((u) => u.ref === 't-gifts-1:fn1'), false, 'Third-person editorial footnote must be excluded');
       assert.equal(units.some((u) => u.ref === 't-gifts-1:fn2'), false, 'Biographical lifespan editor glossary footnote must be excluded');
       assert.equal(units.some((u) => u.ref === 't-king-1:fn1'), true, 'Ordinary lowercase word matching author surname ("king") must NOT drop footnote');

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// UI test: what an agent lays out. Passages side by side, and shelves of an agent's own; each signed, each stepped back
+// UI test: what an agent lays out. Passages side by side, a path through the books, and shelves of an agent's own; each signed, each stepped back
 // from, each refused when it names something you do not have; one kept for later; and one that comes with an answer.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -158,6 +158,14 @@ try {
   await runner.check('what is not in your archive is refused, in a sentence, and nothing moves', async () => {
     const tried = [
       await direct('passages.gather', { title: 'Nowhere', passages: [{ ref: road.id }, { ref: 't-no-such-book-1:3' }] }),
+      await direct('thread.follow', {
+        title: 'Nowhere',
+        stops: [
+          { ref: road.id, why: '' },
+          { ref: 'x', why: '' },
+          { ref: tide.id, why: '' },
+        ],
+      }),
       await direct('library.group', {
         title: 'Twice',
         groups: [
@@ -182,6 +190,46 @@ try {
     );
     must((await hash()).startsWith(start) && (await page.evaluate(() => document.querySelector('#stamp').hidden)), 'something changed');
   });
+
+  const stops = [
+    { ref: road.id, why: 'It begins with a road nobody describes.' },
+    { ref: ledger.id, why: 'Then someone who writes everything down.' },
+    { ref: tide.id, why: 'And a sea that has not agreed.' },
+  ];
+  await runner.check(
+    'a path: why you are on each page, its keys go along it, the page keeps its foot, and Step back leaves it',
+    async () => {
+      const [r] = await direct('thread.follow', { title: 'What is written down', stops });
+      must(r.status === 'applied', r.why);
+      await is('#reader/' + book('The Salt Road').texts[0].id);
+      const why = words => page.waitForFunction(w => document.querySelector('.path .pa-why')?.textContent.includes(w), words);
+      await why(stops[0].why);
+      must((await page.locator('.pa-bead').count()) === 3, 'three pages, three beads');
+      await page.waitForFunction(() => {
+        const foot = document.querySelector('.read-foot')?.getBoundingClientRect(),
+          path = document.querySelector('.path').getBoundingClientRect();
+        return foot?.height && foot.bottom <= path.top + 1 && Math.abs(path.bottom - innerHeight) < 1;
+      });
+      await quiet();
+      await page.keyboard.press(']');
+      await why(stops[1].why);
+      await page.keyboard.press(']');
+      await why(stops[2].why);
+      await is('#reader/' + book('Letters to a Tide').texts[0].id);
+      await page.keyboard.press(']'); // there is nothing after it
+      await page.keyboard.press('[');
+      await why(stops[1].why);
+      await page.click('.pa-bead >> nth=0');
+      await why(stops[0].why);
+      await signed();
+      await stepBack(start);
+      must((await page.locator('.path').count()) === 0, 'the path is still there');
+      must(
+        await page.evaluate(() => Math.abs(document.querySelector('.reader-place').getBoundingClientRect().bottom - innerHeight) < 2),
+        'the page has its room back',
+      );
+    },
+  );
 
   await runner.check('shelves of its own in the Library, until you choose another order', async () => {
     const groups = [

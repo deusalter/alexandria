@@ -18,7 +18,7 @@ import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates, isStrongLocalCandidate } from '../connections/candidates.mjs';
 import {
   assertIsolatedJudgeAgent,
-  checkRefsPrivacy,
+  buildPrivacyChecker,
   JUDGE_AGENT_IDS,
   normalizeAgentId,
 } from '../connections/judge.mjs';
@@ -173,13 +173,19 @@ export const routes = [
         : null;
       const archive = await loadArchive(archiveDir);
       const profile = await buildLearningProfile(archiveDir, { archive, includeTasteDigest: false });
+      const privacyChecker = await buildPrivacyChecker(archiveDir, archive);
       const resCand = await generateCandidates(archive, {
         archiveDir,
         about,
         excludeKeys: profile.excludedKeys,
         preferences: profile.preferences,
         localModelName,
-        limit: Math.min(240, Math.max(limit * 5, 80)),
+        limit: Math.min(120, Math.max(limit * 2, 40)),
+        isRefExcluded: privacyChecker.hasExclusions ? privacyChecker.isExcluded : null,
+        isCandidateExcluded: privacyChecker.hasExclusions
+          ? (c) => privacyChecker.isExcluded(c.left) || privacyChecker.isExcluded(c.right)
+          : null,
+        localOnlyLimit: limit,
         useCache: true,
       });
 
@@ -193,11 +199,12 @@ export const routes = [
         end: s.end,
       });
 
+      const postPrivacy = await buildPrivacyChecker(archiveDir, archive);
       const candidates = [];
       const localOnly = [];
       for (const c of resCand.candidates) {
         if (profile.excludedRefPairs.has(canonicalPairKey(c.left.ref, c.right.ref))) continue;
-        const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive });
+        const priv = postPrivacy.checkEntries([c.left, c.right]);
         if (!priv.allowed) {
           if (isStrongLocalCandidate(c) && localOnly.length < limit) {
             localOnly.push({
@@ -220,6 +227,24 @@ export const routes = [
             signal: c.signal,
             score: c.score,
             whyLocal: c.whyLocal,
+            left: formatSide(c.left),
+            right: formatSide(c.right),
+          });
+        }
+      }
+      for (const c of resCand.localOnlyCandidates || []) {
+        if (localOnly.length >= limit) break;
+        if (profile.excludedRefPairs.has(canonicalPairKey(c.left.ref, c.right.ref))) continue;
+        const priv = postPrivacy.checkEntries([c.left, c.right]);
+        if (!priv.allowed && isStrongLocalCandidate(c)) {
+          localOnly.push({
+            key: c.key,
+            signal: c.signal,
+            score: c.score,
+            whyLocal: c.whyLocal,
+            unjudged: true,
+            localOnly: true,
+            privateRefs: priv.excluded.map((e) => e.ref).filter(Boolean),
             left: formatSide(c.left),
             right: formatSide(c.right),
           });

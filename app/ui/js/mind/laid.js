@@ -1,5 +1,5 @@
 /* What an agent may lay out for you beyond type and order, each a verb of the hand (hand.js): passages side by side,
-   and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
+   a path through your books, and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
 import { A, chapterOf, isChapter } from '../archive.js';
 import { workOf } from './things.js';
@@ -9,17 +9,15 @@ import { state } from '../state.js';
 const real = ref => typeof ref === 'string' && !!hrefFor(ref) && !!workOf(ref).id; // an address that opens, in a book you have
 const PAGE = ['text', 'chapter', 'memory', 'annotation']; // what has words of its own to show, and what is in one
 const aPage = ref => real(ref) && (!!chapterOf(ref) || PAGE.includes(A.typeOf(ref)) || isChapter(ref));
-/** Whether a list is as long as it may be, and each ref in it opens a page. */
+const refs = list => (Array.isArray(list) ? list.map(x => x?.ref) : list);
+/** Whether a list of refs is as long as it may be, and each of them opens a page. */
 const oneOf = (list, least, most, what) => {
   if (!Array.isArray(list) || list.length < least || list.length > most) return `That needs ${least} to ${most} ${what}.`;
-  const refs = list.map(x => x?.ref),
-    at = refs.findIndex(ref => !aPage(ref));
+  const at = list.findIndex(ref => !aPage(ref)),
+    gone = list[at];
   if (at < 0) return null;
-  return real(refs[at])
-    ? `“${refs[at]}” is not a page.`
-    : refs[at]
-      ? `“${refs[at]}” is not in your archive.`
-      : 'One of them names nothing.';
+  if (typeof gone !== 'string') return 'One of them names nothing.';
+  return real(gone) ? `“${gone}” is not a page.` : `“${gone}” is not in your archive.`;
 };
 const titled = p => (typeof p.title === 'string' && p.title.trim() ? null : 'It needs a title.');
 const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
@@ -29,11 +27,19 @@ const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
 export const LAID = {
   'passages.gather': {
     as: 'gathered',
-    check: p => titled(p) || oneOf(p.passages, 2, 6, 'passages'),
+    check: p => titled(p) || oneOf(refs(p.passages), 2, 6, 'passages'),
     said: p => `laid ${n(p.passages.length, 'passage')} side by side: “${p.title}”`,
     short: p => `${n(p.passages.length, 'passage')} side by side`,
     goes: () => '#gathered',
     in: () => state.route.surface === 'gathered',
+  },
+  'thread.follow': {
+    as: 'path',
+    check: p => titled(p) || oneOf(refs(p.stops), 3, 24, 'stops'),
+    said: p => `laid a path of ${n(p.stops.length, 'page')}: “${p.title}”`,
+    short: p => `a path of ${n(p.stops.length, 'page')}`,
+    goes: p => hrefFor(p.stops[0].ref),
+    in: p => p.stops.some(s => hrefFor(s.ref).split('?')[0] === state.route.hash.split('?')[0]),
   },
   'library.group': {
     as: 'shelves',

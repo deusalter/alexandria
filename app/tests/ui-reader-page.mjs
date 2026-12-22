@@ -11,6 +11,10 @@ await t.together([
     const p = await t.page(M + '42'), r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-42"]'), c = b.querySelector('.column'); return [c.firstElementChild.className, c.querySelector('h1').textContent, c.children[1].className.includes('first'), c.querySelector('h1').getBoundingClientRect().top > 60]; });
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
   }),
+  () => check('in every theme lines are filled one after another, and the first line has no hyphen inside it', async () => {
+    const p = await t.page(M + '42'); for (const theme of ['mordant', 'tacet', 'legenda', 'lucubration', 'selvedge']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); equal(await p.evaluate(() => [...document.querySelectorAll('.book p.blk')].filter((e) => getComputedStyle(e).textWrapStyle !== 'auto').length), 0, theme); }
+    const first = () => p.evaluate(() => { const s = document.querySelector('.book[data-text="t-moby-dick-42"] .blk.first').textContent; return [s.slice(0, 80).includes('\u00ad'), s.includes('\u00ad')]; }); equal(await first(), [false, true], 'as it opens');
+  }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {
     const p = await t.page(M + '37'); await press(p, 'End', ' ', ' '); await active(p, 't-moby-dick-38'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-38');
     for (let i = 0; i < 6 && await p.evaluate(() => AX.state.page.id) !== 't-moby-dick-39'; i++) await press(p, ' '); await active(p, 't-moby-dick-39'); await p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-40"]')); equal(await p.locator('.book[data-text="t-moby-dick-36"]').count(), 0, 'a chapter far behind is let go'); await press(p, '[', '['); await active(p, 't-moby-dick-37'); await press(p, ']', ']'); await active(p, 't-moby-dick-39');
@@ -23,7 +27,8 @@ await t.together([
   }),
   () => check('pages turn, two at a time in a wide window, and no line is cut', async () => {
     const p = await t.page(M + '42', { w: 1920, h: 1080 }); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); await settle(p);
-    ok(await p.evaluate(() => AX.state.page.page.classList.contains('spread')), 'two pages'); const a = await at(p); equal(a.sheet, 1, 'first'); await press(p, 'ArrowRight', 'ArrowRight'); equal((await at(p)).sheet, 3, 'third');
+    // A wide stand-in for the face of the book leaves room for one page only, until the face itself has come.
+    await p.waitForFunction(() => AX.state.page.page.classList.contains('spread')).catch(() => { throw new Error('two pages'); }); await settle(p); const a = await at(p); equal(a.sheet, 1, 'first'); await press(p, 'ArrowRight', 'ArrowRight'); equal((await at(p)).sheet, 3, 'third');
     const cut = await p.evaluate(() => { const c = AX.state.page.col.getBoundingClientRect(); return [...AX.state.page.col.querySelectorAll('.blk')].flatMap((b) => [...b.getClientRects()]).filter((r) => r.left >= c.left - 1 && r.left < c.right && r.bottom > c.bottom + 2).length; }); equal(cut, 0, 'lines past the foot');
     for (let i = a.sheets; i > 2; i--) await press(p, 'PageDown'); await active(p, 't-moby-dick-43'); equal((await at(p)).sheet, 1, 'next chapter begins at its first page'); await press(p, 'ArrowLeft'); await active(p, 't-moby-dick-42'); const e = await at(p); equal(e.sheet, e.sheets, 'and back is its last');
   }),
@@ -50,6 +55,8 @@ await t.together([
     const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
     await press(p, 'c'); await p.click('.pp-row.chapter >> text=Heads or Tails'); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); equal([(await at(p)).textId, (await at(p)).block], [was.textId, was.block], 'stays'); equal(await p.locator('.way-back').count(), 0, 'nothing to go back to');
     await p.unroute(url); await p.click('.read-status button >> text=Try again'); await active(p, 't-moby-dick-90');
+    // The same by an address: it leaves no way back to where you still are.
+    const far = '**/api/texts/t-moby-dick-120'; await p.route(far, (r) => r.abort()); const ways = () => p.evaluate(() => document.querySelector(".way-back")?.textContent || ""), before = await ways(); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); await press(p, 'PageDown'); await settle(p); equal(await ways(), before, 'no way back to here');
   }),
   () => check('a book whose first chapter cannot be brought says so, and no key breaks it', async () => {
     const url = '**/api/texts/t-moby-dick-51', p = await t.page(M + '42'); await p.route(url, (r) => r.abort()); await p.goto('about:blank'); await p.goto(t.base + '/ui/index.html' + M + '51', { timeout: 30000 }); await p.waitForSelector('.live-empty >> text=Could not reach the local server.');

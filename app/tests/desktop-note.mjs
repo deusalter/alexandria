@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
-import { createRunner } from './ui-harness.mjs';
+import { createRunner, waitForCondition } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), require = createRequire(import.meta.url), runner = createRunner();
@@ -18,26 +18,34 @@ else {
   const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const start = async () => {
     const app = await electron.launch({ executablePath: binary(), args: [path.join(APP, 'desktop', 'main.mjs'), '--archive', archive, '--user-data-dir', path.join(root, 'user')], cwd: APP, env });
+    const proc = app.process(); proc.stderr.on('data', (d) => { if (/Waiting for the debugger to disconnect/.test(String(d))) proc.kill(); });   // the app has ended by then, but the debugger may not let go
     const page = await app.firstWindow(); await page.waitForFunction(() => window.AX?.state?.route, null, { timeout: 20000 });
     await page.evaluate((id) => { location.hash = `#reader/${id}`; }, dir); await page.waitForSelector('.book .blk', { timeout: 15000 });
-    return { app, page, gone: new Promise((r) => app.process().once('exit', r)) };
+    return { app, page, gone: new Promise((r) => proc.once('exit', r)) };
   };
-  const note = async (page, words) => {
-    await page.evaluate(() => { const el = [...document.querySelectorAll('.book .blk')].find((b) => b.textContent.length > 60), s = getSelection(), r = document.createRange(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); });
+  const note = async (page, words, nth = 0) => {
+    await page.evaluate((n) => { const el = [...document.querySelectorAll('.book .blk')].filter((b) => b.textContent.length > 60)[n], s = getSelection(), r = document.createRange(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); }, nth);
     await page.keyboard.press('n'); await page.waitForFunction(() => document.activeElement?.classList.contains('nt')); await page.keyboard.type(words);
   };
   const close = async (t) => { await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); let timer; const left = await Promise.race([t.gone.then(() => true), new Promise((r) => { timer = setTimeout(() => r(false), 15000); })]); clearTimeout(timer); ok(left, 'the app has closed'); };
   const saved = () => fs.readFileSync(path.join(archive, 'notes', `${dir}.jsonl`), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).note);
+  const copies = () => { try { return fs.readFileSync(path.join(root, 'user', 'recovery', 'drafts.json'), 'utf8'); } catch { return ''; } };
   let t = null;
   try {
     await runner.check('a note being written when the window closes is saved, once', async () => {
       t = await start(); await note(t.page, 'Written as the window closed'); await close(t); t = null;
-      equal(saved(), ['Written as the window closed']);
+      equal(saved(), ['Written as the window closed']); equal(/unsaved:-notes/.test(copies()), false, 'no copy of it is left, which would bring it back after you remove it');
     });
     await runner.check('and stands on its page when the app opens again', async () => {
       t = await start(); await t.page.waitForSelector('.book .nt >> text=Written as the window closed', { timeout: 10000 }); await close(t); t = null;
       equal(saved().length, 1, 'still one');
     });
-  } finally { if (t) await t.app.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    await runner.check('a note the archive would not take is there when the app opens again', async () => {
+      t = await start(); await t.page.route('**/api/annotations*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' })); await note(t.page, 'Refused at first', 1);
+      const copied = () => /"unsaved:-notes"[^}]*Refused at first/.test(copies());
+      await waitForCondition(copied, 'not copied while the window is open, so a crash would lose it', 8000); await close(t); t = null; equal(saved().length, 1, 'not in the archive');
+      t = await start(); await t.page.waitForSelector('.book .nt >> text=Refused at first', { timeout: 15000 }); await close(t); t = null; equal(saved().filter((n) => n === 'Refused at first').length, 1, 'kept, once');
+    });
+  } finally { if (t) await t.app.close().catch(() => {}); try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may hold a file of the closed browser for a while */ } }
 }
 process.exit(runner.finish() ? 1 : 0);

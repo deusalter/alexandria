@@ -55,14 +55,18 @@ kit.registerTheme({
       for (let y = top; y < top + H; y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
       const night = ctx.light === 'night';
       g.append(svg('path', { d, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1.6 * z, fill: 'none', opacity: .8 }));
-      (P.items.right || []).forEach((it, i) => {
+      const vine = x0, leaves = (into, notes, x0, top) => notes.forEach((it, i) => {
         if (it._top == null) return; const y = top + (it._top + 10) * z;
-        const reach = Math.min(14 * z, Math.max(6 * z, x0 - marginRight - 2 * z));
-        g.append(svg('path', { d: `M${x0},${y + 18 * z} Q${x0 - reach * .3},${y + 4 * z} ${x0 - reach},${y}`, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1 * z, fill: 'none' }));
-        if (pageR.width - x0 >= 12 * z) {
-          g.append(svg('ellipse', { cx: x0 + 7 * z, cy: y + 6 * z, rx: 7 * z, ry: 3.4 * z, fill: PIG[i % 5], opacity: .8, transform: `rotate(-28 ${x0 + 7 * z} ${y + 6 * z})` }));
+        const reach = Math.min(14 * z, Math.max(6 * z, vine - marginRight - 2 * z));
+        into.append(svg('path', { d: `M${x0},${y + 18 * z} Q${x0 - reach * .3},${y + 4 * z} ${x0 - reach},${y}`, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1 * z, fill: 'none' }));
+        if (pageR.width - vine >= 12 * z) {
+          into.append(svg('ellipse', { cx: x0 + 7 * z, cy: y + 6 * z, rx: 7 * z, ry: 3.4 * z, fill: PIG[(it.leaf ?? i) % 5], opacity: .8, transform: `rotate(-28 ${x0 + 7 * z} ${y + 6 * z})` }));
         }
       });
+      if (P.layer) { // the text runs under the vine: the leaves go with it, and each keeps its colour
+        const s = svg('svg', { class: 'm-leaves' }); P.layer.append(s); let n = 0;
+        P.onNotes = () => { const l = P.notes(); for (const it of l) it.leaf ??= n++; s.replaceChildren(); leaves(s, l, vine - (bodyR.left - pageR.left), 0); };
+      } else leaves(g, P.items.right || [], vine, top);
       // the crown at the head of the reading: one flower per reading of this book, kept clear of the window edge
       const n = 5;
       const cMax = pageR.width - 10 * z;

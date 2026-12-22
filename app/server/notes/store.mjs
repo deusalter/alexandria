@@ -5,6 +5,8 @@ import {
   safeResolve,
   ensureDir,
   atomicWriteFile,
+  contentRevision,
+  copyToTrash,
   readJsonIfExists,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
@@ -869,6 +871,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
     }
 
     const content = decoded.text;
+    const rev = contentRevision(rawBuf);
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && content.trim() === '';
     const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
     const lookup = getCachedLookup(archiveDir, db);
@@ -908,6 +911,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
       opening: parsed.opening || '',
       updated: new Date(mtimeMs).toISOString(),
       mtimeMs,
+      rev,
       size,
       words: parsed.words,
       isBinary: false,
@@ -969,6 +973,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
     }
 
     const content = decoded.text;
+    const rev = contentRevision(rawBuf);
     let canvas = null;
     if (kind === 'canvas') {
       try {
@@ -986,6 +991,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
       kind,
       title: stem || name,
       mtimeMs,
+      rev,
       size,
       words: (content.match(/\S+/g) || []).length,
       isBinary: false,
@@ -1110,11 +1116,20 @@ export async function saveNote(
   archiveDir,
   relPath,
   content,
-  { expectedMtimeMs = null, allowEncodingConversion = false } = {}
+  { expectedRev = null, expectedMtimeMs = null, allowEncodingConversion = false } = {}
 ) {
   const requestedPath = validateRelPath(relPath);
   if (typeof content !== 'string') {
     throw httpError(400, 'Note content must be a string.');
+  }
+  let checkRev = false;
+  let wantedRev = null;
+  if (expectedRev !== null && expectedRev !== undefined) {
+    if (typeof expectedRev !== 'string' || !expectedRev.trim()) {
+      throw httpError(400, 'expectedRev must be a non-empty string.');
+    }
+    checkRev = true;
+    wantedRev = expectedRev.trim();
   }
 
   return enqueueWrite(archiveDir, async () => {
@@ -1130,26 +1145,51 @@ export async function saveNote(
       throw httpError(404, 'Note not found.');
     }
 
+    const existingBuf = await fsp.readFile(absPath);
+    const existingDecoded = decodeStrictUtf8(existingBuf);
     // Refuse silent destructive overwrite of non-UTF-8 files (e.g. Latin-1 / Windows-1252)
-    if (!allowEncodingConversion) {
-      const existingBuf = await fsp.readFile(absPath);
-      if (!decodeStrictUtf8(existingBuf).ok) {
-        throw httpError(422, 'This file is not valid UTF-8 and cannot be saved without risking character loss.');
-      }
+    if (!allowEncodingConversion && !existingDecoded.ok) {
+      throw httpError(422, 'This file is not valid UTF-8 and cannot be saved without risking character loss.');
     }
 
     const prevDiskMs = Math.round(st.mtimeMs);
-    if (expectedMtimeMs !== null && expectedMtimeMs !== undefined) {
-      if (Math.abs(prevDiskMs - Number(expectedMtimeMs)) > 5) {
-        const err = httpError(409, 'This note changed on disk since you opened it.');
-        err.diskMtimeMs = prevDiskMs;
-        throw err;
+    const currentRev = contentRevision(existingBuf);
+    const makeConflict = () => {
+      const err = httpError(409, 'This note changed on disk since you opened it.');
+      err.conflict = true;
+      err.currentRev = currentRev;
+      err.currentContent = existingDecoded.ok ? existingDecoded.text : null;
+      err.diskMtimeMs = prevDiskMs;
+      return err;
+    };
+
+    if (checkRev) {
+      if (wantedRev !== currentRev) {
+        throw makeConflict();
       }
+    } else if (expectedMtimeMs !== null && expectedMtimeMs !== undefined) {
+      if (Math.abs(prevDiskMs - Number(expectedMtimeMs)) > 5) {
+        throw makeConflict();
+      }
+    }
+
+    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first.
+    const nextRev = contentRevision(content);
+    let trashBackupPath = null;
+    if (!checkRev && nextRev !== currentRev) {
+      trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
 
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
-    await atomicWriteFile(absPath, content, 'utf8');
+    try {
+      await atomicWriteFile(absPath, content, 'utf8');
+    } catch (writeErr) {
+      if (trashBackupPath) {
+        await fsp.unlink(trashBackupPath).catch(() => {});
+      }
+      throw writeErr;
+    }
 
     // Guarantee mtime advances strictly beyond prevDiskMs so concurrent saves with
     // the same expectedMtimeMs within the same millisecond always detect a conflict.

@@ -59,6 +59,7 @@ try {
     must(has('Garden/Seen.md'), 'the file lost its name');
   });
 
+  let releaseRestore = null;
   await runner.check('a folder is made on the first page, and renamed or thrown away with the last words in it', async () => {
     await at('');
     await page.click('.nc-make');
@@ -99,6 +100,11 @@ try {
     await page.click('.mind-menu >> text=Move to the trash');
     await page.waitForSelector('#toast >> text=Undo');
     must(!has('Garden/Barn 1.0'), 'the folder is still there');
+    await page.route('**/api/notes/trash/restore', async r => {
+      const res = await r.fetch();
+      await new Promise(s => { releaseRestore = s; });
+      await r.fulfill({ response: res }).catch(() => {});
+    });
     await page.click('#toast >> text=Undo');
     await waitForCondition(() => has('Garden/Barn 1.0/Tools.md'), 'it did not come back');
     must(read('Garden/Barn 1.0/Tools.md').includes('Spade. Fork. Rake.'), read('Garden/Barn 1.0/Tools.md'));
@@ -108,7 +114,16 @@ try {
     put('Garden/Hub.md', 'Short.\n');
     for (let i = 10; i < 25; i++) put(`Garden/Spoke ${i}.md`, `Number ${i} [[Hub]] and [[Seen|others]] [too](Seen.md).\n`);
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
-    await at('/n/Garden/Hub.md');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Garden/Hub.md`);
+    await waitForCondition(() => releaseRestore, 'restore response ready');
+    const done = page.waitForResponse(r => r.url().includes('/api/notes/trash/restore'));
+    releaseRestore();
+    releaseRestore = null;
+    await done;
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(r)));
+    await page.unroute('**/api/notes/trash/restore');
+    must(decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/n/Garden/Hub.md', 'late undo took the page away');
+    await page.reload();
     await page.click('.mg-more');
     await page.waitForFunction(() => document.querySelectorAll('.mg-from').length === 15);
     must((await page.textContent('.mg-from .mg-say')).trim() === 'Number 10 Hub and others too.', await page.textContent('.mg-from .mg-say'));
@@ -172,9 +187,23 @@ try {
     await page.keyboard.type('Orchard');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Orchard/Draft thought.md'), 'it was left without a name');
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Orchard');
     must(!has('Garden') && read('Orchard/Draft thought.md') === 'Draft thought', 'the old folder came back');
     await page.waitForTimeout(300);
     must(await page.evaluate(() => document.getElementById('toast').hidden || !/not found/.test(document.getElementById('toast').textContent)), 'it says something is missing');
+    // Trashing the folder of an unnamed note leaves it behind instead of keeping a stale editor open.
+    await row('.nc-top a, .nc-top button', 'New').click();
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Draft trash');
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory');
+    await page.click('#toast >> text=Undo');
+    await waitForCondition(() => has('Orchard/Draft trash.md'), 'trashed folder did not come back');
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Orchard');
+    fs.unlinkSync(path.join(root, 'Orchard', 'Draft trash.md'));
     fs.renameSync(path.join(root, 'Orchard'), path.join(root, 'Garden'));
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
   });

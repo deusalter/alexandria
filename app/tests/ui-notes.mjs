@@ -302,6 +302,13 @@ try {
         return c && c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data[0] < 40;
       }, n);
     await inked(1);
+    await inked(2); // the next one is ready before you come to it
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForFunction(() => {
+      const c = document.querySelector('.ns-page canvas');
+      return c && c.width >= Math.floor(c.parentElement.clientWidth) - 1;
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
     must((await page.locator('.ns-page').count()) === count, 'pages are missing');
     await page.locator('.ns-page').last().scrollIntoViewIfNeeded();
     await inked(count);

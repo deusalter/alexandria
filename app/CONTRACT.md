@@ -94,9 +94,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
 | `GET /api/trash` | | `{ items: [{ id, originalId, title, author, trashedAt, notesPreserved }] }` (newest first) |
 | `POST /api/trash/:id/restore` | | Moves book back into `books/` (reconnecting notes); `{ ok, work }` |
-| `POST /api/annotations` | `{ textId, block, start, end, quote, kind: 'mark'|'note', note?, key? }` | `{ annotation }`. `key` is any name the sender gives this one: sent again with the same key, the annotation already made is returned as it is, and no second one is made. |
-| `PATCH /api/annotations/:id` | `{ note?, kind? }` | `{ annotation }` |
-| `DELETE /api/annotations/:id` | | `{ ok }` |
+| `POST /api/annotations` | `{ textId, block, start, end, quote, kind: 'mark'|'note', note?, key? }` | `{ annotation }` (includes `rev` hash). `key` is any name the sender gives this one: sent again with the same key, the annotation already made is returned as it is, and no second one is made. |
+| `PATCH /api/annotations/:id` | `{ note?, kind?, rev? }` | `{ annotation }` (with new `rev`), or `409` `{ error, conflict: true, currentRev, annotation }` on stale `rev`; unconfirmed edits without `rev` back up the replaced line to `.trash/` first |
+| `DELETE /api/annotations/:id` | optional `?rev=<rev>` or `{ rev }` | `{ ok }`, or `409` `{ error, conflict: true, currentRev, annotation }` on stale `rev`; unconfirmed deletes without `rev` back up the removed line to `.trash/` first |
 | `POST /api/manuscripts` | `{ title, kind: 'novel'|'essay' }` | `{ manuscript }` |
 | `PATCH /api/manuscripts/:id` | `{ title?, byline?, targetWords?, dayTarget?, style?, beside? }` | `{ manuscript }` |
 | `GET /api/manuscripts/:id/draft` | | `{ manuscript, texts: { "<nn>": { text, rev } }, nextN, undo: { revs, state } or null }` |
@@ -129,9 +129,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` to that state and puts your theme on before the first paint |
 | `GET /api/notes/tree` | `?folder=&includeAttachments=true&sync=0` | One-level folder listing: `{ root, folder, allowAgents, trail, folders: [{ path, name, notes, folders, attachments, words, updated, allowAgents }], files, counts }` |
 | `GET /api/notes/list` | `?folder=&recursive=true&tag=&kind=&q=&sort=&limit=&offset=` | `{ total, limit, offset, notes: [{ id, path, folder, title, opening, words, updated, mtimeMs, allowAgents, match? }] }`; `q=` searches titles first then body words |
-| `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text or binary metadata, outgoing links with the `title` and `opening` of the note each leads to, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
+| `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text with `rev` SHA-256 content hash, or binary metadata, outgoing links with the `title` and `opening` of the note each leads to, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
 | `POST /api/notes/file` | `{ path?, folder?, title?, content? }` | `201 { note }`; calling with only `{ folder }` creates `Untitled.md` (or `Untitled 2.md` …) with `title: ""` |
-| `PUT /api/notes/file` | `{ path, content, expectedMtimeMs? }` | `{ note }` saved verbatim (`409` on mtime conflict, `422` on non-UTF-8 file) |
+| `PUT /api/notes/file` | `{ path, content, expectedRev?, expectedMtimeMs? }` | `{ note }` saved verbatim (`409` `{ error, conflict: true, currentRev, currentContent, diskMtimeMs }` on hash or mtime conflict, `422` on non-UTF-8 file; unconfirmed replacements without `expectedRev` copy the prior file to `.trash/` first) |
 | `DELETE /api/notes/file`, `POST /api/notes/trash` | `?path=` / `{ path }` | `{ trashed: { id, originalPath, trashRelPath, isDir, trashedAt } }` |
 | `GET /api/notes/trash`, `POST /api/notes/trash/restore` | `{ id, targetPath? }` | `{ items }` / `{ restored }` |
 | `POST /api/notes/folder`, `POST /api/notes/move` | `{ path }` / `{ from, to, updateLinks? }` | `{ folder, ref }` / `{ moved, updatedFiles, skippedFiles? }` |
@@ -186,12 +186,12 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 Real agents can arrange the interface and the five standalone WebGL graphs (`celestial`, `cloisonne`, `murmuration`, `pixelfield`, `planet`) within their documented vocabularies (`app/server/vocab/*.json`, checked by `app/server/vocab/validate.mjs`).
 
 - **Archive records:** `<archive>/arrangements/arr-<nn>.json` stores each arrangement request, agent, raw reply, validated directives (`do`), and any refused entries (`refused`). Named kept arrangements are stored under `<archive>/arrangements/kept/<id>.json` (deleted or replaced versions move to `<archive>/trash/arrangements/`).
-- **Page & library verbs (`passages.gather`, `thread.follow`, `page.fold`, `library.group`, `desk.set`):** validated against real archive references and verbatim quotes/offsets; advertised to agents in `POST /api/arrange` prompts (together with real archive reference context) when the client includes them in `state.supportedVerbs`.
+- **Page & library verbs (`passages.gather`, `thread.follow`, `page.fold`, `library.group`, `desk.set`):** validated against real archive references and verbatim quotes/offsets (`thread.follow` stops and `desk.set` `chapter` also accept book chapter `text` ids); advertised to agents in `POST /api/arrange` and conversation prompts (together with real archive reference context) when the client includes them in `state.supportedVerbs`.
 - **Endpoint:** `POST /api/arrange`
   - **Body:** `{ agent: 'claude'|'codex'|'antigravity', request, place, graph?: string|null, state?: object }`
   - **Answer:** `text/event-stream`: `progress { stage, message }`, then `done { id, say, do, refused, scope, graph, agent, ms }` or `error { message }`.
-  - Runs the chosen CLI read-only with a 120 s limit, parses JSON strictly (never `eval`), validates against the active vocabulary removing out-of-range or unknown items with reasons, and retries once with the error if JSON parsing fails or nothing survives validation.
-  - The interface (`app/ui/js/arrange.js`) routes appearance/layout/list/graph requests from Ask (`@`) to `/api/arrange` and applies the returned list through `window.alexandria.direct(...)` (as one `graph.direct` directive for a standalone graph), keeping changes signed, logged, one Step back from undone, and comparable with Hold (`U`).
+  - Runs the chosen CLI with isolated read-only archive MCP access and a 120 s limit, strips excluded `openText`/`lastOpen` items and logs outbound disclosure to `privacy/outbound.jsonl`, parses JSON strictly (never `eval`), validates against the active vocabulary removing out-of-range or unknown items with reasons, and retries once with the error if JSON parsing fails or nothing survives validation.
+  - The interface (`app/ui/js/arrange.js`, `app/ui/js/hand.js`) routes appearance/layout/list/graph requests from Ask (`@`) to `/api/arrange` (including `lastOpen` book/manuscript context when on Graph or Library), applies returned directives through `window.alexandria.direct(...)`, persists active shell and graph arrangements in `store` (`hand.state`) across reloads and `archive:changed` redraws, and keeps every batch signed, logged, one Step back from undone, and comparable with Hold (`U`).
 
 ## The real-archive knowledge graph
 
