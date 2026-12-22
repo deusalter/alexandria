@@ -156,7 +156,8 @@ export function mount(host, route, ctx) {
   // ---- opening it ----
   async function show(r) {
     const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null); let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null;
-    if (id && q) { const a = ctx.A.get(q); p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: 0 }; }
+    if (id && q) { const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q);   // a mark made just now is not in the index yet
+       p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: 0 }; }
     else if (id && st?.block) p = { textId: id, block: st.block, at: st.at || 0 };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = kept;
     p ||= { textId: id || book.chapters[0].id };

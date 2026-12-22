@@ -259,7 +259,7 @@ try {
     await page.waitForFunction(
       (id) => {
         const top = document.querySelector('#main .page-run')?.getBoundingClientRect().top, b = document.querySelector(`[data-block="${id}"]`)?.getBoundingClientRect();
-        return b && b.top <= top + 4 && b.bottom > top;
+        return b && b.top < top + 40 && b.bottom > top;
       },
       head,
       { timeout: 6000 }

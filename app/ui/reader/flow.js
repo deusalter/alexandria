@@ -153,11 +153,13 @@ export function makeFlow(scroller, o) {
   async function surround() {
     if (type.turned || !active) return;
     const id = active.id, next = near(id, 1), prev = near(id, -1);
-    if (next) { const P = await open(next); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { active.page.after(P.page); dress(P); settle(P); } }
+    if (next) { const P = await open(next); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { active.page.after(P.page); dress(P); settle(P); if (held && short > 1) shift(short); short = 0; } }
     if (prev) { const P = await open(prev); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { active.page.before(P.page); dress(P); settle(P); shift(P.page.offsetHeight); } }
     for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { if (P.page.isConnected && order.indexOf(pid) < order.indexOf(id)) shift(-P.page.offsetHeight); P.page.remove(); pages.delete(pid); }
   }
   // Pages added or taken away above do not move the reader. One is taken away after the shift, or the browser clamps it.
+  // Near the end of a chapter the page cannot go all the way until the next one stands below it: what is missing is made up then.
+  let short = 0;
   function shift(d) { scroller.scrollTop += d; still += d; }
   function setActive(P, again) {
     if (active === P) return; active = P;
@@ -192,7 +194,7 @@ export function makeFlow(scroller, o) {
   function reveal(P, range, { top = .28 } = {}) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.getClientRects?.()[0] || r;
     if (type.turned) { const c = P.col.getBoundingClientRect(); const from = rtl(P) ? c.right - first.right - P.col.scrollLeft : first.left - c.left + P.col.scrollLeft; sheet = clamp(Math.floor((from + 2) / stride()), 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); }
-    else scroller.scrollTop += first.top - scroller.getBoundingClientRect().top - geo.H * top;
+    else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; }
     if (P === active) know(); tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top } = {}) {
