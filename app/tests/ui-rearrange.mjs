@@ -332,6 +332,52 @@ try {
     must((await page.locator('.dk').count()) === 0, 'it was stepped back, and still lies there');
   });
 
+  await runner.check(
+    'a desk turns to its chapter, and a book that stood open beside the draft gives way to it and comes back',
+    async () => {
+      const id = (await post('/api/manuscripts', { title: 'Of Tolls', kind: 'essay' })).manuscript.id;
+      const rev = (await (await fetch(`${srv.baseUrl}/api/manuscripts/${id}/draft`, { headers: srv.headers })).json()).texts?.['01']?.rev;
+      const order = [
+        { n: 1, title: 'One' },
+        { n: 2, title: 'Two' },
+      ];
+      await send('PUT', `/api/manuscripts/${id}/draft`, {
+        base: rev ? { '01': rev } : {},
+        order,
+        texts: { '01': 'The first of them.', '02': 'The second.' },
+      });
+      const one = `#studio/${id}/01`,
+        two = `${id}/02`,
+        seen = what => page.locator(what).isVisible();
+      await at(one.slice(1));
+      await page.waitForSelector('.cm-content');
+      await page.waitForFunction(id => window.ALEXANDRIA.get(id), two);
+      await page.click('.read-foot >> text=Beside');
+      await page.click('.beside-choose >> text=Letters to a Tide');
+      await page.waitForSelector('.desk-beside [data-block]');
+      await page.focus('.cm-content');
+      const [r] = await direct('desk.set', { chapter: two, beside: [road.id] });
+      must(r.status === 'applied', r.why);
+      await is('#studio/' + two);
+      await page.waitForSelector('.dk-pile .leaf');
+      must((await seen('.dk')) && !(await seen('.desk-beside')), 'the book still stands before the desk');
+      must(await page.evaluate(() => !!document.activeElement.closest('.cm-content')), 'the caret was taken from your draft');
+      await page.evaluate(() => window.alexandria.stepBack());
+      await is(one);
+      await page.waitForSelector('.desk-beside [data-block]');
+      must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
+      // From elsewhere, too.
+      await page.evaluate(to => (location.hash = to), start);
+      await is(start);
+      await direct('desk.set', { chapter: two, beside: [road.id] });
+      await is('#studio/' + two);
+      await page.waitForSelector('.dk-pile .leaf');
+      must((await seen('.dk')) && !(await seen('.desk-beside')), 'the book still stands before the desk');
+      await page.evaluate(() => window.alexandria.stepBack());
+      await is(start);
+    },
+  );
+
   await runner.check('a chapter folded to its argument: the words are all there, and any of them opens', async () => {
     const text = book('The Salt Road').texts[0];
     await at('reader/' + text.id);

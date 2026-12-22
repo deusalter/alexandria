@@ -6,7 +6,7 @@ import { A, chapterOf, isChapter } from '../archive.js';
 import { bookName, workOf } from './things.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
-import { atDesk } from './desk.js';
+import { atDesk, book } from './desk.js';
 import { isNote } from './note-leaf.js';
 
 const real = ref => typeof ref === 'string' && !!hrefFor(ref) && (isNote(ref) || !!workOf(ref).id); // an address that opens, in a book you have or among your notes
@@ -27,7 +27,8 @@ const here = text => state.route.surface === 'reader' && state.route.arg === tex
 const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /* as: its name in hand.layout.laid. check: why it cannot be done, or null. said: in the list of what was done.
-   short: beside the signature, in at most six words. goes: where it is seen. in: whether you are there. */
+   short: beside the signature, in at most six words. goes: where it is seen. in: whether you are there.
+   way: what gives way to it (false), and comes back when it is stepped back (true); says whether anything did. */
 export const LAID = {
   'passages.gather': {
     as: 'gathered',
@@ -65,8 +66,9 @@ export const LAID = {
         : oneOf(p.beside, 1, 5, 'things'),
     said: p => `set your desk for “${A.get(p.chapter)?.title || bookName(p.chapter)}”`,
     short: p => `${n(p.beside.length, 'leaf').replace('leafs', 'leaves')} on your desk`,
-    goes: p => (atDesk(p) ? null : hrefFor(p.chapter)),
+    goes: p => (atDesk(p) && state.route.arg === p.chapter ? null : hrefFor(p.chapter)),
     in: atDesk,
+    way: book,
   },
   'library.group': {
     as: 'shelves',

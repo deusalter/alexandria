@@ -1,9 +1,10 @@
 /* Your desk as an agent set it (desk.set): the chapter you are writing, and beside it the leaves you need for it. It is
    put there after the place has drawn itself, like a path (path.js), so that no place has to know of it. A leaf of a
    book opens its book beside the draft, and gives its words to it as a quotation. hand.js calls it after every drawing. */
-import { agentName, chapterOf } from '../archive.js';
+import { A, agentName } from '../archive.js';
 import { h, md } from '../dom.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
 import { keepSettled, leaf, readFor, settleLeaf, wholeOf } from './join.js';
 import { chapterFor, passageOf, workOf } from './things.js';
 
@@ -21,6 +22,16 @@ let desk = null; // { el, key }: the one that lies there, kept while the page ar
 
 /** What the open manuscript can do for a leaf (places/studio.js): read its book beside the draft, quote it, take the caret back. */
 const draft = () => state.place?.desk || null;
+
+/** A new desk is seen at once: the book that stood open beside that draft gives way to it, and stands there again when the
+    desk is stepped back (yes). Says whether there was one. */
+export function book(p, yes) {
+  const id = whole(p.chapter),
+    key = 'beside.' + id;
+  if (A.typeOf(id) !== 'manuscript' || store.get(key, false) === yes) return false;
+  if (!(atDesk(p) && draft()?.stand(yes))) store.set(key, yes);
+  return true;
+}
 
 /** Lays the desk, or clears it. */
 export function lay(laid) {
@@ -86,17 +97,18 @@ function make({ chapter, beside, by }) {
       const p = passageOf({ ref }),
         l = leaf(p, 'r'),
         head = l.querySelector('a.lf-head'),
-        work = chapterOf(p.ref) && workOf(p.ref);
+        text = chapterFor(p.ref),
+        work = text && workOf(p.ref);
       l.classList.toggle('near', !!here && wholeOf(p.ref) === here && !!l.querySelector('.lf-chapter').textContent); // of what you are in: it goes by its chapter
       if (p.note) l.append(h('p', { class: 'ga-note mk-you', html: md(p.note) }));
       if (writing && work?.id && !p.yours) {
-        const place = { text: chapterOf(p.ref), block: p.ref, start: p.start, end: p.end };
+        const place = { text, block: p.ref === text ? null : p.ref, start: p.start, end: p.end };
         head?.addEventListener('click', e => {
           if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
           e.preventDefault();
           draft()?.readAt(work.id, place);
         });
-        const quote = () => draft()?.quote({ text: p.quote, work, textId: place.text, block: p.ref, start: p.start, end: p.end });
+        const quote = () => draft()?.quote({ text: p.quote, work, textId: text, block: place.block, start: p.start, end: p.end });
         l.append(h('div', { class: 'dk-acts' }, h('button', { type: 'button', class: 'mbt', onclick: quote }, 'Quote')));
       }
       l.addEventListener('focusin', () => raise(i));

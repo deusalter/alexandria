@@ -499,6 +499,7 @@ hand.direct = function (list) {
   const laid = hand.log.filter(x => x.batch === batchId && x.status === 'applied' && LAID[x.d.verb]).pop();
   const to = laid && LAID[laid.d.verb].goes(laid.d.params);
   if (to) laid.from = state.route.hash;
+  if (laid && LAID[laid.d.verb].way?.(laid.d.params, false)) laid.gave = true;
   const from = !to && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
   apply(derive(), { noRender: !!(to || from) });
   saveState();
@@ -507,8 +508,11 @@ hand.direct = function (list) {
   return results;
 };
 
-/** Where you were before the first of these took you to the page you are on, or nothing. */
-const whence = entries => entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
+/** What gave way to these comes back. Then where you were before the first of them took you to the page you are on, or nothing. */
+const whence = entries => {
+  entries.filter(e => e.gave).forEach(e => LAID[e.d.verb].way(e.d.params, true));
+  return entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
+};
 function stepBackEntries(entries) {
   entries.slice().reverse().forEach(e => {
     e.status = 'stepped-back';
