@@ -41,7 +41,8 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     const begun = () => { clearTimeout(waiting); waiting = setTimeout(() => { if (mine === turn) speak(); }, patience + words.length * 200 / u.rate); };
     u.onstart = () => { if (mine === turn) begun(); };
     u.onboundary = (e) => {
-      if (mine !== turn || (e.name && e.name !== 'word')) return; begun(); const i = e.charIndex - who.length, long = e.charLength || /^\S+/.exec(words.slice(e.charIndex))?.[0].length || 1; if (i < 0) return; const a0 = at[Math.min(i, at.length - 1)], b0 = at[Math.min(i + long, at.length) - 1] + 1, a = moved(a0, 1), b = moved(b0, -1); if (word && word.start === a) return;
+      if (mine !== turn || (e.name && e.name !== 'word')) return; begun(); const is = words.slice(e.charIndex, e.charIndex + (e.charLength || /^\S+/.exec(words.slice(e.charIndex))?.[0].length || 1)), core = /[\p{L}\p{N}](?:.*[\p{L}\p{N}])?/u.exec(is), i = e.charIndex - who.length + (core?.index || 0), long = (core?.[0] || is).length || 1; if (i < 0) return;   // the word, without the comma after it
+      const a0 = at[Math.min(i, at.length - 1)], b0 = at[Math.min(i + long, at.length) - 1] + 1, a = moved(a0, 1), b = moved(b0, -1); if (word && word.start === a) return;
       word = { start: a, end: Math.max(a + 1, b), said: its.slice(a0, Math.max(a0 + 1, b0)) }; from = a; tell('word');
     };
     u.onend = () => {

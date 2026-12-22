@@ -37,6 +37,10 @@ const checks = [
     await tap(p, 'Stop'); equal(await now(p), null, 'stopped'); equal([await marked(p), await marked(p, 'aloud'), (await foot(p))[0]], ['', '', ['Contents', 'Search', 'Listen']], 'as it was'); equal(await p.evaluate(() => document.activeElement.textContent), 'Listen', 'the keyboard is where it was');
     await p.keyboard.press('l'); await count(p, told + 1); ok(el.slice((end.word || end.sentence).start).startsWith((await said(p)).at(-1).text.slice(0, 12)), 'and goes on where you stopped');
   }),
+  () => check('the mark is on the word, without the comma or the quotes around it', async () => {
+    globalThis.window ||= {}; const marks = [], synth = { getVoices: () => [{ name: 'David', voiceURI: 'david', lang: 'en-US', localService: true }], speak(u) { setTimeout(() => { u.onstart(); for (const m of u.text.matchAll(/\S+/g)) { u.onboundary({ name: 'word', charIndex: m.index, charLength: m[0].length }); marks.push(text.slice(voice.now.word.start, voice.now.word.end)); } u.onend(); }, 1); }, cancel() {} }, text = '“Join hands,” he said, and don’t wait.', voice = makeVoice({ synth, Say: function (x) { this.text = x; }, store: { get() {}, set() {} } });
+    const over = new Promise((done) => { voice.hear(() => { if (!voice.now) done(); }); }); await voice.read({ key: 'x', lang: 'en', get: async () => ({ text }), next: async () => null }, 1); await over; equal(marks, ['Join', 'hands', 'he', 'said', 'and', 'don’t', 'wait'], 'words');
+  }),
   () => check('every language an imported book can have is known by its name, in the page too', async () => {
     const p = await open(), codes = Object.keys(LANG_MAP), other = await p.evaluate(async (map) => { const { base, languageOf } = await import('/ui/aloud/words.js'); return Object.entries(map).filter(([code, name]) => base(name) !== base(code) || languageOf(name) !== name).map(([code, name]) => [code, name, base(name), base(code), languageOf(name)]); }, LANG_MAP); ok(codes.length > 40, 'all of them'); equal(other, [], 'known');
   }),
