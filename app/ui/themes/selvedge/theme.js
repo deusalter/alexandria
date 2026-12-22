@@ -88,8 +88,27 @@ function ticket(name, px, room, measure) {
   return Math.min(room, ...words.slice(1).map((_, i) => Math.max(wide(words.slice(0, i + 1)), wide(words.slice(i + 1)))));
 }
 
+/** How a hank hangs, on a canvas 150 wide; hem is where it ends, 0 to 1 down the canvas. */
+function hangs(f, cssW, cssH, rodPx) {
+  const CH = 150 * cssH / cssW, rod = rodPx * CH / cssH, drop = f.months < 1.8 ? 0 : Math.min(20, 4 + f.months * .34), top = rod + drop, y0 = top + 12;
+  const half = 24 + 17 * Math.sqrt(Math.min(1, f.notes / 212)), L = (CH - 8 - y0) * (.46 + .54 * Math.sqrt(Math.max(0, Math.min(1, (f.pages - 48) / 900))));
+  return { rod, drop, top, half, y0, L, hem: Math.min(.98, (y0 + L * (f.cut ? .98 : 1) + 1) / CH) };
+}
+
+/** A hank is some four thousand threads. What takes no longer than a blink is painted at once, the rest a few in every frame. */
+const waiting = []; let spent = 0, turn = 0;
+function inTurn() {
+  turn = 0; spent = 0;
+  for (const from = performance.now(); waiting.length && performance.now() - from < 14;) { const { canvas, paint } = waiting.shift(); if (canvas.isConnected) paint(); }
+  if (waiting.length) turn = requestAnimationFrame(inTurn);
+}
+function paintSoon(canvas, paint) {
+  if (waiting.length || spent > 90) waiting.push({ canvas, paint }); else { const from = performance.now(); paint(); spent += performance.now() - from; }
+  turn ||= requestAnimationFrame(inTurn);
+}
+
 /** One hank of dyed silk, twisted as it is sold: longer for a longer book, fuller for more notes, with an ink tie at its
-    neck for each time you read it and a marigold one where you are. Returns where it ends, 0 to 1 down the canvas. */
+    neck for each time you read it and a marigold one where you are. */
 function paintHank(canvas, w, seed, cssW, cssH, rodPx, refTime, night) {
   const dpr = Math.min(2.5, Math.max(2, window.devicePixelRatio || 1)), c = canvas.getContext('2d'), CW = 150, CH = CW * cssH / cssW, cx = CW / 2;
   canvas.width = Math.max(1, Math.round(cssW * dpr)); canvas.height = Math.max(1, Math.round(cssH * dpr));
@@ -98,8 +117,7 @@ function paintHank(canvas, w, seed, cssW, cssH, rodPx, refTime, night) {
   const lift = night ? (f.col === 'ink' ? .24 : f.col === 'lapis' || f.col === 'violet' ? .1 : .03) : 0;
   const strand = (pts, tone, width, col = f.col) => { c.strokeStyle = tintRgb(col, clamp(tone + (col === 'ink' && col !== f.col ? (night ? .5 : 0) : lift))); c.lineWidth = width; c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); };
 
-  const rod = rodPx * CH / cssH, drop = f.months < 1.8 ? 0 : Math.min(20, 4 + f.months * .34), top = rod + drop;
-  const half = 24 + 17 * Math.sqrt(Math.min(1, f.notes / 212)), y0 = top + 12, L = (CH - 8 - y0) * (.46 + .54 * Math.sqrt(Math.max(0, Math.min(1, (f.pages - 48) / 900))));
+  const { rod, drop, top, half, y0, L } = hangs(f, cssW, cssH, rodPx);
   const turns = Math.max(2, Math.round(L / (half * 1.6))) + (f.twist ? 2 : 0), stop = f.cut ? .58 : 1;
   const wide = s => half * (.4 + .6 * soft(s / .2)) * (s > .84 && !f.cut ? Math.sqrt(1 - ((s - .84) / .185) ** 2) : 1);
 
@@ -125,7 +143,6 @@ function paintHank(canvas, w, seed, cssW, cssH, rodPx, refTime, night) {
     for (let y = -thick / 2; y <= thick / 2; y += 1.1) strand(line(at + y), tone + .2 * Math.cos(y / thick * 3), 1.3, col); };
   for (let i = 0; i < f.wraps; i++) tie(.03 + i * 6.5 / L, 'ink', 3.4, .02);
   if (f.tie != null && !f.cut) tie(.26 + .6 * f.tie, 'sun', 7, .42);
-  return Math.min(.98, (y0 + L * (f.cut ? .98 : 1) + 1) / CH);
 }
 
 // Build SVG catenary confidence curve (slack dashed + kink when low, taut continuous when high)
@@ -271,7 +288,7 @@ kit.registerTheme({
         draw(w, b, { u, night, measure, size: sizeOf, name: nameOf }) {
           const mine = kit.A.manuscripts.find(m => m.id === w.id), W = Math.round(b.w * .84), H = Math.round(b.h - 64 * u), name = nameOf(w), size = sizeOf(w), seed = [...w.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
           const silk = h('canvas', { class: 'sv-silk', style: { width: W + 'px', height: H + 'px' } }), out = [];
-          if (!w.offered) { const hem = paintHank(silk, mine ? { ...mine, mine: true } : w, seed, W, H, rod * u, now, night) * H; out.push(silk, h('i', { class: 'sv-plumb', style: { top: hem + 'px', height: Math.max(0, H - hem) + 'px' } })); }
+          if (!w.offered) { const of = mine ? { ...mine, mine: true } : w, hem = hangs(hankFacts(of, now), W, H, rod * u).hem * H; paintSoon(silk, () => paintHank(silk, of, seed, W, H, rod * u, now, night)); out.push(silk, h('i', { class: 'sv-plumb', style: { top: hem + 'px', height: Math.max(0, H - hem) + 'px' } })); }
           else out.push(h('i', { class: 'sv-empty' }));
           return [...out, h('span', { class: 'sv-title', style: { top: H + 4 * u + 'px', fontSize: size + 'px' } }, h('span', { style: { '--wide': ticket(name, size, b.w - 22 * u, measure) + 'px' } }, name))];
         },
