@@ -1,0 +1,375 @@
+/* Obsidian embeds (![[Note]], ![[Note#Heading]], ![[Note#^block]], ![[image|WxH]], ![[file.pdf#page=N]]).
+   Transcluded notes are read-only and never rewrite their source file. */
+import { on } from '../bus.js';
+import { h } from '../dom.js';
+import { ask, isNote, stem, toNote } from './folders.js';
+import { blocksOf, draw } from './markdown.js';
+import { pages } from './pdf.js';
+
+const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
+const PDF = /\.pdf$/i;
+const MAX_DEPTH = 4;
+const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
+const PDF_PAGE_RE = /^page=(\d+)$/i;
+const HEAD_RE = /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+
+const noteCache = new Map(); // resolvedPath -> Promise<note>
+const clearCache = () => noteCache.clear();
+on('notes:changed', clearCache);
+on('archive:changed', clearCache);
+
+function fetchEmbeddedNote(path) {
+  if (!noteCache.has(path)) {
+    const p = ask('/api/notes/file', { path })
+      .then(res => res?.note || null)
+      .catch(() => {
+        noteCache.delete(path);
+        return null;
+      });
+    noteCache.set(path, p);
+  }
+  return noteCache.get(path);
+}
+
+const rawUrl = p => '/api/notes/raw?path=' + encodeURIComponent(p);
+
+function normalizeHeading(s) {
+  return String(s || '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, '$1')
+    .replace(/[`*_~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** Extract the slice of Markdown belonging to a heading path (`Section` or `Parent#Child`). */
+export function extractHeadingSlice(src, headingQuery) {
+  const parts = String(headingQuery || '')
+    .split('#')
+    .map(normalizeHeading)
+    .filter(Boolean);
+  if (!parts.length) return null;
+
+  const blocks = blocksOf(src);
+  let startIdx = -1;
+  let startLevel = 0;
+  let depth = 0;
+
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.kind !== 'head') continue;
+    const text = src.slice(b.start, b.end).replace(/\r/g, '');
+    const m = HEAD_RE.exec(text);
+    if (!m) continue;
+    const level = m[1].length;
+    const title = normalizeHeading(m[2]);
+
+    if (parts.length === 1) {
+      if (title === parts[0]) {
+        startIdx = i;
+        startLevel = level;
+        break;
+      }
+    } else if (title === parts[depth]) {
+      depth++;
+      if (depth === parts.length) {
+        startIdx = i;
+        startLevel = level;
+        break;
+      }
+    } else if (depth > 0 && level <= startLevel) {
+      depth = title === parts[0] ? 1 : 0;
+    }
+    if (depth === 1 && !startLevel) startLevel = level;
+  }
+
+  if (startIdx < 0) return null;
+
+  let endIdx = blocks.length;
+  for (let i = startIdx + 1; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.kind !== 'head') continue;
+    const text = src.slice(b.start, b.end).replace(/\r/g, '');
+    const m = HEAD_RE.exec(text);
+    if (m && m[1].length <= startLevel) {
+      endIdx = i;
+      break;
+    }
+  }
+
+  // Skip the matched heading itself since `.md-embed-from` already carries the heading label
+  const bodyBlocks = blocks.slice(startIdx + 1, endIdx);
+  if (!bodyBlocks.length) return '';
+  return src.slice(bodyBlocks[0].start, bodyBlocks.at(-1).end);
+}
+
+/** Extract the exact block (or single list item) carrying Obsidian block ID `^id`. */
+export function extractBlockSlice(src, blockId) {
+  const target = String(blockId || '').replace(/^\^/, '').trim();
+  if (!target) return null;
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tailRe = new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`);
+  const standaloneRe = new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`);
+
+  const blocks = blocksOf(src);
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    const chunk = src.slice(b.start, b.end);
+    const lines = chunk.split(/\r?\n/);
+
+    // Standalone `^id` paragraph immediately after a block (e.g. table/callout/code) refers to that preceding block
+    if (lines.length === 1 && standaloneRe.test(lines[0]) && i > 0) {
+      return src.slice(blocks[i - 1].start, blocks[i - 1].end);
+    }
+
+    if (b.kind === 'list') {
+      const idx = lines.findIndex(l => tailRe.test(l));
+      if (idx >= 0) {
+        const baseIndent = (lines[idx].match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
+        const picked = [lines[idx]];
+        for (let k = idx + 1; k < lines.length; k++) {
+          if (!lines[k].trim()) break;
+          const ind = (lines[k].match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
+          if (ind > baseIndent) picked.push(lines[k]);
+          else break;
+        }
+        return picked.join('\n');
+      }
+    } else if (lines.some(l => tailRe.test(l))) {
+      return chunk;
+    }
+  }
+  return null;
+}
+
+/** Parse `Target#Subpath|AliasOrSize` into structured parts. */
+export function parseEmbedTarget(rawTarget, explicitAlt) {
+  const pipeIdx = String(rawTarget || '').indexOf('|');
+  const targetPart = (pipeIdx >= 0 ? rawTarget.slice(0, pipeIdx) : String(rawTarget || '')).trim();
+  const pipeSuffix = pipeIdx >= 0 ? rawTarget.slice(pipeIdx + 1).trim() : '';
+
+  const hashIdx = targetPart.indexOf('#');
+  const filePart = (hashIdx >= 0 ? targetPart.slice(0, hashIdx) : targetPart).trim();
+  const subpath = hashIdx >= 0 ? targetPart.slice(hashIdx + 1).trim() : '';
+
+  const sizeMatch = pipeSuffix ? SIZE_RE.exec(pipeSuffix) : null;
+  const width = sizeMatch ? parseInt(sizeMatch[1], 10) : null;
+  const height = sizeMatch && sizeMatch[2] ? parseInt(sizeMatch[2], 10) : null;
+  const alt = explicitAlt || (!sizeMatch && pipeSuffix ? pipeSuffix : '');
+
+  let heading = '';
+  let blockId = '';
+  let pdfPage = null;
+  if (subpath) {
+    if (subpath.startsWith('^')) blockId = subpath.slice(1).trim();
+    else {
+      const pm = PDF_PAGE_RE.exec(subpath);
+      if (pm) pdfPage = parseInt(pm[1], 10);
+      else heading = subpath;
+    }
+  }
+
+  return { raw: rawTarget, targetPart, filePart, subpath, heading, blockId, pdfPage, width, height, alt };
+}
+
+function makePicture(path, { alt = '', width = null, height = null } = {}) {
+  const attrs = { alt };
+  if (width) attrs.width = width;
+  if (height) attrs.height = height;
+  if (width && height) attrs.style = { width: width + 'px', height: height + 'px', objectFit: 'contain' };
+  const img = h('img', attrs);
+  window.__alexandriaLoadImage(img, rawUrl(path));
+  return img;
+}
+
+/** Render a block list read-only inside an embed container. */
+function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, skipLeadingTitle }) {
+  const cleanSrc = src.replace(/\r\n/g, '\n');
+  let blocks = blocksOf(cleanSrc).filter(b => b.kind !== 'front');
+  if (skipLeadingTitle && blocks[0]?.kind === 'head') {
+    const firstText = cleanSrc.slice(blocks[0].start, blocks[0].end);
+    const m = HEAD_RE.exec(firstText);
+    if (m && m[1].length === 1 && normalizeHeading(m[2]) === normalizeHeading(skipLeadingTitle)) {
+      blocks = blocks.slice(1);
+    }
+  }
+  if (!blocks.length) return [];
+
+  const found = new Map();
+  const plain = s => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  const named = t => plain(t).split('#')[0].replace(/^\.\//, '').replace(/\.md$/i, '');
+  for (const l of noteData?.outgoingLinks || []) found.set(named(l.target), l);
+
+  const innerCtx = {
+    ...baseCtx,
+    tick: () => {}, // read-only inside embeds: never rewrite the embedded note from here
+    link: (target, shown) => {
+      const l = found.get(named(target));
+      const resolvedPath = l?.resolvedPath;
+      if (resolvedPath) {
+        return h(
+          'a',
+          {
+            class: 'wl',
+            href: toNote(resolvedPath) + (target.includes('#') ? '?at=' + encodeURIComponent(target.split('#')[1]) : ''),
+          },
+          shown,
+        );
+      }
+      return h('span', { class: 'wl new' }, shown);
+    },
+    embed: (raw, alt) =>
+      renderEmbed(raw, alt, {
+        P,
+        currentPath: basePath,
+        embedsList: noteData?.embeds || [],
+        resolveLocal: t => found.get(named(t)),
+        baseCtx,
+        trail,
+      }),
+  };
+
+  return blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx));
+}
+
+/** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
+export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set() }) {
+  const parsed = parseEmbedTarget(rawTarget, explicitAlt);
+  const web = s => /^(https?|mailto):/i.test(s);
+  if (web(parsed.targetPart)) {
+    return h('a', { href: parsed.targetPart, target: '_blank', rel: 'noreferrer noopener' }, parsed.alt || parsed.targetPart);
+  }
+
+  // Resolve target path (including self-embeds like ![[#Heading]] or ![[#^block]])
+  let resolvedPath = null;
+  if (!parsed.filePart && parsed.subpath && currentPath) {
+    resolvedPath = currentPath;
+  } else {
+    const match =
+      (embedsList || []).find(
+        x =>
+          x.raw === '![[' + rawTarget + ']]' ||
+          x.target === parsed.filePart ||
+          x.target === parsed.targetPart,
+      ) ||
+      resolveLocal(parsed.filePart || parsed.targetPart) ||
+      null;
+    resolvedPath = match?.resolvedPath || null;
+  }
+
+  if (!resolvedPath) {
+    return h(
+      'span',
+      {
+        class: 'md-embed wl new',
+        'data-kind': 'missing',
+        'data-embed': rawTarget,
+        'data-alt': explicitAlt || null,
+      },
+      parsed.alt || parsed.targetPart,
+    );
+  }
+
+  // Image embed
+  if (PICTURE.test(resolvedPath)) {
+    return h(
+      'span',
+      { class: 'md-embed', 'data-kind': 'image' },
+      makePicture(resolvedPath, { alt: parsed.alt, width: parsed.width, height: parsed.height }),
+    );
+  }
+
+  // PDF embed (reuses existing lazy pdf.js viewer)
+  if (PDF.test(resolvedPath)) {
+    const title = parsed.alt || (parsed.pdfPage ? `${stem(resolvedPath)} · p. ${parsed.pdfPage}` : stem(resolvedPath));
+    const body = h('div', { class: 'md-embed-body' });
+    const wrap = h(
+      'div',
+      { class: 'md-embed', 'data-kind': 'pdf' },
+      h('a', { class: 'md-embed-from wl', href: toNote(resolvedPath) }, title),
+      body,
+    );
+    pages(P, rawUrl(resolvedPath), body, { onlyPage: parsed.pdfPage }).then(
+      el => el && wrap.isConnected && body.replaceChildren(el),
+      () => {},
+    );
+    return wrap;
+  }
+
+  // Markdown / text note embed (whole note, heading section, or block ID)
+  if (isNote(resolvedPath)) {
+    const kind = parsed.blockId ? 'block' : parsed.heading ? 'heading' : 'note';
+    const label = parsed.alt || (parsed.heading ? `${stem(resolvedPath)} › ${parsed.heading}` : stem(resolvedPath));
+    const href =
+      toNote(resolvedPath) +
+      (parsed.heading ? '?at=' + encodeURIComponent(parsed.heading) : parsed.blockId ? '?at=' + encodeURIComponent('^' + parsed.blockId) : '');
+    const cycleKey = `${resolvedPath.toLowerCase()}#${parsed.subpath.toLowerCase()}`;
+
+    // Guard against circular or overly deep embeds
+    if (trail.has(cycleKey) || trail.size >= MAX_DEPTH) {
+      return h(
+        'div',
+        { class: 'md-embed', 'data-kind': kind },
+        h('a', { class: 'md-embed-from wl', href }, label),
+      );
+    }
+
+    const nextTrail = new Set(trail);
+    if (currentPath) nextTrail.add(`${currentPath.toLowerCase()}#`);
+    nextTrail.add(cycleKey);
+
+    const body = h('div', { class: 'md-embed-body' });
+    const wrap = h(
+      'div',
+      { class: 'md-embed', 'data-kind': kind },
+      h('a', { class: 'md-embed-from wl', href }, label),
+      body,
+    );
+
+    fetchEmbeddedNote(resolvedPath).then(targetNote => {
+      if (!wrap.isConnected) return;
+      if (!targetNote || typeof targetNote.content !== 'string') {
+        wrap.dataset.kind = 'missing';
+        body.remove();
+        return;
+      }
+      let slice = targetNote.content;
+      if (parsed.heading) {
+        slice = extractHeadingSlice(targetNote.content, parsed.heading);
+      } else if (parsed.blockId) {
+        slice = extractBlockSlice(targetNote.content, parsed.blockId);
+      }
+      if (slice == null) {
+        wrap.dataset.kind = 'missing';
+        body.remove();
+        return;
+      }
+      const nodes = renderReadOnlyMarkdown(slice, {
+        basePath: resolvedPath,
+        noteData: targetNote,
+        P,
+        baseCtx,
+        trail: nextTrail,
+        skipLeadingTitle: kind === 'note' ? targetNote.title || stem(resolvedPath) : null,
+      });
+      if (nodes.length) body.replaceChildren(...nodes);
+      else body.remove();
+    });
+
+    return wrap;
+  }
+
+  // Other attachment types (audio, csv, canvas, etc.): clean link inside `.md-embed`
+  return h(
+    'span',
+    { class: 'md-embed', 'data-kind': 'file' },
+    h('a', { class: 'md-embed-from wl embed', href: toNote(resolvedPath) }, parsed.alt || stem(resolvedPath)),
+  );
+}
