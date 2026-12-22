@@ -18,8 +18,10 @@ Plain files a person or a coding agent can read without the app. Every write is 
 ```
 <archive>/
   books/<work-id>/source.epub        the file as imported
-  books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, note
-  books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind: 'p'|'h'|'verse'|'quote', text }], footnotes }
+  books/<work-id>/cover.<ext>        extracted cover image, when present
+  books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
+  books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, tags, collections, note
+  books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line
   manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
@@ -27,15 +29,22 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
   .alexandria/undo/<ms-id>.json           undo cache (not backed up); deleting it loses only the undo history
   .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted
+  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files append in natural order)
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
-  memory/agents/<agent>/*.jsonl      what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
-  privacy/exclusions.json            refs and scopes marked never to be sent to agents, plus explicit allow overrides
-  privacy/outbound.jsonl             append-only ledger of exact passages sent to agents (full text + sha256)
-  proposals/notes.jsonl              notes proposed by agents (never written into notes/)
-  summons/<id>.json                  each time an agent was asked: anchor, your prompt, the reply, the residue
-  trash/                             deleted agent memory, archived reader replies, deleted proposals
+  memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
+  memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
+  privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides
+  privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
+  proposals/notes.jsonl                notes proposed by agents (never written into notes/)
+  scholar/sources/<id>.json            bibliographic sources stored as readable CSL-JSON
+  scholar/files/<id>/<file>            attached files imported from Zotero exports
+  summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
+  trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar files (`trash/scholar/<category>/`)
   state.json                         interface state (theme, last place, reading positions)
-  .alexandria/index.db               rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
+  .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
+  .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
+  .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
+  .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
 ```
 
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
@@ -47,8 +56,20 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | Method and path | Body | Answer |
 | --- | --- | --- |
 | `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
-| `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Never cached. |
+| `GET /api/search` | | Full-text ranked search (`?q=&limit=60&offset=0&kind=&workId=&work=&manuscript=&author=&order=relevance\|reading`) across books (`passage`), notes (`note`), manuscripts (`manuscript`), memories and linked notes (`memory`), agent memory (`agent`), and agent replies (`answer`). Returns `{ query, total, tookMs, counts, hits }` with `snippet: [[text, isMatch], ...]`, exact `block`/`blockId`, and UTF-16 `start`/`end`. |
+| `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Pass `?mode=lean` to omit chapter `blocks`/`footnotes` (keeping chapter metadata including `chars` and `blockCount`) and load chapters on demand via `A.loadText(id)`. Never cached. |
+| `GET /api/corpus.json` | | JSON archive payload (`?mode=lean` by default, or `?mode=full`). Never cached. |
+| `GET /api/texts/:id` | | One chapter in full: metadata, `blocks`, `footnotes`, `annotations` on that chapter, and `prevId`/`nextId`. |
+| `GET /api/texts?ids=a,b` | | Batch fetch of up to 20 chapters (`{ texts: [...] }`) for neighbour prefetching. |
+| `GET /api/works/:id/texts` | | Ordered chapter list for a work (`{ workId, texts: [...] }`), without chapter text unless `?include=blocks`. |
 | `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
+| `GET /api/works/:id/cover` | | Cover image bytes for the work |
+| `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |
+| `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `format`, `rights`, `quotable`) | `{ work }` |
+| `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
+| `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
+| `GET /api/trash` | | `{ items: [{ id, originalId, title, author, trashedAt, notesPreserved }] }` (newest first) |
+| `POST /api/trash/:id/restore` | | Moves book back into `books/` (reconnecting notes); `{ ok, work }` |
 | `POST /api/annotations` | `{ textId, block, start, end, quote, kind: 'mark'|'note', note? }` | `{ annotation }` |
 | `PATCH /api/annotations/:id` | `{ note?, kind? }` | `{ annotation }` |
 | `DELETE /api/annotations/:id` | | `{ ok }` |
@@ -64,8 +85,20 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text, baseRevision?, expectedRevision? }` (Markdown) | `{ chapter, words, revision }` (or `409` `{ error, conflict: true, currentRevision, currentText }` on stale revision or destination collision) |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
 | `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
+| `GET /api/mcp/commands` | | `{ archiveDir, entrypoint, claude, codex, antigravity }`: one copyable CLI command (`command`) and `stdio` descriptor per coding agent to register Alexandria's read-only MCP server. |
 | `POST /api/summon` | `{ agent, prompt, anchor: { textId, block, quote } | null, place }` | `text/event-stream`: `delta { text }` repeated, then `done { summon }` or `error { message }`. The finished summon is saved under `summons/`. |
 | `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
+| `GET /api/notes/tree` | `?folder=&includeAttachments=true&sync=0` | One-level folder listing: `{ root, folder, allowAgents, trail, folders: [{ path, name, notes, folders, attachments, words, updated, allowAgents }], files, counts }` |
+| `GET /api/notes/list` | `?folder=&recursive=true&tag=&kind=&q=&sort=&limit=&offset=` | `{ total, limit, offset, notes: [{ id, path, folder, title, opening, words, updated, mtimeMs, allowAgents, match? }] }`; `q=` searches titles first then body words |
+| `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text or binary metadata, outgoing links, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
+| `POST /api/notes/file` | `{ path?, folder?, title?, content? }` | `201 { note }`; calling with only `{ folder }` creates `Untitled.md` (or `Untitled 2.md` …) with `title: ""` |
+| `PUT /api/notes/file` | `{ path, content, expectedMtimeMs? }` | `{ note }` saved verbatim (`409` on mtime conflict, `422` on non-UTF-8 file) |
+| `DELETE /api/notes/file`, `POST /api/notes/trash` | `?path=` / `{ path }` | `{ trashed: { id, originalPath, trashRelPath, isDir, trashedAt } }` |
+| `GET /api/notes/trash`, `POST /api/notes/trash/restore` | `{ id, targetPath? }` | `{ items }` / `{ restored }` |
+| `POST /api/notes/folder`, `POST /api/notes/move` | `{ path }` / `{ from, to, updateLinks? }` | `{ folder, ref }` / `{ moved, updatedFiles, skippedFiles? }` |
+| `GET /api/notes/backlinks`, `/links`, `/resolve`, `/tags`, `/tasks`, `/search` | query params | Sentence backlinks (`{ path, title, folder, text, start, end }`), outgoing links, resolution, tags, tasks, full-text search |
+| `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
+| `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
 
 ## Rules both sides keep
 
@@ -85,7 +118,7 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
   - **Body:** `{ agent: 'claude'|'codex'|'antigravity', request, place, graph?: string|null, state?: object }`
   - **Answer:** `text/event-stream`: `progress { stage, message }`, then `done { id, say, do, refused, scope, graph, agent, ms }` or `error { message }`.
   - Runs the chosen CLI read-only with a 120 s limit, parses JSON strictly (never `eval`), validates against the active vocabulary removing out-of-range or unknown items with reasons, and retries once with the error if JSON parsing fails or nothing survives validation.
-  - The interface (`app/ui/live/06-arrange.js`) routes appearance/layout/list/graph requests from Ask (`@`) to `/api/arrange` and applies the returned list through `window.alexandria.direct(...)` (as one `graph.direct` directive for a standalone graph), keeping changes signed, logged, one Step back from undone, and comparable with Hold (`U`).
+  - The interface (`app/ui/js/arrange.js`) routes appearance/layout/list/graph requests from Ask (`@`) to `/api/arrange` and applies the returned list through `window.alexandria.direct(...)` (as one `graph.direct` directive for a standalone graph), keeping changes signed, logged, one Step back from undone, and comparable with Hold (`U`).
 
 ## The real-archive knowledge graph
 
@@ -93,4 +126,11 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - Every node's `id` equals its `ref` and resolves via `ALEXANDRIA.get(id)`. Clusters are real groupings (one per work named with its short title, plus `Manuscripts` and `Your memory` when present); your notes pull the passages they touch closer together.
 - Cross-work textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters of different works, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); every cross-work edge stores its explanation on `edge.why`.
 - The five graph pages in `app/ui/graphs/` load `/api/corpus.js`.
-- In live mode (`app/ui/live/07-graph.js`), the Graph place offers only the real-archive WebGL graphs, pairs each theme with a WebGL default, refreshes cached graph iframes when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
+- The Graph place (`app/ui/js/places/graph.js`) offers the five graphs, opens the one its theme names until you choose another, draws it again when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
+
+## Archive MCP server (`app/server/mcp/server.mjs`)
+
+- Speaks MCP JSON-RPC 2.0 over stdio (`node app/server/mcp/server.mjs --archive <dir> --agent <claude|codex|antigravity>`).
+- Exposes seven tools: `search_archive`, `read_passage`, `list_notes`, `propose_note`, `list_own_memory`, `add_own_memory`, and `revise_own_memory`.
+- Strictly read-only towards your books, notes, manuscripts, and personal memory; enforces `privacy/exclusions.json`, records outbound reads to `privacy/outbound.jsonl`, and fences all returned archival material inside `<archive-material>` blocks.
+- `GET /api/mcp/commands` returns one copyable registration command each for Claude Code (`claude mcp add`), Codex (`codex mcp add`), and Antigravity (`agy mcp add`).

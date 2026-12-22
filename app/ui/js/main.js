@@ -1,0 +1,23 @@
+/* Alexandria's interface. The themes register themselves, in the order the menu shows them; then it starts. */
+import '../themes/mordant/theme.js';
+import '../themes/zwischenraum/theme.js';
+import '../themes/proof/theme.js';
+import '../themes/habitus/theme.js';
+import '../themes/engine/theme.js';
+import '../themes/legenda/theme.js';
+import '../themes/glossa/theme.js';
+import '../themes/fairsheet/theme.js';
+import '../themes/selvedge/theme.js';
+import '../themes/tacet/theme.js';
+import '../themes/lucubration/theme.js';
+import { start } from './shell.js';
+import { state } from './state.js';
+import { store } from './store.js';
+import { go, redraw } from './router.js';
+import { refresh } from './archive.js';
+import { setLight, toggleLight, userSetTheme } from './themes.js';
+
+// The desktop window (desktop/main.mjs) works the page through these. Nothing in the page itself uses them.
+window.AX = { state, store, go, render: redraw, setLight, toggleLight, userSetTheme, live: { refreshCorpus: () => refresh() } };
+
+start();

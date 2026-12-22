@@ -9,6 +9,8 @@ import {
   withArchiveIndex,
   closeArchiveIndex,
   closeAllArchiveIndexes,
+  beginArchiveMutation,
+  endArchiveMutation,
   notifyArchiveChanged,
 } from './index-db.mjs';
 
@@ -31,6 +33,8 @@ export {
   withArchiveIndex,
   closeArchiveIndex,
   closeAllArchiveIndexes,
+  beginArchiveMutation,
+  endArchiveMutation,
   notifyArchiveChanged,
 };
 

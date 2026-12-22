@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
-import { enqueueWrite } from '../writes.mjs';
+import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { listTrashedChapterRevs } from './trash.mjs';
 
 export const MAX_UNDO_BYTES = 4 * 1024 * 1024; // 4 MB
@@ -153,9 +153,7 @@ export function manuscriptVersionsTextDir(archiveDir, msId) {
  */
 export function withManuscriptLock(archiveDir, msId, fn) {
   assertManuscriptId(msId);
-  const resolved = path.resolve(archiveDir);
-  const normalized = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  return enqueueWrite(`${normalized}::manuscript::${msId}`, fn);
+  return enqueueWrite(archiveQueueKey(archiveDir, `manuscript::${msId}`), fn);
 }
 
 export async function listDirSafe(dirPath) {

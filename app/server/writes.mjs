@@ -51,7 +51,7 @@ export function enqueueWrite(key, fn) {
   return run;
 }
 
-function archiveQueueKey(archiveDir, scope) {
+export function archiveQueueKey(archiveDir, scope) {
   const resolved = path.resolve(archiveDir);
   return `${resolved.toLowerCase()}::${String(scope).toLowerCase()}`;
 }

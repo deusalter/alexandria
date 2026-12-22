@@ -1,0 +1,746 @@
+#!/usr/bin/env node
+// Tests for Word (.docx), Markdown, and passage citation exporters.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { XMLValidator, XMLParser } from 'fast-xml-parser';
+
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
+import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { exportManuscriptMarkdown, formatPassageCitation } from '../server/export/markdown.mjs';
+import { parseMarkdown, smartenText } from '../server/export/markdown-ast.mjs';
+import { getExportOptions } from '../server/export/options.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.message ? err.message.replace(/\s+/g, ' ').trim() : String(err);
+    console.log(`FAIL ${name} — ${msg}`);
+  }
+}
+
+function validateDocxPackage(buffer) {
+  const zip = new AdmZip(buffer);
+  const entries = zip.getEntries();
+  const byName = new Map(entries.map((e) => [e.entryName, e]));
+
+  const required = [
+    '[Content_Types].xml',
+    '_rels/.rels',
+    'word/document.xml',
+    'word/_rels/document.xml.rels',
+    'word/styles.xml',
+    'word/numbering.xml',
+    'word/settings.xml',
+    'word/fontTable.xml',
+    'word/footnotes.xml',
+    'word/header1.xml',
+    'word/footer1.xml',
+    'docProps/core.xml',
+    'docProps/app.xml',
+  ];
+
+  for (const name of required) {
+    assert.ok(byName.has(name), `Missing required OOXML part: ${name}`);
+  }
+
+  const xmlText = new Map();
+  for (const entry of entries) {
+    if (entry.entryName.endsWith('.xml') || entry.entryName.endsWith('.rels')) {
+      const text = entry.getData().toString('utf8');
+      const valid = XMLValidator.validate(text);
+      assert.equal(valid, true, `Invalid XML in ${entry.entryName}: ${JSON.stringify(valid)}`);
+      xmlText.set(entry.entryName, text);
+    }
+  }
+
+  const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' });
+
+  // Verify every non-external relationship target in _rels/.rels and word/_rels/document.xml.rels exists.
+  const verifyRels = (relsPath, baseDir) => {
+    const parsed = parser.parse(xmlText.get(relsPath));
+    const list = parsed?.Relationships?.Relationship;
+    const rels = Array.isArray(list) ? list : list ? [list] : [];
+    const ids = new Set();
+    for (const rel of rels) {
+      const id = rel['@_Id'];
+      assert.ok(id && !ids.has(id), `Duplicate or missing relationship id ${id} in ${relsPath}`);
+      ids.add(id);
+      if (rel['@_TargetMode'] !== 'External') {
+        const target = path.posix.normalize(path.posix.join(baseDir, rel['@_Target']));
+        assert.ok(byName.has(target), `Missing relationship target ${target} referenced by ${relsPath}`);
+      }
+    }
+    return ids;
+  };
+
+  verifyRels('_rels/.rels', '');
+  const docRelIds = verifyRels('word/_rels/document.xml.rels', 'word');
+  const fnRelIds = byName.has('word/_rels/footnotes.xml.rels')
+    ? verifyRels('word/_rels/footnotes.xml.rels', 'word')
+    : new Set();
+
+  // Verify every hyperlink r:id in document.xml exists in document.xml.rels.
+  const docXml = xmlText.get('word/document.xml');
+  for (const m of docXml.matchAll(/<w:hyperlink[^>]+r:id="([^"]+)"/g)) {
+    assert.ok(docRelIds.has(m[1]), `document.xml references missing hyperlink rel ${m[1]}`);
+  }
+
+  // Verify every hyperlink r:id in footnotes.xml exists in footnotes.xml.rels.
+  const fnXml = xmlText.get('word/footnotes.xml');
+  for (const m of fnXml.matchAll(/<w:hyperlink[^>]+r:id="([^"]+)"/g)) {
+    assert.ok(fnRelIds.has(m[1]), `footnotes.xml references missing hyperlink rel ${m[1]}`);
+  }
+
+  // Verify every footnoteReference id in document.xml exists in footnotes.xml, and separators -1 & 0 exist.
+  assert.ok(fnXml.includes('w:type="separator" w:id="-1"'), 'Missing footnote separator id="-1"');
+  assert.ok(fnXml.includes('w:type="continuationSeparator" w:id="0"'), 'Missing footnote continuationSeparator id="0"');
+  const fnIds = new Set([...fnXml.matchAll(/<w:footnote\b[^>]*w:id="([^"]+)"/g)].map((m) => m[1]));
+  const docFnRefs = [...docXml.matchAll(/<w:footnoteReference\b[^>]*w:id="([^"]+)"/g)].map((m) => m[1]);
+  for (const id of docFnRefs) {
+    assert.ok(fnIds.has(id), `document.xml references missing footnote id="${id}"`);
+  }
+
+  return { zip, xmlText, docFnRefs, fnIds };
+}
+
+const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-export-docx-'));
+
+try {
+  await ensureArchiveLayout(tmpDir);
+
+  // Seed a book and a CSL source so citation resolution & passage citation can be tested end-to-end.
+  const bookDir = safeResolve(tmpDir, 'books', 'w-moby-dick');
+  await atomicWriteJson(safeResolve(bookDir, 'meta.json'), {
+    id: 'w-moby-dick',
+    title: 'Moby-Dick',
+    author: 'Herman Melville',
+    year: 1851,
+    language: 'English',
+  });
+  await atomicWriteJson(safeResolve(bookDir, 'text', '042.json'), {
+    id: 't-moby-dick-42',
+    n: 42,
+    title: 'The Whiteness of the Whale',
+    blocks: [
+      {
+        id: 't-moby-dick-42:1',
+        n: 1,
+        kind: 'p',
+        text: 'What the white whale was to Ahab, has been hinted; what, at times, he was to me, as yet remains unsaid.',
+      },
+    ],
+  });
+
+  await atomicWriteJson(safeResolve(tmpDir, 'scholar', 'sources', 'plato.json'), {
+    id: 'plato-phaedrus',
+    type: 'book',
+    title: 'Phaedrus',
+    author: [{ literal: 'Plato' }],
+    translator: [{ given: 'Robin', family: 'Waterfield' }],
+    publisher: 'Oxford University Press',
+    issued: { 'date-parts': [[2002]] },
+  });
+
+  // 1. Novel manuscript
+  const { manuscript: novel } = await createManuscript(tmpDir, { title: 'The Salt Bench', kind: 'novel' });
+  const ch1Text = [
+    '"The brass benchmark sat four feet above the high-water line," she said -- and checked her watch...',
+    '',
+    'Nobody in the harbour remembered when it was cut, though *everyone* knew the salt would reach it before **winter**.',
+    '',
+    '***',
+    '',
+    'By noon the mist lifted across the firth. A single gull rested on the granite coping & watched the surveyor pack his rod.',
+  ].join('\n');
+  const ch2Text = [
+    'In the second chapter, the tide chart showed a blank bay.',
+    '',
+    '#',
+    '',
+    'Later that evening she wrote down the height: 4.18 m < 5.00 m.',
+  ].join('\n');
+
+  await saveManuscriptChapter(tmpDir, novel.id, 1, { title: 'Benchmarks', text: ch1Text });
+  await saveManuscriptChapter(tmpDir, novel.id, 2, { title: 'White Paper', text: ch2Text });
+
+  // 2. Essay manuscript with headings, blockquotes, lists, verse, real footnotes, citations, hyperlinks, and ax-quote comment
+  const { manuscript: essay } = await createManuscript(tmpDir, { title: 'Notes on Doubtful Reefs', kind: 'essay' });
+  const essayText = [
+    '## I. The Blank on the Chart',
+    '',
+    'Hydrographers once wrote *ED* beside an unconfirmed shoal.[^1] As Plato argued about writing and memory, the mark can stand in for recollection [@plato-phaedrus, 274b].',
+    '',
+    '<!-- ax-quote id="q-001" work="w-moby-dick" text="t-moby-dick-42" block="t-moby-dick-42:1" -->',
+    '> What the white whale was to Ahab, has been hinted; what, at times, he was to me, as yet remains unsaid.',
+    '',
+    '### Three Habits of Survey',
+    '',
+    '- Sound twice in slack water.',
+    '- Date every pencil erasure.',
+    '- Keep the [Admiralty catalogue](https://example.org/charts?a=1&b=2) beside the log.',
+    '',
+    '| Salt on the brass,',
+    '| Fog on the sound.',
+    '',
+    '[^1]: Existence Doubtful — see [Hydrographic notes](https://example.org/notes?x=1&y=2) and Melville [@w-moby-dick, ch. 42].',
+  ].join('\n');
+  await saveManuscriptChapter(tmpDir, essay.id, 1, { title: 'Doubtful Reefs', text: essayText });
+
+  // 3. Empty manuscript
+  const { manuscript: emptyMs } = await createManuscript(tmpDir, { title: 'Empty Draft', kind: 'novel' });
+
+  await check('export options catalog lists implemented formats and accurate defaults', async () => {
+    const opts = getExportOptions();
+    const ids = opts.formats.map((f) => f.id);
+    assert.ok(ids.includes('docx') && ids.includes('markdown'), `Expected docx and markdown in ${ids.join(', ')}`);
+    const docxOpts = opts.formats.find((f) => f.id === 'docx').options;
+    const titlePageOpt = docxOpts.find((o) => o.id === 'includeTitlePage');
+    assert.equal(titlePageOpt.default, 'auto');
+    assert.ok(opts.citationStyles.length >= 4);
+  });
+
+  await check('smartenText and inline smart typography handle quotes, em-dashes, en-dashes, and scene breaks', async () => {
+    const res = smartenText(`"Wait--" he said, 1914--1918, 'tis '90s weather --- truly...`);
+    assert.ok(res.includes('\u201CWait\u2014\u201D'), `Expected em-dash in: ${res}`);
+    assert.ok(res.includes('1914\u20131918'), `Expected en-dash for numeric range in: ${res}`);
+    assert.ok(res.includes('\u2019tis \u201990s'), `Got: ${res}`);
+    assert.ok(res.includes('\u2026'), `Missing ellipsis in: ${res}`);
+
+    const parsed = parseMarkdown('"*Wait*," she whispered, and `"not code"`.', { smartTypography: true });
+    const inlines = parsed.blocks[0].inlines;
+    assert.equal(inlines[0].text, '\u201C');
+    assert.equal(inlines[1].type, 'em');
+    assert.equal(inlines[1].children[0].text, 'Wait');
+    assert.ok(inlines[2].text.startsWith(',\u201D'));
+    const codeNode = inlines.find((n) => n.type === 'code');
+    assert.equal(codeNode.text, '"not code"');
+
+    // `---` directly after a paragraph is a scene break, not a heading
+    const scene = parseMarkdown('End of the scene.\n---\nNext scene.');
+    assert.deepEqual(scene.blocks.map((b) => b.type), ['paragraph', 'sceneBreak', 'paragraph']);
+  });
+
+  await check('parseMarkdown handles footnotes, citations, blockquotes, lists, verse, and strips ax-quote comments', async () => {
+    const parsed = parseMarkdown(essayText, { smartTypography: true });
+    assert.equal(parsed.footnotes.size, 1);
+    assert.ok(parsed.footnotes.has('1'));
+    const types = parsed.blocks.map((b) => b.type);
+    assert.ok(types.includes('heading'));
+    assert.ok(types.includes('blockquote'));
+    assert.ok(types.includes('list'));
+    assert.ok(types.includes('verse'));
+    const serialized = JSON.stringify(parsed.blocks);
+    assert.ok(!serialized.includes('ax-quote'), 'ax-quote HTML comment leaked into AST');
+  });
+
+  await check('Word (.docx) standard manuscript format has valid OOXML, title page, running head, scene breaks, and THE END', async () => {
+    const result = await exportManuscriptDocx(tmpDir, novel.id, {
+      preset: 'manuscript',
+      author: 'Clara Fenwick',
+      authorAddress: '14 Shore Street\nLeith, Edinburgh',
+      font: 'Courier Prime',
+    });
+
+    assert.equal(result.preset, 'manuscript');
+    assert.equal(result.filename, 'the-salt-bench.docx');
+    assert.equal(result.chapterCount, 2);
+    assert.ok(result.buffer.length > 1000);
+
+    const { xmlText } = validateDocxPackage(result.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const hdrXml = xmlText.get('word/header1.xml');
+    const stylesXml = xmlText.get('word/styles.xml');
+
+    assert.ok(docXml.includes('THE SALT BENCH'), 'Missing title on title page');
+    assert.ok(docXml.includes('Clara Fenwick'), 'Missing author on title page');
+    assert.ok(docXml.includes('14 Shore Street'), 'Missing address on title page');
+    assert.ok(docXml.includes('words'), 'Missing word count on title page');
+    assert.ok(docXml.includes('<w:pStyle w:val="SceneBreak"/>'), 'Missing SceneBreak style');
+    assert.ok(docXml.includes('<w:t xml:space="preserve">#</w:t>'), 'Missing # scene break');
+    assert.ok(docXml.includes('THE END'), 'Missing THE END mark');
+    assert.ok(docXml.includes('<w:pgNumType w:start="1"/>'), 'Body section must restart page numbering at 1 after title page');
+    assert.ok(docXml.includes('&amp;') && docXml.includes('&lt;'), 'XML special chars must be escaped');
+    assert.ok(hdrXml.includes('FENWICK / THE SALT BENCH / '), `Unexpected running head: ${hdrXml}`);
+    assert.ok(hdrXml.includes(' PAGE '), 'Missing PAGE field in running head');
+    assert.ok(stylesXml.includes('w:line="480"'), 'Standard manuscript must be double spaced');
+    assert.ok(stylesXml.includes('Courier Prime'), 'Selected font missing from styles.xml');
+  });
+
+  await check('Word (.docx) essay format has Heading styles, Quote style, real footnotes, footnote hyperlinks, and Bibliography', async () => {
+    const result = await exportManuscriptDocx(tmpDir, essay.id, {
+      preset: 'essay',
+      author: 'Clara Fenwick',
+      citationStyle: 'chicago-note-bibliography',
+    });
+
+    assert.equal(result.preset, 'essay');
+    assert.ok(result.footnoteCount >= 2, `Expected >=2 footnotes (user note + Chicago citation), got ${result.footnoteCount}`);
+
+    const { xmlText, docFnRefs } = validateDocxPackage(result.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const fnXml = xmlText.get('word/footnotes.xml');
+    const fnRelsXml = xmlText.get('word/_rels/footnotes.xml.rels');
+
+    assert.equal(docFnRefs.length, result.footnoteCount);
+    assert.ok(docXml.includes('<w:pStyle w:val="Heading2"/>'), 'Missing Heading2 style');
+    assert.ok(docXml.includes('<w:pStyle w:val="Heading3"/>'), 'Missing Heading3 style');
+    assert.ok(docXml.includes('<w:pStyle w:val="Quote"/>'), 'Missing Quote style for blockquote');
+    assert.ok(docXml.includes('<w:pStyle w:val="Verse"/>'), 'Missing Verse style');
+    assert.ok(docXml.includes('<w:pStyle w:val="Bibliography"/>'), 'Missing Bibliography section');
+    assert.ok(docXml.includes('Phaedrus'), 'Missing cited work in Bibliography');
+    assert.ok(!docXml.includes('ax-quote'), 'HTML quote anchor comment leaked into Word document');
+    assert.ok(fnXml.includes('Existence Doubtful'), 'Missing footnote body in word/footnotes.xml');
+    assert.ok(fnXml.includes('Plato'), 'Missing Chicago citation footnote in word/footnotes.xml');
+    assert.ok(fnRelsXml && fnRelsXml.includes('https://example.org/notes?x=1&amp;y=2'), 'Footnote hyperlink must live in word/_rels/footnotes.xml.rels');
+  });
+
+  await check('Word (.docx) handles empty manuscript without error and produces valid OOXML', async () => {
+    const result = await exportManuscriptDocx(tmpDir, emptyMs.id);
+    assert.equal(result.chapterCount, 0);
+    validateDocxPackage(result.buffer);
+  });
+
+  await check('Word (.docx) rejects path traversal manuscript id', async () => {
+    await assert.rejects(
+      () => exportManuscriptDocx(tmpDir, '../books/w-moby-dick'),
+      (err) => err && err.statusCode === 400
+    );
+  });
+
+  await check('Markdown export preserves prose verbatim in single and chapters-zip layouts', async () => {
+    const single = await exportManuscriptMarkdown(tmpDir, novel.id, { author: 'Clara Fenwick' });
+    assert.equal(single.filename, 'the-salt-bench.md');
+    assert.ok(single.content.includes('title: The Salt Bench'));
+    assert.ok(single.content.includes('author: Clara Fenwick'));
+    // Verbatim check: straight quotes & double hyphens in source prose must NOT be altered in Markdown export.
+    assert.ok(single.content.includes('"The brass benchmark sat four feet above the high-water line," she said -- and checked her watch...'));
+    assert.ok(single.content.includes('4.18 m < 5.00 m.'));
+
+    const bundled = await exportManuscriptMarkdown(tmpDir, novel.id, { layout: 'chapters' });
+    assert.equal(bundled.filename, 'the-salt-bench-markdown.zip');
+    const zip = new AdmZip(bundled.buffer);
+    const names = zip.getEntries().map((e) => e.entryName);
+    assert.ok(names.includes('the-salt-bench/README.md'));
+    assert.ok(names.some((n) => n.endsWith('01-benchmarks.md')));
+    assert.ok(names.some((n) => n.endsWith('02-white-paper.md')));
+
+    // Confirm source file on disk was never modified.
+    const onDisk = await fs.readFile(safeResolve(tmpDir, 'manuscripts', novel.id, '01-benchmarks.md'), 'utf8');
+    assert.equal(onDisk, ch1Text);
+  });
+
+  await check('Passage citation resolves book/chapter/block from archive in Chicago, MLA, APA, and Plain styles', async () => {
+    const chi = await formatPassageCitation(tmpDir, {
+      workId: 'w-moby-dick',
+      textId: 't-moby-dick-42',
+      blockId: 't-moby-dick-42:1',
+      style: 'chicago',
+    });
+    assert.ok(chi.quote.startsWith('What the white whale was to Ahab'));
+    assert.ok(chi.citation.includes('Herman Melville'));
+    assert.ok(chi.citation.includes('Moby-Dick (1851)'));
+    assert.ok(chi.citation.includes('The Whiteness of the Whale'));
+    assert.ok(chi.citation.includes('\u00B61'));
+    assert.ok(chi.markdown.startsWith('> What the white whale'));
+    assert.ok(chi.markdown.includes('*Moby-Dick*'));
+    assert.ok(chi.html.includes('data-work="w-moby-dick"') && chi.html.includes('<em>Moby-Dick</em>'));
+    assert.equal(chi.citeTag, '[@moby-dick, \u00B61]');
+
+    const mla = await formatPassageCitation(tmpDir, {
+      workId: 'w-moby-dick',
+      textId: 't-moby-dick-42',
+      blockId: 't-moby-dick-42:1',
+      style: 'mla',
+    });
+    assert.equal(mla.citation, '(Melville \u00B61)');
+
+    const apa = await formatPassageCitation(tmpDir, {
+      workId: 'w-moby-dick',
+      textId: 't-moby-dick-42',
+      blockId: 't-moby-dick-42:1',
+      style: 'apa',
+    });
+    assert.equal(apa.citation, '(Melville, 1851, \u00B61)');
+  });
+
+  await check('ordinary prose with emails, unknown @ brackets, C# headings, parenthesized URLs, and complex footnotes stays intact', async () => {
+    const { manuscript: tricky } = await createManuscript(tmpDir, { title: 'Edge Cases', kind: 'essay' });
+    const trickyBody = [
+      '## Learning C#',
+      '',
+      '## The key of F#',
+      '',
+      'Write to me at [bob@example.com] or [ask @alice about this].',
+      '',
+      'See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)) now.',
+      '',
+      'Claim.[^a] Second claim.[^b]',
+      '',
+      '[^a]: First.',
+      '',
+      '    - second item',
+      '    - third item',
+      '',
+      '    > quoted evidence',
+      '    > more',
+      '',
+      '    Closing words.',
+      '',
+      '[^b]: > Para one.',
+      '    >',
+      '    > Para two.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, tricky.id, 1, { title: 'One', text: trickyBody });
+    await saveManuscriptChapter(tmpDir, tricky.id, 2, {
+      title: 'Two',
+      text: 'Another claim.[^a]\n\n[^a]: Chapter two note.',
+    });
+
+    const docx = await exportManuscriptDocx(tmpDir, tricky.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+    const fnXml = xmlText.get('word/footnotes.xml');
+
+    assert.ok(docXml.includes('Learning C#'), 'Heading ending in # lost its #');
+    assert.ok(docXml.includes('The key of F#'), 'Heading ending in # lost its #');
+    assert.ok(docXml.includes('[bob@example.com]'), 'Bracketed email was altered');
+    assert.ok(docXml.includes('[ask @alice about this]'), 'Unknown bracketed @ text was altered');
+    assert.ok(docRels.includes('https://en.wikipedia.org/wiki/Mercury_(planet)'), 'Parenthesized URL was truncated');
+    assert.ok(!docXml.includes('Mercury) now'), 'Stray closing paren left in prose');
+    assert.equal(docx.footnoteCount, 3, `Expected 3 real footnotes, got ${docx.footnoteCount}`);
+    assert.ok(fnXml.includes('second item') && fnXml.includes('third item'), 'List items inside footnote were dropped');
+    assert.ok(fnXml.includes('quoted evidence') && fnXml.includes('Closing words.'), 'Quote/closing inside footnote dropped');
+    assert.ok(fnXml.includes('Para one.') && fnXml.includes('Para two.'), 'Second paragraph of footnote quote was dropped');
+
+    // Single-file Markdown must scope colliding footnote labels across chapters
+    const md = await exportManuscriptMarkdown(tmpDir, tricky.id);
+    assert.ok(md.content.includes('[^a]: First.'), 'Chapter 1 footnote missing');
+    assert.ok(md.content.includes('[^ch2-a]: Chapter two note.'), 'Chapter 2 colliding footnote was not scoped');
+    assert.ok(md.content.includes('Another claim.[^ch2-a]'), 'Chapter 2 colliding footnote ref was not scoped');
+
+    // includeFootnotes: false must omit footnotes
+    const mdNoFn = await exportManuscriptMarkdown(tmpDir, tricky.id, { includeFootnotes: false });
+    assert.ok(!mdNoFn.content.includes('[^a]'), 'Footnote ref remained when includeFootnotes: false');
+    assert.ok(!mdNoFn.content.includes('Chapter two note.'), 'Footnote definition remained when includeFootnotes: false');
+  });
+
+  await check('formatPassageCitation resolves from blockId alone and preserves verse line breaks in HTML', async () => {
+    const verseDir = safeResolve(tmpDir, 'books', 'w-inferno');
+    await atomicWriteJson(safeResolve(verseDir, 'meta.json'), {
+      id: 'w-inferno',
+      title: 'Inferno',
+      author: 'Dante Alighieri',
+      translator: 'Henry Wadsworth Longfellow',
+      year: 1320,
+    });
+    await atomicWriteJson(safeResolve(verseDir, 'text', '001.json'), {
+      id: 't-inferno-1',
+      n: 1,
+      title: 'Canto I',
+      blocks: [
+        {
+          id: 't-inferno-1:1',
+          n: 1,
+          kind: 'verse',
+          text: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.',
+        },
+      ],
+    });
+
+    const cited = await formatPassageCitation(tmpDir, { blockId: 't-inferno-1:1', style: 'chicago' });
+    assert.ok(cited.quote.includes('Midway upon the journey'));
+    assert.ok(cited.citation.includes('Dante Alighieri'));
+    assert.ok(cited.citation.includes('Inferno (1320)'));
+    assert.ok(cited.citation.includes('Canto I'));
+    assert.ok(cited.html.includes('<br/>'), `Expected <br/> for verse line breaks in HTML: ${cited.html}`);
+    assert.ok(cited.markdown.includes('Midway upon the journey of our life  \n> I found myself'), `Expected hard breaks in Markdown verse citation: ${cited.markdown}`);
+
+    // Already-quoted passage must not be double-wrapped
+    const preQuoted = await formatPassageCitation(tmpDir, {
+      quote: '\u201CThrough me the way.\u201D',
+      title: 'Inferno',
+      author: 'Dante Alighieri',
+    });
+    assert.ok(!preQuoted.text.startsWith('\u201C\u201C'), `Double-wrapped quotes: ${preQuoted.text}`);
+  });
+
+  await check('re-review edge cases: code spans, hard-wrapped footnotes, multiline comments, unresolved brackets, years, link titles, dash quotes, images, sceneBreak', async () => {
+    const { manuscript: edge } = await createManuscript(tmpDir, { title: 'Re-review Edge Cases', kind: 'essay' });
+    const ch1 = [
+      'Match `[^0-9]+` here.',
+      '',
+      'B.[^b]',
+      '',
+      '<!-- private note',
+      '',
+      'second thought -->',
+      '',
+      '[Editor: *do not* mail "them" @alice -- ever.]',
+      '',
+      '[ask @alice first.[^note1]]',
+      '',
+      'He was born in the spring of',
+      '1984. It was cold.',
+      '',
+      'See [T](https://example.com/a "A title") and ![a map](map.png) here.',
+      '',
+      '"What the--"? (he cried "No--") He paused--"Well."',
+      '',
+      '***',
+      '',
+      '[^b]: A footnote hard wrapped',
+      'onto a second line.',
+      '',
+      '[^note1]: The note that matters.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, edge.id, 1, { title: 'First', text: ch1 });
+    await saveManuscriptChapter(tmpDir, edge.id, 2, {
+      title: 'Second',
+      text: 'And `[^0-9]` again.',
+    });
+
+    const docx = await exportManuscriptDocx(tmpDir, edge.id, { preset: 'essay', sceneBreak: '***' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+    const fnXml = xmlText.get('word/footnotes.xml');
+
+    assert.ok(!docXml.includes('private note') && !docXml.includes('second thought'), 'Multiline HTML comment leaked into Word');
+    assert.ok(fnXml.includes('onto a second line.'), 'Hard-wrapped footnote continuation moved out of footnote');
+    assert.ok(!docXml.includes('onto a second line.'), 'Hard-wrapped footnote continuation leaked into body');
+    assert.ok(fnXml.includes('The note that matters.'), 'Footnote inside unresolved bracketed @ text was lost');
+    assert.ok(!docXml.includes('*do not*') && docXml.includes('<w:i/>') && docXml.includes('do not'), 'Unresolved bracketed @ text was not parsed as Markdown');
+    assert.ok(docXml.includes('spring of 1984. It was cold.'), 'Wrapped line starting with year turned into a list');
+    assert.ok(docRels.includes('Target="https://example.com/a"'), `Link title corrupted URI in rels: ${docRels}`);
+    assert.ok(!docXml.includes('!a map'), 'Image left stray ! in text');
+    assert.ok(docXml.includes('See ') && docXml.includes('a map'), 'Image alt text missing');
+    assert.ok(docXml.includes('\u201CWhat the\u2014\u201D?'), `Wrong closing quote after em-dash + ?: ${docXml}`);
+    assert.ok(docXml.includes('(he cried \u201CNo\u2014\u201D)'), `Wrong closing quote after em-dash + ): ${docXml}`);
+    assert.ok(docXml.includes('He paused\u2014\u201CWell.\u201D'), `Opening quote after em-dash failed: ${docXml}`);
+    assert.ok(docXml.includes('<w:t xml:space="preserve">* * *</w:t>'), 'sceneBreak: "***" did not print "* * *"');
+
+    // Single-file Markdown must NOT rewrite `[^0-9]` in code spans, and includeFootnotes: false must preserve code spans
+    const md = await exportManuscriptMarkdown(tmpDir, edge.id);
+    assert.ok(md.content.includes('`[^0-9]+`') && md.content.includes('`[^0-9]`'), 'Markdown rewrote [^0-9] inside inline code');
+    assert.ok(!md.content.includes('ch2-0-9'), 'Code span [^0-9] was treated as colliding footnote');
+
+    const mdNoFn = await exportManuscriptMarkdown(tmpDir, edge.id, { includeFootnotes: false });
+    assert.ok(mdNoFn.content.includes('`[^0-9]+`'), 'includeFootnotes: false deleted [^0-9] inside inline code');
+    assert.ok(!mdNoFn.content.includes('The note that matters.') && !mdNoFn.content.includes('onto a second line.'), 'Hard-wrapped footnote definition remained when includeFootnotes: false');
+  });
+
+  await check('Studio manuscript contract: array chapter order, untitled chapters, byline, and notes-to-self excluded from counts and exports', async () => {
+    const msId = 'ms-reordered';
+    const msDir = safeResolve(tmpDir, 'manuscripts', msId);
+    await atomicWriteJson(safeResolve(msDir, 'manuscript.json'), {
+      id: msId,
+      title: 'Sea Marks',
+      byline: 'M. Haldane',
+      kind: 'novel',
+      chapters: [
+        { n: 3, title: 'Opening', file: '03-opening.md' },
+        { n: 1, title: '', file: '01-untitled.md' },
+        { n: 7, title: 'Closing', file: '07-closing.md' },
+      ],
+    });
+    await fs.writeFile(safeResolve(msDir, '03-opening.md'), 'Three words here. <!-- note to self not counted -->\n', 'utf8');
+    await fs.writeFile(safeResolve(msDir, '01-untitled.md'), 'Two words.\n', 'utf8');
+    await fs.writeFile(safeResolve(msDir, '07-closing.md'), 'One.\n', 'utf8');
+
+    const md = await exportManuscriptMarkdown(tmpDir, msId);
+    assert.equal(md.wordCount, 6, `Notes to self should not be counted; got ${md.wordCount}`);
+    assert.ok(!md.content.includes('note to self'), 'Notes to self leaked into Markdown export');
+    assert.ok(md.content.includes('author: M. Haldane'), 'byline missing from Markdown front matter');
+    const idxOpen = md.content.indexOf('Three words here.');
+    const idxTwo = md.content.indexOf('Two words.');
+    const idxOne = md.content.indexOf('One.');
+    assert.ok(idxOpen < idxTwo && idxTwo < idxOne, 'Chapters were sorted by n instead of manuscript.json array order');
+
+    const docx = await exportManuscriptDocx(tmpDir, msId, { preset: 'manuscript' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    assert.ok(docXml.includes('M. Haldane'), 'byline missing from DOCX title page');
+    assert.ok(docXml.includes('Chapter 1 \u2014 Opening'), 'Printed chapter number should reflect array position 1');
+    assert.ok(docXml.includes('Chapter 2</w:t>'), 'Untitled second chapter should print as Chapter 2');
+    assert.ok(docXml.includes('Chapter 3 \u2014 Closing'), 'Printed chapter number should reflect array position 3');
+  });
+
+  await check('unclosed HTML comment, year-wrapped footnotes, quoted fences, c++ fences, link title parens, percent-encoded URLs, and opening-quote passages', async () => {
+    const { manuscript: m2 } = await createManuscript(tmpDir, { title: 'Round 3 Edge Cases', kind: 'essay' });
+    const ch1 = [
+      'One.',
+      '',
+      'Type <!-- to open a comment.',
+      '',
+      'Two.',
+      '',
+      'A.[^a]',
+      '',
+      'B.[^b]',
+      '',
+      '```c++',
+      '<!-- keep me -->',
+      'int a;',
+      '',
+      '',
+      'int b;',
+      '```',
+      '',
+      '> ```',
+      '> x[^a]',
+      '> ```',
+      '',
+      'See [T](https://example.com/a "smile :)") and [S](<https://example.com/a b>) end.',
+      '',
+      '[^a]: He was born in the spring of',
+      '1984. It was cold.',
+      '',
+      '[^b]: He said',
+      '***never*** again.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, m2.id, 1, { title: 'One', text: ch1 });
+    await saveManuscriptChapter(tmpDir, m2.id, 2, {
+      title: 'Two',
+      text: '> ```\n> y[^a]\n> ```\n\nC.[^a]\n\n[^a]: Second note.',
+    });
+
+    const docx = await exportManuscriptDocx(tmpDir, m2.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+    const fnXml = xmlText.get('word/footnotes.xml');
+
+    assert.ok(docXml.includes('Two.'), 'Unclosed <!-- deleted rest of chapter in Word');
+    assert.ok(fnXml.includes('1984. It was cold.'), 'Year-wrapped footnote line left the footnote');
+    assert.ok(!docXml.includes('1984. It was cold.'), 'Year-wrapped footnote line leaked into body');
+    assert.ok(docXml.includes('&lt;!-- keep me --&gt;'), 'Comment inside ```c++ fence was stripped');
+    assert.ok(docRels.includes('Target="https://example.com/a"'), `Link title with :) broke URI: ${docRels}`);
+    assert.ok(!docXml.includes('T\u201C) end') && !docXml.includes('smile'), `Link title leaked into prose: ${docXml}`);
+    assert.ok(docRels.includes('Target="https://example.com/a%20b"'), `Space in URL was not percent-encoded: ${docRels}`);
+
+    const md = await exportManuscriptMarkdown(tmpDir, m2.id);
+    assert.ok(md.content.includes('Two.'), 'Unclosed <!-- deleted rest of chapter in Markdown');
+    assert.ok(md.content.includes('<!-- keep me -->'), 'Comment inside ```c++ fence stripped in Markdown');
+    assert.ok(md.content.includes('> y[^a]'), 'Quoted fenced code had footnote label rewritten');
+    assert.ok(md.content.includes('C.[^ch2-a]'), 'Real chapter 2 footnote label was not scoped');
+
+    const mdNoFn = await exportManuscriptMarkdown(tmpDir, m2.id, { includeFootnotes: false });
+    assert.ok(mdNoFn.content.includes('> x[^a]'), 'includeFootnotes: false altered code inside quoted fence');
+    assert.ok(!mdNoFn.content.includes('1984. It was cold.'), 'Year-wrapped footnote leaked when includeFootnotes: false');
+    assert.ok(!mdNoFn.content.includes('***never*** again.'), 'Bold-italic wrapped footnote leaked when includeFootnotes: false');
+    assert.ok(mdNoFn.content.includes('int a;\n\n\nint b;'), 'Blank lines inside fenced code were collapsed');
+
+    // Passage that opens with a quotation mark (even without a closing quote) must not double-wrap
+    const openingQuote = await formatPassageCitation(tmpDir, {
+      quote: '\u201CNow, art thou that Virgilius and that fountain',
+      title: 'Inferno',
+      author: 'Dante Alighieri',
+    });
+    assert.ok(!openingQuote.text.startsWith('\u201C\u201C'), `Double-wrapped opening quote: ${openingQuote.text}`);
+  });
+
+  await check('stray <!-- before arrow, later comment, or code --> never deletes prose; stray backtick and bare % URL handled', async () => {
+    const { manuscript: m3 } = await createManuscript(tmpDir, { title: 'Comment Guards', kind: 'essay' });
+    const body = [
+      'Type <!-- to open a comment.',
+      '',
+      'First kept paragraph.',
+      '',
+      'A --> B arrow.',
+      '',
+      'Second kept paragraph.',
+      '',
+      '<!-- real private note -->',
+      '',
+      'Type <!-- again with `-->` in code.',
+      '',
+      'Third kept paragraph.',
+      '',
+      'Stray ` backtick then <!-- hidden note --> after.',
+      '',
+      'Link [pct](https://example.com/100%_pure) done.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, m3.id, 1, { title: 'Guards', text: body });
+
+    const docx = await exportManuscriptDocx(tmpDir, m3.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+
+    assert.ok(docXml.includes('First kept paragraph.'), 'Stray <!-- before arrow deleted paragraph');
+    assert.ok(docXml.includes('Second kept paragraph.'), 'Stray <!-- before later comment deleted paragraph');
+    assert.ok(docXml.includes('Third kept paragraph.'), 'Stray <!-- before code --> deleted paragraph');
+    assert.ok(!docXml.includes('real private note') && !docXml.includes('hidden note'), 'Real comment leaked into Word');
+    assert.ok(docRels.includes('Target="https://example.com/100%25_pure"'), `Bare % in URL not encoded: ${docRels}`);
+
+    const md = await exportManuscriptMarkdown(tmpDir, m3.id);
+    assert.ok(md.content.includes('First kept paragraph.') && md.content.includes('Second kept paragraph.') && md.content.includes('Third kept paragraph.'), 'Stray <!-- deleted text in Markdown');
+    assert.ok(!md.content.includes('real private note') && !md.content.includes('hidden note'), 'Real comment leaked into Markdown after stray backtick');
+  });
+
+  await check('multiline comment closing mid-line, mid-line <!-- across headings/quotes, code --> inside comment, and strict URI encoding', async () => {
+    const { manuscript: m4 } = await createManuscript(tmpDir, { title: 'Comment Boundaries', kind: 'essay' });
+    const body = [
+      '<!-- Old opening, cut.',
+      '',
+      'SECRET second old paragraph. --> The sentence that stays.',
+      '',
+      'Type <!-- once.',
+      '## A heading',
+      '- item one',
+      'A --> B.',
+      '',
+      '> Type <!-- once.',
+      '>',
+      '> Kept quoted paragraph.',
+      '>',
+      '> A --> B.',
+      '',
+      'Text <!-- note',
+      'use `-->` here',
+      'secret --> more.',
+      '',
+      '<!-- multiline private',
+      '',
+      'second private para -->',
+      '',
+      'Links [h](https://example.com/a#b#c) and [p](https://example.com/?a=x|y[1]{2}).',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, m4.id, 1, { title: 'Boundaries', text: body });
+
+    const docx = await exportManuscriptDocx(tmpDir, m4.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+
+    assert.ok(!docXml.includes('Old opening') && !docXml.includes('SECRET'), 'Multiline block comment closing mid-line leaked private text');
+    assert.ok(docXml.includes('The sentence that stays.'), 'Text after multiline comment closer was lost');
+    assert.ok(docXml.includes('A heading') && docXml.includes('item one'), 'Mid-line stray <!-- deleted heading/list');
+    assert.ok(docXml.includes('Kept quoted paragraph.'), 'Mid-line stray <!-- deleted quoted paragraph across >');
+    assert.ok(!docXml.includes('secret') && docXml.includes('Text ') && docXml.includes('more.'), 'Code --> inside multiline comment leaked private text');
+    assert.ok(!docXml.includes('multiline private') && !docXml.includes('second private para'), 'Block comment with blank line leaked');
+    assert.ok(docRels.includes('Target="https://example.com/a#b%23c"'), `Extra # in fragment not encoded: ${docRels}`);
+    assert.ok(docRels.includes('Target="https://example.com/?a=x%7Cy%5B1%5D%7B2%7D"'), `Invalid URI chars not encoded: ${docRels}`);
+
+    const md = await exportManuscriptMarkdown(tmpDir, m4.id);
+    assert.ok(!md.content.includes('SECRET') && md.content.includes('The sentence that stays.'), 'Multiline comment closing mid-line failed in Markdown');
+    assert.ok(md.content.includes('Kept quoted paragraph.'), 'Stray <!-- deleted text in Markdown');
+    assert.ok(!md.content.includes('secret') && !md.content.includes('second private para'), 'Private comments leaked in Markdown');
+  });
+} finally {
+  await fs.rm(tmpDir, { recursive: true, force: true });
+}
+
+console.log(`failed: ${failed}`);
+process.exit(failed ? 1 : 0);
