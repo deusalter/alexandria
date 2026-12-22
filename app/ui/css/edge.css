@@ -1,0 +1,30 @@
+/* The edge of days (js/edge.js), and a page on an earlier day (js/places/days.js), which is otherwise css/versions.css. */
+.edge { display: flex; flex-direction: column; min-height: 0; position: relative; font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); font-variant-numeric: lining-nums tabular-nums; --ed-names: calc(38 * var(--u)); --ed-days: calc(30 * var(--u)); }
+.ed-unit { position: absolute; visibility: hidden; width: calc(100 * var(--u)); }
+.ed-now { display: flex; align-items: center; height: calc(34 * var(--u)); color: var(--ground-ink); }
+.ed-now b { font-weight: inherit; width: calc(var(--ed-names) + var(--ed-days)); flex: none; }
+.ed-now i, .ed-row i { display: block; height: 1px; background: currentColor; }
+.ed-list { position: relative; flex: 1; min-height: 0; overflow: hidden; outline-offset: calc(4 * var(--u)); cursor: default; user-select: none; }
+.ed-row { position: absolute; inset-inline: var(--ed-names) 0; display: grid; grid-template-columns: var(--ed-days) minmax(0, 1fr); align-items: center; }
+.ed-row b { font-weight: inherit; }
+.ed-row:is(.close, .again) b { visibility: hidden; }
+.ed-row.gone { display: none; }
+.ed-row:hover { color: var(--ground-ink); }
+.ed-row.open { color: var(--ground-ink); }
+.ed-row.open b { visibility: visible; font: var(--title-weight, 400) var(--t-5)/1 var(--f-display); font-style: var(--title-style); }
+.ed-row.open i { height: calc(2 * var(--u)); }
+.ed-row[aria-selected=true] i { height: calc(3 * var(--u)); background: var(--accent); }
+.ed-month { position: absolute; left: 0; transform: translateY(-50%); pointer-events: none; }
+.ed-month.year { color: var(--ground-ink); }
+
+.page.two.days { grid-template-columns: minmax(0, 1fr) calc(230 * var(--u)); padding-right: var(--edge); }
+.page.days > :is(.tw-head, .tw-tops, .tw) { grid-column: 1; }
+.page.days :is(.tw-head, .tw-tops, .tw-text) { width: auto; margin-inline: var(--edge) var(--s-6); }
+.page.days.alone .tw-tops { grid-template-columns: 1fr; }
+.page.days .tw-tops:empty { display: none; }
+.dy-side { grid-column: 2; grid-row: 1 / -1; display: flex; flex-direction: column; gap: var(--s-3); min-height: 0; padding-bottom: var(--s-4); }
+.dy-side .edge { flex: 1; }
+.dy-side > .dy-forget { align-self: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+.dy-side > .dy-forget:hover { color: var(--ground-ink); }
+.dy-ask { border-top: 2px solid var(--accent); padding-top: var(--s-3); font: var(--t-3)/1.45 var(--f-text); color: var(--ground-ink); }
+.dy-ask p { margin: 0 0 var(--s-2); } .dy-ask .mbt:first-of-type { margin-left: calc(-1 * var(--s-3)); }
