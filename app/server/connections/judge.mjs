@@ -16,9 +16,11 @@ import {
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import {
   areTwoNotesDirectlyLinkedSync,
+  getLinkedNoteBodyOffset,
   isLinkedNoteFolderRef,
   isLinkedNoteRef,
   isNotesAlreadyLinked,
+  prepareLinkedNotePromptText,
 } from './linked-notes.mjs';
 import { countWords, locateVerbatimQuote } from './text-utils.mjs';
 import { resolveArchiveRefText } from './units.mjs';
@@ -315,13 +317,21 @@ function formatSourceLine(side, resolved) {
   return parts.join(' — ');
 }
 
+function preparePromptPassage(rawText, resolved, start = 0, end = 0) {
+  if (resolved?.type === 'linked-note') {
+    const cleaned = prepareLinkedNotePromptText(rawText, resolved.notePath || '', start, end);
+    return slicePassageWindow(cleaned.text, cleaned.start, cleaned.end);
+  }
+  return slicePassageWindow(rawText, start, end);
+}
+
 /**
  * Build the strict judgement prompt containing ONLY the two passages (plus optional
  * privacy-filtered taste summary). Uses per-call random delimiters to isolate untrusted text.
  */
 export function buildJudgePrompt(candidate, { leftText, rightText, leftResolved, rightResolved, tasteDigest = '', nonce = null } = {}) {
-  const sliceA = slicePassageWindow(leftText ?? candidate?.left?.text ?? '', candidate?.left?.start, candidate?.left?.end);
-  const sliceB = slicePassageWindow(rightText ?? candidate?.right?.text ?? '', candidate?.right?.start, candidate?.right?.end);
+  const sliceA = preparePromptPassage(leftText ?? candidate?.left?.text ?? '', leftResolved, candidate?.left?.start, candidate?.left?.end);
+  const sliceB = preparePromptPassage(rightText ?? candidate?.right?.text ?? '', rightResolved, candidate?.right?.start, candidate?.right?.end);
   const cleanTaste = String(tasteDigest || '').trim().slice(0, 650);
   const tag = nonce || pickSafeNonce(sliceA, sliceB, cleanTaste);
   const sourceA = formatSourceLine(candidate?.left, leftResolved);
@@ -392,8 +402,8 @@ export function buildJudgePrompt(candidate, { leftText, rightText, leftResolved,
 export function buildContestAnswerPrompt(discovery, { leftText, rightText, leftResolved, rightResolved, objection, nonce = null } = {}) {
   const n0 = discovery.nodes[0];
   const n1 = discovery.nodes[1];
-  const sliceA = slicePassageWindow(leftText, n0.start, n0.end);
-  const sliceB = slicePassageWindow(rightText, n1.start, n1.end);
+  const sliceA = preparePromptPassage(leftText, leftResolved, n0.start, n0.end);
+  const sliceB = preparePromptPassage(rightText, rightResolved, n1.start, n1.end);
   const cleanObj = String(objection || '').trim();
   const tag = nonce || pickSafeNonce(sliceA, sliceB, cleanObj);
 
@@ -638,10 +648,23 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
   const finalKind = sameWork && isDrift ? 'character-drift' : kind;
 
   // Strictly locate both quotes verbatim at whole-word boundaries in the REAL archive text — never accept hallucinated or mid-word quotes!
+  // For linked notes, skip YAML front matter so quotes always point to body prose while preserving raw file offsets.
+  const locateInSource = (src, quoteRaw) => {
+    if (!quoteRaw) return null;
+    if (src.type === 'linked-note') {
+      const bodyOffset = getLinkedNoteBodyOffset(src.text, src.notePath || '');
+      if (bodyOffset > 0 && bodyOffset < src.text.length) {
+        const sub = locateVerbatimQuote(src.text.slice(bodyOffset), quoteRaw, { wholeWords: true });
+        if (!sub) return null;
+        return { start: bodyOffset + sub.start, end: bodyOffset + sub.end, quote: sub.quote };
+      }
+    }
+    return locateVerbatimQuote(src.text, quoteRaw, { wholeWords: true });
+  };
   const leftQuoteRaw = cleanText(parsed.leftQuote);
   const rightQuoteRaw = cleanText(parsed.rightQuote);
-  const leftLoc = leftQuoteRaw ? locateVerbatimQuote(leftSrc.text, leftQuoteRaw, { wholeWords: true }) : null;
-  const rightLoc = rightQuoteRaw ? locateVerbatimQuote(rightSrc.text, rightQuoteRaw, { wholeWords: true }) : null;
+  const leftLoc = locateInSource(leftSrc, leftQuoteRaw);
+  const rightLoc = locateInSource(rightSrc, rightQuoteRaw);
 
   if (!leftLoc || leftSrc.text.slice(leftLoc.start, leftLoc.end) !== leftLoc.quote) {
     return { accepted: false, malformed: true, reason: 'Agent leftQuote did not appear verbatim in Passage A.' };

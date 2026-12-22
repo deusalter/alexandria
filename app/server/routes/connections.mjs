@@ -179,7 +179,7 @@ export const routes = [
         excludeKeys: profile.excludedKeys,
         preferences: profile.preferences,
         localModelName,
-        limit: Math.min(120, Math.max(limit * 3, 40)),
+        limit: Math.min(240, Math.max(limit * 5, 80)),
         useCache: true,
       });
 

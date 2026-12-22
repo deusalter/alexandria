@@ -335,7 +335,7 @@ export async function lookForDiscovery(
       excludeKeys: profile.excludedKeys,
       preferences: profile.preferences,
       localModelName,
-      limit: Math.max(40, maxAttempts * 12),
+      limit: Math.max(80, maxAttempts * 16),
       useCache: true,
     });
     // Filter out already-discovered ref pairs, privacy-excluded passages (surfacing strong ones locally only),

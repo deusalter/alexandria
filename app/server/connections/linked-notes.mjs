@@ -27,7 +27,7 @@ import {
   isBoilerplateBlock,
 } from './text-utils.mjs';
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const CACHE_REL = ['.alexandria', 'connections-notes-cache.json'];
 const WALK_CONCURRENCY = 48;
 const READ_CONCURRENCY = 48;
@@ -41,7 +41,6 @@ const SUPPORTED_EXTS = new Set(['.md', '.markdown', '.txt']);
 const MARKDOWN_EXTS = new Set(['.md', '.markdown']);
 const EXTERNAL_LINK_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 
-const LINK_SCAN_RE = /!?\[\[([^\[\]\r\n]+)\]\]|!?\[[^\]\r\n]*\]\(([^)\r\n]+)\)/g;
 const PROSE_HINT_RE = /\b(?:because|therefore|however|although|though|yet|instead|rather|never|always|means|argues|suggests|paradox|memory|truth|question|wonder|contrasts|reminds|unlike)\b/gi;
 
 function shortContentHash(text) {
@@ -115,20 +114,139 @@ function parseAliasesFromMeta(fmData) {
   return [];
 }
 
+/**
+ * Linear O(N) inline code stripper (zero regex or quadratic backtracking on pathological lines).
+ */
 function stripInlineCode(line) {
   if (!line.includes('`')) return line;
-  return line.replace(/`+[^`]*`+/g, ' ');
+  const len = line.length;
+  const unclosedTickCounts = new Set();
+  let out = '';
+  let i = 0;
+  while (i < len) {
+    if (line.charCodeAt(i) !== 96) {
+      const next = line.indexOf('`', i);
+      if (next === -1) {
+        out += line.slice(i);
+        break;
+      }
+      out += line.slice(i, next);
+      i = next;
+    }
+    let tickEnd = i;
+    while (tickEnd < len && line.charCodeAt(tickEnd) === 96) tickEnd++;
+    const tickCount = tickEnd - i;
+    const fence = line.slice(i, tickEnd);
+    if (unclosedTickCounts.has(tickCount)) {
+      out += fence;
+      i = tickEnd;
+      continue;
+    }
+    let search = tickEnd;
+    let found = -1;
+    while (search < len) {
+      const idx = line.indexOf(fence, search);
+      if (idx === -1) break;
+      const beforeOk = idx === 0 || line.charCodeAt(idx - 1) !== 96;
+      const afterOk = idx + tickCount >= len || line.charCodeAt(idx + tickCount) !== 96;
+      if (beforeOk && afterOk) {
+        found = idx;
+        break;
+      }
+      search = idx + 1;
+    }
+    if (found !== -1) {
+      out += ' ';
+      i = found + tickCount;
+    } else {
+      unclosedTickCounts.add(tickCount);
+      out += fence;
+      i = tickEnd;
+    }
+  }
+  return out;
 }
 
+function addCleanMarkdownTarget(rawTarget, outSet) {
+  let target = String(rawTarget || '').trim();
+  if (!target) return;
+  if (target.startsWith('<')) {
+    const close = target.indexOf('>');
+    if (close > 1) target = target.slice(1, close).trim();
+  } else {
+    let sp = -1;
+    for (let k = 0; k < target.length; k++) {
+      const c = target.charCodeAt(k);
+      if (c === 32 || c === 9) { sp = k; break; }
+    }
+    if (sp > 0) target = target.slice(0, sp);
+  }
+  if (!target || EXTERNAL_LINK_RE.test(target)) return;
+  const hash = target.indexOf('#');
+  if (hash !== -1) target = target.slice(0, hash);
+  const q = target.indexOf('?');
+  if (q !== -1) target = target.slice(0, q);
+  try {
+    target = decodeURIComponent(target);
+  } catch {}
+  target = target.trim();
+  if (target) outSet.add(target);
+}
+
+/**
+ * Linear O(N) extraction of wikilinks (`[[target]]`), inline Markdown links (`[label](target)`),
+ * and Markdown reference-link definitions (`[label]: target`) with zero catastrophic backtracking.
+ */
 function extractRawLinksFromLine(line, outSet) {
-  if (!line.includes('[[') && !line.includes('](')) return;
+  if (!line) return;
+  const hasWiki = line.includes('[[');
+  const hasMd = line.includes('](');
+  const hasRefDef = line.includes(']:');
+  if (!hasWiki && !hasMd && !hasRefDef) return;
+
+  // 1. Markdown reference link definition: `[label]: target "optional title"` (skip footnote defs `[^id]:`)
+  if (hasRefDef) {
+    let p = 0;
+    while (p < line.length && p < 3 && (line[p] === ' ' || line[p] === '\t')) p++;
+    if (line[p] === '[' && line[p + 1] !== '^') {
+      const closeBracket = line.indexOf(']:', p + 1);
+      if (closeBracket > p + 1 && closeBracket - p <= 240) {
+        const nextOpen = line.indexOf('[', p + 1);
+        if (nextOpen === -1 || nextOpen > closeBracket) {
+          const afterColon = line.slice(closeBracket + 2);
+          if (/^[ \t]+\S/.test(afterColon)) {
+            addCleanMarkdownTarget(afterColon, outSet);
+          }
+        }
+      }
+    }
+  }
+
+  if (!hasWiki && !hasMd) return;
   const cleaned = stripInlineCode(line);
-  LINK_SCAN_RE.lastIndex = 0;
-  let m;
-  while ((m = LINK_SCAN_RE.exec(cleaned)) !== null) {
-    if (m[1] !== undefined) {
-      // Obsidian wikilink: [[Target#Heading|Alias]] or [[Target\|Alias]]
-      let target = m[1];
+  const len = cleaned.length;
+
+  // 2. Obsidian wikilinks: `[[Target#Heading|Alias]]` or `[[Target\|Alias]]` (strict O(N))
+  if (hasWiki) {
+    let i = 0;
+    let cachedClose = -2;
+    while (i < len) {
+      const open = cleaned.indexOf('[[', i);
+      if (open === -1) break;
+      if (open > 0 && cleaned.charCodeAt(open - 1) === 92 /* \ */) {
+        i = open + 2;
+        continue;
+      }
+      if (cachedClose !== -1 && cachedClose < open + 2) {
+        cachedClose = cleaned.indexOf(']]', open + 2);
+      }
+      if (cachedClose === -1) break;
+      const nested = cleaned.indexOf('[[', open + 2);
+      if (nested !== -1 && nested < cachedClose) {
+        i = nested;
+        continue;
+      }
+      let target = cleaned.slice(open + 2, cachedClose);
       const escPipe = target.indexOf('\\|');
       if (escPipe !== -1) target = target.slice(0, escPipe);
       const pipe = target.indexOf('|');
@@ -137,29 +255,151 @@ function extractRawLinksFromLine(line, outSet) {
       if (hash !== -1) target = target.slice(0, hash);
       target = target.trim();
       if (target) outSet.add(target);
-    } else if (m[2] !== undefined) {
-      // Standard Markdown link: [Label](path.md#frag "title")
-      let target = m[2].trim();
-      if (!target) continue;
-      if (target.startsWith('<')) {
-        const close = target.indexOf('>');
-        if (close > 1) target = target.slice(1, close).trim();
-      } else {
-        const sp = target.search(/\s+/);
-        if (sp > 0) target = target.slice(0, sp);
-      }
-      if (!target || EXTERNAL_LINK_RE.test(target)) continue;
-      const hash = target.indexOf('#');
-      if (hash !== -1) target = target.slice(0, hash);
-      const q = target.indexOf('?');
-      if (q !== -1) target = target.slice(0, q);
-      try {
-        target = decodeURIComponent(target);
-      } catch {}
-      target = target.trim();
-      if (target) outSet.add(target);
+      i = cachedClose + 2;
     }
   }
+
+  // 3. Inline Markdown links: `[Label](path.md#frag "title")` (strict O(N) bracket stack)
+  if (hasMd) {
+    const bracketStack = [];
+    let cachedCloseParen = -2;
+    let i = 0;
+    while (i < len) {
+      const ch = cleaned.charCodeAt(i);
+      if (ch === 92 /* \ */) {
+        i += 2;
+        continue;
+      }
+      if (ch === 91 /* [ */) {
+        bracketStack.push(i);
+        i++;
+        continue;
+      }
+      if (ch !== 93 /* ] */) {
+        i++;
+        continue;
+      }
+      const closeBracket = i;
+      const openBracket = bracketStack.pop();
+      i++;
+      if (openBracket === undefined) continue;
+      if (closeBracket + 1 >= len || cleaned.charCodeAt(closeBracket + 1) !== 40 /* ( */) continue;
+      if (openBracket > 0 && cleaned.charCodeAt(openBracket - 1) === 91) continue;
+      if (openBracket + 1 < len && cleaned.charCodeAt(openBracket + 1) === 91) continue;
+
+      const destStart = closeBracket + 2;
+      if (cachedCloseParen !== -1 && cachedCloseParen < destStart) {
+        cachedCloseParen = cleaned.indexOf(')', destStart);
+      }
+      if (cachedCloseParen === -1) continue;
+
+      let closeParen = -1;
+      if (cleaned.charCodeAt(destStart) === 60 /* < */) {
+        const closeAngle = cleaned.indexOf('>', destStart + 1);
+        if (closeAngle !== -1) closeParen = cleaned.indexOf(')', closeAngle + 1);
+      } else {
+        closeParen = cachedCloseParen;
+      }
+      if (closeParen !== -1) {
+        addCleanMarkdownTarget(cleaned.slice(destStart, closeParen), outSet);
+        i = closeParen + 1;
+      }
+    }
+  }
+}
+
+/**
+ * Strip HTML (`<!-- ... -->`) and Obsidian (`%% ... %%`) comments from one line in strict O(N),
+ * tracking multi-line comment state so links or text after a closed comment on the same line
+ * are preserved while links inside comments are ignored.
+ */
+function stripCommentsFromLine(line, state) {
+  if (!state.inHtmlComment && !state.inObsComment && !line.includes('<!--') && !line.includes('%%')) {
+    return line;
+  }
+  const len = line.length;
+  let out = '';
+  let i = 0;
+  let nextHtml = -2;
+  let nextObs = -2;
+  while (i < len) {
+    if (state.inHtmlComment) {
+      const end = line.indexOf('-->', i);
+      if (end === -1) return out;
+      state.inHtmlComment = false;
+      out += ' ';
+      i = end + 3;
+      continue;
+    }
+    if (state.inObsComment) {
+      const end = line.indexOf('%%', i);
+      if (end === -1) return out;
+      state.inObsComment = false;
+      out += ' ';
+      i = end + 2;
+      continue;
+    }
+    if (nextHtml !== -1 && nextHtml < i) nextHtml = line.indexOf('<!--', i);
+    if (nextObs !== -1 && nextObs < i) nextObs = line.indexOf('%%', i);
+    let nextPos = -1;
+    let kind = null;
+    if (nextHtml !== -1 && (nextObs === -1 || nextHtml < nextObs)) {
+      nextPos = nextHtml;
+      kind = 'html';
+    } else if (nextObs !== -1) {
+      nextPos = nextObs;
+      kind = 'obs';
+    }
+    if (nextPos === -1) {
+      out += line.slice(i);
+      break;
+    }
+    out += line.slice(i, nextPos);
+    if (kind === 'html') {
+      state.inHtmlComment = true;
+      i = nextPos + 4;
+    } else {
+      state.inObsComment = true;
+      i = nextPos + 2;
+    }
+  }
+  return out;
+}
+
+/**
+ * Linear O(N) helper to strip wikilink/markdown-link syntax for prose word counting.
+ */
+function stripLinksForWordCount(text) {
+  let out = '';
+  const len = text.length;
+  let nextWikiClose = -2;
+  let nextParenClose = -2;
+  let i = 0;
+  while (i < len) {
+    if (text[i] === '[' && text[i + 1] === '[') {
+      if (nextWikiClose !== -1 && nextWikiClose < i + 2) {
+        nextWikiClose = text.indexOf(']]', i + 2);
+      }
+      if (nextWikiClose !== -1) {
+        out += ' ';
+        i = nextWikiClose + 2;
+        continue;
+      }
+    }
+    if (text[i] === ']' && text[i + 1] === '(') {
+      if (nextParenClose !== -1 && nextParenClose < i + 2) {
+        nextParenClose = text.indexOf(')', i + 2);
+      }
+      if (nextParenClose !== -1) {
+        out += ' ';
+        i = nextParenClose + 1;
+        continue;
+      }
+    }
+    out += text[i];
+    i++;
+  }
+  return out;
 }
 
 function isPureLinkOrListBlock(text, isMarkdown) {
@@ -169,10 +409,7 @@ function isPureLinkOrListBlock(text, isMarkdown) {
   for (const l of lines) {
     if (/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.test(l)) listLines++;
   }
-  // Strip wikilinks, markdown links, tags, and list bullets to measure real prose words
-  const proseOnly = text
-    .replace(/!?\[\[[^\[\]\r\n]+\]\]/g, ' ')
-    .replace(/!?\[([^\]\r\n]*)\]\([^)\r\n]+\)/g, '$1')
+  const proseOnly = stripLinksForWordCount(text)
     .replace(/(?:^|\s)#[A-Za-z0-9_/-]+/g, ' ')
     .replace(/^[ \t]*(?:[-*+]|\d+[.)]|>)[ \t]+/gm, ' ');
   const proseWords = countWords(proseOnly);
@@ -230,6 +467,15 @@ export function parseLinkedNoteContent(raw, relPath, {
   const rawLinksSet = new Set();
   const rawParas = [];
 
+  // Extract links stored in YAML front matter properties (e.g., `related: "[[two]]"` or list items)
+  if (isMarkdown && fm.hasFrontMatter && fm.raw) {
+    for (const fmLine of fm.raw.split(/\r?\n/)) {
+      const t = fmLine.trim();
+      if (!t || t === '---' || t.startsWith('#')) continue;
+      extractRawLinksFromLine(fmLine, rawLinksSet);
+    }
+  }
+
   // When truncated at MAX_SCAN_READ_BYTES, stop before the last incomplete paragraph boundary
   let scanLimit = text.length;
   if (truncated) {
@@ -241,8 +487,7 @@ export function parseLinkedNoteContent(raw, relPath, {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
-  let inHtmlComment = false;
-  let inObsComment = false;
+  const commentState = { inHtmlComment: false, inObsComment: false };
 
   let paraStart = -1;
   let paraEnd = -1;
@@ -260,10 +505,10 @@ export function parseLinkedNoteContent(raw, relPath, {
     // Trim leading/trailing whitespace while keeping exact offsets into `text`
     while (s < e && /\s/.test(text[s])) s++;
     while (e > s && /\s/.test(text[e - 1])) e--;
-    // Strip trailing Obsidian block-id (` ^datum-0001`) by advancing `e` backward — still exact slice!
+    // Strip trailing Obsidian block-id (` ^datum-0001`) by scanning from the end — linear and exact slice!
     if (isMarkdown && e > s) {
-      const sliceTmp = text.slice(s, e);
-      const bid = /[ \t]+\^[A-Za-z0-9-]+$/.exec(sliceTmp);
+      const tailSlice = text.slice(Math.max(s, e - 96), e);
+      const bid = /[ \t]+\^[A-Za-z0-9-]+$/.exec(tailSlice);
       if (bid) {
         e -= bid[0].length;
         while (e > s && /\s/.test(text[e - 1])) e--;
@@ -326,35 +571,35 @@ export function parseLinkedNoteContent(raw, relPath, {
         continue;
       }
 
-      // Handle multi-line HTML and Obsidian comments
-      if (inHtmlComment) {
-        if (trimmed.includes('-->')) inHtmlComment = false;
-        pos = nextPos;
-        continue;
-      }
-      if (trimmed.startsWith('<!--')) {
+      // Strip HTML and Obsidian comments cleanly in O(N), keeping links/text after closed comments on the same line
+      const wasInComment = commentState.inHtmlComment || commentState.inObsComment;
+      const visibleLine = stripCommentsFromLine(line, commentState);
+      const visibleTrimmed = visibleLine.trim();
+      if (wasInComment || visibleLine !== line) {
+        if (!visibleTrimmed) {
+          flushParagraph();
+          pos = nextPos;
+          continue;
+        }
+        // Extract links from non-comment remainder (e.g., `<!-- x --> See [[two]]` or `%%draft%% See [[two]]`)
+        extractRawLinksFromLine(visibleLine, rawLinksSet);
+        // Do not include lines containing hidden comment syntax as raw verbatim prose paragraphs
         flushParagraph();
-        if (!trimmed.includes('-->')) inHtmlComment = true;
-        pos = nextPos;
-        continue;
-      }
-      if (inObsComment) {
-        if (trimmed.includes('%%')) inObsComment = false;
-        pos = nextPos;
-        continue;
-      }
-      if (trimmed.startsWith('%%')) {
-        flushParagraph();
-        const second = trimmed.indexOf('%%', 2);
-        if (second === -1) inObsComment = true;
         pos = nextPos;
         continue;
       }
 
-      // Extract wikilinks & Markdown links from non-code lines (even inside headings/tables/callouts/tasks!)
+      // Extract wikilinks, inline Markdown links, and reference-link definitions from non-code lines
       extractRawLinksFromLine(line, rawLinksSet);
 
       if (!trimmed) {
+        flushParagraph();
+        pos = nextPos;
+        continue;
+      }
+
+      // Skip standalone Markdown reference-link definitions from prose paragraphs
+      if (/^[ \t]{0,3}\[[^\]\^][^\]]{0,240}\]:[ \t]+\S/.test(line)) {
         flushParagraph();
         pos = nextPos;
         continue;
@@ -372,18 +617,23 @@ export function parseLinkedNoteContent(raw, relPath, {
         continue;
       }
 
-      // ATX heading
-      const headingMatch = /^#{1,6}[ \t]+(.+?)[ \t]*#*$/.exec(trimmed);
-      if (headingMatch) {
+      // Linear O(N) ATX heading parser (avoids regex backtracking on lines with huge whitespace runs)
+      const atxPrefix = /^#{1,6}[ \t]+/.exec(trimmed);
+      if (atxPrefix) {
         flushParagraph();
-        if (!firstHeading) firstHeading = headingMatch[1].trim();
+        if (!firstHeading) {
+          const rest = trimmed.slice(atxPrefix[0].length);
+          let hEnd = rest.length;
+          while (hEnd > 0 && rest[hEnd - 1] === '#') hEnd--;
+          firstHeading = rest.slice(0, hEnd).trim();
+        }
         pos = nextPos;
         continue;
       }
 
       // Thematic break, GFM table row, callout header, checkbox task line, standalone embed, footnote def
       if (
-        /^(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$/.test(trimmed) ||
+        (trimmed.length <= 200 && /^(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$/.test(trimmed)) ||
         trimmed.startsWith('|') ||
         /^>[ \t]*\[![^\]]+\]/.test(trimmed) ||
         /^[-*+][ \t]+\[[ xX]\][ \t]+/.test(trimmed) ||
@@ -583,6 +833,78 @@ export function getLinkedNoteBodyOffset(raw, relPath = '') {
     return parseFrontMatter(text).bodyOffset;
   }
   return text.startsWith('\uFEFF') ? 1 : 0;
+}
+
+/**
+ * Prepare a linked note's text for sending to an agent prompt:
+ * skips YAML front matter and strips `<!-- ... -->` / `%% ... %%` comments while
+ * preserving body prose and returning adjusted `start`/`end` anchor offsets.
+ */
+export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 0) {
+  const text = String(raw || '');
+  const bodyOffset = getLinkedNoteBodyOffset(text, relPath);
+  const body = text.slice(bodyOffset);
+  const ext = path.posix.extname(String(relPath || '')).toLowerCase();
+  const isMarkdown = MARKDOWN_EXTS.has(ext) || !ext;
+
+  const adjStart = Number.isInteger(start) ? Math.max(0, start - bodyOffset) : 0;
+  const adjEnd = Number.isInteger(end) ? Math.max(adjStart, end - bodyOffset) : adjStart;
+
+  if (!isMarkdown || (!body.includes('<!--') && !body.includes('%%'))) {
+    return { text: body, start: adjStart, end: adjEnd };
+  }
+
+  // Strip HTML and Obsidian comments while preserving approximate anchor position
+  const state = { inHtmlComment: false, inObsComment: false };
+  const lines = body.split('\n');
+  const cleanedLines = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let origCursor = 0;
+  let cleanCursor = 0;
+  let mappedStart = adjStart;
+  let mappedEnd = adjEnd;
+  let startMapped = false;
+  let endMapped = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+    let outLine = rawLine;
+    if (inFence) {
+      if (trimmed.length >= fenceLen && trimmed[0] === fenceChar && new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`).test(trimmed)) {
+        inFence = false;
+      }
+    } else {
+      const fOpen = /^(`{3,}|~{3,})/.exec(trimmed);
+      if (fOpen) {
+        inFence = true;
+        fenceChar = fOpen[1][0];
+        fenceLen = fOpen[1].length;
+      } else {
+        outLine = stripCommentsFromLine(rawLine, state);
+      }
+    }
+    const origLineEnd = origCursor + rawLine.length;
+    if (!startMapped && adjStart <= origLineEnd) {
+      mappedStart = cleanCursor + Math.min(outLine.length, Math.max(0, adjStart - origCursor));
+      startMapped = true;
+    }
+    if (!endMapped && adjEnd <= origLineEnd) {
+      mappedEnd = cleanCursor + Math.min(outLine.length, Math.max(0, adjEnd - origCursor));
+      endMapped = true;
+    }
+    cleanedLines.push(outLine);
+    origCursor = origLineEnd + 1;
+    cleanCursor += outLine.length + 1;
+  }
+
+  return {
+    text: cleanedLines.join('\n'),
+    start: mappedStart,
+    end: Math.max(mappedStart, mappedEnd),
+  };
 }
 
 function buildLinkLookup(records) {
@@ -1174,6 +1496,41 @@ export function areTwoNotesDirectlyLinkedSync(archiveDir, archive, refA, refB) {
     return false;
   }
 
+  // If notes.db is present and up-to-date for BOTH files (same rounded mtime_ms and size),
+  // use its full-vault link disambiguation directly so duplicate filenames always agree with bulk scan.
+  if (dir && !Array.isArray(archive?.linkedNotes)) {
+    const dbPath = noteIndexDbPath(dir);
+    if (fs.existsSync(dbPath)) {
+      let db = null;
+      try {
+        const absA = safeResolve(notesRootDir(dir), ...srcA.notePath.split('/'));
+        const absB = safeResolve(notesRootDir(dir), ...srcB.notePath.split('/'));
+        const stA = fs.lstatSync(absA);
+        const stB = fs.lstatSync(absB);
+        db = new DatabaseSync(dbPath, { readOnly: true });
+        const rowA = db.prepare('SELECT mtime_ms, size FROM files WHERE LOWER(path) = LOWER(?)').get(srcA.notePath);
+        const rowB = db.prepare('SELECT mtime_ms, size FROM files WHERE LOWER(path) = LOWER(?)').get(srcB.notePath);
+        if (
+          rowA && rowB &&
+          Math.abs(rowA.mtime_ms - Math.round(stA.mtimeMs)) <= 1 && rowA.size === stA.size &&
+          Math.abs(rowB.mtime_ms - Math.round(stB.mtimeMs)) <= 1 && rowB.size === stB.size
+        ) {
+          const hit = db.prepare(
+            `SELECT 1 FROM links
+             WHERE (LOWER(source_path) = LOWER(?) AND LOWER(resolved_path) = LOWER(?))
+                OR (LOWER(source_path) = LOWER(?) AND LOWER(resolved_path) = LOWER(?))
+             LIMIT 1`
+          ).get(srcA.notePath, srcB.notePath, srcB.notePath, srcA.notePath);
+          return Boolean(hit);
+        }
+      } catch {
+        // Fall through to live link check
+      } finally {
+        try { db?.close(); } catch {}
+      }
+    }
+  }
+
   const parsedA = parseLinkedNoteContent(srcA.text, srcA.notePath, { maxParas: 0 });
   const parsedB = parseLinkedNoteContent(srcB.text, srcB.notePath, { maxParas: 0 });
   // Include explicit in-memory links if notes came from `archive.linkedNotes`
@@ -1208,16 +1565,45 @@ export function areTwoNotesDirectlyLinkedSync(archiveDir, archive, refA, refB) {
     for (const rawTarget of fromRec.rawLinks || []) {
       const resolved = resolveRawLink(lookup, rawTarget, fromPath);
       if (!resolved || resolved.toLowerCase() !== toPath.toLowerCase()) continue;
-      // Guard stem-only wikilink ambiguity when a closer note with the exact same stem exists
-      // in `fromFolder` on disk (so `A/foo.md -> [[bar]]` resolves to `A/bar.md`, not `B/bar.md`).
+      // Guard bare stem wikilink disambiguation against closer notes with the same stem in
+      // `fromFolder` OR any strictly closer ancestor folder (e.g., `A/x/src.md` -> `[[bell]]`
+      // resolves to `A/bell.md`, not `B/bell.md`).
       const clean = String(rawTarget).replace(/\\/g, '/').trim();
       const isBareStem = !clean.includes('/') && !clean.startsWith('.');
       if (dir && isBareStem && fromFolder.toLowerCase() !== toFolder.toLowerCase() && clean.replace(/\.(?:md|markdown)$/i, '').toLowerCase() === toStem.toLowerCase()) {
-        const siblingMd = fromFolder ? `${fromFolder}/${toStem}.md` : `${toStem}.md`;
-        try {
-          const siblingAbs = safeResolve(notesRootDir(dir), ...siblingMd.split('/'));
-          if (fs.existsSync(siblingAbs)) continue;
-        } catch {}
+        const targetDepth = commonFolderPrefix(fromFolder, toFolder);
+        const fromParts = fromFolder ? fromFolder.split('/') : [];
+        let closerExists = false;
+        // Check root folder if source is at root (`fromFolder === ''`), since same-folder beats any subfolder
+        if (!fromFolder) {
+          for (const tryExt of ['.md', '.markdown']) {
+            const candRel = `${toStem}${tryExt}`;
+            if (candRel.toLowerCase() === toPath.toLowerCase()) continue;
+            try {
+              const candAbs = safeResolve(notesRootDir(dir), candRel);
+              if (fs.existsSync(candAbs)) {
+                closerExists = true;
+                break;
+              }
+            } catch {}
+          }
+        }
+        for (let depth = fromParts.length; !closerExists && depth >= 1; depth--) {
+          if (depth <= targetDepth) break;
+          const ancFolder = fromParts.slice(0, depth).join('/');
+          for (const tryExt of ['.md', '.markdown']) {
+            const candRel = `${ancFolder}/${toStem}${tryExt}`;
+            if (candRel.toLowerCase() === toPath.toLowerCase()) continue;
+            try {
+              const candAbs = safeResolve(notesRootDir(dir), ...candRel.split('/'));
+              if (fs.existsSync(candAbs)) {
+                closerExists = true;
+                break;
+              }
+            } catch {}
+          }
+        }
+        if (closerExists) continue;
       }
       return true;
     }

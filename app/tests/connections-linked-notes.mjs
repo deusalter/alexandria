@@ -27,6 +27,7 @@ import {
 import {
   areTwoNotesDirectlyLinkedSync,
   loadLinkedNoteUnits,
+  parseLinkedNoteContent,
   resolveLinkedNoteRefSync,
 } from '../server/connections/linked-notes.mjs';
 import { judgeCandidate, verifyDiscoveryNodesInArchive } from '../server/connections/judge.mjs';
@@ -627,6 +628,192 @@ await test('2,000 synthetic notes from generate-vault.mjs stay fast (cold and wa
     assert.equal(rebuilt.stats.cacheHits, 0);
     assert.ok(rebuilt.stats.notesScanned >= 2000);
     assert.ok(rebuilt.units.length > 0 && rebuilt.units.length <= 500);
+  } finally {
+    closeAllNoteIndexes();
+    await closeAllArchiveIndexes();
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// Test 5: Front-matter links, reference links, links after closed comments,
+//         ancestor disambiguation, pathological long lines, and prompt stripping
+// ============================================================================
+await test('front-matter, reference, and post-comment links are blocked in bulk and direct checks; duplicate names agree; long lines stay linear; prompts omit front matter and comments', async () => {
+  const dir = await makeTempArchive('ln-review-fixes');
+  try {
+    const sharedBase = 'Barometric pressure drops sharply ahead of winter Atlantic troughs whenever cold coastal currents shift the horizon refraction over granite headlands.';
+
+    const forms = [
+      {
+        name: 'frontmatter-scalar',
+        leftPath: 'FM1/one.md',
+        rightPath: 'FM2/two-fm1.md',
+        leftContent: `---\nrelated: "[[two-fm1]]"\n---\n\n${sharedBase} Scalar front matter alpha.\n`,
+        rightContent: `${sharedBase} Scalar front matter beta.\n`,
+      },
+      {
+        name: 'frontmatter-list',
+        leftPath: 'FML1/one.md',
+        rightPath: 'FML2/two-fml.md',
+        leftContent: `---\nup:\n  - "[[two-fml]]"\n---\n\n${sharedBase} List front matter alpha.\n`,
+        rightContent: `${sharedBase} List front matter beta.\n`,
+      },
+      {
+        name: 'markdown-refdef',
+        leftPath: 'REF1/one.md',
+        rightPath: 'REF2/two-ref.md',
+        leftContent: `See [the other][o] for figures.\n\n[o]: ../REF2/two-ref.md\n\n${sharedBase} Reference link alpha.\n`,
+        rightContent: `${sharedBase} Reference link beta.\n`,
+      },
+      {
+        name: 'after-html-comment',
+        leftPath: 'HC1/one.md',
+        rightPath: 'HC2/two-hc.md',
+        leftContent: `<!-- draft remark --> See [[two-hc]] for comparison.\n\n${sharedBase} Html comment alpha.\n`,
+        rightContent: `${sharedBase} Html comment beta.\n`,
+      },
+      {
+        name: 'after-obsidian-comment',
+        leftPath: 'OC1/one.md',
+        rightPath: 'OC2/two-oc.md',
+        leftContent: `%%draft remark%% See [[two-oc]] for comparison.\n\n${sharedBase} Obsidian comment alpha.\n`,
+        rightContent: `${sharedBase} Obsidian comment beta.\n`,
+      },
+    ];
+
+    // Write each pair in its own clean sub-archive to prove BOTH bulk scan AND direct `between`
+    // block every form (both before and after `syncNoteIndex`), with 0 agent calls.
+    for (const form of forms) {
+      const subDir = await makeTempArchive(`ln-form-${form.name}`);
+      try {
+        await writeNote(subDir, form.leftPath, form.leftContent);
+        await writeNote(subDir, form.rightPath, form.rightContent);
+        const leftRef = `note:${form.leftPath}`;
+        const rightRef = `note:${form.rightPath}`;
+
+        const archive = await loadArchive(subDir);
+        const candRes = await generateCandidates(archive, { archiveDir: subDir, limit: 20 });
+        const offered = candRes.candidates.some(
+          (c) => (c.left.ref === leftRef && c.right.ref === rightRef) || (c.left.ref === rightRef && c.right.ref === leftRef)
+        );
+        assert.equal(offered, false, `Bulk scan must NOT offer ${form.name} pair`);
+        assert.equal(areTwoNotesDirectlyLinkedSync(subDir, archive, leftRef, rightRef), true, `Direct check (no db) must detect ${form.name}`);
+
+        await updateDiscoverySettings(subDir, { mode: 'ask', ceiling: 5 });
+        let calls = 0;
+        const lookDirect = await lookForDiscovery(subDir, {
+          between: [leftRef, rightRef],
+          agent: 'claude',
+          runner: async () => { calls += 1; return '{"connect": false}'; },
+        });
+        assert.equal(lookDirect.status, 'none', `${form.name} direct look must return none`);
+        assert.equal(lookDirect.alreadyLinked, true, `${form.name} direct look must flag alreadyLinked`);
+        assert.equal(calls, 0, `${form.name} must spend 0 agent calls`);
+
+        // Also verify parity after syncing notes.db
+        await syncNoteIndex(subDir);
+        assert.equal(areTwoNotesDirectlyLinkedSync(subDir, archive, leftRef, rightRef), true, `Direct check (with db) must detect ${form.name}`);
+      } finally {
+        closeAllNoteIndexes();
+        await closeAllArchiveIndexes();
+        await fsp.rm(subDir, { recursive: true, force: true });
+      }
+    }
+
+    // Links strictly INSIDE comments must NOT block genuinely unlinked notes, and prompts must strip
+    // front matter and comments from short notes while preserving exact raw file offsets.
+    const commentShared = 'Weighted brass sounding leads dipped in tallow distinguish coarse shell gravel from pale winter clay along outer channel shoals.';
+    const rawWithHidden = [
+      '---',
+      'title: "Sounding Channel Notes"',
+      'private_tag: "FRONTMATTER_NEVER_SEND_991"',
+      '---',
+      '',
+      '%%OBSIDIAN_COMMENT_NEVER_SEND_992 [[comment-target]]%%',
+      '<!-- HTML_COMMENT_NEVER_SEND_993 [[comment-target]] -->',
+      '',
+      `${commentShared} Channel log alpha.`,
+      '',
+    ].join('\n');
+    await writeNote(dir, 'CleanA/comment-src.md', rawWithHidden);
+    await writeNote(dir, 'CleanB/comment-target.md', `${commentShared} Channel log beta.\n`);
+
+    const archive = await loadArchive(dir);
+    assert.equal(
+      areTwoNotesDirectlyLinkedSync(dir, archive, 'note:CleanA/comment-src.md', 'note:CleanB/comment-target.md'),
+      false,
+      'Links inside comments must NOT block unlinked notes'
+    );
+
+    await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 5 });
+    let capturedPrompt = '';
+    const judgedClean = await lookForDiscovery(dir, {
+      between: ['note:CleanA/comment-src.md', 'note:CleanB/comment-target.md'],
+      agent: 'claude',
+      runner: async ({ prompt }) => {
+        capturedPrompt = prompt;
+        return JSON.stringify({
+          connect: true,
+          title: 'Tallow Sounding Leads Compared',
+          kind: 'echo',
+          thesis: 'Both notes describe brass sounding leads armed with tallow sampling gravel and winter clay on outer shoals.',
+          explanation: 'Each note independently observes how tallow-armed sounding leads separate gravel from clay along channel shoals.',
+          strength: 0.85,
+          wrongIf: 'Either note were discussing dry land surveying rather than coastal soundings.',
+          leftQuote: 'Weighted brass sounding leads dipped in tallow distinguish coarse shell gravel',
+          leftRole: 'Channel log alpha',
+          rightQuote: 'Weighted brass sounding leads dipped in tallow distinguish coarse shell gravel',
+          rightRole: 'Channel log beta',
+        });
+      },
+    });
+    assert.equal(judgedClean.status, 'found', 'Unlinked note with comment-only mention should be judgeable');
+    assert.equal(capturedPrompt.includes('FRONTMATTER_NEVER_SEND_991'), false, 'Prompt must not include YAML front matter');
+    assert.equal(capturedPrompt.includes('OBSIDIAN_COMMENT_NEVER_SEND_992'), false, 'Prompt must not include Obsidian comments');
+    assert.equal(capturedPrompt.includes('HTML_COMMENT_NEVER_SEND_993'), false, 'Prompt must not include HTML comments');
+    const leftNode = judgedClean.discovery.nodes.find((n) => n.ref === 'note:CleanA/comment-src.md');
+    assert.ok(leftNode && leftNode.start > rawWithHidden.indexOf('---', 4), 'Verified quote offset must fall in body after front matter');
+    assert.equal(rawWithHidden.slice(leftNode.start, leftNode.end), leftNode.quote, 'Verified quote offsets must still slice raw file verbatim');
+
+    // Duplicate-name ancestor disambiguation: `A/x/src.md` with `[[bell]]`, `A/bell.md`, `B/bell.md`
+    // Bulk scan AND direct check MUST both agree: `A/x/src.md` links to `A/bell.md`, NOT `B/bell.md`!
+    const bellShared = 'Bronze foundry bells cast in damp autumn loam cool unevenly along the lip and yield split overtones when struck with iron clappers.';
+    await writeNote(dir, 'A/x/src.md', `# Bell Source\n\nCompare [[bell]] here.\n\n${bellShared} Source observation.\n`);
+    await writeNote(dir, 'A/bell.md', `# Ancestor Bell\n\n${bellShared} Ancestor bell text.\n`);
+    await writeNote(dir, 'B/bell.md', `# Distant Bell\n\n${bellShared} Distant bell text.\n`);
+
+    // Root-folder disambiguation: `root-src.md` with `[[chime]]`, `chime.md` at root, `Sub/chime.md`
+    await writeNote(dir, 'root-src.md', `# Root Source\n\nCompare [[chime]] here.\n\n${bellShared} Root observation.\n`);
+    await writeNote(dir, 'chime.md', `# Root Chime\n\n${bellShared} Root chime.\n`);
+    await writeNote(dir, 'Sub/chime.md', `# Sub Chime\n\n${bellShared} Sub chime.\n`);
+
+    const archiveDup = await loadArchive(dir);
+    assert.equal(areTwoNotesDirectlyLinkedSync(dir, archiveDup, 'note:A/x/src.md', 'note:A/bell.md'), true, 'Closer ancestor A/bell.md must be treated as linked');
+    assert.equal(areTwoNotesDirectlyLinkedSync(dir, archiveDup, 'note:A/x/src.md', 'note:B/bell.md'), false, 'Distant B/bell.md must NOT be treated as linked when A/bell.md exists');
+    assert.equal(areTwoNotesDirectlyLinkedSync(dir, archiveDup, 'note:root-src.md', 'note:chime.md'), true, 'Same-folder root chime.md must be treated as linked');
+    assert.equal(areTwoNotesDirectlyLinkedSync(dir, archiveDup, 'note:root-src.md', 'note:Sub/chime.md'), false, 'Sub/chime.md must NOT be treated as linked when root chime.md exists');
+
+    const dupCand = await buildCandidateBetween(archiveDup, 'note:A/x/src.md', 'note:B/bell.md', { archiveDir: dir });
+    assert.ok(dupCand, 'Direct between on A/x/src.md <-> B/bell.md must succeed');
+    const dupBlocked = await buildCandidateBetween(archiveDup, 'note:A/x/src.md', 'note:A/bell.md', { archiveDir: dir });
+    assert.equal(dupBlocked, null, 'Direct between on A/x/src.md <-> A/bell.md must be blocked');
+
+    // Sync notes.db and verify agreement remains identical
+    await syncNoteIndex(dir);
+    assert.equal(areTwoNotesDirectlyLinkedSync(dir, archiveDup, 'note:A/x/src.md', 'note:A/bell.md'), true);
+    assert.equal(areTwoNotesDirectlyLinkedSync(dir, archiveDup, 'note:A/x/src.md', 'note:B/bell.md'), false);
+
+    // Pathological 150,000-character single lines must parse in linear time (no regex stall!)
+    const tAdversarial0 = performance.now();
+    parseLinkedNoteContent('['.repeat(150000) + ' ]( ', 'Pathological/brackets.md');
+    parseLinkedNoteContent('# a' + ' '.repeat(150000) + 'b', 'Pathological/heading.md');
+    parseLinkedNoteContent('a]('.repeat(40000), 'Pathological/mdlinks.md');
+    parseLinkedNoteContent('[['.repeat(50000) + ']]', 'Pathological/wikis.md');
+    parseLinkedNoteContent('``a `b '.repeat(25000), 'Pathological/backticks.md');
+    const adversarialMs = performance.now() - tAdversarial0;
+    assert.ok(adversarialMs < 1500, `Pathological long lines took too long: ${Math.round(adversarialMs)}ms`);
+    console.log(`  Pathological long-line stress (5x 150k chars): ${Math.round(adversarialMs)}ms`);
   } finally {
     closeAllNoteIndexes();
     await closeAllArchiveIndexes();
