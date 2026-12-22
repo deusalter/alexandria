@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import { createAnnotation, createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import {
   setExclusion,
   listOutbound,
@@ -940,6 +940,48 @@ async function main() {
           runner: async ({ prompt, onDelta }) => { afterNotePrompt = prompt; onDelta('Nothing private sent.'); },
         });
         assert.ok(!afterNotePrompt.includes(noteLine), 'all:linked-notes must hold back turn quoting a linked note');
+
+        // Margin notes created via createAnnotation (notes/<workId>.jsonl): all:notes, a-..., and w-...
+        const marginLine = 'My private margin reflection about the compass bearing at midnight.';
+        const createdAnn = await createAnnotation(deepDir, {
+          textId: 't-sea-log-1',
+          block: 1,
+          quote: 'The harbor mist rose at dawn',
+          note: marginLine,
+          kind: 'note',
+        });
+        for (const annScope of ['all:notes', createdAnn.annotation.id, 'w-sea-log']) {
+          const sAnn = await runConversationTurn(deepDir, {
+            agent: 'claude',
+            prompt: `Reflect on "${marginLine}" briefly.`,
+            place: 'library',
+            runner: async ({ onDelta }) => { onDelta(`Your margin note says "${marginLine}".`); },
+          });
+          await setExclusion(deepDir, annScope, true, { label: annScope });
+          let annReuseLeaked = false;
+          await assert.rejects(
+            () => runConversationTurn(deepDir, {
+              threadId: sAnn.thread.id,
+              agent: 'codex',
+              prompt: '',
+              blind: true,
+              place: 'library',
+              runner: async () => { annReuseLeaked = true; },
+            }),
+            (err) => err && err.statusCode === 403
+          );
+          assert.equal(annReuseLeaked, false, `${annScope} must block blind invite reusing private margin note question`);
+          let afterAnnPrompt = '';
+          await runConversationTurn(deepDir, {
+            threadId: sAnn.thread.id,
+            agent: 'claude',
+            prompt: 'Say more without the note.',
+            place: 'library',
+            runner: async ({ prompt, onDelta }) => { afterAnnPrompt = prompt; onDelta('Clean follow-up.'); },
+          });
+          assert.ok(!afterAnnPrompt.includes(marginLine), `${annScope} must hold back turns quoting margin note`);
+          await setExclusion(deepDir, annScope, false);
+        }
       } finally {
         await fs.rm(deepDir, { recursive: true, force: true }).catch(() => {});
       }

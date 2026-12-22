@@ -579,16 +579,20 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     return remaining.size === 0;
   };
 
-  const scanBookAnnotations = async (ex, targetAnnotationId = null) => {
-    if (!targetAnnotationId && scannedAllAnnotations) return remaining.size === 0;
-    if (!targetAnnotationId) scannedAllAnnotations = true;
-    const booksDir = safeResolve(archiveDir, 'books');
-    const dirs = await fs.readdir(booksDir, { withFileTypes: true }).catch(() => []);
-    for (const d of dirs) {
+  const scanBookAnnotations = async (ex, { targetAnnotationId = null, targetWorkId = null, targetTextId = null } = {}) => {
+    if (!targetAnnotationId && !targetWorkId && !targetTextId && scannedAllAnnotations) return remaining.size === 0;
+    if (!targetAnnotationId && !targetWorkId && !targetTextId) scannedAllAnnotations = true;
+    const notesDir = safeResolve(archiveDir, 'notes');
+    let fileNames;
+    if (targetWorkId) {
+      fileNames = [`${targetWorkId}.jsonl`];
+    } else {
+      fileNames = (await fs.readdir(notesDir).catch(() => [])).filter((f) => f.endsWith('.jsonl'));
+    }
+    for (const fname of fileNames) {
       if (remaining.size === 0) return true;
-      if (!d.isDirectory()) continue;
-      const workId = d.name;
-      const notesPath = safeResolve(booksDir, workId, 'notes.jsonl');
+      const fallbackWorkId = fname.replace(/\.jsonl$/i, '');
+      const notesPath = safeResolve(notesDir, fname);
       const raw = await fs.readFile(notesPath, 'utf8').catch(() => '');
       if (!raw) continue;
       for (const line of raw.split(/\r?\n/)) {
@@ -597,8 +601,11 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         try { row = JSON.parse(line); } catch { continue; }
         if (!row || typeof row !== 'object') continue;
         if (targetAnnotationId && row.id !== targetAnnotationId) continue;
+        const rowTextId = row.textId || (typeof row.target === 'string' && row.target.startsWith('t-') ? row.target.split(':')[0] : null);
+        if (targetTextId && rowTextId !== targetTextId) continue;
+        const workId = row.workId || fallbackWorkId;
         const annRef = row.id || workId;
-        const hit = matchExclusion(exclusions, annRef, { workId, textId: row.textId, kind: 'note' }, archiveMap);
+        const hit = matchExclusion(exclusions, annRef, { workId, textId: rowTextId, kind: 'note' }, archiveMap);
         if (!hit) continue;
         const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
         if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)))) return true;
@@ -753,22 +760,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
           const chunks = doc.blocks.map((b) => extractBlockText(b)).filter(Boolean);
           if (testRawChunks(doc.id || ref, chapterHit, chunks)) return;
         }
-        // Also scan margin notes attached to this excluded book.
-        const notesPath = safeResolve(archiveDir, 'books', ref, 'notes.jsonl');
-        const rawNotes = await fs.readFile(notesPath, 'utf8').catch(() => '');
-        if (rawNotes) {
-          for (const line of rawNotes.split(/\r?\n/)) {
-            if (!line.trim()) continue;
-            let row;
-            try { row = JSON.parse(line); } catch { continue; }
-            if (!row || typeof row !== 'object') continue;
-            const annRef = row.id || ref;
-            const annHit = matchExclusion(exclusions, annRef, { workId: ref, textId: row.textId, kind: 'note' }, archiveMap);
-            if (!annHit) continue;
-            const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
-            if (parts.length > 0 && testRawChunks(annRef, annHit, parts.flatMap((p) => p.split(/\n+/)))) return;
-          }
-        }
+        // Also scan margin notes attached to this excluded book (stored in notes/<workId>.jsonl).
+        if (await scanBookAnnotations(ex, { targetWorkId: ref })) return;
       } else if (ref.startsWith('t-')) {
         const [textId, blockPart] = ref.split(':');
         const workId = archiveMap?.textToWork?.get(textId) || null;
@@ -785,6 +778,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
             if (testRawChunks(ref, ex, chunks)) return;
             break;
           }
+          if (await scanBookAnnotations(ex, { targetWorkId: workId, targetTextId: textId })) return;
         }
       } else if (ref.startsWith('note:')) {
         const rel = ref.slice('note:'.length);
@@ -803,7 +797,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         const [msId, chapterFilter] = ref.split('/');
         if (await scanManuscriptChapters(msId, chapterFilter || null, ex)) return;
       } else if (ref.startsWith('a-')) {
-        if (await scanBookAnnotations(ex, ref)) return;
+        if (await scanBookAnnotations(ex, { targetAnnotationId: ref })) return;
       } else if (/^(?:cl|cx|ag)-[uihr]-\d+$/i.test(ref)) {
         if (await scanAgentMemory(ex, ref)) return;
       }
