@@ -10,6 +10,7 @@ import '../themes/fairsheet/theme.js';
 import '../themes/selvedge/theme.js';
 import '../themes/tacet/theme.js';
 import '../themes/lucubration/theme.js';
+import { listen } from './live.js';
 import { start } from './shell.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -25,3 +26,4 @@ window.alexandriaDesktop?.onMemoryAdded?.(({ id }) => {
 });
 
 start();
+listen();
