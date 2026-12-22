@@ -30,6 +30,11 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     const p = await open(10); await words(p, 10); await p.route('**/api/annotations', (r) => r.abort()); await p.keyboard.press('n'); await p.keyboard.type('Keep me'); await p.waitForSelector('.saying .read-status >> text=could not be saved'); equal(await p.locator('.nt').innerText(), 'Keep me', 'still there'); equal(kept(10).length, 0, 'not kept yet');
     await p.unroute('**/api/annotations'); await p.click('.read-status >> text=Try again'); await until(() => kept(10)[0]?.note === 'Keep me', 'saved');
   }),
+  () => check('when only the answer is lost, trying again does not make the note twice', async () => {
+    const p = await open(15); await words(p, 15); let lost = 0; await p.route('**/api/annotations', async (r) => { if (lost++) return r.continue(); await r.fetch(); await r.abort(); });
+    await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Once'); await p.waitForSelector('.saying .read-status >> text=could not be saved'); equal(kept(15).map((a) => a.note), ['Once'], 'the archive has it');
+    await p.keyboard.type(' only'); await until(() => kept(15).some((a) => a.note === 'Once only'), 'saved'); equal(kept(15).length, 1, 'one note'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-15"] .nt >> text=Once only'); equal(await p.locator('.book[data-text="t-moby-dick-15"] .nt').count(), 1, 'one on the page');
+  }),
   () => check('nothing typed is lost when the window closes at once, or when you leave after a save that failed', async () => {
     const p = await open(11); await words(p, 11); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.route('**/api/annotations*', (r) => r.abort()); await p.keyboard.type('Typed and gone'); await p.reload(); equal(kept(11).length, 0, 'the archive never heard of it');
     await p.unroute('**/api/annotations*'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-11"] .nt >> text=Typed and gone'); equal(kept(11).map((a) => a.note), ['Typed and gone'], 'kept after all, once'); equal(await p.evaluate(() => localStorage.getItem('alexandria.unsaved-notes')), null, 'nothing left behind');

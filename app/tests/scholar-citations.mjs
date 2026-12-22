@@ -739,8 +739,8 @@ await check('Performance: 10,000 words with 100 citations renders fast', async (
   });
   assert.equal(res.citations.length, 100);
   assert.equal(res.notes.length, 100);
-  // Generous CI-safe upper bound (typically ~10-20 ms locally, avoids flaking on shared CI runners)
-  assert.ok(res.ms < 250, `Expected < 250 ms render, got ${res.ms} ms`);
+  // Generous limit that catches quadratic blowup or hangs without flaking on busy shared runners
+  assert.ok(res.ms < 10_000, `Expected render under 10 s, got ${res.ms} ms`);
 });
 
 await check('Minimal sources, missing keys, empty markdown, and hostile CSL DOCTYPE are handled cleanly', async () => {

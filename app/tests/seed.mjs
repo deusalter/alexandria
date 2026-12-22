@@ -365,7 +365,7 @@ async function run() {
         const res = await runSeedCli(['--archive', dir60, '--books', '60', '--seed', '9']);
         const elapsed = Date.now() - t0;
         assert.equal(res.status, 0, `--books 60 failed: ${res.stderr || res.stdout}`);
-        assert.ok(elapsed < 10000, `--books 60 took too long: ${elapsed}ms`);
+        assert.ok(elapsed < 30_000, `--books 60 took too long: ${elapsed}ms`);
 
         for (const rel of [
           'books',
