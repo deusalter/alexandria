@@ -7,12 +7,13 @@ import { makeTypeLine, fit } from '../reader/type.js';
 import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
 import { makeEditor } from './editor.js';
 import { openDraft } from './draft.js';
-import { makeSides, numberOf } from './sides.js';
+import { footnotes, makeSides, numberOf } from './sides.js';
 import { makeContents } from './contents.js';
 import { hits, makeFind } from './find.js';
 import { makeVersions } from './versions.js';
 import { makeBeside } from './beside.js';
 import { begin } from './begin.js';
+import { cited, keyOf, makeCitations, makeCite, printed } from './cite.js';
 
 const REST = 2400, SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const TYPE = { size: 20, leading: 1.6, chars: 64, curl: true, held: false };
@@ -24,13 +25,13 @@ export function mount(host, route, ctx) {
   const ms = all.find((m) => m.id === wanted[0]) || (route.arg ? null : all[0]);
   if (!ms || route.arg === 'new') return begin(host, { ctx, all });
   const essay = /^essays?$/.test(ms.kind || ''), PLACE = 'place.' + ms.id;
-  let type = { ...TYPE, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, draft = null, ed = null, view = null, sides = null, geo = null;
+  let type = { ...TYPE, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, draft = null, ed = null, view = null, sides = null, geo = null, cite = null, cites = null;
 
   // ---- the parts ----
   const page = h('div', { class: 'page reading studio writing-page even' }), run = h('div', { class: 'desk-run' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' }), dock = h('div', { class: 'desk-dock', hidden: true }); page.append(run);
   const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, onclick: (e) => fn(e.currentTarget) }, name);
-  const buttons = { contents: word('Contents', 'Alt C', (b) => toggle('contents', b)), find: word('Find', 'Ctrl F', (b) => toggle('find', b)), versions: word('Versions', 'Alt V', (b) => toggle('versions', b)), note: word('Note', 'Ctrl Alt M', () => sides?.note()), footnote: word('Footnote', 'Ctrl Alt F', () => sides?.foot()), beside: word('Beside', 'Alt B', (b) => next(b)), type: word('Type', 'Alt Y', (b) => toggle('type', b)) };
-  const far = h('div', { class: 'acts far' }, buttons.note, buttons.footnote, buttons.beside, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.find, buttons.versions), h('div', { class: 'middle' }, place, status), far);
+  const buttons = { contents: word('Contents', 'Alt C', (b) => toggle('contents', b)), find: word('Find', 'Ctrl F', (b) => toggle('find', b)), versions: word('Versions', 'Alt V', (b) => toggle('versions', b)), note: word('Note', 'Ctrl Alt M', () => sides?.note()), footnote: word('Footnote', 'Ctrl Alt F', () => sides?.foot()), cite: word('Cite', 'Ctrl Alt C', (b) => toggle('cite', b)), beside: word('Beside', 'Alt B', (b) => next(b)), type: word('Type', 'Alt Y', (b) => toggle('type', b)) };
+  const far = h('div', { class: 'acts far' }, buttons.note, buttons.footnote, essay ? buttons.cite : '', buttons.beside, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.find, buttons.versions), h('div', { class: 'middle' }, place, status), far);
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), root = h('div', { class: 'reading-host desk-host' }, page, dock, foot, thread, label); host.append(root);
 
   // ---- the measure is counted in real characters of the face you write in ----
@@ -101,25 +102,26 @@ export function mount(host, route, ctx) {
 
   // ---- what stays while you write ----
   let resting = 0, typing = 0; const away = (yes) => { if (root.classList.contains('away') !== yes) { root.classList.toggle('away', yes); ctx.quiet?.(yes); } };
-  const busy = () => contents?.open || find?.open || versions?.open || line.open || foot.classList.contains('saying') || foot.contains(document.activeElement);
+  const busy = () => contents?.open || find?.open || versions?.open || cite?.open || line.open || foot.classList.contains('saying') || foot.contains(document.activeElement);
   function wake() { away(false); clearTimeout(resting); clearTimeout(typing); typing = 0; }
   function wrote() { if (!typing && !root.classList.contains('away')) typing = setTimeout(() => { typing = 0; if (!dead && !busy()) away(true); }, REST); }
   let px = 0, py = 0; const onMove = (e) => { if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 6) { px = e.clientX; py = e.clientY; wake(); } }; document.addEventListener('pointermove', onMove, { passive: true });
 
   // ---- contents, find, type ----
   const press = (b, yes) => b.setAttribute('aria-expanded', String(yes)), refocus = (from) => { if (from?.isConnected && foot.contains(from)) from.focus({ preventScroll: true }); else view?.focus(); };
-  const leftRoom = () => { const g = geo, col = (g.W - g.measure) / 2; return Math.round(col > 228 * g.scale ? Math.min(380 * g.scale, col - 18 * g.scale) : 320 * g.scale); }; let contents = null, find = null, versions = null; const panelWidth = () => { contents?.resize(); find?.resize(); versions?.resize(); };
+  const leftRoom = () => { const g = geo, col = (g.W - g.measure) / 2; return Math.round(col > 228 * g.scale ? Math.min(380 * g.scale, col - 18 * g.scale) : 320 * g.scale); }; let contents = null, find = null, versions = null; const panelWidth = () => { contents?.resize(); find?.resize(); versions?.resize(); cite?.resize(); };
   const line = makeTypeLine({ host: root, get: () => type, choices: [['curl', 'Curly quotes'], ['held', 'Hold the line']], set: (t) => { const c = t.curl !== type.curl; type = { ...type, ...t }; store.set('type.studio', type); if (c) ed.setCurl(type.curl); dress(); if (type.held) requestAnimationFrame(hold); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
-  const shut = (but) => { if (but !== contents) contents?.close(); if (but !== find) find?.close(); if (but !== versions) versions?.close(); if (but !== line) line.close(); };
-  function toggle(what, by, more) { if (!view) return; const x = { contents, find, versions, type: line }[what]; if (x.open && !more) return x.close(); shut(x); wake(); x.show(by, more); press(buttons[what], true); }
+  const shut = (but) => { if (but !== contents) contents?.close(); if (but !== find) find?.close(); if (but !== versions) versions?.close(); if (but !== cite) cite?.close(); if (but !== line) line.close(); };
+  function toggle(what, by, more) { if (!view) return; const x = { contents, find, versions, cite, type: line }[what]; if (x.open && !more) return x.close(); shut(x); wake(); x.show(by, more); press(buttons[what], true); }
 
   // ---- a book beside it ----
   const beside = ctx.reader && makeBeside({ host, root, ctx: ctx.reader, store, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: take, onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function next(by) { if (!view) return; if (beside.open) return beside.close(); shut(null); wake(); beside.show(by); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // A quotation goes in where the caret is: within the line when it is short, on its own when it is long or verse.
-  function take({ text }) {
-    const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); at = Math.max(at, s.body); let insert = '“' + text + '”';
-    if (long) { at = Math.max(s.body, st().doc.lineAt(at).to); const before = st().sliceDoc(Math.max(s.body, at - 2), at), after = st().sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => l.trim() ? '> ' + l : '>').join('\n') + (after && !after.startsWith('\n') ? '\n\n' : ''); }
+  async function take({ text, work, where }) {
+    const key = essay && await keyOf(ctx.api, work.id).catch(() => null); if (dead) return; const source = key ? ` [@${key}${where ? ', ' + where : ''}]` : '';   // an essay says where its words are from
+    const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); at = Math.max(at, s.body); let insert = '“' + text + '”' + source;
+    if (long) { at = Math.max(s.body, st().doc.lineAt(at).to); const before = st().sliceDoc(Math.max(s.body, at - 2), at), after = st().sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => l.trim() ? '> ' + l : '>').join('\n') + source + (after && !after.startsWith('\n') ? '\n\n' : ''); }
     else if (/[\p{L}\p{N},;:.]/u.test(st().sliceDoc(Math.max(s.body, at - 1), at))) insert = ' ' + insert;
     view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus();
   }
@@ -129,7 +131,7 @@ export function mount(host, route, ctx) {
 
   // ---- keys ----
   const doing = {
-    'alt+c': () => toggle('contents'), 'alt+v': () => toggle('versions'), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => sides.note(), 'mod+alt+f': () => sides.foot(), 'alt+a': () => ctx.ask?.(),
+    'alt+c': () => toggle('contents'), 'alt+v': () => toggle('versions'), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => sides.note(), 'mod+alt+f': () => sides.foot(), 'mod+alt+c': () => toggle('cite'), 'alt+a': () => ctx.ask?.(),
     'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const s = split(st(), draft.newN()); if (s) { view.dispatch(s); view.focus(); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) go(s.kind === 'chapter' ? s.body : s.name); };
@@ -143,17 +145,18 @@ export function mount(host, route, ctx) {
   // ---- opening it ----
   function update(u) {
     draft.changed(u); sides?.update(u); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: 5 } }); if (u.docChanged || u.selectionSet) tell();
-    if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) wrote(); }
+    if (u.docChanged) { contents?.later(); find?.later(); cites?.later(); if (cite && !cite.open && u.transactions.some((t) => t.isUserEvent('input.type')) && st().sliceDoc(st().selection.main.head - 2, st().selection.main.head) === '[@') queueMicrotask(() => toggle('cite')); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) wrote(); }
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('select'))) requestAnimationFrame(() => !dead && !find.open && hold());
   }
   async function start() {
     measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: hush, onMeta: (m) => ctx.kept?.(m), onKept: () => ctx.unsaved?.(), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return;
-    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs: (id, pos, state) => String(numberOf(id, pos, state) || id), onChange: update, extensions: [hits] }); view = ed.view;
+    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs: (id, pos, state) => String(numberOf(id, pos, state) || id), cite: (p, state) => { const c = printed(state, p.from, p.text); if (!c || c.missing) return null; const s = c.note && section(state, indexAt(state, p.from)); return { note: c.note, text: c.note ? String(footnotes(state, s).cites.get(p.from) ?? '') : c.text }; }, onChange: update, extensions: [hits, cited] }); view = ed.view;
     if (!sections(st()).some((s) => s.kind === 'chapter')) view.dispatch(add(st(), st().field(places).length - 1, 'chapter', draft.newN()));
     sides = makeSides({ view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)); if (r.empty) { const l = st().doc.lineAt(from), t = l.text, a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node; return { el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(st().sliceDoc(from, to)), block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
     const room = { ways: ctx.ways?.(ms.id) || [], host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, num, say, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
     contents = makeContents({ ...room, onClose: (from) => { press(buttons.contents, false); refocus(from); } }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } }); versions = makeVersions({ ...room, onClose: (from) => { press(buttons.versions, false); refocus(from); } });
+    cites = makeCitations({ view, id: ms.id, api: ctx.api, style: () => draft.meta.style }); cite = makeCite({ ...room, A: ctx.A, api: ctx.api, style: () => draft.meta.style, setStyle: (style) => draft.patch({ style }).then(cites.ask, () => say('The style could not be kept.')), onClose: (from) => { press(buttons.cite, false); refocus(from); } });
     await draft.start(st()); if (dead) return; day = store.get('day.' + ms.id, null); landing(route); sides.dress(); sides.place(); paint(); tell(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(); press(buttons.beside, true); view.focus(); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); if (draft.trouble) hush();
   }
   const bodyless = (t) => t.replace(/<!--[\s\S]*?-->|\[\^[^\]]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').trim();
@@ -172,6 +175,6 @@ export function mount(host, route, ctx) {
     ready, key, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; },
     show(r) { const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at')) landing({ ...r, fresh: true }); } return true; },
     again() { if (!view) return; beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); }, retune() { if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => draft && view ? draft.save() : null,
-    destroy() { dead = true; const left = draft?.close(); cancelAnimationFrame(aiming); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); find?.destroy(); versions?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); root.remove(); return left; },
+    destroy() { dead = true; const left = draft?.close(); cancelAnimationFrame(aiming); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); find?.destroy(); versions?.destroy(); cite?.destroy(); cites?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); root.remove(); return left; },
   };
 }

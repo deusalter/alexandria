@@ -53,7 +53,7 @@ class Sign extends WidgetType {
 const HIDE = Decoration.replace({}), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), SIGN = Decoration.mark({ class: 'ed-sign' });
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
-// o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state) }
+// o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(piece, state) -> { text, note } or null, refs(id, from, state) }
 export function setting(o = {}) {
   const draw = (view) => {
     const st = view.state, sel = st.selection, deco = [], atoms = new RangeSetBuilder(), touch = (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
@@ -75,7 +75,7 @@ export function setting(o = {}) {
       for (const p of pieces(line.text.slice(lead + off), line.from + lead + off)) {
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref', o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
-        else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); } }
+        else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p, st); if (s) deco.push(Decoration.replace({ widget: new Sign(s.note ? 'ed-ref ed-cited' : 'ed-cite', s.text, String(p.from)) }).range(p.from - (s.note && p.from > line.from && /\s/.test(line.text[p.from - line.from - 1]) ? 1 : 0), p.to)); } }
         else if (p.kind === 'esc') { if (!touch(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
         else {
           const on = touch(p.from, p.to), sign = on ? SIGN : HIDE; if (p.kind !== 'strong') deco.push(EM.range(p.from + p.a, p.to - p.b)); if (p.kind !== 'em') deco.push(STRONG.range(p.from + p.a, p.to - p.b));

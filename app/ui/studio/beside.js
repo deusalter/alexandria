@@ -4,7 +4,7 @@ import { h } from '../reader/set.js';
 import { mount as openReader } from '../reader/index.js';
 import { pattern } from '../reader/book.js';
 
-// o: { host, root, ctx (the Reader's), store, get() -> { work } or null, set(value), quote({ text, work, textId, block }), scale(), onClose(from) }
+// o: { host, root, ctx (the Reader's), store, get() -> { work } or null, set(value), quote({ text, work, textId, block, where: a page or a chapter }), scale(), onClose(from) }
 export function makeBeside(o) {
   let open = false, reader = null, from = null, on = 0, rows = [], asked = 0;
   const name = h('button', { type: 'button', class: 'beside-name', title: 'Another book', onclick: () => choose() }), shut = h('button', { type: 'button', class: 'beside-shut', 'aria-label': 'Close', title: 'Close (Alt B)', onclick: () => close() }, '×');
@@ -16,8 +16,10 @@ export function makeBeside(o) {
     leave(); const work = o.ctx.A.get(id); if (!work) return choose(); name.textContent = work.title; const mine = ++asked;
     if (!o.ctx.A.isWorkTextsLoaded(work.id)) try { await o.ctx.A.loadWorkTexts(work.id); } catch (e) { if (mine === asked && open) place.replaceChildren(o.ctx.stuck(e.message, () => read(id))); return; }
     if (mine !== asked || !open) return;   // another book, or none, in the meantime
-    const kept = o.store.get('place.' + work.id, null); reader = openReader(place, { arg: kept?.textId || work.id, query: new URLSearchParams(), state: null }, { ...o.ctx, store, ask: null, opened() {}, replace() {}, quiet() {}, furniture() {}, glosses: () => [], tuned: () => ({}), notesUnder: () => true, quote: (q) => o.quote({ ...q, work }) });
+    const kept = o.store.get('place.' + work.id, null); reader = openReader(place, { arg: kept?.textId || work.id, query: new URLSearchParams(), state: null }, { ...o.ctx, store, ask: null, opened() {}, replace() {}, quiet() {}, furniture() {}, glosses: () => [], tuned: () => ({}), notesUnder: () => true, quote: (q) => o.quote({ ...q, work, where: where(q) }) });
   }
+  // Where it is in the book: the printed page, or the chapter.
+  function where(q) { const b = reader?.flow?.active?.blocks.get(q.block)?.b, page = (b?.pageBreaks || []).findLast((x) => x.offset <= (q.at || 0))?.page || b?.page; return page ? String(page) : (/^chapter\s+(\d+|[ivxlc]+)$/i.exec(o.ctx.A.get(q.textId)?.label || '')?.[1] || '').replace(/^/, 'ch. ').replace(/^ch\. $/, ''); }
   function leave() { asked++; reader?.destroy(); reader = null; place.replaceChildren(); }
 
   // ---- choosing it ----
