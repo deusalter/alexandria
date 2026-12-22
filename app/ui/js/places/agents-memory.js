@@ -74,8 +74,18 @@ async function findAgents() {
   if (here() && !typing() && known.items && known.installed.size < AGENTS.length) redraw();
 }
 const here = () => state.route && state.route.surface === ID;
+let justRead = false; // while the page is drawn because they have been read
 /** Reads them again, and draws again only when an agent has changed something meanwhile. */
-const again = () => load().then(changed => changed && here() && !typing() && redraw());
+function again() {
+  if (justRead) return;
+  if (known.loading) moved++; // what is on its way may be from before you came here
+  load().then(changed => changed && here() && !typing() && drawRead());
+}
+function drawRead() {
+  justRead = true;
+  redraw();
+  justRead = false;
+}
 on('archive:changed', () => {
   moved++;
   if (known.items) again();
@@ -192,11 +202,14 @@ export function mount(main, r, ctx) {
   main.append(page);
   if (!known.installed) findAgents();
   if (!known.items) {
-    const slow = setTimeout(() => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))), 600);
+    const slow = setTimeout(
+      () => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))),
+      600,
+    );
     load().then(() => {
       clearTimeout(slow);
       if (!page.isConnected) return;
-      if (!known.failed) return redraw();
+      if (!known.failed) return drawRead();
       page.replaceChildren(
         h(
           'div',
@@ -356,7 +369,8 @@ function one(page, c, ctx) {
       const open = e.currentTarget.getAttribute('aria-expanded') !== 'true';
       why.textContent = open ? s.notes.join('\n') : '';
       why.hidden = !open;
-      for (const x of e.currentTarget.closest('ol').querySelectorAll('button')) x.setAttribute('aria-expanded', String(open && x === e.currentTarget));
+      for (const x of e.currentTarget.closest('ol').querySelectorAll('button'))
+        x.setAttribute('aria-expanded', String(open && x === e.currentTarget));
       settle();
     };
   const said = c.reply && c.reply.text ? h('p', { class: 'cl-reply mk-you' }, c.reply.text) : null;
@@ -431,7 +445,11 @@ function one(page, c, ctx) {
       'ol',
       { class: 'cm-sure', 'aria-label': 'How sure it has been' },
       steps.map(s =>
-        h('li', null, s.notes.length ? h('button', { type: 'button', 'aria-expanded': 'false', onclick: e => whyOf(s, e) }, s.word) : s.word),
+        h(
+          'li',
+          null,
+          s.notes.length ? h('button', { type: 'button', 'aria-expanded': 'false', onclick: e => whyOf(s, e) }, s.word) : s.word,
+        ),
       ),
     ),
     why,
@@ -447,7 +465,11 @@ function one(page, c, ctx) {
               { class: 'cm-from' },
               s.ref && A.typeOf(s.ref)
                 ? linkTo(s.ref)
-                : h(s.ref && hrefFor(s.ref) ? 'a' : 'span', { href: s.ref && hrefFor(s.ref) }, [s.title, s.author, s.year].filter(Boolean).join(', ')),
+                : h(
+                    s.ref && hrefFor(s.ref) ? 'a' : 'span',
+                    { href: s.ref && hrefFor(s.ref) },
+                    [s.title, s.author, s.year].filter(Boolean).join(', '),
+                  ),
             ),
           ),
         )

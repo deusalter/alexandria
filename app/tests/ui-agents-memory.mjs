@@ -165,7 +165,8 @@ try {
     await kept(guess, c => c?.reply?.stance === 'right');
     await page.evaluate(() => {
       window.takenBack = false;
-      const look = () => (window.takenBack ||= !!document.querySelector('.claim .th-acts') && !document.querySelector('.claim .th-acts .on'));
+      const look = () =>
+        (window.takenBack ||= !!document.querySelector('.claim .th-acts') && !document.querySelector('.claim .th-acts .on'));
       new MutationObserver(look).observe(document.getElementById('main'), { childList: true, subtree: true });
     });
     old();
@@ -204,6 +205,33 @@ try {
     await page.waitForSelector('.claim');
   });
 
+  await runner.check('coming to the page reads the memory as it is then, whatever is still on its way', async () => {
+    const id = await add('codex', 'You read at night.', 0.5);
+    await at('agent-memory/claude/' + guess);
+    await page.waitForSelector('.claim');
+    let free,
+      lists = 0;
+    const held = new Promise(done => (free = done)),
+      list = /\/api\/agent-memory$/;
+    await page.route(list, async r => {
+      const answer = await r.fetch();
+      if (++lists === 1) await held;
+      return r.fulfill({ response: answer });
+    });
+    await changed();
+    for (let i = 0; i < 100 && !lists; i++) await page.waitForTimeout(50);
+    // Nobody tells the page of this one.
+    await sent('DELETE', '/api/agent-memory/' + id);
+    await page.evaluate(() => (location.hash = '#agent-memory'));
+    await page.waitForSelector('.voices .cl');
+    const before = await page.locator('.cl').count();
+    free();
+    await shown(before - 1);
+    await page.unroute(list);
+    await page.evaluate(id => (location.hash = '#agent-memory/claude/' + id), guess);
+    await page.waitForSelector('.claim');
+  });
+
   await runner.check('answered twice while neither can be kept, a claim goes back to what the archive has', async () => {
     const lost = /\/(reply|restore)$/;
     await page.route(lost, async r => {
@@ -212,7 +240,8 @@ try {
     });
     // Right, and at once taken back, and right again.
     await page.evaluate(async () => {
-      for (let i = 0; i < 3; i++) [...document.querySelectorAll('.claim .th-acts button')].find(b => b.textContent === 'That is right').click();
+      for (let i = 0; i < 3; i++)
+        [...document.querySelectorAll('.claim .th-acts button')].find(b => b.textContent === 'That is right').click();
     });
     await page.waitForSelector('.th-acts .on');
     await page.waitForSelector('.th-acts .on', { state: 'detached' });
@@ -251,7 +280,9 @@ try {
   await runner.check('a long claim can be read and answered to its end', async () => {
     const id = await add('codex', 'You keep more than you use.', 0.6, {
       kind: 'research',
-      summary: Array(3).fill('It is said here at some length, so that it takes several lines on the page before it ends. '.repeat(3)).join('\n\n'),
+      summary: Array(3)
+        .fill('It is said here at some length, so that it takes several lines on the page before it ends. '.repeat(3))
+        .join('\n\n'),
       findings: ['One thing it found.', 'Another thing it found.'],
       evidence: Array.from({ length: 10 }, (_, i) => ({ ...first, for: true, note: String(i) })),
     });
