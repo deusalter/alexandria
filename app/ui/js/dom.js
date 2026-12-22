@@ -1,0 +1,42 @@
+/* Small helpers for drawing: elements, escaped text, light Markdown, and shortening prose at a sentence. */
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) for (const k in attrs) {
+    const v = attrs[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style' && typeof v === 'object') { for (const p in v) if (v[p] != null) { if (p.startsWith('--')) el.style.setProperty(p, String(v[p])); else el.style[p] = v[p]; } }
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// Light markdown used by the corpus: *italic* only.
+export const md = s => esc(s).replace(/\*([^*]+)\*/g, '<em>$1</em>');
+
+// Split long prose cleanly at a sentence or clause boundary (never mid-word, never with "…").
+export function lead(s, n) {
+  s = String(s || '').trim();
+  const w = s.split(/\s+/);
+  if (w.length <= n) return { lead: s, rest: '' };
+  const re = /[.!?]["”’')\]]*(?=\s+|$)/g;
+  let best = -1, first = -1, m;
+  while ((m = re.exec(s))) {
+    const end = m.index + m[0].length, wc = s.slice(0, end).trim().split(/\s+/).length;
+    if (first < 0) first = end;
+    if (wc <= n + 8) best = end;
+    else break;
+  }
+  if (best < 0 || s.slice(0, best).trim().split(/\s+/).length < 8) {
+    const cre = /[;:—–](?=\s+|$)/g; let cb = -1;
+    while ((m = cre.exec(s))) { const end = m.index + m[0].length, wc = s.slice(0, end).trim().split(/\s+/).length; if (wc >= 8 && wc <= n + 8) cb = end; }
+    if (cb > 0) best = cb;
+    else if (first > 0 && s.slice(0, first).trim().split(/\s+/).length <= n + 24) best = first;
+  }
+  if (best <= 0 || best >= s.length) return { lead: s, rest: '' };
+  const l = s.slice(0, best).trim(), r = s.slice(best).trim();
+  return r ? { lead: l, rest: r } : { lead: s, rest: '' };
+}
