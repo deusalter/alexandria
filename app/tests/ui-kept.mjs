@@ -53,12 +53,13 @@ try {
     await page.reload();
     await ed.waitFor();
     if (await ed.inputValue() !== 'Nobody remembered when it was cut.') throw new Error('Lost on reload: ' + await ed.inputValue());
-    // Failing again as the place is drawn again, then answered: the words arrive with nothing typed.
+    // Failing again as the place is drawn again, then answered: drawn once more, the words arrive with nothing typed.
     await ed.fill('Nobody remembered who cut it.');
     await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
     await page.waitForFunction(() => document.querySelector('textarea.live-editor')?.value === 'Nobody remembered who cut it.');
     const arrives = page.waitForResponse(r => /chapters/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 8000 });
     await page.unroute(chapters);
+    await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
     await arrives;
     await page.waitForFunction(() => !Object.keys(sessionStorage).some(k => k.startsWith('alexandria.draft.')), null, { timeout: 5000 });
     await page.reload();
