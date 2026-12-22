@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getState } from '../writes.mjs';
 import { wrapState } from '../http.mjs';
-import { THEME_IDS as THEME_ORDER, PLACE_CSS as PLACE_CSS_CANDIDATES, PLACE_CSS_ORDER } from '../../ui/js/manifest.js';
+import { THEME_IDS as THEME_ORDER, PLACE_CSS as PLACE_CSS_CANDIDATES } from '../../ui/js/manifest.js';
 
 const UI_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../ui');
 
@@ -15,6 +15,7 @@ const PLACE_ENTRY = {
   'agent-memory': 'js/places/agents-memory.js',
   discovery: 'js/places/discoveries.js',
   graph: 'js/places/graph.js',
+  gathered: 'js/places/gathered.js',
   settings: 'js/places/settings.js',
   export: 'js/places/export.js',
   'bring-in': 'js/places/bring-in.js',
@@ -137,7 +138,6 @@ function buildBootManifest() {
     themeMods,
     placeMods,
     placeCss,
-    cssOrder: PLACE_CSS_ORDER.filter((href) => fs.existsSync(path.join(UI_DIR, href))),
   };
 }
 
@@ -169,7 +169,7 @@ const script = (state) => `{
   const surface = Object.prototype.hasOwnProperty.call(B.placeCss, rawSurface) ? rawSurface : 'library';
   const themeCss = 'themes/' + theme + '/theme.css';
   const placeCss = B.placeCss[surface] || [];
-  window.__AX_BOOT = { theme, light: page.light || null, surface, themeCss, placeCss, allPlaceCss: B.placeCss, cssOrder: B.cssOrder };
+  window.__AX_BOOT = { theme, light: page.light || null, surface, themeCss, placeCss };
 
   const head = document.head;
   if (head) {

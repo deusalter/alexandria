@@ -1,0 +1,276 @@
+#!/usr/bin/env node
+// UI test: what an agent lays out. Passages side by side, and shelves of an agent's own; each signed, each stepped back
+// from, each refused when it names something you do not have; one kept for later; and one that comes with an answer.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+let srv = null,
+  browser = null;
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+const BOOKS = [
+  [
+    'The Salt Road',
+    'Ann Pell',
+    ['The road begins at the harbour and ends where the salt was needed.', 'Nobody who walked it twice wrote about it once.'],
+  ],
+  [
+    'A Winter Ledger',
+    'Ivo Marsh',
+    ['He entered the snow as a debt, and carried it forward.', 'In March the sum was struck out by the thaw.'],
+  ],
+  ['Letters to a Tide', 'Thomas Aldridge', ['Every coast begins with a mark cut into stone.', 'The sea has not agreed to any of them.']],
+];
+const post = (path, body) => send('POST', path, body);
+const send = async (method, path, body) => {
+  const res = await fetch(srv.baseUrl + path, {
+    method,
+    headers: { ...srv.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${path}: ${await res.text()}`);
+  return res.json();
+};
+
+try {
+  srv = await startRealServer();
+  for (const [title, author, body] of BOOKS) {
+    const chapters = ['First', 'Second'].map(n => ({
+      title: n + ' part of ' + title,
+      body: [...body, ...Array.from({ length: 40 }, (_, i) => `${n}, line ${i + 1}: set down so that the chapter is longer than a window is high.`)],
+    }));
+    const res = await fetch(`${srv.baseUrl}/api/import`, {
+      method: 'POST',
+      headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': title.replace(/ /g, '-') + '.epub' },
+      body: createSampleEpub({ title, author, chapters }),
+    });
+    if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
+  }
+  await post('/api/manuscripts', { title: 'On Being Counted', kind: 'essay' });
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  // From an empty page, so that the address is the only thing it goes by.
+  const at = place => page.goto('about:blank').then(() => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`));
+  await at('library');
+  await page.waitForFunction(() => window.ALEXANDRIA?.works.length === 3);
+  const have = await page.evaluate(async () => {
+    const A = ALEXANDRIA,
+      { api } = await import('/ui/js/archive.js');
+    const books = await Promise.all(
+      A.works.map(async w => {
+        const got = await api('GET', `/api/works/${w.id}/texts?include=blocks`);
+        return {
+          id: w.id,
+          title: w.title,
+          texts: (got.texts || got).map(t => ({ id: t.id, blocks: t.blocks.map(b => ({ id: b.id, text: b.text })) })),
+        };
+      }),
+    );
+    return { books };
+  });
+  const book = title => have.books.find(b => b.title === title);
+  const para = (title, words, t = 0) => book(title).texts[t].blocks.find(b => b.text.startsWith(words));
+  const [road, ledger, tide] = [
+    para('The Salt Road', 'Nobody'),
+    para('A Winter Ledger', 'He entered'),
+    para('Letters to a Tide', 'The sea'),
+  ];
+
+  /** An agent asks for something, as an answer or anything outside does. */
+  const direct = (verb, params) =>
+    page.evaluate(d => window.alexandria.direct([d]), { agent: 'claude', verb, target: {}, params, reason: 'You asked.' });
+  const hash = () => page.evaluate(() => location.hash);
+  // The Reader writes where you are on the page into its address.
+  const is = want => page.waitForFunction(h => location.hash.split('?')[0] === h, want);
+  const quiet = () => page.waitForTimeout(760); // a key pressed at once would be taken for typing
+  const start = '#reader/' + book('A Winter Ledger').texts[0].id;
+  const signed = async () => must((await page.textContent('#stamp .st-name')) === 'Claude Code', 'it is not signed');
+  /** Step back, by its key: everything is where it was. */
+  const stepBack = async to => {
+    await quiet();
+    await page.keyboard.press('Backspace');
+    await page.waitForFunction(() => document.querySelector('#stamp').hidden);
+    await is(to);
+  };
+
+  await runner.check('passages stand side by side, each with its words; Step back puts you where you were', async () => {
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    const [r] = await direct('passages.gather', {
+      title: 'What cannot be settled',
+      passages: [{ ref: road.id, quote: 'wrote about it once' }, { ref: ledger.id }, { ref: tide.id }],
+    });
+    must(r.status === 'applied', r.why);
+    await is('#gathered');
+    await page.waitForFunction(() => document.querySelectorAll('.ga-row .leaf .lf-words').length === 3);
+    must((await page.textContent('.ga-title')) === 'What cannot be settled', 'its title');
+    const leaves = await page.evaluate(() =>
+      [...document.querySelectorAll('.ga-row .leaf')].map(l => [
+        l.querySelector('.lf-book').textContent,
+        l.querySelector('.lf-words').textContent,
+      ]),
+    );
+    must(
+      leaves[0].join() === 'The Salt Road,wrote about it once.' && leaves[1][1] === ledger.text && leaves[2][1] === tide.text,
+      `leaves ${JSON.stringify(leaves)}`,
+    );
+    await page.waitForFunction(() => {
+      // Every leaf shows its words: nothing is clipped away.
+      return [...document.querySelectorAll('.ga-row .leaf')].every(l => {
+        const v = l.querySelector('.lf-view'),
+          r = v.getBoundingClientRect(),
+          w = l.querySelector('.lf-words').getBoundingClientRect();
+        const [top, , foot = top] = v.style.clipPath.match(/-?[\d.]+(?=px)/g).map(Number);
+        return w.top >= r.top + top - 4 && w.top + 10 < r.bottom - foot;
+      });
+    });
+    await signed();
+    await stepBack(start);
+  });
+
+  await runner.check('what is not in your archive is refused, in a sentence, and nothing moves', async () => {
+    const tried = [
+      await direct('passages.gather', { title: 'Nowhere', passages: [{ ref: road.id }, { ref: 't-no-such-book-1:3' }] }),
+      await direct('library.group', {
+        title: 'Twice',
+        groups: [
+          { name: 'One', ids: [book('The Salt Road').id] },
+          { name: 'Two', ids: [book('The Salt Road').id] },
+        ],
+      }),
+      await direct('desk.tidy', {}),
+    ].flat();
+    must(
+      tried.every(r => r.status === 'refused' && r.why),
+      JSON.stringify(tried),
+    );
+    must((await hash()).startsWith(start) && (await page.evaluate(() => document.querySelector('#stamp').hidden)), 'something changed');
+  });
+
+  await runner.check('shelves of its own in the Library, until you choose another order', async () => {
+    const groups = [
+      { name: 'Kept accounts', ids: [book('A Winter Ledger').id] },
+      { name: 'Went anyway', ids: [book('The Salt Road').id, book('Letters to a Tide').id] },
+    ];
+    await at('library');
+    await page.waitForSelector('.lib-title');
+    const [r] = await direct('library.group', { title: 'by what they do about it', groups });
+    must(r.status === 'applied', r.why);
+    await page.waitForFunction(() => /by what they do about it/.test(document.querySelector('.lib-lead h1').textContent));
+    const names = await page.evaluate(() => document.querySelector('.shelf').textContent);
+    must(/Kept accounts/.test(names) && /Went anyway/.test(names) && /The rest/.test(names), 'the shelves are not named');
+    await signed();
+    await stepBack('#library');
+    await direct('library.group', { title: 'by what they do about it', groups });
+    await page.getByRole('button', { name: /^Order/ }).click();
+    await page.getByRole('menuitemradio', { name: 'by author' }).click();
+    await page.waitForFunction(
+      () => document.querySelector('#stamp').hidden && /by author/.test(document.querySelector('.lib-lead h1').textContent),
+    );
+  });
+
+  await runner.check('kept, it can be had again from Search, also another day', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#library`); // without `fresh`, which forgets
+    await page.reload();
+    await page.waitForFunction(() => window.alexandria && ALEXANDRIA.works.length === 3);
+    await direct('passages.gather', { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] });
+    await page.waitForSelector('.ga-row');
+    const written = page.waitForResponse(r => /"key":"views"/.test(r.request().postData() || ''));
+    await page.click('#stamp .st-keep');
+    await written;
+    must((await page.locator('#stamp .st-keep').count()) === 0, 'it can be kept twice');
+    await page.click('#stamp .st-back');
+    await page.waitForFunction(() => document.querySelector('#stamp').hidden && !document.querySelector('.ga-row'));
+    await page.reload();
+    await page.waitForFunction(() => window.alexandria?.views().length === 1);
+    const name = await page.evaluate(() => window.alexandria.views()[0].name);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type(name);
+    await page.locator('#finder [role=option], #finder .fi-hit', { hasText: name }).first().click();
+    await page.waitForSelector('.ga-row');
+  });
+
+  await runner.check('it can come with an answer, which says what it did and does it again when you ask', async () => {
+    await page.evaluate(() => window.alexandria.revert());
+    const sent = [];
+    await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await page.route('**/api/summon', async r => {
+      const q = r.request().postDataJSON();
+      sent.push(q);
+      const make = [
+        {
+          verb: 'passages.gather',
+          target: {},
+          params: { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] },
+          reason: 'You asked who else counts.',
+        },
+      ];
+      const turns = [
+        { id: 'turn-1', by: 'you', text: q.prompt, status: 'done' },
+        {
+          id: 'turn-2',
+          by: 'claude',
+          text: 'Aldridge does, and the sea ignores him. They are side by side.',
+          status: 'done',
+          directives: make,
+        },
+      ];
+      // The archive keeps it, as it would have; the refused request makes the server look.
+      const kept = {
+        id: 's-1',
+        date: '2026-01-01',
+        agent: 'claude',
+        place: 'reader',
+        surface: 'reader',
+        participants: ['claude'],
+        anchor: { ...q.anchor, ref: q.anchor.block },
+        prompt: q.prompt,
+        response: [turns[1].text],
+        turns,
+        followups: [],
+        residue: { gloss: '', crossrefs: [], memory: [] },
+      };
+      fs.mkdirSync(path.join(srv.archiveDir, 'summons'), { recursive: true });
+      fs.writeFileSync(path.join(srv.archiveDir, 'summons', 's-1.json'), JSON.stringify(kept));
+      await fetch(srv.baseUrl + '/api/summon', {
+        method: 'POST',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      r.fulfill({
+        contentType: 'text/event-stream',
+        body: `event: done\ndata: ${JSON.stringify({ thread: { id: 's-1', agent: 'claude', turns }, turn: turns[1], do: make })}\n\n`,
+      });
+    });
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    await page.keyboard.press('@');
+    await page.fill('.dl-line', 'Who else counts?');
+    await page.press('.dl-line', 'Enter');
+    await is('#gathered');
+    must(
+      sent[0].allowRearrange === true && sent[0].state.supportedVerbs.includes('passages.gather'),
+      'the agent was not told what it may do',
+    );
+    await signed();
+    await stepBack(start);
+    await page.locator('.margin.left .gloss button').click();
+    await page.locator('.dl-lay button').click();
+    await is('#gathered');
+  });
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

@@ -45,6 +45,7 @@ export const PLACE_CSS = {
   'agent-memory': ['css/mind.css'],
   discovery: ['css/mind.css'],
   graph: ['css/graph.css', 'css/mind.css'],
+  gathered: ['css/mind.css'],
   settings: ['css/settings.css', 'css/agents-see.css', 'css/backup.css'],
   export: ['css/press.css'],
   'bring-in': ['css/bringin.css'],

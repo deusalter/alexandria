@@ -13,6 +13,7 @@ const PLACE_LOADERS = {
   'agent-memory': { load: () => import('./places/agents-memory.js') },
   discovery: { load: () => import('./places/discoveries.js') },
   graph: { load: null },
+  gathered: { load: () => import('./places/gathered.js') },
   settings: { load: () => import('./places/settings.js'), allThemes: true },
   export: { load: () => import('./places/export.js') },
   'bring-in': { load: () => import('./places/bring-in.js') },
@@ -179,7 +180,7 @@ export function scheduleIdlePreload() {
 
   const stages = [
     () => Promise.all(['search', 'ask'].map(ensureOverlay)),
-    () => Promise.all(['library', 'reader', 'human-memory', 'agent-memory', 'discovery', 'graph'].map(ensurePlace)),
+    () => Promise.all(['library', 'reader', 'human-memory', 'agent-memory', 'discovery', 'graph', 'gathered'].map(ensurePlace)),
     ...Array.from({ length: Math.ceil(THEME_IDS.length / 3) }, (_, i) =>
       () => Promise.all(THEME_IDS.slice(i * 3, i * 3 + 3).map(ensureTheme))
     ),
