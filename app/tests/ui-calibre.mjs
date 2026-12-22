@@ -58,6 +58,7 @@ try {
   const page = await ctx.newPage(), ms = patient(9000), books = path.join(srv.archiveDir, 'books'), here = () => fs.readdirSync(books).filter(n => n.startsWith('w-')).sort();
   page.on('pageerror', e => errors.push(e.message));
   const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: ms });
+  const comes = async fn => { for (const end = Date.now() + ms; !await fn(); await page.waitForTimeout(40)) if (Date.now() > end) throw new Error('It never came: ' + fn); }; // waitForFunction takes a promise for yes
   const main = said => until(t => document.querySelector('.lib-go .primary')?.textContent === t, said), word = name => page.locator('.lib-hand .word', { hasText: name });
   const choose = async (which, item) => { await page.locator(`[aria-label^="${which}"]`).first().click(); await page.locator('.menu-list button', { hasText: item }).click(); };
   const shelf = () => page.locator('.shelf [role=option]').evaluateAll(all => all.map(b => [b.getAttribute('aria-label').split(',')[0], b.classList.contains('offered')]));
@@ -110,7 +111,7 @@ try {
 
   await runner.check('a book that comes from elsewhere meanwhile does not take you away from it', async () => {
     await page.locator('.lib-picker').first().setInputFiles({ name: 'other.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub({ title: 'Another Shore', author: 'Ida Voss', year: '1900', chapters: [{ title: 'Chapter I', body: ['Nothing of this was in Calibre.'] }] }) });
-    await until(async () => /another-shore/.test((await import('/ui/js/store.js')).store.get('libSel'))); // it has come, and is the one in hand in the Library
+    await comes(() => page.evaluate(async () => /another-shore/.test((await import('/ui/js/store.js')).store.get('libSel')))); // it has come, and is the one in hand in the Library
     const left = await page.waitForFunction(() => location.hash !== '#library/calibre', null, { timeout: 1000 }).then(() => true, () => false);
     must(!left && await page.locator('.lib-go .primary').textContent() === 'Bring in 1 book', 'The choice is gone');
   });

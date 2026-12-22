@@ -25,6 +25,7 @@ try {
   const page = await ctx.newPage(), ms = patient(9000);
   page.on('pageerror', e => errors.push(e.message));
   const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: ms });
+  const comes = async fn => { for (const end = Date.now() + ms; !await fn(); await page.waitForTimeout(40)) if (Date.now() > end) throw new Error('It never came: ' + fn); }; // waitForFunction takes a promise for yes
   const open = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint${hash}`); };
   const inHand = name => until(n => document.querySelector('.wait-head .lib-title')?.textContent === n, name);
   const turnTo = async name => { for (let i = 0; i < 4 && await page.locator('.wait-head .lib-title').textContent() !== name; i++) await page.keyboard.press('ArrowRight'); await inHand(name); };
@@ -74,7 +75,7 @@ try {
     await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Outward Bound', author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'Chapter I. Outward', body: ['At dawn the cutter slipped past the breakwater into open water.'] }] }), 'outward.epub', srv.token);
     await open('#library');
     const pick = page.locator('[aria-label^="Which books"]').first();
-    await until(async () => (await (await fetch('/api/import/highlights/waiting')).json()).total === 3);
+    await comes(async () => (await waits()).total === 3);
     await pick.click(); await page.locator('.menu-list button', { hasText: 'Waiting for their book' }).click({ timeout: ms });
     await until(() => document.querySelector('.wait-one'));
     await turnTo('Middlemarch');
