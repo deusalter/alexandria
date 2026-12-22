@@ -29,7 +29,7 @@ import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.m
 import { RecoveryStore } from './recovery.mjs';
 import { getSecureWebPreferences, hardenSession, hardenWebContents } from './security.mjs';
 import { applySpellcheckSettings } from './spelling.mjs';
-import { checkForUpdates } from './updates.mjs';
+import { checkForUpdates, downloadAndVerifyUpdate } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
@@ -77,6 +77,18 @@ html.desktop-mac #head [role="button"],
 html.desktop-mac #head [tabindex] {
   -webkit-app-region: no-drag;
 }
+html.desktop-mac body.graph-wide #head,
+html.desktop-mac.desktop-focus-mode #head {
+  -webkit-app-region: no-drag;
+}
+html.desktop-mac #finder,
+html.desktop-mac #finder .fi-field,
+html.desktop-mac #finder .fi-field input {
+  -webkit-app-region: no-drag;
+}
+html.desktop-mac #finder .fi-field {
+  margin-left: max(var(--edge), 104px);
+}
 html.desktop-mac.desktop-fullscreen #head {
   -webkit-app-region: no-drag;
   padding-left: var(--edge);
@@ -87,6 +99,23 @@ html.desktop-mac.desktop-fullscreen #back {
 }
 html.desktop-mac.desktop-fullscreen #skip {
   left: var(--edge);
+}
+html.desktop-mac.desktop-fullscreen #finder .fi-field {
+  margin-left: var(--edge);
+}
+`;
+
+const MAC_WELCOME_CHROME_CSS = `
+.drag-strip {
+  display: block;
+  position: fixed;
+  inset: 0 0 auto;
+  height: 40px;
+  z-index: 10;
+  -webkit-app-region: drag;
+}
+.sheet {
+  padding-top: max(var(--s-6), 48px);
 }
 `;
 
@@ -202,6 +231,9 @@ let quitRequested = false;
 let crashReloadCount = 0;
 let pendingRecoveryConflicts = [];
 let portableAccessResult = null;
+let lastUpdateCheck = null;
+let lastVerifiedUpdate = null;
+let downloadingUpdate = false;
 let inFlightWrites = 0;
 const inFlightWriteWaiters = [];
 
@@ -469,11 +501,17 @@ async function openSetupWindow({ canCancel = false } = {}) {
     minHeight: 480,
     title: canCancel ? 'Switch Archive — Alexandria' : 'Alexandria',
     ...(appIcon ? { icon: appIcon } : {}),
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 16 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } } : {}),
     backgroundColor: currentLight === 'night' ? '#100C0A' : '#F3EDDD',
     show: false,
     webPreferences: getSecureWebPreferences(WELCOME_PRELOAD_PATH),
   });
+
+  if (process.platform === 'darwin') {
+    win.webContents.on('did-finish-load', () => {
+      void win.webContents.insertCSS(MAC_WELCOME_CHROME_CSS).catch(() => {});
+    });
+  }
 
   win._canCancelSetup = Boolean(canCancel);
   setupWindow = win;
@@ -856,30 +894,60 @@ function rebuildMenu() {
       checkForUpdates: async () => {
         const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : setupWindow;
         if (!parentWin || parentWin.isDestroyed()) return;
-        const res = await checkForUpdates({
-          currentVersion: getAppVersion(),
-          appDir: APP_DIR,
-          desktopConfig,
-        });
+        const res = await runUpdateCheck();
         if (parentWin.isDestroyed()) return;
         if (res.status === 'available') {
+          const canDownload = Boolean(res.hasInstaller && res.hasChecksum);
+          const buttons = canDownload
+            ? ['Download and Verify', 'Open Release Page', 'Later']
+            : ['Open Release Page', 'Later'];
           const choice = await dialog.showMessageBox(parentWin, {
             type: 'info',
             title: 'Update Available',
             message: `Alexandria ${res.latestVersion} is available (you have ${res.currentVersion}).`,
-            detail: res.notes ? res.notes.slice(0, 600) : 'Download the new release from your browser.',
-            buttons: ['Open Download Page', 'Later'],
+            detail: canDownload
+              ? `${res.notes ? `${res.notes.slice(0, 500)}\n\n` : ''}Alexandria will download ${res.assetName} and check its SHA-256 checksum before opening it.`
+              : (res.notes ? res.notes.slice(0, 600) : 'Download the new release from GitHub.'),
+            buttons,
             defaultId: 0,
-            cancelId: 1,
+            cancelId: buttons.length - 1,
           });
-          if (choice.response === 0 && res.releaseUrl) {
-            void shell.openExternal(res.releaseUrl);
+          if (canDownload && choice.response === 0) {
+            const dl = await runUpdateDownload();
+            if (parentWin.isDestroyed()) return;
+            if (!dl.ok) {
+              await dialog.showMessageBox(parentWin, {
+                type: 'warning',
+                title: 'Update Download Failed',
+                message: dl.error || 'Could not download or verify the update.',
+              });
+              return;
+            }
+            const nextButtons = dl.isPortable ? ['Show in Folder', 'Later'] : ['Open Installer', 'Show in Folder', 'Later'];
+            const nextChoice = await dialog.showMessageBox(parentWin, {
+              type: 'info',
+              title: 'Update Verified',
+              message: `Alexandria ${res.latestVersion} downloaded and verified.`,
+              detail: `${dl.fileName}\nSHA-256: ${dl.sha256.slice(0, 16)}…`,
+              buttons: nextButtons,
+              defaultId: 0,
+              cancelId: nextButtons.length - 1,
+            });
+            if (dl.isPortable && nextChoice.response === 0) {
+              shell.showItemInFolder(lastVerifiedUpdate.filePath);
+            } else if (!dl.isPortable && nextChoice.response === 0) {
+              await openLastVerifiedUpdate();
+            } else if (!dl.isPortable && nextChoice.response === 1) {
+              shell.showItemInFolder(lastVerifiedUpdate.filePath);
+            }
+          } else if ((canDownload && choice.response === 1) || (!canDownload && choice.response === 0)) {
+            if (res.releaseUrl) void shell.openExternal(res.releaseUrl);
           }
         } else if (res.status === 'up-to-date') {
           await dialog.showMessageBox(parentWin, {
             type: 'info',
             title: 'Check for Updates',
-            message: `Alexandria ${res.currentVersion} is up to date.`,
+            message: res.noReleaseYet ? res.message : `Alexandria ${res.currentVersion} is up to date.`,
           });
         } else if (res.status === 'disabled') {
           await dialog.showMessageBox(parentWin, {
@@ -948,6 +1016,90 @@ function isSetupSender(event) {
   return Boolean(setupWindow && !setupWindow.isDestroyed() && event && event.sender === setupWindow.webContents);
 }
 
+async function runUpdateCheck() {
+  const res = await checkForUpdates({
+    currentVersion: getAppVersion(),
+    appDir: APP_DIR,
+    desktopConfig,
+  });
+  lastUpdateCheck = res.status === 'available' ? res : null;
+  lastVerifiedUpdate = null;
+  return {
+    status: res.status,
+    currentVersion: res.currentVersion,
+    latestVersion: res.latestVersion || null,
+    noReleaseYet: Boolean(res.noReleaseYet),
+    hasInstaller: Boolean(res.asset && res.asset.url && res.asset.name),
+    hasChecksum: Boolean(res.checksumsUrl || res.expectedSha256),
+    assetName: res.asset ? res.asset.name : null,
+    assetSize: res.asset ? res.asset.size : null,
+    isPortable: Boolean(res.isPortable),
+    releaseUrl: res.releaseUrl || null,
+    notes: res.notes || '',
+    message: res.message || '',
+    detail: res.detail || '',
+  };
+}
+
+async function runUpdateDownload() {
+  if (downloadingUpdate) {
+    return { ok: false, error: 'An update download is already in progress.' };
+  }
+  if (!lastUpdateCheck || lastUpdateCheck.status !== 'available' || !lastUpdateCheck.asset) {
+    return { ok: false, error: 'Check for a new version first.' };
+  }
+  downloadingUpdate = true;
+  try {
+    const verified = await downloadAndVerifyUpdate({
+      assetUrl: lastUpdateCheck.asset.url,
+      assetName: lastUpdateCheck.asset.name,
+      checksumsUrl: lastUpdateCheck.checksumsUrl,
+      expectedSha256: lastUpdateCheck.expectedSha256,
+      feedUrl: lastUpdateCheck.feedUrl,
+      destDir: path.join(getUserDataDir(), 'updates'),
+      currentVersion: getAppVersion(),
+      onProgress: (progress) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('desktop:update-progress', progress);
+        }
+      },
+    });
+    lastVerifiedUpdate = {
+      ...verified,
+      version: lastUpdateCheck.latestVersion,
+      isPortable: Boolean(lastUpdateCheck.isPortable),
+    };
+    return {
+      ok: true,
+      version: lastVerifiedUpdate.version,
+      fileName: verified.fileName,
+      sha256: verified.sha256,
+      bytes: verified.bytes,
+      isPortable: lastVerifiedUpdate.isPortable,
+    };
+  } catch (err) {
+    lastVerifiedUpdate = null;
+    return { ok: false, error: (err && err.message) || 'Could not download or verify the update.' };
+  } finally {
+    downloadingUpdate = false;
+  }
+}
+
+async function openLastVerifiedUpdate() {
+  if (!lastVerifiedUpdate || !lastVerifiedUpdate.filePath || !fsSync.existsSync(lastVerifiedUpdate.filePath)) {
+    return { ok: false, error: 'No verified update file is ready.' };
+  }
+  if (lastVerifiedUpdate.isPortable) {
+    shell.showItemInFolder(lastVerifiedUpdate.filePath);
+    return { ok: true, revealed: true };
+  }
+  const openErr = await shell.openPath(lastVerifiedUpdate.filePath);
+  if (openErr) {
+    return { ok: false, error: openErr };
+  }
+  return { ok: true, opened: true };
+}
+
 function registerIpcHandlers() {
   ipcMain.handle('desktop:get-state', (event) => {
     if (!isMainSender(event)) return null;
@@ -987,6 +1139,21 @@ function registerIpcHandlers() {
     if (!isMainSender(event)) return { ok: false };
     await openSetupWindow({ canCancel: true });
     return { ok: true };
+  });
+
+  ipcMain.handle('desktop:check-updates', async (event) => {
+    if (!isMainSender(event)) return { status: 'error', message: 'Unauthorized.' };
+    return runUpdateCheck();
+  });
+
+  ipcMain.handle('desktop:download-update', async (event) => {
+    if (!isMainSender(event)) return { ok: false, error: 'Unauthorized.' };
+    return runUpdateDownload();
+  });
+
+  ipcMain.handle('desktop:open-downloaded-update', async (event) => {
+    if (!isMainSender(event)) return { ok: false, error: 'Unauthorized.' };
+    return openLastVerifiedUpdate();
   });
 
   ipcMain.handle('setup:get-initial-state', (event) => {

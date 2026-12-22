@@ -2,6 +2,7 @@
 //   node tests/run.mjs [name ...]   ALEX_TEST_JOBS=<n> changes how many run together (default 4)
 //   node tests/run.mjs --list       names what it would run, and runs nothing
 //   node tests/run.mjs --repeat 50  runs the selected suites 50 times and reports any flakes
+//   node tests/run.mjs --report out.json  writes per-suite run/failure counts and failing check names
 // Many worktrees share one computer, so all runs together run at most one suite for every four cores at once
 // (ALEX_TEST_PLACES); the others wait for a place.
 import fs from 'node:fs';
@@ -9,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { failingChecksOf } from '../scripts/sweep-report.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(DIR, '..');
@@ -16,6 +18,7 @@ const APP = path.resolve(DIR, '..');
 const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ui-capture.mjs', 'ui-summon-live.mjs']);
 let listOnly = false;
 let repeat = 1;
+let reportPath = '';
 const want = [];
 for (let i = 2; i < process.argv.length; i++) {
   const arg = process.argv[i];
@@ -28,6 +31,12 @@ for (let i = 2; i < process.argv.length; i++) {
     const raw = arg.slice('--repeat='.length);
     repeat = Number(raw);
     if (!Number.isInteger(repeat) || repeat < 1) { console.log('--repeat expects a positive integer'); process.exit(2); }
+  } else if (arg === '--report') {
+    reportPath = process.argv[++i] || '';
+    if (!reportPath) { console.log('--report expects a file path'); process.exit(2); }
+  } else if (arg.startsWith('--report=')) {
+    reportPath = arg.slice('--report='.length);
+    if (!reportPath) { console.log('--report expects a file path'); process.exit(2); }
   } else {
     want.push(arg);
   }
@@ -96,7 +105,7 @@ const run = (file, round = 1) => new Promise((resolve) => {
   const p = spawn(process.execPath, [path.join(DIR, file)], { cwd: APP });
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
   const timer = setTimeout(() => {
-    out += '\nTimed out after 5 minutes.';
+    out += '\nTimed out after 5 minutes.\n';
     try { p.kill(); } catch {}
     setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 5000).unref();
   }, LONGEST);
@@ -108,12 +117,31 @@ const run = (file, round = 1) => new Promise((resolve) => {
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${prefix}${file} ${(ms / 1000).toFixed(1)}s`);
       if (!ok) console.log(out.trim());
     }
-    resolve({ ok, ms }); });
+    resolve({ ok, ms, failingChecks: ok ? [] : failingChecksOf(out, code) }); });
 });
 
 const jobs = Math.max(1, Number(process.env.ALEX_TEST_JOBS) || 4);
 let failed = 0;
-const stats = new Map(suites.map((f) => [f, { passes: 0, fails: 0, sumMs: 0, maxMs: 0 }]));
+const stats = new Map(suites.map((f) => [f, { passes: 0, fails: 0, sumMs: 0, maxMs: 0, failingChecks: Object.create(null) }]));
+
+function writeReport() {
+  if (!reportPath) return;
+  const abs = path.resolve(reportPath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const payload = {
+    part: `${part}/${parts}`,
+    repeat,
+    suites: [...stats.entries()].map(([suite, s]) => ({
+      suite,
+      runs: s.passes + s.fails,
+      failures: s.fails,
+      failingChecks: { ...s.failingChecks },
+    })),
+  };
+  const tmp = `${abs}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, abs);
+}
 
 for (let round = 1; round <= repeat; round++) {
   const queue = suites.slice();
@@ -122,12 +150,17 @@ for (let round = 1; round <= repeat; round++) {
       const file = queue.shift();
       const place = await takePlace(); // the suite first: with none left there is nothing to wait for
       try {
-        const { ok, ms } = await run(file, round);
+        const { ok, ms, failingChecks } = await run(file, round);
         const st = stats.get(file);
         st.sumMs += ms;
         if (ms > st.maxMs) st.maxMs = ms;
         if (ok) st.passes++;
-        else { st.fails++; failed++; }
+        else {
+          st.fails++;
+          failed++;
+          for (const name of failingChecks) st.failingChecks[name] = (st.failingChecks[name] || 0) + 1;
+        }
+        writeReport();
       } finally {
         if (place) leave(place);
       }
@@ -139,6 +172,7 @@ for (let round = 1; round <= repeat; round++) {
     console.log(`round ${round}/${repeat} complete (total failures so far: ${roundFails})`);
   }
 }
+writeReport();
 
 if (repeat > 1) {
   for (const [f, s] of stats.entries()) {

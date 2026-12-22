@@ -160,6 +160,16 @@ await runner.check('packaging: macOS menu conventions and macos-desktop.yml work
   assert.match(macWf, /macos-latest/);
   assert.match(macWf, /macos-dmg-proof\.mjs/);
   assert.match(macWf, /macos-screenshots/);
+
+  const mainSrc = await fsp.readFile(path.join(APP_DIR, 'desktop', 'main.mjs'), 'utf8');
+  assert.ok(mainSrc.includes('html.desktop-mac #finder .fi-field'), 'macOS CSS must clear traffic lights for Search .fi-field');
+  assert.ok(mainSrc.includes('html.desktop-mac body.graph-wide #head'), 'macOS CSS must disable #head drag region in whole-window graph');
+  assert.ok(mainSrc.includes('MAC_WELCOME_CHROME_CSS') && mainSrc.includes('.drag-strip'), 'macOS setup window must inject a draggable top strip');
+
+  const besideSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'studio', 'beside.js'), 'utf8');
+  const agentsSeeSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', 'agents-see.js'), 'utf8');
+  assert.ok(besideSrc.includes("keyLabel('Alt B')"), 'Studio beside close tooltip must format Alt B via keyLabel');
+  assert.ok(agentsSeeSrc.includes("keyLabel('Ctrl C')"), 'Agents copy toast must format Ctrl C via keyLabel');
 });
 
 await runner.check('packaging: starters.mjs resolves starter-library in packaged resources/ when excluded from app.asar', async () => {

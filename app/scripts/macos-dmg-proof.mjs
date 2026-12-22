@@ -284,6 +284,73 @@ try {
   });
   await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-fullscreen'), null, { timeout: 20000, polling: 50 });
 
+  // 10b. Search overlay: verify .fi-field clears macOS traffic lights and is no-drag.
+  await page.locator('#to-search').click();
+  await page.waitForFunction(() => {
+    const f = document.getElementById('finder');
+    return Boolean(f && !f.hidden && f.querySelector('input'));
+  }, null, { timeout: 15000, polling: 50 });
+  await page.locator('#finder input').fill('Harbour');
+  await page.waitForTimeout(300);
+  const searchMetrics = await page.evaluate(() => {
+    const finder = document.getElementById('finder');
+    const field = finder?.querySelector('.fi-field');
+    const input = field?.querySelector('input');
+    return {
+      fieldLeft: field ? field.getBoundingClientRect().left : 0,
+      inputLeft: input ? input.getBoundingClientRect().left : 0,
+      finderDrag: finder ? getComputedStyle(finder).webkitAppRegion : '',
+      fieldDrag: field ? getComputedStyle(field).webkitAppRegion : '',
+      inputDrag: input ? getComputedStyle(input).webkitAppRegion : '',
+    };
+  });
+  console.log('macOS Search metrics:', searchMetrics);
+  assert.ok(searchMetrics.fieldLeft >= 96, `Expected Search .fi-field left >= 96 to clear traffic lights, got ${searchMetrics.fieldLeft}`);
+  assert.equal(searchMetrics.finderDrag, 'no-drag', 'Search overlay must be no-drag');
+  assert.equal(searchMetrics.fieldDrag, 'no-drag', 'Search field must be no-drag');
+  assert.equal(searchMetrics.inputDrag, 'no-drag', 'Search input must be no-drag');
+  await page.screenshot({ path: path.join(outDir, '07-search-day.png') });
+  try {
+    execFileSync('screencapture', ['-x', path.join(outDir, '07-search-day-screen.png')], { stdio: 'ignore' });
+  } catch {}
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => Boolean(document.getElementById('finder')?.hidden), null, { timeout: 10000, polling: 50 });
+
+  // 10c. Whole-window graph: verify #head releases drag region when body.graph-wide is active.
+  const graphWideDrag = await page.evaluate(() => {
+    document.body.classList.add('graph-wide');
+    const val = getComputedStyle(document.getElementById('head')).webkitAppRegion;
+    document.body.classList.remove('graph-wide');
+    return val;
+  });
+  assert.equal(graphWideDrag, 'no-drag', 'Whole-window graph must disable #head drag region');
+
+  // 10d. Switch Archive / first-run window: verify draggable strip exists at top on macOS.
+  const setupWinPromise = appInst.waitForEvent('window', { timeout: 20000 });
+  await page.evaluate(() => window.alexandriaDesktop.switchArchive());
+  const setupPage = await setupWinPromise;
+  await setupPage.locator('.drag-strip').waitFor({ state: 'attached', timeout: 15000 });
+  await setupPage.waitForFunction(() => {
+    const el = document.querySelector('.drag-strip');
+    return Boolean(el && el.getBoundingClientRect().height >= 36);
+  }, null, { timeout: 15000, polling: 50 });
+  const dragMetrics = await setupPage.evaluate(() => {
+    const el = document.querySelector('.drag-strip');
+    const sheet = document.querySelector('.sheet');
+    return {
+      height: el ? el.getBoundingClientRect().height : 0,
+      drag: el ? getComputedStyle(el).webkitAppRegion : '',
+      sheetPaddingTop: sheet ? parseFloat(getComputedStyle(sheet).paddingTop) : 0,
+    };
+  });
+  console.log('macOS setup window drag metrics:', dragMetrics);
+  assert.ok(dragMetrics.height >= 36, `Expected setup drag strip >= 36 px, got ${dragMetrics.height}`);
+  assert.equal(dragMetrics.drag, 'drag', 'Setup drag strip must have -webkit-app-region: drag');
+  assert.ok(dragMetrics.sheetPaddingTop >= 44, `Expected setup sheet padding-top >= 44 px, got ${dragMetrics.sheetPaddingTop}`);
+  await setupPage.screenshot({ path: path.join(outDir, '08-switch-archive-day.png') });
+  await setupPage.locator('#cancel-btn').click();
+  await setupPage.waitForEvent('close', { timeout: 15000 }).catch(() => {});
+
   // 11. Open a file from Finder (`open -a <Alexandria.app> <sample.epub>`).
   const finderEpub = path.join(tmpRoot, 'finder-book.epub');
   await fsp.writeFile(

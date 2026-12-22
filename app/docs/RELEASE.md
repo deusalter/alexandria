@@ -44,15 +44,15 @@ The release workflow already reads these optional GitHub Actions secrets when pr
 - **Windows** (OV/EV certificate or Azure Trusted Signing, ~$200–400/yr): set `WIN_CSC_LINK` (base64-encoded `.pfx`) and `WIN_CSC_KEY_PASSWORD`.
 - **macOS** (Apple Developer Program, $99/yr + a **Developer ID Application** certificate exported as `.p12`, plus an App-Specific Password from appleid.apple.com): set `MAC_CSC_LINK` (base64-encoded `.p12`), `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. With these set, `.github/workflows/release.yml` signs both Apple silicon and Intel builds and notarises them with Apple so Gatekeeper opens them without warnings.
 
-## Turning on "Check for Updates"
+## Checking for new versions
 
-Alexandria never phones home on startup. **Help → Check for Updates…** (macOS: **Alexandria → Check for Updates…**) only checks when clicked.
+Alexandria never checks the network by itself. It only looks for a new version when you press **Check for a new version** in **Settings → About** (or **Help → Check for Updates…** / macOS **Alexandria → Check for Updates…**).
 
-To switch it on once releases are published:
-
-1. In `app/desktop/update-config.json`, set `"enabled": true` (or set `"feedUrl"` to a custom HTTPS JSON / `latest.yml` URL; `ALEXANDRIA_UPDATE_URL` also overrides it for testing).
-2. Publish a GitHub Release tagged `v<version>` with the built installers attached.
-3. For unattended in-app downloads later, sign builds first so the updater can verify signatures.
+1. Clicking the check asks the project's GitHub Releases feed configured in `app/desktop/update-config.json` (`https://api.github.com/repos/deusalter/alexandria/releases/latest`, overridable via `updates.feedUrl` in `desktop-config.json` or `ALEXANDRIA_UPDATE_URL` for testing).
+2. If a newer version is published with a matching installer and `SHA256SUMS.txt`, pressing **Take `<version>`** downloads the file into your local updates folder, streams a SHA-256 digest, and compares it against the release's `SHA256SUMS.txt` before opening the installer. If the checksum file is missing, does not list the installer, or does not match, Alexandria deletes the partial download and refuses to open it.
+3. **What the checksum does and does not protect from while builds are unsigned:**
+   - **Protects from:** corrupted or truncated downloads, transit errors, and accidentally opening the wrong file.
+   - **Does not protect from:** a compromise of the GitHub repository, release, or CI workflow itself, where an attacker could replace both the installer and `SHA256SUMS.txt` together. End-to-end publisher authenticity requires code signing and notarisation (see above).
 
 ## Measured Windows build metrics
 
