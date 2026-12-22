@@ -263,7 +263,7 @@ try {
     assert.ok(!/puts on one of/.test(told({ supportedVerbs: ['graph.compose', 'graph.wear'], pictures: [] })), 'nothing to put on');
     const read = (verb, params) => validateDirectives([{ verb, target: {}, params }], { scope: 'shell', agent: 'claude' }).valid;
     assert.equal(read('graph.compose', { graph: 'planet', wish: 'the sea at night' }).length, 1);
-    assert.equal(read('graph.compose', { graph: 'pixelfield' })[0]?.params.graph, undefined);
+    assert.equal(read('graph.compose', { graph: 'cartography' })[0]?.params.graph, undefined, 'a graph there is not');
     assert.equal(read('graph.wear', { id: 'harbour-in-fog' })[0].params.id, 'harbour-in-fog');
     assert.equal(read('graph.wear', {}).length, 0);
   });

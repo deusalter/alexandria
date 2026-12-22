@@ -120,9 +120,9 @@ try {
     await shows(MADE.title, 'cloisonne');
   });
 
-  await runner.check('a graph that cannot be painted yet is refused in words', async () => {
-    const [r] = await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'pixelfield', wish: '' } }]);
-    must(r.status === 'refused' && /Pixelfield cannot be painted/.test(r.why), JSON.stringify(r));
+  await runner.check('a graph there is not is refused in words', async () => {
+    const [r] = await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'cartography', wish: '' } }]);
+    must(r.status === 'refused' && /cannot be painted. These can: Planet, Uranographia/.test(r.why), JSON.stringify(r));
   });
   must(!errors.length, errors.join(' | '));
 } finally {

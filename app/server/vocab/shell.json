@@ -503,7 +503,7 @@
         "graph": {
           "type": "enum",
           "required": false,
-          "values": ["planet", "cloisonne", "murmuration"],
+          "values": ["planet", "celestial", "murmuration", "cloisonne", "pixelfield"],
           "description": "Which graph; the open one if left out."
         },
         "wish": { "type": "string", "required": false, "description": "What the person asked for, in their own words." }

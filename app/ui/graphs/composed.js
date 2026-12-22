@@ -51,7 +51,10 @@ const PANE = {
 
 /* a direction in the sky or on the globe, for patterns that stay with it when it turns */
 const SKYWARD = {
-  gx: ['a place on the sky, for patterns that turn with the stars: gx, gy and gz, each -1 to 1; gz is 1 at the pole, in the middle of the chart', 'madeFar.x'],
+  gx: [
+    'a place on the sky, for patterns that turn with the stars: gx, gy and gz, each -1 to 1; gz is 1 at the pole, in the middle of the chart',
+    'madeFar.x',
+  ],
   gy: ['', 'madeFar.y'],
   gz: ['', 'madeFar.z'],
 };
@@ -73,7 +76,10 @@ export const PARTS = {
           'another number from 0 to 1 for each pixel of a block of 8 by 8, evenly spread: land > dither prints as many pixels as there is land, and pick(floor(land * 4 + dither), a, b, c, d, e) goes from one colour to the next in pixels',
           'madeDither',
         ],
-        printed: ['1 on the pixels that are blue when nobody has changed the graph: the land, its shores and the currents between two clouds', 'madePrinted'],
+        printed: [
+          '1 on the pixels that are blue when nobody has changed the graph: the land, its shores and the currents between two clouds',
+          'madePrinted',
+        ],
       },
       gives: { colour: ['colour', 'its colour', 'madeColour'] },
     },

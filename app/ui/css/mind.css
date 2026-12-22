@@ -538,7 +538,12 @@ input.sh-title { width: 100%; box-sizing: border-box; padding: 0; border: 0; bac
 input.sh-title::placeholder { color: var(--ground-soft); opacity: 1; }
 input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; }
 .sh-title[hidden] { display: none; }
-.sh-blank .sh-foot { grid-template-areas: "title acts" "say acts"; }
+/* On the blank one what you write has the first line to itself; under it stand the agents and the five graphs, one below the other where there is no room. */
+.sh-blank .sh-foot { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s-5); }
+.sh-blank .sh-title { flex: 1 1 60%; width: 0; }
+.sh-blank :is(.sh-file, .sh-stop) { order: 1; margin-right: calc(-1 * var(--s-3)); }
+.sh-blank .sh-who { order: 2; flex: 1 1 auto; }
+.sh-blank .choice { order: 3; margin: var(--s-2) calc(-1 * var(--s-3)) 0 auto; }
 .sh-say { grid-area: say; margin-top: var(--s-2); justify-self: start; color: var(--ground-ink); }
 .sh-say p { margin: 0; display: inline; }
 .sh-say .mk-name { margin-right: var(--s-3); }
@@ -546,7 +551,7 @@ input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow
 .sh-who { grid-area: say; display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--s-2); min-height: var(--control-h); font: var(--t-2)/var(--l-2) var(--f-label); color: var(--ground-soft); }
 .sh-who p { margin: 0; }
 .sh-failed { flex-basis: 100%; color: var(--ground-ink); }
-.sh-blank .sh-acts { flex-direction: column; align-items: flex-end; margin-right: calc(-1 * var(--s-3)); }
+.sh-blank .sh-acts { display: contents; }
 .sh-acts .choice button { font: var(--t-2)/1 var(--f-label); color: inherit; }
 /* The blank one: your graph in pencil on the paper. */
 .sh-blank .sh-pic { position: relative; overflow: hidden; isolation: isolate; background: var(--leaf) var(--paper, none); }

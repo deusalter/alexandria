@@ -7,8 +7,14 @@ import { store } from '../store.js';
 import { askServer } from '../stream.js';
 import { pictures } from './easel.js';
 
-/** The graphs an agent can make look another way so far. */
-export const PAINTED = { planet: 'Planet', cloisonne: 'Cloisonné', murmuration: 'Murmuration' };
+/** The graphs an agent can make look another way. */
+export const PAINTED = {
+  planet: 'Planet',
+  celestial: 'Uranographia',
+  murmuration: 'Murmuration',
+  cloisonne: 'Cloisonné',
+  pixelfield: 'Pixelfield',
+};
 const LOOKS = 2, // how often it sees what it made
   MENDS = 3; // and how often what cannot be drawn goes back to it
 const heard = new Set();

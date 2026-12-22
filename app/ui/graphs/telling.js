@@ -10,6 +10,10 @@ export const GRAPHS = {
     'A globe that fills the height of the picture, in space. Every thing raises the ground where it lies, so each group is an island or a massif with its name on its highest place, and height lines run around it. Roads run over land and sea between groups that are tied. What the person wrote circles the globe as moons on rings, drawn by the app.',
   cloisonne:
     'A window of enamel and glass that fills the picture, in a frame. Every thing is a small pane; the panes of one group lie together around a large round one, and carry the group’s name on a plate. Plain dark glass fills the rest. Metal runs between the panes, and wires over them join groups that are tied. Light falls through all of it from behind.',
+  celestial:
+    'An old star atlas: a round chart of the whole sky, with a rim of hours around it, as high as the picture. Every thing is a star, most of them small points; the stars of one group lie together as a constellation, with an engraved figure drawn around its brightest stars and its name in an arc beside it. Outside the chart is empty sky. When somebody comes nearer, the constellations fill the picture. What the person wrote is a river of small white stars around the middle, with its folders’ names, drawn by the app.',
+  pixelfield:
+    'A plate printed in large square pixels, four screen pixels wide when all of it is seen. The things of one group lie together in a cloud, a round land in an open sea that takes up most of the picture, with the group’s name on a small label; its most tied things are marks of a few pixels on it. Broad broken lines run between clouds that are tied. What the person wrote is a written page in the middle, about a third of the picture wide, drawn by the app in one plain tone taken from the sea. Its beauty is that of pixel art: few colours, clear steps, dithering.',
 };
 
 const WRITING = `A formula is one line of text.
@@ -107,7 +111,9 @@ One JSON object:
 { "graph": "${name}", "title": "two to six words, as a painter would name it", "colours": { "yourname": "#rrggbb", … up to 16 }, "names": { "yourname": "formula", … up to 24 },
   ${Object.keys(PARTS[name])
     .map(p => `"${p}": { … }`)
-    .join(', ')}, "reason": "one or two short sentences to the person, 200 characters at most: what they see, and what it shows about their things" }
+    .join(
+      ', ',
+    )}, "reason": "one or two short sentences to the person, 200 characters at most: what they see, and what it shows about their things" }
 Each part holds formulas, one for each thing it gives. Leave out a part, or a thing it gives, and the app draws it as it does now.
 
 ${WRITING}

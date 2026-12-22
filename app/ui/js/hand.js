@@ -37,7 +37,13 @@ const REGIONS = {
 };
 const TEXT_EDIT_VERBS = new Set(['text.edit', 'words.edit', 'memory.edit', 'note.edit', 'manuscript.edit']);
 const YOUR_WORD_REGIONS = new Set(['your-words', 'manuscript', 'text', 'words']);
-const OWN_LOOKS = { planet: ['atmosphere', 'plate'], cloisonne: ['refire', 'light'], murmuration: ['light', 'weather', 'gild'] };
+const OWN_LOOKS = {
+  planet: ['atmosphere', 'plate'],
+  cloisonne: ['refire', 'light'],
+  murmuration: ['light', 'weather', 'gild'],
+  celestial: ['ink', 'light'],
+  pixelfield: ['ink', 'screen', 'plate'],
+};
 const ownLook = e => e.d.verb === 'graph.direct' && (e.d.params?.list || []).some(x => OWN_LOOKS[e.graph]?.includes(x.verb));
 const LIBRARY_ORDERS = ['acquired', 'author', 'title', 'year', 'marked'];
 const LIST_SURFACE_ALIAS = { notes: 'human-memory' };
