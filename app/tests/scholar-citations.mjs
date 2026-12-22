@@ -1070,6 +1070,32 @@ await check('Chicago Notes & Bibliography omits stray comma for two authors in n
   );
 });
 
+await check('Issue #37: footnote ref before colon stays in reading order, and title case handles u.s. and NFD accents', async () => {
+  const sources = [
+    { id: 'alpha', type: 'book', title: 'Alpha Book', author: [{ family: 'Ada', given: 'M.' }], issued: { 'date-parts': [[2001]] } },
+    { id: 'beta', type: 'book', title: 'u.s. policy and c\u030capek’s plays, e.g. roe v. wade', author: [{ family: 'Bram', given: 'J.' }], issued: { 'date-parts': [[2002]] } },
+  ];
+  // 1. Footnote reference immediately followed by a colon (`One[^n]: two [@alpha, 2].`) must sort before body [@alpha, 2].
+  const colonRes = await renderManuscriptCitations(
+    'One[^n]: two [@alpha, 2].\n\n[^n]: First cite [@alpha, 1].\n',
+    { sources, styleId: 'chicago-note-bibliography' }
+  );
+  const inFn = colonRes.citations.find((c) => c.inFootnote);
+  const inBody = colonRes.citations.find((c) => !c.inFootnote);
+  assert.ok(inFn && !inFn.text.startsWith('Ibid'), `Expected footnote read first to get full cite, got: ${inFn?.text}`);
+  assert.ok(inBody && inBody.text.startsWith('Ibid'), `Expected later body cite to get Ibid., got: ${inBody?.text}`);
+
+  // 2. Title case uppercases u.s. -> U.S., preserves e.g. and v., and keeps NFD c\u030capek as C\u030capek (not C\u030cApek).
+  const titleStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>Title Case Check</title><id>http://example.org/tc</id></info>
+  <citation><layout><text variable="title" text-case="title"/></layout></citation>
+</style>`;
+  const proc = createCslProcessor({ styleXml: titleStyle, styleId: 'tc', sources, citedIds: ['beta'] });
+  const rendered = proc.formatCitationCluster([{ key: 'beta' }]).text;
+  assert.equal(rendered, 'U.S. Policy and C\u030capek’s Plays, e.g. Roe v. Wade');
+});
+
 if (failed > 0) {
   console.log(`scholar-citations: ${failed} failed`);
   process.exit(1);

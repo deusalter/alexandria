@@ -50,6 +50,9 @@ html:is([data-bar="4"], [data-bar="5"]) #stamp .st-rest { display: none; }
 html:is([data-bar="4"], [data-bar="5"]) #stamp .st-few { display: inline; }
 html[data-bar="5"] { --bar-pad: calc(4 * var(--u)); --bar-t: var(--t-1); }
 html[data-bar="5"] #stamp { font-size: var(--t-1); padding-left: var(--s-2); }
+/* In a window too narrow for all of it the signature hangs under the bar. */
+html[data-hangs] #stamp { position: absolute; top: 100%; right: var(--edge); padding: 0 var(--s-1); font-size: var(--t-2); background: var(--ground); border: solid currentColor; border-width: 0 1px 1px; }
+html[data-hangs] #stamp + #tools { margin-left: auto; }
 
 /* Out of the way while you read on or write. Reaching for it, or scrolling up, brings it back; a signature stays. */
 body.quiet #head:not(:hover):not(:focus-within) > :not(#stamp), body.chrome-quiet #head:not(:hover):not(:focus-within) > :not(#stamp) { opacity: 0; }

@@ -9,9 +9,20 @@ import { KINDS, kindOf, makeEntry, missingIn, wordsOf } from './entry.js';
 const DOI = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/\S+)$/i, ISBN = /^(?:isbn(?:-?1[03])?[:\s-]*)?((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dxX])$/i;
 const REFS = /^\s*(?:@\w+\s*\{|TY {2}-|\[\s*\{|\{\s*")/, STORE = '/api/scholar/sources';
 // Still true when the page has been drawn anew: what is being kept, and what was written and could not be.
-let keeping = Promise.resolve(), draft = null; const unsent = new Map(); // draft: a new source, kept as soon as it has a title
+let keeping = Promise.resolve(), busy = 0, draft = null; const unsent = new Map(); // draft: a new source, kept as soon as it has a title
 const renamed = new Map(); let news = 0;
-const keep = (what) => { const next = keeping.then(what); keeping = next.catch(() => {}); return next; };
+const alive = (body) => ({ keepalive: JSON.stringify(body).length < 60000 });
+const keep = (what, now = false) => {
+  const run = () => {
+    busy++;
+    let p;
+    try { p = Promise.resolve(what()); } catch (e) { p = Promise.reject(e); }
+    return p.finally(() => { busy--; });
+  };
+  const prev = keeping, next = now ? run() : prev.then(run);
+  keeping = now ? Promise.allSettled([prev, next]) : next.catch(() => {});
+  return next;
+};
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
 // On a page of its own: { host, A, api, page: true, read(workId) }. Beside a piece, also:
@@ -41,7 +52,7 @@ export function makeSources(given) {
   const near = (x) => { const a = x.getBoundingClientRect(), b = rows.getBoundingClientRect(); if (a.top < b.top || a.height > b.height) rows.scrollTop += a.top - b.top; else if (a.bottom > b.bottom) rows.scrollTop += a.bottom - b.bottom; };
 
   // Words that could not be kept wait for you, also when you have gone to another source or the page is drawn anew.
-  const leave = () => { const l = entry?.left() || []; if (l.length) unsent.set(entry.id, l); entry = null; };
+  const leave = () => { entry?.commit(); const l = entry?.left() || []; if (l.length) unsent.set(entry.id, l); entry = null; };
 
   // ---- the list ----
   function draw(keep) {
@@ -76,20 +87,32 @@ export function makeSources(given) {
     if (chosen === id && entry && focus) { entry.open(); return; } turn++; for (const x of shown) if (x.el.classList.contains('open')) { x.el.classList.remove('open'); x.el.querySelector('.src-open')?.remove(); }
     const it = shown.find((x) => x.id === id && x.r); if (!it) return; leave(); chosen = id; if (draft && id !== draft.id && !draft.touched) { list = list.filter((x) => x !== draft); const i = shown.findIndex((x) => x.id === draft.id); if (i >= 0) { shown[i].el.remove(); shown.splice(i, 1); on = -1; select(shown.indexOf(it)); } draft = null; tally(); }
     const s = it.r.s, uses = o.uses(it.r.key), work = it.r.workId; let at = -1;
-    entry = makeEntry(s, { change: (f, v) => mend(it.id, { [f]: v }), done: () => field.focus({ preventScroll: true }) }); entry.id = id;
+    let own = null;
+    own = entry = makeEntry(s, { change: (f, v, urgent) => mend(it.id, { [f]: v }, urgent, own), done: () => field.focus({ preventScroll: true }) }); entry.id = id;
     for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
     const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id)));
     acts.querySelector('.src-kind').addEventListener('focusin', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
     it.el.classList.add('open'); it.el.append(h('div', { class: 'src-open' }, entry.el, acts)); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
   }
   // A part that is kept changes its own row and nothing else: the list is not drawn anew under your hands.
-  async function mend(id, what) {
+  async function mend(id, what, urgent = false, owner = null) {
     const [f, v] = Object.entries(what)[0], one = () => list.find((x) => x.id === id); let made = null;
     if (draft?.id === id) { Object.assign(draft, what, { touched: true }); if (!draft.title) { settle(id, draft); return true; } }
     try {
-      const r = await keep(async () => { if (draft?.id !== id) return o.api('PATCH', STORE + '/' + encodeURIComponent(renamed.get(id) || id), what); const { touched, id: own, wanted, ...rest } = draft; made = await o.api('POST', STORE, { ...rest, ...(wanted ? { id: wanted } : {}), renameOnDuplicate: true }); renamed.set(id, made.source.id); draft = null; return made; });
+      const r = await keep(async () => {
+        if (draft?.id !== id) return o.api('PATCH', STORE + '/' + encodeURIComponent(renamed.get(id) || id), what, alive(what));
+        const { touched, id: own, wanted, ...rest } = draft, body = { ...rest, ...(wanted ? { id: wanted } : {}), renameOnDuplicate: true };
+        made = await o.api('POST', STORE, body, alive(body)); renamed.set(id, made.source.id); draft = null; return made;
+      }, urgent && (draft?.id !== id || !busy));
       settle(id, r.source); if (!dead) await o.changed(); return true;
-    } catch (e) { if (dead && f !== 'type') unsent.set(id, [...unsent.get(id) || [], [f, wordsOf({ ...one(), [f]: v }, f)]]); o.say('It could not be changed. ' + e.message); return false; }
+    } catch (e) {
+      if ((dead || (owner && entry !== owner)) && f !== 'type') {
+        const text = wordsOf({ ...one(), [f]: v }, f);
+        if (!dead && entry && entry.id === id) entry.write(f, text, true);
+        else unsent.set(id, [...(unsent.get(id) || []).filter(([k]) => k !== f), [f, text]]);
+      }
+      o.say('It could not be changed. ' + e.message); return false;
+    }
   }
   function settle(id, source) {
     list = list.map((x) => x.id === id || x.id === source.id ? source : x); if (dead) return; const it = shown.find((x) => x.r && (x.id === id || x.id === source.id)); 
@@ -136,8 +159,10 @@ export function makeSources(given) {
     if (e.target !== field) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
     if (d) { e.preventDefault(); e.stopPropagation(); if (shown.length) select(Math.max(0, Math.min(shown.length - 1, on + d))); } else if (e.key === 'Enter' && shown[on]) { e.preventDefault(); e.stopPropagation(); shown[on].go(); }
   });
+  const commit = (urgent = false) => entry?.commit(urgent);
+  const going = () => commit(true); addEventListener('pagehide', going, true);
   function resize() { if (open && !o.page) el.style.width = o.width() + 'px'; }
   async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); draw(id); if (id) entry?.open(); }
-  function close() { if (!open || o.page) return; if (el.contains(document.activeElement)) document.activeElement.blur(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
-  return { el, show, close, resize, focus: () => field, draw: renew, get open() { return open; }, destroy() { dead = true; const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
+  function close() { if (!open || o.page) return; commit(); if (el.contains(document.activeElement)) document.activeElement.blur(); leave(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
+  return { el, show, close, commit, resize, focus: () => field, draw: renew, get open() { return open; }, destroy() { dead = true; removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
 }
