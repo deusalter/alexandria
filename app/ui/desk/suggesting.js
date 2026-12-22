@@ -11,7 +11,7 @@ import { anchor, locate, runs } from './passage.js';
 const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const set = (text) => text.split(/(\*[^*\s][^*]*\*)/).map((t) => (/^\*[^*\s][^*]*\*$/.test(t) ? h('em', null, t.slice(1, -1)) : t));
 
-// room: { id, api, root, dock, store, view(), sides(), save(), say(text, act, long), go(pos), told(n), closed(from, what), hear, gloss, agentName, agents }
+// room: { id, api, root, dock, store, view(), sides(), save(), say(text, act, long), to(pos), told(n), closed(from, what), hear, gloss, agentName, agents }
 export function makeSuggesting(room) {
   const url = '/api/manuscripts/' + encodeURIComponent(room.id) + '/suggestions', put = StateEffect.define(), settle = StateEffect.define(); let dead = false;
 
@@ -86,7 +86,7 @@ export function makeSuggesting(room) {
   }
 
   // ---- taking and leaving ----
-  const see = (x) => { room.go(x.from); };
+  const see = (x) => { room.to(x.from); };
   function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); return true; }
   // On to the one that follows, if there is one further on.
   function on(from) { const view = room.view(), list = open(view.state), x = list.find((y) => y.from >= from) || list[0]; if (x) see(x); else view.focus(); }
