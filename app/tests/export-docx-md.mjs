@@ -488,11 +488,12 @@ try {
     assert.ok(chi.quote.startsWith('What the white whale was to Ahab'));
     assert.ok(chi.citation.includes('Herman Melville'));
     assert.ok(chi.citation.includes('Moby-Dick (1851)'));
+    assert.ok(chi.citation.includes('The Whiteness of the Whale'), `Expected chapter name when no printed page: ${chi.citation}`);
     assert.ok(chi.citation.includes('para. 1'), `Expected CSL paragraph locator: ${chi.citation}`);
     assert.ok(chi.markdown.startsWith('> What the white whale'));
     assert.ok(chi.markdown.includes('*Moby-Dick*'));
     assert.ok(chi.html.includes('data-work="w-moby-dick"') && chi.html.includes('<em>Moby-Dick</em>'));
-    assert.equal(chi.citeTag, '[@moby-dick, \u00B61]');
+    assert.equal(chi.citeTag, '[@moby-dick, The Whiteness of the Whale, \u00B61]');
 
     const authDate = await formatPassageCitation(tmpDir, {
       workId: 'w-moby-dick',
@@ -501,9 +502,9 @@ try {
       style: 'chicago-author-date',
     });
     assert.equal(authDate.style, 'chicago-author-date');
-    assert.equal(authDate.citation, '(Melville 1851, para. 1)');
-    assert.ok(authDate.markdown.endsWith('> (Melville 1851, para. 1)'));
-    assert.ok(authDate.html.includes('<figcaption>(Melville 1851, para. 1)</figcaption>'));
+    assert.ok(authDate.citation.includes('Melville 1851') && authDate.citation.includes('The Whiteness of the Whale') && authDate.citation.includes('para. 1'), `Unexpected author-date citation: ${authDate.citation}`);
+    assert.ok(authDate.markdown.includes(authDate.citation));
+    assert.ok(authDate.html.includes(`<figcaption>${authDate.citation}</figcaption>`));
 
     const mla = await formatPassageCitation(tmpDir, {
       workId: 'w-moby-dick',
@@ -511,7 +512,7 @@ try {
       blockId: 't-moby-dick-42:1',
       style: 'mla',
     });
-    assert.equal(mla.citation, '(Melville para. 1)');
+    assert.ok(mla.citation.includes('Melville') && mla.citation.includes('The Whiteness of the Whale') && mla.citation.includes('para. 1'), `Unexpected MLA citation: ${mla.citation}`);
 
     const apa = await formatPassageCitation(tmpDir, {
       workId: 'w-moby-dick',
@@ -519,7 +520,21 @@ try {
       blockId: 't-moby-dick-42:1',
       style: 'apa',
     });
-    assert.equal(apa.citation, '(Melville, 1851, para. 1)');
+    assert.ok(apa.citation.includes('Melville, 1851') && apa.citation.includes('The Whiteness of the Whale') && apa.citation.includes('para. 1'), `Unexpected APA citation: ${apa.citation}`);
+
+    // Two chapters without printed pages must produce distinct references in every style
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '001.json'), {
+      id: 't-moby-dick-1',
+      n: 1,
+      title: 'Loomings',
+      blocks: [{ id: 't-moby-dick-1:1', n: 1, kind: 'paragraph', text: 'Call me Ishmael.' }],
+    });
+    for (const st of ['chicago-note-bibliography', 'chicago-author-date', 'mla', 'apa', 'plain']) {
+      const c1 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-1', blockId: 't-moby-dick-1:1', style: st });
+      const c42 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-42', blockId: 't-moby-dick-42:1', style: st });
+      assert.notEqual(c1.citation, c42.citation, `Two chapters produced identical ${st} citation: ${c1.citation}`);
+      assert.ok(c1.citation.includes('Loomings') && c42.citation.includes('The Whiteness of the Whale'), `Chapters missing in ${st}: ${c1.citation} vs ${c42.citation}`);
+    }
 
     const plain = await formatPassageCitation(tmpDir, {
       workId: 'w-moby-dick',
@@ -528,9 +543,9 @@ try {
       style: 'plain',
     });
     assert.equal(plain.style, 'plain');
-    assert.ok(plain.citation.includes('Herman Melville') && plain.citation.includes('Moby-Dick'));
+    assert.ok(plain.citation.includes('Herman Melville') && plain.citation.includes('Moby-Dick') && plain.citation.includes('The Whiteness of the Whale'));
 
-    // Scholar sourceId resolution + custom user-added .csl style + printed page locator
+    // Scholar sourceId resolution + custom user-added .csl style + printed page locator + semicolon & bracketed locators
     await fs.mkdir(safeResolve(tmpDir, 'scholar', 'sources'), { recursive: true });
     await fs.mkdir(safeResolve(tmpDir, 'scholar', 'styles'), { recursive: true });
     await atomicWriteJson(safeResolve(tmpDir, 'scholar', 'sources', 'plato-phaedrus.json'), {
@@ -565,6 +580,25 @@ try {
     assert.equal(fromSource.citation, '[Phaedrus @ 275]');
     assert.ok(fromSource.markdown.includes('*Phaedrus*'), `Expected italic title in custom CSL markdown: ${fromSource.markdown}`);
     assert.ok(fromSource.html.includes('<em>Phaedrus</em>') && fromSource.html.includes('data-source="plato-phaedrus"'));
+
+    // Semicolon locator must survive intact instead of being dropped
+    const semiMla = await formatPassageCitation(tmpDir, {
+      sourceId: 'plato-phaedrus',
+      quote: 'Memory and reminder.',
+      locator: 'p. 12; 14',
+      style: 'mla',
+    });
+    assert.equal(semiMla.citation, '(Plato 12; 14)');
+
+    // Bracketed page label must not produce nested brackets in citeTag
+    const bracketPage = await formatPassageCitation(tmpDir, {
+      sourceId: 'plato-phaedrus',
+      quote: 'Bracketed leaf.',
+      locator: 'p. [6]',
+      style: 'mla',
+    });
+    assert.ok(!bracketPage.citeTag.includes(']]'), `citeTag has broken nested brackets: ${bracketPage.citeTag}`);
+    assert.equal(bracketPage.citeTag, '[@plato-phaedrus, p. 6]');
   });
 
   await check('ordinary prose with emails, unknown @ brackets, C# headings, parenthesized URLs, and complex footnotes stays intact', async () => {
@@ -656,7 +690,7 @@ try {
     assert.ok(cited.quote.includes('Midway upon the journey'));
     assert.ok(cited.citation.includes('Dante Alighieri'));
     assert.ok(cited.citation.includes('Inferno') && cited.citation.includes('Longfellow') && cited.citation.includes('(1320)'));
-    assert.ok(cited.citation.includes('para. 1'));
+    assert.ok(cited.citation.includes('Canto I') && cited.citation.includes('para. 1'), `Expected chapter and para: ${cited.citation}`);
     assert.ok(cited.html.includes('<br/>'), `Expected <br/> for verse line breaks in HTML: ${cited.html}`);
     assert.ok(cited.markdown.includes('Midway upon the journey of our life  \n> I found myself'), `Expected hard breaks in Markdown verse citation: ${cited.markdown}`);
 

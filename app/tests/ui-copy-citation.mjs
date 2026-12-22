@@ -51,10 +51,24 @@ try {
     const md = clip.types['text/plain'] || '';
     const html = clip.types['text/html'] || '';
     ok(md.startsWith('> ') && md.includes(snippet), 'Markdown blockquote contains passage: ' + md);
-    ok(md.includes('*Moby-Dick') && md.includes('Melville'), 'Markdown includes Chicago citation: ' + md);
-    ok(html.includes('<blockquote') && html.includes('<em>Moby-Dick') && html.includes('<figcaption>'), 'Rich HTML includes blockquote and formatted citation: ' + html);
+    ok(md.includes('*Moby-Dick') && md.includes('Melville') && md.includes('Loomings'), 'Markdown includes Chicago citation with chapter: ' + md);
+    ok(html.includes('<blockquote') && html.includes('<em>Moby-Dick') && html.includes('Loomings') && html.includes('<figcaption>'), 'Rich HTML includes blockquote and formatted citation with chapter: ' + html);
 
-    // Also works from a marked passage's toolbar.
+    // A second chapter without printed pages produces a distinct reference naming that chapter.
+    await p.evaluate(() => AX.go('#reader/t-moby-dick-42'));
+    await p.waitForSelector('.book[data-text="t-moby-dick-42"] [data-block="t-moby-dick-42:2"]');
+    const ch42Snippet = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-42:2"]')._text.slice(0, 28).trim());
+    await select(p, 't-moby-dick-42:2', ch42Snippet);
+    await p.waitForSelector('.selbar:not([hidden])');
+    await p.click('.selbar button:has-text("Copy cited")');
+    await p.waitForFunction(() => window.__CLIP.length === 2);
+    const ch42Clip = await lastClip(p);
+    ok((ch42Clip.types['text/plain'] || '').includes('The Whiteness of the Whale'), 'Chapter 42 citation names its chapter: ' + ch42Clip.types['text/plain']);
+    ok(ch42Clip.types['text/plain'] !== md, 'Chapters 1 and 42 produce distinct citations');
+
+    // Return to chapter 1 and verify it also works from a marked passage's toolbar.
+    await p.evaluate(() => AX.go('#reader/t-moby-dick-1'));
+    await p.waitForSelector('.book[data-text="t-moby-dick-1"] [data-block="t-moby-dick-1:2"]');
     await select(p, blockId, snippet);
     await p.waitForSelector('.selbar:not([hidden])');
     await p.keyboard.press('m');
@@ -62,10 +76,10 @@ try {
     await p.click(`[data-block="${blockId}"] mark`);
     await p.waitForSelector('.selbar:not([hidden])');
     await p.click('.selbar button:has-text("Copy cited")');
-    await p.waitForFunction(() => window.__CLIP.length === 2);
+    await p.waitForFunction(() => window.__CLIP.length === 3);
     const fromMark = await lastClip(p);
     equal(fromMark.kind, 'write', 'mark Copy cited writes rich + Markdown');
-    ok((fromMark.types['text/plain'] || '').includes(snippet), 'mark Markdown contains passage');
+    ok((fromMark.types['text/plain'] || '').includes(snippet) && (fromMark.types['text/plain'] || '').includes('Loomings'), 'mark Markdown contains passage and chapter');
     ok((fromMark.types['text/html'] || '').includes('<em>Moby-Dick'), 'mark HTML contains citation');
   });
 
@@ -102,6 +116,20 @@ try {
       quote: 'Call me Ishmael.',
       created: '2026-01-01T00:00:00Z',
     }));
+    fs.writeFileSync(path.join(qDir, 'q-0002.json'), JSON.stringify({
+      id: 'q-0002',
+      workId: 'w-moby-dick',
+      workTitle: 'Moby-Dick',
+      textId: 't-moby-dick-42',
+      chapterTitle: 'The Whiteness of the Whale',
+      blockId: 't-moby-dick-42:2',
+      start: 0,
+      end: 30,
+      page: null,
+      sourceId: 'melville-1851',
+      quote: 'Aside from those more obvious',
+      created: '2026-01-02T00:00:00Z',
+    }));
     fs.writeFileSync(path.join(stylesDir, 'custom-short.csl'), [
       '<?xml version="1.0" encoding="utf-8"?>',
       '<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">',
@@ -124,10 +152,10 @@ try {
     await p.click('.src-style button');
     await p.click('[role=menuitemradio]:has-text("MLA")');
 
-    // Open source and copy its saved quotation with citation.
+    // Open source and copy its saved quotations (with page and without page) with citation.
     await p.click('.src.one:has-text("Moby-Dick")');
     await p.waitForSelector('.src-quotes .src-q-copy');
-    await p.click('.src-quotes .src-q-copy');
+    await p.locator('.src-quotes .src-q-copy').nth(0).click();
     await p.waitForFunction(() => window.__CLIP.length === 1);
     await p.waitForFunction(() => /Copied with citation/.test(document.querySelector('.src-said')?.textContent || ''));
 
@@ -136,12 +164,18 @@ try {
     ok((mlaClip.types['text/plain'] || '').includes('(Melville 14)'), 'MLA markdown citation: ' + mlaClip.types['text/plain']);
     ok((mlaClip.types['text/html'] || '').includes('(Melville 14)') && (mlaClip.types['text/html'] || '').includes('<blockquote'), 'MLA rich HTML: ' + mlaClip.types['text/html']);
 
+    // Second quotation has no printed page: must include its chapter name.
+    await p.locator('.src-quotes .src-q-copy').nth(1).click();
+    await p.waitForFunction(() => window.__CLIP.length === 2);
+    const noPageClip = await lastClip(p);
+    ok((noPageClip.types['text/plain'] || '').includes('The Whiteness of the Whale') && (noPageClip.types['text/plain'] || '').includes('para. 2'), 'No-page Sources quotation includes chapter and para: ' + noPageClip.types['text/plain']);
+
     // Switch to custom user-added CSL style and copy again.
     await p.click('.src-style button');
     await p.click('[role=menuitemradio]:has-text("Short Brackets")');
     await p.waitForSelector('.src-quotes .src-q-copy');
-    await p.click('.src-quotes .src-q-copy');
-    await p.waitForFunction(() => window.__CLIP.length === 2);
+    await p.locator('.src-quotes .src-q-copy').nth(0).click();
+    await p.waitForFunction(() => window.__CLIP.length === 3);
 
     const customClip = await lastClip(p);
     ok((customClip.types['text/plain'] || '').includes('[*Moby-Dick*, p. 14]'), 'Custom CSL markdown: ' + customClip.types['text/plain']);
@@ -154,10 +188,10 @@ try {
     await select(p, 't-moby-dick-1:2', snippet);
     await p.waitForSelector('.selbar:not([hidden])');
     await p.click('.selbar button:has-text("Copy cited")');
-    await p.waitForFunction(() => window.__CLIP.length === 3);
+    await p.waitForFunction(() => window.__CLIP.length === 4);
 
     const readerCustom = await lastClip(p);
-    ok((readerCustom.types['text/plain'] || '').includes('[*Moby-Dick*'), 'Reader uses custom CSL chosen in Sources: ' + readerCustom.types['text/plain']);
+    ok((readerCustom.types['text/plain'] || '').includes('[*Moby-Dick*') && (readerCustom.types['text/plain'] || '').includes('Loomings'), 'Reader uses custom CSL chosen in Sources with chapter: ' + readerCustom.types['text/plain']);
     ok((readerCustom.types['text/html'] || '').includes('[<em>Moby-Dick</em>'), 'Reader HTML uses custom CSL: ' + readerCustom.types['text/html']);
   });
 } finally {

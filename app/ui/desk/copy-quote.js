@@ -39,7 +39,7 @@ export async function writeCitedClipboard({ markdown, html, text }) {
 }
 
 export async function copyPassageWithCitation({
-  api, store, A, sourceId, workId, textId, blockId, start, quote, page, locator, style, say,
+  api, store, A, sourceId, workId, textId, blockId, start, quote, page, chapter, locator, style, say,
 }) {
   const payload = { style: style || chosenCitationStyle(store, A) };
   if (sourceId) payload.sourceId = sourceId;
@@ -49,6 +49,7 @@ export async function copyPassageWithCitation({
   if (typeof start === 'number' && Number.isFinite(start)) payload.start = start;
   if (quote != null && String(quote).trim()) payload.quote = String(quote);
   if (page != null && String(page).trim()) payload.page = String(page).trim();
+  if (chapter != null && String(chapter).trim()) payload.chapter = String(chapter).trim();
   if (locator != null && String(locator).trim()) payload.locator = String(locator).trim();
 
   try {
@@ -62,7 +63,7 @@ export async function copyPassageWithCitation({
   }
 }
 
-export function readerCopyCitationAction({ api, store, A }) {
+export function readerCopyCitationAction({ api, store, A, style }) {
   return {
     label: 'Copy cited',
     async run({ sel, page, hide, say }) {
@@ -82,6 +83,7 @@ export function readerCopyCitationAction({ api, store, A }) {
         blockId: part?.block,
         start: typeof part?.start === 'number' ? part.start : undefined,
         quote,
+        style: typeof style === 'function' ? style() : style,
         say,
       });
     },
@@ -137,6 +139,7 @@ export function renderSourceQuotations(quotations, { source, api, store, A, styl
               start: q.start,
               quote: q.quote,
               page: q.page,
+              chapter: q.chapterTitle,
               style: typeof style === 'function' ? style() : style,
               say,
             }),
