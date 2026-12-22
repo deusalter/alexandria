@@ -2,7 +2,7 @@
 // UI test: templates. Made from an ordinary page, used from the names under an empty one, with the files as the judge.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -123,6 +123,64 @@ try {
     await at('/trash');
     await page.locator('.tr-row', { hasText: 'Log' }).getByRole('button', { name: 'Put back' }).click();
     await until(() => list(path.join(tpl, 'day')).join() === 'Log.md,Morning.md', 'not put back');
+  });
+
+  await runner.check('an empty chapter has your chapter templates in its card, and Ctrl+Z takes the one chosen back', async () => {
+    const ms = path.join(srv.archiveDir, 'manuscripts', 'ms-road'), chapter = n => read(ms, list(ms).find(f => f.startsWith(n)));
+    fs.mkdirSync(ms, { recursive: true });
+    fs.writeFileSync(path.join(ms, '01-gate.md'), 'Nobody spoke.');
+    fs.writeFileSync(path.join(ms, '02-toll.md'), '');
+    fs.writeFileSync(path.join(ms, 'manuscript.json'), JSON.stringify({ id: 'ms-road', title: 'Road', kind: 'novel', parts: [], chapters: [{ id: 'ms-road/01', n: 1, title: 'Gate', file: '01-gate.md' }, { id: 'ms-road/02', n: 2, title: 'Toll', file: '02-toll.md' }] }));
+    fs.mkdirSync(path.join(tpl, 'chapter'), { recursive: true });
+    fs.writeFileSync(path.join(tpl, 'chapter', 'Scene.md'), 'Where: {{chapter}}\n{{cursor}}\n');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#studio/ms-road/01`).then(() => page.reload());
+    await page.waitForSelector('.writing-page .cm-content');
+    await page.keyboard.press('Alt+c');
+    await page.waitForSelector('.desk-panel .pp-row.here');
+    must(!(await name('Scene').isVisible()), 'the names lie in a chapter with words');
+    await page.locator('.desk-panel .pp-row.chapter', { hasText: 'Toll' }).click();
+    await name('Scene').click();
+    await until(() => chapter('02').replaceAll('\r', '').startsWith('Where: Toll'), 'the chapter was not filled: ' + list(ms));
+    must(!(await name('Scene').isVisible()), 'the names stayed over a filled chapter');
+    must(chapter('01') === 'Nobody spoke.', 'another chapter was changed');
+    await page.keyboard.press('Control+z'); // the list has the keys
+    await name('Scene').waitFor();
+    await until(() => chapter('02') === '', 'Ctrl+Z did not take it back');
+    // the one that starts every chapter is written into a new one
+    fs.writeFileSync(path.join(tpl, 'chapter', 'Scene.md'), '---\ndefault: true\n---\n\nWhere: {{chapter}}\n{{cursor}}\n');
+    await page.reload();
+    await page.waitForSelector('.writing-page .cm-content');
+    await page.keyboard.press('Alt+c');
+    await page.waitForSelector('.desk-panel .pp-row.here');
+    await page.waitForFunction(() => document.querySelector('.pp-card .tp-names button'));
+    await page.keyboard.press('Insert');
+    await until(() => list(ms).some(f => f.startsWith('03') && chapter('03').startsWith('Where:')), 'a new chapter did not start with it: ' + list(ms));
+    const who = await page.evaluate(() => document.activeElement.className);
+    must(who.includes('pp-name'), 'the chapter’s name is not ready to type: ' + who);
+  });
+
+  await runner.check('an empty note on a book shows the book templates only once you are in it', async () => {
+    const { work } = await importEpubApi(srv.baseUrl, createSampleEpub());
+    fs.mkdirSync(path.join(tpl, 'book'), { recursive: true });
+    fs.writeFileSync(path.join(tpl, 'book', 'Verdict.md'), '{{book}}, by {{author}}: {{cursor}}');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library/${work.id}/details`).then(() => page.reload());
+    const box = page.locator('#det-note');
+    await box.waitFor();
+    await page.waitForSelector('.det-row .tp-names button', { state: 'attached' });
+    must(!(await name('Verdict').isVisible()), 'the names show before you are in the note');
+    await box.focus();
+    await page.keyboard.press('ArrowDown');
+    must((await focused()) === 'Verdict', 'Down did not reach the names: ' + await focused());
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(t => document.querySelector('#det-note').value === `${t[0]}, by ${t[1]}: `, [work.title, work.author]);
+    await page.keyboard.press('Control+z');
+    must((await box.inputValue()) === '', 'Ctrl+Z did not take it back');
+    await name('Verdict').click();
+    await page.waitForFunction(() => /, by .*: $/.test(document.querySelector('#det-note').value));
+    await page.keyboard.type('slow');
+    const note = () => JSON.parse(read(srv.archiveDir, 'books', work.id, 'meta.json')).note || '';
+    await page.locator('#det-title').focus(); // leaving the note keeps it
+    await until(() => note().endsWith(': slow'), 'the note was not kept');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

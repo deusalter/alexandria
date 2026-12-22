@@ -796,3 +796,6 @@ html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(
   .path > .pa-turn { grid-row: 3; }
   .path > .pa-turn.on { grid-column: 2; }
 }
+.pp-card .tp-names { margin-top: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
+.det-row > .tp-names { grid-column: 2; margin: 0; padding: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
+.det-row:not(:focus-within) > .tp-names { display: none; }

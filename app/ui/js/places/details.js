@@ -2,6 +2,7 @@
 import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { emit } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
+import { offer, takesBack } from '../mind/templates.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { state } from '../state.js';
@@ -94,7 +95,26 @@ export function mountDetails(page, app, w) {
     box.addEventListener('change', () => { if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
     if (id !== 'note') box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); keep(); } });
     rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) box.value = kept = text(); } });
-    return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said);
+    return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, id === 'note' ? bookNames(box) : null);
+  }
+  /** An empty note of yours, once you are in it: the templates for a book lie under it. */
+  function bookNames(box) {
+    let given = null;
+    const names = offer('book', {
+      empty: () => !box.value.trim(),
+      vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
+      give: (text, at) => {
+        given = box.value = text;
+        box.focus();
+        box.setSelectionRange(at, at);
+        box.dispatchEvent(new Event('input'));
+      },
+      back: () => box.focus(),
+    });
+    takesBack(box, () => given);
+    box.addEventListener('input', () => names.sync());
+    box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
+    return names;
   }
   const row = (label, what) => h('div', { class: 'det-row' }, h('span', null, label), what);
   const set = async (patch, mark) => { mark(); try { await write(patch); } catch (e) { toast(e.message, 6000); draw(); } };

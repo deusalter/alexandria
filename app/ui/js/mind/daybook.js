@@ -11,7 +11,7 @@ import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { openMenu } from '../menu.js';
-import { offer, useAsTemplate } from './templates.js';
+import { offer, takesBack, useAsTemplate } from './templates.js';
 import { twoOfDay, versionHref } from '../versions.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -445,13 +445,9 @@ function writeToday(P, has) {
     },
     back: () => box.focus(),
   });
+  takesBack(box, () => f.given);
   box.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
-    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && box.value && box.value === f.given) {
-      e.preventDefault();
-      box.value = '';
-      box.dispatchEvent(new Event('input'));
-    }
   });
   /* The days below do not move up when the names go. */
   const hold = () => !names.hidden && (box.parentElement.style.minHeight = box.parentElement.offsetHeight + 'px');

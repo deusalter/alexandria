@@ -20,7 +20,8 @@ const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
     start         a page that has just been made: the one that starts every such page is written in by itself */
 export function offer(kind, { empty, vars = () => ({}), give, back, start = false }) {
   const el = h('nav', { class: 'tp-names', 'aria-label': 'Templates', hidden: true });
-  let some = false;
+  let some = false,
+    every = null; // the one that starts every such page
   const sync = () => (el.hidden = !some || !empty());
   const take = async (t, own) => {
     try {
@@ -52,11 +53,23 @@ export function offer(kind, { empty, vars = () => ({}), give, back, start = fals
       ...(all.length > 5 ? [h('a', { href: TEMPLATES }, 'All templates')] : []),
     );
     sync();
-    const own = start && all.find(t => t.isDefault);
-    if (own && empty()) take(own, true);
+    every = all.find(t => t.isDefault) || null;
+    if (start) fill();
   }, () => {});
+  /** Writes in the one that starts every such page, when there is one. */
+  const fill = () => every && empty() && take(every, true);
   /** Down from the empty page: to the first name, when there are names. */
-  return Object.assign(el, { sync, first: () => !el.hidden && (el.firstChild.focus(), true) });
+  return Object.assign(el, { sync, fill, first: () => !el.hidden && (el.firstChild.focus(), true) });
+}
+
+/** Ctrl+Z in a plain field takes back what a template wrote into it, while nothing has been written on it. */
+export function takesBack(box, given) {
+  box.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z' || !box.value || box.value !== given()) return;
+    e.preventDefault();
+    box.value = '';
+    box.dispatchEvent(new Event('input'));
+  });
 }
 
 async function create(body) {
