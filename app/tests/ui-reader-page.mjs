@@ -68,7 +68,7 @@ await t.together([
         for (const side of ['left', 'right']) { const all = P.items[side].filter((x) => x._shown).map((x) => ({ el: x.el, r: x.el.getBoundingClientRect() })).sort((a, b) => a.r.top - b.r.top); if (all.length < (side === 'left' ? 1 : 2)) out.push(side + ' ' + all.length);
           all.forEach(({ el, r }, i) => { if (Math.abs(el.currentCSSZoom - scale) > .01) out.push('size ' + el.currentCSSZoom); if (i && r.top < all[i - 1].r.bottom + 8) out.push('over its neighbour'); if (r.left < page.left + 4 || r.right > page.right - 4) out.push('at the edge'); const it = P.items[side].find((x) => x.el === el); if (it._top - it._y > 240) out.push('far from its line'); }); }
         if (document.querySelectorAll('.book').length < 2) out.push('one chapter'); for (const e of document.querySelectorAll('.book .furniture *')) if (e.closest('.book') !== P.page && getComputedStyle(e).position === 'fixed' && e.checkVisibility()) out.push('drawn at the edge by another chapter too');
-        for (const m of P.col.querySelectorAll('mark')) if (/gradient/.test(getComputedStyle(m).backgroundImage)) out.push('a mark that the first line would not show');
+        for (const m of P.col.querySelectorAll('mark')) if (/-gradient\(/.test(getComputedStyle(m).backgroundImage)) out.push('a mark that the first line would not show');
         return out; });
       if (bad.length) wrong[theme] = bad;
     }
