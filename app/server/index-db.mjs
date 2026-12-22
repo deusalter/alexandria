@@ -7,6 +7,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { copiesLeftAlone, copyOfEntry, copyOfNote } from './sync/pages.mjs';
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 5;
@@ -789,8 +790,8 @@ async function walkLinkedNoteFiles(notesRoot) {
     const entries = await safeReadDir(absDir);
     const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
     for (const ent of entries) {
-      if (ent.name.startsWith('.') || isSyncTempFile(ent.name)) continue;
-      if (ent.isFile() && (detectCloudPlaceholder(ent.name) || parseConflictFilename(ent.name, siblingNames) !== null)) {
+      if (ent.name.startsWith('.')) continue;
+      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || copyOfNote(ent.name, siblingNames))) {
         continue;
       }
       const abs = path.join(absDir, ent.name);
@@ -2777,7 +2778,8 @@ export class ArchiveIndex extends EventEmitter {
       filesScanned += st.scanned; filesUpdated += st.updated; filesRemoved += st.removed;
       changes.push(...st.changes);
     } else {
-      for (const relPath of touchedMemPaths) {
+      const alone = await copiesLeftAlone(this.archiveDir, [...touchedMemPaths]);
+      for (const relPath of new Set([...touchedMemPaths, ...alone])) {
         const stats = await this._syncSingleMemoryFile(relPath, existingFiles);
         filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
         changes.push(...stats.changes);
@@ -2789,7 +2791,8 @@ export class ArchiveIndex extends EventEmitter {
       filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
       changes.push(...stats.changes);
     } else if (touchedLinkedNoteRels.size > 0) {
-      const stats = await this._syncLinkedNotes(existingFiles, [...touchedLinkedNoteRels]);
+      const alone = await copiesLeftAlone(path.join(this.archiveDir, 'memory', 'notes'), [...touchedLinkedNoteRels]);
+      const stats = await this._syncLinkedNotes(existingFiles, [...new Set([...touchedLinkedNoteRels, ...alone])]);
       filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
       changes.push(...stats.changes);
     }
@@ -2904,8 +2907,10 @@ export class ArchiveIndex extends EventEmitter {
       const rawNames = (await safeReadDir(memDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
         .map((d) => d.name);
+      const copies = new Set();
+      for (const name of rawNames) if (await copyOfEntry(memDir, name, rawNames)) copies.add(name);
       const entries = rawNames
-        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, rawNames, { allowAmbiguous: true }) === null)
+        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && !copies.has(name))
         .map((name) => `${memRelDir}/${name}`)
         .sort(naturalSort);
       diskMemRels.push(...entries);
@@ -4213,7 +4218,7 @@ export class ArchiveIndex extends EventEmitter {
     const absPath = path.join(this.archiveDir, ...relPath.split('/'));
     const memBase = path.posix.basename(relPath);
     const siblingNames = (await safeReadDir(path.dirname(absPath))).filter((d) => d.isFile()).map((d) => d.name);
-    if (isSyncTempFile(memBase) || detectCloudPlaceholder(memBase) || parseConflictFilename(memBase, siblingNames, { allowAmbiguous: true }) !== null) {
+    if (isSyncTempFile(memBase) || detectCloudPlaceholder(memBase) || (await copyOfEntry(path.dirname(absPath), memBase, siblingNames))) {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
     const st = await safeStat(absPath);
@@ -4682,7 +4687,7 @@ export class ArchiveIndex extends EventEmitter {
       if (!isFullScan && st && st.isFile()) {
         const baseName = path.posix.basename(c.rel);
         const sibs = (await safeReadDir(path.dirname(c.abs))).filter((d) => d.isFile()).map((d) => d.name);
-        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || parseConflictFilename(baseName, sibs) !== null) {
+        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || copyOfNote(baseName, sibs)) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
         }
       }

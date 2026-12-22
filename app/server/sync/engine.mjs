@@ -28,6 +28,7 @@ import {
   normalizeNfcPath,
   parseConflictFilename,
 } from './names.mjs';
+import { copyOfEntry, copyOfNote } from './pages.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
@@ -672,9 +673,12 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = parseConflictFilename(name, siblingFileNames, {
-        allowAmbiguous: isStructuredArchiveDir(relPrefix),
-      });
+      const parsedConflict =
+        relPrefix === 'memory/yours' || relPrefix === 'memory/her'
+          ? await copyOfEntry(dirAbs, name, siblingFileNames)
+          : `${relPrefix}/`.startsWith('memory/notes/')
+            ? copyOfNote(name, siblingFileNames)
+            : parseConflictFilename(name, siblingFileNames, { allowAmbiguous: isStructuredArchiveDir(relPrefix) });
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;

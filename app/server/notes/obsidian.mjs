@@ -21,6 +21,7 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { copyOfNote } from '../sync/pages.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
@@ -2718,6 +2719,20 @@ export async function importObsidianVault(
 
     emitProgress('', true);
 
+    // Notes the app takes for a sync program's copy of another one, and so leaves out of its lists.
+    const syncCopies = [];
+    const namesIn = new Map(); // folder -> the names in it, in the archive and in the vault
+    for (const { file } of notesBucket) {
+      if (!namesIn.has(file.folder)) {
+        namesIn.set(file.folder, await fsp.readdir(path.join(notesRoot, ...file.folder.split('/'))).catch(() => []));
+      }
+      namesIn.get(file.folder).push(file.name);
+    }
+    for (const { file } of notesBucket) {
+      const copy = copyOfNote(file.name, namesIn.get(file.folder));
+      if (copy) syncCopies.push({ path: file.relPath, of: file.folder ? `${file.folder}/${copy.matchedSibling}` : copy.matchedSibling });
+    }
+
     const processed = copied + updated + unchanged + conflicts.length + excluded + errors.length;
     const remaining = Math.max(0, totalWork - processed);
     const stopped = Boolean(isStopping() && remaining > 0);
@@ -2745,6 +2760,7 @@ export async function importObsidianVault(
       unresolved,
       notUnderstood,
       conflicts,
+      syncCopies,
       skipped,
       errors,
       privacy: privacySummary,

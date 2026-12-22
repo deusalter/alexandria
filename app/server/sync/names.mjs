@@ -24,8 +24,10 @@ const GIT_TOOL_CONFLICT_RE = /^(.+?)(?:_(BACKUP|BASE|LOCAL|REMOTE)_(\d+)|\.(BASE
 const GIT_ORIG_RE = /^(.+)\.orig$/;
 // Unambiguous OneDrive hostname suffix (case-SENSITIVE so ordinary titles like Shakespeare-Macbeth,
 // Essay-winter, or Intro-Machine-Learning never match!).
-const ONEDRIVE_HOST_CONFLICT_RE =
-  /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16}|(?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:\d{0,2})?)(\.[^.]+)?$/;
+const ONEDRIVE_HOST_CONFLICT_RE = /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16})(\.[^.]+)?$/;
+// The model of a Mac is also a word in titles (`Setup-iMac.md` beside `Setup.md`), so it is ambiguous.
+const ONEDRIVE_MAC_CONFLICT_RE =
+  /^(.+?)-((?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:\d{0,2})?)(\.[^.]+)?$/;
 const ONEDRIVE_COPY_CONFLICT_RE = /^(.+?) - Copy(?: \((\d+)\))?(\.[^.]+)?$/i;
 const ONEDRIVE_PAREN_CONFLICT_RE = /^(.+?) \((\d{1,2})\)(\.[^.]+)?$/;
 const ICLOUD_CONFLICT_RE = /^(.+?) ([2-9]|[1-9]\d)(\.[^.]+)?$/;
@@ -134,7 +136,6 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'notes' ||
     top === 'books' ||
     top === 'manuscripts' ||
-    norm === 'memory/yours' ||
     norm.startsWith('memory/agents') ||
     top === 'discoveries' ||
     top === 'proposals' ||
@@ -254,8 +255,9 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   // are never mistaken for conflict copies.
   if (!siblingNames) return null;
 
-  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXX<ext>`, `<stem>-MacBook-Pro<ext>`
-  m = ONEDRIVE_HOST_CONFLICT_RE.exec(base);
+  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXX<ext>`; a Mac's `<stem>-MacBook-Pro<ext>`
+  // in structured archive directories only
+  m = ONEDRIVE_HOST_CONFLICT_RE.exec(base) || (allowAmbiguous ? ONEDRIVE_MAC_CONFLICT_RE.exec(base) : null);
   if (m) {
     const candidate = `${m[1]}${m[3] || ''}`;
     const sib = findSibling(candidate);
@@ -266,7 +268,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
         matchedSibling: sib,
         device: m[2],
         timestamp: null,
-        unambiguous: true,
+        unambiguous: ONEDRIVE_HOST_CONFLICT_RE.test(base),
         detail: `OneDrive conflict copy from ${m[2]}`,
       };
     }
