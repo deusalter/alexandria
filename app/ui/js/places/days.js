@@ -1,4 +1,4 @@
-/* A page as it stood on an earlier day: #days/<where its file is>. Its edge of days at the side, and beside today's page
+/* A page as it stood on an earlier day: #days/<where its file is>, or #days/<id> for a day of the daybook. Its edge of days at the side, and beside today's page
    the one you choose: one text where they agree, two where they do not. Bring the earlier one back, keep it beside
    today's, or press the passages you want again and make one page of them. What stood there goes to the trash. */
 import { A, api, refresh } from '../archive.js';
@@ -15,7 +15,8 @@ const dayOf = v => (v.source === 'snapshot' ? v.day : iso(new Date(v.at)));
 const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with
 
 export function mount(main, route, ctx) {
-  const path = (route.arg || '').split('/').map(decodeURIComponent).join('/'), isNote = path.startsWith('memory/notes/') && path.endsWith('.md');
+  const asked = (route.arg || '').split('/').map(decodeURIComponent).join('/');
+  let path = asked.includes('/') ? asked : null, isNote = false; // a day of the daybook is asked for by its id
   const head = h('header', { class: 'tw-head' }), tops = h('div', { class: 'tw-tops' }), text = h('div', { class: 'tw-text' });
   const scroll = h('div', { class: 'tw scroller', tabindex: '0', role: 'group', 'aria-label': 'Now, and the day you chose' }, text);
   const side = h('aside', { class: 'dy-side' }), page = h('div', { class: 'page two days' }, head, tops, scroll, side);
@@ -138,9 +139,10 @@ export function mount(main, route, ctx) {
   }
   const empty = (line, ...more) => { strip?.destroy(); strip = null; page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, line), ...more)); };
   async function read(want = route.query.get('v'), given) {
-    try { all = await api('GET', '/api/history/page?path=' + encodeURIComponent(path)); }
+    try { all = await api('GET', '/api/history/page?' + (path ? 'path=' : 'ref=') + encodeURIComponent(path || asked)); }
     catch (e) { if (!gone) empty('It could not be read', press('Try again', () => { page.replaceChildren(head, tops, scroll, side); read(); }, 'main big')); return; }
     if (gone) return;
+    path = all.path; isNote = path.startsWith('memory/notes/') && path.endsWith('.md');
     list = changes(all);
     if (!list.length) return empty('No earlier days yet', h('a', { class: 'mbt main big', href: home() }, all.currentExists ? 'Back to the page' : 'Notes'));
     const first = list.find(v => v.id === want) || list[0];

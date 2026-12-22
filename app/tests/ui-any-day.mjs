@@ -12,14 +12,18 @@ try {
   srv = await startRealServer();
   const root = path.join(srv.archiveDir, 'memory', 'notes', 'Bar'), file = n => path.join(root, n + '.md'), read = n => fs.readFileSync(file(n), 'utf8');
   fs.mkdirSync(root, { recursive: true });
+  const yours = path.join(srv.archiveDir, 'memory', 'yours', '2026-12-10-fog.md'), fog = words => `---\nid: h-2026-12-10\ndate: 2026-12-10\ntitle: 10 December 2026\nkind: journal\nvoice: human\n---\n\n${words}\n`;
+  fs.mkdirSync(path.dirname(yours), { recursive: true });
   const day = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
   const text = (post, more = '') => `The bar has moved.\n\n${post} feet at the post.\n\nThe pilot laughed.\n${more}`;
   const NAMES = ['Back', 'Beside', 'Hand', 'Late', 'Forget', 'Gone'];
   for (const [n, post] of [[40, 'Five'], [9, 'Six'], [8, 'Six'], [2, 'Seven']]) {
     for (const x of NAMES) fs.writeFileSync(file(x), text(post));
+    fs.writeFileSync(yours, fog(post + ' boats went out.'));
     await captureArchiveSnapshot(srv.archiveDir, { auto: true, day: day(n) });
   }
   for (const x of NAMES) fs.writeFileSync(file(x), text('Nine', '\nBox 14.\n'));
+  fs.writeFileSync(yours, fog('Nine boats went out.'));
   fs.unlinkSync(file('Gone')); fs.writeFileSync(file('New'), 'Written today.\n');
 
   browser = await launchBrowser();
@@ -97,6 +101,17 @@ try {
     await goTo('#days/memory/notes/Bar/Gone.md'); await page.waitForFunction(() => /Seven feet/.test(document.querySelector('.tw-text')?.textContent) && !document.querySelector('.tw-side'));
     await button('Bring it back').press('Enter'); await at('Gone');
     must(read('Gone') === text('Seven'), 'the file');
+  });
+  await runner.check('a day of the daybook has earlier days too, without what stands above it in its file', async () => {
+    await goTo('#human-memory');
+    await page.locator('.db-day[data-id="h-2026-12-10"] .db-then').press('Enter');
+    await page.waitForSelector('.tw-fork');
+    must((await page.textContent('.tw-head h1')) === '10 December 2026', await page.textContent('.tw-head h1'));
+    must((await page.locator('.tw-side').allTextContents()).join('|') === 'Nine boats went out.|Seven boats went out.', (await page.locator('.tw-side').allTextContents()).join('|'));
+    must(!/voice|journal/.test(await page.textContent('.tw-text')), 'the top of the file is shown');
+    await button('Bring it back').press('Enter');
+    await page.waitForFunction(() => /Seven boats/.test(document.querySelector('.db-day[data-id="h-2026-12-10"]')?.textContent || ''));
+    must(fs.readFileSync(yours, 'utf8') === fog('Seven boats went out.'), 'the file');
   });
   await runner.check('forgetting asks once, begins on the answer that keeps them, and leaves the page itself', async () => {
     const now = read('Forget'), kept = () => fs.readdirSync(path.join(srv.archiveDir, 'history', 'days')).filter(d => fs.readFileSync(path.join(srv.archiveDir, 'history', 'days', d), 'utf8').includes('Bar/Forget.md')).length;

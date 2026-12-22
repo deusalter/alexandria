@@ -675,6 +675,112 @@ try {
       await regSrv.close();
     }
   });
+
+  // 9. Round-2 review regressions:
+  //    (A) undeclared 01-*.md sibling (e.g. 01-harbour-LAPTOP.md) never conflated with chapter 1
+  //    (B) named checkpoint holding > maxBytes (later deleted) never wipes subsequent daily snapshots
+  //    (C) unreadable/damaged manifest pauses object GC so its objects survive when restored
+  await check('round-2 regressions: 01-sync copy isolated, oversized checkpoint keeps dailies, unreadable manifest spares objects', async () => {
+    const r2Dir = path.join(tmpRoot, 'archive-round2');
+    await seedFixtureArchive(r2Dir);
+
+    // (B) Named checkpoint with 12 KB attachment exceeding tight 8 KB cap, then delete attachment
+    const bigAtt = path.join(r2Dir, 'memory', 'notes', 'heavy.bin');
+    await atomicWriteFile(bigAtt, Buffer.alloc(12 * 1024, 0x61));
+    await atomicWriteFile(path.join(r2Dir, 'memory', 'notes', 'OnlyInCp.md'), 'UNIQUE CHECKPOINT PAGE\n', 'utf8');
+    const heavyCp = await captureArchiveSnapshot(r2Dir, {
+      name: 'Heavy checkpoint',
+      checkpoint: true,
+      now: Date.parse('2026-12-17T10:00:00Z'),
+      machineTag: 'win32-r20001',
+    });
+    await fs.unlink(bigAtt);
+    await fs.unlink(path.join(r2Dir, 'memory', 'notes', 'OnlyInCp.md'));
+
+    // Take Day 2 and Day 3 auto snapshots under tight 8 KB cap -> both dailies must survive!
+    await atomicWriteFile(path.join(r2Dir, 'memory', 'notes', 'Research', 'Tides.md'), 'DAY 2 TIDES\n', 'utf8');
+    const d2 = await captureArchiveSnapshot(r2Dir, {
+      auto: true,
+      day: '2026-12-18',
+      now: Date.parse('2026-12-18T10:00:00Z'),
+      machineTag: 'win32-r20001',
+      pruneOpts: { maxBytes: 8 * 1024 },
+    });
+    await atomicWriteFile(path.join(r2Dir, 'memory', 'notes', 'Research', 'Tides.md'), 'DAY 3 TIDES\n', 'utf8');
+    const d3 = await captureArchiveSnapshot(r2Dir, {
+      auto: true,
+      day: '2026-12-19',
+      now: Date.parse('2026-12-19T10:00:00Z'),
+      machineTag: 'win32-r20001',
+      pruneOpts: { maxBytes: 8 * 1024 },
+    });
+    const daysAfterHeavy = (await listHistoryDays(r2Dir)).days.map((d) => d.id);
+    assert.ok(daysAfterHeavy.includes(heavyCp.id), 'heavy named checkpoint kept');
+    assert.ok(daysAfterHeavy.includes(d2.id), 'earlier daily snapshot kept despite heavy named checkpoint');
+    assert.ok(daysAfterHeavy.includes(d3.id), 'newest daily snapshot kept');
+
+    // (C) Temporarily damage heavyCp's manifest, run pruneHistory, restore manifest -> OnlyInCp.md still readable!
+    const cpManifestAbs = path.join(r2Dir, 'history', 'days', `${heavyCp.id}.json`);
+    const cpRawBackup = await fs.readFile(cpManifestAbs, 'utf8');
+    await fs.writeFile(cpManifestAbs, '{"broken', 'utf8');
+    // Age objects > 2h so grace period alone wouldn't save them
+    const oldTime = new Date(Date.now() - 2 * 3600 * 1000);
+    for (const ofile of await listAllFiles(path.join(r2Dir, 'history', 'objects'))) {
+      await fs.utimes(ofile.abs, oldTime, oldTime);
+    }
+    await pruneHistory(r2Dir);
+    await fs.writeFile(cpManifestAbs, cpRawBackup, 'utf8');
+
+    // (A) Sync conflict copy 01-harbour-LAPTOP.md beside real 01-harbour.md
+    const realChAbs = path.join(r2Dir, 'manuscripts', 'ms-voyage', '01-harbour.md');
+    const copyChRel = 'manuscripts/ms-voyage/01-harbour-LAPTOP.md';
+    const copyChAbs = path.join(r2Dir, ...copyChRel.split('/'));
+    await atomicWriteFile(realChAbs, 'REAL CHAPTER V1\n', 'utf8');
+    await atomicWriteFile(copyChAbs, 'SYNC COPY V1\n', 'utf8');
+    const snapWithCopy = await captureArchiveSnapshot(r2Dir, {
+      name: 'With sync copy',
+      checkpoint: true,
+      now: Date.parse('2026-12-20T10:00:00Z'),
+      machineTag: 'win32-r20001',
+    });
+    await atomicWriteFile(realChAbs, 'REAL CHAPTER V2\n', 'utf8');
+    await atomicWriteFile(copyChAbs, 'SYNC COPY V2\n', 'utf8');
+
+    const srv = await startServer({ archiveDir: r2Dir, port: 0 });
+    try {
+      // (C) Verify OnlyInCp.md survived pruneHistory while manifest was temporarily damaged
+      const cpFile = await apiJson(
+        srv,
+        'GET',
+        `/api/history/days/${encodeURIComponent(heavyCp.id)}/file?path=${encodeURIComponent('memory/notes/OnlyInCp.md')}`
+      );
+      assert.equal(cpFile.status, 200);
+      assert.match(cpFile.json.other.text, /UNIQUE CHECKPOINT PAGE/);
+
+      // (A1) Restoring the sync copy touches ONLY the sync copy, never real 01-harbour.md
+      const restoreCopy = await apiJson(srv, 'POST', '/api/history/page/restore', {
+        path: copyChRel,
+        versionId: `snap:${snapWithCopy.id}`,
+        mode: 'replace',
+      });
+      assert.equal(restoreCopy.status, 200);
+      assert.equal(restoreCopy.json.path, copyChRel);
+      assert.equal(await fs.readFile(copyChAbs, 'utf8'), 'SYNC COPY V1\n');
+      assert.equal(await fs.readFile(realChAbs, 'utf8'), 'REAL CHAPTER V2\n');
+
+      // (A2) Forgetting the sync copy removes ONLY the sync copy, preserving real 01-harbour.md history
+      const forgetCopy = await apiJson(srv, 'POST', '/api/history/forget', { path: copyChRel });
+      assert.equal(forgetCopy.status, 200);
+      const realHist = await apiJson(srv, 'GET', '/api/history/page?ref=ms-voyage/1');
+      assert.equal(realHist.status, 200);
+      assert.ok(
+        realHist.json.versions.some((v) => v.id === `snap:${snapWithCopy.id}`),
+        'forgetting 01-harbour-LAPTOP.md must never erase real 01-harbour.md history'
+      );
+    } finally {
+      await srv.close();
+    }
+  });
 } finally {
   await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 }

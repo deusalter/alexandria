@@ -25,7 +25,7 @@ export const DEFAULT_MAX_HISTORY_BYTES = 256 * 1024 * 1024; // 256 MB
 const MAX_SINGLE_OBJECT_BYTES = 10 * 1024 * 1024; // 10 MB cap per binary attachment object
 const MAX_DIFF_TEXT_BYTES = 2 * 1024 * 1024;
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const SCHEDULER_INITIAL_DELAY_MS = 5_000;
+const SCHEDULER_INITIAL_DELAY_MS = 60_000;
 const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const IDLE_QUIET_MS = 10_000; // wait until at least 10 s after last write
 
@@ -105,21 +105,60 @@ function hasPathTraversal(relPath) {
     .some((seg) => seg === '..' || seg === '.');
 }
 
-function matchManuscriptChapterPath(relPath) {
+async function getDeclaredChapterInfo(archiveDir, relPath) {
   const parts = normalizePosix(relPath).split('/');
-  if (parts.length !== 3 || parts[0] !== 'manuscripts') return null;
-  const m = /^(\d+)(?:-[^.]+)?\.md$/i.exec(parts[2]);
-  if (!m) return null;
-  return { msId: parts[1], chNum: parseInt(m[1], 10) };
+  if (parts.length !== 3 || parts[0] !== 'manuscripts' || !parts[2].toLowerCase().endsWith('.md')) {
+    return null;
+  }
+  const msId = parts[1];
+  const fileName = parts[2];
+  const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null);
+  if (!meta || !Array.isArray(meta.chapters)) return null;
+  const ch = meta.chapters.find((c) => c && typeof c.file === 'string' && normalizePosix(c.file) === fileName);
+  if (!ch || !Number.isFinite(Number(ch.n))) return null;
+  return { msId, chNum: Number(ch.n) };
 }
 
-function samePagePath(a, b) {
-  const na = normalizePosix(a);
-  const nb = normalizePosix(b);
-  if (na === nb) return true;
-  const ma = matchManuscriptChapterPath(na);
-  const mb = matchManuscriptChapterPath(nb);
-  return Boolean(ma && mb && ma.msId === mb.msId && ma.chNum === mb.chNum);
+async function getSnapshotDeclaredChapterPath(archiveDir, manifest, msId, chNum) {
+  const metaRel = normalizePosix(`manuscripts/${msId}/manuscript.json`);
+  const metaEntry = manifest.files.find((f) => normalizePosix(f.path) === metaRel);
+  if (!metaEntry || !metaEntry.obj) return null;
+  const buf = await readHistoryObject(archiveDir, metaEntry.obj, metaEntry.sha256);
+  const raw = tryDecodeUtf8(buf);
+  if (!raw) return null;
+  try {
+    const meta = JSON.parse(raw);
+    if (!meta || !Array.isArray(meta.chapters)) return null;
+    const ch = meta.chapters.find((c) => c && Number(c.n) === chNum && typeof c.file === 'string');
+    return ch ? normalizePosix(`manuscripts/${msId}/${ch.file}`) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function findSnapshotEntryForPath(archiveDir, manifest, relPath, declaredChapter) {
+  const norm = normalizePosix(relPath);
+  const exact = manifest.files.find((f) => normalizePosix(f.path) === norm);
+  if (exact) return exact;
+  if (!declaredChapter) return null;
+  const histDeclared = await getSnapshotDeclaredChapterPath(
+    archiveDir,
+    manifest,
+    declaredChapter.msId,
+    declaredChapter.chNum
+  );
+  if (!histDeclared) return null;
+  return manifest.files.find((f) => normalizePosix(f.path) === histDeclared) || null;
+}
+
+async function collectHistoricalChapterPaths(archiveDir, manifests, declaredChapter) {
+  if (!declaredChapter) return [];
+  const paths = new Set();
+  for (const m of manifests) {
+    const p = await getSnapshotDeclaredChapterPath(archiveDir, m, declaredChapter.msId, declaredChapter.chNum);
+    if (p) paths.add(p);
+  }
+  return [...paths];
 }
 
 function sha256Buf(buf) {
@@ -524,6 +563,7 @@ async function readAllSnapshotManifests(archiveDir) {
   const daysDir = historyDaysDir(archiveDir);
   const entries = await safeReadDir(daysDir);
   const manifests = [];
+  let unreadableCount = 0;
   for (const e of entries) {
     if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
     let rec = null;
@@ -531,17 +571,25 @@ async function readAllSnapshotManifests(archiveDir) {
       rec = await readJsonIfExists(safeResolve(daysDir, e.name), null);
     } catch {
       // Skip truncated or half-synced manifest files rather than failing all history routes.
+      unreadableCount += 1;
       continue;
     }
     if (rec && typeof rec === 'object' && typeof rec.id === 'string' && Array.isArray(rec.files)) {
       Object.defineProperty(rec, '_fileName', { value: e.name, enumerable: false, configurable: true });
       manifests.push(rec);
+    } else {
+      unreadableCount += 1;
     }
   }
   manifests.sort((a, b) => {
     if (a.at !== b.at) return a.at < b.at ? 1 : -1;
     if (a.id !== b.id) return a.id < b.id ? 1 : -1;
     return String(a._fileName || '').localeCompare(String(b._fileName || ''));
+  });
+  Object.defineProperty(manifests, '_unreadableCount', {
+    value: unreadableCount,
+    enumerable: false,
+    configurable: true,
   });
   return manifests;
 }
@@ -839,14 +887,15 @@ async function pruneHistoryUnlocked(
   };
 
   let refInfo = computeReferencedBytes(keptManifests);
-  const newestBytes = keptManifests.length > 0 ? computeReferencedBytes([keptManifests[0]]).bytes : 0;
-  // If the current live snapshot alone already exceeds `maxBytes` (e.g. large attachments),
-  // keep a historical delta budget above it instead of wiping all earlier history, and NEVER
-  // delete named or manual checkpoints during byte-cap pruning.
+  const pinnedManifests = keptManifests.filter((m, idx) => idx === 0 || !m.auto || Boolean(m.name));
+  const pinnedBytes = computeReferencedBytes(pinnedManifests).bytes;
+  // If pinned snapshots (the newest snapshot plus named/manual checkpoints) alone already exceed
+  // `maxBytes` (e.g. large attachments in the current archive or in a named checkpoint), keep a
+  // rolling historical delta budget above `pinnedBytes` so daily history is never wiped.
   const effectiveCap =
     typeof maxBytes === 'number' && maxBytes > 0
-      ? newestBytes >= maxBytes
-        ? newestBytes + Math.max(1024 * 1024, Math.round(maxBytes * 0.25))
+      ? pinnedBytes >= maxBytes
+        ? pinnedBytes + Math.max(1024 * 1024, Math.round(maxBytes * 0.25))
         : maxBytes
       : 0;
 
@@ -882,20 +931,22 @@ async function pruneHistoryUnlocked(
     }
   }
 
-  // Spare brand-new (< 1 h) unreferenced objects that were NOT dropped by this prune pass,
-  // so objects synced from another computer before their day manifest arrives are never wiped.
-  const GRACE_MS = 60 * 60 * 1000;
-  const nowMs = Date.now();
+  // If any day manifest in `history/days/` was unreadable (e.g. half-synced or damaged), skip
+  // object garbage collection so we never delete objects that manifest still references.
   let removedObjects = 0;
-  for (const [objRel, info] of objects) {
-    if (refInfo.refs.has(objRel)) continue;
-    const isFreshSynced = !droppedObjRefs.has(objRel) && nowMs - (info.mtimeMs || 0) < GRACE_MS;
-    if (isFreshSynced) continue;
-    try {
-      await fs.unlink(info.abs);
-      removedObjects += 1;
-    } catch {
-      // Ignore locked files; will be cleaned on a later pass.
+  if (!(manifests._unreadableCount > 0)) {
+    const GRACE_MS = 60 * 60 * 1000;
+    const nowMs = Date.now();
+    for (const [objRel, info] of objects) {
+      if (refInfo.refs.has(objRel)) continue;
+      const isFreshSynced = !droppedObjRefs.has(objRel) && nowMs - (info.mtimeMs || 0) < GRACE_MS;
+      if (isFreshSynced) continue;
+      try {
+        await fs.unlink(info.abs);
+        removedObjects += 1;
+      } catch {
+        // Ignore locked files; will be cleaned on a later pass.
+      }
     }
   }
 
@@ -939,24 +990,29 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     const daysDir = historyDaysDir(base);
     const manifests = await readAllSnapshotManifests(base);
 
+    // If a target is a declared manuscript chapter, also forget earlier declared filenames of
+    // that chapter from snapshots (never touching undeclared sibling files like sync copies).
+    const declaredTargets = [];
+    for (const t of targetList) {
+      const chInfo = await getDeclaredChapterInfo(base, t);
+      if (chInfo) declaredTargets.push(chInfo);
+    }
+
     let updatedSnapshots = 0;
     let removedEntries = 0;
     const stillReferenced = new Set();
     const removedObjRefs = new Set();
 
-    const matchesTarget = (filePath) => {
-      if (targetKeys.has(normKey(filePath))) return true;
-      for (const t of targetList) {
-        if (samePagePath(filePath, t)) return true;
-      }
-      return false;
-    };
-
     for (const m of manifests) {
+      const snapTargetKeys = new Set(targetKeys);
+      for (const dt of declaredTargets) {
+        const histDeclared = await getSnapshotDeclaredChapterPath(base, m, dt.msId, dt.chNum);
+        if (histDeclared) snapTargetKeys.add(normKey(histDeclared));
+      }
       const beforeLen = m.files.length;
       const keptFiles = [];
       for (const f of m.files) {
-        if (matchesTarget(f.path)) {
+        if (snapTargetKeys.has(normKey(f.path))) {
           removedEntries += 1;
           if (f.obj) removedObjRefs.add(f.obj);
           continue;
@@ -976,17 +1032,19 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     const { objects } = await measureHistoryObjects(base);
     let removedObjects = 0;
     let freedBytes = 0;
-    for (const [objRel, info] of objects) {
-      if (stillReferenced.has(objRel)) continue;
-      // Only remove objects that were referenced by a forgotten entry, or stale orphans;
-      // never delete unrelated fresh objects still syncing from another computer.
-      if (!removedObjRefs.has(objRel) && Date.now() - (info.mtimeMs || 0) < 60 * 60 * 1000) continue;
-      try {
-        await fs.unlink(info.abs);
-        removedObjects += 1;
-        freedBytes += info.size;
-      } catch {
-        // Do not count locked files as removed.
+    if (!(manifests._unreadableCount > 0)) {
+      for (const [objRel, info] of objects) {
+        if (stillReferenced.has(objRel)) continue;
+        // Only remove objects that were referenced by a forgotten entry, or stale orphans;
+        // never delete unrelated fresh objects still syncing from another computer.
+        if (!removedObjRefs.has(objRel) && Date.now() - (info.mtimeMs || 0) < 60 * 60 * 1000) continue;
+        try {
+          await fs.unlink(info.abs);
+          removedObjects += 1;
+          freedBytes += info.size;
+        } catch {
+          // Do not count locked files as removed.
+        }
       }
     }
 
@@ -1221,13 +1279,35 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
     if (!clean || hasPathTraversal(clean) || clean.startsWith('.alexandria') || clean.startsWith('history/')) {
       throw httpError(400, 'Invalid archive path.');
     }
-    // If this refers to a manuscript chapter that has since been retitled, resolve to its current filename.
-    const chMatch = matchManuscriptChapterPath(clean);
-    if (chMatch) {
-      const meta = await readJsonIfExists(manuscriptMetaPath(base, chMatch.msId), null);
-      if (meta && Array.isArray(meta.chapters)) {
-        const cur = meta.chapters.find((c) => Number(c.n) === chMatch.chNum);
-        if (cur && cur.file) return normalizePosix(`manuscripts/${chMatch.msId}/${cur.file}`);
+    // Only redirect a missing manuscript chapter file if a historical snapshot's manuscript.json
+    // actually declared that exact filename as chapter `n` and current manuscript.json retitled it.
+    // Never redirect an existing file or an undeclared sibling such as a sync conflict copy.
+    const parts = clean.split('/');
+    if (parts.length === 3 && parts[0] === 'manuscripts' && parts[2].toLowerCase().endsWith('.md')) {
+      const liveSt = await safeStat(safeResolve(base, ...parts));
+      if (!liveSt || !liveSt.isFile()) {
+        const msId = parts[1];
+        const meta = await readJsonIfExists(manuscriptMetaPath(base, msId), null);
+        if (meta && Array.isArray(meta.chapters)) {
+          const manifests = await readAllSnapshotManifests(base);
+          for (const m of manifests) {
+            const metaEntry = m.files.find((f) => normalizePosix(f.path) === normalizePosix(`manuscripts/${msId}/manuscript.json`));
+            if (!metaEntry || !metaEntry.obj) continue;
+            const buf = await readHistoryObject(base, metaEntry.obj, metaEntry.sha256);
+            const raw = tryDecodeUtf8(buf);
+            if (!raw) continue;
+            try {
+              const histMeta = JSON.parse(raw);
+              const oldCh = Array.isArray(histMeta?.chapters)
+                ? histMeta.chapters.find((c) => c && typeof c.file === 'string' && normalizePosix(c.file) === parts[2])
+                : null;
+              if (oldCh && Number.isFinite(Number(oldCh.n))) {
+                const cur = meta.chapters.find((c) => Number(c.n) === Number(oldCh.n));
+                if (cur && cur.file) return normalizePosix(`manuscripts/${msId}/${cur.file}`);
+              }
+            } catch {}
+          }
+        }
       }
     }
     return clean;
@@ -1288,37 +1368,31 @@ function parseTrashTimestampIso(tsStr) {
   return null;
 }
 
-function trashFilenameMatchesRelPath(trashName, relPath) {
-  const m = /^(\d{8}T\d{9}Z|\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)-[a-z0-9]+-(.+)$/i.exec(trashName);
-  if (!m) return null;
-  const suffix = m[2];
+function trashFilenameMatchesSinglePath(suffix, relPath) {
   const flatExact = relPath.replace(/\//g, '__');
   const flatNeedle = `__${flatExact}`;
   const posixHash = crypto.createHash('sha256').update(relPath, 'utf8').digest('hex').slice(0, 10);
   const winHash = crypto.createHash('sha256').update(relPath.replace(/\//g, '\\'), 'utf8').digest('hex').slice(0, 10);
-
-  let matched =
+  return (
     suffix === flatExact ||
     suffix.endsWith(flatNeedle) ||
     suffix.startsWith(`${posixHash}-`) ||
-    suffix.startsWith(`${winHash}-`);
-
-  if (!matched) {
-    const ch = matchManuscriptChapterPath(relPath);
-    if (ch) {
-      const prefix = `manuscripts__${ch.msId}__`;
-      const idx = suffix.lastIndexOf(prefix);
-      if (idx !== -1) {
-        const rest = suffix.slice(idx + prefix.length);
-        const chM = /^(\d+)(?:-[^.]+)?\.md$/i.exec(rest);
-        if (chM && parseInt(chM[1], 10) === ch.chNum) matched = true;
-      }
-    }
-  }
-  return matched ? m[1] : null;
+    suffix.startsWith(`${winHash}-`)
+  );
 }
 
-async function listTrashVersionsForPath(archiveDir, relPath) {
+function trashFilenameMatchesRelPath(trashName, relPath, alternateRelPaths = []) {
+  const m = /^(\d{8}T\d{9}Z|\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)-[a-z0-9]+-(.+)$/i.exec(trashName);
+  if (!m) return null;
+  const suffix = m[2];
+  if (trashFilenameMatchesSinglePath(suffix, relPath)) return m[1];
+  for (const alt of alternateRelPaths) {
+    if (alt && trashFilenameMatchesSinglePath(suffix, alt)) return m[1];
+  }
+  return null;
+}
+
+async function listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths = []) {
   const base = path.resolve(archiveDir);
   const trashDir = safeResolve(base, '.trash');
   const entries = await safeReadDir(trashDir);
@@ -1326,7 +1400,7 @@ async function listTrashVersionsForPath(archiveDir, relPath) {
 
   for (const e of entries) {
     if (!e.isFile()) continue;
-    const rawTs = trashFilenameMatchesRelPath(e.name, relPath);
+    const rawTs = trashFilenameMatchesRelPath(e.name, relPath, alternateRelPaths);
     if (!rawTs) continue;
     const abs = path.join(trashDir, e.name);
     const buf = await safeReadBuf(abs);
@@ -1348,15 +1422,10 @@ async function listTrashVersionsForPath(archiveDir, relPath) {
   return items;
 }
 
-async function listManuscriptChapterVersions(archiveDir, relPath) {
-  const parts = relPath.split('/');
-  if (parts[0] !== 'manuscripts' || parts.length < 3 || !parts[2].toLowerCase().endsWith('.md')) {
-    return [];
-  }
-  const msId = parts[1];
-  const chM = /^(\d+)/.exec(parts[2]);
-  const chNum = chM ? parseInt(chM[1], 10) : null;
-  if (!chNum) return [];
+async function listManuscriptChapterVersions(archiveDir, relPath, declaredChapter = null) {
+  const ch = declaredChapter || (await getDeclaredChapterInfo(archiveDir, relPath));
+  if (!ch) return [];
+  const { msId, chNum } = ch;
 
   let summaries;
   try {
@@ -1404,10 +1473,11 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null }
   const cls = classifyHistoryPath(resolvedPath, currentText);
 
   const versions = [];
+  const declaredChapter = await getDeclaredChapterInfo(base, resolvedPath);
 
   const manifests = await readAllSnapshotManifests(base);
   for (const m of manifests) {
-    const entry = m.files.find((f) => samePagePath(f.path, resolvedPath));
+    const entry = await findSnapshotEntryForPath(base, m, resolvedPath, declaredChapter);
     if (!entry || !entry.obj || !entry.sha256) continue;
     versions.push({
       id: `snap:${m.id}`,
@@ -1421,7 +1491,7 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null }
     });
   }
 
-  const msVersions = await listManuscriptChapterVersions(base, resolvedPath);
+  const msVersions = await listManuscriptChapterVersions(base, resolvedPath, declaredChapter);
   for (const v of msVersions) {
     versions.push({
       ...v,
@@ -1429,7 +1499,8 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null }
     });
   }
 
-  const trashVersions = await listTrashVersionsForPath(base, resolvedPath);
+  const histChapterPaths = await collectHistoricalChapterPaths(base, manifests, declaredChapter);
+  const trashVersions = await listTrashVersionsForPath(base, resolvedPath, histChapterPaths);
   for (const v of trashVersions) {
     versions.push({
       ...v,
@@ -1457,12 +1528,14 @@ async function loadPageVersionBytes(archiveDir, relPath, versionId) {
     throw httpError(400, 'versionId is required.');
   }
 
+  const declaredChapter = await getDeclaredChapterInfo(base, relPath);
+
   if (versionId.startsWith('snap:')) {
     const snapId = versionId.slice(5);
     assertValidSnapshotId(snapId);
     const rec = await readJsonIfExists(safeResolve(historyDaysDir(base), `${snapId}.json`), null);
     if (!rec || !Array.isArray(rec.files)) throw httpError(404, 'Snapshot not found.');
-    const entry = rec.files.find((f) => samePagePath(f.path, relPath));
+    const entry = await findSnapshotEntryForPath(base, rec, relPath, declaredChapter);
     if (!entry || !entry.obj) throw httpError(404, 'Page not found in that snapshot.');
     const buf = await readHistoryObject(base, entry.obj, entry.sha256);
     if (!buf) throw httpError(404, 'Historical file content is missing.');
@@ -1484,8 +1557,7 @@ async function loadPageVersionBytes(archiveDir, relPath, versionId) {
     if (parts.length !== 3) throw httpError(400, 'Invalid manuscript versionId.');
     const [msId, msVerId, chStr] = parts;
     const chNum = parseInt(chStr, 10);
-    const targetCh = matchManuscriptChapterPath(relPath);
-    if (!targetCh || targetCh.msId !== msId || targetCh.chNum !== chNum) {
+    if (!declaredChapter || declaredChapter.msId !== msId || declaredChapter.chNum !== chNum) {
       throw httpError(400, 'That manuscript version belongs to a different chapter.');
     }
     const full = await loadVersionFull(base, msId, msVerId);
@@ -1510,7 +1582,9 @@ async function loadPageVersionBytes(archiveDir, relPath, versionId) {
     if (!trashName || trashName !== rawTrash || trashName === '..' || trashName === '.' || trashName.includes('\\')) {
       throw httpError(400, 'Invalid trash versionId.');
     }
-    const rawTs = trashFilenameMatchesRelPath(trashName, relPath);
+    const manifests = declaredChapter ? await readAllSnapshotManifests(base) : [];
+    const histChapterPaths = await collectHistoricalChapterPaths(base, manifests, declaredChapter);
+    const rawTs = trashFilenameMatchesRelPath(trashName, relPath, histChapterPaths);
     if (!rawTs) {
       throw httpError(400, 'That trashed copy belongs to a different page.');
     }

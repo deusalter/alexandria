@@ -31,3 +31,5 @@
 .ed-list:focus-visible { outline: none !important; box-shadow: none !important; }
 .ed-list:focus-visible .ed-row.open[aria-selected=true] { outline: 2px solid var(--focus, var(--accent)); outline-offset: calc(-3 * var(--u)); }
 .page.days.alone .tw-same { color: var(--ground-ink); }
+.db-then { display: inline-block; margin-top: var(--s-1); font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; opacity: 0; }
+.db-day:is(:hover, :focus-within) .db-then { opacity: 1; } .db-then:hover { color: var(--ink); text-decoration: underline; text-underline-offset: .22em; }
