@@ -23,6 +23,7 @@ Both places are the same page. A leaf with one column of text, your words in the
 **The margins**
 
 - A thing stands beside the line it belongs to. Things never overlap.
+- What stands there grows with the page on a large screen, as the words do.
 - *Empty*: the margin is paper. No placeholder.
 - *Busy*: things move down to clear each other, and a thin line joins each to its words.
 - *Crowded*: when anything would stand more than 130 px from its line, the longest fold to two lines until everything is near its line again. Pressing one opens it.
@@ -36,7 +37,7 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 **Moving.** Scrolled or turned, as the person likes; the place is kept to the word when that, the size, the theme or the window changes. Turned at 1920 it opens two pages. Chapters follow on without a stop. `Space`, `PageDown` and the arrows move; `[` and `]` go a chapter back and on.
 
-**The foot.** *Contents*, *Search*, the place, *Bookmark*, *Type*. The four words leave while you read and return when you move the pointer, press Tab, or stop at a chapter's end. The place stays: how far through the book, or which page of the chapter. Along the very edge runs the line of the book: chapters as gaps in it, bookmarks as notches. Pointing at it names the chapter, pressing goes there.
+**The foot.** *Contents*, *Search*, the place, *Bookmark*, *Type*. The four words grow faint while you read, never gone, and come back when you move the pointer, press Tab, or stop at a chapter's end. While you write they do leave. The place stays: how far through the book, or which page of the chapter. Along the very edge runs the line of the book: chapters as gaps in it, bookmarks as notches. Pointing at it names the chapter, pressing goes there.
 
 **Contents** (`C`) opens over the left margin at `--list-w`: the book's own list, the open chapter marked, and under the same head *Bookmarks* and *Notes*, each with the words it belongs to. Typing narrows it.
 

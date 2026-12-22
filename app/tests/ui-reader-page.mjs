@@ -1,4 +1,6 @@
 // The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
+import fs from 'node:fs';
+import path from 'node:path';
 import { openReader, equal, ok, at, kept, select } from './helpers/reader.mjs';
 
 const t = await openReader(), check = t.runner.check, M = '#reader/t-moby-dick-';
@@ -51,6 +53,29 @@ await t.together([
       if (!await wide.waitForFunction(() => { const a = document.querySelector('.page-panel').getBoundingClientRect(), c = AX.state.page.col.getBoundingClientRect(), r = document.querySelector('.pp-row.here').getBoundingClientRect(), l = document.querySelector('.pp-list').getBoundingClientRect(); return a.right <= c.left && r.top >= l.top && r.bottom <= l.bottom; }, null, { timeout: 3000 }).catch(() => null)) wrong.push(theme);
     }
     equal([one, wrong], [[], []], 'one page only, contents in the way');
+  }),
+  () => check('on a large screen what stands beside the words grows with them, in every theme, and keeps clear of its neighbours and of the edge', async () => {
+    const dir = path.join(t.dir, 'memory', 'agents', 'claude'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'cl-i-33', agent: 'claude', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-33:2', title: 'A title', text: 'Words of an agent that take more than one line in the margin beside the page.' }) + '\n');
+    const p = await t.page(M + '33', { w: 1920, h: 1080 }); await p.waitForSelector('.margin.left .gloss'); for (const [n, w] of [[1, 'Concerning the officers'], [2, 'The large importance']]) { await select(p, 't-moby-dick-33:' + n, w); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('A note that is as long as it takes to fill two or three lines of the margin, and then goes on for a while.'); await press(p, 'Escape'); }
+    const wrong = {}; for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) {
+      await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
+      const bad = await p.evaluate(() => {
+        const P = AX.state.page, out = [], scale = +getComputedStyle(document.documentElement).getPropertyValue('--ax-scale'), sheet = document.querySelector('.pe-wheel .w-leaf')?.getBoundingClientRect(), page = sheet || document.querySelector('.page-run').getBoundingClientRect(); if (scale < 1.1) out.push('scale ' + scale);
+        for (const side of ['left', 'right']) { const all = P.items[side].filter((x) => x._shown).map((x) => ({ el: x.el, r: x.el.getBoundingClientRect() })).sort((a, b) => a.r.top - b.r.top); if (all.length < (side === 'left' ? 1 : 2)) out.push(side + ' ' + all.length);
+          all.forEach(({ el, r }, i) => { if (Math.abs(el.currentCSSZoom - scale) > .01) out.push('size ' + el.currentCSSZoom); if (i && r.top < all[i - 1].r.bottom + 8) out.push('over its neighbour'); if (r.left < page.left + 4 || r.right > page.right - 4) out.push('at the edge'); const it = P.items[side].find((x) => x.el === el); if (it._top - it._y > 240) out.push('far from its line'); }); }
+        for (const m of P.col.querySelectorAll('mark')) if (/gradient/.test(getComputedStyle(m).backgroundImage)) out.push('a mark that the first line would not show');
+        return out; });
+      if (bad.length) wrong[theme] = bad;
+    }
+    equal(wrong, {}, 'themes');
+  }),
+  () => check('a line cut by the bar ends softly, the beginning of a chapter does not; an opening line is fuller than its small capitals alone would make it', async () => {
+    const p = await t.page(M + '42'), fade = (yes) => p.waitForFunction((yes) => { const r = document.querySelector('.page-run'); return r.classList.contains('cut') === yes && (parseFloat(getComputedStyle(r).getPropertyValue('--fade-top')) > 20) === yes; }, yes);
+    await fade(false); await p.mouse.move(640, 400); await p.mouse.wheel(0, 300); await fade(true); await press(p, ']'); await active(p, 't-moby-dick-43'); await fade(false); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await fade(false); await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));
+    const gaps = await p.evaluate(async () => { const f = AX.state.page.flow, out = []; for (let i = 1; i < 18; i += 2) { const P = await f.go('t-moby-dick-' + i), el = P.col.querySelector('p.first'); if (!el) continue;
+      const gap = () => { el.style.textAlign = 'start'; const b = el.getClientRects()[0], y = b.top + f.geo.line / 2, all = document.createRange(); all.selectNodeContents(el); const end = Math.max(...[...all.getClientRects()].filter((r) => Math.abs((r.top + r.bottom) / 2 - y) < f.geo.line * .6).map((r) => r.right)); el.style.textAlign = ''; return (b.right - end) / f.geo.read; };
+      const now = gap(), by = el.style.getPropertyValue('--open-by'); el.style.removeProperty('--open-by'); out.push([gap(), now]); if (by) el.style.setProperty('--open-by', by); } return out; });
+    const sum = (k) => gaps.reduce((n, x) => n + x[k], 0); ok(gaps.length > 5 && gaps.every(([was, now]) => now <= was + .05) && sum(1) < sum(0) * .85, 'gaps before and now: ' + JSON.stringify(gaps.map((x) => x.map((n) => +n.toFixed(2)))));
   }),
   () => check('what stands at the foot can be seen and pressed while you read; the vine keeps clear of your words and of the scroll bar', async () => {
     const p = await t.page(M + '10'); await p.evaluate(() => AX.userSetTheme('mordant')); await select(p, 't-moby-dick-10:2', 'But being now'); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('A note as wide as the margin, and wider, so that it has to go on'); await press(p, 'Escape', 'ArrowDown');
