@@ -1,0 +1,840 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {
+  safeResolve,
+  atomicWriteJson,
+  readJsonIfExists,
+  todayIso,
+  wordCount,
+} from '../fs-atomic.mjs';
+import { parseMarkdown } from './markdown.mjs';
+import {
+  classifyExtension,
+  notesRootDir,
+} from './index-db.mjs';
+
+const MANIFEST_REL = ['imports', 'obsidian.json'];
+export const MAX_SAVED_REPORTS = 50;
+export const READ_CONCURRENCY = 32;
+export const COPY_CONCURRENCY = 16;
+
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const ILLEGAL_OS_SEGMENT_RE = /[<>:"|?*\x00-\x1f]/;
+
+const BLOCKED_EXTS = new Set([
+  '.exe', '.dll', '.so', '.dylib', '.app', '.msi', '.dmg',
+  '.bat', '.cmd', '.sh', '.ps1', '.vbs',
+  '.js', '.mjs', '.cjs', '.ts', '.py', '.rb', '.jar', '.class', '.pyc',
+  '.zip', '.tar', '.gz', '.7z', '.rar',
+  '.tmp', '.bak', '.swp', '.lock',
+]);
+
+const BLOCKED_EXACT_NAMES = new Set(['thumbs.db', 'desktop.ini']);
+
+export const NOTE_EXTS = new Set(['.md', '.markdown', '.txt']);
+export const MARKDOWN_EXTS = new Set(['.md', '.markdown']);
+export const SOURCE_DOC_EXTS = new Set(['.epub', '.pdf', '.docx', '.doc', '.md', '.markdown', '.txt', '.html', '.htm']);
+const SOURCE_BINARY_EXTS = new Set(['.pdf', '.epub', '.docx', '.doc']);
+
+const VALID_ACTIONS = new Set(['notes', 'daybook', 'manuscript', 'sources', 'exclude']);
+
+const DAYBOOK_FOLDER_RE = /^(?:daily|daybook|journal|journals|diary|diaries|log|logs|daily[-_\s]?notes)$/i;
+const MANUSCRIPT_FOLDER_RE = /^(?:manuscripts?|novels?|drafts?|chapters?|fiction|essays?|thesis|dissertation|book)$/i;
+const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|library|readings?|papers?|articles?|clippings?|pdfs?)$/i;
+
+const DATED_FILENAME_RE = /^(\d{4}-\d{2}-\d{2})(?:[\s._-].*)?$/;
+export const ANY_DATE_IN_NAME_RE = /(\d{4}-\d{2}-\d{2})/;
+const NUMBERED_CHAPTER_RE = /^(?:(?:ch(?:apter)?|part|section|act|canto|letter)[\s._-]*)?(\d{1,3})(?:[\s._-]+.*)?$/i;
+const ROMAN_CHAPTER_RE = /^(?:ch(?:apter)?|part|act|canto|book|section)[\s._-]+([ivxlcdm]+)(?:[\s._-]+.*)?$/i;
+
+
+
+export function httpError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+export function sha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+export function decodeStrictUtf8(buf) {
+  try {
+    return { ok: true, text: STRICT_UTF8.decode(buf) };
+  } catch {
+    return { ok: false, text: null };
+  }
+}
+
+export function isValidIsoDate(str) {
+  if (typeof str !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export function parseIsoDateCandidate(raw) {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+  if (m && isValidIsoDate(m[1])) return m[1];
+  return null;
+}
+
+export function mtimeToIsoDate(mtimeMs) {
+  const d = new Date(Number.isFinite(mtimeMs) ? mtimeMs : Date.now());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function romanToInt(roman) {
+  if (!roman || typeof roman !== 'string') return null;
+  const s = roman.toUpperCase().trim();
+  if (!/^[IVXLCDM]+$/.test(s)) return null;
+  const map = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = map[s[i]];
+    const next = map[s[i + 1]] || 0;
+    if (cur < next) total -= cur;
+    else total += cur;
+  }
+  return total > 0 && total < 1000 ? total : null;
+}
+
+export function naturalCompare(a, b) {
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function normalizePosixFolder(raw) {
+  if (raw === null || raw === undefined) return '';
+  const s = String(raw).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
+  if (!s || s === '.') return '';
+  const parts = s.split('/');
+  for (const seg of parts) {
+    if (!seg || seg === '.' || seg === '..' || seg.includes('\0')) {
+      throw httpError(400, `Invalid folder path "${raw}".`);
+    }
+  }
+  return parts.join('/');
+}
+
+export function yamlScalar(value) {
+  const s = String(value ?? '');
+  if (
+    s === '' ||
+    /^\s|\s$/.test(s) ||
+    /[:#\r\n"'{}[\],&*!?|>%@`\\]/.test(s) ||
+    /^[-?]\s/.test(s) ||
+    /^(true|false|yes|no|on|off|null|~|[+-]?\d+(\.\d+)?)$/i.test(s)
+  ) {
+    return JSON.stringify(s);
+  }
+  return s;
+}
+
+function canonicalFsPath(p) {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? resolved.toLowerCase()
+    : resolved;
+}
+
+function isSameOrInside(parentPath, childPath) {
+  const p = canonicalFsPath(parentPath);
+  const c = canonicalFsPath(childPath);
+  if (p === c) return true;
+  const rel = path.relative(p, c);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+async function resolveRealOrAbs(p) {
+  const abs = path.resolve(p);
+  try {
+    return await fsp.realpath(abs);
+  } catch {
+    return abs;
+  }
+}
+
+export async function mapConcurrent(items, limit, fn) {
+  const results = new Array(items.length);
+  let idx = 0;
+  async function worker() {
+    while (idx < items.length) {
+      const cur = idx++;
+      results[cur] = await fn(items[cur], cur);
+    }
+  }
+  const count = Math.min(limit, items.length);
+  if (count === 0) return results;
+  await Promise.all(Array.from({ length: count }, worker));
+  return results;
+}
+
+export async function statIfExists(absPath) {
+  try {
+    return await fsp.lstat(absPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+export async function hashFileIfExists(absPath) {
+  try {
+    const buf = await fsp.readFile(absPath);
+    return sha256(buf);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+/**
+ * Validate `vaultPath` strictly (read-only): must exist, be a directory, and
+ * must not be equal to, inside, or an ancestor of `archiveDir`.
+ */
+export async function validateObsidianVaultPath(archiveDir, vaultPath) {
+  if (typeof vaultPath !== 'string' || !vaultPath.trim()) {
+    throw httpError(400, 'Vault path is required.');
+  }
+  if (vaultPath.includes('\0')) {
+    throw httpError(400, 'Vault path is invalid.');
+  }
+
+  const resolvedVault = path.resolve(vaultPath.trim());
+  let st;
+  try {
+    st = await fsp.stat(resolvedVault);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+      throw httpError(400, 'Vault folder does not exist.');
+    }
+    throw httpError(400, `Cannot read vault folder: ${err?.message || err}`);
+  }
+  if (!st.isDirectory()) {
+    throw httpError(400, 'Vault path must be a folder.');
+  }
+
+  const realVault = await resolveRealOrAbs(resolvedVault);
+  const resolvedArchive = path.resolve(archiveDir);
+  const realArchive = await resolveRealOrAbs(resolvedArchive);
+
+  if (
+    isSameOrInside(resolvedArchive, resolvedVault) ||
+    isSameOrInside(resolvedVault, resolvedArchive) ||
+    isSameOrInside(realArchive, realVault) ||
+    isSameOrInside(realVault, realArchive)
+  ) {
+    throw httpError(400, 'Vault path cannot be inside the Alexandria archive or contain it.');
+  }
+
+  return {
+    vaultPath: resolvedVault,
+    vaultKey: canonicalFsPath(realVault),
+  };
+}
+
+/**
+ * Validate optional `folders` array passed to `importObsidianVault`.
+ */
+export function validateFolderChoices(folders) {
+  if (folders === undefined || folders === null) return [];
+  if (!Array.isArray(folders)) {
+    throw httpError(400, '"folders" must be an array.');
+  }
+  const out = [];
+  for (const raw of folders) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw httpError(400, 'Each folder choice must be an object.');
+    }
+    const folderPath = normalizePosixFolder(raw.path ?? '');
+    let action = undefined;
+    if (raw.action !== undefined && raw.action !== null) {
+      if (typeof raw.action !== 'string' || !VALID_ACTIONS.has(raw.action)) {
+        throw httpError(
+          400,
+          `Invalid action "${raw.action}" for folder "${folderPath || '/'}".`
+        );
+      }
+      action = raw.action;
+    }
+    let allowAgents = undefined;
+    if (raw.allowAgents !== undefined && raw.allowAgents !== null) {
+      if (typeof raw.allowAgents !== 'boolean') {
+        throw httpError(400, `"allowAgents" for folder "${folderPath || '/'}" must be a boolean.`);
+      }
+      allowAgents = raw.allowAgents;
+    }
+    const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : null;
+    const chapterOrder = Array.isArray(raw.chapterOrder)
+      ? raw.chapterOrder.map((x) => String(x || '').replace(/\\/g, '/').trim()).filter(Boolean)
+      : null;
+
+    out.push({
+      path: folderPath,
+      action,
+      allowAgents,
+      title,
+      chapterOrder,
+    });
+  }
+  return out;
+}
+
+// ---------- Default skip rules & strictly read-only vault walk ----------
+
+function classifySkippedEntry(name, isDir, isSymlink) {
+  if (isSymlink) {
+    return 'Symbolic link or junction (not followed)';
+  }
+  const lower = name.toLowerCase();
+
+  if (name.startsWith('.')) {
+    if (lower === '.obsidian') return 'Obsidian configuration folder';
+    if (lower === '.git') return 'Git repository folder';
+    if (lower === '.trash') return 'Obsidian trash folder';
+    if (lower.startsWith('.~lock.')) return 'Editor lock file';
+    if (lower === '.ds_store' || lower === '.stfolder') return 'System or sync metadata';
+    return isDir ? 'Hidden folder' : 'Hidden file';
+  }
+
+  if (ILLEGAL_OS_SEGMENT_RE.test(name) || WINDOWS_RESERVED_RE.test(name)) {
+    return 'Unsupported file or folder name';
+  }
+
+  if (isDir) {
+    if (lower.endsWith('.app')) return 'Application bundle';
+    return null;
+  }
+
+  if (BLOCKED_EXACT_NAMES.has(lower)) {
+    return 'System metadata file';
+  }
+  if (name.startsWith('~$')) {
+    return 'Office temporary lock file';
+  }
+
+  const ext = path.posix.extname(lower);
+  if (ext && BLOCKED_EXTS.has(ext)) {
+    if (['.tmp', '.bak', '.swp', '.lock'].includes(ext)) return `Temporary or lock file (${ext})`;
+    if (['.zip', '.tar', '.gz', '.7z', '.rar'].includes(ext)) return `Archive file (${ext})`;
+    return `Program or script file (${ext})`;
+  }
+
+  return null;
+}
+
+/**
+ * Strictly READ-ONLY recursive walk of `vaultPath`.
+ * Uses `lstat` on every entry so symlinks and Windows NTFS junctions are never followed.
+ */
+export async function walkVaultReadOnly(vaultPath) {
+  const files = [];
+  const folders = new Set(); // non-empty or discovered directories (POSIX rel paths, excluding '')
+  const skipped = [];
+
+  async function walk(absDir, relPrefix) {
+    let entries;
+    try {
+      entries = await fsp.readdir(absDir, { withFileTypes: true });
+    } catch (err) {
+      skipped.push({
+        path: relPrefix || '.',
+        why: `Unreadable folder (${err?.code || err?.message || 'error'})`,
+      });
+      return;
+    }
+
+    entries.sort((a, b) => naturalCompare(a.name, b.name));
+
+    for (const entry of entries) {
+      const name = entry.name;
+      const absChild = path.join(absDir, name);
+      const relChild = relPrefix ? `${relPrefix}/${name}` : name;
+
+      let st;
+      try {
+        st = await fsp.lstat(absChild);
+      } catch (err) {
+        skipped.push({
+          path: relChild,
+          why: `Unreadable entry (${err?.code || err?.message || 'error'})`,
+        });
+        continue;
+      }
+
+      const isSymlink = entry.isSymbolicLink() || st.isSymbolicLink();
+      const isDir = !isSymlink && st.isDirectory();
+      const skipWhy = classifySkippedEntry(name, isDir, isSymlink);
+      if (skipWhy) {
+        skipped.push({ path: relChild, why: skipWhy });
+        continue;
+      }
+
+      if (isDir) {
+        folders.add(relChild);
+        await walk(absChild, relChild);
+      } else if (st.isFile()) {
+        const ext = path.posix.extname(name).toLowerCase();
+        const stem = ext ? name.slice(0, -ext.length) : name;
+        files.push({
+          relPath: relChild,
+          absPath: absChild,
+          folder: relPrefix,
+          name,
+          stem,
+          ext,
+          size: st.size,
+          mtimeMs: Math.round(st.mtimeMs),
+          isNote: NOTE_EXTS.has(ext),
+          isMarkdown: MARKDOWN_EXTS.has(ext),
+          kind: classifyExtension(ext),
+        });
+      } else {
+        skipped.push({ path: relChild, why: 'Special filesystem entry' });
+      }
+    }
+  }
+
+  await walk(vaultPath, '');
+  return { files, folders: [...folders].sort(naturalCompare), skipped };
+}
+
+// ---------- Manifest (`<archive>/imports/obsidian.json`) ----------
+
+export async function readManifest(archiveDir) {
+  const filePath = safeResolve(archiveDir, ...MANIFEST_REL);
+  const raw = await readJsonIfExists(filePath, null);
+  if (!raw || typeof raw !== 'object') {
+    return { version: 1, updated: null, vaults: {}, reports: [] };
+  }
+  return {
+    version: 1,
+    updated: typeof raw.updated === 'string' ? raw.updated : null,
+    vaults: raw.vaults && typeof raw.vaults === 'object' && !Array.isArray(raw.vaults) ? raw.vaults : {},
+    reports: Array.isArray(raw.reports) ? raw.reports : [],
+  };
+}
+
+export async function writeManifest(archiveDir, manifest) {
+  const filePath = safeResolve(archiveDir, ...MANIFEST_REL);
+  const next = {
+    version: 1,
+    updated: new Date().toISOString(),
+    vaults: manifest.vaults || {},
+    reports: Array.isArray(manifest.reports) ? manifest.reports.slice(0, MAX_SAVED_REPORTS) : [],
+  };
+  await atomicWriteJson(filePath, next);
+}
+
+/**
+ * Return saved Obsidian import reports, newest first.
+ */
+export async function listObsidianReports(archiveDir) {
+  const manifest = await readManifest(archiveDir);
+  return [...manifest.reports].sort((a, b) => String(b?.at || '').localeCompare(String(a?.at || '')));
+}
+
+// ---------- Folder suggestion & chapter ordering ----------
+
+export function extractChapterOrder(file, fmData = null) {
+  if (fmData && typeof fmData === 'object') {
+    for (const key of ['chapter', 'order', 'chapter_number', 'chapterNumber']) {
+      const val = fmData[key];
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (typeof val === 'string' && /^\d+$/.test(val.trim())) return Number(val.trim());
+    }
+  }
+  if (DATED_FILENAME_RE.test(file.stem)) return null;
+  const numMatch = NUMBERED_CHAPTER_RE.exec(file.stem);
+  if (numMatch) {
+    const n = Number(numMatch[1]);
+    if (Number.isFinite(n)) return n;
+  }
+  const romanMatch = ROMAN_CHAPTER_RE.exec(file.stem);
+  if (romanMatch) {
+    const n = romanToInt(romanMatch[1]);
+    if (n !== null) return n;
+  }
+  return null;
+}
+
+export function cleanChapterTitle(stem, parsedTitle) {
+  if (parsedTitle && parsedTitle !== stem) return parsedTitle;
+  const stripped = stem
+    .replace(/^(?:(?:ch(?:apter)?|part|section)[\s._-]*)?\d{1,3}[\s._:-]+/i, '')
+    .trim();
+  if (stripped) {
+    return stripped.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  return stem;
+}
+
+export function orderManuscriptChapters(chapterItems, explicitOrder = null) {
+  const orderMap = new Map();
+  if (Array.isArray(explicitOrder) && explicitOrder.length > 0) {
+    explicitOrder.forEach((raw, idx) => {
+      const norm = String(raw).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      if (!orderMap.has(norm)) orderMap.set(norm, idx);
+    });
+  }
+
+  const getExplicitIdx = (item) => {
+    if (orderMap.size === 0) return null;
+    const checks = [
+      item.relPath.toLowerCase(),
+      item.name.toLowerCase(),
+      item.stem.toLowerCase(),
+    ];
+    for (const k of checks) {
+      if (orderMap.has(k)) return orderMap.get(k);
+    }
+    return null;
+  };
+
+  return [...chapterItems].sort((a, b) => {
+    const ea = getExplicitIdx(a);
+    const eb = getExplicitIdx(b);
+    if (ea !== null && eb !== null) return ea - eb;
+    if (ea !== null) return -1;
+    if (eb !== null) return 1;
+
+    if (a.order !== null && b.order !== null && a.order !== b.order) {
+      return a.order - b.order;
+    }
+    if (a.order !== null && b.order === null) return -1;
+    if (a.order === null && b.order !== null) return 1;
+
+    return naturalCompare(a.relPath, b.relPath);
+  });
+}
+
+function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
+  if (!folderPath) return { suggest: 'notes', chapters: null };
+
+  const leafName = path.posix.basename(folderPath);
+  const sample = directFiles.length > 0 ? directFiles : subtreeFiles;
+  if (sample.length === 0) {
+    if (SOURCES_FOLDER_RE.test(leafName)) return { suggest: 'sources', chapters: null };
+    if (DAYBOOK_FOLDER_RE.test(leafName)) return { suggest: 'daybook', chapters: null };
+    return { suggest: 'notes', chapters: null };
+  }
+
+  const noteFiles = sample.filter((f) => f.isNote);
+  const binarySourceFiles = sample.filter((f) => SOURCE_BINARY_EXTS.has(f.ext));
+
+  // 1. Mostly PDF / EPUB / DOCX -> sources
+  if (binarySourceFiles.length > 0 && binarySourceFiles.length / sample.length > 0.5) {
+    return { suggest: 'sources', chapters: null };
+  }
+
+  // 2. Daybook: dated YYYY-MM-DD*.md filenames (>= 60%) OR explicit journal/daily folder name with dated notes
+  if (noteFiles.length > 0) {
+    let datedFilenameCount = 0;
+    let explicitDateCount = 0;
+    for (const f of noteFiles) {
+      const m = DATED_FILENAME_RE.exec(f.stem);
+      if (m && isValidIsoDate(m[1])) {
+        datedFilenameCount += 1;
+        explicitDateCount += 1;
+      } else if (f.fmDate) {
+        explicitDateCount += 1;
+      }
+    }
+    if (
+      datedFilenameCount / noteFiles.length >= 0.6 ||
+      (DAYBOOK_FOLDER_RE.test(leafName) && explicitDateCount >= 1)
+    ) {
+      return { suggest: 'daybook', chapters: null };
+    }
+  }
+
+  // 3. Manuscript: 3+ numbered chapter .md/.txt files OR manuscript folder name with ordered chapters
+  if (noteFiles.length > 0) {
+    const numbered = noteFiles.filter((f) => f.chapterOrder !== null);
+    const isMsName = MANUSCRIPT_FOLDER_RE.test(leafName);
+    if (
+      (numbered.length >= 3 && numbered.length / noteFiles.length >= 0.5) ||
+      (isMsName && numbered.length >= 1) ||
+      (isMsName && noteFiles.length >= 2)
+    ) {
+      const ordered = orderManuscriptChapters(
+        noteFiles.map((f) => ({
+          relPath: f.relPath,
+          name: f.name,
+          stem: f.stem,
+          title: cleanChapterTitle(f.stem, f.title),
+          order: f.chapterOrder,
+        }))
+      );
+      return {
+        suggest: 'manuscript',
+        chapters: ordered.map((c, idx) => ({
+          n: idx + 1,
+          path: c.relPath,
+          name: c.name,
+          title: c.title,
+          order: c.order,
+        })),
+      };
+    }
+  }
+
+  // 4. Explicit Sources / References / Bibliography / Books folder name
+  if (SOURCES_FOLDER_RE.test(leafName)) {
+    return { suggest: 'sources', chapters: null };
+  }
+
+  return { suggest: 'notes', chapters: null };
+}
+
+// ---------- File classification (`new` | `changed` | `same` | `conflict`) ----------
+
+export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest, file, srcHash, targetAction) {
+  const prev = vaultFilesManifest?.[file.relPath] || null;
+
+  if (prev && prev.action === targetAction) {
+    if (prev.sourceSha256 === srcHash) {
+      return { status: 'same', prev };
+    }
+    // Vault file changed since last import: check if destination was modified in Alexandria
+    if (prev.destRelPath) {
+      const destAbs = safeResolve(archiveDir, ...prev.destRelPath.split('/'));
+      const curDestHash = await hashFileIfExists(destAbs);
+      if (curDestHash === null) {
+        return { status: 'changed', prev };
+      }
+      if (curDestHash === prev.destSha256) {
+        return { status: 'changed', prev };
+      }
+      return { status: 'conflict', prev, conflictReason: 'edited-in-both' };
+    }
+    return { status: 'changed', prev };
+  }
+
+  // Never imported before (or action changed): check pre-existing file for `notes` target
+  if (targetAction === 'notes') {
+    const destAbs = safeResolve(notesRootDir(archiveDir), ...file.relPath.split('/'));
+    const curDestHash = await hashFileIfExists(destAbs);
+    if (curDestHash === null) {
+      return { status: 'new', prev: null };
+    }
+    if (curDestHash === srcHash) {
+      return { status: 'same', prev: null, existingSameDestRel: `memory/notes/${file.relPath}` };
+    }
+    return { status: 'conflict', prev: null, conflictReason: 'existing-file-differs' };
+  }
+
+  return { status: 'new', prev: null };
+}
+
+// ---------- Conflict sibling filename helper ----------
+
+export async function pickConflictSiblingPath(destAbs, dateStr = todayIso()) {
+  const dir = path.dirname(destAbs);
+  const ext = path.extname(destAbs);
+  const stem = ext ? path.basename(destAbs, ext) : path.basename(destAbs);
+
+  let candidate = path.join(dir, `${stem} (from Obsidian ${dateStr})${ext}`);
+  if (!(await statIfExists(candidate))) return candidate;
+
+  let n = 2;
+  while (true) {
+    candidate = path.join(dir, `${stem} (from Obsidian ${dateStr}) ${n}${ext}`);
+    if (!(await statIfExists(candidate))) return candidate;
+    n += 1;
+  }
+}
+
+export function toArchiveRelPosix(archiveDir, absPath) {
+  return path.relative(path.resolve(archiveDir), path.resolve(absPath)).replace(/\\/g, '/');
+}
+
+// ---------- Dry-run ----------
+
+/**
+ * Inspect an Obsidian vault strictly read-only and return a folder-by-folder
+ * preview with suggested destinations, word/file counts, skip list, and
+ * incremental status (`new`, `changed`, `same`, `conflict`).
+ */
+export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
+  const t0 = performance.now();
+  const { vaultPath: resolvedVault, vaultKey } = await validateObsidianVaultPath(archiveDir, vaultPath);
+  const manifest = await readManifest(archiveDir);
+  const vaultManifest = manifest.vaults[vaultKey]?.files || {};
+
+  const { files, folders: walkedFolders, skipped } = await walkVaultReadOnly(resolvedVault);
+
+  // Read & inspect every discovered file read-only with bounded concurrency
+  const inspected = await mapConcurrent(files, READ_CONCURRENCY, async (f) => {
+    const buf = await fsp.readFile(f.absPath);
+    const srcHash = sha256(buf);
+    let words = 0;
+    let title = f.stem || f.name;
+    let fmDate = null;
+    let chapterOrder = extractChapterOrder(f, null);
+
+    if (f.isMarkdown) {
+      const decoded = decodeStrictUtf8(buf);
+      if (decoded.ok) {
+        const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
+        words = parsed.words;
+        title = parsed.title;
+        fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
+        chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
+      }
+    } else if (f.ext === '.txt') {
+      const decoded = decodeStrictUtf8(buf);
+      if (decoded.ok) {
+        words = wordCount(decoded.text);
+      }
+    }
+
+    return {
+      ...f,
+      srcHash,
+      words,
+      title,
+      fmDate,
+      chapterOrder,
+    };
+  });
+
+  // Group files by direct folder and ensure all ancestor folders exist
+  const directByFolder = new Map();
+  const allFolderSet = new Set(walkedFolders);
+  for (const f of inspected) {
+    if (!directByFolder.has(f.folder)) directByFolder.set(f.folder, []);
+    directByFolder.get(f.folder).push(f);
+    if (f.folder) {
+      const parts = f.folder.split('/');
+      for (let i = 1; i <= parts.length; i++) {
+        allFolderSet.add(parts.slice(0, i).join('/'));
+      }
+    }
+  }
+
+  // Include vault root `""` if root has direct files
+  const orderedFolders = [];
+  if ((directByFolder.get('') || []).length > 0) {
+    orderedFolders.push('');
+  }
+  orderedFolders.push(...[...allFolderSet].sort(naturalCompare));
+
+  // Build subtree file lists per folder
+  const subtreeByFolder = new Map();
+  for (const fp of orderedFolders) {
+    if (fp === '') {
+      subtreeByFolder.set('', directByFolder.get('') || []);
+    } else {
+      const prefix = `${fp}/`;
+      subtreeByFolder.set(
+        fp,
+        inspected.filter((f) => f.folder === fp || f.folder.startsWith(prefix))
+      );
+    }
+  }
+
+  // Determine suggested action per folder
+  const suggestionByFolder = new Map();
+  for (const fp of orderedFolders) {
+    const direct = directByFolder.get(fp) || [];
+    const subtree = subtreeByFolder.get(fp) || [];
+    suggestionByFolder.set(fp, suggestFolderAction(fp, direct, subtree));
+  }
+
+  // Classify each file against manifest + current archive state
+  const statusByPath = new Map();
+  await mapConcurrent(inspected, READ_CONCURRENCY, async (f) => {
+    const prev = vaultManifest[f.relPath];
+    const targetAction = prev?.action || suggestionByFolder.get(f.folder)?.suggest || 'notes';
+    const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction);
+    statusByPath.set(f.relPath, cls.status);
+  });
+
+  // Build folder summaries
+  const foldersOut = orderedFolders.map((fp) => {
+    const list = subtreeByFolder.get(fp) || [];
+    const { suggest, chapters } = suggestionByFolder.get(fp);
+    let notes = 0;
+    let words = 0;
+    let attachments = 0;
+    let countNew = 0;
+    let countChanged = 0;
+    let countSame = 0;
+    let countConflict = 0;
+
+    for (const f of list) {
+      if (f.isNote) notes += 1;
+      else attachments += 1;
+      words += f.words;
+      const st = statusByPath.get(f.relPath);
+      if (st === 'new') countNew += 1;
+      else if (st === 'changed') countChanged += 1;
+      else if (st === 'same') countSame += 1;
+      else if (st === 'conflict') countConflict += 1;
+    }
+
+    const entry = {
+      path: fp,
+      name: fp ? path.posix.basename(fp) : (path.basename(resolvedVault) || 'Vault root'),
+      depth: fp ? fp.split('/').length : 0,
+      notes,
+      words,
+      attachments,
+      new: countNew,
+      changed: countChanged,
+      same: countSame,
+      conflict: countConflict,
+      suggest,
+      allowAgents: false,
+    };
+    if (suggest === 'manuscript' && chapters) {
+      entry.chapters = chapters;
+    }
+    return entry;
+  });
+
+  // Vault-wide totals (computed once over unique discovered files)
+  const totals = {
+    files: inspected.length,
+    notes: 0,
+    words: 0,
+    attachments: 0,
+    new: 0,
+    changed: 0,
+    same: 0,
+    conflict: 0,
+    skipped: skipped.length,
+    folders: foldersOut.length,
+    totalDiscovered: inspected.length + skipped.length,
+  };
+  for (const f of inspected) {
+    if (f.isNote) totals.notes += 1;
+    else totals.attachments += 1;
+    totals.words += f.words;
+    const st = statusByPath.get(f.relPath);
+    if (st === 'new') totals.new += 1;
+    else if (st === 'changed') totals.changed += 1;
+    else if (st === 'same') totals.same += 1;
+    else if (st === 'conflict') totals.conflict += 1;
+  }
+
+  return {
+    vaultPath: resolvedVault,
+    folders: foldersOut,
+    totals,
+    skipped,
+    ms: Math.round((performance.now() - t0) * 100) / 100,
+  };
+}
+
