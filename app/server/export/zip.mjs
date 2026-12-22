@@ -57,7 +57,10 @@ export function buildZip(entries) {
     const payload = useStore ? uncompressed : compressed;
     const method = useStore ? 0 : 8;
     const { dosTime, dosDate } = toDosTimeDate(entry.date);
-    const flags = 0x0800; // UTF-8 filename encoding
+    // Use flags = 0 for plain ASCII stored entries (textbook OCF requirement for EPUB `mimetype`);
+    // set UTF-8 flag (bit 11) whenever the filename contains non-ASCII characters.
+    const isAsciiName = /^[\x20-\x7e]+$/.test(rawName);
+    const flags = isAsciiName ? 0 : 0x0800;
 
     const localHeader = Buffer.alloc(30 + nameBuf.length);
     localHeader.writeUInt32LE(0x04034b50, 0);
