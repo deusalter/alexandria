@@ -347,9 +347,9 @@ const NON_NAME_WORDS = new Set([
   'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
   'september', 'october', 'november', 'december',
   'morning', 'afternoon', 'evening', 'night', 'noon', 'midnight', 'today', 'tomorrow', 'yesterday',
-  'the', 'a', 'an', 'my', 'our', 'his', 'her', 'their', 'this', 'that', 'these', 'those',
-  'then', 'now', 'all', 'which', 'whom', 'what', 'how', 'one', 'two', 'some', 'each', 'every',
-  'no', 'not', 'any', 'both', 'many', 'most', 'such', 'other', 'another', 'me', 'us', 'you', 'them', 'your', 'new',
+  'the', 'a', 'an', 'which', 'your', 'my', 'her', 'his', 'our', 'their', 'this', 'that', 'these', 'those',
+  'then', 'now', 'all', 'whom', 'what', 'how', 'one', 'two', 'some', 'each', 'every',
+  'no', 'not', 'any', 'both', 'many', 'most', 'such', 'other', 'another', 'me', 'us', 'you', 'them', 'new',
 ]);
 
 function parseBylineAuthor(line) {
