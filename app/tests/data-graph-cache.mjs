@@ -8,7 +8,7 @@ import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { getCachedGraph, getLinksForRef } from '../server/graph-cache.mjs';
-import { graphToTyped } from '../server/graph-real.mjs';
+import { buildRealGraph, graphToTyped } from '../server/graph-real.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { createAnnotation, createManuscript, saveManuscriptChapter, createMemoryEntry } from '../server/writes.mjs';
 
@@ -248,6 +248,59 @@ async function run() {
       assert.equal(graphModeRes.status, 200);
       const graphModeText = await graphModeRes.text();
       assert.ok(graphModeText.includes('PRECOMPUTED_GRAPH'), 'Expected mode=graph to embed cached graph');
+    });
+
+    // 4. Strict <= 6,000 node cap even with 500 books + 5,000 book annotations (prioritizing written notes over bare highlights)
+    await check('buildRealGraph stays <= 6,000 nodes with 500 books and 5,000 book annotations, keeping written notes before bare highlights', async () => {
+      const works = [];
+      const texts = [];
+      const annotations = [];
+      const memories = [];
+      for (let w = 1; w <= 500; w++) {
+        const wid = `w-heavy-${w}`;
+        works.push({ id: wid, title: `Heavy Book ${w}`, short: `Heavy ${w}`, author: `Author ${w % 30}`, year: 1850 + (w % 150) });
+        for (let c = 1; c <= 4; c++) {
+          texts.push({ id: `t-heavy-${w}-${c}`, workId: wid, title: `Chapter ${c}`, short: `Ch ${c}`, n: c });
+        }
+      }
+      for (let m = 1; m <= 60; m++) {
+        memories.push({ id: `h-mem-${m}`, title: `Memory ${m}`, date: '2026-01-01' });
+      }
+      for (let i = 1; i <= 5000; i++) {
+        const w = ((i - 1) % 500) + 1;
+        const c = ((i - 1) % 4) + 1;
+        const isWritten = i <= 1500;
+        annotations.push({
+          id: `a-heavy-${i}`,
+          workId: `w-heavy-${w}`,
+          textId: `t-heavy-${w}-${c}`,
+          target: `t-heavy-${w}-${c}:${(i % 10) + 1}`,
+          kind: isWritten ? 'note' : 'highlight',
+          date: isWritten ? '2026-02-01' : '2026-01-15',
+          quote: `Quoted line ${i}`,
+          note: isWritten ? `Written marginalia ${i}` : '',
+        });
+      }
+
+      const g = buildRealGraph(
+        { meta: { today: '2026-12-21' }, works, texts, annotations, manuscripts: [], memories, agents: [], summons: [], discoveries: [] },
+        { seed: 1, maxClusters: 36, maxNodes: 6000, maxEdges: 20000 }
+      );
+      assert.ok(g.clusters.length <= 36, `Expected <= 36 clusters, got ${g.clusters.length}`);
+      assert.ok(g.nodes.length <= 6000, `Expected <= 6000 nodes, got ${g.nodes.length}`);
+      assert.ok(g.edges.length <= 20000, `Expected <= 20000 edges, got ${g.edges.length}`);
+      assert.ok(g.left && g.left.annotations > 0, `Expected left.annotations > 0, got ${JSON.stringify(g.left)}`);
+      assert.ok(g.rule && /highlights\/marks thinned/i.test(g.rule), `Expected rule mentioning thinned highlights, got: ${g.rule}`);
+
+      const nodeIds = new Set(g.nodes.map((n) => n.id));
+      for (let i = 1; i <= 1500; i++) {
+        assert.ok(nodeIds.has(`a-heavy-${i}`), `Written note a-heavy-${i} must be kept ahead of bare highlights`);
+      }
+      for (let m = 1; m <= 60; m++) {
+        assert.ok(nodeIds.has(`h-mem-${m}`), `Memory h-mem-${m} must be kept`);
+      }
+      const typed = graphToTyped(g);
+      assert.equal(typed.nodeCount, g.nodes.length);
     });
   } finally {
     if (srvSmall) await srvSmall.close().catch(() => {});

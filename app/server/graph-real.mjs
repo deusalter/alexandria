@@ -1165,44 +1165,118 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // Collect blocks/footnotes referenced by annotations, summons, agent memory, or discoveries
-  const referencedBlocks = Object.create(null);
+  // Collect blocks/footnotes referenced by annotations, summons, agent memory, or discoveries.
+  // Keep annotation-only block refs separate so very large annotation counts can collapse onto
+  // their chapter node without blowing past `maxNodes`.
+  const nonAnnotationBlocks = new Set();
+  const addNonAnnRef = (ref) => {
+    if (typeof ref === 'string' && ref.includes(':')) nonAnnotationBlocks.add(ref);
+  };
+  const allReferencedBlocks = new Set();
+  const addRef = (ref) => {
+    if (typeof ref === 'string' && ref.includes(':')) allReferencedBlocks.add(ref);
+  };
   for (const a of annotations) {
-    if (a.target) referencedBlocks[a.target] = 1;
-    for (const l of a.links || []) referencedBlocks[l] = 1;
+    if (a.target) addRef(a.target);
+    for (const l of a.links || []) addRef(l);
   }
   for (const h of memories) {
-    for (const l of h.links || []) referencedBlocks[l] = 1;
+    for (const l of h.links || []) { addRef(l); addNonAnnRef(l); }
   }
   for (const s of summons) {
-    if (s.anchor && s.anchor.ref) referencedBlocks[s.anchor.ref] = 1;
+    if (s.anchor && s.anchor.ref) { addRef(s.anchor.ref); addNonAnnRef(s.anchor.ref); }
     if (s.residue && Array.isArray(s.residue.crossrefs)) {
       for (const c of s.residue.crossrefs) {
-        if (c.from) referencedBlocks[c.from] = 1;
-        if (c.to) referencedBlocks[c.to] = 1;
+        if (c.from) { addRef(c.from); addNonAnnRef(c.from); }
+        if (c.to) { addRef(c.to); addNonAnnRef(c.to); }
       }
     }
   }
   for (const ag of agents) {
     const mem = ag.memory || {};
-    for (const x of mem.interpretations || []) if (x.target) referencedBlocks[x.target] = 1;
+    for (const x of mem.interpretations || []) if (x.target) { addRef(x.target); addNonAnnRef(x.target); }
     for (const x of mem.hypotheses || []) {
-      for (const ev of x.evidence || []) if (ev.ref) referencedBlocks[ev.ref] = 1;
+      for (const ev of x.evidence || []) if (ev.ref) { addRef(ev.ref); addNonAnnRef(ev.ref); }
     }
     for (const x of mem.research || []) {
-      for (const sr of x.sources || []) if (sr.ref) referencedBlocks[sr.ref] = 1;
+      for (const sr of x.sources || []) if (sr.ref) { addRef(sr.ref); addNonAnnRef(sr.ref); }
     }
   }
   for (const d of discoveries) {
     if (d.status === 'dismissed') continue;
-    for (const dn of d.nodes || []) if (dn.ref) referencedBlocks[dn.ref] = 1;
+    for (const dn of d.nodes || []) if (dn.ref) { addRef(dn.ref); addNonAnnRef(dn.ref); }
+  }
+
+  let baseFixedCount = works.length + memories.length + summons.length + discoveries.filter((d) => d.status !== 'dismissed').length;
+  for (const ms of manuscripts) {
+    baseFixedCount += 1 + (ms.chapters ? ms.chapters.length : 0) + (ms.characters ? ms.characters.length : 0);
+  }
+  for (const ag of agents) {
+    const m = ag.memory || {};
+    baseFixedCount += (m.understanding?.length || 0) + (m.interpretations?.length || 0) +
+      (m.hypotheses?.length || 0) + (m.research?.length || 0);
+  }
+
+  // Collapse annotation-only block nodes onto their chapters when materializing every block
+  // would push the graph over `maxNodes`.
+  const collapseAnnotationBlocks =
+    baseFixedCount + annotations.length + allReferencedBlocks.size + Math.min(texts.length, works.length) > maxNodes;
+  const activeBlockRefs = collapseAnnotationBlocks ? nonAnnotationBlocks : allReferencedBlocks;
+  const referencedBlocks = Object.create(null);
+  const referencedBlocksByText = new Map();
+  for (const refId of activeBlockRefs) {
+    referencedBlocks[refId] = 1;
+    const colon = refId.lastIndexOf(':');
+    if (colon > 0) {
+      const tid = refId.slice(0, colon);
+      let set = referencedBlocksByText.get(tid);
+      if (!set) {
+        set = new Set();
+        referencedBlocksByText.set(tid, set);
+      }
+      set.add(refId);
+    }
+  }
+
+  // If thousands of book annotations alone would still exceed `maxNodes`, keep written notes
+  // and cross-references first (newest first) and thin bare highlights/marks last.
+  const remainingAfterBase = Math.max(0, maxNodes - baseFixedCount - activeBlockRefs.size);
+  const minChaptersReserved = texts.length > 0
+    ? Math.min(texts.length, Math.max(Math.min(works.length, remainingAfterBase), Math.floor(remainingAfterBase * 0.35)))
+    : 0;
+  const minLinkedNotesReserved = linkedNotes.length > 0
+    ? Math.min(linkedNotes.length, Math.max(folderClusterCount * 2, Math.floor(remainingAfterBase * 0.25)))
+    : 0;
+  const maxAnnotationsAllowed = Math.max(0, remainingAfterBase - minChaptersReserved - minLinkedNotesReserved);
+  let keptAnnotations = annotations;
+  let omittedAnnotations = 0;
+  if (annotations.length > remainingAfterBase || (annotations.length > maxAnnotationsAllowed && annotations.length + texts.length + linkedNotes.length > remainingAfterBase)) {
+    const annBudget = Math.min(annotations.length, Math.max(maxAnnotationsAllowed, remainingAfterBase - Math.min(texts.length, minChaptersReserved) - Math.min(linkedNotes.length, minLinkedNotesReserved)));
+    if (annotations.length > annBudget) {
+      const annPriority = (a) => {
+        const hasNote = typeof a.note === 'string' && a.note.trim().length > 0;
+        const isRelational = a.kind === 'crossref' || a.kind === 'objection' || a.kind === 'question' || (Array.isArray(a.links) && a.links.length > 0);
+        return (hasNote ? 4 : 0) + (isRelational ? 2 : 0) + (a.quote ? 1 : 0);
+      };
+      const rankedAnn = annotations.slice().sort((a, b) =>
+        annPriority(b) - annPriority(a) ||
+        String(b.date || '').localeCompare(String(a.date || '')) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      );
+      keptAnnotations = rankedAnn.slice(0, annBudget);
+      omittedAnnotations = annotations.length - keptAnnotations.length;
+    }
   }
 
   // Determine which chapters to keep when thinning large archives (never drop notes, drafts, memories, or discoveries)
   const priorityTextIds = new Set();
-  for (const a of annotations) {
-    if (a.textId) priorityTextIds.add(a.textId);
-    if (a.target && a.target.includes(':')) priorityTextIds.add(a.target.split(':')[0]);
+  const annCountByText = new Map();
+  for (const a of keptAnnotations) {
+    const tid = a.textId || (a.target && a.target.includes(':') ? a.target.split(':')[0] : null);
+    if (tid) {
+      priorityTextIds.add(tid);
+      annCountByText.set(tid, (annCountByText.get(tid) || 0) + 1);
+    }
   }
   for (const s of summons) {
     const r = s.anchor && s.anchor.ref;
@@ -1219,16 +1293,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     priorityTextIds.add(lnk.toId);
   }
 
-  let fixedNonChapterCount = works.length + annotations.length + memories.length + summons.length + discoveries.length;
-  for (const ms of manuscripts) {
-    fixedNonChapterCount += 1 + (ms.chapters ? ms.chapters.length : 0) + (ms.characters ? ms.characters.length : 0);
-  }
-  for (const ag of agents) {
-    const m = ag.memory || {};
-    fixedNonChapterCount += (m.understanding?.length || 0) + (m.interpretations?.length || 0) +
-      (m.hypotheses?.length || 0) + (m.research?.length || 0);
-  }
-  fixedNonChapterCount += Object.keys(referencedBlocks).length;
+  const fixedNonChapterCount = baseFixedCount + keptAnnotations.length + activeBlockRefs.size;
 
   // Compute link degree for linked notes (explicit [[links]] + rare-term ties) so thinning keeps
   // most-linked first, then most-recent, with a per-folder floor so no folder disappears.
@@ -1324,24 +1389,31 @@ export function buildRealGraph(corpusData, opts = {}) {
       if (!byWorkAll.has(t.workId)) byWorkAll.set(t.workId, []);
       byWorkAll.get(t.workId).push(t);
     }
-    // Pass 1: keep chapters with annotations/discoveries/summons first, then cross-work links
-    const humanPriority = new Set();
-    for (const a of annotations) {
-      if (a.textId) humanPriority.add(a.textId);
-      if (a.target && a.target.includes(':')) humanPriority.add(a.target.split(':')[0]);
-    }
+    // Pass 1: keep chapters with discoveries/summons first, then most-annotated chapters, then cross-work links,
+    // strictly respecting `chapterBudget` so the graph never exceeds `maxNodes`.
+    const hardPriority = new Set();
     for (const s of summons) {
       const r = s.anchor && s.anchor.ref;
-      if (r) humanPriority.add(r.includes(':') ? r.split(':')[0] : r);
+      if (r) hardPriority.add(r.includes(':') ? r.split(':')[0] : r);
     }
     for (const d of discoveries) {
       if (d.status === 'dismissed') continue;
       for (const dn of d.nodes || []) {
-        if (dn.ref) humanPriority.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
+        if (dn.ref) hardPriority.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
       }
     }
     for (const t of texts) {
-      if (humanPriority.has(t.id)) keptTextIds.add(t.id);
+      if (keptTextIds.size >= chapterBudget) break;
+      if (hardPriority.has(t.id)) keptTextIds.add(t.id);
+    }
+    if (keptTextIds.size < chapterBudget && annCountByText.size > 0) {
+      const annotatedTexts = texts
+        .filter((t) => annCountByText.has(t.id) && !keptTextIds.has(t.id))
+        .sort((a, b) => (annCountByText.get(b.id) || 0) - (annCountByText.get(a.id) || 0));
+      for (const t of annotatedTexts) {
+        if (keptTextIds.size >= chapterBudget) break;
+        keptTextIds.add(t.id);
+      }
     }
     for (const t of texts) {
       if (keptTextIds.size >= chapterBudget) break;
@@ -1401,11 +1473,11 @@ export function buildRealGraph(corpusData, opts = {}) {
         addEdge(ti, fi, 'contains', 0.65, 'book', 1, `Footnote in ${tLabel}`);
       }
     }
-    // When texts are lean (blocks: []), still create marked block nodes for referenced block ids of this chapter
-    if ((!t.blocks || t.blocks.length === 0) && priorityTextIds.has(t.id)) {
+    // When texts are lean (blocks: []), still create marked block nodes for active referenced block ids of this chapter
+    if ((!t.blocks || t.blocks.length === 0) && referencedBlocksByText.has(t.id)) {
       const prefix = `${t.id}:`;
-      for (const refId of Object.keys(referencedBlocks)) {
-        if (!refId.startsWith(prefix) || byId[refId] !== undefined) continue;
+      for (const refId of referencedBlocksByText.get(t.id)) {
+        if (byId[refId] !== undefined) continue;
         const suffix = refId.slice(prefix.length);
         const bi = addNode(refId, `${tLabel} · ${suffix.startsWith('fn') ? 'note ' + suffix.slice(2) : '¶' + suffix}`, 'passage', ci, yr, 'book');
         addEdge(ti, bi, 'contains', 0.75, 'book', 1, `Marked passage in ${tLabel}`);
@@ -1468,7 +1540,7 @@ export function buildRealGraph(corpusData, opts = {}) {
   }
 
   // 6. Annotations (your marks & notes) — live in the cluster of the passage/work they touch
-  for (const a of annotations) {
+  for (const a of keptAnnotations) {
     let ci = clusterForMotifs(a.motifs);
     if (ci === null && a.workId && workCluster[a.workId] !== undefined) ci = workCluster[a.workId];
     if (ci === null) ci = ensureCluster('c-notes', 'Your notes', null, []);
@@ -1794,6 +1866,9 @@ export function buildRealGraph(corpusData, opts = {}) {
   } else if (omittedNotes > 0) {
     ruleParts.push(`${omittedNotes} lower-link older notes thinned to stay under ${maxNodes.toLocaleString()} nodes (every folder keeps its most-linked notes)`);
   }
+  if (omittedAnnotations > 0) {
+    ruleParts.push(`${omittedAnnotations} lower-priority highlights/marks thinned to stay under ${maxNodes.toLocaleString()} nodes`);
+  }
   if (ruleParts.length > 0) {
     const joined = ruleParts.join('; ');
     rule = joined.charAt(0).toUpperCase() + joined.slice(1) + '.';
@@ -1807,7 +1882,11 @@ export function buildRealGraph(corpusData, opts = {}) {
     edgeKinds: GRAPH_EDGE_KINDS.slice(),
     provenances: GRAPH_PROVENANCES.slice(),
     rule,
-    left: { chapters: omittedChapters, notes: omittedNotes },
+    left: {
+      chapters: omittedChapters,
+      notes: omittedNotes,
+      ...(omittedAnnotations > 0 ? { annotations: omittedAnnotations } : {}),
+    },
     stats,
   };
 }
