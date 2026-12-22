@@ -4,6 +4,7 @@ import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter
 import { askOpen, openAsk } from '../ask.js';
 import { h, lead } from '../dom.js';
 import { hand } from '../hand.js';
+import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { emptyState, toast } from '../pieces.js';
 import { go, lastText } from '../router.js';
@@ -52,9 +53,14 @@ function original(work) {
 // Words that are not in the archive yet have changed: the desktop app keeps a copy of them.
 export const unsaved = () => dispatchEvent(new Event('ax:unsaved'));
 export const asset = (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`; // a picture is written down as assets/<name>
+// A line of a folded chapter was opened: the page is laid again, on the same words. Where pages turn, the keyboard turns them too.
+const lay = {
+  opened(P, block) { const flow = now?.reader?.flow; if (flow) flow.type.turned ? flow.reflow({ textId: P.id, block, at: 0 }) : flow.settle(P); },
+  at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reveal(P, el); },
+};
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, api, chapter: openChapter, stuck, remember, glosses, go, original, local: window.localStorage, unsaved,
+  A, store, api, chapter: openChapter, stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
@@ -105,7 +111,7 @@ function pageOf(it, id) {
   return P;
 }
 export function mount(main, route, shell) {
-  if (now) { clearTimeout(now.leaving); main.append(now.host); }
+  if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && now.arg === route.arg) { /* its chapters are on their way */ }
   else if (now?.reader?.flow && (!route.query.get('at') && (now.arg === route.arg || !route.arg || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
