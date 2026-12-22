@@ -2,7 +2,7 @@
 
 Honest verification of all 83 steps in `app/docs/steps.json` against the running app on `origin/master` at `ead00e0d`.
 
-Summary at `ead00e0d`: **61 finished**, **4 finished except one item**, **18 not finished**.
+Summary at `ead00e0d` (updated for `agents 2` at `6386776c` and `proof 4` at `5377258d`): **63 finished**, **4 finished except one item**, **16 not finished**.
 
 | area | step | state | what is missing | checked by | commit |
 | --- | --- | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ Summary at `ead00e0d`: **61 finished**, **4 finished except one item**, **18 not
 | connections | 4. Learns from your answers | finished | — | import thread | `ead00e0d` |
 | connections | 5. Quality proven | finished | — | import thread | `ead00e0d` |
 | agents | 1. Conversations | finished | — | import thread | `ead00e0d` |
-| agents | 2. Answer or rearrange | not finished | Agent-decided routing and expanded arrange vocabulary are still in open PRs #184 and #203. | import thread | `ead00e0d` |
+| agents | 2. Answer or rearrange | finished | — | agents thread | `6386776c` |
 | agents | 3. Their own memory | finished | — | import thread | `ead00e0d` |
 | agents | 4. Tools for reading the archive | finished | — | import thread | `ead00e0d` |
 | agents | 5. Seeing what is sent | finished | — | import thread | `ead00e0d` |
@@ -86,6 +86,6 @@ Summary at `ead00e0d`: **61 finished**, **4 finished except one item**, **18 not
 | proof | 1. Every theme looked at | not finished | Waiting on `page 7` and `mind 8` before full eleven-theme visual sign-off. | import thread | `ead00e0d` |
 | proof | 2. Used as a novelist | not finished | Waiting on the new Studio (open PRs #155, #172). | import thread | `ead00e0d` |
 | proof | 3. Used as a scholar | not finished | Waiting on Citing in Studio (open PR #172). | import thread | `ead00e0d` |
-| proof | 4. Used by a newcomer | not finished | In progress (open PR #178). | import thread | `ead00e0d` |
+| proof | 4. Used by a newcomer | finished | — | newcomer thread | `5377258d` |
 | proof | 5. Long days and big archives | not finished | In progress; filed issues #166–#170 (open PR #164). | import thread | `ead00e0d` |
 | proof | 6. Windows release | not finished | Waiting on final release verification. | import thread | `ead00e0d` |

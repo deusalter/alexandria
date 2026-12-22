@@ -1242,6 +1242,50 @@ await check('Regression pass 4: re-import overwrite stability, safe-vs-slugified
   });
 });
 
+await check('sourceFromWork strips synthetic import format labels from edition while preserving genuine publication editions', async () => {
+  await withTempDir(async (archiveDir) => {
+    const synthetic = ['PDF', 'Word', 'HTML', 'Markdown', 'Plain Text', 'EPUB', 'PDF edition', 'Project Gutenberg EBook'];
+    for (let i = 0; i < synthetic.length; i++) {
+      const workId = `w-synth-${i}`;
+      await fs.mkdir(path.join(archiveDir, 'books', workId), { recursive: true });
+      await fs.writeFile(
+        path.join(archiveDir, 'books', workId, 'meta.json'),
+        JSON.stringify({
+          id: workId,
+          title: `Northern Monograph ${i}`,
+          author: 'Eleanor Vance',
+          edition: synthetic[i],
+          publisher: 'Archival Press',
+          publisherPlace: 'Oxford',
+          year: '2025',
+        }),
+        'utf8'
+      );
+      const { source } = await sourceFromWork(archiveDir, workId);
+      assert.equal(source.edition, undefined, `Synthetic edition "${synthetic[i]}" must be omitted`);
+    }
+
+    const genuine = ['2nd', 'Revised edition', 'Critical edition', 'New Word Study Edition'];
+    for (let i = 0; i < genuine.length; i++) {
+      const workId = `w-real-${i}`;
+      await fs.mkdir(path.join(archiveDir, 'books', workId), { recursive: true });
+      await fs.writeFile(
+        path.join(archiveDir, 'books', workId, 'meta.json'),
+        JSON.stringify({
+          id: workId,
+          title: `Genuine Book ${i}`,
+          author: 'Eleanor Vance',
+          edition: genuine[i],
+          year: '2025',
+        }),
+        'utf8'
+      );
+      const { source } = await sourceFromWork(archiveDir, workId);
+      assert.equal(source.edition, genuine[i], `Genuine edition "${genuine[i]}" must be kept`);
+    }
+  });
+});
+
 await check('Bad inputs produce clean 400 errors instead of crashing', async () => {
   await withTempDir(async (archiveDir) => {
     await assert.rejects(() => createSource(archiveDir, { type: 'book' }), (e) => e.statusCode === 400);

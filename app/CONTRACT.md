@@ -28,6 +28,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
   manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
   manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
+  manuscripts/<ms-id>/suggestions.json    what agents would change: for each the agent, the date, what was asked, the chapter, the exact `words` with what stood `before` and `after` them, what would stand there `instead`, `kind`, `why`, and `state` (`open`, `taken`, `left`, `replaced`). The chapters never hold any of it
   .alexandria/undo/<ms-id>.json           undo cache (not backed up); deleting it loses only the undo history
   .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
@@ -106,6 +107,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/manuscripts/:id/versions` | `{ name? }` | `{ version }` |
 | `GET /api/manuscripts/:id/versions/:v` | | `{ version, order, texts }` |
 | `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
+| `GET /api/manuscripts/:id/suggestions` | | `{ suggestions }`, the open ones |
+| `POST /api/manuscripts/:id/suggestions/ask` | `{ agent, ask, where }` (`where`: `null` for the whole draft, or `[{ n, part?: { words, before, after, at } }]`) | Server-sent events: `started` `{ pieces, held }`, `suggestion` `{ suggestion, gone }` for each as it comes, `read` `{ n, done }`, then `done` `{ added, dropped }` or `error`. Writes only `suggestions.json` |
+| `PATCH /api/manuscripts/:id/suggestions` | `{ states: { "<id>": "taken", "left" or "open" } }` | `{ settled }`. The words themselves change by `PUT draft` |
 | `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text, baseRevision?, expectedRevision? }` (Markdown) | `{ chapter, words, revision }` (or `409` `{ error, conflict: true, currentRevision, currentText }` on stale revision or destination collision) |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
 | `GET /api/memory/:id`, `PUT /api/memory/:id` | `{ body, was?, beside? }` | `{ id, body }`: an entry of yours exactly as its file has it. `was` is the text you started from, or several it may be; `409` when the file has changed since, `404` when it is gone, or, with `beside: <date>`, your words become an entry of the same day |
@@ -125,8 +129,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/privacy/preview` | `{ agent, prompt?, anchor?, threadId?, place? }` | `{ allowed, blockedReason?, willSend, excluded, summary }` before any agent call. |
 | `GET /api/privacy/outbound` | `?agent=&limit=` | `{ records }` from `privacy/outbound.jsonl` (exact passages sent + sha256). |
 | `GET /api/proposals`, `PATCH/DELETE /api/proposals/:id` | `{ status }` | List, update status, or trash-delete agent-proposed notes in `proposals/notes.jsonl`. |
-| `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
-| `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` to that state and puts your theme on before the first paint |
+| `GET /api/state`, `PUT /api/state` | `{ key, value, seq? }` | `{ state }` (`state.json` keeps per-key `_rev: { [key]: { seq, at, deleted? } }` on disk, omitted from `{ state }`; a `PUT` with a `seq` lower than `_rev[key].seq` is ignored so a late write never overwrites a newer one) |
+| `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` (merging any newer unconfirmed keys kept in `localStorage`) and `window.ALEXANDRIA_STATE_META`, and puts your theme on before the first paint |
 | `GET /api/notes/tree` | `?folder=&includeAttachments=true&sync=0` | One-level folder listing: `{ root, folder, allowAgents, trail, folders: [{ path, name, notes, folders, attachments, words, updated, allowAgents }], files, counts }` |
 | `GET /api/notes/list` | `?folder=&recursive=true&tag=&kind=&q=&sort=&limit=&offset=` | `{ total, limit, offset, notes: [{ id, path, folder, title, opening, words, updated, mtimeMs, allowAgents, match? }] }`; `q=` searches titles first then body words |
 | `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text with `rev` SHA-256 content hash, or binary metadata, outgoing links with the `title` and `opening` of the note each leads to, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
@@ -148,7 +152,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/export/manuscript/:msId` | `{ format: 'docx'\|'epub'\|'pdf'\|'markdown', ...options }` | Binary download (`Content-Disposition: attachment`, `X-Export-Word-Count`, `X-Export-Page-Count` for PDF) |
 | `POST /api/export/citation` | `{ textId?, blockId?, workId?, quote?, style?: 'chicago'\|'mla'\|'apa'\|'plain', format?, page?, chapter?, locator? }` | `{ style, quote, citation, citeTag, text, markdown, html, source }` |
 | `POST /api/drafts/preview` | raw file upload (`x-filename`: `.docx`, `.md`, `.txt`, `.scriv.zip`) or `{ path, splitMode?, title?, kind? }` | `{ title, subtitle, byline, kind, parts, chapters: [{ title, part, firstWords, words, text }], warnings }` without writing to disk |
-| `POST /api/drafts/import` | raw file upload (`x-filename`), `{ path, ... }`, or edited split `{ title, subtitle?, byline?, kind?, parts?, chapters }` | `201 { manuscript, chapters, warnings }` |
+| `POST /api/drafts/import` | raw file upload (`x-filename`), `{ path, ... }`, or edited split `{ title, subtitle?, byline?, kind?, parts?, chapters }` (JSON at most 64 MB) | `201 { manuscript, chapters, warnings }` |
 | `POST /api/backup` | `{ save?: boolean, destDir?, includeTrash?, thin?: boolean }` (optional) | `.zip` binary download, or `{ ok, path, filename, size, fileCount, totalBytes, manifest, thinned? }` when saving to a folder |
 | `GET /api/backup/settings`, `PUT /api/backup/settings` | `{ enabled?, folder?, keepDaily?, keepWeekly?, keepMonthly?, runNow? }` | `{ settings, interruptedRestore? }` (stored locally in `backup-settings.json`, excluded from backups) |
 | `GET /api/backup/list` | optional `?dir=<folder>` | `{ folder, backups }` |

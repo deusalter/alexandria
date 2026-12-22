@@ -159,6 +159,8 @@ kit.registerTheme({
         top: Math.round(T) + 'px',
         height: Math.round(H) + 'px',
       });
+      // Chapters that follow each other down the page lie on one leaf: a strip of it alone is a blot on the sky
+      if (P.page.parentElement?.classList.contains('page-run') && !P.page.classList.contains('turned')) { well.classList.add('runs-on'); well.style.top = well.style.height = ''; }
       el.append(well);
 
       // Age-coloured vertical flame-wick rail on the outer viewport margin

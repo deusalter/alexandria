@@ -7,11 +7,11 @@ import { rangeOf, blockAt, offsetAt, selected, sentenceAt } from './offsets.js';
 
 const EDIT = '[contenteditable], input, textarea, select';
 
-// o: { host, flow(), ctx, say(text, act) }
+// o: { host, flow(), ctx, say(text, act), hush() }
 export function makeNotes(o) {
   const { host, ctx } = o, flow = () => o.flow(), P = () => flow().active;
   const fresh = () => 'draft-' + Date.now().toString(36) + (++drafts).toString(36);   // never one that a kept note has already
-  let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map();   // unsent: notes with letters that are not on their way yet
+  let dragging = false, dead = false, drafts = 0; const off = [], safe = makeKeep(ctx), unsent = new Map(), removed = [];   // unsent: notes with letters that are not on their way yet
   const on = (el, type, fn, opt) => { el.addEventListener(type, fn, opt); off.push(() => el.removeEventListener(type, fn, opt)); };
 
   // ---- one note in the margin ----
@@ -24,6 +24,7 @@ export function makeNotes(o) {
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
     let timer = 0;
     const now = () => words.innerText.replace(/\n$/, ''), keep = (done) => { clearTimeout(timer); unsent.delete(m); return save(page, m, now(), done); };
+    words.addEventListener('beforeinput', (e) => { if ((e.inputType === 'historyUndo' || e.inputType === 'historyRedo') && (!it.open || document.activeElement !== words)) e.preventDefault(); });
     words.addEventListener('input', () => {
       clearTimeout(timer);
       if (!m.conflict) { timer = setTimeout(keep, 700); unsent.set(m, keep); }
@@ -109,15 +110,15 @@ export function makeNotes(o) {
     flow().settle(page);
   }
   // The archive has them. What was typed meanwhile is still only here.
-  function kept(page, m, was, saved) { const now = m._words?.innerText.replace(/\n$/, ''); safe.drop(was, m._keepKey); m._keepKey = null; if (now?.trim() && now !== saved) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now, ...(m.rev ? { rev: m.rev } : {}) }); }
+  function kept(page, m, was, saved) { safe.drop(was, m._keepKey); m._keepKey = null; if (m.gone) { safe.drop(m.id); return; } const now = m._words?.innerText.replace(/\n$/, ''); if (now?.trim() && now !== saved) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now, ...(m.rev ? { rev: m.rev } : {}) }); }
   const url = (m) => '/api/annotations/' + encodeURIComponent(m.id);
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
   async function create(page, m, note) {
-    let { annotation } = await ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}), key: safe.name(m.id) });
+    let { annotation } = await ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}), ...(m.motifs?.length ? { motifs: m.motifs } : {}), ...(m.links?.length ? { links: m.links } : {}), key: safe.name(m.id) });
     // It was there already: sent before, and only the answer was lost. It has the words of that time.
     if ((annotation.note || '') !== (note || '')) {
-      const patched = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note, kind: 'note', ...(annotation.rev ? { rev: annotation.rev } : {}) });
-      annotation = patched.annotation || { ...annotation, note, kind: 'note' };
+      const patched = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note, kind: note ? 'note' : 'mark', ...(annotation.rev ? { rev: annotation.rev } : {}) });
+      annotation = patched.annotation || { ...annotation, note, kind: note ? 'note' : 'mark' };
     }
     rename(page, m, annotation.id); m.draft = false; m.note = note || ''; m.date = annotation.date; m.rev = annotation.rev || null;
     ctx.remember?.('add', annotation);
@@ -125,21 +126,92 @@ export function makeNotes(o) {
   function memory(m, patch) { ctx.remember?.('change', { id: m.id, ...patch }); }
   function rename(page, m, id) {
     const was = m.id; m.id = id;
-    page.col.querySelectorAll(`mark[data-a~="${CSS.escape(was)}"]`).forEach((x) => { x.dataset.a = x.dataset.a.split(' ').map((y) => y === was ? id : y).join(' '); });
-    for (const it of page.items.right) if (it.id === was) { it.id = id; it.el.dataset.a = id; }
+    page.col?.querySelectorAll(`mark[data-a~="${CSS.escape(was)}"]`).forEach((x) => { x.dataset.a = x.dataset.a.split(' ').map((y) => y === was ? id : y).join(' '); });
+    for (const it of page.items?.right || []) if (it.id === was) { it.id = id; it.el.dataset.a = id; }
   }
   const drop = (page, m) => { safe.drop(m.id, m._keepKey); m._keepKey = null; unsent.delete(m); const it = page.items.right.find((x) => x.id === m.id); if (it) flow().drop(page, it.el); flow().replaceBlock(page, m.block); flow().settle(page); };
   function discard(page, m) { m.gone = true; page.chapter.marks = page.chapter.marks.filter((x) => x !== m); drop(page, m); }
 
-  async function remove(page, m) {
-    const kept = { ...text(m), textId: page.id }, note = m.note; m.gone = true; discard(page, m); page.col.focus({ preventScroll: true });
-    try { await (m.chain || null); if (m.draft) return; const delUrl = m.rev ? `${url(m)}?rev=${encodeURIComponent(m.rev)}` : url(m); await ctx.api('DELETE', delUrl); ctx.remember?.('remove', { id: m.id }); } catch (e) {
-      m.gone = false;
-      if (e.status === 409 && e.data?.annotation) { const cur = e.data.annotation; m.note = cur.note || ''; m.rev = cur.rev || null; memory(m, cur); }
-      page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (m.note || note) flow().add(page, 'right', item(page, m)); flow().settle(page);
-      o.say(e.status === 409 ? 'This note changed elsewhere. The newer version is shown.' : 'It could not be removed.'); return;
+  async function restore(entry) {
+    if (!entry || entry.done) return false;
+    entry.done = true;
+    const i = removed.indexOf(entry); if (i >= 0) removed.splice(i, 1);
+    o.hush?.();
+    await (entry.pending || null);
+    if (entry.failed || dead) return false;
+    const target = flow().pageOf?.(entry.kept.textId) || entry.page;
+    const mounted = !!(target && target.col?.isConnected);
+    if (entry.trash && entry.id) {
+      let annotation;
+      try {
+        ({ annotation } = await ctx.api('POST', '/api/annotations/' + encodeURIComponent(entry.id) + '/restore', { trash: entry.trash, ...(entry.workId ? { workId: entry.workId } : {}) }));
+        if (entry.unsavedEdit && entry.note && (annotation.note || '') !== entry.note) {
+          const patched = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note: entry.note, kind: 'note', ...(annotation.rev ? { rev: annotation.rev } : {}) });
+          annotation = patched.annotation || { ...annotation, note: entry.note, kind: 'note' };
+        }
+      } catch {
+        entry.done = false;
+        removed.push(entry);
+        o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) });
+        return false;
+      }
+      ctx.remember?.('add', annotation);
+      if (mounted) {
+        const back = { id: annotation.id, block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: annotation.quote || entry.kept.quote, kind: annotation.kind, note: annotation.note || '', date: annotation.date, rev: annotation.rev || null };
+        add(target, back);
+        if (back.note) flow().add(target, 'right', item(target, back));
+        flow().settle(target);
+      }
+      return true;
     }
-    o.say('Removed.', { word: 'Undo', fn: async function again() { const back = { id: fresh(), draft: true, note: '', block: kept.block, start: kept.start, end: kept.end, quote: kept.quote }; add(page, back); try { await create(page, back, note); } catch { discard(page, back); o.say('It could not be brought back.', { word: 'Try again', fn: again }); return; } if (note) flow().add(page, 'right', item(page, back)); flow().settle(page); } });
+    entry.restoreId ||= 'undo-' + fresh();
+    const back = { id: entry.restoreId, draft: true, note: '', block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: entry.kept.quote };
+    if (mounted) add(target, back);
+    try { await create(mounted ? target : { id: entry.kept.textId }, back, entry.note); } catch {
+      if (mounted) discard(target, back);
+      entry.done = false;
+      removed.push(entry);
+      o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) });
+      return false;
+    }
+    if (mounted) { if (entry.note) flow().add(target, 'right', item(target, back)); flow().settle(target); }
+    return true;
+  }
+
+  function undo() {
+    for (let i = removed.length - 1; i >= 0; i--) if (!removed[i].done && !removed[i].failed) return restore(removed[i]);
+    return false;
+  }
+
+  function remove(page, m) {
+    const live = !m.conflict && m._words ? m._words.innerText.replace(/\n$/, '') : null;
+    const unsavedEdit = live !== null && live.trim() !== '' && live !== (m.note || '');
+    const note = unsavedEdit ? live : (m.note || '');
+    const kept = { ...text(m), textId: page.id };
+    const had = !m.draft || !!note.trim();
+    m.gone = true; discard(page, m); page.col.focus({ preventScroll: true });
+    const entry = had ? { page, kept, note, unsavedEdit, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
+    if (entry) removed.push(entry);
+    const job = (async () => {
+      try {
+        await (m.chain || null);
+        if (!m.draft) {
+          const delUrl = m.rev ? `${url(m)}?rev=${encodeURIComponent(m.rev)}` : url(m);
+          const res = await ctx.api('DELETE', delUrl);
+          if (entry) { entry.id = m.id; entry.trash = res?.trash || null; entry.workId = res?.workId || null; }
+          ctx.remember?.('remove', { id: m.id });
+        }
+      } catch (e) {
+        if (entry) { entry.failed = true; const i = removed.indexOf(entry); if (i >= 0) removed.splice(i, 1); }
+        m.gone = false;
+        if (e.status === 409 && e.data?.annotation) { const cur = e.data.annotation; m.note = cur.note || ''; m.rev = cur.rev || null; memory(m, cur); }
+        page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (m.note || note) flow().add(page, 'right', item(page, m)); flow().settle(page);
+        o.say(e.status === 409 ? 'This note changed elsewhere. The newer version is shown.' : 'It could not be removed.'); return;
+      }
+      if (entry && !entry.done) o.say(note ? 'Note removed.' : 'Mark removed.', { word: 'Undo', fn: () => restore(entry) });
+    })();
+    if (entry) entry.pending = job;
+    return job;
   }
 
   // ---- making them ----
@@ -233,11 +305,12 @@ export function makeNotes(o) {
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
-  return { items, mark, note, ask, quote, copy, hide, current, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
+  return { items, mark, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; },
     // What was left behind by a closed window goes into the archive, and stands on its page.
     async recover() {
       const { done, refused } = await safe.recover(); if (refused && !dead) o.say(refused > 1 ? `${refused} of your notes are not in the archive yet.` : 'A note of yours is not in the archive yet.', { word: 'Try again', fn: () => this.recover() });
+      if (refused) ctx.unsaved?.();
       for (const a of done) {
         const page = !dead && flow().pageOf?.(a.textId); if (!page) continue;
         if (a.conflict) {
@@ -257,9 +330,10 @@ export function makeNotes(o) {
         }
         const m = (page.chapter.marks || []).find((x) => x.id === a.id);
         if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date, rev: a.rev || null }); flow().add(page, 'right', item(page, n)); }
-        else if (!m.conflict && m._words !== document.activeElement) { m.note = a.note; m.rev = a.rev || m.rev; if (m._words) m._words.textContent = a.note; else flow().add(page, 'right', item(page, m)); }
+        else if (m.conflict) { m.note = a.note; m.rev = a.rev || m.rev; m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); save(page, m, m._words.innerText.replace(/\n$/, ''), true); }   // it was no longer so
+        else if (m._words !== document.activeElement) { m.note = a.note; m.rev = a.rev || m.rev; if (m._words) m._words.textContent = a.note; else flow().add(page, 'right', item(page, m)); }
         flow().settle(page);
       }
     },
-    destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; off.forEach((f) => f()); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
+    destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 }
