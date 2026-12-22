@@ -468,7 +468,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .pick .sp { background: var(--cloth); color: var(--on); box-shadow: inset 0 -1px 0 rgb(0 0 0 / .4); }
 .pick .sp[data-by] > span { flex: none; white-space: nowrap; }
 .pick .sp::before { content: ""; position: absolute; inset: 0 calc(11 * var(--u)); border: solid currentColor; border-width: 0 1px; opacity: .5; }
-.pick .sp[data-by]::after { content: attr(data-by); margin-inline-start: auto; padding-inline: var(--s-5) calc(24 * var(--u)); font-size: var(--t-1); white-space: nowrap; opacity: .85; }
+.pick .sp[data-by]::after { content: attr(data-by); margin-inline-start: auto; padding-inline: var(--s-5) calc(24 * var(--u)); font-size: var(--t-1); white-space: nowrap; }
 .pick .mk-you { font-family: var(--f-you); color: var(--ink-you); background: var(--leaf); border-inline-start: calc(5 * var(--u)) solid var(--p-you); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
 .pick .any { margin: auto 0 var(--s-3); padding: 0; font: var(--title-weight, 400) var(--t-6)/1.2 var(--f-display); font-style: var(--title-style); color: var(--ground-ink); }
 .pick.one .any:not(:hover) { color: var(--ground-soft); }

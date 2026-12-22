@@ -1,0 +1,435 @@
+/* Errands: what agents were sent to read while you went on.
+     #errands            all of them: running, waiting, back
+     #errands/new        a question, and the books to read for it
+     #errands/<id>       one: how far it is, then what it brought, each claim beside its passage */
+import { A, AGENTS, agentName, api, date } from '../archive.js';
+import { on } from '../bus.js';
+import { h } from '../dom.js';
+import { carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
+import { onKey } from '../keys.js';
+import { closeMenu, openMenu } from '../menu.js';
+import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
+import { pile } from '../mind/pile.js';
+import { sayUndo } from '../mind/undo.js';
+import { count, toast } from '../pieces.js';
+import { go, replace } from '../router.js';
+import { store } from '../store.js';
+
+const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
+const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agentName(agent));
+const busy = e => e.state === 'running' || e.state === 'waiting';
+const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
+
+let leave = [];
+export function mount(main, r) {
+  const page = h('div', { class: 'page mind errands even' });
+  main.append(page);
+  leave = [];
+  if (r.arg === 'new') compose(page);
+  else if (r.arg) one(page, r.arg, r.query.get('claim'));
+  else all(page);
+  return {
+    destroy() {
+      leave.forEach(f => f());
+      closeMenu(false);
+    },
+  };
+}
+const failed = (page, again) =>
+  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'Your errands could not be read.'), b('Try again', again, 'main big')));
+
+/** "Walden, chapters 3 and 7; Emerson, Essays, chapter 2": what a claim rests on, for who cannot see its strokes. */
+function restsOn(evidence) {
+  const by = new Map();
+  for (const x of evidence) by.set(x.workId, (by.get(x.workId) || new Set()).add(x.chapter));
+  return [...by].map(([id, set]) => {
+    const all = [...set].sort((a, b) => a - b);
+    return `${nameOf({ id })}, ${all.length > 1 ? `chapters ${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : 'chapter ' + all[0]}`;
+  }).join('; ');
+}
+
+/* The chapters of the books it reads, a stroke for each, as the edges of their leaves: filled once read, open while not. */
+function edges(e, { lit = new Set() } = {}) {
+  return h(
+    'div',
+    { class: 'eg', 'data-agent': e.agent },
+    e.books.map(book => {
+      const states = e.chapters.find(c => c.workId === book.id)?.chapters || [];
+      const now = e.reading?.workId === book.id ? e.reading.chapter : 0;
+      return h(
+        'div',
+        { class: 'eg-book', style: { '--n': states.length } },
+        h('span', { class: 'eg-name', 'aria-hidden': 'true' }, nameOf(book)),
+        h(
+          'span',
+          { class: 'eg-leaves', role: 'img', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
+          states.map((s, i) => h('i', { class: [s, i + 1 === now && 'now', lit.has(book.id + '/' + (i + 1)) && 'lit'].filter(Boolean).join(' ') })),
+        ),
+      );
+    }),
+  );
+}
+
+// ---------- all of them ----------
+const RANK = { running: 0, waiting: 1, stopped: 3, done: 3 };
+const rank = e => (e.isNew ? 2 : RANK[e.state]);
+function all(page) {
+  if (!errands.list && !errands.failed) loadErrands();
+  let was = '';
+  const draw = () => {
+    if (errands.failed && !errands.list) return failed(page, loadErrands);
+    if (!errands.list) return;
+    const now = JSON.stringify(errands.list);
+    if (now === was) return;
+    was = now;
+    if (!errands.list.length) {
+      page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#errands/new' }, 'Send an agent off')));
+      return;
+    }
+    const held = document.activeElement?.closest?.('.ea-row')?.dataset.id,
+      top = page.querySelector('.ea')?.scrollTop || 0;
+    const rows = [...errands.list].sort((a, b) => rank(a) - rank(b));
+    page.replaceChildren(
+      h(
+        'div',
+        { class: 'ea scroller' },
+        h('header', { class: 'ea-head' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main', href: '#errands/new' }, 'New errand')),
+        rows.map(e =>
+          h(
+            'article',
+            { class: 'ea-row' + (e.isNew ? ' new' : ''), 'data-id': e.id, 'data-state': e.state },
+            h('a', { class: 'ea-q mk-you', href: '#errands/' + e.id }, e.question),
+            h('p', { class: 'ea-by' }, name(e.agent), e.state === 'running' ? null : h('span', null, few(e.books.map(nameOf)))),
+            h('p', { class: 'ea-is', role: busy(e) ? 'status' : null }, whereItIs(e)),
+            busy(e) && !e.elsewhere ? b('Stop', () => api('POST', `/api/errands/${e.id}/stop`).then(loadErrands, sorry), 'ea-do') : h('time', { class: 'ea-do' }, date(e.endedAt || e.asked)),
+            e.state === 'running' ? edges(e) : null,
+          ),
+        ),
+      ),
+    );
+    page.querySelector('.ea').scrollTop = top;
+    if (held) page.querySelector(`[data-id="${held}"] a`)?.focus({ preventScroll: true });
+  };
+  leave.push(on('errands', draw));
+  draw();
+}
+
+// ---------- one ----------
+function one(page, id, chosenId) {
+  let e = null,
+    items = [],
+    chosen = null,
+    passage = 0,
+    more = /^f/.test(chosenId || ''),
+    follows = !chosenId, // while it reads, the page shows what came last until you choose
+    book = null; // the leaf on the right
+  const canvas = threads(),
+    left = h('div', { class: 'eo-said', onscroll: () => tie() }),
+    right = h('div', { class: 'eo-book' }),
+    nth = h('span'),
+    turner = h('div', { class: 'fd-step eo-turn' }, b('←', () => turn(-1), '', { 'aria-label': 'Previous passage' }), nth, b('→', () => turn(1), '', { 'aria-label': 'Next passage' })),
+    spoken = h('p', { class: 'eo-spoken', 'aria-live': 'polite' }),
+    foot = h('footer', { class: 'fd-foot' }),
+    spread = h('section', { class: 'eo' }, left, right, canvas, spoken);
+
+  const fetchIt = () =>
+    api('GET', '/api/errands/' + encodeURIComponent(id)).then(
+      r => page.isConnected && take(r.errand),
+      err => {
+        if (!page.isConnected) return;
+        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'That errand is not here.'), h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
+        else if (!e) failed(page, fetchIt);
+      },
+    );
+  /** The newest first while it reads; then the claims, and below them, if you ask, what else it noted. */
+  function inOrder() {
+    if (!e.answer) return busy(e) ? [...e.findings].reverse() : e.findings;
+    return more ? [...e.answer.claims, ...others()] : e.answer.claims;
+  }
+  const others = () => {
+    const used = new Set(e.answer.claims.flatMap(c => c.findings));
+    return e.findings.filter(x => !used.has(x.id));
+  };
+  function take(next) {
+    e = next;
+    items = inOrder();
+    const had = chosen && items.find(x => x.id === chosen.id);
+    chosen = had && !(follows && busy(e)) ? had : (chosenId && items.find(x => x.id === chosenId)) || items.find(x => x.evidence.length) || items[0] || null;
+    if (chosen !== had) passage = 0;
+    if (!spread.isConnected) {
+      page.replaceChildren(spread, foot);
+      keepSettled(spread, settle);
+      draw();
+      if (chosenId) left.querySelector('.ec.on')?.scrollIntoView({ block: 'center' });
+    } else draw();
+    if (e.isNew) api('POST', `/api/errands/${e.id}/seen`).then(loadErrands, () => {});
+  }
+
+  function choose(x, { scroll = true } = {}) {
+    if (!x) return;
+    follows = false;
+    chosen = x;
+    passage = 0;
+    spoken.textContent = '';
+    replace(`#errands/${id}?claim=${x.id}`);
+    draw();
+    const el = left.querySelector('.ec.on');
+    el?.querySelector('.ec-say')?.focus({ preventScroll: true });
+    if (scroll) el?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  const step = k => items.length && choose(items[Math.max(0, Math.min(items.length - 1, items.indexOf(chosen) + k))]);
+  const turn = k => {
+    const n = chosen?.evidence.length || 0;
+    if (n < 2) return;
+    passage = (passage + k + n) % n;
+    draw();
+    spoken.textContent = whichPassage();
+  };
+  const whichPassage = () => `Passage ${passage + 1} of ${chosen.evidence.length}, ${chosen.evidence[passage].title}`;
+  const decide = state => {
+    if (!chosen?.state || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
+    api('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state }).then(r => (take(r.errand), takenAgain()), sorry);
+  };
+  onKey(['['], () => step(-1));
+  onKey([']'], () => step(1));
+  onKey(['ArrowLeft'], () => turn(-1));
+  onKey(['ArrowRight'], () => turn(1));
+  onKey(['k', 'K'], () => decide('taken'));
+  onKey(['x', 'X'], () => decide('left'));
+
+  const claim = x => {
+    const isOn = x === chosen,
+      n = x.evidence.length;
+    return h(
+      'article',
+      { class: 'ec' + (isOn ? ' on' : '') + (n ? '' : ' bare'), 'data-id': x.id, 'data-state': x.state || 'open' },
+      h(
+        'button',
+        { type: 'button', class: 'ec-say ' + (isOn ? 'mk-agent' + (n ? '' : ' mk-inferred') : 'voice'), 'data-agent': e.agent, 'aria-pressed': String(isOn), 'aria-describedby': n ? 'on-' + x.id : null, onclick: () => choose(x, { scroll: false }) },
+        h('span', null, x.text),
+      ),
+      n ? h('span', { id: 'on-' + x.id, hidden: true }, `Rests on ${restsOn(x.evidence)}. ${isOn ? whichPassage() + '.' : ''}`) : h('p', { class: 'ec-none' }, 'No passage'),
+      isOn && x.state
+        ? h(
+            'div',
+            { class: 'ec-acts' },
+            x.state === 'open'
+              ? [n ? b('Take', () => decide('taken'), 'main') : null, b('Leave', () => decide('left'))]
+              : [h('span', { class: 'th-verdict', role: 'status' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide('open'))],
+          )
+        : null,
+    );
+  };
+  /** What it did not read, why, and what reading it would cost. */
+  function rest() {
+    if (busy(e)) return null;
+    const open = e.unread.filter(u => ['ceiling', 'stopped', 'failed'].includes(u.why)),
+      never = e.unread.filter(u => !open.includes(u)),
+      calls = e.calls.leftToMake;
+    const rest_ = e.answer && !more ? others().length : 0,
+      out = e.answer?.findingsLeftOut;
+    if (!open.length && !never.length && !rest_ && !out && e.state === 'done') return null;
+    return h(
+      'div',
+      { class: 'eo-rest' },
+      rest_
+        ? h('div', { class: 'eo-on' }, b(`What else it noted, ${rest_}`, () => ((more = true), take(e), choose(items[e.answer.claims.length]))))
+        : null,
+      out ? h('p', null, `The answer holds ${e.findings.length - out} of its ${e.findings.length} notes.`) : null,
+      e.problem ? h('p', null, e.problem) : null,
+      open.length ? h('p', null, 'Not read: ', few(open.map(stretch), 4)) : null,
+      never.length ? h('p', null, 'Kept from it or gone: ', few(never.map(stretch), 4)) : null,
+      calls
+        ? h(
+            'div',
+            { class: 'eo-on' },
+            b(e.state === 'done' ? 'Read the rest' : 'Go on', () => api('POST', `/api/errands/${id}/go-on`, { ceiling: Math.min(1000, Math.max(e.calls.ceiling, e.calls.made + calls)) }).then(r => ((follows = true), take(r.errand), loadErrands()), sorry), 'main'),
+            h('span', null, `${count(calls, 'more call')} to ${agentName(e.agent)}`),
+          )
+        : null,
+    );
+  }
+  let drawnLeaf = '';
+  function draw() {
+    const mine = left.querySelector('.ec.on'),
+      stood = !follows && mine?.dataset.id === chosen?.id ? mine.getBoundingClientRect().top : null,
+      top = left.scrollTop,
+      held = left.contains(document.activeElement) && document.activeElement.textContent;
+    const lit = new Set((chosen?.evidence || []).map(x => `${x.workId}/${x.chapter}`));
+    spread.dataset.agent = e.agent;
+    spread.dataset.status = { taken: 'kept', left: 'dismissed' }[chosen?.state] || 'new';
+    left.replaceChildren(
+      ...[
+        h('h1', { class: 'eo-q mk-you' + (e.question.length > 110 ? ' long' : '') }, e.question),
+        h('p', { class: 'eo-by' }, name(e.agent), h('span', { role: 'status' }, e.state === 'done' ? date(e.endedAt) : whereItIs(e)), busy(e) && !e.elsewhere ? b('Stop', () => api('POST', `/api/errands/${id}/stop`).then(r => (take(r.errand), loadErrands()), sorry)) : null),
+        edges(e, { lit }),
+        e.state === 'done' && !items.length ? h('p', { class: 'eo-nothing' }, 'Nothing in what it read answers this.') : null,
+        ...items.map(claim),
+        rest(),
+      ].filter(Boolean),
+    );
+    left.scrollTop = top;
+    if (stood != null && busy(e)) left.scrollTop += (left.querySelector('.ec.on')?.getBoundingClientRect().top ?? stood) - stood;
+    if (held) [...left.querySelectorAll('button')].find(x => x.textContent === held)?.focus({ preventScroll: true });
+    const node = chosen?.evidence[passage],
+      key = node ? [node.ref, node.start, node.end, passage, chosen.evidence.length].join('/') : 'none';
+    if (key !== drawnLeaf || !book) {
+      drawnLeaf = key;
+      showLeaf(node);
+    }
+    foot.replaceChildren(
+      h('a', { class: 'mbt', href: '#errands' }, 'Errands'),
+      e.answer && items.length > 1
+        ? h('div', { class: 'fd-step' }, b('←', () => step(-1), '', { 'aria-label': 'Previous claim' }), h('span', null, `${items.indexOf(chosen) + 1} of ${items.length}`), b('→', () => step(1), '', { 'aria-label': 'Next claim' }))
+        : h('span'),
+      busy(e) ? h('span') : b('Remove', remove, 'eo-away'),
+    );
+    settle();
+  }
+  function showLeaf(node) {
+    const n = chosen?.evidence.length || 0;
+    book = node ? leaf(node, 'r') : h('article', { class: 'leaf r blank' });
+    // The passages of a claim belong to the book: they are turned at the foot of its page.
+    nth.textContent = `${passage + 1} of ${n}`;
+    right.classList.toggle('many', n > 1);
+    const held = turner.contains(document.activeElement) ? document.activeElement : null;
+    right.replaceChildren(book, ...(n > 1 ? [turner] : []));
+    held?.focus({ preventScroll: true });
+    if (node) readFor([node]).then(came => {
+      if (!came || !page.isConnected || chosen?.evidence[passage] !== node) return;
+      const read = leaf(node, 'r');
+      book.replaceWith(read);
+      book = read;
+      settle();
+    }, () => {});
+  }
+  const remove = () =>
+    api('DELETE', '/api/errands/' + id).then(() => {
+      go('#errands');
+      loadErrands();
+      sayUndo('Removed.', () => api('POST', '/api/errands/restore', { id }).then(loadErrands));
+    }, sorry);
+  function settle() {
+    if (!spread.isConnected || !book) return;
+    if (book.view) settleLeaf(book);
+    tie();
+  }
+  /** The thread runs from the claim to its words, for as long as the claim is in sight. */
+  function tie() {
+    canvas.replaceChildren();
+    const say = left.querySelector('.ec.on .ec-say'),
+      box = spread.getBoundingClientRect();
+    if (!book?.words || !say || !chosen?.evidence.length) return;
+    canvas.setAttribute('width', box.width);
+    canvas.setAttribute('height', box.height);
+    const s = say.getBoundingClientRect(),
+      l = left.getBoundingClientRect(),
+      lines = [...book.words.getClientRects()].filter(x => x.bottom < book.view.getBoundingClientRect().bottom + 2);
+    if (!lines.length || s.bottom < l.top + 12 || s.top > l.bottom - 12 || book.getBoundingClientRect().left < s.right) return;
+    const at = lines[0],
+      y = at.top + at.height / 2;
+    thread(canvas, at.left - 9, y, s.right, Math.max(Math.max(s.top, l.top) + 12, Math.min(y, Math.min(s.bottom, l.bottom) - 12)), 'r');
+  }
+  leave.push(on('errands:changed', fetchIt));
+  fetchIt();
+}
+
+// ---------- a new one ----------
+function compose(page) {
+  const books = A.works.filter(w => (w.anchorTexts || []).length),
+    sets = shelves();
+  if (!books.length) {
+    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')));
+    return;
+  }
+  carried.works = carried.works.filter(id => books.some(w => w.id === id));
+  carried.agent ||= store.get('lastAgent', 'claude');
+  let plan = null;
+  const canvas = threads();
+  const things = [
+    ...sets.map(s => ({ id: s.id, name: s.name })),
+    ...books.map(w => ({ id: w.id, name: w.short || w.title, by: w.author, cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm })),
+  ];
+  const ids = id => (id.startsWith('shelf:') ? sets.find(s => s.id === id).ids.filter(x => books.some(w => w.id === x)) : [id]);
+  const isOn = id => ids(id).length > 0 && ids(id).every(x => carried.works.includes(x));
+  const stack = pile({
+    side: 'l',
+    label: 'What to read',
+    things,
+    many: isOn,
+    choose(id) {
+      const its = ids(id);
+      carried.works = isOn(id) ? carried.works.filter(x => !its.includes(x)) : [...new Set([...carried.works, ...its])];
+      line.look();
+      canvas.replaceChildren();
+      Promise.allSettled([...stack.children].flatMap(x => x.getAnimations()).map(x => x.finished)).then(tie);
+    },
+  });
+  stack.addEventListener('scroll', () => tie());
+  const q = h('textarea', { class: 'en-q mk-you', rows: 1, maxlength: 2000, placeholder: 'Your question', 'aria-label': 'Your question' });
+  q.value = carried.question;
+  const grow = () => {
+    q.style.height = 'auto';
+    q.style.height = q.scrollHeight + 'px';
+  };
+  q.addEventListener('input', () => {
+    carried.question = q.value;
+    grow();
+    ready();
+    tie();
+  });
+  const send = b('Send off', off, 'main big'),
+    line = terms({ ask: () => ({ agent: carried.agent, works: carried.works }), ready: p => ((plan = p), ready(), tie()) });
+  const ready = () => {
+    send.disabled = !plan || !q.value.trim();
+  };
+  const who = h('span');
+  const drawWho = () =>
+    who.replaceChildren(
+      b(
+        [agentName(carried.agent), h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾')],
+        e => openMenu(e.currentTarget, AGENTS.map(a => ({ label: agentName(a), on: a === carried.agent, act: () => ((carried.agent = a), store.set('lastAgent', a), drawWho(), line.look(), who.firstChild.focus()) })), { label: 'Who reads' }),
+        '',
+        { 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+      ),
+    );
+  async function off() {
+    if (send.disabled) return;
+    send.disabled = true;
+    try {
+      const errand = await sendOff({ ...plan, question: q.value.trim() });
+      Object.assign(carried, { question: '', works: [] });
+      go('#errands/' + errand.id, { replace: true });
+    } catch (e) {
+      sorry(e);
+      ready();
+    }
+  }
+  drawWho();
+  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, stack, h('div', { class: 'en-ask' }, q, line, h('div', { class: 'en-acts' }, send, who)), canvas);
+  page.append(spread);
+  function tie() {
+    canvas.replaceChildren();
+    const box = spread.getBoundingClientRect(),
+      s = stack.getBoundingClientRect(),
+      to = q.getBoundingClientRect();
+    if (to.top > s.bottom) return; // a narrow window: one lies under the other
+    canvas.setAttribute('width', box.width);
+    canvas.setAttribute('height', box.height);
+    for (const el of stack.chosen()) {
+      const r = el.getBoundingClientRect(),
+        y = r.top + r.height / 2;
+      if (y > s.top && y < s.bottom) thread(canvas, r.right + 9, y, to.left - 10, to.top + Math.min(to.height / 2, 26), 'l');
+    }
+  }
+  const settle = () => {
+    grow();
+    stack.settle();
+    tie();
+  };
+  keepSettled(spread, settle);
+  stack.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  ready();
+  line.look();
+  if (!q.value) q.focus({ preventScroll: true });
+}
