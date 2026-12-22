@@ -30,8 +30,15 @@ const checks = [
     await p.evaluate(() => { const v = AX.state.page.view, face = () => document.fonts.dispatchEvent(new Event('loadingdone')); face(); v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('Line 3.20') }, scrollIntoView: true }); face(); }); await settle(p); await sight();   // a face that comes while you go somewhere does not lead you back
     await put(p, 'Line 7.12'); await settle(p); await sight();
     const at = () => p.evaluate(() => { const r = document.querySelector('.writing-page .cm-scroller').getBoundingClientRect(); return document.elementsFromPoint(r.width / 2, r.top + 90).find((x) => x.classList.contains('cm-line'))?.textContent.slice(0, 9); }); const was = await at(); ok(/^Line 7/.test(was), 'opened at ' + was);
-    for (const theme of ['glossa', 'proof', 'mordant']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForTimeout(350); equal(await at(), was, theme); } equal(await caret(p), 'ine 7.12', 'the caret');
+    const near = async (theme) => { const x = await at(), n = (l) => Number(/^Line 7\.(\d+)/.exec(l)?.[1] ?? NaN); ok(Math.abs(n(x) - n(was)) <= 1, `${theme}: ${x} instead of ${was}`); };   // another face breaks its lines elsewhere
+    for (const theme of ['glossa', 'proof', 'mordant']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForTimeout(350); await near(theme); } equal(await caret(p), 'ine 7.12', 'the caret');
     await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); await p.keyboard.press('Alt+ArrowLeft'); await here(p); await p.waitForTimeout(200); equal(await caret(p), 'ine 7.12', 'after the Library'); ok(await p.evaluate(() => { const v = AX.state.page.view, r = v.coordsAtPos(v.state.selection.main.head); return r && r.top > 60 && r.top < 700; }), 'and in sight');
+  }),
+  () => check('a number key brings you here and the next one takes you on; once you write, numbers are words', async () => {
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); await p.evaluate(() => document.activeElement?.blur());
+    const inText = () => p.waitForFunction(() => document.activeElement?.closest('.cm-content')); const was = (await words(await (async () => { await p.waitForTimeout(800); await p.keyboard.press('3'); await here(p); await inText(); return p; })())).join('|');
+    await p.keyboard.press('3'); await p.keyboard.press('4'); await p.waitForSelector('.page.memory'); await p.evaluate(() => document.activeElement?.blur()); await p.waitForTimeout(800); await p.keyboard.press('3'); await here(p); await inText(); equal((await words(p)).join('|'), was, 'nothing written');
+    await put(p, 'Nobody spoke.'); await p.keyboard.type(' 3 4'); await within(() => a.files()['01'].includes('Nobody spoke. 3 4'), 'numbers in the text');
   }),
   () => check('contents: chapters are added, named, moved, joined and taken away by keyboard', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`), order = () => a.meta().chapters.map((c) => c.title); await here(p); await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); equal(await p.getAttribute('.pp-out', 'href'), '#export/' + t.MS, 'the way out');

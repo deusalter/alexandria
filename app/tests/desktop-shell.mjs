@@ -734,6 +734,7 @@ try {
         const afterReloadDisk = await fsp.readFile(chapterFile, 'utf8');
         assert.ok(afterReloadDisk.includes('RELOAD_OK'), `Expected RELOAD_OK on disk after Reload, got: ${afterReloadDisk}`);
 
+        const draftsPath2 = path.join(udDir, 'recovery', 'drafts.json');
         // 9. Failed save -> leave chapter -> return -> type more -> close anyway -> restart recovers BOTH additions.
         await run2.page.route('**/api/manuscripts/*/draft', (route) => {
           if (route.request().method() !== 'PUT') { route.continue(); return; }
