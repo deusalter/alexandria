@@ -112,6 +112,12 @@ try {
     must(look() === before, 'the vault was changed');
   });
 
+  await runner.check('Settings leads there', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#settings/archive`);
+    await page.click('a[href="#human-memory/movein"]');
+    await page.waitForSelector('.mv-where');
+  });
+
   await runner.check('looking again says it is here already, and Esc goes back', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#human-memory/movein`);
     await page.waitForSelector('.mv-where');
