@@ -6,12 +6,17 @@ import { places } from './places/index.js';
 const links = () => [...document.querySelectorAll('link[data-lazy]')];
 const coming = new Map(), here = new Map(), fetching = new Map(); // sheets on their way; screens ready; screens on their way
 
-/** Nothing if the sheet is here, otherwise a promise for it. It never rejects: a sheet that fails is asked for again. */
+// A sheet that failed to load still has a .sheet, with nothing in it.
+const isHere = link => { try { return Boolean(link.sheet?.cssRules.length); } catch { return false; } };
+
+/** Nothing if the sheet is here, otherwise a promise for it. It never rejects: a sheet that fails is asked for again
+    the next time it is wanted. */
 function sheet(link) {
-  if (link.sheet) return null;
+  if (isHere(link)) return null;
   if (!coming.has(link)) coming.set(link, new Promise(done => {
-    const end = () => { coming.delete(link); clearTimeout(late); if (!link.sheet) link.removeAttribute('href'); done(); };
+    const end = () => { coming.delete(link); clearTimeout(late); if (!isHere(link)) link.removeAttribute('href'); done(); };
     const late = setTimeout(end, 8000);
+    if (link.sheet) link.removeAttribute('href'); // it has already failed: ask afresh
     link.addEventListener('load', end, { once: true });
     link.addEventListener('error', end, { once: true });
     if (!link.getAttribute('href')) link.href = link.dataset.lazy;
@@ -25,20 +30,26 @@ export function dress(theme) {
   return link ? sheet(link) : null;
 }
 
-/** A screen's module, once everything it needs is here. */
-export const screen = name => here.get(name);
+/** The sheets a screen wants. One that does not say which gets them all: slower, never bare. */
+function wanted(name) {
+  const spec = places[name];
+  return links().filter(l => {
+    const href = l.dataset.lazy;
+    if (!spec.css) return true;
+    return href.startsWith('themes/') ? spec.themes : spec.css.includes(href.slice('css/'.length, -'.css'.length));
+  });
+}
 
-/** Brings a screen. One that does not say which sheets it needs gets them all: slower, never bare. */
+/** A screen's module, once everything it needs has been here. A sheet of its that failed is asked for again. */
+export function screen(name) {
+  if (here.has(name)) wanted(name).forEach(sheet);
+  return here.get(name);
+}
+
 export function fetchScreen(name) {
   if (!fetching.has(name)) {
-    const spec = places[name];
-    const wanted = links().filter(l => {
-      const href = l.dataset.lazy;
-      if (!spec.css) return true;
-      return href.startsWith('themes/') ? spec.themes : spec.css.includes(href.slice('css/'.length, -'.css'.length));
-    });
-    const module = spec.mount ? spec : spec.load();
-    fetching.set(name, Promise.all([module, ...wanted.map(sheet)]).then(([m]) => (here.set(name, m), m))
+    const spec = places[name], module = spec.mount ? spec : spec.load();
+    fetching.set(name, Promise.all([module, ...wanted(name).map(sheet)]).then(([m]) => (here.set(name, m), m))
       .catch(e => { fetching.delete(name); throw e; }));
   }
   return fetching.get(name);

@@ -34,7 +34,7 @@ export function wear(id, light) {
   state.theme = id; state.light = light;
   const put = () => Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light });
   const wait = dress(id);
-  if (wait) wait.then(put); else put();
+  if (wait) wait.then(() => { if (state.theme === id) put(); }); else put(); // another may have been chosen meanwhile
 }
 
 // A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.

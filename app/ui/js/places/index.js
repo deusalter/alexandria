@@ -4,9 +4,9 @@
 export const places = {
   morning: { load: () => import('./morning.js'), css: ['morning', 'library', 'stand', 'details'] }, // the page a day can open on: your shelf lies behind it
   library: { load: () => import('./library.js'), css: ['library', 'stand', 'details'] },
-  reader: { load: () => import('./reader.js'), css: ['notes', 'page'] },
-  studio: { load: () => import('./studio.js'), css: ['notes', 'page', 'desk', 'citing', 'suggesting', 'sources'] },
-  'human-memory': { load: () => import('./your-memory.js'), css: ['notes'] },
+  reader: { load: () => import('./reader.js'), css: ['page', 'desk', 'questions'] }, // the desk's: its contents list; questions: the evidence picker
+  studio: { load: () => import('./studio.js'), css: ['page', 'desk', 'citing', 'suggesting', 'sources', 'questions'] },
+  'human-memory': { load: () => import('./your-memory.js'), css: ['versions'] },
   'agent-memory': { load: () => import('./agents-memory.js'), css: [] },
   discovery: { load: () => import('./discoveries.js'), css: [] },
   graph: { load: () => import('./graph.js'), css: [] },

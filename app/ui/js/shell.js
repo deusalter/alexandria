@@ -66,22 +66,29 @@ function leave(main) {
   clearPlaceKeys();
   main.innerHTML = '';
 }
-let drawing = 0, rested = false;
-/** A screen or a theme that is not here yet: the screen you left goes at once, and the new one is drawn when it comes. */
+let drawing = 0, rested = false, drawn = null; // drawn: the screen that stands now
+/** A screen or a theme that is not here yet. The screen you left goes at once; the one you are on stays as it is.
+    Gives the moment everything has been drawn, the screen's own words too. */
 function whenHere(main, name, coming, options) {
   const mine = drawing;
-  if (!screen(name)) { leave(main); state.place = { arriving: coming }; drawHead(); }
-  coming.then(() => { if (mine === drawing) render(options); }, e => {
+  const done = coming.then(() => {
+    if (mine !== drawing) return;
+    render({ ...options, waited: true });
+    return state.place.arriving;
+  }, e => {
     console.error(e);
     if (mine === drawing) main.replaceChildren(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
   });
+  if (drawn !== name) { leave(main); drawn = null; state.place = { arriving: done }; drawHead(); }
+  return done;
 }
 function render(options = {}) {
-  const { restore = null, keepScroll = false } = options;
+  const { restore = null, keepScroll = false, waited = false } = options;
   const r = state.route, main = document.getElementById('main'), name = places[r.surface] ? r.surface : 'library';
   drawing++;
-  const dressing = dress(state.theme);
+  const dressing = waited ? null : dress(state.theme); // once: a sheet that will not come does not hold the screen
   if (dressing || !screen(name)) return whenHere(main, name, Promise.all([dressing, fetchScreen(name)]), options);
+  drawn = name;
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw();
@@ -167,7 +174,7 @@ export function start() {
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
+  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement, refocus = () => { if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }; const later = render({ keepScroll: true }); if (later) later.then(refocus); else refocus(); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first: opensHere() ? '#morning' : null });
   startUnsent();
   goOnAdding();

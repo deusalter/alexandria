@@ -3,7 +3,7 @@
 // window but not twice on the zoomed reading page, and every face of every theme is drawn at the same height.
 import fs from 'node:fs';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, REPO_ROOT } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, REPO_ROOT, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner();
 const doc = fs.readFileSync(path.join(REPO_ROOT, 'app', 'docs', 'design', 'frame.md'), 'utf8');
@@ -51,6 +51,7 @@ try {
   await large.close();
 
   const page = await open(300, 200, 8);
+  await dressAll(page);
   const faces = await page.evaluate(async (list) => { const seen = {};
     for (const t of list) { document.documentElement.dataset.theme = t; const cs = getComputedStyle(document.documentElement);
       for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',')[0]] ||= `${t} ${r}`); } }
@@ -74,6 +75,7 @@ try {
   });
 
   const plain = await open(1600, 300, 2); // twice as sharp: at one pixel to a pixel, hairlines fade and look like gaps
+  await dressAll(plain);
   // One call per theme: how a label and a field come out, and the title face to try below.
   const inThemes = await plain.evaluate((list) => list.map((t) => { document.documentElement.dataset.theme = t;
     const d = document.createElement('div'); d.className = 'even'; d.innerHTML = '<b class="t2 caps">Books</b><input class="t2"><textarea class="t2"></textarea><select class="t2"></select><button class="t2">x</button>'; document.body.append(d);

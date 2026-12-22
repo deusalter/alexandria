@@ -670,6 +670,8 @@ try {
         { agent: 'codex', verb: 'theme.switch', target: {}, params: { theme: 'proof', light: 'night' }, reason: 'Switch to Proof night.' },
       ]);
     });
+    // The page wears a theme once its sheet is here.
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof', undefined, { timeout: 5000 });
     const beforeD = await page.evaluate(() => ({
       theme: document.documentElement.dataset.theme,
       light: document.documentElement.dataset.light,

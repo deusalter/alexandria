@@ -446,3 +446,9 @@ export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs
   }
   throw new Error(lastErr ? `${message} (${lastErr.message})` : message);
 }
+
+/** Brings every theme's sheet, for a check that puts data-theme on the page by hand (ui/js/loader.js keeps the others back). */
+export const dressAll = (page) => page.evaluate(async () => {
+  const [{ dress }, { themeOrder }] = await Promise.all([import('/ui/js/loader.js'), import('/ui/js/themes.js')]);
+  await Promise.all(themeOrder.map(dress));
+});

@@ -113,6 +113,40 @@ try {
     await ctx.close();
   });
 
+  await runner.check('a sheet that fails is asked for again, and two themes chosen in a row never show the second bare', async () => {
+    const { ctx, page, asked } = await open('#library');
+    let fail = true;
+    await page.route(/css\/settings\.css/, route => (fail ? (fail = false, route.abort()) : route.continue()));
+    await page.evaluate(() => window.AX.go('#settings'));
+    await drawn(page, 'settings');
+    await page.evaluate(() => window.AX.go('#library'));
+    await drawn(page, 'library');
+    await page.evaluate(() => window.AX.go('#settings'));
+    await page.waitForFunction(() => document.querySelector('link[data-lazy="css/settings.css"]').sheet?.cssRules.length);
+    assert.equal(asked.filter(a => a.endsWith('/css/settings.css')).length, 2);
+    await page.evaluate(() => window.AX.go('#library'));
+    await drawn(page, 'library');
+
+    for (const [theme, ms] of [['glossa', 100], ['tacet', 900]]) {
+      await page.route(new RegExp(`themes/${theme}/theme\\.css`), async route => { await new Promise(r => setTimeout(r, ms)); await route.continue(); });
+    }
+    await page.evaluate(() => {
+      window.bare = [];
+      const root = document.documentElement;
+      new MutationObserver(() => {
+        if (!document.querySelector(`link[data-lazy="themes/${root.dataset.theme}/theme.css"]`).sheet) window.bare.push(root.dataset.theme);
+      }).observe(root, { attributeFilter: ['data-theme'] });
+      [...document.querySelectorAll('#main button')].find(b => b.textContent.trim() === 'Add books').focus();
+      window.AX.userSetTheme('glossa');
+      window.AX.userSetTheme('tacet');
+    });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
+    await settle(page);
+    assert.deepEqual(await page.evaluate(() => window.bare), []);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Add books', 'the keyboard stays where it was');
+    await ctx.close();
+  });
+
   await runner.check('once the app is quiet the rest comes, and the next screen asks for no code or sheet', async () => {
     const { ctx, page, asked } = await open('#library', { still: false });
     await page.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every(l => l.sheet), null, { timeout: 30000 });
