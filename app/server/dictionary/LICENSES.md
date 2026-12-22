@@ -53,6 +53,8 @@ The Latin word list and endings of William A. Whitaker’s WORDS, <https://githu
 
 Changed here: every stem has been given its endings once, and only the forms and their headwords are kept. No meanings.
 
+The permission below is the whole of `LICENCE.txt` in that repository, at commit e958a5bbc17327884dacfcfe8ec5df789a30eaa4, the one the table is built from.
+
 ```
 WORDS, a Latin dictionary, by Colonel William Whitaker (USAF, Retired)
 
