@@ -19,6 +19,8 @@ try {
   for (const name of ['This', 'Other', 'Both', 'Hand', 'Late']) two(name);
   fs.writeFileSync(file('One.md'), 'Nobody else wrote here.\n');
 
+  fs.writeFileSync(file('.Away.md.icloud'), 'bplist00');
+
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
@@ -40,6 +42,11 @@ try {
       must((await page.locator('#two').count()) === 0, 'a tab at ' + hash);
     }
     must((await page.locator('.nc-note, .fp-row').filter({ hasText: 'conflict' }).count()) === 0, 'the copy is listed as a page');
+  });
+  await runner.check('a note the other computer has and this one not yet is named in its folder', async () => {
+    await goTo('#human-memory/f/Bar'); await page.waitForSelector('.fp-late');
+    await page.reload(); await page.waitForSelector('.fp-late'); // opened on it, before it is known what is missing
+    must((await page.textContent('.fp-late')) === 'AwayNot downloaded yet', await page.textContent('.fp-late'));
   });
   await runner.check('it is one text, and parts where they differ; only that is marked', async () => {
     await open('This');
