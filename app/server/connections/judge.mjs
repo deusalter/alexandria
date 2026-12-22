@@ -98,14 +98,30 @@ function exclusionMetaFor(item, resolved = null) {
   return { workId, textId, manuscriptId, kind };
 }
 
+function owningContainerForSpecificRef(ref, textToWork) {
+  if (typeof ref !== 'string') return null;
+  const clean = ref.trim();
+  if (clean.startsWith('t-')) {
+    const textId = clean.split(/[:#]/)[0];
+    if (textToWork && textToWork.has(textId)) return textToWork.get(textId);
+    return null;
+  }
+  if (clean.startsWith('ms-') && clean.includes('/')) {
+    return clean.slice(0, clean.indexOf('/'));
+  }
+  return null;
+}
+
 /**
  * Collect every ref, sourceWork, and sourceRef tied to a stored discovery so privacy
  * checks still catch excluded books, chapters, or passages even if a note ID is deleted
- * and later reused on a public book.
+ * and later reused on a public book, while honoring more-specific chapter/passage allow
+ * overrides when a specific ref for that work is present.
  */
-export function discoveryPrivacyCheckItems(discovery) {
+export function discoveryPrivacyCheckItems(discovery, { archive = null } = {}) {
   const items = [];
   const seen = new Set();
+  const specificRefs = [];
   const pushRef = (ref) => {
     if (typeof ref !== 'string' || !ref.trim()) return;
     const clean = ref.trim();
@@ -114,13 +130,45 @@ export function discoveryPrivacyCheckItems(discovery) {
     items.push({ ref: clean });
   };
   for (const n of Array.isArray(discovery?.nodes) ? discovery.nodes : []) {
-    if (n && typeof n === 'object') pushRef(n.ref);
-  }
-  for (const w of Array.isArray(discovery?.sourceWorks) ? discovery.sourceWorks : []) {
-    pushRef(w);
+    if (n && typeof n === 'object' && typeof n.ref === 'string' && n.ref.trim()) {
+      pushRef(n.ref);
+      specificRefs.push(n.ref.trim());
+    }
   }
   for (const r of Array.isArray(discovery?.sourceRefs) ? discovery.sourceRefs : []) {
-    pushRef(r);
+    if (typeof r === 'string' && r.trim()) {
+      pushRef(r);
+      specificRefs.push(r.trim());
+    }
+  }
+
+  const textToWork = new Map();
+  if (archive && Array.isArray(archive.texts)) {
+    for (const t of archive.texts) {
+      if (t?.id && t?.workId) textToWork.set(t.id, t.workId);
+    }
+  }
+  const coveredContainers = new Set();
+  for (const sr of specificRefs) {
+    const owner = owningContainerForSpecificRef(sr, textToWork);
+    if (owner) coveredContainers.add(owner);
+  }
+  const isWorkCoveredBySpecificTextRef = (w) => {
+    if (coveredContainers.has(w)) return true;
+    if (!w.startsWith('w-')) return false;
+    const slug = w.slice(2);
+    return specificRefs.some((sr) => {
+      if (!sr.startsWith(`t-${slug}-`)) return false;
+      const tail = sr.split(/[:#]/)[0].slice(`t-${slug}-`.length);
+      return /^(?:pre-)?\d+(?:-\d+)*$/.test(tail);
+    });
+  };
+
+  for (const w of Array.isArray(discovery?.sourceWorks) ? discovery.sourceWorks : []) {
+    if (typeof w !== 'string' || !w.trim()) continue;
+    const clean = w.trim();
+    if (isWorkCoveredBySpecificTextRef(clean)) continue;
+    pushRef(clean);
   }
   return items;
 }
@@ -1205,11 +1253,14 @@ export async function judgeCandidate(
       } else if (refs.some((ref) => !resolveArchiveRefText(archive, ref, archiveDir))) {
         continue;
       }
-      const checkItems = [
-        ...refs.map((ref) => ({ ref })),
-        ...(Array.isArray(entry.workIds) ? entry.workIds.filter(Boolean).map((ref) => ({ ref })) : []),
-        ...(Array.isArray(entry.sourceRefs) ? entry.sourceRefs.filter(Boolean).map((ref) => ({ ref })) : []),
-      ];
+      const checkItems = discoveryPrivacyCheckItems(
+        {
+          nodes: refs.map((ref) => ({ ref })),
+          sourceWorks: Array.isArray(entry.workIds) ? entry.workIds : [],
+          sourceRefs: Array.isArray(entry.sourceRefs) ? entry.sourceRefs : [],
+        },
+        { archive }
+      );
       const tp = await checkRefsPrivacy(archiveDir, checkItems, { archive });
       if (tp.allowed) safeLines.push(entry.line.trim());
     }
@@ -1348,7 +1399,7 @@ export async function answerContestedDiscovery(
     throw err;
   }
 
-  const privacy = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(discovery), { archive });
+  const privacy = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(discovery, { archive }), { archive });
   if (!privacy.allowed) {
     return {
       ok: true,
