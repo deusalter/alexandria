@@ -3216,6 +3216,9 @@ export class ArchiveIndex extends EventEmitter {
     const metaPath = path.join(bookDir, 'meta.json');
     const metaStat = await safeStat(metaPath);
     let scanned = 1;
+    if (this.closed || !this._stmts) {
+      return { dirName, deleted: false, hasChanges: false, scanned };
+    }
 
     if (!metaStat || !metaStat.isFile()) {
       const hadWork = existingFiles.has(metaRel) || Boolean(this._stmts.getWorkByDir.get(dirName));
@@ -3225,9 +3228,6 @@ export class ArchiveIndex extends EventEmitter {
     const metaRow = existingFiles.get(metaRel);
     const metaChanged = opts.forceMeta || !isSameStat(metaStat, metaRow);
 
-    if (this.closed || !this._stmts) {
-      return { dirName, deleted: false, hasChanges: false, scanned };
-    }
     let rawMeta = null;
     let metaContentChanged = metaChanged;
     if (metaChanged) {

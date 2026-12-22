@@ -556,7 +556,36 @@ function summarizeSnapshot(record) {
     source: 'snapshot',
     counts: record.counts || { manuscripts: 0, notes: 0, memories: 0, annotations: 0, books: 0, totalFiles: 0 },
     totalBytes: typeof record.totalBytes === 'number' ? record.totalBytes : 0,
+    changed: Number.isInteger(record.changed) ? record.changed : null,
   };
+}
+
+/** Pages of words by path: not settings, privacy, logs, book files or the order of a draft's chapters. */
+function wordPages(files) {
+  const pages = new Map();
+  for (const f of files) {
+    if (!f || !f.words || f.referenceOnly) continue;
+    const base = path.posix.basename(String(f.path || '')).toLowerCase();
+    const isPage =
+      ['note', 'memory', 'annotations', 'agent-memory', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
+      (f.domain === 'manuscript' && base.endsWith('.md')) ||
+      (f.domain === 'discovery' && /^d-.+\.json$/.test(base));
+    if (isPage) pages.set(f.path, f.sha256);
+  }
+  return pages;
+}
+
+/** How many pages were added, changed or taken away since the newest copy of an earlier day; null without one. */
+function countChangedPages(files, dayStr, manifests) {
+  const before = manifests.find((m) => typeof m.day === 'string' && m.day < dayStr);
+  if (!before) return null;
+  const then = wordPages(before.files);
+  let changed = 0;
+  for (const [p, sha] of wordPages(files)) {
+    if (then.get(p) !== sha) changed += 1;
+    then.delete(p);
+  }
+  return changed + then.size;
 }
 
 async function readAllSnapshotManifests(archiveDir) {
@@ -754,6 +783,7 @@ export async function captureArchiveSnapshotUnlocked(
     machineTag: tag,
     counts,
     totalBytes,
+    changed: countChangedPages(files, dayStr, prevManifests),
     files,
   };
 

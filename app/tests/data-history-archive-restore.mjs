@@ -168,6 +168,121 @@ try {
     }
   });
 
+  // 1b. Undo, what stays as it is, the count per day, a failed write
+  const daysOf = { day: '2026-12-18', now: Date.parse('2026-12-18T10:00:00Z'), auto: true, machineTag: 'win32-un0001' };
+  const read = (dir, rel) => fs.readFile(path.join(dir, ...rel.split('/')), 'utf8').catch(() => null);
+  const write = (dir, rel, text) => atomicWriteFile(path.join(dir, ...rel.split('/')), text, 'utf8');
+  const pagesOf = async (dir) => {
+    const out = {};
+    for (const [rel, f] of await listRelFiles(dir)) {
+      if (!rel.startsWith('history/')) out[rel] = await fs.readFile(f.abs, 'utf8');
+    }
+    return out;
+  };
+
+  await check('restoring the checkpoint undoes a restore exactly, also while newer files are kept', async () => {
+    const dir = path.join(tmpRoot, 'undo');
+    await seedDay1Archive(dir);
+    await write(dir, 'memory/notes/Gone.md', 'DELETED LATER\n');
+    const day1 = await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, 'memory/notes/Note1.md', 'DAY2 NOTE 1\n');
+    await fs.unlink(path.join(dir, 'memory', 'notes', 'Note2.md'));
+    await fs.unlink(path.join(dir, 'memory', 'notes', 'Gone.md'));
+    await write(dir, 'memory/notes/NewOnDay2.md', 'CREATED ON DAY 2\n');
+    const before = await pagesOf(dir);
+
+    const there = await restoreArchiveToDaySafe(dir, day1.id);
+    assert.equal(await read(dir, 'memory/notes/Gone.md'), 'DELETED LATER\n');
+    const back = await restoreArchiveToDaySafe(dir, there.checkpointId);
+    assert.equal(back.removedFiles, 2, 'The two files the restore had brought back');
+    assert.deepEqual(await pagesOf(dir), before);
+    assert.equal(await read(dir, `${back.preservedAt}/memory/notes/Gone.md`), 'DELETED LATER\n', 'They are in the trash');
+
+    // What was written after the restore is never taken away by its undo.
+    const again = await restoreArchiveToDaySafe(dir, day1.id);
+    await write(dir, 'memory/notes/Note2.md', 'MY NEW WORDS\n');
+    await write(dir, 'memory/notes/Later.md', 'WRITTEN AFTER\n');
+    await restoreArchiveToDaySafe(dir, again.checkpointId);
+    assert.equal(await read(dir, 'memory/notes/Note2.md'), 'MY NEW WORDS\n');
+    assert.equal(await read(dir, 'memory/notes/Later.md'), 'WRITTEN AFTER\n');
+    assert.equal(await read(dir, 'memory/notes/Gone.md'), null);
+
+    const nothing = await restoreArchiveToDaySafe(dir, again.checkpointId);
+    assert.equal(nothing.restoredFiles + nothing.removedFiles, 0);
+    assert.equal(nothing.checkpointId, null, 'Nothing to do makes no checkpoint and no empty folders');
+    assert.equal(nothing.preservedAt, null);
+  });
+
+  await check('settings, privacy choices, the agents\' schedule and logs stay as they are now', async () => {
+    const dir = path.join(tmpRoot, 'stays');
+    await seedDay1Archive(dir);
+    const stays = ['state.json', 'privacy/exclusions.json', 'privacy/outbound.jsonl', 'discoveries/settings.json', 'discoveries/usage.jsonl'];
+    for (const rel of stays) await ensureDir(path.dirname(path.join(dir, ...rel.split('/'))));
+    for (const rel of stays) await write(dir, rel, '{"then":true}\n');
+    const day1 = await captureArchiveSnapshot(dir, daysOf);
+    for (const rel of stays) await write(dir, rel, '{"now":true}\n');
+    await write(dir, 'privacy/later.json', '{"now":true}\n');
+    await write(dir, 'memory/notes/Note1.md', 'DAY2 NOTE 1\n');
+    const res = await restoreArchiveToDaySafe(dir, day1.id, { keepNewerFiles: false });
+    assert.equal(await read(dir, 'memory/notes/Note1.md'), 'DAY1 NOTE 1\n');
+    assert.equal(res.restoredFiles, 1);
+    for (const rel of [...stays, 'privacy/later.json']) assert.equal(await read(dir, rel), '{"now":true}\n', rel);
+  });
+
+  await check('each day says how many pages of words changed since the day before', async () => {
+    const dir = path.join(tmpRoot, 'changed');
+    await seedDay1Archive(dir);
+    await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, 'memory/notes/Note1.md', 'CHANGED\n');
+    await fs.unlink(path.join(dir, 'memory', 'notes', 'Note2.md'));
+    await write(dir, 'memory/notes/Added.md', 'ADDED\n');
+    await write(dir, 'state.json', '{"theme":"night"}\n');
+    await write(dir, 'books/w-moby/meta.json', '{"id":"w-moby","title":"Moby-Dick","progress":0.5}\n');
+    await write(dir, 'manuscripts/ms-sea/manuscript.json', '{"id":"ms-sea","title":"Sea Notes","chapters":[]}\n');
+    const day2 = { ...daysOf, day: '2026-12-19', now: Date.parse('2026-12-19T10:00:00Z') };
+    assert.equal((await captureArchiveSnapshot(dir, day2)).changed, 3, 'one changed, one gone, one added');
+    await write(dir, 'memory/notes/Note3.md', 'CHANGED TOO\n');
+    await captureArchiveSnapshot(dir, { ...day2, now: day2.now + 3600e3 });
+    const old = path.join(dir, 'history', 'days', '2026-12-17-old.json');
+    await atomicWriteJson(old, { id: '2026-12-17-old', day: '2026-12-17', at: '2026-12-17T10:00:00.000Z', files: [] });
+    const srv = await startServer({ archiveDir: dir, port: 0 });
+    try {
+      const { days } = (await apiJson(srv, 'GET', '/api/history/days')).json;
+      const changed = Object.fromEntries(days.filter((d) => /^2026-12-1[789]-/.test(d.id)).map((d) => [d.day, d.changed]));
+      assert.deepEqual(changed, { '2026-12-19': 4, '2026-12-18': null, '2026-12-17': null });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  await check('a restore that cannot write one file puts the others back at once', async () => {
+    const dir = path.join(tmpRoot, 'failed-write');
+    await seedDay1Archive(dir);
+    const day1 = await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, 'manuscripts/ms-sea/01-harbour.md', 'DAY2 CHAPTER\n');
+    await fs.unlink(path.join(dir, 'memory', 'notes', 'Note2.md'));
+    await ensureDir(path.join(dir, 'memory', 'notes', 'Note2.md', 'in-the-way')); // a folder where the file must go
+    await assert.rejects(restoreArchiveToDaySafe(dir, day1.id));
+    assert.equal(await read(dir, 'manuscripts/ms-sea/01-harbour.md'), 'DAY2 CHAPTER\n');
+    assert.equal(await read(dir, '.trash/.history-restore-in-progress.json'), null);
+    await fs.rm(path.join(dir, 'memory', 'notes', 'Note2.md'), { recursive: true });
+    assert.equal((await restoreArchiveToDaySafe(dir, day1.id)).restoredFiles, 2, 'And it can be tried again');
+  });
+
+  await check('recovery after a crash leaves alone what another program changed since', async () => {
+    const dir = path.join(tmpRoot, 'crash-then-edit');
+    await seedDay1Archive(dir);
+    const day1 = await captureArchiveSnapshot(dir, daysOf);
+    for (const n of [1, 2, 3]) await write(dir, `memory/notes/Note${n}.md`, `DAY2 NOTE ${n}\n`);
+    await assert.rejects(restoreArchiveToDaySafe(dir, day1.id, { _faultAfter: 'mid-swap' }), { code: 'SIMULATED_CRASH' });
+    await write(dir, 'memory/notes/Note1.md', 'EDITED ELSEWHERE\n');
+    const srv = await startServer({ archiveDir: dir, port: 0 });
+    await srv.close();
+    assert.equal(await read(dir, 'memory/notes/Note1.md'), 'EDITED ELSEWHERE\n');
+    assert.equal(await read(dir, 'memory/notes/Note2.md'), 'DAY2 NOTE 2\n');
+    assert.equal(await read(dir, 'memory/notes/Note3.md'), 'DAY2 NOTE 3\n');
+  });
+
   // 2. Crash halfway through whole-archive restore -> next startup cleanly rolls back to exact old state and says so
   await check('crash halfway through restore (mid-swap) recovers to exact old state on next startup and reports it', async () => {
     const dir = path.join(tmpRoot, 'crash-mid-swap');

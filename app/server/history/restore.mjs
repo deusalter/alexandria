@@ -30,6 +30,21 @@ function normalizePosix(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').normalize('NFC');
 }
 
+/**
+ * Choices and running logs, not pages: going back to a day leaves them as they are now. An old
+ * privacy/ would show agents what was made private since, an old schedule could set them to work
+ * again, and a log of what was sent must not lose its last lines.
+ */
+function staysAsItIs(rel) {
+  const low = rel.toLowerCase();
+  return (
+    low === 'state.json' ||
+    low.startsWith('privacy/') ||
+    low === 'discoveries/settings.json' ||
+    low === 'discoveries/usage.jsonl'
+  );
+}
+
 function sha256Buf(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
@@ -104,10 +119,15 @@ async function refreshLiveIndexes(archiveDir) {
  * - Keeps files created *after* the target day by default (`keepNewerFiles: true`) so another synced
  *   computer's newer work is never wiped. Passing `keepNewerFiles: false` preserves newer files into
  *   `.trash/pre-history-restore-<stamp>/` file-by-file instead of deleting directories.
+ * - Leaves settings, privacy choices and logs as they are now (`staysAsItIs`).
  * - Persists a recovery journal (`.trash/.history-restore-in-progress.json`) across `staging` ->
  *   `swapping` -> `committed`. If the process crashes halfway through, the next startup automatically
  *   ends cleanly in either the exact `old` state (rollback) or the exact `new` state (finish cleanup)
- *   and reports which via `GET /api/history/restore-status`.
+ *   and reports which via `GET /api/history/restore-status`. A write that fails without a crash
+ *   (a file another program holds) is rolled back at once.
+ * - The checkpoint made before the restore remembers which files the restore brought back
+ *   (`addedByRestore`). Restoring that checkpoint is the undo: it moves those files to `.trash/` again,
+ *   also with `keepNewerFiles`, unless they were changed since.
  */
 export async function restoreArchiveToDay(
   archiveDir,
@@ -139,14 +159,17 @@ export async function restoreArchiveToDay(
       }
 
       // 1. Verify every required object blob BEFORE touching any live file.
-      const verifiedEntries = [];
+      //    Only the bytes that differ from the live file are kept in memory.
       const warnings = [];
+      const toRestore = [];
+      let unchangedFiles = 0;
       const snapshotPathSet = new Set();
 
       for (const f of record.files) {
         if (!f || typeof f.path !== 'string') continue;
         const rel = normalizePosix(f.path);
         snapshotPathSet.add(rel);
+        if (staysAsItIs(rel)) continue;
         if (f.referenceOnly || !f.obj) {
           // Book source binaries (EPUB/PDF) are never copied into history/objects/.
           const liveAbs = safeResolve(base, ...rel.split('/'));
@@ -163,53 +186,75 @@ export async function restoreArchiveToDay(
             `Cannot restore day "${snapshotId}": historical content for "${rel}" is missing or damaged.`
           );
         }
-        verifiedEntries.push({ rel, sha256: f.sha256, buf });
-      }
-
-      // 2. Compare against live archive to compute the minimal set of file changes.
-      const currentTracked = await collectTrackedArchiveFiles(base);
-      const currentByPath = new Map();
-      for (const item of currentTracked) {
-        currentByPath.set(item.path, item);
-      }
-
-      const toRestore = [];
-      let unchangedFiles = 0;
-
-      for (const entry of verifiedEntries) {
-        const liveAbs = safeResolve(base, ...entry.rel.split('/'));
-        const curBuf = await safeReadBuf(liveAbs);
-        if (curBuf && sha256Buf(curBuf) === entry.sha256) {
+        const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
+        if (curBuf && curBuf.equals(buf)) {
           unchangedFiles += 1;
           continue;
         }
-        toRestore.push({
-          path: entry.rel,
-          existedBefore: Boolean(curBuf),
-          buf: entry.buf,
-        });
+        toRestore.push({ path: rel, existedBefore: Boolean(curBuf), buf });
       }
 
+      // 2. Files that came after that day.
+      const currentTracked = await collectTrackedArchiveFiles(base);
       const newerFiles = [];
       for (const item of currentTracked) {
-        if (item.referenceOnly) continue;
+        if (item.referenceOnly || staysAsItIs(item.path)) continue;
         if (!snapshotPathSet.has(item.path)) {
           newerFiles.push(item.path);
         }
       }
 
-      const toRemove = keepNewerFiles ? [] : newerFiles.slice();
-      const keptNewerFiles = keepNewerFiles ? newerFiles.slice() : [];
+      let toRemove = newerFiles;
+      if (keepNewerFiles) {
+        const broughtBack = new Map(
+          (Array.isArray(record.addedByRestore) ? record.addedByRestore : [])
+            .filter((x) => x && typeof x.path === 'string')
+            .map((x) => [normalizePosix(x.path), x.sha256])
+        );
+        toRemove = [];
+        for (const rel of newerFiles) {
+          if (!broughtBack.has(rel)) continue;
+          const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
+          if (curBuf && sha256Buf(curBuf) === broughtBack.get(rel)) toRemove.push(rel);
+        }
+      }
+      const keptNewerFiles = newerFiles.length - toRemove.length;
+
+      if (toRestore.length === 0 && toRemove.length === 0) {
+        return {
+          ok: true,
+          interrupted: false,
+          recovered: false,
+          endedIn: 'new',
+          snapshotId,
+          day: record.day,
+          at: new Date().toISOString(),
+          checkpointId: null,
+          keepNewerFiles: Boolean(keepNewerFiles),
+          restoredFiles: 0,
+          unchangedFiles,
+          keptNewerFiles,
+          removedFiles: 0,
+          preservedAt: null,
+          warnings,
+        };
+      }
 
       // 3. Create pre-restore checkpoint ONLY after all objects verified and only if live files will change.
       let checkpointId = null;
-      if (createCheckpoint && (toRestore.length > 0 || toRemove.length > 0)) {
+      if (createCheckpoint) {
         const cp = await captureArchiveSnapshotUnlocked(base, {
           name: `Before restoring archive to ${record.day}`,
           checkpoint: true,
           prune: false,
         });
         checkpointId = cp.id;
+        const added = toRestore.filter((x) => !x.existedBefore).map((x) => ({ path: x.path, sha256: sha256Buf(x.buf) }));
+        if (added.length > 0) {
+          const cpPath = safeResolve(daysDir, `${checkpointId}.json`);
+          const cpRecord = await readJsonIfExists(cpPath, null);
+          await atomicWriteJson(cpPath, { ...cpRecord, addedByRestore: added });
+        }
       }
 
       // 4. Stage all target bytes and persist the recovery journal (`phase: 'staging'`).
@@ -264,60 +309,66 @@ export async function restoreArchiveToDay(
         throw err;
       }
 
-      // 5. Preserve all overwritten / removed current files into `.trash/pre-history-restore-.../`
-      //    BEFORE changing a single live file, then advance journal to `swapping`.
-      for (const item of restorePlan) {
-        if (!item.existedBefore || !item.backupRel) continue;
-        const liveAbs = safeResolve(base, ...item.path.split('/'));
-        const curBuf = await safeReadBuf(liveAbs);
-        if (curBuf) {
-          const bakAbs = safeResolve(base, ...item.backupRel.split('/'));
-          await ensureDir(path.dirname(bakAbs));
-          await atomicWriteFile(bakAbs, curBuf);
+      try {
+        // 5. Preserve all overwritten / removed current files into `.trash/pre-history-restore-.../`
+        //    BEFORE changing a single live file, then advance journal to `swapping`.
+        for (const item of restorePlan) {
+          if (!item.existedBefore || !item.backupRel) continue;
+          const liveAbs = safeResolve(base, ...item.path.split('/'));
+          const curBuf = await safeReadBuf(liveAbs);
+          if (curBuf) {
+            const bakAbs = safeResolve(base, ...item.backupRel.split('/'));
+            await ensureDir(path.dirname(bakAbs));
+            await atomicWriteFile(bakAbs, curBuf);
+          }
         }
-      }
-      for (const item of removePlan) {
-        const liveAbs = safeResolve(base, ...item.path.split('/'));
-        const curBuf = await safeReadBuf(liveAbs);
-        if (curBuf) {
-          const bakAbs = safeResolve(base, ...item.backupRel.split('/'));
-          await ensureDir(path.dirname(bakAbs));
-          await atomicWriteFile(bakAbs, curBuf);
+        for (const item of removePlan) {
+          const liveAbs = safeResolve(base, ...item.path.split('/'));
+          const curBuf = await safeReadBuf(liveAbs);
+          if (curBuf) {
+            const bakAbs = safeResolve(base, ...item.backupRel.split('/'));
+            await ensureDir(path.dirname(bakAbs));
+            await atomicWriteFile(bakAbs, curBuf);
+          }
         }
-      }
 
-      journal.phase = 'swapping';
-      await atomicWriteJson(journalPath(base), journal);
+        journal.phase = 'swapping';
+        await atomicWriteJson(journalPath(base), journal);
 
-      // 6. Atomically write each differing/missing file in place (never deleting directories!).
-      const faultMidIdx =
-        _faultAfter === 'mid-swap' ? Math.max(0, Math.floor(restorePlan.length / 2) - 1) : -1;
+        // 6. Atomically write each differing/missing file in place (never deleting directories!).
+        const faultMidIdx =
+          _faultAfter === 'mid-swap' ? Math.max(0, Math.floor(restorePlan.length / 2) - 1) : -1;
 
-      for (let i = 0; i < restorePlan.length; i++) {
-        const item = restorePlan[i];
-        const stagedAbs = safeResolve(base, ...item.stagedRel.split('/'));
-        const liveAbs = safeResolve(base, ...item.path.split('/'));
-        const bytes = await fs.readFile(stagedAbs);
-        await ensureDir(path.dirname(liveAbs));
-        await atomicWriteFile(liveAbs, bytes);
+        for (let i = 0; i < restorePlan.length; i++) {
+          const item = restorePlan[i];
+          const stagedAbs = safeResolve(base, ...item.stagedRel.split('/'));
+          const liveAbs = safeResolve(base, ...item.path.split('/'));
+          const bytes = await fs.readFile(stagedAbs);
+          await ensureDir(path.dirname(liveAbs));
+          await atomicWriteFile(liveAbs, bytes);
 
-        if (faultMidIdx !== -1 && i === faultMidIdx) {
-          const err = new Error('Simulated crash halfway through restore swap.');
-          err.code = 'SIMULATED_CRASH';
-          throw err;
+          if (faultMidIdx !== -1 && i === faultMidIdx) {
+            const err = new Error('Simulated crash halfway through restore swap.');
+            err.code = 'SIMULATED_CRASH';
+            throw err;
+          }
         }
-      }
 
-      for (const item of removePlan) {
-        const liveAbs = safeResolve(base, ...item.path.split('/'));
-        await fs.unlink(liveAbs).catch(() => {});
-      }
+        for (const item of removePlan) {
+          const liveAbs = safeResolve(base, ...item.path.split('/'));
+          await fs.unlink(liveAbs).catch(() => {});
+        }
 
-      // 7. Mark committed BEFORE cleaning up staging/journal.
-      const finishedAt = new Date().toISOString();
-      journal.phase = 'committed';
-      journal.finishedAt = finishedAt;
-      await atomicWriteJson(journalPath(base), journal);
+        // 7. Mark committed BEFORE cleaning up staging/journal.
+        journal.finishedAt = new Date().toISOString();
+        await atomicWriteJson(journalPath(base), { ...journal, phase: 'committed' });
+      } catch (err) {
+        if (err && err.code === 'SIMULATED_CRASH') throw err;
+        // Not a crash: put back what was already written now, instead of at the next start.
+        await finishInterruptedRestore(base, journal);
+        throw err;
+      }
+      const finishedAt = journal.finishedAt;
 
       const tag = await getMachineHistoryTag(base);
       const restoreRecordId = `${stamp}-${tag}`;
@@ -334,7 +385,7 @@ export async function restoreArchiveToDay(
         keepNewerFiles: Boolean(keepNewerFiles),
         restoredFiles: restorePlan.length,
         unchangedFiles,
-        keptNewerFiles: keptNewerFiles.length,
+        keptNewerFiles,
         removedFiles: removePlan.length,
         preservedAt: preservedRel,
       });
@@ -351,7 +402,7 @@ export async function restoreArchiveToDay(
         keepNewerFiles: Boolean(keepNewerFiles),
         restoredFiles: restorePlan.length,
         unchangedFiles,
-        keptNewerFiles: keptNewerFiles.length,
+        keptNewerFiles,
         removedFiles: removePlan.length,
         preservedAt: preservedRel,
         warnings,
@@ -425,102 +476,115 @@ export async function recoverInterruptedHistoryRestore(archiveDir) {
         return { interrupted: false, recovered: false, endedIn: lastReport ? lastReport.endedIn : null, lastReport };
       }
 
-      const recoveredAt = new Date().toISOString();
-      const stagingAbs = current.stagingRel ? safeResolve(base, ...current.stagingRel.split('/')) : null;
-
-      if (current.phase === 'staging') {
-        if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
-        await fs.unlink(jPath).catch(() => {});
-        const report = {
-          ok: true,
-          interrupted: true,
-          recovered: true,
-          endedIn: 'old',
-          phaseAtCrash: 'staging',
-          snapshotId: current.snapshotId,
-          day: current.day,
-          at: recoveredAt,
-          preservedAt: current.preservedRel || null,
-          message: 'A whole-archive restore stopped before changing any live files; your archive is in its previous state.',
-        };
-        await writeRestoreReport(base, report);
-        return report;
-      }
-
-      if (current.phase === 'swapping') {
-        const restoreList = Array.isArray(current.toRestore) ? current.toRestore : [];
-        const removeList = Array.isArray(current.toRemove) ? current.toRemove : [];
-
-        // Roll back every file in `toRestore` to its exact pre-restore state.
-        for (const item of restoreList) {
-          const liveAbs = safeResolve(base, ...normalizePosix(item.path).split('/'));
-          if (item.existedBefore && item.backupRel) {
-            const bakAbs = safeResolve(base, ...normalizePosix(item.backupRel).split('/'));
-            const bakBuf = await safeReadBuf(bakAbs);
-            if (bakBuf) {
-              await ensureDir(path.dirname(liveAbs));
-              await atomicWriteFile(liveAbs, bakBuf);
-            }
-          } else {
-            await fs.unlink(liveAbs).catch(() => {});
-          }
-        }
-
-        // Restore any files from `toRemove` that were already unlinked.
-        for (const item of removeList) {
-          if (!item.backupRel) continue;
-          const liveAbs = safeResolve(base, ...normalizePosix(item.path).split('/'));
-          const bakAbs = safeResolve(base, ...normalizePosix(item.backupRel).split('/'));
-          const bakBuf = await safeReadBuf(bakAbs);
-          if (bakBuf) {
-            await ensureDir(path.dirname(liveAbs));
-            await atomicWriteFile(liveAbs, bakBuf);
-          }
-        }
-
-        if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
-        await fs.unlink(jPath).catch(() => {});
-        await refreshLiveIndexes(base);
-
-        const report = {
-          ok: true,
-          interrupted: true,
-          recovered: true,
-          endedIn: 'old',
-          phaseAtCrash: 'swapping',
-          snapshotId: current.snapshotId,
-          day: current.day,
-          at: recoveredAt,
-          preservedAt: current.preservedRel || null,
-          message: 'A whole-archive restore stopped halfway through and was rolled back cleanly to the previous state.',
-        };
-        await writeRestoreReport(base, report);
-        return report;
-      }
-
-      // phase === 'committed' (all files were already written; finish cleanup in the new state).
-      if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
-      await fs.unlink(jPath).catch(() => {});
-      await refreshLiveIndexes(base);
-
-      const prior = (await readJsonIfExists(reportPath(base), null)) || {};
-      const report = {
-        ...prior,
-        ok: true,
-        interrupted: true,
-        recovered: true,
-        endedIn: 'new',
-        phaseAtCrash: 'committed',
-        snapshotId: current.snapshotId,
-        day: current.day,
-        at: recoveredAt,
-        preservedAt: current.preservedRel || prior.preservedAt || null,
-        message: 'A whole-archive restore finished writing all files before stopping; cleanup completed in the restored state.',
-      };
-      await writeRestoreReport(base, report);
-      return report;
+      return finishInterruptedRestore(base, current);
     })
   );
+}
+
+/** End an unfinished restore in the old or the new state. The caller holds the archive and the history lock. */
+async function finishInterruptedRestore(base, current) {
+  const jPath = journalPath(base);
+  const recoveredAt = new Date().toISOString();
+  const stagingAbs = current.stagingRel ? safeResolve(base, ...current.stagingRel.split('/')) : null;
+
+  if (current.phase === 'staging') {
+    if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
+    await fs.unlink(jPath).catch(() => {});
+    const report = {
+      ok: true,
+      interrupted: true,
+      recovered: true,
+      endedIn: 'old',
+      phaseAtCrash: 'staging',
+      snapshotId: current.snapshotId,
+      day: current.day,
+      at: recoveredAt,
+      preservedAt: current.preservedRel || null,
+      message: 'A whole-archive restore stopped before changing any live files; your archive is in its previous state.',
+    };
+    await writeRestoreReport(base, report);
+    return report;
+  }
+
+  if (current.phase === 'swapping') {
+    const restoreList = Array.isArray(current.toRestore) ? current.toRestore : [];
+    const removeList = Array.isArray(current.toRemove) ? current.toRemove : [];
+
+    // Roll back every file in `toRestore` to its exact pre-restore state.
+    // A file that does not hold what the restore wrote was not reached yet, or was changed
+    // since by another program: leave it.
+    for (const item of restoreList) {
+      const liveAbs = safeResolve(base, ...normalizePosix(item.path).split('/'));
+      const [liveBuf, stagedBuf] = [
+        await safeReadBuf(liveAbs),
+        await safeReadBuf(safeResolve(base, ...normalizePosix(item.stagedRel).split('/'))),
+      ];
+      if (liveBuf && (!stagedBuf || !liveBuf.equals(stagedBuf))) continue;
+      if (item.existedBefore && item.backupRel) {
+        const bakAbs = safeResolve(base, ...normalizePosix(item.backupRel).split('/'));
+        const bakBuf = await safeReadBuf(bakAbs);
+        if (bakBuf) {
+          await ensureDir(path.dirname(liveAbs));
+          await atomicWriteFile(liveAbs, bakBuf);
+        }
+      } else {
+        await fs.unlink(liveAbs).catch(() => {});
+      }
+    }
+
+    // Restore any files from `toRemove` that were already unlinked.
+    for (const item of removeList) {
+      if (!item.backupRel) continue;
+      const liveAbs = safeResolve(base, ...normalizePosix(item.path).split('/'));
+      const bakAbs = safeResolve(base, ...normalizePosix(item.backupRel).split('/'));
+      const bakBuf = await safeReadBuf(bakAbs);
+      if (bakBuf && !(await safeStat(liveAbs))) {
+        await ensureDir(path.dirname(liveAbs));
+        await atomicWriteFile(liveAbs, bakBuf);
+      }
+    }
+
+    if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
+    await fs.unlink(jPath).catch(() => {});
+    await refreshLiveIndexes(base);
+
+    const report = {
+      ok: true,
+      interrupted: true,
+      recovered: true,
+      endedIn: 'old',
+      phaseAtCrash: 'swapping',
+      snapshotId: current.snapshotId,
+      day: current.day,
+      at: recoveredAt,
+      preservedAt: current.preservedRel || null,
+      message: 'A whole-archive restore stopped halfway through and was rolled back cleanly to the previous state.',
+    };
+    await writeRestoreReport(base, report);
+    return report;
+  }
+
+  // phase === 'committed' (all files were already written; finish cleanup in the new state).
+  if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
+  await fs.unlink(jPath).catch(() => {});
+  await refreshLiveIndexes(base);
+
+  const prior = (await readJsonIfExists(reportPath(base), null)) || {};
+  const report = {
+    ...prior,
+    ok: true,
+    interrupted: true,
+    recovered: true,
+    endedIn: 'new',
+    phaseAtCrash: 'committed',
+    snapshotId: current.snapshotId,
+    day: current.day,
+    at: recoveredAt,
+    preservedAt: current.preservedRel || prior.preservedAt || null,
+    message: 'A whole-archive restore finished writing all files before stopping; cleanup completed in the restored state.',
+  };
+  await writeRestoreReport(base, report);
+  return report;
 }
 
 /**
