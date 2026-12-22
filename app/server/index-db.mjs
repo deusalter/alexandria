@@ -1113,6 +1113,25 @@ CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_id);
 
 // ---------- ArchiveIndex ----------
 
+/** The person's entries with the ids the page knows them by: [{ rel_path, m }]. Two files may ask for the same id. */
+export function memoryEntries(db) {
+  const rows = db.prepare('SELECT rel_path, raw_id, slug, date, data_json FROM memories').all();
+  rows.sort((a, b) => naturalSort(a.rel_path, b.rel_path));
+  const seen = new Set();
+  return rows.map((r) => {
+    const m = parseCachedJson(r.data_json);
+    let id = r.raw_id || m.id;
+    if (seen.has(id)) {
+      id = `h-${r.date}-${r.slug || 'entry'}`;
+      let suffix = 2;
+      while (seen.has(id)) id = `h-${r.date}-${r.slug || 'entry'}-${suffix++}`;
+    }
+    seen.add(id);
+    m.id = id;
+    return { rel_path: r.rel_path, m };
+  });
+}
+
 export class ArchiveIndex extends EventEmitter {
   constructor(archiveDir) {
     super();
@@ -4164,21 +4183,7 @@ export class ArchiveIndex extends EventEmitter {
     });
 
     // 5. Memories (deterministic dedup in rel_path naturalSort order)
-    const memRows = db.prepare('SELECT rel_path, raw_id, slug, date, data_json FROM memories').all();
-    memRows.sort((a, b) => naturalSort(a.rel_path, b.rel_path));
-    const seenMemIds = new Set();
-    const memories = memRows.map((r) => {
-      const m = parseCachedJson(r.data_json);
-      let id = r.raw_id || m.id;
-      if (seenMemIds.has(id)) {
-        id = `h-${r.date}-${r.slug || 'entry'}`;
-        let suffix = 2;
-        while (seenMemIds.has(id)) id = `h-${r.date}-${r.slug || 'entry'}-${suffix++}`;
-      }
-      seenMemIds.add(id);
-      m.id = id;
-      return m;
-    });
+    const memories = memoryEntries(db).map(({ m }) => m);
     memories.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
 
     // 6. Agent memory
