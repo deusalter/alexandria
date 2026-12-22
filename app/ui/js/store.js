@@ -31,7 +31,7 @@ function keepCopy(key, value) {
 /** Reads what the server remembers, before the first place is drawn. Two seconds at most. */
 export async function loadStore({ fresh = false } = {}) {
   if (fresh) {
-    try { Object.keys(localStorage).filter(k => k.startsWith(PREFIX)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+    try { Object.keys(localStorage).filter(k => k.startsWith(PREFIX) && k !== 'alexandria.token').forEach(k => localStorage.removeItem(k)); } catch (e) {}
   } else {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 2000);

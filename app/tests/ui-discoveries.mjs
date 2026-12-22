@@ -2,7 +2,7 @@
 // UI test: Discoveries. Two passages and the thought between them: keep, contest, dismiss, undo; all of a kind;
 // an agent's order; looking between two books; and an archive where nothing can be looked for yet.
 // The endpoints are answered here, from two real imported books.
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -38,13 +38,15 @@ try {
   ]) {
     const res = await fetch(`${srv.baseUrl}/api/import`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file },
+      headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': file },
       body: createSampleEpub(book),
     });
     if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
   }
   browser = await launchBrowser();
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
