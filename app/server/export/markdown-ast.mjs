@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso, wordCount } from '../fs-atomic.mjs';
+import { picturesOf } from '../manuscripts/pictures.mjs';
+import { captioned, pictureIn } from '../../ui/studio/picture.js';
 
 /**
  * Strip illegal XML 1.0 control characters so user text can never break OOXML or XHTML.
@@ -597,6 +599,7 @@ export function isFootnoteLazyContinuation(line) {
   const om = isOrderedListLine(line);
   if (om && parseInt(om[2], 10) === 1) return false;
   if (isVerseLine(line)) return false;
+  if (pictureIn(line)) return false;
   return true;
 }
 
@@ -798,6 +801,16 @@ function parseBlocksFromLines(lines, options) {
       continue;
     }
 
+    // A picture on a line of its own, when its file is there; without it the caption stands as words.
+    const pictureAt = (l) => { const p = options.pictures && pictureIn(l), picture = p && options.pictures.get(p.src); return picture ? { p, picture } : null; };
+    const found = pictureAt(line);
+    if (found) {
+      const inlines = parseInlines(found.p.caption.trim(), options);
+      blocks.push({ type: 'figure', picture: found.picture, src: found.p.src, alt: inlinesToPlainText(inlines).trim(), inlines });
+      i++;
+      continue;
+    }
+
     // Paragraph (or Setext H1 heading if followed by ===; `---` is kept as a scene break)
     const paraLines = [];
     while (i < lines.length) {
@@ -822,6 +835,7 @@ function parseBlocksFromLines(lines, options) {
           isBlockquoteLine(cur) ||
           isUnorderedListLine(cur) ||
           (omCur && parseInt(omCur[2], 10) === 1) ||
+          pictureAt(cur) ||
           isVerseLine(cur))
       ) {
         break;
@@ -1048,11 +1062,11 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 /**
  * Parse a chapter's Markdown into `{ blocks, footnotes }`.
  */
-export function parseMarkdown(raw, { smartTypography = true } = {}) {
+export function parseMarkdown(raw, { smartTypography = true, pictures = null } = {}) {
   const normalized = stripHtmlComments(String(raw ?? '').replace(/\r\n?/g, '\n'));
   const lines = normalized.split('\n');
   const { bodyLines, footnoteRaw } = extractFootnoteDefinitions(lines);
-  const blocks = parseBlocksFromLines(bodyLines, { smartTypography });
+  const blocks = parseBlocksFromLines(bodyLines, { smartTypography, pictures });
 
   const footnotes = new Map();
   for (const [label, fnText] of footnoteRaw.entries()) {
@@ -1243,7 +1257,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
 
     // Preserve explicit empty string title (`""`) when the author leaves a chapter untitled.
     const chTitle = typeof ch.title === 'string' ? ch.title : `Chapter ${i + 1}`;
-    const countableText = stripHtmlComments(rawText);
+    const countableText = captioned(stripHtmlComments(rawText));
 
     chapters.push({
       id: ch.id || `${msId}/${String(n).padStart(2, '0')}`,
@@ -1280,7 +1294,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
       lastEdited: meta.started || todayIso(),
       file: fileName,
       rawText,
-      words: wordCount(stripHtmlComments(rawText)),
+      words: wordCount(captioned(stripHtmlComments(rawText))),
     });
   }
 
@@ -1316,6 +1330,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     started: meta.started || todayIso(),
     parts,
     chapters: selectedChapters,
+    pictures: await picturesOf(msDir, selectedChapters.map((c) => c.rawText)),
     words: totalWords,
   };
 }
