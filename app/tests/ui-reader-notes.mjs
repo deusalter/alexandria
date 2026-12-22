@@ -67,7 +67,7 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     await p.evaluate(() => AX.go('#human-memory')); await p.waitForSelector('.page.nts'); ok((await p.evaluate(() => JSON.stringify(ALEXANDRIA.annotations))).includes('First line'), 'in memory');
   }),
   () => check('Delete on a book note in Notes and daybook offers Undo and Ctrl+Z, restoring its words and place', async () => {
-    const p = await open(6);
+    let p = await open(6);
     // Seed rich metadata (older date, motifs, links, custom field) + a work-level non-paragraph note directly on disk
     const jsonlPath = path.join(first.dir, 'notes', 'w-moby-dick.jsonl');
     const rawLines = fs.readFileSync(jsonlPath, 'utf8').trim().split('\n').filter(Boolean);
@@ -79,7 +79,8 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     const updatedLines = rawLines.map((l) => (JSON.parse(l).id === origObj.id ? richLine : l));
     updatedLines.push(workLine);
     fs.writeFileSync(jsonlPath, updatedLines.join('\n') + '\n', 'utf8');
-    await p.reload();
+    await t.restart();
+    p = await open(6);
     const readRawLines = () => fs.readFileSync(jsonlPath, 'utf8').trim().split('\n').filter(Boolean);
 
     // 1. In the daybook (#human-memory): Delete -> Undo button restores the exact original JSONL line (same id, date, motifs, links, author)
@@ -123,7 +124,7 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
   }),
   () => check('removing a freshly typed note offers Undo with its words, trashes the removed line, and Ctrl+Z brings it back without touching off-screen notes', async () => {
     const trashFiles = () => { try { return fs.readdirSync(path.join(second.dir, '.trash')); } catch { return []; } };
-    const p = await open(14); const w14 = await words(p, 14);
+    let p = await open(14); const w14 = await words(p, 14);
     await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt'));
     await p.keyboard.type('Chapter fourteen kept intact.');
     await p.keyboard.press('Escape');
@@ -155,7 +156,8 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     const ch15Orig = JSON.parse(secLines.find((l) => JSON.parse(l).target === B(15)));
     const ch15RichLine = JSON.stringify({ ...ch15Orig, date: '2024-02-14', motifs: ['lantern'], links: ['w-moby-dick'], author: 'reader-self' });
     fs.writeFileSync(secondJsonl, secLines.map((l) => (JSON.parse(l).id === ch15Orig.id ? ch15RichLine : l)).join('\n') + '\n', 'utf8');
-    await p.reload();
+    await second.restart();
+    p = await open(15);
     await p.waitForSelector('.book[data-text="t-moby-dick-15"] .nt >> text=Immediate remove words.');
 
     // Remove the saved Chapter 15 note -> removed line goes to .trash/ even while Chapter 14 note remains
