@@ -1727,10 +1727,13 @@ export class ArchiveIndex extends EventEmitter {
 
         worker.on('exit', () => {
           if (!this.closed && this.db && !this.inMemory && doneMsg) {
-            try {
-              this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-              this.db.exec('PRAGMA incremental_vacuum(2000);');
-            } catch {}
+            if (!doneMsg.walTruncated) {
+              try {
+                this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+                this.db.exec('PRAGMA incremental_vacuum(2000);');
+                this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+              } catch {}
+            }
             this.emit('change', {
               changed: true,
               revision: typeof doneMsg.revision === 'number' ? doneMsg.revision : this.getRevision(),
