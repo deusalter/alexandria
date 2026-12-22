@@ -39,7 +39,7 @@ export function withoutCameraNotes(buf) {
 
 /** Keeps a picture and answers with the address a chapter names it by. The same picture twice is kept once. */
 export async function addPicture(archiveDir, msId, bytes, filename = '') {
-  if (!bytes?.length || !readPicture(bytes)) throw httpError(415, 'This is not a picture that can stand in a manuscript.');
+  if (!bytes?.length || !readPicture(bytes)) throw httpError(415, 'It is not a PNG, JPEG or GIF picture.');
   const data = withoutCameraNotes(bytes), { ext, width, height } = readPicture(data);
   const stem = slugify(path.basename(String(filename)).replace(/\.[^.]*$/, ''), 'picture').slice(0, 60).replace(/-+$/, '').replace(/^(con|prn|aux|nul|com\d|lpt\d)$/, 'picture') || 'picture';
   return withManuscriptLock(archiveDir, msId, async () => {
