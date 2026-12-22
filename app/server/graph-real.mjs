@@ -869,6 +869,7 @@ export function buildRealGraph(corpusData, opts = {}) {
   const maxNodes = opts.maxNodes != null ? Math.max(200, opts.maxNodes) : 6000;
   const maxEdges = opts.maxEdges != null ? Math.max(500, opts.maxEdges) : 20000;
   const prevPositions = opts.prevPositions || null;
+  const sampledPerWork = Number.isInteger(opts.sampledPerWork) && opts.sampledPerWork > 0 ? opts.sampledPerWork : null;
   const todayYear = yearFrom(A.meta && A.meta.today, new Date().getFullYear());
 
   const works = Array.isArray(A.works) ? A.works : [];
@@ -1526,12 +1527,17 @@ export function buildRealGraph(corpusData, opts = {}) {
   };
 
   let rule = null;
+  const linkBasis = sampledPerWork
+    ? `shared links (sampled up to ${sampledPerWork} chapters per book), author, and subject`
+    : 'shared links, author, and subject';
   if (groupedBooksCount > 0 && omittedChapters > 0) {
-    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by shared links, author, and subject, named after each group's shared author or best-connected book; ${omittedChapters} unannotated chapters thinned to stay under ${maxNodes.toLocaleString()} nodes.`;
+    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by ${linkBasis}, named after each group's shared author or best-connected book; ${omittedChapters} unannotated chapters thinned to stay under ${maxNodes.toLocaleString()} nodes.`;
   } else if (groupedBooksCount > 0) {
-    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by shared links, author, and subject, named after each group's shared author or best-connected book.`;
+    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by ${linkBasis}, named after each group's shared author or best-connected book.`;
   } else if (omittedChapters > 0) {
-    rule = `${omittedChapters} unannotated chapters thinned to keep the graph under ${maxNodes.toLocaleString()} nodes; all notes, drafts, memories, and discoveries are kept.`;
+    rule = sampledPerWork
+      ? `${omittedChapters} unannotated chapters thinned to keep the graph under ${maxNodes.toLocaleString()} nodes (links sampled up to ${sampledPerWork} chapters per book); all notes, drafts, memories, and discoveries are kept.`
+      : `${omittedChapters} unannotated chapters thinned to keep the graph under ${maxNodes.toLocaleString()} nodes; all notes, drafts, memories, and discoveries are kept.`;
   }
 
   return {

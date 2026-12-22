@@ -624,17 +624,21 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
       archiveData.discoveries = discoveries;
       const corpus = buildMinimalCorpusForGraph(archiveData);
       let rel;
+      let isLarge = false;
       if (cachedRelations) {
         rel = {
           links: cachedRelations.links || [],
           workKeywords: new Map(Object.entries(cachedRelations.workKeywords || {})),
         };
+        isLarge = Boolean(cachedRelations.isLarge);
       } else {
         const termSync = await syncGraphTerms(idx);
+        isLarge = Boolean(termSync.isLarge);
         rel = computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
         cachedRelations = {
           links: rel.links,
           workKeywords: Object.fromEntries(rel.workKeywords),
+          isLarge,
         };
       }
       defaultGraph = buildRealGraph(corpus, {
@@ -644,6 +648,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
         maxClusters: 36,
         maxNodes: 6000,
         maxEdges: 20000,
+        sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
       });
 
       if (!idx.readOnly) {

@@ -1,0 +1,35 @@
+/* Search: it takes the whole window. The field stands where the bar does, the hits below it, and beside them the
+   chosen one in its place. */
+#finder { position: fixed; inset: 0; z-index: 45; display: grid; grid-template-rows: calc(var(--bar-h) + var(--s-3)) auto minmax(0, 1fr); background: var(--ground) var(--paper, none); color: var(--ground-ink); font-family: var(--f-label); }
+#finder[hidden] { display: none; }
+.fi-field { display: flex; align-items: center; gap: var(--s-3); margin: 0 var(--edge); border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
+.fi-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0 !important; box-shadow: none !important; background: none; color: inherit; caret-color: var(--accent); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); }
+.fi-field input::placeholder { color: var(--ground-soft); opacity: 1; }
+.fi-clear { flex: none; width: var(--control-h); height: var(--control-h); display: grid; place-items: center; } .fi-clear[hidden] { display: none; } .fi-clear:hover { background: var(--wash-1); }
+.fi-clear svg { width: calc(16 * var(--u)); height: calc(16 * var(--u)); fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+.fi-chips { margin: 0 var(--edge); } .fi-chips > * { padding-top: var(--s-3); flex-wrap: wrap; }
+.fi-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-5); min-height: 0; padding: 0 var(--edge); }
+
+.fi-list { overflow-y: auto; min-height: 0; margin-left: calc(var(--s-3) * -1); padding: var(--s-2) 0 var(--s-5); scrollbar-width: thin; }
+.fi-group { margin: 0; padding: var(--s-4) var(--s-3) var(--s-1); font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); } .fi-group:first-child { padding-top: var(--s-2); }
+.fi-hit { display: flex; align-items: center; gap: var(--s-3); min-height: var(--row-h); padding: var(--s-1) var(--s-3); box-sizing: border-box; cursor: pointer; }
+.fi-hit:hover { background: var(--wash-1); } .fi-hit[aria-selected=true] { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
+.fi-cloth { flex: none; width: calc(11 * var(--u)); height: calc(30 * var(--u)); background: var(--ground-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 22%, transparent); }
+.fi-what { flex: 1; min-width: 0; } .fi-name, .fi-line, .fi-under { display: block; }
+.fi-name { font: 400 var(--t-3)/var(--l-3) var(--f-text); } .fi-hit.more .fi-name { font-family: var(--f-label); font-style: var(--bar-style, normal); color: var(--ground-soft); }
+.fi-line { font: 400 var(--t-3)/var(--l-3) var(--f-text); } .fi-line.mk-you { font-family: var(--f-you); }
+.fi-line, .fi-under { white-space: nowrap; overflow: hidden; -webkit-mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); }
+.fi-under { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); }
+.fi-hit kbd { flex: none; margin-left: auto; font: inherit; font-size: var(--t-2); color: var(--ground-soft); }
+#finder mark { background: var(--find, color-mix(in srgb, var(--accent) 26%, transparent)); color: inherit; padding: 0 .06em; margin: 0 -.06em; }
+.fi-none { margin: 0; padding: var(--s-5) var(--s-3); font-size: var(--t-4); color: var(--ground-soft); }
+
+.fi-see { overflow-y: auto; min-height: 0; margin-top: var(--s-3); padding: var(--s-4) 0 var(--s-6) var(--s-6); border-left: 1px solid var(--rule); outline: 0 !important; scrollbar-width: thin; }
+.fi-see:empty { border-color: transparent; }
+.fi-see header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-5); padding-bottom: var(--s-4); }
+.fi-over { margin: 0; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); }
+.fi-title { margin: calc(2 * var(--u)) 0 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
+.fi-go { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
+.fi-text { margin: 0; max-width: 62ch; white-space: pre-line; font: 400 calc(18.5 * var(--u))/1.56 var(--f-text); } p.fi-text + p.fi-text { margin-top: var(--s-3); }
+.fi-text.mk-you { font-family: var(--f-you); } blockquote.fi-text { padding-left: var(--s-4); margin-bottom: var(--s-4); border-left: 1px solid currentColor; color: var(--ground-soft); }
+.fi-text[data-agent=claude], .fi-title[data-agent=claude] { font-family: var(--f-claude); } .fi-text[data-agent=codex], .fi-title[data-agent=codex] { font-family: var(--f-codex); } .fi-text[data-agent=antigravity], .fi-title[data-agent=antigravity] { font-family: var(--f-antigravity); }
