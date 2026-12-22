@@ -4,6 +4,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 
 export const SCHEMA_VERSION = 3;
 export const INDEX_DIR_NAME = '.alexandria';
@@ -2897,10 +2898,12 @@ export class ArchiveIndex extends EventEmitter {
     const msStarted = typeof ms.started === 'string' && ms.started ? ms.started : todayIso();
 
     const mdByName = new Map();
+    const mdByNfc = new Map();
     const mdByNum = new Map();
     for (const m of mdStats) {
       const content = (await safeReadText(path.join(msDir, m.fileName))) || '';
       mdByName.set(m.fileName, content);
+      mdByNfc.set(m.fileName.normalize('NFC'), { fileName: m.fileName, content });
       const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(m.fileName);
       if (numMatch) {
         const num = parseInt(numMatch[1], 10);
@@ -2924,6 +2927,10 @@ export class ArchiveIndex extends EventEmitter {
       if (typeof ch.file === 'string' && mdByName.has(ch.file)) {
         matchedFile = ch.file;
         rawMarkdown = mdByName.get(ch.file);
+      } else if (typeof ch.file === 'string' && mdByNfc.has(ch.file.normalize('NFC'))) {
+        const hit = mdByNfc.get(ch.file.normalize('NFC'));
+        matchedFile = hit.fileName;
+        rawMarkdown = hit.content;
       } else if (mdByNum.has(n)) {
         const hit = mdByNum.get(n);
         matchedFile = hit.fileName;
@@ -2942,8 +2949,8 @@ export class ArchiveIndex extends EventEmitter {
         id: chId,
         manuscriptId: msId,
         n,
-        title: (typeof ch.title === 'string' && ch.title) || `Chapter ${n}`,
-        part: ch.part ?? 1,
+        title: typeof ch.title === 'string' ? ch.title : `Chapter ${n}`,
+        part: ch.part !== undefined ? ch.part : 1,
         words,
         status: (typeof ch.status === 'string' && ch.status) || 'drafting',
         lastEdited: (typeof ch.lastEdited === 'string' && ch.lastEdited) || msStarted,
@@ -2953,45 +2960,44 @@ export class ArchiveIndex extends EventEmitter {
         text: paragraphs,
         rawText: rawMarkdown,
         ...(matchedFile ? { file: matchedFile } : {}),
+        ...(typeof ch.rev === 'string' ? { rev: ch.rev } : {}),
+        ...(typeof ch.target === 'number' ? { target: ch.target } : {}),
         ...(ch.formerTitle ? { formerTitle: ch.formerTitle } : {}),
         ...(ch.published ? { published: ch.published } : {}),
       });
     }
 
-    const usedNums = new Set(chapters.map((c) => c.n));
-    for (const m of mdStats) {
-      if (usedMdFiles.has(m.fileName)) continue;
-      const rawMarkdown = mdByName.get(m.fileName) || '';
-      const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(m.fileName);
-      let n = numMatch ? parseInt(numMatch[1], 10) : chapters.length + 1;
-      while (usedNums.has(n)) n++;
-      usedNums.add(n);
-
-      const padded = String(n).padStart(2, '0');
-      const rawSlug = numMatch && numMatch[2] ? numMatch[2] : path.basename(m.fileName, '.md');
-      const titleFromFile = rawSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || `Chapter ${n}`;
-      const paragraphs = splitParagraphs(rawMarkdown);
-      const words = wordCount(paragraphs);
-
+    const unlisted = await discoverUnlistedChapters(
+      this.archiveDir,
+      msId,
+      msDir,
+      chapters,
+      usedMdFiles,
+      mdStats.map((m) => m.fileName),
+      typeof ms.nextN === 'number' ? ms.nextN : 1
+    );
+    for (const u of unlisted) {
+      const paragraphs = splitParagraphs(u.text);
       chapters.push({
-        id: `${msId}/${padded}`,
+        id: u.id,
         manuscriptId: msId,
-        n,
-        title: titleFromFile,
-        part: 1,
-        words,
+        n: u.n,
+        title: u.title,
+        part: msRaw ? null : 1,
+        words: wordCount(paragraphs),
+        rev: u.rev,
         status: 'drafting',
         lastEdited: msStarted,
         summary: '',
         motifs: [],
         hasFullText: true,
         text: paragraphs,
-        rawText: rawMarkdown,
-        file: m.fileName,
+        rawText: u.text,
+        file: u.file,
       });
     }
 
-    // Preserve manuscript.json chapters array order; undeclared .md files follow in natural order.
+    // Preserve manuscript.json chapters array order; hand-added .md files follow in natural order.
     const totalWords = chapters.reduce((acc, c) => acc + c.words, 0);
     const kind = (typeof ms.kind === 'string' && ms.kind) || 'novel';
 
@@ -2999,6 +3005,7 @@ export class ArchiveIndex extends EventEmitter {
       id: msId,
       title: (typeof ms.title === 'string' && ms.title) || dirName,
       subtitle: typeof ms.subtitle === 'string' ? ms.subtitle : '',
+      ...(typeof ms.byline === 'string' ? { byline: ms.byline } : {}),
       kind,
       status: (typeof ms.status === 'string' && ms.status) || 'drafting',
       started: msStarted,
@@ -3009,6 +3016,8 @@ export class ArchiveIndex extends EventEmitter {
       dayTarget: typeof ms.dayTarget === 'number' && Number.isFinite(ms.dayTarget)
         ? ms.dayTarget
         : null,
+      ...(ms.style !== undefined ? { style: ms.style } : {}),
+      ...(ms.beside !== undefined ? { beside: ms.beside } : {}),
       epigraph: ms.epigraph ?? null,
       premise: typeof ms.premise === 'string' ? ms.premise : '',
       synopsis: Array.isArray(ms.synopsis) ? ms.synopsis : [],
