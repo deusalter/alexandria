@@ -81,7 +81,7 @@ export function fitTitle(strip) {
   const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case';
   for (const size of ['', 'long', 'longer', 'longest']) {
     title.className = 'lib-title ' + size;
-    if (inCase ? book.scrollWidth <= book.clientWidth : Math.round(lines()) <= (size ? 2 : 1)) break;
+    if (inCase ? book.scrollWidth <= book.clientWidth && title.offsetHeight <= strip.clientHeight : Math.round(lines()) <= (size ? 2 : 1)) break;
   }
 }
 
