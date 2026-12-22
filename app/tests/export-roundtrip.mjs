@@ -268,6 +268,32 @@ try {
       assertWordsEqual(`MD zip chapter ${i + 1}`, expectedByChapter[i], actualWords);
     }
   });
+
+  await check('Parts titled "Book of Hours" and "Part of the Sea" keep their Part N prefix and survive DOCX & Markdown round-trips', async () => {
+    const { manuscript: pms } = await createManuscript(tmpDir, { title: 'Unnumbered Parts', kind: 'essay' });
+    await saveManuscriptChapter(tmpDir, pms.id, 1, { title: 'Matins', text: 'First chapter text.' });
+    await saveManuscriptChapter(tmpDir, pms.id, 2, { title: 'Vespers', text: 'Second chapter text.' });
+    const pMetaPath = safeResolve(tmpDir, 'manuscripts', pms.id, 'manuscript.json');
+    const pMeta = JSON.parse(await fs.readFile(pMetaPath, 'utf8'));
+    pMeta.parts = [
+      { n: 1, title: 'Book of Hours' },
+      { n: 2, title: 'Part of the Sea' },
+    ];
+    pMeta.chapters = pMeta.chapters.map((c) => ({ ...c, part: Number(c.n) }));
+    await atomicWriteJson(pMetaPath, pMeta);
+
+    const pDocx = await exportManuscriptDocx(tmpDir, pms.id, { preset: 'essay', includeTitlePage: false });
+    const pDocxIn = await importDraftBuffer(tmpDir, pDocx.buffer, pDocx.filename);
+    assert.equal(pDocxIn.manuscript.parts.length, 2, `DOCX lost unnumbered Book/Part parts: ${JSON.stringify(pDocxIn.manuscript.parts)}`);
+    assert.equal(pDocxIn.chapters.length, 2);
+    assert.deepEqual(pDocxIn.chapters.map((c) => c.part), [1, 2]);
+
+    const pMd = await exportManuscriptMarkdown(tmpDir, pms.id, { layout: 'single' });
+    const pMdIn = await importDraftBuffer(tmpDir, pMd.buffer, pMd.filename);
+    assert.equal(pMdIn.manuscript.parts.length, 2, `MD lost unnumbered Book/Part parts: ${JSON.stringify(pMdIn.manuscript.parts)}`);
+    assert.equal(pMdIn.chapters.length, 2);
+    assert.deepEqual(pMdIn.chapters.map((c) => c.part), [1, 2]);
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }

@@ -387,7 +387,8 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== lastPart) {
       lastPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
-      const partLabel = /^(?:part|book)\b/i.test(rawPartTitle)
+      const hasPartNumber = /^(?:part|book)\s+(?:[ivxlcdm]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s*[:.\-\u2014\u2013]|$)/i.test(rawPartTitle.trim());
+      const partLabel = hasPartNumber
         ? rawPartTitle
         : `Part ${ch.part}: ${rawPartTitle}`;
       sections.push(`## ${partLabel}`);
