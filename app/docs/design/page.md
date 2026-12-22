@@ -31,7 +31,7 @@ Both places are the same page. A leaf with one column of text, your words in the
 - On two pages, a note on the left page stands across the right one. A small number joins it to its words, because a line would cross the text. An agent's words about the right page stand across the left one in the same way.
 - When the window is too narrow for margins, a thing opens under its line instead.
 
-A theme draws at the window's edges. It says how much it needs there with `--rail-l` and `--rail-r`, and the margins keep clear. `ctx.page.seen(el)` tells a theme where a block stands on the open page, or null. These and `--f-sc` go into `THEMES.md` with the code that reads them.
+A theme draws at the window's edges. It says how much it needs there with `--rail-l` and `--rail-r`, and the margins keep clear. What it draws is whole: the bar and the foot do not cut it, a note does not cross it, and it is fainter than the words. It may set your note in another hand; it changes no letter of it. `ctx.page.seen(el)` tells a theme where a block stands on the open page, or null. These and `--f-sc` go into `THEMES.md` with the code that reads them.
 
 ## The Reader
 
