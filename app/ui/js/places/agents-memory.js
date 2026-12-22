@@ -484,6 +484,7 @@ function one(page, c, ctx) {
       'data-agent': c.agent,
       'data-id': c.id,
       'data-status': c.status === 'contested' ? 'contested' : c.reply ? 'kept' : 'new',
+      'data-brief': c.claim.length <= 140 ? '' : null, // in a wide window it can stand large
     });
   const left = side(true),
     rightSide = side(false);

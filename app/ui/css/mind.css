@@ -682,6 +682,16 @@ body.on-path #main > :not(.path, .reader-place) { padding-bottom: var(--path-h, 
 .cm-slip textarea:focus { outline: none; }
 .th-acts .on { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 6px; }
 
+/* In a wide window the claim is the one large thing, and what speaks for it can be read from where you sit. */
+@media (min-width: 1500px) and (min-height: 760px) {
+  .claim { grid-template-columns: minmax(0, 1fr) calc(500 * var(--u)) minmax(0, 1fr); }
+  .claim.unopposed { grid-template-columns: minmax(0, 1fr) calc(600 * var(--u)) minmax(0, .16fr); }
+  .claim[data-brief] .th-say p { font-size: var(--t-6); line-height: 1.22; }
+  .ev-of q, .mind .ev-note { font-size: var(--t-4); line-height: 1.42; max-width: calc(440 * var(--u)); }
+  .ev-of .ev-title { font-size: var(--t-2); }
+  .cm-side .ev { gap: var(--s-6); }
+}
+
 /* ---------- a narrow window ---------- */
 @media (max-width: 859px) {
   /* Passages lie one under the other. */
