@@ -869,6 +869,7 @@ export function buildRealGraph(corpusData, opts = {}) {
   const maxNodes = opts.maxNodes != null ? Math.max(200, opts.maxNodes) : 6000;
   const maxEdges = opts.maxEdges != null ? Math.max(500, opts.maxEdges) : 20000;
   const prevPositions = opts.prevPositions || null;
+  const sampledPerWork = Number.isInteger(opts.sampledPerWork) && opts.sampledPerWork > 0 ? opts.sampledPerWork : null;
   const todayYear = yearFrom(A.meta && A.meta.today, new Date().getFullYear());
 
   const works = Array.isArray(A.works) ? A.works : [];
@@ -947,7 +948,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     return idx;
   }
 
-  function addEdge(srcIdx, tgtIdx, kind, weight, prov, conf, why) {
+  function addEdge(srcIdx, tgtIdx, kind, weight, prov, conf, why, discoveryId = null) {
     if (srcIdx == null || tgtIdx == null || srcIdx === tgtIdx) return;
     if (srcIdx < 0 || tgtIdx < 0 || srcIdx >= nodes.length || tgtIdx >= nodes.length) return;
     const lo = srcIdx < tgtIdx ? srcIdx : tgtIdx;
@@ -967,6 +968,7 @@ export function buildRealGraph(corpusData, opts = {}) {
       confidence: Math.round(Math.max(0, Math.min(1, c)) * 1000) / 1000,
     };
     if (why) edge.why = String(why);
+    if (discoveryId) edge.discovery = String(discoveryId);
     edges.push(edge);
     degree[srcIdx]++;
     degree[tgtIdx]++;
@@ -1068,6 +1070,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
   for (const d of discoveries) {
+    if (d.status === 'dismissed') continue;
     for (const dn of d.nodes || []) if (dn.ref) referencedBlocks[dn.ref] = 1;
   }
 
@@ -1082,6 +1085,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (r) priorityTextIds.add(r.includes(':') ? r.split(':')[0] : r);
   }
   for (const d of discoveries) {
+    if (d.status === 'dismissed') continue;
     for (const dn of d.nodes || []) {
       if (dn.ref) priorityTextIds.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
     }
@@ -1123,6 +1127,7 @@ export function buildRealGraph(corpusData, opts = {}) {
       if (r) humanPriority.add(r.includes(':') ? r.split(':')[0] : r);
     }
     for (const d of discoveries) {
+      if (d.status === 'dismissed') continue;
       for (const dn of d.nodes || []) {
         if (dn.ref) humanPriority.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
       }
@@ -1346,8 +1351,9 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 9. Discoveries
+  // 9. Discoveries (dismissed discoveries do not draw links; every discovery edge carries edge.discovery)
   for (const d of discoveries) {
+    if (d.status === 'dismissed') continue;
     const agProv = normProv(d.agent);
     let ci = clusterForMotifs(d.motifs);
     if (ci === null) {
@@ -1364,23 +1370,24 @@ export function buildRealGraph(corpusData, opts = {}) {
           0.7,
           agProv,
           d.strength != null ? d.strength : 0.7,
-          dn.role || d.thesis || 'Discovery link'
+          dn.role || d.thesis || 'Discovery link',
+          d.id
         );
       }
     }
     const dNodes = (d.nodes || []).map((dn) => (dn.ref && byId[dn.ref] !== undefined ? byId[dn.ref] : null)).filter((x) => x !== null);
     for (let i = 0; i + 1 < dNodes.length; i++) {
-      if (nodes[dNodes[i]].cluster !== nodes[dNodes[i + 1]].cluster) {
-        addEdge(
-          dNodes[i],
-          dNodes[i + 1],
-          'bridges',
-          0.6,
-          agProv,
-          d.strength != null ? d.strength : 0.7,
-          d.thesis || d.title || 'Discovery bridge'
-        );
-      }
+      const crossCluster = nodes[dNodes[i]].cluster !== nodes[dNodes[i + 1]].cluster;
+      addEdge(
+        dNodes[i],
+        dNodes[i + 1],
+        crossCluster ? 'bridges' : 'echoes',
+        0.65,
+        agProv,
+        d.strength != null ? d.strength : 0.7,
+        d.thesis || d.title || 'Discovery link',
+        d.id
+      );
     }
   }
 
@@ -1432,7 +1439,7 @@ export function buildRealGraph(corpusData, opts = {}) {
   // Cap total edges when large (keep human, discovery, and cross-work links first; thin sequential/contains last)
   if (edges.length > maxEdges) {
     const priorityScore = (e) => {
-      if (e.provenance === 'human' || e.kind === 'annotates') return 4;
+      if (e.provenance === 'human' || e.kind === 'annotates' || e.discovery) return 4;
       if (e.kind === 'bridges' || e.kind === 'inferred' || e.kind === 'cites' || e.kind === 'recalls' || e.kind === 'drafts') return 3;
       if (e.kind === 'echoes' && (!e.why || !e.why.startsWith('Sequential chapters'))) return 2;
       if (e.kind === 'contains') return 1;
@@ -1520,12 +1527,17 @@ export function buildRealGraph(corpusData, opts = {}) {
   };
 
   let rule = null;
+  const linkBasis = sampledPerWork
+    ? `shared links (sampled up to ${sampledPerWork} chapters per book), author, and subject`
+    : 'shared links, author, and subject';
   if (groupedBooksCount > 0 && omittedChapters > 0) {
-    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by shared links, author, and subject, named after each group's shared author or best-connected book; ${omittedChapters} unannotated chapters thinned to stay under ${maxNodes.toLocaleString()} nodes.`;
+    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by ${linkBasis}, named after each group's shared author or best-connected book; ${omittedChapters} unannotated chapters thinned to stay under ${maxNodes.toLocaleString()} nodes.`;
   } else if (groupedBooksCount > 0) {
-    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by shared links, author, and subject, named after each group's shared author or best-connected book.`;
+    rule = `${groupedBooksCount} books grouped into ${bookClusterCount} groups by ${linkBasis}, named after each group's shared author or best-connected book.`;
   } else if (omittedChapters > 0) {
-    rule = `${omittedChapters} unannotated chapters thinned to keep the graph under ${maxNodes.toLocaleString()} nodes; all notes, drafts, memories, and discoveries are kept.`;
+    rule = sampledPerWork
+      ? `${omittedChapters} unannotated chapters thinned to keep the graph under ${maxNodes.toLocaleString()} nodes (links sampled up to ${sampledPerWork} chapters per book); all notes, drafts, memories, and discoveries are kept.`
+      : `${omittedChapters} unannotated chapters thinned to keep the graph under ${maxNodes.toLocaleString()} nodes; all notes, drafts, memories, and discoveries are kept.`;
   }
 
   return {
@@ -1695,6 +1707,7 @@ export function buildClientGraphSource(corpusData, opts = {}) {
         provenance: e.provenance, confidence: e.confidence,
       };
       if (e.why) o.why = e.why;
+      if (e.discovery) o.discovery = e.discovery;
       return o;
     });
     var clusters = src.clusters.map(function (c) {
