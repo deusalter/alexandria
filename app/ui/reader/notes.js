@@ -65,8 +65,8 @@ export function makeNotes(o) {
     page.col.querySelectorAll(`mark[data-a~="${CSS.escape(was)}"]`).forEach((x) => { x.dataset.a = x.dataset.a.split(' ').map((y) => y === was ? id : y).join(' '); });
     for (const it of page.items.right) if (it.id === was) { it.id = id; it.el.dataset.a = id; }
   }
-  const drop = (page, m) => { safe.drop(m.id); unsent.delete(m); const it = page.items.right.find((x) => x.id === m.id); if (it) flow().drop(page, it.el); flow().replaceBlock(page, m.block); flow().settle(page); };
-  function discard(page, m) { m.gone = true; page.chapter.marks = page.chapter.marks.filter((x) => x !== m); drop(page, m); }
+  const drop = (page, m) => { safe.drop(m.id); unsent.delete(m); m._words = null; const it = page.items.right.find((x) => x.id === m.id); if (it) flow().drop(page, it.el); flow().replaceBlock(page, m.block); flow().settle(page); };
+  function discard(page, m) { m.gone = true; if (held === m) hide(); page.chapter.marks = page.chapter.marks.filter((x) => x !== m); drop(page, m); }
 
   // What another window or an agent did to the marks on this page: only what differs is set again. A note with words
   // of yours that the archive does not have stays as it is; when the note itself is gone there, it is a new one of yours.
@@ -84,7 +84,7 @@ export function makeNotes(o) {
       if (!n) { discard(page, m); continue; }
       Object.assign(m, { block: n.block, start: n.start, end: n.end, quote: n.quote, kind: n.kind, note: n.note });
       flow().replaceBlock(page, was); if (m.block !== was) flow().replaceBlock(page, m.block);
-      if (it && (!m.note || m.block !== was)) flow().drop(page, it.el); else if (it) { m._words.textContent = m.note; it.anchor = it.find(); }
+      if (it && (!m.note || m.block !== was)) { flow().drop(page, it.el); m._words = null; } else if (it) { m._words.textContent = m.note; it.anchor = it.find(); }
       if (m.note && !page.items.right.some((x) => x.id === m.id)) flow().add(page, 'right', item(page, m));
     }
     for (const n of there) {

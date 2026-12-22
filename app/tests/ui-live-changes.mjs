@@ -129,6 +129,21 @@ try {
     equal(await page.evaluate(() => window.__line.isConnected), true, 'The first line is the same one');
   });
 
+  await check('a note emptied elsewhere can be written again there, and does not come back when its mark is removed', async () => {
+    const { annotation: { id } } = await send('POST', '/api/annotations', { textId: one, block: 7, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Emptied later' });
+    const there = page.locator(`.note[data-a="${id}"]`), marked = page.locator(`.page.reader mark[data-a~="${id}"]`), change = (note, kind) => send('PATCH', '/api/annotations/' + id, { note, kind });
+    await there.waitFor();
+    await change('', 'mark'); await there.waitFor({ state: 'detached' });
+    await change('Written again', 'note'); await there.getByText('Written again').waitFor();
+    await change('', 'mark'); await there.waitFor({ state: 'detached' });
+    await marked.first().click(); await page.waitForSelector('.selbar:not([hidden])');
+    await send('DELETE', '/api/annotations/' + id);
+    await marked.first().waitFor({ state: 'detached' });
+    equal(await page.locator('.page.reader mark[data-a*="draft-"]').count(), 0, 'Marks that came back');
+    equal(await page.evaluate(() => JSON.stringify(localStorage).includes('Emptied later') || JSON.stringify(localStorage).includes('Written again')), false, 'Kept to be written again');
+    equal(await page.locator('.selbar:not([hidden])').count(), 0, 'What stood over the mark');
+  });
+
   await check('words you have selected stay selected until you let them go', async () => {
     await selectSubstringInBlock(page, `.page.reader [data-block^="${one}:"]`, 'clean shingle');
     await elsewhere(() => mark(4));
