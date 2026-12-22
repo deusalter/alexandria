@@ -39,6 +39,13 @@ await t.together([
   () => check('an address of the chapter you began with goes back to it', async () => {
     const p = await t.page(M + '42'); await press(p, ']'); await active(p, 't-moby-dick-43'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-43'); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; }); await active(p, 't-moby-dick-42'); await settle(p); equal(await p.evaluate(() => location.hash), '#reader/t-moby-dick-42');
   }),
+  () => check('an address that names a passage stays while its chapter is on its way and until you read on', async () => {
+    const p = await t.page(M + '5'), asked = '#reader/t-moby-dick-70?at=t-moby-dick-70:3', hash = () => p.evaluate(() => location.hash); let answer; const held = new Promise((r) => { answer = r; });
+    await p.route('**/api/texts/t-moby-dick-70', async (r) => { await held; await r.continue(); }); await p.evaluate((to) => { location.hash = to; }, asked);
+    await p.mouse.move(600, 400); await p.mouse.wheel(0, 300); await p.setViewportSize({ width: 1200, height: 780 }); await p.waitForTimeout(500); equal(await hash(), asked, 'on its way');
+    answer(); await active(p, 't-moby-dick-70'); await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash'); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
+    await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
+  }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
     const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
     await press(p, 'c'); await p.click('.pp-row.chapter >> text=Heads or Tails'); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); equal([(await at(p)).textId, (await at(p)).block], [was.textId, was.block], 'stays'); equal(await p.locator('.way-back').count(), 0, 'nothing to go back to');

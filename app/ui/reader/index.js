@@ -20,7 +20,7 @@ export function mount(host, route, ctx) {
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
   if (!book) { ctx.empty(host); return { destroy() { host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
   const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id, leaf: 'leaf.' + book.work.id, original: 'original.' + book.work.id };
-  let type = fit(store.get('type', {})), at = null, trail = [], dead = false, sheetKept = 0, named = null;
+  let type = fit(store.get('type', {})), at = null, trail = [], dead = false, sheetKept = 0, named = null, asked = null;
 
   // ---- the parts ----
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
@@ -62,7 +62,10 @@ export function mount(host, route, ctx) {
     if (trail.length) place.replaceChildren(h('button', { type: 'button', class: 'way-back', title: 'Alt with the left arrow', onclick: back }, 'Back to ' + (trail.at(-1).textId === trail.at(-1).to ? 'where you were' : book.chapter(trail.at(-1).textId).label || book.chapter(trail.at(-1).textId).title)));
     else place.replaceChildren(...(name ? [h('span', { class: 'read-name' }, name)] : []), h('span', { class: 'read-n' }, where));
     const m = here(); buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(!!m)); ribbon.hidden = !m;
-    keep(); clearTimeout(sheetKept); const address = () => { if (!dead) ctx.replace?.('#reader/' + (named = at.textId), { state: { block: at.block, at: at.at } }); };
+    keep(); clearTimeout(sheetKept);
+    // The address you came by stays while its chapter is on its way; one that names a passage, until you read on.
+    if (asked && (asked.coming || (asked.passage === at.textId && !at.read))) return; asked = null;
+    const address = () => { if (!dead) ctx.replace?.('#reader/' + (named = at.textId), { state: { block: at.block, at: at.at } }); };
     if (named !== at.textId) address(); else sheetKept = setTimeout(address, 250);   // the chapter at once, the words when you rest
   }
   const keep = () => store.set(KEY.place, { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 });   // at once: the window may close
@@ -180,15 +183,16 @@ export function mount(host, route, ctx) {
 
   // ---- opening it ----
   async function show(r, again = () => show(r)) {
-    named = r.arg;   // the address you came by says it already
+    named = r.arg; const mine = asked = { coming: true, passage: null };   // the address you came by says it already
     const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null;
-    if (id && q) { const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q);   // a mark made just now is not in the index yet
+    if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q);   // a mark made just now is not in the index yet
        p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: 0, flash: q }; }
     else if (id && st?.block) p = { textId: id, block: st.block, at: st.at || 0 };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = kept;
     p ||= { textId: id || book.chapters[0].id };
     let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
-    const there = await go(p, again); coming?.remove(); if (!there || dead) return there;
+    const there = await go(p, again); coming?.remove(); if (dead) return there;
+    mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (now) { at = now; tellPlace(); } if (!there) return there;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (b?.kind === 'pdf-page') original.go(b.page); }
     if (p.flash) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
     wake(); return true;

@@ -196,22 +196,38 @@ async function main() {
       assert.ok(agyInv.args.includes('stream-json'));
     });
 
-    await check('Conversations: streaming starts <1s, persists plain JSON thread, and supports follow-ups', async () => {
-      let firstDeltaMs = Infinity;
-      const startedAt = Date.now();
+    await check('Conversations: deltas stream before the turn finishes, persist plain JSON thread, and support follow-ups', async () => {
+      const events = [];
+      const chunks = FIXTURES.replies.answerOnly.chunks;
       const first = await runConversationTurn(archiveDir, {
         agent: 'claude',
         prompt: 'Why does the narrator begin with restlessness?',
         anchor: { textId: 't-sea-log-1', block: '1', quote: 'harbor mist rose at dawn' },
         place: 'reader',
-        runner: makeFixtureRunner('answerOnly'),
-        onDelta: () => {
-          if (firstDeltaMs === Infinity) firstDeltaMs = Date.now() - startedAt;
+        runner: async ({ onDelta }) => {
+          for (let i = 0; i < chunks.length; i++) {
+            events.push(`emit:${i}`);
+            onDelta(chunks[i]);
+            await new Promise((r) => setImmediate(r));
+          }
+          events.push('runner:done');
+        },
+        onDelta: (delta) => {
+          events.push(`delta:${delta}`);
         },
       });
 
-      const deltaLimit = process.env.CI ? 4000 : 2500;
-      assert.ok(firstDeltaMs < deltaLimit, `First delta took ${firstDeltaMs}ms, expected <${deltaLimit}ms`);
+      const firstDeltaIdx = events.findIndex((e) => e.startsWith('delta:'));
+      const secondEmitIdx = events.indexOf('emit:1');
+      const doneIdx = events.indexOf('runner:done');
+      assert.ok(
+        firstDeltaIdx !== -1 && firstDeltaIdx < secondEmitIdx,
+        `Expected first delta before second chunk emitted, got: ${events.join(', ')}`
+      );
+      assert.ok(
+        firstDeltaIdx < doneIdx,
+        `Expected deltas to stream before runner finished, got: ${events.join(', ')}`
+      );
       assert.equal(first.thread.id, 's-01');
       assert.equal(first.thread.turns.length, 2);
       assert.equal(first.thread.turns[0].by, 'you');
@@ -362,6 +378,107 @@ async function main() {
       const stillGood = await getConversation(archiveDir, threadIdCaptured);
       assert.equal(stillGood.turns[1].status, 'done');
       assert.match(stillGood.turns[1].text, /Ishmael/);
+
+      // #30: stream-splitter must preserve single-char whitespace chunks after a closed actions fence.
+      let postFenceOut = '';
+      const sp = createActionStreamSplitter((d) => { postFenceOut += d; });
+      for (const ch of 'Before.\n```alexandria-actions\n{"do":[]}\n```\nAfter words stay spaced.') {
+        sp.push(ch);
+      }
+      const spDone = sp.finish();
+      assert.ok(spDone.prose.includes('After words stay spaced.'), `Expected intact spaces, got: ${spDone.prose}`);
+      assert.ok(postFenceOut.includes('After words stay spaced.'));
+
+      // #30: retrying an older failed turn by retryTurnId re-sends ITS preceding question (not the latest)
+      // and preserves prior partial text if the retry fails before producing output.
+      let seenRetryPrompt = '';
+      const rMulti = await runConversationTurn(archiveDir, {
+        agent: 'claude',
+        prompt: 'First specific question ALPHA?',
+        place: 'reader',
+        runner: async ({ onDelta }) => {
+          onDelta('Partial saved answer.');
+          throw new Error('transient crash');
+        },
+      }).catch((e) => e);
+      const multiId = rMulti.thread.id;
+      const failedTurnId = rMulti.turn.id;
+      await runConversationTurn(archiveDir, {
+        threadId: multiId,
+        agent: 'claude',
+        prompt: 'Later unrelated question BETA?',
+        place: 'reader',
+        runner: async ({ onDelta }) => onDelta('Answer to beta.'),
+      });
+      // Retry that fails immediately must preserve 'Partial saved answer.' instead of wiping it.
+      await runConversationTurn(archiveDir, {
+        threadId: multiId,
+        agent: 'claude',
+        retry: true,
+        retryTurnId: failedTurnId,
+        runner: async ({ prompt }) => {
+          seenRetryPrompt = prompt;
+          throw new Error('still failing');
+        },
+      }).catch(() => {});
+      assert.ok(seenRetryPrompt.includes('First specific question ALPHA?'), 'retryTurnId must re-send its preceding question');
+      assert.ok(!seenRetryPrompt.includes('<reader-prompt>\nLater unrelated question BETA?'), 'retryTurnId must not send a later question as reader-prompt');
+      const afterFailedRetry = await getConversation(archiveDir, multiId);
+      const preserved = afterFailedRetry.turns.find((t) => t.id === failedTurnId);
+      assert.equal(preserved.text, 'Partial saved answer.', 'Failed retry must preserve prior partial text');
+
+      // Retrying without retryTurnId must also re-send the preceding question of the chosen failed turn,
+      // and retrying with a different agent must not attribute the first agent's partial text to the second.
+      let seenNoIdPrompt = '';
+      await runConversationTurn(archiveDir, {
+        threadId: multiId,
+        agent: 'codex',
+        retry: true,
+        runner: async ({ prompt }) => {
+          seenNoIdPrompt = prompt;
+          throw new Error('codex failed immediately');
+        },
+      }).catch(() => {});
+      assert.ok(seenNoIdPrompt.includes('<reader-prompt>\nFirst specific question ALPHA?'), 'Retry without retryTurnId must use preceding question');
+      const afterCrossAgentRetry = await getConversation(archiveDir, multiId);
+      const crossTurn = afterCrossAgentRetry.turns.find((t) => t.id === failedTurnId);
+      assert.equal(crossTurn.by, 'codex');
+      assert.equal(crossTurn.text, '', 'Different-agent retry must not sign first agent partial words as second agent');
+
+      // #30: concurrent Read me for the same agent returns 409 instead of duplicating claims.
+      const { handleAgentMemoryRead } = await import('../server/agents/read-me.mjs');
+      await fs.mkdir(path.join(archiveDir, 'memory', 'notes'), { recursive: true });
+      await fs.writeFile(path.join(archiveDir, 'memory', 'notes', 'readme-check.md'), '# Check\n\nA short reader note for Read me.\n', 'utf8');
+      let releaseReadMe;
+      let markEntered;
+      const readGate = new Promise((resolve) => { releaseReadMe = resolve; });
+      const runnerEntered = new Promise((resolve) => { markEntered = resolve; });
+      const makeMockRes = () => ({
+        status: 200,
+        body: '',
+        writableEnded: false,
+        writeHead(s) { this.status = s; },
+        write(c) { this.body += String(c); },
+        end(c) { if (c) this.body += String(c); this.writableEnded = true; },
+        on() {},
+        off() {},
+      });
+      const res1 = makeMockRes();
+      const res2 = makeMockRes();
+      const firstRead = handleAgentMemoryRead({}, res1, archiveDir, { agent: 'claude' }, {
+        runner: async () => {
+          markEntered();
+          await readGate;
+          return JSON.stringify({ claims: [], reason: 'Nothing new.' });
+        },
+      });
+      await runnerEntered;
+      await handleAgentMemoryRead({}, res2, archiveDir, { agent: 'claude' }, {
+        runner: async () => JSON.stringify({ claims: [], reason: 'Should not run.' }),
+      });
+      assert.equal(res2.status, 409, 'Concurrent Read me for same agent must return 409');
+      releaseReadMe();
+      await firstRead;
 
       // Two simultaneous follow-ups on one thread must reject the second immediately with 409.
       let releaseConcurrent;

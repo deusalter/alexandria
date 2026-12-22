@@ -124,30 +124,59 @@ function scrubExcludedLinksInText(text, links, exclusions, privacyDoc, archiveMa
   return out;
 }
 
-async function scrubLinksInText(archiveDir, rawText, sourcePath, allOutgoing, exclusions, privacyDoc, archiveMap) {
+async function scrubLinksInText(
+  archiveDir,
+  rawText,
+  sourcePath,
+  allOutgoing,
+  exclusions,
+  privacyDoc,
+  archiveMap,
+  lookupCtx = null
+) {
   const str = String(rawText || '');
   if (!str || !str.includes('[')) return str;
   let out = scrubExcludedLinksInText(str, allOutgoing, exclusions, privacyDoc, archiveMap, sourcePath);
   if (!out.includes('[')) return out;
   try {
-    const db = await openNoteIndex(archiveDir);
-    const lookup = buildLookupFromDb(db);
-    // First handle any multi-line wiki-links (e.g. folded YAML `title: >`).
-    if (out.includes('[[') && /[\r\n]/.test(out)) {
-      out = out.replace(/!?\[\[[^\[\]]*[\r\n][^\[\]]*\]\]/g, (rawMatch) => {
-        const singleLine = rawMatch
-          .replace(/\/\r?\n[ \t]*/g, '/')
-          .replace(/\r?\n[ \t]*/g, ' ');
-        const parsedOne = parseMarkdown(singleLine);
-        for (const l of parsedOne.links || []) {
-          const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
-          const enriched = { ...l, resolvedPath: resolved.resolvedPath, candidates: resolved.candidates };
-          if (isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, enriched, sourcePath)) {
-            return '[private note]';
+    let lookup = lookupCtx?.lookup || null;
+    if (!lookup) {
+      const db = await openNoteIndex(archiveDir);
+      lookup = buildLookupFromDb(db);
+      if (lookupCtx) lookupCtx.lookup = lookup;
+    }
+    // First handle any multi-line wiki-links or Markdown links (e.g. folded YAML `title: >`).
+    if (/[\r\n]/.test(out)) {
+      if (out.includes('[[')) {
+        out = out.replace(/!?\[\[[^\[\]]*[\r\n][^\[\]]*\]\]/g, (rawMatch) => {
+          const singleLine = rawMatch
+            .replace(/\/\r?\n[ \t]*/g, '/')
+            .replace(/\r?\n[ \t]*/g, ' ');
+          const parsedOne = parseMarkdown(singleLine);
+          for (const l of parsedOne.links || []) {
+            const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
+            const enriched = { ...l, resolvedPath: resolved.resolvedPath, candidates: resolved.candidates };
+            if (isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, enriched, sourcePath)) {
+              return '[private note]';
+            }
           }
-        }
-        return rawMatch;
-      });
+          return rawMatch;
+        });
+      }
+      if (out.includes('](')) {
+        out = out.replace(/!?\[[^\[\]]*[\r\n][^\[\]]*\]\([^)\r\n]+\)/g, (rawMatch) => {
+          const singleLine = rawMatch.replace(/\r?\n[ \t]*/g, ' ');
+          const parsedOne = parseMarkdown(singleLine);
+          for (const l of parsedOne.links || []) {
+            const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
+            const enriched = { ...l, resolvedPath: resolved.resolvedPath, candidates: resolved.candidates };
+            if (isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, enriched, sourcePath)) {
+              return '[private note]';
+            }
+          }
+          return rawMatch;
+        });
+      }
     }
     const parsed = parseMarkdown(out);
     if (parsed.links && parsed.links.length > 0) {
@@ -167,17 +196,26 @@ async function scrubLinksInText(archiveDir, rawText, sourcePath, allOutgoing, ex
   return out;
 }
 
-async function scrubCanvasContent(archiveDir, rawContent, sourcePath, exclusions, privacyDoc, archiveMap) {
+async function scrubCanvasContent(
+  archiveDir,
+  rawContent,
+  sourcePath,
+  exclusions,
+  privacyDoc,
+  archiveMap,
+  lookupCtx = null
+) {
+  const sharedLookup = lookupCtx || { lookup: null };
   const hasBom = rawContent.startsWith('\uFEFF');
   const clean = hasBom ? rawContent.slice(1) : rawContent;
   let parsed;
   try {
     parsed = JSON.parse(clean);
   } catch {
-    return scrubLinksInText(archiveDir, rawContent, sourcePath, [], exclusions, privacyDoc, archiveMap);
+    return scrubLinksInText(archiveDir, rawContent, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
   }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.nodes)) {
-    return scrubLinksInText(archiveDir, rawContent, sourcePath, [], exclusions, privacyDoc, archiveMap);
+    return scrubLinksInText(archiveDir, rawContent, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
   }
 
   const droppedIds = new Set();
@@ -210,12 +248,16 @@ async function scrubCanvasContent(archiveDir, rawContent, sourcePath, exclusions
       safeNodes.push(node);
       continue;
     }
+    let nextNode = node;
     if (node.type === 'text' && typeof node.text === 'string' && node.text.includes('[')) {
-      const safeText = await scrubLinksInText(archiveDir, node.text, sourcePath, [], exclusions, privacyDoc, archiveMap);
-      safeNodes.push({ ...node, text: safeText });
-      continue;
+      const safeText = await scrubLinksInText(archiveDir, node.text, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
+      nextNode = { ...nextNode, text: safeText };
     }
-    safeNodes.push(node);
+    if (typeof nextNode.label === 'string' && nextNode.label.includes('[')) {
+      const safeLabel = await scrubLinksInText(archiveDir, nextNode.label, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
+      nextNode = { ...nextNode, label: safeLabel };
+    }
+    safeNodes.push(nextNode);
   }
 
   const next = { ...parsed, nodes: safeNodes };
@@ -224,7 +266,7 @@ async function scrubCanvasContent(archiveDir, rawContent, sourcePath, exclusions
     for (const edge of parsed.edges) {
       if (edge && (droppedIds.has(edge.fromNode) || droppedIds.has(edge.toNode))) continue;
       if (edge && typeof edge.label === 'string' && edge.label.includes('[')) {
-        const safeLabel = await scrubLinksInText(archiveDir, edge.label, sourcePath, [], exclusions, privacyDoc, archiveMap);
+        const safeLabel = await scrubLinksInText(archiveDir, edge.label, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
         safeEdges.push({ ...edge, label: safeLabel });
       } else {
         safeEdges.push(edge);
@@ -283,6 +325,7 @@ export async function listAllowedLinkedNotes(
   const allowed = [];
   const excluded = [];
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
+  const lookupCtx = { lookup: null };
 
   for (const n of res.notes || []) {
     if (textOnly && !TEXT_NOTE_KINDS.has(n.kind)) continue;
@@ -299,7 +342,7 @@ export async function listAllowedLinkedNotes(
       let safeTitle = n.title || n.name;
       let safeOpening = n.opening || '';
       if (safeTitle.includes('[') || safeOpening.includes('[') || n.kind === 'canvas') {
-        const full = await readAllowedLinkedNote(archiveDir, n.path, exclusions, archiveMap);
+        const full = await readAllowedLinkedNote(archiveDir, n.path, exclusions, archiveMap, { lookupCtx });
         if (full.excluded) continue;
         if (full.note) {
           safeTitle = full.note.title;
@@ -330,7 +373,7 @@ export async function listAllowedLinkedNotes(
  * BEFORE and AFTER canonical on-disk path resolution, and scrubbing any outgoing links
  * or backlinks that point to excluded notes or excluded folders.
  */
-export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions, archiveMap) {
+export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions, archiveMap, { lookupCtx = null } = {}) {
   if (!(await hasNotesRoot(archiveDir))) {
     return { notFound: true, excluded: null, note: null };
   }
@@ -403,6 +446,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       title: bl.sourceTitle || bl.sourcePath,
     }));
 
+  const sharedLookup = lookupCtx || { lookup: null };
   let safeContent;
   if (loaded.kind === 'canvas') {
     safeContent = await scrubCanvasContent(
@@ -411,38 +455,38 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       loaded.path,
       exclusions,
       privacyDoc,
-      archiveMap
+      archiveMap,
+      sharedLookup
     );
   } else if (loaded.kind === 'markdown') {
-    safeContent = scrubExcludedLinksInText(loaded.content, allOutgoing, exclusions, privacyDoc, archiveMap);
+    safeContent = scrubExcludedLinksInText(loaded.content, allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
+    // Also scrub any wrapped multi-line wiki/Markdown links in the body (parseMarkdown only matches single-line links).
+    if (safeContent.includes('](') && /[\r\n]/.test(safeContent)) {
+      safeContent = await scrubLinksInText(
+        archiveDir,
+        safeContent,
+        loaded.path,
+        allOutgoing,
+        exclusions,
+        privacyDoc,
+        archiveMap,
+        sharedLookup
+      );
+    }
     // Also scrub any wiki or Markdown links inside YAML front matter (strip leading `---` so parseMarkdown scans it).
     const fmMatch = /^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/.exec(safeContent);
     if (fmMatch && fmMatch[2].includes('[')) {
       const inner = fmMatch[2];
-      // Join folded YAML lines inside `[[...]]` or `[...](...)` when scanning, while scrubbing both line-local and folded links.
-      let scrubbedInner = await scrubLinksInText(
+      const scrubbedInner = await scrubLinksInText(
         archiveDir,
         inner,
         loaded.path,
         allOutgoing,
         exclusions,
         privacyDoc,
-        archiveMap
+        archiveMap,
+        sharedLookup
       );
-      if (scrubbedInner.includes('[')) {
-        const collapsed = scrubbedInner.replace(/(\[\[[^\]]*)\r?\n[ \t]+([^\]]*\]\])/g, '$1 $2');
-        if (collapsed !== scrubbedInner) {
-          scrubbedInner = await scrubLinksInText(
-            archiveDir,
-            collapsed,
-            loaded.path,
-            allOutgoing,
-            exclusions,
-            privacyDoc,
-            archiveMap
-          );
-        }
-      }
       safeContent = fmMatch[1] + scrubbedInner + fmMatch[3] + safeContent.slice(fmMatch[0].length);
     }
   } else {
@@ -454,7 +498,8 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       allOutgoing,
       exclusions,
       privacyDoc,
-      archiveMap
+      archiveMap,
+      sharedLookup
     );
   }
 
@@ -469,7 +514,8 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     allOutgoing,
     exclusions,
     privacyDoc,
-    archiveMap
+    archiveMap,
+    sharedLookup
   );
 
   const displayTitle = loaded.folder

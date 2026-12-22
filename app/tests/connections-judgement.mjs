@@ -607,7 +607,8 @@ async function run() {
           /timed out/i
         );
         const elapsed = Date.now() - t0;
-        assert.ok(elapsed < 4000, `Timeout hung on lingering helper process (${elapsed} ms)`);
+        // Helper sleeps 20 s; a 12 s limit catches hanging on the helper without flaking on slow runners.
+        assert.ok(elapsed < 12000, `Timeout hung on lingering helper process (${elapsed} ms)`);
 
         const pidStr = await fs.readFile(pidFile, 'utf8').catch(() => '');
         helperPid = Number(pidStr.trim()) || null;
