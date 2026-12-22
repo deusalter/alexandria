@@ -96,7 +96,7 @@ export function column(P) {
         P.find,
         b('New', () => newNote(P), '', { title: 'New note (N)' }),
       );
-  P.col.append(top, list, h('div', { class: 'nc-foot' }, h('a', { class: 'mbt', href: HOME + '/trash' }, 'Trash')));
+  P.col.append(top, list, h('div', { class: 'nc-foot' }, h('a', { class: 'mbt', href: HOME + '/movein' }, 'Move in'), h('a', { class: 'mbt', href: HOME + '/trash' }, 'Trash')));
   const entry = n =>
     h(
       'a',

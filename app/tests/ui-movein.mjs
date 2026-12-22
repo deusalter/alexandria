@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+// UI test: moving in from Obsidian. A small vault is looked at, its folders are sent where they go, the copy is made,
+// and the vault is untouched. The archive's own routes answer.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+let srv = null,
+  browser = null;
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-vault-'));
+const files = {
+  'Tides/Spring tide.md': 'High water. See [[Neap tide]] and [[Nowhere]].\n',
+  'Tides/Charts/Neap tide.md': 'Low water.\n',
+  'Tides/Charts/Old/Shoals.md': 'A shoal.\n',
+  'Work/Payroll.md': 'Not for here.\n',
+  'Days/2026-03-01.md': 'Rain all day.\n',
+  'Days/2026-03-02.md': 'Sun.\n',
+};
+const look = () =>
+  fs
+    .readdirSync(vault, { recursive: true })
+    .map(f => [f, fs.statSync(path.join(vault, f))])
+    .map(([f, s]) => [f, s.size, s.isFile() ? s.mtimeMs : 0].join())
+    .join('\n');
+
+try {
+  for (const [f, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(vault, f)), { recursive: true });
+    fs.writeFileSync(path.join(vault, f), text);
+  }
+  const before = look();
+  srv = await startRealServer();
+  browser = await launchBrowser();
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`);
+  const start = async () => {
+    await page.fill('.mv-where', vault);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.mv-row');
+  };
+  const row = name => page.locator(`.mv-row[data-path="${name}"]`);
+  const send = async (name, to) => {
+    await row(name).locator('[data-key^=to]').click();
+    await page.click(`.mind-menu >> text="${to}"`);
+  };
+
+  await runner.check('a folder that is not there is said to be missing, and what you typed stays', async () => {
+    await at('human-memory');
+    await page.click('text=Move in');
+    await page.fill('.mv-where', path.join(vault, 'nothing'));
+    await page.click('text=Look inside');
+    await page.waitForSelector('.mv-error');
+    must((await page.inputValue('.mv-where')).endsWith('nothing'), 'the path is gone');
+  });
+
+  await runner.check('the folders are listed with what is in them, and open one inside another', async () => {
+    await start();
+    must((await row('Tides').textContent()).includes('3 notes'), 'the count of a folder holds the ones in it');
+    must((await row('Tides/Charts').count()) === 0, 'it is open already');
+    await row('Tides').locator('button.mv-name').click();
+    must((await row('Tides/Charts').count()) === 1, 'it does not open');
+    must(/^6 notes/.test(await page.textContent('.mv-foot span')), 'every note is counted once');
+    must(/Your days/.test(await row('Days').textContent()), 'dated notes are your days');
+  });
+
+  await runner.check('a choice goes for the folders inside, and Leave out leaves them out', async () => {
+    await send('Work', 'Leave out');
+    await page.waitForSelector('.mv-row.out');
+    must(/^5 notes/.test(await page.textContent('.mv-foot span')), 'still counted');
+    await row('Tides/Charts').locator('text=Private').click();
+    must(/Agents may read/.test(await row('Tides/Charts').textContent()), 'the choice is not kept');
+    must(/Private/.test(await row('Tides').textContent()), 'it went up as well as down');
+    await row('Tides').locator('text=Private').click();
+    await row('Tides').locator('text=Agents may read').click();
+    must(/Private/.test(await row('Tides/Charts').textContent()), 'the folder above does not decide for all of it');
+    must((await page.evaluate(() => document.activeElement.dataset.key)) === 'may|Tides', 'the focus is lost');
+  });
+
+  await runner.check('the copy is made, the notes open, and the vault is as it was', async () => {
+    await page.click('text=Copy them in');
+    await page.waitForSelector('.mv-report');
+    const said = await page.innerText('.mv-report');
+    must(/notes are here/.test(said) && /2 days/.test(said) && /1 link leads nowhere/.test(said), said);
+    await page.click('summary >> text=link leads nowhere');
+    must(/Nowhere/.test(await page.textContent('.mv-report [open] li')), 'the link is not named');
+    must(
+      !(await fetch(`${srv.baseUrl}/api/notes/list?recursive=1&q=Payroll`).then(r => r.json())).notes.length,
+      'what was left out came too',
+    );
+    await page.click('text=Open them');
+    await page.click('.nt-col >> text=Tides');
+    await page.click('.fp-row >> text=Spring tide');
+    await page.waitForSelector('.nt-leaf >> text=High water');
+    must(look() === before, 'the vault was changed');
+  });
+
+  await runner.check('looking again says it is here already, and Esc goes back', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#human-memory/movein`);
+    await page.waitForSelector('.mv-where');
+    must((await page.inputValue('.mv-where')) === vault, 'where it was is forgotten');
+    await start();
+    must(/here already/.test(await row('Tides').textContent()), 'it does not say so');
+    await page.waitForTimeout(740);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.mv-where');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.nt-col');
+  });
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+  fs.rmSync(vault, { recursive: true, force: true });
+}
+process.exit(runner.finish() ? 1 : 0);
