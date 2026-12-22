@@ -11,6 +11,7 @@ import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { mount as openStudio } from '../../studio/index.js';
+import { makeDesk } from '../../desk/index.js';
 import { asset, remember, stuck, unsaved } from './reader.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the caret stays where it was.
@@ -34,6 +35,7 @@ const context = shell => ({
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
+  desk: room => makeDesk({ ...room, A, api, go }),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },

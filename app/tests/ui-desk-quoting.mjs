@@ -1,0 +1,45 @@
+// Quotations in the running app: taken from the book beside the page, followed back to their line, and told apart from
+// the book's words when they no longer are. Every check has its own archive.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fair, fitted, marksIn, unlike } from '../ui/desk/quoting.js';
+import { openStudio, equal, ok } from './helpers/studio.mjs';
+
+const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive', 'books', 'w-phaedrus'), BLOCK = 't-phaedrus-2:358', FIRST = 't-phaedrus-1:58';
+const t = await openStudio(), { check } = t.runner, WORDS = 'this discovery of yours will create forgetfulness';
+async function open(text) {
+  const a = await t.archive({ title: 'On Shelves', kind: 'essay', chapters: [{ n: 1, title: 'On Shelves', text }] }); fs.cpSync(SEED, path.join(a.dir, 'books', 'w-phaedrus'), { recursive: true });
+  const p = t.watch(await (await t.context()).newPage()); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready);
+  return { a, p, file: () => a.files()['01'] };
+}
+const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + text.length; v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, text);
+const within = async (what, name) => { for (let i = 0; i < 200; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+const beside = async (p) => { await p.keyboard.press('Alt+b'); await p.click('.beside-book:has-text("Phaedrus")'); await p.waitForSelector('.desk-beside .book .blk'); };
+// Words chosen in the book beside the page, as the mouse would choose them, and Q.
+const choose = (p, block, from, to) => p.evaluate(async ([block, from, to]) => { const { rangeOf } = await import('/ui/reader/offsets.js'); const b = document.querySelector(`.desk-beside [data-block="${block}"]`), s = getSelection(), i = b._text.indexOf(from), j = b._text.indexOf(to, i) + to.length; b.scrollIntoView({ block: 'center' }); s.removeAllRanges(); s.addRange(rangeOf(b, i, j)); }, [block, from, to]);
+const shown = (p, block) => p.waitForFunction((b) => { const el = document.querySelector(`.desk-beside [data-block="${b}"]`), r = el?.getBoundingClientRect(); return r && r.bottom > 64 && r.top < innerHeight; }, block);
+const marker = (more = '') => `<!-- ax-quote id="q-001" work="w-phaedrus" text="t-phaedrus-2" block="${BLOCK}" start="1425" end="1474"${more} -->`;
+
+const checks = [
+  () => check('leaving words out and adding your own in brackets is fair; another word is not', () => {
+    const book = 'for this discovery of yours will create forgetfulness in the learners\' souls'; equal(['this discovery … will create forgetfulness', '[T]his discovery of yours', 'in the learners’ souls', 'this invention of yours', '…', 'forgetfulness … discovery'].map((x) => fair(x, book)), [true, true, true, false, false, false], 'fair');
+    equal(unlike('This invention of yours,', 'this discovery of yours'), [['this', false], ['discovery', true], ['of yours', false]], 'the word that differs'); equal(unlike('one two', 'one and two or'), [['one', false], ['and', true], ['two', false], ['or', true]], 'words left out'); equal([fitted('This invention,', 'this discovery'), fitted('that one', 'this one.')], ['This discovery,', 'this one.'], 'in your sentence'); equal(marksIn('a ' + marker()).map((m) => [m.from, m.work, m.block]), [[2, 'w-phaedrus', BLOCK]], 'read');
+  }),
+  () => check('a passage goes from the book into the line with its place, and the book is a source', async () => {
+    const { a, p, file } = await open('The king answers.\n\nNext.'); await put(p, 'king answers'); await beside(p); await choose(p, FIRST, 'a preservative', 'old age'); await p.keyboard.press('q');
+    await within(() => file().includes('old age'), 'in the file'); ok(new RegExp(`^The king answers “a preservative against the forgetfulness of old age” \\[@[\\w-]+\\]<!-- ax-quote [^\\n]*block="${FIRST}"[^\\n]*-->\\.\\n\\nNext\\.$`).test(file()), 'the text and nothing else: ' + file()); equal((await a.api('GET', '/api/scholar/sources')).sources?.[0]?.title ?? 'none', 'Phaedrus', 'a source'); await p.waitForSelector('.ed-from'); equal(await p.locator('.ed-from.changed').count(), 0, 'the book’s own words'); equal(await p.locator('.writing-page .margin.right .note').count(), 0, 'not a note to self');
+  }),
+  () => check('one press goes back to the line, and the caret stays in the writing after Esc', async () => {
+    const { p } = await open(`It was said “${WORDS}”${marker()}.`); await p.click('.ed-from'); await shown(p, BLOCK); await p.keyboard.press('Escape'); await within(() => p.evaluate(() => AX.state.page.view.hasFocus), 'back in the writing');
+  }),
+  () => check('words that are not the book’s are shown, with the book’s own; put right only when you say so, and undone', async () => {
+    const text = `It was said “this invention of yours will create forgetfulness”${marker()}.`, { p, file } = await open(text); await p.waitForSelector('.ed-unlike'); equal(await p.locator('.quote-offer:visible').count(), 0, 'quiet until you go there'); await put(p, 'this invention'); await p.waitForSelector('.quote-offer:not([hidden])'); equal(await p.textContent('.quote-book mark'), 'discovery', 'the word'); equal(file(), text, 'nothing changed by itself');
+    await p.click('.quote-offer >> text=Put right'); await within(() => file().includes(WORDS), 'the book’s'); await p.waitForSelector('.ed-unlike', { state: 'detached' }); await p.keyboard.press('Control+z'); await within(() => file() === text, 'yours again');
+  }),
+  () => check('Backspace after a quotation takes what you see, not the mark behind it', async () => {
+    const { p, file } = await open(`He said “${WORDS}”${marker()}`); await p.waitForSelector('.ed-from'); await p.keyboard.press('Control+End'); await p.keyboard.press('Backspace'); await within(() => file().includes(`${WORDS}<!-- ax-quote`), 'the closing mark went: ' + file());
+  }),
+];
+await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
+await t.finish();
