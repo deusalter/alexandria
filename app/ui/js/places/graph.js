@@ -48,7 +48,7 @@ function ensureHost() {
   if (host) return;
   host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil' }, h('span', { class: 'gv-name' })));
   document.body.append(host);
-  addEventListener('resize', () => G.shown && place());
+  addEventListener('resize', () => { if (G.shown) { place(); room(); } });
 }
 function place() {
   const st = document.querySelector('.graph-stage'); if (!st) return;
@@ -114,7 +114,7 @@ export const closeGraphSelection = () => {
   return true;
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest.
-const room = gid => G.post({ type: 'graph.control', op: 'room', right: card ? 24 * 16 : 0, bottom: 64 }, gid);
+const room = gid => G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: 64 }, gid);
 window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type === 'graph.ready') {
@@ -212,6 +212,7 @@ const drawings = () => {
     on: g.id === cur,
     act: () => {
       store.set('graph.' + state.theme, g.id);
+      hand.userSuperseded('layout.arrange', 'graph', { noRender: true }); // your choice comes before an agent's
       redraw({ keepScroll: false });
     },
   }));

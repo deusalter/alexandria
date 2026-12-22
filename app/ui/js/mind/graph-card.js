@@ -1,9 +1,9 @@
 /* What the app writes around a graph: Find, at its foot, and the card of the thing or the link you chose.
    The drawing itself is a page of its own; ui/graphs/hosted.js says what they tell each other. */
-import { A, isChapter, provLabel } from '../archive.js';
+import { A, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
 import { go, hrefFor, openTarget } from '../router.js';
-import { join } from './join.js';
+import { join, readFor } from './join.js';
 
 const THING = {
   work: 'book',
@@ -29,16 +29,19 @@ const TIE = {
   bridges: 'bridges',
 };
 const AGENTS = ['claude', 'codex', 'antigravity'];
+const GUESSED = ['inferred', 'bridges', 'echoes'];
 
 /** Where a thing in the graph opens, if there is anything behind its name. */
 export function addressOf(id) {
   const type = id && A.typeOf(id);
-  if (isChapter(id) || ['block', 'footnote'].includes(type)) return hrefFor(id); // its words may not be here yet
+  if (isChapter(id) || chapterOf(id) || type === 'passage') return hrefFor(id); // its words may not be here yet
   if (!type || !A.get(id)) return null;
   return ['work', 'character'].includes(type) ? openTarget(id) : hrefFor(id);
 }
+/* The colour of the binding it is in. A chapter not read yet goes by an id made from its book's. */
 const cloth = id => {
-  for (let x = A.get(id), hops = 0; x && hops < 4; hops++) {
+  const book = () => A.works.find(w => id.startsWith('t-' + w.id.slice(2) + '-'));
+  for (let x = A.get(id) || book(), hops = 0; x && hops < 4; hops++) {
     if (x.spineColor) return x.spineColor;
     x = A.get(x.workId || x.textId || x.manuscriptId);
   }
@@ -50,24 +53,34 @@ const split = n => {
   return at > 0 && A.typeOf(n.id) !== 'work' ? [n.title.slice(0, at), n.title.slice(at + 3)] : [null, n.title];
 };
 const kindOf = n =>
-  [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), n.year]
-    .filter(Boolean)
-    .join(' · ');
+  [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), n.year].filter(Boolean).join(' · ');
 const above = n => (split(n)[0] ? [split(n)[0], n.year].filter(Boolean).join(' · ') : kindOf(n));
-const said = (why, by) => h('p', { class: AGENTS.includes(by) ? 'voice' : null, 'data-agent': AGENTS.includes(by) ? by : null }, why);
+/* Why two things are tied. An agent's words look like that agent's and carry its name, as in Discoveries. */
+const said = (why, by, kind) =>
+  AGENTS.includes(by)
+    ? [
+        h('div', { class: 'th-say mk-agent' + (GUESSED.includes(kind) ? ' mk-inferred' : ''), 'data-agent': by }, h('p', null, why)),
+        h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': by }, agentName(by))),
+      ]
+    : h('p', null, why);
 
 /** stage: where to stand. tell(message): speaks to the drawing. */
 export function graphCard(stage, tell) {
   const card = h('aside', { class: 'gc even', hidden: true, 'aria-live': 'polite' });
   stage.append(card);
+  new ResizeObserver(() => over && over.settle()).observe(stage);
   let over = null,
     from = null; // the thing you came to a link from: it stands on top
-  const show = (...parts) => {
+  /* parts, and what Enter does next if you are not somewhere else, as in the drawing or in Ask. */
+  const show = (parts, next) => {
+    const here = document.activeElement === document.body || card.contains(document.activeElement);
     if (over) over.remove();
     over = null;
     card.replaceChildren(...parts.filter(Boolean));
     card.hidden = false;
     card.scrollTop = 0;
+    const el = here && card.querySelector(next);
+    if (el) el.focus({ preventScroll: true });
   };
   const open = id => {
     const hash = addressOf(id);
@@ -118,17 +131,22 @@ export function graphCard(stage, tell) {
   }
 
   return {
-    isOpen: () => !card.hidden,
+    /** How much of the drawing it covers, from the right, in pixels. */
+    room() {
+      const s = getComputedStyle(card);
+      return Math.round(parseFloat(s.width) + 2 * parseFloat(s.right)) || 0;
+    },
     close() {
+      const was = !card.hidden || !!over;
       if (over) over.remove();
       over = null;
-      const was = !card.hidden;
       card.hidden = true;
       return was;
     },
     node(n) {
       from = n.id;
-      show(h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', null, split(n)[1]), open(n.id)), tiesOf(n));
+      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', null, split(n)[1]), open(n.id));
+      show([head, tiesOf(n)], '.main');
       card.style.setProperty('--cloth', cloth(n.id) || 'transparent');
     },
     /** A link: both ends, and why. One that is a discovery is shown as Discoveries shows it. */
@@ -136,23 +154,25 @@ export function graphCard(stage, tell) {
       const found = l.discovery && (A.discoveries || []).find(d => d.id === l.discovery);
       card.style.setProperty('--cloth', 'transparent');
       const [top, foot] = l.target.id === from ? [l.target, l.source] : [l.source, l.target];
-      show(
-        end(top),
-        h(
-          'div',
-          { class: 'gc-why', 'data-tie': l.kind, 'data-agent': AGENTS.includes(l.by) ? l.by : null },
-          said(l.why || TIE[l.kind] || l.kind, l.by),
-        ),
-        end(foot),
+      const why = h(
+        'div',
+        { class: 'gc-why', 'data-tie': l.kind, 'data-agent': AGENTS.includes(l.by) ? l.by : null },
+        said(l.why || TIE[l.kind] || l.kind, l.by, l.kind),
       );
+      show([end(top), why, end(foot)], '.gc-why + .gc-end');
       if (!found) return;
-      over = join(found, {
-        below: [h('div', { class: 'th-acts' }, h('a', { class: 'mbt main', href: '#discovery/' + found.id }, 'Open'))],
+      // Its two pages may have to be brought first; meanwhile the card says why.
+      readFor(found.nodes).then(() => {
+        if (!why.isConnected || card.hidden) return;
+        const open = h('a', { class: 'mbt main', href: '#discovery/' + found.id }, 'Open');
+        const here = document.activeElement === document.body || card.contains(document.activeElement);
+        over = join(found, { below: [h('div', { class: 'th-acts' }, open)] });
+        over.classList.add('gc-over');
+        card.hidden = true;
+        stage.append(over);
+        over.settle();
+        if (here) open.focus({ preventScroll: true });
       });
-      over.classList.add('gc-over');
-      card.hidden = true;
-      stage.append(over);
-      over.settle();
     },
   };
 }
@@ -176,6 +196,9 @@ export function graphFind(foot, tell) {
     ask();
     if (!q) list.hidden = true;
   });
+  // Into the drawing: the list goes, what it lit stays lit. Back in the field, the list is there again.
+  box.addEventListener('blur', () => setTimeout(() => (list.hidden ||= document.activeElement.tagName === 'IFRAME')));
+  box.addEventListener('focus', () => (list.hidden = !q || !rows.length));
   const choose = n => {
     list.hidden = true;
     q = box.value = '';
@@ -200,8 +223,15 @@ export function graphFind(foot, tell) {
     }
   });
   list.addEventListener('keydown', e => move(e, [...list.querySelectorAll('button')].indexOf(document.activeElement)));
-  foot.prepend(h('div', { class: 'gfoot-finding' }, list, box));
-  return {
+  const finding = h('div', { class: 'gfoot-finding' }, list, box);
+  // Esc empties a search field without a word to anyone, and the app only leaves the field: here it closes Find.
+  finding.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    find.close();
+  });
+  foot.prepend(finding);
+  const find = {
     focus: () => box.focus(),
     found(m) {
       if (m.text !== q || !q) return;
@@ -234,8 +264,9 @@ export function graphFind(foot, tell) {
         q = '';
         ask();
       }
-      box.blur();
+      document.activeElement.blur();
       return was;
     },
   };
+  return find;
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: inside the app the five graphs behave alike (ui/graphs/hosted.js): choosing, following a link to both of
 // its ends, going back to exactly where you were, letting some stand out, and the keys.
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const GRAPHS = ['planet', 'celestial', 'cloisonne', 'murmuration', 'pixelfield'];
 const PATIENCE = process.env.CI ? 40000 : 20000; // a machine without a graphics card, or a busy one, draws slowly
@@ -16,14 +16,19 @@ let srv = null,
 
 async function open(name) {
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: SLOW ? 'reduce' : 'no-preference' });
+  await authenticateContext(context, srv);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => m.type() === 'error' && console.log('C', m.text()));
+  await page.route(`${srv.baseUrl}/ui/_corpus.js`, async route => {
+    const corpus = await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers });
+    await route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: await corpus.text() });
+  });
   await page.route(`${srv.baseUrl}/ui/_host.html`, route =>
     route.fulfill({
       contentType: 'text/html; charset=utf-8',
-      body: `<!doctype html><body style="margin:0"><script src="/api/corpus.js"></script><script>
+      body: `<!doctype html><body style="margin:0"><script src="/ui/_corpus.js"></script><script>
         const heard = [], G = ALEXANDRIA.makeGraph({ nodes: 5000, seed: 1 }); const graph = () => document.getElementById('g').contentWindow;
         addEventListener('message', e => heard.push(e.data));
         const send = m => graph().postMessage({ type: 'graph.control', ...m }, location.origin);
@@ -187,7 +192,7 @@ try {
   ]) {
     const res = await fetch(`${srv.baseUrl}/api/import`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file },
+      headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': file },
       body: createSampleEpub(book),
     });
     if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
@@ -197,7 +202,7 @@ try {
   // Two at a time: five drawings starting at once keep each other waiting.
   const queue = GRAPHS.filter(n => !only.length || only.includes(n));
   const lane = async () => {
-    for (let name; (name = queue.shift()); ) await runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name));
+    for (let name; (name = queue.shift());) await runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name));
   };
   await Promise.all([lane(), lane()]);
 } finally {
