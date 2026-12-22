@@ -91,7 +91,10 @@ try {
       chapters: [
         {
           title: 'Chapter I',
-          body: 'The soundings along the northern shoal were entered in brown ink while rain drummed against the lantern glass. Every headland kept its old seamark and its second name.',
+          body: [
+            'The soundings along the northern shoal were entered in brown ink while rain drummed against the lantern glass.',
+            'Every headland kept its old seamark and its second name.',
+          ],
         },
       ],
     }),
@@ -269,7 +272,7 @@ try {
     createSampleEpub({
       title: 'Opened From Finder',
       author: 'Henrik Solberg',
-      chapters: [{ title: 'First', body: 'Arrived through macOS open-file.' }],
+      chapters: [{ title: 'First', body: ['Arrived through macOS open-file.'] }],
     })
   );
   execFileSync('open', ['-a', installedApp, finderEpub], { stdio: 'inherit' });
