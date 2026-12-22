@@ -1,0 +1,1020 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { startServer } from '../server/index.mjs';
+import { saveManuscriptChapter } from '../server/writes.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { closeArchiveIndex } from '../server/index-db.mjs';
+import { readPrivacyDoc, evaluateAgentAccess, setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import {
+  dryRunObsidianVault,
+  importObsidianVault,
+  listObsidianReports,
+} from '../server/notes/obsidian.mjs';
+import { spawn } from 'node:child_process';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.stack ? err.stack : String(err);
+    console.log(`FAIL: ${name} — ${msg}`);
+  }
+}
+
+function sha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function assertAccounting(report, label = '') {
+  const sum =
+    report.copied +
+    report.updated +
+    report.unchanged +
+    report.conflicts.length +
+    report.skipped.length +
+    report.excluded +
+    report.errors.length;
+  assert.equal(
+    report.totalDiscovered,
+    sum,
+    `${label}: totalDiscovered (${report.totalDiscovered}) must equal copied(${report.copied}) + updated(${report.updated}) + unchanged(${report.unchanged}) + conflicts(${report.conflicts.length}) + skipped(${report.skipped.length}) + excluded(${report.excluded}) + errors(${report.errors.length}) = ${sum}`
+  );
+}
+
+/**
+ * Snapshot every entry under `rootDir` (paths, types, mtimeMs, size, sha256)
+ * without following symlinks, to prove the vault is strictly untouched.
+ */
+async function snapshotTree(rootDir) {
+  const snap = new Map();
+  async function walk(absDir, relPrefix) {
+    const entries = await fsp.readdir(absDir, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      const abs = path.join(absDir, e.name);
+      const rel = relPrefix ? `${relPrefix}/${e.name}` : e.name;
+      const st = await fsp.lstat(abs);
+      if (st.isSymbolicLink()) {
+        snap.set(rel, { type: 'symlink', mtimeMs: Math.round(st.mtimeMs) });
+      } else if (st.isDirectory()) {
+        snap.set(rel, { type: 'dir', mtimeMs: Math.round(st.mtimeMs) });
+        await walk(abs, rel);
+      } else if (st.isFile()) {
+        const buf = await fsp.readFile(abs);
+        snap.set(rel, {
+          type: 'file',
+          size: st.size,
+          mtimeMs: Math.round(st.mtimeMs),
+          sha256: sha256(buf),
+        });
+      }
+    }
+  }
+  await walk(rootDir, '');
+  return snap;
+}
+
+function buildMinimalEpubBuffer(title = 'Harbor Almanac', author = 'Ada Mariner') {
+  const zip = new AdmZip();
+  zip.addFile('mimetype', Buffer.from('application/epub+zip', 'utf8'));
+  zip.addFile(
+    'META-INF/container.xml',
+    Buffer.from(
+      `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`,
+      'utf8'
+    )
+  );
+  zip.addFile(
+    'OEBPS/content.opf',
+    Buffer.from(
+      `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="uid">urn:uuid:synthetic-harbor-almanac</dc:identifier>
+    <dc:title>${title}</dc:title>
+    <dc:creator>${author}</dc:creator>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="c1"/>
+  </spine>
+</package>`,
+      'utf8'
+    )
+  );
+  zip.addFile(
+    'OEBPS/ch1.xhtml',
+    Buffer.from(
+      `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Chapter 1</title></head>
+<body>
+  <h1>Chapter 1. The Soundings</h1>
+  <p>Tide tables measured along the outer breakwater at low water.</p>
+  <p>Clear lantern bearings recorded every fourth hour.</p>
+</body>
+</html>`,
+      'utf8'
+    )
+  );
+  return zip.toBuffer();
+}
+
+function buildMinimalDocxBuffer(paragraphs) {
+  const zip = new AdmZip();
+  const bodyXml = paragraphs
+    .map((p) => `<w:p><w:r><w:t>${p}</w:t></w:r></w:p>`)
+    .join('');
+  zip.addFile(
+    'word/document.xml',
+    Buffer.from(
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>${bodyXml}</w:body>
+</w:document>`,
+      'utf8'
+    )
+  );
+  return zip.toBuffer();
+}
+
+async function writeFixture(baseDir, relPath, content) {
+  const abs = path.join(baseDir, ...relPath.split('/'));
+  await fsp.mkdir(path.dirname(abs), { recursive: true });
+  await fsp.writeFile(abs, content);
+  return abs;
+}
+
+async function apiJson(baseUrl, method, reqPath, body, headers = {}) {
+  const init = { method, headers: { ...headers } };
+  if (body !== undefined) {
+    init.headers['Content-Type'] = init.headers['Content-Type'] || 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(`${baseUrl}${reqPath}`, init);
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: res.status, headers: res.headers, json, text };
+}
+
+function parseSseEvents(rawText) {
+  const events = [];
+  const blocks = rawText.replace(/\r\n/g, '\n').split('\n\n');
+  for (const block of blocks) {
+    const trimmed = block.trim();
+    if (!trimmed) continue;
+    let event = 'message';
+    const dataLines = [];
+    for (const line of trimmed.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+    }
+    const rawData = dataLines.join('\n');
+    let data = rawData;
+    try { data = JSON.parse(rawData); } catch {}
+    events.push({ event, data });
+  }
+  return events;
+}
+
+async function run() {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-obsidian-test-'));
+  const vaultDir = path.join(tmpRoot, 'synthetic-vault');
+  const outsideDir = path.join(tmpRoot, 'outside-symlink-target');
+  const archiveDir = path.join(tmpRoot, 'archive');
+  const httpArchiveDir = path.join(tmpRoot, 'http-archive');
+
+  let srv = null;
+
+  try {
+    await fsp.mkdir(vaultDir, { recursive: true });
+    await fsp.mkdir(outsideDir, { recursive: true });
+    await fsp.mkdir(archiveDir, { recursive: true });
+    await fsp.mkdir(httpArchiveDir, { recursive: true });
+    await writeFixture(outsideDir, 'secret-outside.md', '# Do Not Follow Symlink\n');
+
+    // ----- Build synthetic Obsidian vault fixture -----
+    // Root file
+    await writeFixture(vaultDir, 'Home.md', '# Vault Home\n\nWelcome to the test vault.\n');
+
+    // Notes folder (regular notes + BOM/CRLF + non-UTF-8 + dataview + canvas + attachment + links)
+    const bomCrlfBuf = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from('# Alpha Note\r\n\r\nLinks to [[Work/Sub/Target]] and [[Missing Ghost Note]].\r\n\r\n```dataview\nTABLE file.mtime FROM #project\n```\r\n', 'utf8'),
+    ]);
+    await writeFixture(vaultDir, 'Work/Alpha.md', bomCrlfBuf);
+
+    // Non-UTF-8 (Latin-1 bytes: caf\xe9 \x93quote\x94)
+    const latin1Buf = Buffer.from([0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x0a, 0x4e, 0x6f, 0x74, 0x65, 0x20, 0x93, 0x6f, 0x6b, 0x94, 0x0a]);
+    await writeFixture(vaultDir, 'Work/LegacyLatin1.md', latin1Buf);
+
+    await writeFixture(vaultDir, 'Work/Board.canvas', JSON.stringify({ nodes: [{ id: '1', type: 'text', text: 'Idea card' }], edges: [] }, null, 2));
+    await writeFixture(vaultDir, 'Work/diagram.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]));
+    await writeFixture(vaultDir, 'Work/Sub/Target.md', '# Target\n\nReferenced cleanly from Alpha.\n');
+    await writeFixture(vaultDir, 'Work/Sub/Plain.txt', 'Simple plain text note in subfolder.\n');
+
+    // Daybook folder (filename date, front-matter date, and mtime fallback)
+    await writeFixture(vaultDir, 'Journal/2026-03-01.md', '# March First\n\nCold rain over the harbor.\n');
+    await writeFixture(
+      vaultDir,
+      'Journal/2026-03-02 Morning Walk.md',
+      '---\ntitle: "Morning Walk"\n---\nWalked past the lighthouse at dawn.\n'
+    );
+    await writeFixture(
+      vaultDir,
+      'Journal/undated-entry.md',
+      '---\ndate: 2026-03-05\ntitle: "Front Matter Dated"\n---\nBody written verbatim with exact spacing.\n'
+    );
+    const mtimeNotePath = await writeFixture(
+      vaultDir,
+      'Journal/mtime-only.md',
+      '# Mtime Fallback\n\nDated from filesystem mtime.\n'
+    );
+    const fixedDate = new Date(2025, 10, 19, 12, 0, 0); // 2025-11-19 local
+    await fsp.utimes(mtimeNotePath, fixedDate, fixedDate);
+
+    // Manuscript folder (3+ numbered chapters out of alphabetical order by title)
+    const ch1Text = '---\norder: 1\n---\n# The Arrival\r\n\r\nFog hung over the slipway.\r\n';
+    const ch2Text = '# The Harbor\n\nBoats rocked in steady swells.\n';
+    const ch3Text = '# The Storm\n\nBarometer fell before noon.\n';
+    await writeFixture(vaultDir, 'Novel/02-harbor.md', ch2Text);
+    await writeFixture(vaultDir, 'Novel/01-arrival.md', ch1Text);
+    await writeFixture(vaultDir, 'Novel/03-storm.md', ch3Text);
+
+    // Sources folder (EPUB, PDF, DOCX, HTML with script, Markdown)
+    await writeFixture(vaultDir, 'Sources/almanac.epub', buildMinimalEpubBuffer('Harbor Almanac', 'Ada Mariner'));
+    await writeFixture(vaultDir, 'Sources/chart.pdf', Buffer.from('%PDF-1.4\n%synthetic pdf bytes\n%%EOF\n', 'utf8'));
+    await writeFixture(vaultDir, 'Sources/memo.docx', buildMinimalDocxBuffer(['Harbor Survey Memo', 'Second paragraph of survey findings.']));
+    await writeFixture(
+      vaultDir,
+      'Sources/article.html',
+      '<!doctype html><html><head><title>Tidal Notes</title><style>body{color:red}</style><script>alert("xss")</script></head><body><h1>Tidal Notes</h1><p>Safe historical paragraph.</p></body></html>'
+    );
+    await writeFixture(vaultDir, 'Sources/reading.md', '---\ntitle: "Coast Pilot"\nauthor: "J. Smith"\n---\n# Coast Pilot\n\nNavigation notes along the coast.\n');
+
+    // Excluded folder with nested subfolder (tests inheritance)
+    await writeFixture(vaultDir, 'DraftsScratch/temp.md', 'Should be excluded.\n');
+    await writeFixture(vaultDir, 'DraftsScratch/Deep/also-excluded.md', 'Also excluded via inheritance.\n');
+
+    // Default skipped entries: dot folders, dot files, executables, scripts, archives, lock/temp files, symlink/junction
+    await writeFixture(vaultDir, '.obsidian/app.json', '{"vimMode":true}');
+    await writeFixture(vaultDir, '.git/HEAD', 'ref: refs/heads/main\n');
+    await writeFixture(vaultDir, '.trash/old.md', 'Trashed note\n');
+    await writeFixture(vaultDir, '.stfolder/marker', '');
+    await writeFixture(vaultDir, '.DS_Store', 'junk');
+    await writeFixture(vaultDir, 'Work/program.exe', Buffer.from([0x4d, 0x5a, 0x90, 0x00]));
+    await writeFixture(vaultDir, 'Work/build.ps1', 'Write-Host "skip"');
+    await writeFixture(vaultDir, 'Work/helper.js', 'console.log("skip");');
+    await writeFixture(vaultDir, 'Work/backup.zip', Buffer.from('PK\x03\x04'));
+    await writeFixture(vaultDir, 'Work/~$Budget.docx', 'lock');
+    await writeFixture(vaultDir, 'Work/scratch.tmp', 'tmp');
+    await writeFixture(vaultDir, 'Work/Thumbs.db', 'thumbs');
+
+    // Create a symlink/junction (junction works without elevated privileges on Windows)
+    const symlinkPath = path.join(vaultDir, 'LinkedOutside');
+    await fsp.symlink(outsideDir, symlinkPath, process.platform === 'win32' ? 'junction' : 'dir');
+
+    // 1. Path validation errors
+    await check('rejects missing, non-directory, or archive-overlapping vault paths with 400', async () => {
+      const missingErr = await dryRunObsidianVault(archiveDir, { vaultPath: path.join(tmpRoot, 'does-not-exist') })
+        .then(() => null, (e) => e);
+      assert.equal(missingErr?.statusCode, 400);
+
+      const fileErr = await dryRunObsidianVault(archiveDir, { vaultPath: path.join(vaultDir, 'Home.md') })
+        .then(() => null, (e) => e);
+      assert.equal(fileErr?.statusCode, 400);
+
+      const sameErr = await dryRunObsidianVault(archiveDir, { vaultPath: archiveDir })
+        .then(() => null, (e) => e);
+      assert.equal(sameErr?.statusCode, 400);
+
+      const insideArch = path.join(archiveDir, 'sub-vault');
+      await fsp.mkdir(insideArch, { recursive: true });
+      const insideErr = await dryRunObsidianVault(archiveDir, { vaultPath: insideArch })
+        .then(() => null, (e) => e);
+      assert.equal(insideErr?.statusCode, 400);
+
+      const parentErr = await dryRunObsidianVault(archiveDir, { vaultPath: tmpRoot })
+        .then(() => null, (e) => e);
+      assert.equal(parentErr?.statusCode, 400);
+    });
+
+    // 2. Dry run + strictly read-only check with an open file descriptor
+    const vaultSnapBefore = await snapshotTree(vaultDir);
+    const openFd = await fsp.open(path.join(vaultDir, 'Work', 'Alpha.md'), 'r+');
+
+    let dry1;
+    await check('dryRunObsidianVault suggests notes/daybook/manuscript/sources, applies skip rules, and counts accurately', async () => {
+      dry1 = await dryRunObsidianVault(archiveDir, { vaultPath: vaultDir });
+      assert.equal(path.resolve(dry1.vaultPath), path.resolve(vaultDir));
+      assert.ok(typeof dry1.ms === 'number' && dry1.ms >= 0);
+
+      const byFolder = new Map(dry1.folders.map((f) => [f.path, f]));
+      assert.equal(byFolder.get('')?.suggest, 'notes');
+      assert.equal(byFolder.get('Work')?.suggest, 'notes');
+      assert.equal(byFolder.get('Journal')?.suggest, 'daybook');
+      assert.equal(byFolder.get('Novel')?.suggest, 'manuscript');
+      assert.equal(byFolder.get('Sources')?.suggest, 'sources');
+
+      // Manuscript chapters detected in numerical order
+      const novel = byFolder.get('Novel');
+      assert.equal(novel.chapters?.length, 3);
+      assert.deepEqual(
+        novel.chapters.map((c) => c.name),
+        ['01-arrival.md', '02-harbor.md', '03-storm.md']
+      );
+
+      // Every folder defaults to allowAgents: false
+      assert.ok(dry1.folders.every((f) => f.allowAgents === false));
+
+      // Every skipped rule triggered
+      const skippedPaths = new Set(dry1.skipped.map((s) => s.path));
+      for (const mustSkip of [
+        '.obsidian', '.git', '.trash', '.stfolder', '.DS_Store',
+        'Work/program.exe', 'Work/build.ps1', 'Work/helper.js',
+        'Work/backup.zip', 'Work/~$Budget.docx', 'Work/scratch.tmp',
+        'Work/Thumbs.db', 'LinkedOutside',
+      ]) {
+        assert.ok(skippedPaths.has(mustSkip), `Expected "${mustSkip}" to be skipped`);
+      }
+      assert.ok(
+        !dry1.folders.some((f) => f.path.includes('LinkedOutside')),
+        'Symlink/junction must never be followed'
+      );
+
+      // Exact counts: 1 (Home) + 6 (Work+Sub) + 4 (Journal) + 3 (Novel) + 5 (Sources) + 2 (DraftsScratch) = 21 files
+      assert.equal(dry1.totals.files, 21);
+      assert.equal(dry1.totals.new, 21);
+      assert.equal(dry1.totals.changed, 0);
+      assert.equal(dry1.totals.same, 0);
+      assert.equal(dry1.totals.conflict, 0);
+      assert.equal(dry1.totals.skipped, 13);
+      assert.equal(dry1.totals.totalDiscovered, 34);
+    });
+
+    // 3. Full import with all 5 actions + privacy defaults & opt-in + open fd on vault file
+    let report1;
+    await check('importObsidianVault handles all 5 actions, preserves bytes verbatim, enforces privacy, and leaves vault untouched', async () => {
+      const progressEvents = [];
+      report1 = await importObsidianVault(archiveDir, {
+        vaultPath: vaultDir,
+        folders: [
+          { path: '', action: 'notes' }, // allowAgents defaults to false
+          { path: 'Work', action: 'notes' }, // allowAgents defaults to false
+          { path: 'Work/Sub', action: 'notes', allowAgents: true }, // explicit opt-in override
+          { path: 'Journal', action: 'daybook' }, // default false
+          { path: 'Novel', action: 'manuscript', title: 'Salt Line' }, // default false
+          { path: 'Sources', action: 'sources' }, // default false
+          { path: 'DraftsScratch', action: 'exclude' }, // excludes DraftsScratch + DraftsScratch/Deep
+        ],
+        onProgress: (p) => progressEvents.push(p),
+      });
+
+      assert.ok(progressEvents.length >= 2, 'Expected progress callbacks');
+      assert.equal(progressEvents[progressEvents.length - 1].done, 21);
+      assert.equal(progressEvents[progressEvents.length - 1].total, 21);
+
+      // Strict accounting
+      assertAccounting(report1, 'initial import');
+      assert.equal(report1.totalDiscovered, 34);
+      assert.equal(report1.copied, 19);
+      assert.equal(report1.updated, 0);
+      assert.equal(report1.unchanged, 0);
+      assert.equal(report1.excluded, 2);
+      assert.equal(report1.skipped.length, 13);
+      assert.equal(report1.conflicts.length, 0);
+      assert.equal(report1.errors.length, 0);
+      assert.equal(report1.daybookEntries, 4);
+      assert.equal(report1.manuscripts.length, 1);
+      assert.equal(report1.sources.length, 5);
+      assert.equal(report1.attachments, 2); // diagram.png + Board.canvas
+      assert.equal(report1.notesImported, 5); // Home.md + Alpha.md + LegacyLatin1.md + Target.md + Plain.txt
+
+      // Byte-for-byte verbatim checks (BOM + CRLF, Latin-1 non-UTF-8, binary PNG)
+      const alphaDest = await fsp.readFile(path.join(archiveDir, 'memory', 'notes', 'Work', 'Alpha.md'));
+      assert.deepEqual(alphaDest, bomCrlfBuf, 'BOM + CRLF note must be byte-for-byte verbatim');
+
+      const latinDest = await fsp.readFile(path.join(archiveDir, 'memory', 'notes', 'Work', 'LegacyLatin1.md'));
+      assert.deepEqual(latinDest, latin1Buf, 'Non-UTF-8 note must be byte-for-byte verbatim');
+
+      const pngDest = await fsp.readFile(path.join(archiveDir, 'memory', 'notes', 'Work', 'diagram.png'));
+      assert.deepEqual(pngDest, await fsp.readFile(path.join(vaultDir, 'Work', 'diagram.png')));
+
+      // Excluded folder & nested subfolder not written
+      await assert.rejects(() => fsp.stat(path.join(archiveDir, 'memory', 'notes', 'DraftsScratch')));
+
+      // Daybook entries in memory/yours/
+      const yoursFiles = (await fsp.readdir(path.join(archiveDir, 'memory', 'yours'))).sort();
+      assert.equal(yoursFiles.length, 4);
+      assert.ok(yoursFiles.some((f) => f.startsWith('2025-11-19-')));
+      assert.ok(yoursFiles.some((f) => f.startsWith('2026-03-01-')));
+      assert.ok(yoursFiles.some((f) => f.startsWith('2026-03-02-morning-walk')));
+      assert.ok(yoursFiles.some((f) => f.startsWith('2026-03-05-')));
+      const walkFile = yoursFiles.find((f) => f.startsWith('2026-03-02-'));
+      const walkContent = await fsp.readFile(path.join(archiveDir, 'memory', 'yours', walkFile), 'utf8');
+      assert.ok(walkContent.includes('Walked past the lighthouse at dawn.\n'), 'Daybook body preserved verbatim');
+
+      // Manuscript created with ordered chapters & verbatim bytes
+      const msId = report1.manuscripts[0].id;
+      const msMeta = JSON.parse(await fsp.readFile(path.join(archiveDir, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
+      assert.equal(msMeta.title, 'Salt Line');
+      assert.equal(msMeta.chapters.length, 3);
+      assert.deepEqual(
+        msMeta.chapters.map((c) => c.n),
+        [1, 2, 3]
+      );
+      const ch1Dest = await fsp.readFile(path.join(archiveDir, 'manuscripts', msId, msMeta.chapters[0].file), 'utf8');
+      assert.equal(ch1Dest, ch1Text, 'Manuscript chapter bytes preserved verbatim (CRLF + front matter)');
+
+      // Sources imported into books/<work-id>/
+      assert.ok(report1.sources.some((s) => s.format === 'epub' && s.title === 'Harbor Almanac'));
+      const htmlSrc = report1.sources.find((s) => s.format === 'html');
+      assert.ok(htmlSrc);
+      const htmlTextJson = JSON.parse(
+        await fsp.readFile(path.join(archiveDir, 'books', htmlSrc.id, 'text', '001.json'), 'utf8')
+      );
+      const joinedHtmlBlocks = htmlTextJson.blocks.map((b) => b.text).join(' ');
+      assert.ok(joinedHtmlBlocks.includes('Safe historical paragraph.'));
+      assert.ok(!joinedHtmlBlocks.includes('alert('), 'HTML scripts must never enter text blocks');
+
+      const docxSrc = report1.sources.find((s) => s.format === 'docx');
+      assert.ok(docxSrc);
+      const docxTextJson = JSON.parse(
+        await fsp.readFile(path.join(archiveDir, 'books', docxSrc.id, 'text', '001.json'), 'utf8')
+      );
+      assert.ok(docxTextJson.blocks.some((b) => b.text.includes('Harbor Survey Memo')));
+
+      const pdfSrc = report1.sources.find((s) => s.format === 'pdf');
+      assert.ok(pdfSrc);
+      const pdfCopy = await fsp.readFile(path.join(archiveDir, 'books', pdfSrc.id, 'source.pdf'));
+      assert.deepEqual(pdfCopy, await fsp.readFile(path.join(vaultDir, 'Sources', 'chart.pdf')));
+
+      // Links & notUnderstood reporting
+      assert.equal(report1.linksKept, 1);
+      assert.ok(
+        report1.unresolved.some((u) => u.path === 'Work/Alpha.md' && u.link.includes('Missing Ghost Note') && u.reason === 'unresolved'),
+        'Expected unresolved link reported'
+      );
+      assert.ok(report1.notUnderstood.some((n) => n.path === 'Work/Alpha.md' && n.kind === 'dataview'));
+      assert.ok(report1.notUnderstood.some((n) => n.path === 'Work/Board.canvas' && n.kind === 'canvas'));
+      assert.ok(report1.notUnderstood.some((n) => n.path === 'Work/LegacyLatin1.md' && n.kind === 'non-utf8'));
+
+      // Agent privacy: default false in privacy/exclusions.json, explicit allowAgents: true opts in
+      const privDoc = await readPrivacyDoc(archiveDir);
+      assert.equal(evaluateAgentAccess(privDoc, 'Home.md').allowed, false, 'Root imported note defaults to allowAgents: false');
+      assert.equal(evaluateAgentAccess(privDoc, 'Work/Alpha.md').allowed, false, 'Work defaults to allowAgents: false');
+      assert.equal(evaluateAgentAccess(privDoc, 'Work/Sub/Target.md').allowed, true, 'Work/Sub explicitly opted in');
+
+      const excludedRefs = new Set(privDoc.items.map((x) => x.ref));
+      assert.ok(excludedRefs.has(msId), 'Manuscript defaults to excluded in privacy/exclusions.json');
+      for (const src of report1.sources) {
+        assert.ok(excludedRefs.has(src.id), `Source ${src.id} defaults to excluded`);
+      }
+      assert.ok(
+        privDoc.items.some((x) => x.ref.startsWith('h-2026-03-01')),
+        'Daybook entries default to excluded in privacy/exclusions.json'
+      );
+
+      // Saved report persisted & readable newest-first
+      const reports = await listObsidianReports(archiveDir);
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0].id, report1.id);
+    });
+
+    // Close open fd and prove vault was 100% read-only!
+    await openFd.close();
+    await check('vault directory and every file are 100% untouched (identical mtimes, sizes, and SHA-256)', async () => {
+      const vaultSnapAfter = await snapshotTree(vaultDir);
+      assert.deepEqual(vaultSnapAfter, vaultSnapBefore);
+    });
+
+    // 4. Incremental re-run: zero changes -> zero copied/updated/duplicates
+    const folderChoices = [
+      { path: '', action: 'notes' },
+      { path: 'Work', action: 'notes' },
+      { path: 'Work/Sub', action: 'notes', allowAgents: true },
+      { path: 'Journal', action: 'daybook' },
+      { path: 'Novel', action: 'manuscript', title: 'Salt Line' },
+      { path: 'Sources', action: 'sources' },
+      { path: 'DraftsScratch', action: 'exclude' },
+    ];
+
+    await check('incremental re-run with no changes produces 0 copied, 0 updated, 0 duplicates', async () => {
+      const drySame = await dryRunObsidianVault(archiveDir, { vaultPath: vaultDir });
+      assert.equal(drySame.totals.same, 19);
+      assert.equal(drySame.totals.new, 2); // the 2 excluded files were never imported
+      assert.equal(drySame.totals.changed, 0);
+      assert.equal(drySame.totals.conflict, 0);
+
+      const report2 = await importObsidianVault(archiveDir, {
+        vaultPath: vaultDir,
+        folders: folderChoices,
+      });
+      assertAccounting(report2, 'unchanged re-run');
+      assert.equal(report2.copied, 0);
+      assert.equal(report2.updated, 0);
+      assert.equal(report2.unchanged, 19);
+      assert.equal(report2.excluded, 2);
+      assert.equal(report2.conflicts.length, 0);
+      assert.equal((await fsp.readdir(path.join(archiveDir, 'memory', 'yours'))).length, 4);
+    });
+
+    // 5. Vault-only edits -> clean incremental update
+    await check('editing vault files updates Alexandria copies cleanly on re-run', async () => {
+      await writeFixture(vaultDir, 'Work/Sub/Target.md', '# Target\n\nUpdated once from Obsidian.\n');
+      await writeFixture(vaultDir, 'Journal/2026-03-01.md', '# March First\n\nRain cleared in the afternoon.\n');
+
+      const dryChanged = await dryRunObsidianVault(archiveDir, { vaultPath: vaultDir });
+      assert.equal(dryChanged.totals.changed, 2);
+      assert.equal(dryChanged.totals.conflict, 0);
+
+      const report3 = await importObsidianVault(archiveDir, {
+        vaultPath: vaultDir,
+        folders: folderChoices,
+      });
+      assertAccounting(report3, 'clean update re-run');
+      assert.equal(report3.copied, 0);
+      assert.equal(report3.updated, 2);
+      assert.equal(report3.unchanged, 17);
+      assert.equal(report3.conflicts.length, 0);
+
+      const updatedTarget = await fsp.readFile(path.join(archiveDir, 'memory', 'notes', 'Work', 'Sub', 'Target.md'), 'utf8');
+      assert.ok(updatedTarget.includes('Updated once from Obsidian.'));
+      assert.equal((await fsp.readdir(path.join(archiveDir, 'memory', 'yours'))).length, 4, 'No duplicate daybook files');
+    });
+
+    // 6. Both-edited conflict safety -> keep both copies, never overwrite Alexandria edits
+    await check('editing BOTH vault and Alexandria files keeps both copies without overwriting Alexandria', async () => {
+      const alexNotePath = path.join(archiveDir, 'memory', 'notes', 'Work', 'Sub', 'Target.md');
+      await fsp.writeFile(alexNotePath, '# Target\n\nEdited carefully in Alexandria.\n', 'utf8');
+      await writeFixture(vaultDir, 'Work/Sub/Target.md', '# Target\n\nDifferent edit made in Obsidian.\n');
+
+      const msId = report1.manuscripts[0].id;
+      const msMeta = JSON.parse(await fsp.readFile(path.join(archiveDir, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
+      const alexCh2Path = path.join(archiveDir, 'manuscripts', msId, msMeta.chapters[1].file);
+      await fsp.writeFile(alexCh2Path, '# The Harbor\n\nAlexandria revision of chapter 2.\n', 'utf8');
+      await writeFixture(vaultDir, 'Novel/02-harbor.md', '# The Harbor\n\nObsidian revision of chapter 2.\n');
+
+      const dryConflict = await dryRunObsidianVault(archiveDir, { vaultPath: vaultDir });
+      assert.equal(dryConflict.totals.conflict, 2);
+
+      const report4 = await importObsidianVault(archiveDir, {
+        vaultPath: vaultDir,
+        folders: folderChoices,
+      });
+      assertAccounting(report4, 'conflict re-run');
+      assert.equal(report4.conflicts.length, 2);
+      assert.equal(report4.updated, 0);
+
+      // Alexandria's files are 100% intact
+      assert.equal(await fsp.readFile(alexNotePath, 'utf8'), '# Target\n\nEdited carefully in Alexandria.\n');
+      assert.equal(await fsp.readFile(alexCh2Path, 'utf8'), '# The Harbor\n\nAlexandria revision of chapter 2.\n');
+
+      // Conflict sibling copies exist beside them with Obsidian's incoming content
+      const noteConflict = report4.conflicts.find((c) => c.path === 'Work/Sub/Target.md');
+      assert.ok(noteConflict && noteConflict.kept.includes('(from Obsidian '));
+      const keptNoteContent = await fsp.readFile(path.join(archiveDir, ...noteConflict.kept.split('/')), 'utf8');
+      assert.equal(keptNoteContent, '# Target\n\nDifferent edit made in Obsidian.\n');
+
+      const chConflict = report4.conflicts.find((c) => c.path === 'Novel/02-harbor.md');
+      assert.ok(chConflict && chConflict.kept.includes('(from Obsidian '));
+      const keptChContent = await fsp.readFile(path.join(archiveDir, ...chConflict.kept.split('/')), 'utf8');
+      assert.equal(keptChContent, '# The Harbor\n\nObsidian revision of chapter 2.\n');
+
+      // Re-running again with no further vault changes produces zero duplicate conflicts
+      const report5 = await importObsidianVault(archiveDir, {
+        vaultPath: vaultDir,
+        folders: folderChoices,
+      });
+      assertAccounting(report5, 'post-conflict unchanged re-run');
+      assert.equal(report5.conflicts.length, 0);
+      assert.equal(report5.copied, 0);
+      assert.equal(report5.updated, 0);
+
+      // A second vault edit while Alexandria still differs creates a numbered conflict sibling (` 2`)
+      await writeFixture(vaultDir, 'Work/Sub/Target.md', '# Target\n\nThird edit made in Obsidian.\n');
+      const report6 = await importObsidianVault(archiveDir, {
+        vaultPath: vaultDir,
+        folders: folderChoices,
+      });
+      assertAccounting(report6, 'second conflict numbered sibling');
+      assert.equal(report6.conflicts.length, 1);
+      assert.ok(report6.conflicts[0].kept.includes(') 2.md'), `Expected numbered sibling, got ${report6.conflicts[0].kept}`);
+      assert.equal(await fsp.readFile(alexNotePath, 'utf8'), '# Target\n\nEdited carefully in Alexandria.\n');
+    });
+
+    // 7. Pre-existing unrelated file conflict & explicit chapterOrder
+    await check('pre-existing unrelated file conflict keeps both, and explicit chapterOrder reorders manuscript chapters', async () => {
+      const preArchive = path.join(tmpRoot, 'pre-archive');
+      await fsp.mkdir(preArchive, { recursive: true });
+      await writeFixture(preArchive, 'memory/notes/Home.md', '# Existing Alexandria Home\n');
+
+      const dryPre = await dryRunObsidianVault(preArchive, { vaultPath: vaultDir });
+      assert.equal(dryPre.totals.conflict, 1);
+
+      const repPre = await importObsidianVault(preArchive, {
+        vaultPath: vaultDir,
+        folders: [
+          { path: '', action: 'notes' },
+          { path: 'Novel', action: 'manuscript', title: 'Custom Order', chapterOrder: ['Novel/03-storm.md', 'Novel/01-arrival.md', 'Novel/02-harbor.md'] },
+          { path: 'Work', action: 'exclude' },
+          { path: 'Journal', action: 'exclude' },
+          { path: 'Sources', action: 'exclude' },
+          { path: 'DraftsScratch', action: 'exclude' },
+        ],
+      });
+      assertAccounting(repPre, 'pre-existing conflict + chapterOrder');
+      assert.equal(repPre.conflicts.length, 1);
+      assert.equal(repPre.conflicts[0].path, 'Home.md');
+      assert.equal(repPre.conflicts[0].reason, 'existing-file-differs');
+      assert.equal(await fsp.readFile(path.join(preArchive, 'memory', 'notes', 'Home.md'), 'utf8'), '# Existing Alexandria Home\n');
+
+      const msId = repPre.manuscripts[0].id;
+      const msMeta = JSON.parse(await fsp.readFile(path.join(preArchive, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
+      assert.deepEqual(
+        msMeta.chapters.map((c) => c.title),
+        ['The Storm', 'The Arrival', 'The Harbor']
+      );
+
+      closeNoteIndex(preArchive);
+      closeArchiveIndex(preArchive);
+    });
+
+    // 8. HTTP routes: dry-run, JSON run, SSE stream run, reports listing, and archive health integration
+    await check('HTTP routes work end-to-end including SSE streaming progress, reports list, and archive health', async () => {
+      srv = await startServer({ archiveDir: httpArchiveDir, port: 0, host: '127.0.0.1' });
+      const base = `http://127.0.0.1:${srv.port}`;
+
+      // 400 on missing vaultPath (both JSON and SSE Accept header)
+      const badDry = await apiJson(base, 'POST', '/api/notes/import/obsidian/dry-run', {});
+      assert.equal(badDry.status, 400);
+      const badSse = await apiJson(
+        base,
+        'POST',
+        '/api/notes/import/obsidian/run?stream=1',
+        { vaultPath: path.join(tmpRoot, 'missing-dir') },
+        { Accept: 'text/event-stream' }
+      );
+      assert.equal(badSse.status, 400);
+
+      // Dry-run endpoint
+      const dryRes = await apiJson(base, 'POST', '/api/notes/import/obsidian/dry-run', { vaultPath: vaultDir });
+      assert.equal(dryRes.status, 200);
+      assert.equal(dryRes.json.totals.files, 21);
+
+      // SSE run endpoint (`Accept: text/event-stream`)
+      const sseRes = await fetch(`${base}/api/notes/import/obsidian/run`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          vaultPath: vaultDir,
+          folders: folderChoices,
+        }),
+      });
+      assert.equal(sseRes.status, 200);
+      assert.match(sseRes.headers.get('content-type') || '', /text\/event-stream/i);
+      const sseText = await sseRes.text();
+      const events = parseSseEvents(sseText);
+
+      const progressEvts = events.filter((e) => e.event === 'progress');
+      const doneEvt = events.find((e) => e.event === 'done');
+      assert.ok(progressEvts.length >= 2, 'Expected SSE progress events');
+      assert.ok(doneEvt && doneEvt.data?.report, 'Expected final SSE done event with report');
+      assertAccounting(doneEvt.data.report, 'SSE import');
+      assert.equal(doneEvt.data.report.copied, 19);
+
+      // JSON run endpoint (re-run -> all unchanged)
+      const jsonRun = await apiJson(base, 'POST', '/api/notes/import/obsidian/run', {
+        vaultPath: vaultDir,
+        folders: folderChoices,
+      });
+      assert.equal(jsonRun.status, 200);
+      assert.equal(jsonRun.json.report.unchanged, 19);
+      assert.equal(jsonRun.json.report.copied, 0);
+
+      // Reports endpoint returns newest first
+      const reportsRes = await apiJson(base, 'GET', '/api/notes/import/obsidian/reports');
+      assert.equal(reportsRes.status, 200);
+      assert.equal(reportsRes.json.reports.length, 2);
+      assert.equal(reportsRes.json.reports[0].id, jsonRun.json.report.id);
+      assert.equal(reportsRes.json.reports[1].id, doneEvt.data.report.id);
+
+      // Notes API immediately reflects imported notes and privacy
+      const alphaRes = await apiJson(base, 'GET', '/api/notes/file?path=' + encodeURIComponent('Work/Alpha.md'));
+      assert.equal(alphaRes.status, 200);
+      assert.equal(alphaRes.json.note.allowAgents, false);
+      const targetRes = await apiJson(base, 'GET', '/api/notes/file?path=' + encodeURIComponent('Work/Sub/Target.md'));
+      assert.equal(targetRes.status, 200);
+      assert.equal(targetRes.json.note.allowAgents, true);
+
+      // Archive health cleanly indexes imported books, manuscripts, and human memories
+      const healthRes = await apiJson(base, 'GET', '/api/health');
+      assert.equal(healthRes.status, 200);
+      assert.equal(healthRes.json.counts.works, 5);
+      assert.equal(healthRes.json.counts.manuscripts, 1);
+      assert.equal(healthRes.json.counts.memory, 4);
+    });
+
+    await check('notes and manuscript chapters with created: front matter are not misclassified as daybook', async () => {
+      const fmVault = path.join(tmpRoot, 'created-fm-vault');
+      const fmArchive = path.join(tmpRoot, 'created-fm-archive');
+      await fsp.mkdir(fmArchive, { recursive: true });
+
+      await writeFixture(fmVault, 'Research/Optics.md', '---\ncreated: 2025-03-14\n---\n# Optics\n\nPrism notes.\n');
+      await writeFixture(fmVault, 'Research/Tides.md', '---\ncreated: 2025-03-15\n---\n# Tides\n\nHarmonic analysis.\n');
+      await writeFixture(fmVault, 'Manuscript/Salt/01-First.md', '---\ncreated: 2025-04-01\n---\n# First\n\nChapter one.\n');
+      await writeFixture(fmVault, 'Manuscript/Salt/02-Second.md', '---\ncreated: 2025-04-02\n---\n# Second\n\nChapter two.\n');
+      await writeFixture(fmVault, 'Manuscript/Salt/03-Third.md', '---\ncreated: 2025-04-03\n---\n# Third\n\nChapter three.\n');
+
+      const dry = await dryRunObsidianVault(fmArchive, { vaultPath: fmVault });
+      const byPath = new Map(dry.folders.map((f) => [f.path, f]));
+      assert.equal(byPath.get('Research')?.suggest, 'notes', 'Research folder with created: front matter must suggest notes');
+      assert.equal(byPath.get('Manuscript/Salt')?.suggest, 'manuscript', 'Numbered chapters with created: front matter must suggest manuscript');
+      assert.equal(byPath.get('Manuscript/Salt')?.chapters?.length, 3);
+    });
+
+    await check('hardening: ..x inside archive refused, EISDIR destination handled as conflict, damaged manifest gives 400, non-UTF-8 reported in dry run', async () => {
+      const hArchive = path.join(tmpRoot, 'hardening-archive');
+      const hVault = path.join(tmpRoot, 'hardening-vault');
+      await fsp.mkdir(hArchive, { recursive: true });
+      await fsp.mkdir(hVault, { recursive: true });
+
+      // 1. `<archive>/..x` must be rejected with 400
+      const dotDotChild = path.join(hArchive, '..x');
+      await fsp.mkdir(dotDotChild, { recursive: true });
+      const dotErr = await dryRunObsidianVault(hArchive, { vaultPath: dotDotChild }).then(() => null, (e) => e);
+      assert.equal(dotErr?.statusCode, 400);
+
+      // 2. Destination directory collision at memory/notes/Home.md/ -> conflict, not EISDIR
+      await writeFixture(hVault, 'Home.md', '# Home\n\nContent.\n');
+      await writeFixture(hVault, 'BadUtf8.md', Buffer.from([0xff, 0xfe, 0x00, 0x01]));
+      await fsp.mkdir(path.join(hArchive, 'memory', 'notes', 'Home.md'), { recursive: true });
+
+      const dry = await dryRunObsidianVault(hArchive, { vaultPath: hVault });
+      const rootFolder = dry.folders.find((f) => f.path === '');
+      assert.equal(rootFolder?.conflict, 1, 'Directory at destination path must classify as conflict');
+      assert.ok(
+        dry.notUnderstood?.some((x) => x.path === 'BadUtf8.md' && x.kind === 'non-utf8'),
+        'Non-UTF-8 markdown file reported in dry run notUnderstood'
+      );
+
+      const rep = await importObsidianVault(hArchive, {
+        vaultPath: hVault,
+        folders: [{ path: '', action: 'notes', allowAgents: false }],
+      });
+      assertAccounting(rep, 'hardening import');
+      assert.equal(rep.conflicts.length, 1);
+      assert.equal(rep.conflicts[0].reason, 'destination-is-directory');
+      assert.ok(rep.conflicts[0].kept.startsWith('memory/notes/Home (from Obsidian '));
+      assert.equal(rep.errors.length, 0);
+
+      // 3. Damaged imports/obsidian.json gives clean 400 plain sentence
+      await writeFixture(hArchive, 'imports/obsidian.json', '{bad json');
+      const dmgErr = await dryRunObsidianVault(hArchive, { vaultPath: hVault }).then(() => null, (e) => e);
+      assert.equal(dmgErr?.statusCode, 400);
+      assert.match(dmgErr?.message || '', /damaged/i);
+
+      closeNoteIndex(hArchive);
+      closeArchiveIndex(hArchive);
+    });
+
+    await check('regression B1-B4: manuscript chapter creation/retitle/collision safety and source metadata preservation', async () => {
+      const mArchive = path.join(tmpRoot, 'b1-b4-archive');
+      const mVault = path.join(tmpRoot, 'b1-b4-vault');
+      await fsp.mkdir(mArchive, { recursive: true });
+      await fsp.mkdir(mVault, { recursive: true });
+
+      // B1 + B2: Novel with 2 chapters
+      await writeFixture(mVault, 'Novel/01 Door.md', '# Door\n\nOriginal door text.\n');
+      await writeFixture(mVault, 'Novel/02 Hall.md', '# Hall\n\nOriginal hall text.\n');
+      await writeFixture(mVault, 'Sources/paper.md', '# Field Paper\n\nInitial source paragraph.\n');
+
+      const choices = [
+        { path: 'Novel', action: 'manuscript' },
+        { path: 'Sources', action: 'sources' },
+      ];
+      const r1 = await importObsidianVault(mArchive, { vaultPath: mVault, folders: choices });
+      const msId = r1.manuscripts[0].id;
+      const srcId = r1.sources[0].id;
+
+      // B1: write chapter 3 in Alexandria
+      await saveManuscriptChapter(mArchive, msId, 3, { title: 'Attic', text: 'Written inside Alexandria Studio.\n' });
+      // B2: retitle and revise chapter 1 in Alexandria Studio
+      await saveManuscriptChapter(mArchive, msId, 1, { title: 'The Red Door', text: 'Revised door prose in Studio.\n' });
+
+      // Re-import with vault unchanged (also tests Later #3: omitting folders reuses saved folderConfigs!)
+      const r2 = await importObsidianVault(mArchive, { vaultPath: mVault });
+      assert.equal(r2.conflicts.length, 0);
+      const msMeta2 = JSON.parse(await fsp.readFile(path.join(mArchive, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
+      assert.equal(msMeta2.chapters.length, 3, 'B1: Alexandria-written chapter 3 must be preserved');
+      assert.ok(msMeta2.chapters.some((c) => c.title === 'Attic'), 'B1: Attic chapter kept in manuscript.json');
+      const ch1Meta2 = msMeta2.chapters.find((c) => c.id === `${msId}/01`);
+      assert.equal(ch1Meta2?.title, 'The Red Door', 'B2: Studio retitle must not revert');
+      assert.equal(ch1Meta2?.file, '01-the-red-door.md', 'B2: Studio renamed file must stay linked');
+      assert.equal(
+        await fsp.readFile(path.join(mArchive, 'manuscripts', msId, '01-the-red-door.md'), 'utf8'),
+        'Revised door prose in Studio.\n'
+      );
+
+      // B2 step 3: now edit 01 Door.md in the vault too -> MUST detect conflict and keep Studio version!
+      await writeFixture(mVault, 'Novel/01 Door.md', '# Door\n\nChanged in Obsidian too.\n');
+      const r3 = await importObsidianVault(mArchive, { vaultPath: mVault, folders: choices });
+      assert.equal(r3.conflicts.length, 1, 'B2: editing vault after Studio retitle must report a conflict');
+      assert.equal(r3.conflicts[0].path, 'Novel/01 Door.md');
+      assert.equal(
+        await fsp.readFile(path.join(mArchive, 'manuscripts', msId, '01-the-red-door.md'), 'utf8'),
+        'Revised door prose in Studio.\n',
+        'B2: Studio version must remain untouched'
+      );
+      const msMeta3 = JSON.parse(await fsp.readFile(path.join(mArchive, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
+      assert.equal(msMeta3.chapters.find((c) => c.id === `${msId}/01`)?.title, 'The Red Door');
+
+      // B3: colliding chapter filename must never overwrite an edited chapter
+      const b3Archive = path.join(tmpRoot, 'b3-archive');
+      const b3Vault = path.join(tmpRoot, 'b3-vault');
+      await fsp.mkdir(b3Archive, { recursive: true });
+      await fsp.mkdir(b3Vault, { recursive: true });
+      await writeFixture(b3Vault, 'Novel/a.md', '---\norder: 1\ntitle: Door\n---\nDoor body.\n');
+      await writeFixture(b3Vault, 'Novel/b.md', '---\norder: 3\ntitle: Interlude\n---\nOld interlude.\n');
+      const b3r1 = await importObsidianVault(b3Archive, { vaultPath: b3Vault, folders: [{ path: 'Novel', action: 'manuscript' }] });
+      const b3MsId = b3r1.manuscripts[0].id;
+      const editedPath = path.join(b3Archive, 'manuscripts', b3MsId, '02-interlude.md');
+      await fsp.writeFile(editedPath, 'Carefully edited Interlude in Alexandria.\n', 'utf8');
+      // Add new chapter ordered at position 2 with same title "Interlude"
+      await writeFixture(b3Vault, 'Novel/c.md', '---\norder: 2\ntitle: Interlude\n---\nBrand new middle interlude.\n');
+      await importObsidianVault(b3Archive, { vaultPath: b3Vault, folders: [{ path: 'Novel', action: 'manuscript' }] });
+      assert.equal(
+        await fsp.readFile(editedPath, 'utf8'),
+        'Carefully edited Interlude in Alexandria.\n',
+        'B3: edited 02-interlude.md must NEVER be overwritten by new chapter'
+      );
+      const b3Meta = JSON.parse(await fsp.readFile(path.join(b3Archive, 'manuscripts', b3MsId, 'manuscript.json'), 'utf8'));
+      const b3Files = new Set(b3Meta.chapters.map((c) => c.file));
+      assert.equal(b3Files.size, 3, 'B3: all 3 chapters must point to distinct files');
+
+      // B4: editing source file preserves user-edited book metadata in meta.json
+      const metaFile = path.join(mArchive, 'books', srcId, 'meta.json');
+      const metaBefore = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
+      metaBefore.note = 'Key archival source';
+      metaBefore.status = 'reading';
+      metaBefore.progress = 0.6;
+      metaBefore.author = 'Dr. Linnea Holm';
+      metaBefore.motifs = ['tide', 'glass'];
+      await fsp.writeFile(metaFile, JSON.stringify(metaBefore, null, 2), 'utf8');
+
+      await writeFixture(mVault, 'Sources/paper.md', '# Field Paper\n\nInitial source paragraph.\n\nAppended second paragraph.\n');
+      const r4 = await importObsidianVault(mArchive, { vaultPath: mVault, folders: choices });
+      assert.equal(r4.updated, 1);
+      const metaAfter = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
+      assert.equal(metaAfter.note, 'Key archival source');
+      assert.equal(metaAfter.status, 'reading');
+      assert.equal(metaAfter.progress, 0.6);
+      assert.equal(metaAfter.author, 'Dr. Linnea Holm');
+      assert.deepEqual(metaAfter.motifs, ['tide', 'glass']);
+
+      closeNoteIndex(mArchive);
+      closeArchiveIndex(mArchive);
+      closeNoteIndex(b3Archive);
+      closeArchiveIndex(b3Archive);
+    });
+
+    await check('regression B5-B6 + Later #2: crash mid-import stays private & avoids duplicates, manual subfolder exclusion survives re-import, root notes keep pre-existing privacy', async () => {
+      // B6 + Later #2: manual subfolder exclusion preserved, pre-existing root note unaffected
+      const pArchive = path.join(tmpRoot, 'b6-archive');
+      const pVault = path.join(tmpRoot, 'b6-vault');
+      await fsp.mkdir(pArchive, { recursive: true });
+      await fsp.mkdir(pVault, { recursive: true });
+      await writeFixture(pArchive, 'memory/notes/ExistingAlexNote.md', '# Already Here\n');
+      await writeFixture(pVault, 'ImportedRoot.md', '# Imported Root\n');
+      await writeFixture(pVault, 'Work/a.md', '# A\n');
+      await writeFixture(pVault, 'Work/Secret/diary.md', '# Secret Diary\n');
+
+      await importObsidianVault(pArchive, {
+        vaultPath: pVault,
+        folders: [{ path: 'Work', action: 'notes', allowAgents: true }],
+      });
+      const priv1 = await readPrivacyDoc(pArchive);
+      assert.equal(evaluateAgentAccess(priv1, 'ImportedRoot.md').allowed, false, 'Imported root note excluded');
+      assert.equal(evaluateAgentAccess(priv1, 'ExistingAlexNote.md').allowed, true, 'Later #2: pre-existing Alexandria root note stays allowed');
+      assert.equal(evaluateAgentAccess(priv1, 'Work/Secret/diary.md').allowed, true);
+
+      // User manually marks Work/Secret as never send
+      await setFolderAgentAccess(pArchive, 'Work/Secret', false);
+      assert.equal(evaluateAgentAccess(await readPrivacyDoc(pArchive), 'Work/Secret/diary.md').allowed, false);
+
+      // Re-run the exact same import -> Work/Secret MUST STAY excluded!
+      await importObsidianVault(pArchive, {
+        vaultPath: pVault,
+        folders: [{ path: 'Work', action: 'notes', allowAgents: true }],
+      });
+      assert.equal(
+        evaluateAgentAccess(await readPrivacyDoc(pArchive), 'Work/Secret/diary.md').allowed,
+        false,
+        'B6: re-import must never remove a manual never-send mark on a subfolder'
+      );
+
+      // B5: simulate killing process mid-import (around 75% of 40 daybook files + 10 notes)
+      const kArchive = path.join(tmpRoot, 'b5-archive');
+      const kVault = path.join(tmpRoot, 'b5-vault');
+      await fsp.mkdir(kArchive, { recursive: true });
+      await fsp.mkdir(kVault, { recursive: true });
+      for (let i = 1; i <= 40; i++) {
+        const dd = String(((i - 1) % 28) + 1).padStart(2, '0');
+        const mm = i <= 28 ? '01' : '02';
+        await writeFixture(kVault, `Daily/2026-${mm}-${dd}-${i}.md`, `# Day ${i}\n\nPrivate daybook entry ${i}.\n`);
+      }
+      for (let i = 1; i <= 10; i++) {
+        await writeFixture(kVault, `Diary/n${i}.md`, `# Diary ${i}\n\nPrivate diary note ${i}.\n`);
+      }
+
+      const workerScript = `
+        import { importObsidianVault } from ${JSON.stringify(new URL('../server/notes/obsidian.mjs', import.meta.url).href)};
+        await importObsidianVault(${JSON.stringify(kArchive)}, {
+          vaultPath: ${JSON.stringify(kVault)},
+          folders: [
+            { path: 'Daily', action: 'daybook', allowAgents: false },
+            { path: 'Diary', action: 'notes', allowAgents: false },
+          ],
+          onProgress: (p) => {
+            if (p.done >= 35) process.exit(137);
+          },
+        });
+      `;
+      await new Promise((resolve) => {
+        const child = spawn(process.execPath, ['--input-type=module', '-e', workerScript], { stdio: 'ignore' });
+        child.on('close', () => resolve());
+      });
+
+      // Immediately after crash: EVERY imported note & daybook entry on disk MUST ALREADY be excluded!
+      const privAfterCrash = await readPrivacyDoc(kArchive);
+      assert.equal(
+        evaluateAgentAccess(privAfterCrash, 'Diary/n1.md').allowed,
+        false,
+        'B5: notes written before crash must already be excluded from agents'
+      );
+      const yoursAfterCrash = await fsp.readdir(path.join(kArchive, 'memory', 'yours'));
+      assert.ok(yoursAfterCrash.length > 0 && yoursAfterCrash.length < 40, `Expected partial daybook write, got ${yoursAfterCrash.length}`);
+      const excludedSetAfterCrash = new Set(privAfterCrash.items.map((x) => x.ref));
+      for (const f of yoursAfterCrash) {
+        const raw = await fsp.readFile(path.join(kArchive, 'memory', 'yours', f), 'utf8');
+        const idMatch = /^id:\s*(.+)$/m.exec(raw);
+        assert.ok(idMatch && excludedSetAfterCrash.has(idMatch[1].trim()), `B5: partial daybook ${f} must already be excluded`);
+      }
+
+      // Now run the import again -> MUST finish cleanly with EXACTLY 40 daybook entries (ZERO duplicates!)
+      const resumeRep = await importObsidianVault(kArchive, {
+        vaultPath: kVault,
+        folders: [
+          { path: 'Daily', action: 'daybook', allowAgents: false },
+          { path: 'Diary', action: 'notes', allowAgents: false },
+        ],
+      });
+      assertAccounting(resumeRep, 'B5 resumed import');
+      const yoursAfterResume = await fsp.readdir(path.join(kArchive, 'memory', 'yours'));
+      assert.equal(yoursAfterResume.length, 40, `B5: expected exactly 40 daybook entries after resume, got ${yoursAfterResume.length}`);
+
+      closeNoteIndex(pArchive);
+      closeArchiveIndex(pArchive);
+      closeNoteIndex(kArchive);
+      closeArchiveIndex(kArchive);
+    });
+  } finally {
+    if (srv) await srv.close().catch(() => {});
+    closeNoteIndex(archiveDir);
+    closeNoteIndex(httpArchiveDir);
+    closeArchiveIndex(archiveDir);
+    closeArchiveIndex(httpArchiveDir);
+    await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+  }
+
+  if (failed > 0) {
+    console.error(`\n${failed} check(s) failed.`);
+    process.exit(1);
+  }
+  console.log('\nAll obsidian-import checks passed.');
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
