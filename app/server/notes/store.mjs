@@ -151,7 +151,8 @@ export function validateRelPath(rawPath, { allowEmpty = false, forWriteTarget = 
       throw httpError(400, `Name "${seg}" cannot contain #, ^, [, or ].`);
     }
   }
-  return segments.join('/');
+  const normalizedSegments = forWriteTarget ? segments.map((s) => s.normalize('NFC')) : segments;
+  return normalizedSegments.join('/');
 }
 
 /**
@@ -202,8 +203,12 @@ async function resolveCanonicalRelPath(rootDir, relPath) {
     }
     let match = entries.find((e) => e === seg);
     if (!match) {
-      const lower = seg.toLowerCase();
-      match = entries.find((e) => e.toLowerCase() === lower);
+      const segNfc = seg.normalize('NFC');
+      match = entries.find((e) => e.normalize('NFC') === segNfc);
+    }
+    if (!match) {
+      const lower = seg.normalize('NFC').toLowerCase();
+      match = entries.find((e) => e.normalize('NFC').toLowerCase() === lower);
     }
     if (!match) return null;
     resolvedSegs.push(match);
@@ -240,9 +245,15 @@ async function canonicalizeExistingSegments(rootDir, relPath, { includeFinal = f
         try {
           const entries = await fsp.readdir(curAbs);
           if (!entries.includes(seg)) {
-            const lower = seg.toLowerCase();
-            const ci = entries.find((e) => e.toLowerCase() === lower);
-            if (ci) match = ci;
+            const segNfc = seg.normalize('NFC');
+            const nfcMatch = entries.find((e) => e.normalize('NFC') === segNfc);
+            if (nfcMatch) {
+              match = nfcMatch;
+            } else {
+              const lower = segNfc.toLowerCase();
+              const ci = entries.find((e) => e.normalize('NFC').toLowerCase() === lower);
+              if (ci) match = ci;
+            }
           }
         } catch {}
         out.push(match);
@@ -1043,6 +1054,13 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   };
 }
 
+/** Another editor may have written just after this did. The sender is told of the version it wrote, never of theirs as
+    its own, or its next save would take their words away without a conflict. */
+function asWritten(note, content, mtimeMs) {
+  const rev = contentRevision(content);
+  return note.rev === rev ? note : { ...note, content, rev, mtimeMs };
+}
+
 /**
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
@@ -1102,9 +1120,10 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 
     markInAppPath(archiveDir, relPath);
     await atomicWriteFile(absPath, content, 'utf8');
+    const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);
-    return getNote(archiveDir, relPath, { alreadyQueued: true });
+    return asWritten(await getNote(archiveDir, relPath, { alreadyQueued: true }), content, writtenMs);
   });
 }
 
@@ -1154,12 +1173,13 @@ export async function saveNote(
 
     const prevDiskMs = Math.round(st.mtimeMs);
     const currentRev = contentRevision(existingBuf);
-    const makeConflict = () => {
+    const makeConflict = (buf = existingBuf, ms = prevDiskMs) => {
+      const there = decodeStrictUtf8(buf);
       const err = httpError(409, 'This note changed on disk since you opened it.');
       err.conflict = true;
-      err.currentRev = currentRev;
-      err.currentContent = existingDecoded.ok ? existingDecoded.text : null;
-      err.diskMtimeMs = prevDiskMs;
+      err.currentRev = contentRevision(buf);
+      err.currentContent = there.ok ? there.text : null;
+      err.diskMtimeMs = ms;
       return err;
     };
 
@@ -1180,10 +1200,25 @@ export async function saveNote(
       trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
 
+    // Writing the words out takes a moment, and another editor may save in it: look once more, right before they take
+    // the place of what is there.
+    const beforeRename = async () => {
+      let now;
+      try {
+        now = await fsp.readFile(absPath);
+      } catch (e) {
+        if (e.code === 'ENOENT') throw httpError(404, 'Note not found.');
+        throw e;
+      }
+      if (contentRevision(now) !== currentRev) {
+        throw makeConflict(now, Math.round((await pathStat(absPath))?.mtimeMs || prevDiskMs));
+      }
+    };
+
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
     try {
-      await atomicWriteFile(absPath, content, 'utf8');
+      await atomicWriteFile(absPath, content, 'utf8', { beforeRename });
     } catch (writeErr) {
       if (trashBackupPath) {
         await fsp.unlink(trashBackupPath).catch(() => {});
@@ -1193,16 +1228,16 @@ export async function saveNote(
 
     // Guarantee mtime advances strictly beyond prevDiskMs so concurrent saves with
     // the same expectedMtimeMs within the same millisecond always detect a conflict.
-    const afterStat = await fsp.stat(absPath);
-    if (Math.round(afterStat.mtimeMs) - prevDiskMs <= 5) {
-      const nextMs = Math.max(Date.now(), prevDiskMs + 20);
-      const nextDate = new Date(nextMs);
+    let writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
+    if (writtenMs - prevDiskMs <= 5) {
+      writtenMs = Math.max(Date.now(), prevDiskMs + 20);
+      const nextDate = new Date(writtenMs);
       await fsp.utimes(absPath, nextDate, nextDate);
     }
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
-    return getNote(archiveDir, normPath, { alreadyQueued: true });
+    return asWritten(await getNote(archiveDir, normPath, { alreadyQueued: true }), content, writtenMs);
   });
 }
 

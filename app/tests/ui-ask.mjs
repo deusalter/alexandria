@@ -151,8 +151,11 @@ try {
       }),
     );
     must(!off.length, `beside a long answer, out of sight: ${off}`);
+    const under = () => page.evaluate(() => getComputedStyle(document.querySelector('#main > :not(.dl-out)')).visibility);
+    must((await under()) === 'hidden', 'the page under it still shows and takes the keyboard');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-out', { state: 'detached' });
+    must((await under()) === 'visible', 'the page is back');
     await slip.waitFor();
   });
 
@@ -162,6 +165,9 @@ try {
     await ask('@claude Where?');
     await page.waitForFunction(() => /second chapter/.test(document.querySelector('.dl-spread .dl-said')?.innerText || ''));
     await rests();
+    // Make sure the server's corpus index holds this earlier turn before the next exchange runs.
+    await lookAgain();
+    await page.evaluate(async () => (await import('/ui/js/archive.js')).refresh());
     await page.keyboard.press('Escape');
     await slip.waitFor();
     must(
@@ -177,10 +183,26 @@ try {
     await page.click('.dl-foot >> text=Open out');
     await page.waitForSelector('.dl-spread .leaf .lf-words');
     must((await page.locator('.lf-words').innerText()).startsWith(quote), 'the leaf does not hold the words');
+    const tied = () =>
+      page.waitForFunction(() => {
+        const at = s => document.querySelector(s)?.getBoundingClientRect(),
+          [dot, words, answer] = ['.dl-spread > .threads circle', '.lf-words > span', '.dl-talk .dl-a:last-of-type'].map(at);
+        return dot && answer && dot.top > words.top - 4 && dot.top < words.bottom + 4 && answer.bottom <= innerHeight;
+      });
+    await tied();
+    await page.setViewportSize({ width: 640, height: 900 }); // the conversation goes under the page, and is not lost
+    await page.waitForFunction(() => {
+      const [leaf, talk] = ['.dl-spread .leaf', '.dl-talk'].map(s => document.querySelector(s).getBoundingClientRect());
+      return leaf.bottom <= talk.top && document.querySelector('.dl-talk .dlg .dl-line');
+    });
+    await tied();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await tied();
     await page.keyboard.press('Escape');
     await slip.waitFor();
   });
 
+  let letCome;
   await runner.check('Esc stops an answer and keeps what had come; trying again asks for that turn', async () => {
     next = {
       text: 'It begins at the harbour, where the first mark was cut into the stone, and it goes on from there to the open sea.',
@@ -197,27 +219,42 @@ try {
     await page.waitForSelector('.dl-failed');
     must(asked.at(-1).retry === true && asked.at(-1).retryTurnId, `retry: ${JSON.stringify(asked.at(-1))}`);
     must((await page.textContent('.dl-failed')) === 'Codex is signed out.', 'the reason is not said');
+    // The archive is slow to be read again: that must not matter when you open it again at once.
+    const slowly = new Promise(done => (letCome = done)), wait = async r => { await slowly; await r.continue().catch(() => {}); };
+    for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.route(url, wait);
     next = { text: 'It goes on.' };
     await page.click('.dl-again button');
     await page.waitForFunction(() => /It goes on/.test(document.querySelector('.dl-said').innerText));
     await rests();
   });
 
-  await runner.check('closed, it stays in the margin in a few words; words not sent are kept; it opens again', async () => {
-    await line.fill('Half a thought');
-    await page.keyboard.press('Escape');
-    const gloss = page.locator('.margin.left .gloss');
-    await gloss.waitFor();
-    must((await slip.count()) === 0 && /It goes on/.test(await gloss.innerText()), 'the gloss');
-    await gloss.locator('button').click();
-    await slip.waitFor();
-    must((await gloss.count()) === 0 && (await wordsOf()).length > 0, 'it did not open where it was');
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
-    await page.keyboard.press('@');
-    must((await line.inputValue()) === 'Half a thought', 'the words you had not sent are gone');
-    await line.fill('');
-    await page.keyboard.press('Escape');
+  await runner.check('closed, it stays in the margin in a few words; words not sent are kept; it opens right the first time even with refresh and full fetch held back', async () => {
+    try {
+      await line.fill('Half a thought');
+      await page.keyboard.press('Escape');
+      const gloss = page.locator('.margin.left .gloss');
+      await gloss.waitFor();
+      must((await slip.count()) === 0 && /It goes on/.test(await gloss.innerText()), 'the gloss');
+      await gloss.locator('button').click();
+      await slip.waitFor();
+      const opened = await page.locator('.margin.left .dl-said').innerText();
+      must(
+        /And then\?/.test(opened) && /It goes on\./.test(opened),
+        `opened with older turns while corpus refresh and /api/conversations/* were held back: ${opened}`,
+      );
+      must((await gloss.count()) === 0 && (await wordsOf()).length > 0, 'it did not open where it was');
+      letCome();
+      for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.unroute(url);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await page.keyboard.press('@');
+      must((await line.inputValue()) === 'Half a thought', 'the words you had not sent are gone');
+      await line.fill('');
+      await page.keyboard.press('Escape');
+    } finally {
+      if (letCome) { letCome(); letCome = null; }
+      for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.unroute(url).catch(() => {});
+    }
   });
 
   await runner.check('a new theme leaves the dialogue open where it was, though the Reader has written its address meanwhile', async () => {
@@ -230,7 +267,8 @@ try {
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
     const back = () => page.evaluate(async () => (await import('/ui/js/ask.js')).askOpen());
     for (let i = 0; i < 100 && !(await back()); i++) await page.waitForTimeout(50);
-    must((await page.locator('.margin.left .dl-said').innerText()) === before, 'it says something else');
+    const after = await page.locator('.margin.left .dl-said').innerText();
+    must(after === before, 'it says something else: ' + JSON.stringify([before, after]));
     must((await page.locator('.asked').count()) === 1, 'the words are marked twice');
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });
@@ -246,6 +284,39 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('.dl-said .dl-fold').length === 2);
     must((await page.locator('.dl-fold').first().innerText()) === 'What is this about?', 'the first question');
     await page.keyboard.press('Escape');
+  });
+
+  await runner.check('reopening while a follow-up is still answering restores it via whole(), and a refused follow-up is not kept', async () => {
+    // 1. A follow-up refused by the server before recording must not linger in A.summons on reopen.
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    slow = 1;
+    await ask('Should not stay.');
+    await page.waitForSelector('.dl-failed');
+    await page.keyboard.press('Escape');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    const afterRefused = await page.locator('.margin.left .dl-said').innerText();
+    must(!/Should not stay/.test(afterRefused), `refused follow-up stayed in reopened thread: ${afterRefused}`);
+
+    // 2. Closing with × while a follow-up is answering, going to Library, and returning restores the live turn and Stop.
+    let finishLive;
+    next = { text: 'Still coming from the server.', after: new Promise(done => (finishLive = done)) };
+    await ask('Wait for this?');
+    await page.waitForSelector('.dl-foot >> text=Stop');
+    await page.click('.dlg .dl-close');
+    await page.waitForSelector('.margin.left .gloss');
+    await page.click('#places a[href="#library"]');
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await page.click('#places a[href="#reader"]');
+    await page.waitForSelector('.margin.left .gloss button');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    await page.waitForFunction(() => /Wait for this\?/.test(document.querySelector('.margin.left .dl-said')?.innerText || ''));
+    await page.waitForSelector('.dl-foot >> text=Stop');
+    finishLive();
+    await page.waitForTimeout(200);
+    await page.click('.dlg .dl-close');
   });
 
   await runner.check('closed before a word had come, the answer still finds its paragraph', async () => {

@@ -10,19 +10,23 @@ import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { drawFurniture } from './page.js';
 import { places } from './places/index.js';
+import { opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
 import { fitScale } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
+import { look } from './versions.js';
 
 // ---------- the bar ----------
 // Whatever a theme's faces do, the bar fits: it is measured as drawn and takes the first step that holds (bar.css).
 function fitHead() {
   const html = document.documentElement, head = document.getElementById('head');
   const last = document.getElementById('to-settings'), room = el => parseFloat(getComputedStyle(el).paddingRight);
+  delete html.dataset.hangs;
   for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1) return; }
+  if (!document.getElementById('stamp').hidden) html.dataset.hangs = '';
 }
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio' }; // screens of a place, marked in the bar as that place
@@ -80,7 +84,7 @@ function render({ restore = null, keepScroll = false } = {}) {
 
 function rememberPlace() {
   const r = state.route;
-  if (r.surface === 'settings') return;
+  if (r.surface === 'settings' || r.surface === 'morning') return; // neither is where you stopped
   if (store.get('lastPlace', null) !== r.hash) store.set('lastPlace', r.hash);
   if (store.get('lastPlaceState', null) !== r.state) store.set('lastPlaceState', r.state);
 }
@@ -145,7 +149,8 @@ export function start() {
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
-  startRouter({ fresh });
+  startRouter({ fresh, first: opensHere() ? '#morning' : null });
   startUnsent();
   goOnAdding();
+  look();
 }

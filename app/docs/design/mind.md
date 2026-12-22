@@ -27,6 +27,7 @@ One drawing carries everything that connects two things: **two open leaves, and 
 - The head of a leaf names book and chapter. Pressing it opens that page in the Reader, at those words. Coming back finds the join as it was.
 - Not every leaf is a book's. A note or a chapter you wrote is in your face and opens in Notes or the Studio; a note has your own colour at its edge where a book has its cloth. An agent's answer is in that agent's face. A link between whole chapters opens each at its beginning with nothing lifted out. Words that are no longer in the archive stand alone on an empty leaf.
 - The thread says how things stand: dotted while it is only a thought, whole once you keep it, broken when you contest it, gone when you dismiss it.
+- In a window under 860 the leaves lie above and below the thought, and the threads run along the margins, never over a line of text.
 
 It is used for a discovery, for the reason behind a link in the Graph, and, opened out, for two agents who disagree (their answers are the leaves, and what divides them stands between). The code is one module, `ui/js/mind/join.js`. Nobody draws a second one.
 
@@ -37,12 +38,12 @@ Something handed to you, one at a time. Not a feed.
 - The place opens on the first one you have not answered. Its title is the largest thing on the screen.
 - It arrives once: the words rise from the page, then the thread runs, then the thought opens on it. Three movements of `--m-3`, one after the other, the first time you see that discovery and never again.
 - Pressing how sure the agent is shows what would make it wrong.
-- *Keep*, *Contest*, *Dismiss*. After any of them the verdict stands in their place with *Undo* until you move on. *Contest* gives you a line to say why. Your line stays with the discovery, and the agent may answer under it.
+- *Keep*, *Contest*, *Dismiss*. After any of them the verdict stands in their place with *Undo* until you move on. *Contest* gives you a line to say why. Your line stays with the discovery, and the agent may answer under it. A long exchange scrolls between the thought and the buttons, and opens at the newest answer.
 - The foot counts what is new, kept, contested and dismissed. A count of nothing is not shown, except for new.
 - **Many:** pressing *3 of 90* opens the index. It is set like a concordance: the words of one book run up to the title from the left, the words of the other run on from it to the right. Kept, contested and dismissed open as an index.
 - **One:** no arrows and no *1 of 1*.
 - **Nothing new**, though some are kept or dismissed: those words, and *Look now*.
-- **None at all:** two leaves with your books on them. Choose one on each side, or *Any book*, and *Look between them*. With fewer than two books: the name of the place, and *Add two books*.
+- **Choosing where to look**, which is also what you see when there is nothing at all: your books in two piles, spines towards you, each as thick and in the cloth it has on the shelf, with your folders as sheets on top. The one you choose slides out, and a thread ties it to *Look between them*. A side can be left at *Anything*. The first letters of a name go straight to it. With fewer than two books: the name of the place, and *Add two books*.
 - While an agent looks, the pages it is reading lie open on the leaves. It can be stopped. If it finds nothing it says so in one sentence.
 - Looking is off until you turn it on: *Off*, *When you ask*, *A few a day*. When the day's limit is reached, *Look now* gives way to *No more today*.
 
@@ -69,7 +70,7 @@ What each agent takes you to be. A reading of you, not a record, and it must nev
 - **The surer, the larger.** *Sure* is `--t-5`, *fairly sure* is `--t-4`, *a guess* is `--t-3` with a dotted line under it, as a thread that is only a thought is dotted. In a window under 1200 the first two are one step smaller; *fairly sure* and *a guess* are then the same size, and the dotted line and the word tell them apart. This is the one place that uses neighbouring steps for rank: it is a scale, not two ranks, and with the buttons it is all four steps a screen may have.
 - Your correction stands directly under the claim, in your face and `--ground-ink`, and stays there. The claim is not deleted for being contested.
 - **None:** the agent's name and *Read me*. **Many:** the surest first. After twenty, the rest are one line, *14 more*, which opens.
-- Opening a claim shows what speaks for it on the left and against it on the right, with threads, and how sure the agent has been over time.
+- Opening a claim shows what speaks for it on the left and against it on the right, with threads, and how sure the agent has been over time. In a wide window a short claim is set as large as a title.
 - *That is right*, *Not so*, *Forget it*. *Not so* opens one line under the claim to say what is so instead. *Forget it* takes it from the agent's memory and says so once, with *Undo*.
 
 ## Asking
@@ -80,7 +81,7 @@ A question is asked beside the thing it is about, and the answer comes back ther
 - It is set as a dialogue in print: names run in, no bubbles, no portraits, no times.
 - As it grows, all but the last exchange fold to one line each. Pressing a line opens it. The line to write on is always at the end.
 - *Ask Codex too* puts the same question to a second agent, which does not see the first answer. If they differ, what divides them stands under both answers. Opened out, the two answers become the leaves of a join.
-- *Open out* gives the dialogue the left leaf and what it is about the right.
+- *Open out* sets the dialogue beside the page it is about. The last answer begins level with the words, tied to them by a thread, and grows downwards, so nothing you are reading moves.
 - An answer appears as it is written. It can always be stopped, and what had arrived is kept.
 
 ## The hand
@@ -98,10 +99,10 @@ Five things people will ask for more than once:
 | Ask | Verb | What you get |
 | --- | --- | --- |
 | "Put what they each say about grief side by side" | `passages.gather` | Up to six passages on one spread, each with its cloth and its place, with a line under each from the agent |
-| "Follow this idea through my books" | `thread.follow` | A path of real pages in order. The next stop is always one key away, and `Esc` returns you to where you left |
+| "Follow this idea through my books" | `thread.follow` | A path of real pages in order, along one line at the foot, whole as far as you have come. The next stop is always one key away, and `Esc` returns you to where you left |
 | "Just show me the argument" | `page.fold` | The chapter with all but the paragraphs that carry it folded to thin lines. Pressing a line opens it |
 | "Shelve these by what they are about" | `library.group` | The Library in named groups |
-| "Lay out what I need for chapter three" | `desk.set` | The draft, and beside it the notes and passages it needs |
+| "Lay out what I need for chapter three" | `desk.set` | The draft, and beside it a pile of leaves: the notes and passages it needs. One is open; of the others you see the book and the first line. A leaf's head opens its book beside the draft, at the words, in place of the pile; *Quote* sets the words into the draft with their source |
 
 An agent that cannot do what was asked says so in one sentence and changes nothing.
 

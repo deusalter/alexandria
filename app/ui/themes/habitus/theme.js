@@ -364,41 +364,6 @@ function drawColony(ms) {
   return D;
 }
 
-/* ---------- 6. Foraminifer: your memory entries ---------- */
-function drawForam(m) {
-  const D = new Drawing(), seed = hash(m.id || 'mem');
-  const COIL = { journal: 'spiral', 'reading-log': 'spiral', letter: 'uniserial', 'letter-received': 'uniserial', email: 'uniserial', 'email-received': 'uniserial', postcard: 'uniserial', list: 'biserial', conversation: 'biserial', messages: 'biserial', dream: 'cluster', fragment: 'spiral', 'voice-note': 'flask', photo: 'orb' };
-  const coil = COIL[m.kind] || 'spiral';
-  const count = clamp(m.turns ? m.turns.length : (m.text ? m.text.length : 4), 2, 10);
-  const cells = [];
-  if (coil === 'uniserial') {
-    let y = 0, r = 4.2;
-    for (let i = 0; i < count; i++) { cells.push({ x: Math.sin(i * 0.7) * 1.5, y, r, blue: !!(m.turns && m.turns[i] && ['claude', 'codex', 'antigravity'].includes(m.turns[i].who)) }); y += r * 1.55; r *= 1.1; }
-  } else if (coil === 'biserial') {
-    let y = 0, r = 4.2;
-    for (let i = 0; i < count; i++) { cells.push({ x: (i % 2 ? 1 : -1) * r * 0.65, y, r, blue: !!(m.turns && m.turns[i] && ['claude', 'codex', 'antigravity'].includes(m.turns[i].who)) }); y += r * 0.95; r *= 1.07; }
-  } else if (coil === 'orb') {
-    cells.push({ x: 0, y: 0, r: 16, spines: 16 });
-  } else {
-    let d = 5.5;
-    for (let i = 0; i < count; i++) { const a = -2.1 + i * 0.95; cells.push({ x: Math.cos(a) * d, y: Math.sin(a) * d, r: d * 0.56 }); d *= 1.18; }
-  }
-  cells.forEach((c, idx) => {
-    D.circle('mg', c.x, c.y, c.r);
-    D.circle(c.blue ? 'mkb' : 'mk', c.x, c.y, c.r);
-    if (c.r > 6) {
-      const rr = rng(seed + idx * 19);
-      for (let k = 0; k < 6; k++) { const a = (k / 6) * TAU + rr(); D.circle('mh', c.x + Math.cos(a) * c.r * 0.52, c.y + Math.sin(a) * c.r * 0.52, 1.3); }
-    }
-    if (c.spines) for (let j = 0; j < c.spines; j++) { const a = (j / c.spines) * TAU; D.line('mh', Math.cos(a) * c.r, Math.sin(a) * c.r, Math.cos(a) * (c.r + 10), Math.sin(a) * (c.r + 10)); }
-  });
-  if (cells.length) {
-    const last = cells[cells.length - 1];
-    D.circle('mt', last.x, last.y, last.r * 0.34);
-  }
-  return D;
-}
-
 /* ---------- Corpus -> specimen SVG cache ---------- */
 const RAD = ['novel', 'travel', 'history of science', 'letters'];
 const NAS = ['essays', 'philosophy', 'theology', 'criticism'];
@@ -463,37 +428,6 @@ function colonySVG(ms, size) {
   return out;
 }
 
-function agentItemSVG(aid, item, size) {
-  const key = 'am:' + aid + ':' + (item ? item.id : 'self') + ':' + size;
-  if (svgCache.has(key)) return svgCache.get(key);
-  let D;
-  if (!item || item.kind === 'self') {
-    if (aid === 'claude') D = drawPennate({ striae: 16, L: 34, W: 7.5, shape: 'navicula' });
-    else if (aid === 'codex') D = drawCentric({ n: 8, R: 26, processes: 6 });
-    else D = drawRadiolarian({ n: 4, shells: 1, R: 18, spineLen: 16, rings: 2, seed: 11 });
-  } else if (item.kind === 'hypothesis') {
-    const ev = item.evidence || [];
-    const spines = ev.map(e => ({ len: 14 + Math.min(10, Math.round((e.note || '').length / 30)), broken: e.weight < 0 }));
-    while (spines.length < 3) spines.push({ len: 14, dotted: true });
-    const conf = item.history && item.history.length ? item.history[item.history.length - 1].confidence : (item.confidence || 0.5);
-    D = drawRadiolarian({
-      n: spines.length, spines, shells: clamp((item.history || []).length, 1, 4),
-      complete: clamp(conf, 0.08, 1), blueTissue: true, tissue: 0.35,
-      pin: item.status === 'rejected-by-human', broken: item.status === 'abandoned',
-      humanMark: item.status === 'confirmed-by-human', R: 24, rings: 3, seed: hash(item.id),
-    });
-  } else if (item.kind === 'interpretation') {
-    D = drawPennate({ striae: 18, L: 36, W: 8, complete: item.confidence || 0.7 });
-  } else if (item.kind === 'research') {
-    D = drawNassellarian({ segs: clamp((item.findings || []).length, 2, 5), n: clamp((item.sources || []).length, 3, 7), horn: 14, feet: 12 });
-  } else {
-    D = drawCentric({ n: clamp(((item.revisions || []).length + 2) * 2, 6, 12), R: 25, processes: (item.revisions || []).length });
-  }
-  const out = D.svg(size);
-  svgCache.set(key, out);
-  return out;
-}
-
 /* Deterministic cut-paper edge polygon per slip (from 02-tafel/js/slips.js) */
 function cutOf(agent, key) {
   let h = hash(String(key || agent));
@@ -545,7 +479,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 16, high: 47, leading: 1.18, lines: 2 }),
         draw(w, b, { u, size: sizeOf, name }) {
           const mine = kit.A.manuscripts.find(m => m.id === w.id), size = Math.round(b.w * .7);
-          const body = h('span', { class: 'hb-body', style: { height: b.w * .78 + 'px' } }); if (!w.offered) body.innerHTML = mine ? colonySVG(mine, size) : workSVG(w, today, size);
+          const body = h('span', { class: 'hb-body', 'data-picture': true, style: { height: b.w * .78 + 'px' } }); if (!w.offered) body.innerHTML = mine ? colonySVG(mine, size) : workSVG(w, today, size);
           return [body, h('span', { class: 'hb-title', style: { fontSize: sizeOf(w) + 'px' } }, name(w)), h('span', { class: 'hb-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
         },
       });
@@ -658,52 +592,9 @@ kit.registerTheme({
   decorate(main, ctx) {
     // Unique deterministic cut-paper silhouette per agent slip
     main.querySelectorAll('.mk-agent[data-agent]').forEach((el, idx) => {
-      if (el.classList.contains('am-badge')) return;
       const aid = el.dataset.agent;
       const key = (el.textContent || '').slice(0, 48) + '#' + idx;
       el.style.setProperty('--hb-cut', cutOf(aid, key));
     });
-
-
-    // Deterministic foraminifer figure in Your memory entry header
-    if (ctx.surface === 'human-memory') {
-      const entry = main.querySelector('.page.memory.you .entry');
-      const r = kit.state.route || {};
-      if (entry && !entry.querySelector('.hb-entry-fig') && (!r.arg || !r.arg.startsWith('notes'))) {
-        const mid = r.arg && kit.A.get(r.arg) ? r.arg : ((entry.closest('.page').querySelector('.mem-index .mi.on') || {}).dataset || {}).id;
-        const m = kit.A.get(mid);
-        if (m && m.kind) {
-          const fig = document.createElement('div');
-          fig.className = 'hb-entry-fig';
-          fig.setAttribute('aria-hidden', 'true');
-          fig.innerHTML = drawForam(m).svg(88);
-          entry.prepend(fig);
-        }
-      }
-    }
-
-    // Deterministic dark-field skeleton figure in Agents' memory header
-    if (ctx.surface === 'agent-memory') {
-      const entry = main.querySelector('.page.memory.agents .am-entry');
-      if (entry && !entry.querySelector('.hb-entry-fig')) {
-        const aid = entry.dataset.agent || 'claude';
-        const r = kit.state.route || {};
-        const itemId = ((r.arg || '').split('/')[1]) || 'self';
-        const ag = kit.A.agent(aid);
-        let item = null;
-        if (ag && ag.memory && itemId !== 'self') {
-          const m = ag.memory;
-          item = m.hypotheses.find(x => x.id === itemId) && Object.assign({ kind: 'hypothesis' }, m.hypotheses.find(x => x.id === itemId))
-            || m.understanding.find(x => x.id === itemId) && Object.assign({ kind: 'understanding' }, m.understanding.find(x => x.id === itemId))
-            || m.interpretations.find(x => x.id === itemId) && Object.assign({ kind: 'interpretation' }, m.interpretations.find(x => x.id === itemId))
-            || m.research.find(x => x.id === itemId) && Object.assign({ kind: 'research' }, m.research.find(x => x.id === itemId));
-        }
-        const fig = document.createElement('div');
-        fig.className = 'hb-entry-fig';
-        fig.setAttribute('aria-hidden', 'true');
-        fig.innerHTML = agentItemSVG(aid, item, 88);
-        entry.prepend(fig);
-      }
-    }
   },
 });

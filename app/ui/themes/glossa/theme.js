@@ -38,12 +38,6 @@ function confBand(c) {
   return '5';
 }
 
-const AGENT_SIGLA = {
-  claude: { mark: '÷', short: 'Cl.' },
-  codex: { mark: '§', short: 'Cx.' },
-  antigravity: { mark: '‖', short: 'Ag.' },
-};
-
 kit.registerTheme({
   id: 'glossa',
   name: 'Glossa',
@@ -76,7 +70,7 @@ kit.registerTheme({
         title: (w, h) => ({ wide: w - 4, high: h - 38, sizes: [168, 148, 130, 114, 98, 84, 76, 68, 60, 54, 48, 43, 39, 35, 31, 28, 25, 22, 20, 18, 16, 14], leading: 1.08, lines: 1 }),
         draw(w, b, { size, name: nameOf }) {
           const mine = w.id.startsWith('ms-'), name = nameOf(w), far = Math.max(0, Math.min(1, w.progress || 0));
-          return [h('span', { class: 'gl-ti', style: { fontSize: size(w) + 'px' } }, name),
+          return [h('span', { class: 'gl-ti', 'data-picture': true, style: { fontSize: size(w) + 'px' } }, name),
             h('span', { class: 'gl-au' }, mine ? '' : w.author || '', !mine && yearShort(w) ? h('i', {}, yearShort(w)) : null), h('i', { class: 'gl-far', style: { width: far * 100 + '%' } })];
         },
       });
@@ -200,12 +194,9 @@ kit.registerTheme({
     },
   },
 
-  // Presentation-only pass: confidence-as-weight + authentic glossed-page apparatus on
-  // Your memory (chronicle rule), Agents' memory (critical-sign rail + Bayle apparatus),
-  // and Discoveries (canon numerals + Eusebian equivalence gutter).
   decorate(main, ctx) {
-    // 1. Confidence-as-weight across Agent Memory, Discoveries, and Reader glosses
-    main.querySelectorAll('.am-mi, .dl').forEach(row => {
+    // Confidence-as-weight across Discoveries, and Reader glosses
+    main.querySelectorAll('.dl').forEach(row => {
       const txt = row.textContent || '';
       const m = txt.match(/\b(0\.\d{2}|1\.00)\b/);
       if (m) {
@@ -217,8 +208,7 @@ kit.registerTheme({
       const v = parseFloat(confEl.style.getPropertyValue('--c'));
       if (!isNaN(v)) {
         const band = confBand(v);
-        const target = confEl.closest('.am-entry')?.querySelector('.am-title') ||
-          confEl.closest('.thesis')?.querySelector('p');
+        const target = confEl.closest('.thesis')?.querySelector('p');
         if (target) target.dataset.confBand = band;
       }
     });
@@ -229,87 +219,6 @@ kit.registerTheme({
         if (gt) gt.dataset.confBand = confBand(parseFloat(m[1]));
       }
     });
-
-    // 2. Your memory: Chronicle rule, first entry to this year, along the foot (entries mode)
-    if (ctx.surface === 'human-memory') {
-      const page = main.querySelector('.page.memory.you');
-      const isEntries = !!(page && page.querySelector('.mem-index .yr'));
-      if (page && isEntries && kit.A.memories && kit.A.memories.length) {
-        const curOn = page.querySelector('.mem-index .mi.on');
-        const curId = curOn ? curOn.dataset.id : null;
-        const mems = kit.A.memories;
-        const memYears = mems.map(m => +(m.date || '').slice(0, 4)).filter(Boolean);
-        const y1 = Math.max(new Date().getFullYear(), ...memYears), y0 = Math.min(y1 - 1, ...memYears);
-        const every = Math.ceil((y1 - y0 + 1) / 16);
-        const span = (y1 - y0 + 1);
-        const toPct = iso => {
-          const p = String(iso || '').split('-');
-          const yr = parseInt(p[0], 10) || y0;
-          const mo = (parseInt(p[1], 10) || 1) - 1;
-          const da = (parseInt(p[2], 10) || 1) - 1;
-          const frac = (yr - y0 + (mo + da / 31) / 12) / span;
-          return Math.max(0.5, Math.min(99.5, frac * 100));
-        };
-        const foot = document.createElement('div');
-        foot.className = 'gl-chronicle';
-        foot.setAttribute('aria-label', 'Chronicle timeline');
-
-        const track = document.createElement('div');
-        track.className = 'gl-chr-track';
-
-        mems.forEach(m => {
-          const pct = toPct(m.date);
-          const hPx = Math.max(6, Math.min(18, Math.round(6 + Math.sqrt(m.words || 100) * 0.45)));
-          const isCur = m.id === curId;
-          const tick = document.createElement('a');
-          tick.href = '#human-memory/' + m.id;
-          tick.className = 'gl-chr-tick' + (m.voice === 'correspondent' ? ' is-co' : '') + (isCur ? ' on' : '');
-          tick.style.left = pct.toFixed(2) + '%';
-          tick.style.height = hPx + 'px';
-          tick.title = m.title + ' (' + kit.date(m.date) + ')';
-          tick.setAttribute('aria-label', m.title + ' ' + kit.date(m.date));
-          track.append(tick);
-        });
-
-        const years = document.createElement('div');
-        years.className = 'gl-chr-years';
-        for (let yr = y0; yr <= y1; yr += every) {
-          const sp = document.createElement('span');
-          sp.className = 'gl-chr-yr';
-          sp.style.left = (((yr - y0) / span) * 100).toFixed(2) + '%';
-          sp.textContent = String(yr);
-          years.append(sp);
-        }
-
-        foot.append(track, years);
-        page.append(foot);
-      }
-    }
-
-    // 3. Agents' memory: Left monumental critical-sign rail + Bayle waterline apparatus grouping
-    if (ctx.surface === 'agent-memory') {
-      const entry = main.querySelector('.am-entry');
-      if (entry) {
-        const aid = entry.dataset.agent || 'claude';
-        const sig = AGENT_SIGLA[aid] || AGENT_SIGLA.claude;
-        const rail = document.createElement('div');
-        rail.className = 'gl-am-rail';
-        rail.setAttribute('aria-hidden', 'true');
-        rail.innerHTML =
-          '<span class="gl-am-glyph">' + sig.mark + '</span>' +
-          '<span class="gl-am-sig">' + sig.short + '</span>' +
-          '<span class="gl-am-rule"></span>';
-        entry.prepend(rail);
-
-        const secs = [...entry.querySelectorAll(':scope > .am-sec')];
-        if (secs.length) {
-          const app = document.createElement('div');
-          app.className = 'gl-am-apparatus' + (secs.length >= 2 ? ' two-col' : '');
-          entry.insertBefore(app, secs[0]);
-          secs.forEach(s => app.append(s));
-        }
-      }
-    }
 
     // 4. Discoveries: Roman canon numerals + Alexandrian status glyphs + Eusebian equivalence gutter
     if (ctx.surface === 'discovery') {

@@ -28,17 +28,7 @@ export function mount(main, route, ctx) {
   state.about = { refs: passages.map(p => p.ref), title }; // Ask is about all of them
 
   let leaves = [];
-  const settle = () =>
-    leaves.forEach(l => {
-      // On a small leaf many words are set smaller, so that all of them are there to read.
-      l.words.style.fontSize = '';
-      for (
-        let size = parseFloat(getComputedStyle(l.words).fontSize), least = size * 0.6;
-        l.words.offsetHeight > l.view.clientHeight && size > least;
-      )
-        l.words.style.fontSize = `${(size *= 0.94)}px`;
-      settleLeaf(l, passages.length > 3 ? 0.36 : 0.4);
-    });
+  const settle = () => leaves.forEach(l => settleLeaf(l, passages.length > 3 ? 0.36 : 0.4, 0.6));
   const draw = () => {
     leaves = passages.map(passageOf).map(p => {
       const el = leaf(p, 'r');

@@ -2,7 +2,7 @@
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
 import { A, agentName, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
-import { emit } from './bus.js';
+import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -36,7 +36,7 @@ export function bookName(id) {
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
-  if (!p) return { settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side' }[r.surface] || 'Library';
+  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions' }[r.surface] || 'Library';
   let what = '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
@@ -101,9 +101,12 @@ export function back() {
   history.back();
 }
 
-/** Goes back to where you were at an address, as you left it; or there, if you never were. */
+/** Goes back to where you were at an address, as you left it; or there, if you never were. Resolves when you are there. */
 export function backTo(hash) {
-  for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) return history.go(i - trail.at);
+  for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) {
+    history.go(i - trail.at);
+    return new Promise(done => { const off = on('route', () => { off(); done(); }); setTimeout(() => { off(); done(); }, 600); });
+  }
   return go(hash);
 }
 
@@ -132,15 +135,22 @@ function whereYouWere(hash) {
   return '#' + r.surface + '/' + r.arg + (r.query.size ? '?' + r.query : '');
 }
 
-/** The first arrival: the address in the bar, or where you left off. */
-export function startRouter({ fresh = false } = {}) {
+const LISTS = ['human-memory', 'agent-memory', 'discovery'];
+/** Where you left off, if it is still there, or null. */
+export function leftOff() {
+  const last = store.get('lastPlace', null), r = typeof last === 'string' && last.startsWith('#') ? parse(last) : null;
+  return r && (!r.arg || canOpen(r.arg) || LISTS.includes(r.surface)) ? whereYouWere(last) : null;
+}
+
+/** The first arrival: the address in the bar, or first, or where you left off. */
+export function startRouter({ fresh = false, first = null } = {}) {
   if (fresh) try { sessionStorage.removeItem('alexandria.trail'); } catch (e) {}
   let finer = null;
-  const last = store.get('lastPlace', null);
-  if (!fresh && location.hash.length < 2 && typeof last === 'string' && last.startsWith('#')) {
-    const r = parse(last);
-    const lists = ['human-memory', 'agent-memory', 'discovery'];
-    if (!r.arg || canOpen(r.arg) || lists.includes(r.surface)) { history.replaceState(null, '', whereYouWere(last)); finer = store.get('lastPlaceState', null); }
+  const last = store.get('lastPlace', null), away = !fresh && location.hash.length < 2;
+  if (away && first) history.replaceState(null, '', first);
+  else if (away && typeof last === 'string' && last.startsWith('#')) {
+    const r = parse(last), left = leftOff();
+    if (left) { history.replaceState(null, '', left); finer = store.get('lastPlaceState', null); }
     if (isChapter(r.arg) && !A.get(r.arg)) openChapter(r.arg).catch(() => { if (!canOpen(r.arg) && state.route.arg === r.arg) go('#library', { replace: true }); }); // its book has gone
   }
   const here = location.hash.length > 1 ? location.hash : '#library';

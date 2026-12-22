@@ -9,6 +9,11 @@ import { importMarkdownBuffer } from './markdown.mjs';
 import { importHtmlBuffer } from './html.mjs';
 import { importTextBuffer } from './text.mjs';
 import { importFolder } from './folder.mjs';
+import {
+  detectHighlightFormat,
+  isHighlightFormat,
+  importHighlightsBuffer,
+} from './highlights.mjs';
 
 let cachedPdfBufferImporter = undefined;
 async function getOptionalPdfBufferImporter() {
@@ -32,6 +37,8 @@ export const SUPPORTED_IMPORT_EXTENSIONS = [
   '.htm',
   '.xhtml',
   '.txt',
+  '.csv',
+  '.sqlite',
 ];
 
 const EXT_TO_FORMAT = {
@@ -71,6 +78,9 @@ function sniffZipFormat(buf) {
 }
 
 export function detectImportFormat(filename = '', buffer = null) {
+  const hlFmt = detectHighlightFormat(filename, buffer);
+  if (hlFmt) return hlFmt;
+
   const ext = path.extname(String(filename || '')).toLowerCase();
   const byExt = EXT_TO_FORMAT[ext] || null;
   if (byExt) return byExt;
@@ -148,6 +158,9 @@ export async function importBuffer(archiveDir, buffer, filename = 'book.epub', o
   }
 
   const fmt = detectImportFormat(filename, buf);
+  if (isHighlightFormat(fmt)) {
+    return importHighlightsBuffer(archiveDir, buf, path.basename(String(filename || 'highlights')), options);
+  }
   let importer = fmt ? FORMAT_IMPORTERS[fmt] : null;
   if (!importer && fmt === 'pdf') {
     importer = await getOptionalPdfBufferImporter();
@@ -242,5 +255,6 @@ export async function importFile(archiveDir, filePath, options = {}) {
     ...options,
     sourceDir: srcDir,
     _sourceDir: srcDir,
+    sourcePath: realTarget,
   });
 }

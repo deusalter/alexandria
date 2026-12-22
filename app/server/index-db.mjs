@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
+import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 5;
 export const INDEX_DIR_NAME = '.alexandria';
@@ -694,11 +696,15 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
   const updated = (typeof fm.updated === 'string' && fm.updated) || isoFromMtime;
   const words = wordCount(body);
 
+  const normRelPath = relPath.normalize('NFC');
+  const normFolder = folder.normalize('NFC');
+  const normFileName = fileName.normalize('NFC');
+
   return {
-    id: `note:${relPath}`,
-    relPath,
-    folder,
-    fileName,
+    id: `note:${normRelPath}`,
+    relPath: normRelPath,
+    folder: normFolder,
+    fileName: normFileName,
     ext,
     title,
     created,
@@ -781,8 +787,12 @@ async function walkLinkedNoteFiles(notesRoot) {
   const results = [];
   async function walk(absDir, relPrefix) {
     const entries = await safeReadDir(absDir);
+    const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
     for (const ent of entries) {
-      if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
+      if (ent.name.startsWith('.') || isSyncTempFile(ent.name)) continue;
+      if (ent.isFile() && (detectCloudPlaceholder(ent.name) || parseConflictFilename(ent.name, siblingNames) !== null)) {
+        continue;
+      }
       const abs = path.join(absDir, ent.name);
       const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
       if (ent.isDirectory()) {
@@ -827,9 +837,10 @@ function isIgnoredWatchPath(relPosix) {
   if (relPosix === INDEX_DIR_NAME || relPosix.startsWith(`${INDEX_DIR_NAME}/`)) return true;
   if (relPosix === 'inbox' || relPosix.startsWith('inbox/')) return true;
   if (relPosix === 'trash' || relPosix.startsWith('trash/')) return true;
+  if (relPosix === 'history' || relPosix.startsWith('history/')) return true;
   if (relPosix === 'arrangements' || relPosix.startsWith('arrangements/')) return true;
   const base = path.posix.basename(relPosix);
-  if (base.startsWith('.') || base.endsWith('.tmp')) return true;
+  if (base.startsWith('.') || isSyncTempFile(base)) return true;
   return false;
 }
 
@@ -1162,6 +1173,7 @@ export class ArchiveIndex extends EventEmitter {
     this._watchDirtyPaths = new Set();
     this._watchNeedsFullScan = false;
     this._watchTimer = null;
+    this._watchRestartTimer = null;
     this._syncQueue = Promise.resolve();
     this._hasSyncedOnce = false;
     this._warmReconciling = false;
@@ -1716,10 +1728,13 @@ export class ArchiveIndex extends EventEmitter {
 
         worker.on('exit', () => {
           if (!this.closed && this.db && !this.inMemory && doneMsg) {
-            try {
-              this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-              this.db.exec('PRAGMA incremental_vacuum(2000);');
-            } catch {}
+            if (!doneMsg.walTruncated) {
+              try {
+                this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+                this.db.exec('PRAGMA incremental_vacuum(2000);');
+                this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+              } catch {}
+            }
             this.emit('change', {
               changed: true,
               revision: typeof doneMsg.revision === 'number' ? doneMsg.revision : this.getRevision(),
@@ -2315,9 +2330,9 @@ export class ArchiveIndex extends EventEmitter {
 
     let result;
     if (normalizedPaths) {
-      // Sync ONLY this mutation's own scope with clientId so unrelated hand edits in _watchDirtyPaths
-      // are never merged into or tagged with this client's id.
-      result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
+      // Remove already-queued watch notices covered by this mutation's scope BEFORE running sync,
+      // so any external file notice arriving during sync is preserved and flushed afterwards.
+      const clearedPaths = [];
       for (const wp of [...this._watchDirtyPaths]) {
         const covered = normalizedPaths.some(
           (sp) =>
@@ -2325,12 +2340,31 @@ export class ArchiveIndex extends EventEmitter {
             wp.startsWith(`${sp}/`) ||
             (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
         );
-        if (covered) this._watchDirtyPaths.delete(wp);
+        if (covered) {
+          this._watchDirtyPaths.delete(wp);
+          clearedPaths.push(wp);
+        }
+      }
+      // Sync ONLY this mutation's own scope with clientId so unrelated hand edits in _watchDirtyPaths
+      // are never merged into or tagged with this client's id.
+      try {
+        result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
+      } catch (err) {
+        for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
+        throw err;
       }
     } else {
-      result = await this.sync({ force: true, clientId: clientId || null });
+      const clearedPaths = [...this._watchDirtyPaths];
+      const hadFullScan = this._watchNeedsFullScan;
       this._watchDirtyPaths.clear();
       this._watchNeedsFullScan = false;
+      try {
+        result = await this.sync({ force: true, clientId: clientId || null });
+      } catch (err) {
+        for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
+        if (hadFullScan) this._watchNeedsFullScan = true;
+        throw err;
+      }
     }
 
     if (!this.closed && !this._hasPendingMutations() && (this._watchDirtyPaths.size > 0 || this._watchNeedsFullScan)) {
@@ -2441,7 +2475,64 @@ export class ArchiveIndex extends EventEmitter {
     let touchedState = false;
     let needsFallbackFull = false;
 
-    for (const rawRel of dirtySet) {
+    const dirtyPaths = new Set(dirtySet);
+    const syncChanges = [];
+
+    // When external files arrive via a sync program (no clientId), check if any touched file
+    // is a sync conflict copy, cloud placeholder, or contains git conflict markers, and run
+    // reconciliation only when needed so ordinary external edits index immediately.
+    if (!clientId) {
+      invalidateSyncCache(this.archiveDir);
+      let maybeSyncArtifact = false;
+      for (const rawRel of dirtyPaths) {
+        const rel = toPosixRel(rawRel);
+        const base = path.posix.basename(rel);
+        const lower = base.toLowerCase();
+        if (
+          /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
+          / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)-/i.test(base)
+        ) {
+          maybeSyncArtifact = true;
+          break;
+        }
+        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json') {
+          try {
+            const abs = path.join(this.archiveDir, ...rel.split('/'));
+            const st = await safeStat(abs);
+            if (st && st.isFile() && st.size > 0 && st.size <= 4 * 1024 * 1024) {
+              const raw = await fsp.readFile(abs, 'utf8');
+              if (raw.includes('<<<<<<<')) {
+                maybeSyncArtifact = true;
+                break;
+              }
+            }
+          } catch {}
+        }
+      }
+      if (maybeSyncArtifact) {
+        try {
+          const syncRes = await reconcileSyncArchive(this.archiveDir, { autoMerge: true, cleanCache: false });
+          if (syncRes.status.autoMerged > 0) {
+            for (const mr of syncRes.status.mergedRelPaths || []) dirtyPaths.add(mr);
+            syncChanges.push({ kind: 'sync', action: 'merged', count: syncRes.status.autoMerged });
+          }
+          for (const c of syncRes.conflicts) {
+            syncChanges.push({
+              kind: 'sync',
+              action: 'conflict',
+              id: c.id,
+              relPath: c.relPath,
+              otherRelPath: c.otherRelPath,
+              conflictsCount: syncRes.conflicts.length,
+            });
+          }
+        } catch {
+          // Non-fatal: continue normal indexing
+        }
+      }
+    }
+
+    for (const rawRel of dirtyPaths) {
       const rel = toPosixRel(rawRel);
       if (rel === 'books:meta') {
         scanBooksMeta = true;
@@ -2518,7 +2609,7 @@ export class ArchiveIndex extends EventEmitter {
       return this._doFullStatSync(t0, clientId);
     }
 
-    const changes = [];
+    const changes = [...syncChanges];
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;
@@ -2694,9 +2785,11 @@ export class ArchiveIndex extends EventEmitter {
 
   async _syncAllNotesDir(existingFiles) {
     const notesBase = path.join(this.archiveDir, 'notes');
-    const diskNoteFiles = (await safeReadDir(notesBase))
+    const allNoteNames = (await safeReadDir(notesBase))
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.jsonl'))
-      .map((d) => d.name)
+      .map((d) => d.name);
+    const diskNoteFiles = allNoteNames
+      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allNoteNames, { allowAmbiguous: true }) === null)
       .sort(naturalSort);
     const diskNoteSet = new Set(diskNoteFiles);
     const indexedNoteFiles = new Set();
@@ -2752,9 +2845,12 @@ export class ArchiveIndex extends EventEmitter {
     const diskMemRels = [];
     for (const memRelDir of MEMORY_DIRS) {
       const memDir = path.join(this.archiveDir, ...memRelDir.split('/'));
-      const entries = (await safeReadDir(memDir))
+      const rawNames = (await safeReadDir(memDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-        .map((d) => `${memRelDir}/${d.name}`)
+        .map((d) => d.name);
+      const entries = rawNames
+        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, rawNames, { allowAmbiguous: true }) === null)
+        .map((name) => `${memRelDir}/${name}`)
         .sort(naturalSort);
       diskMemRels.push(...entries);
     }
@@ -3157,6 +3253,10 @@ export class ArchiveIndex extends EventEmitter {
     if (metaChanged) {
       rawMeta = await safeReadJson(metaPath);
       if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
+        // Half-written meta.json during sync: keep the existing indexed book instead of wiping it.
+        if (metaStat.size > 0 && this._stmts.getWorkByDir.get(dirName)) {
+          return { dirName, deleted: false, hasChanges: false, scanned };
+        }
         const hadWork = Boolean(this._stmts.getWorkByDir.get(dirName));
         return { dirName, deleted: hadWork, hasChanges: hadWork, scanned };
       }
@@ -3184,11 +3284,18 @@ export class ArchiveIndex extends EventEmitter {
     let allDiskTextFiles = null;
 
     if (opts.onlyTextFiles && !metaContentChanged) {
-      textFilesToCheck = [...opts.onlyTextFiles].sort(naturalSort);
-    } else {
-      allDiskTextFiles = (await safeReadDir(textDir))
+      const rawDiskNames = (await safeReadDir(textDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
-        .map((d) => d.name)
+        .map((d) => d.name);
+      textFilesToCheck = [...opts.onlyTextFiles]
+        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, rawDiskNames, { allowAmbiguous: true }) === null)
+        .sort(naturalSort);
+    } else {
+      const rawDiskNames = (await safeReadDir(textDir))
+        .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+        .map((d) => d.name);
+      allDiskTextFiles = rawDiskNames
+        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, rawDiskNames, { allowAmbiguous: true }) === null)
         .sort(naturalSort);
       textFilesToCheck = allDiskTextFiles;
     }
@@ -3336,6 +3443,10 @@ export class ArchiveIndex extends EventEmitter {
           const { fileName, rel, st, ch } = parsedTexts[idxPos++];
           count++;
           if (!ch || typeof ch !== 'object' || Array.isArray(ch)) {
+            // Half-written chapter JSON during sync: keep previous indexed chapter until complete.
+            if (st && st.size > 0) {
+              continue;
+            }
             const prevText = this._stmts.getTextByDirFile.get(dirName, fileName);
             if (prevText) {
               this._stmts.deleteSearchByKey.run(`text-file:${dirName}/${fileName}`);
@@ -3576,6 +3687,7 @@ export class ArchiveIndex extends EventEmitter {
       note,
       motifs: Array.isArray(a.motifs) ? a.motifs : [],
       links: Array.isArray(a.links) ? a.links : [],
+      ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
     };
     norm.rev = annotationRevision(norm, fileWorkId);
     return {
@@ -3633,7 +3745,12 @@ export class ArchiveIndex extends EventEmitter {
 
   async _syncSingleNoteFile(fileName, existingFiles) {
     const rel = `notes/${fileName}`;
-    const filePath = path.join(this.archiveDir, 'notes', fileName);
+    const notesDir = path.join(this.archiveDir, 'notes');
+    const siblingNames = (await safeReadDir(notesDir)).filter((d) => d.isFile()).map((d) => d.name);
+    if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName) || parseConflictFilename(fileName, siblingNames, { allowAmbiguous: true }) !== null) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
+    const filePath = path.join(notesDir, fileName);
     const st = await safeStat(filePath);
     const prevRow = existingFiles.get(rel);
 
@@ -3657,6 +3774,19 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     const raw = await safeReadText(filePath);
+    if (raw == null) return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    // Guard against half-written JSONL arriving over a slow sync: if the last non-empty line is
+    // truncated JSON and we already indexed this file, keep the previous index until sync finishes.
+    const trimmedEnd = raw.replace(/\r\n/g, '\n').trimEnd();
+    if (trimmedEnd.length > 0 && prevRow) {
+      const lastNl = trimmedEnd.lastIndexOf('\n');
+      const lastLine = lastNl === -1 ? trimmedEnd : trimmedEnd.slice(lastNl + 1);
+      try {
+        JSON.parse(lastLine);
+      } catch {
+        return { scanned: 1, updated: 0, removed: 0, changes: [] };
+      }
+    }
     const rows = parseJsonl(raw);
     const fileWorkId = path.basename(fileName, '.jsonl');
     const changes = [];
@@ -3738,9 +3868,11 @@ export class ArchiveIndex extends EventEmitter {
     const msDir = path.join(this.archiveDir, 'manuscripts', dirName);
     const metaRel = `manuscripts/${dirName}/manuscript.json`;
     const metaStat = await safeStat(path.join(msDir, 'manuscript.json'));
-    const mdEntries = (await safeReadDir(msDir))
+    const allMdNames = (await safeReadDir(msDir))
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-      .map((d) => d.name)
+      .map((d) => d.name);
+    const mdEntries = allMdNames
+      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allMdNames, { allowAmbiguous: true }) === null)
       .sort(naturalSort);
 
     let scanned = 1;
@@ -3785,6 +3917,10 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     const msRaw = metaStat && metaStat.isFile() ? await safeReadJson(path.join(msDir, 'manuscript.json')) : null;
+    if (metaStat && metaStat.isFile() && metaStat.size > 0 && msRaw === null && this._stmts.getManuscriptByDir.get(dirName)) {
+      // Half-written manuscript.json during sync: keep previous indexed manuscript until complete.
+      return { scanned, updated: 0, removed: 0, changes: [] };
+    }
     const ms = msRaw && typeof msRaw === 'object' && !Array.isArray(msRaw) ? msRaw : {};
     const msId = typeof ms.id === 'string' && ms.id ? ms.id : dirName;
     const msStarted = typeof ms.started === 'string' && ms.started ? ms.started : todayIso();
@@ -4017,6 +4153,11 @@ export class ArchiveIndex extends EventEmitter {
 
   async _syncSingleMemoryFile(relPath, existingFiles) {
     const absPath = path.join(this.archiveDir, ...relPath.split('/'));
+    const memBase = path.posix.basename(relPath);
+    const siblingNames = (await safeReadDir(path.dirname(absPath))).filter((d) => d.isFile()).map((d) => d.name);
+    if (isSyncTempFile(memBase) || detectCloudPlaceholder(memBase) || parseConflictFilename(memBase, siblingNames, { allowAmbiguous: true }) !== null) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
     const st = await safeStat(absPath);
     const prevRow = existingFiles.get(relPath);
 
@@ -4381,8 +4522,12 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
 
-    let stateObj = {};
     const parsed = await safeReadJson(filePath);
+    if (st.size > 0 && parsed === null && prevRow) {
+      // Half-written state.json during sync: keep previous indexed state until complete.
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
+    let stateObj = {};
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       stateObj = parsed;
     }
@@ -4476,12 +4621,20 @@ export class ArchiveIndex extends EventEmitter {
 
     const statted = await mapConcurrent(candidates, STAT_CONCURRENCY, async (c) => {
       const st = await safeStat(c.abs);
+      if (!isFullScan && st && st.isFile()) {
+        const baseName = path.posix.basename(c.rel);
+        const sibs = (await safeReadDir(path.dirname(c.abs))).filter((d) => d.isFile()).map((d) => d.name);
+        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || parseConflictFilename(baseName, sibs) !== null) {
+          return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
+        }
+      }
       return { ...c, fileRel: `memory/notes/${c.rel}`, st };
     });
 
     const toUpdate = [];
     const toRemove = [];
     for (const item of statted) {
+      if (item.skippedSyncArtifact) continue;
       if (!item.st || !item.st.isFile()) {
         if (existingFiles.has(item.fileRel) || this._stmts.getLinkedNoteByRel.get(item.rel)) {
           toRemove.push(item);
@@ -5261,6 +5414,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const onFsEvent = (_eventType, filename) => {
       if (this.closed) return;
+      invalidateSyncCache(this.archiveDir);
       if (!filename) {
         if (this._coldIndexing.active) {
           // Watcher buffer overflow while worker reads books/: only mark editable non-book scopes dirty.
@@ -5279,11 +5433,41 @@ export class ArchiveIndex extends EventEmitter {
       this._scheduleWatchSync();
     };
 
+    const rescanAll = () => {
+      if (this._coldIndexing.active) {
+        for (const scope of ['notes', 'manuscripts', 'memory/yours', 'memory/agents', 'summons', 'state.json']) {
+          this._watchDirtyPaths.add(scope);
+        }
+      } else {
+        this._watchNeedsFullScan = true;
+      }
+      this._scheduleWatchSync();
+    };
+
+    const onWatchError = (w) => {
+      if (this.closed) return;
+      try { w.close(); } catch {}
+      this._watchers = this._watchers.filter((x) => x !== w);
+      this.watching = this._watchers.length > 0;
+      rescanAll();
+      if (!this._watchRestartTimer && !this.closed) {
+        this._watchRestartTimer = setTimeout(() => {
+          this._watchRestartTimer = null;
+          if (this.closed) return;
+          this.stopWatching();
+          this.startWatching();
+          // Nobody was watching since the error: scan once more for files written in that gap.
+          rescanAll();
+        }, 500);
+        if (typeof this._watchRestartTimer.unref === 'function') {
+          this._watchRestartTimer.unref();
+        }
+      }
+    };
+
     try {
       const w = fs.watch(this.archiveDir, { recursive: true, persistent: false }, onFsEvent);
-      w.on('error', () => {
-        this._watchNeedsFullScan = true;
-      });
+      w.on('error', () => onWatchError(w));
       this._watchers.push(w);
       this.watching = true;
     } catch {
@@ -5321,9 +5505,7 @@ export class ArchiveIndex extends EventEmitter {
             }
             this._scheduleWatchSync();
           });
-          w.on('error', () => {
-            this._watchNeedsFullScan = true;
-          });
+          w.on('error', () => onWatchError(w));
           this._watchers.push(w);
         } catch {}
       }
@@ -5388,6 +5570,10 @@ export class ArchiveIndex extends EventEmitter {
     if (this._watchTimer) {
       clearTimeout(this._watchTimer);
       this._watchTimer = null;
+    }
+    if (this._watchRestartTimer) {
+      clearTimeout(this._watchRestartTimer);
+      this._watchRestartTimer = null;
     }
     for (const w of this._watchers) {
       try { w.close(); } catch {}

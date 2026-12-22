@@ -6,6 +6,13 @@ import { notifyArchiveChanged } from '../archive.mjs';
 import { importBuffer, importFile, formatImportError } from '../import/index.mjs';
 import { getImportQueue } from '../import/queue.mjs';
 import { setWorkCover, deleteWorkCover } from '../import/works.mjs';
+import {
+  listWaitingHighlights,
+  reconcileWaitingHighlights,
+  trashWaitingHighlight,
+  restoreWaitingHighlight,
+} from '../import/highlights.mjs';
+import { dryRunCalibreLibrary, runCalibreImport, readCalibreBookCover } from '../import/calibre.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -172,6 +179,96 @@ export const routes = [
     handler: handleQueueEnqueue,
   },
   {
+    method: 'GET',
+    path: '/api/import/highlights/waiting',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await listWaitingHighlights(archiveDir);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/highlights/reconcile',
+    async handler(req, res, { archiveDir, readRawBody, sendJson, httpError }) {
+      let body = {};
+      const raw = await readRawBody(req, 64 * 1024);
+      const txt = raw.toString('utf8').trim();
+      if (txt) {
+        try {
+          body = JSON.parse(txt);
+        } catch {
+          throw httpError(400, 'Invalid JSON in request body.');
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          throw httpError(400, 'Request body must be a JSON object.');
+        }
+      }
+      const key = typeof body.key === 'string' && body.key.trim() ? body.key.trim() : null;
+      const workId = typeof body.workId === 'string' && body.workId.trim() ? body.workId.trim() : null;
+      const result = await reconcileWaitingHighlights(archiveDir, { key, workId });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/import/highlights/waiting/:id',
+    paramLabels: { id: 'waiting highlight id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await trashWaitingHighlight(archiveDir, params.id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/highlights/waiting/:id/restore',
+    paramLabels: { id: 'waiting highlight id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await restoreWaitingHighlight(archiveDir, params.id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/import/calibre/cover',
+    async handler(_req, res, { archiveDir, query }) {
+      const folder = query.get('folder') || '';
+      const id = query.get('id') || '';
+      const { data, mime } = await readCalibreBookCover(archiveDir, { folder, id });
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': String(data.length),
+        'Cache-Control': 'private, max-age=300',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(data);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/calibre/dry-run',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const folder = typeof body.folder === 'string' ? body.folder : body.path;
+      const result = await dryRunCalibreLibrary(archiveDir, { folder });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/calibre/run',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const folder = typeof body.folder === 'string' ? body.folder : body.path;
+      const result = await runCalibreImport(archiveDir, {
+        folder,
+        bookIds: Array.isArray(body.bookIds) ? body.bookIds : null,
+        collection: typeof body.collection === 'string' ? body.collection : null,
+        skipAlreadyHere: body.skipAlreadyHere !== false,
+      });
+      sendJson(res, 202, result);
+    },
+  },
+  {
     method: 'POST',
     path: '/api/import/cancel-all',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
@@ -252,7 +349,7 @@ export const routes = [
             ...(collections ? { collections } : {}),
             allowOutsideArchive: false,
           });
-          await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
+          await notifyArchiveChanged(archiveDir, result && result.kind === 'highlights' ? ['notes'] : ['books']).catch(() => {});
           sendJson(res, 200, result);
           return;
         } catch (err) {
@@ -275,7 +372,7 @@ export const routes = [
         const result = await importBuffer(archiveDir, buf, filename, {
           ...(collections.length ? { collections } : {}),
         });
-        await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
+        await notifyArchiveChanged(archiveDir, result && result.kind === 'highlights' ? ['notes'] : ['books']).catch(() => {});
         sendJson(res, 200, result);
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;
