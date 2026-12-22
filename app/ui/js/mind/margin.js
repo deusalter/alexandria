@@ -9,7 +9,8 @@ export function margin(P, n, scroll, body) {
     lines = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   let out = [],
     into = [],
-    frame = 0;
+    frame = 0,
+    own = 0; // how far it has been turned beyond the end of the page
   const later = () => (frame ||= requestAnimationFrame(place));
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
@@ -39,7 +40,7 @@ export function margin(P, n, scroll, body) {
         h(
           'span',
           { class: 'mg-say' },
-          l.start == null ? l.text : [l.text.slice(0, l.start), h('u', null, plainLink(l.text.slice(l.start, l.end))), l.text.slice(l.end)],
+          l.start == null ? plainLinks(l.text) : [plainLinks(l.text.slice(0, l.start)), h('u', null, plainLink(l.text.slice(l.start, l.end))), plainLinks(l.text.slice(l.end))],
         ),
       ),
     }));
@@ -104,14 +105,29 @@ export function margin(P, n, scroll, body) {
     );
     follow();
   }
-  const follow = () => (box.style.transform = `translateY(${-scroll.scrollTop}px)`);
+  /* The page moves the margin. Where the margin is longer than the page, it goes on by itself from the page's end. */
+  const left = () => Math.max(0, scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop);
+  function follow() {
+    const over = box.offsetHeight + 24 - P.side.clientHeight - (scroll.scrollHeight - scroll.clientHeight);
+    own = Math.max(0, Math.min(own, over - left()));
+    box.style.transform = `translateY(${-scroll.scrollTop - own}px)`;
+  }
+  const turn = by => {
+    own += by;
+    follow();
+  };
+  /** Moves the page first, then the margin alone. */
+  const move = by => {
+    const page = by > 0 ? Math.min(by, left()) : Math.max(by + Math.min(own, -by), -scroll.scrollTop);
+    if (page) scroll.scrollTop += page;
+    turn(by - page);
+  };
   P.side.append(box);
   say(n);
   if (body) {
     sameName(body, P);
     P.unfold = list => headings(P, list, scroll, body);
     P.unfold(P.col);
-    scroll.addEventListener('scroll', follow, { passive: true });
     // Writing under it, folding, a typeface that comes late: whatever moves the lines moves what stands beside them.
     const grows = new ResizeObserver(later),
       drawn = new MutationObserver(later);
@@ -120,8 +136,16 @@ export function margin(P, n, scroll, body) {
     drawn.observe(body, { childList: true });
     P.stop.push(() => (grows.disconnect(), drawn.disconnect(), cancelAnimationFrame(frame)));
   }
-  // The margin is moved by the page. Turning the wheel over it turns the page.
-  P.side.addEventListener('wheel', e => scroll.scrollBy({ top: e.deltaY }), { passive: true });
+  scroll.addEventListener('scroll', follow, { passive: true });
+  P.side.addEventListener('wheel', e => move(e.deltaY), { passive: true });
+  P.leaf.addEventListener('wheel', e => (e.deltaY > 0 ? left() < 1 : scroll.scrollTop < 1) && turn(e.deltaY), { passive: true });
+  // What has the focus is in sight.
+  box.addEventListener('focusin', e => {
+    const at = e.target.getBoundingClientRect(),
+      room = P.side.getBoundingClientRect();
+    if (at.bottom > room.bottom - 24) move(at.bottom - room.bottom + 24);
+    else if (at.top < room.top + 24) move(at.top - room.top - 24);
+  });
   return { say };
 }
 /** A note that opens with its own name as a heading says it once. */
@@ -163,9 +187,10 @@ function headings(P, list, scroll, body) {
   scroll.addEventListener('scroll', mark, { passive: true });
   mark();
 }
+const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
   if (m) return m[1].split('|').pop().split('/').pop();
-  const t = /^\[([^\]]*)\]\(/.exec(s);
+  const t = /^!?\[([^\]]*)\]\(/.exec(s);
   return t ? t[1] : s;
 };
