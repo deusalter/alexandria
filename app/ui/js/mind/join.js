@@ -60,7 +60,7 @@ function pageOf(n) {
     end: found ? end : n.quote.length,
     blocks: found ? blocks : [],
     at,
-    yours: !!(chapter && chapter.manuscriptId),
+    yours: !!(n.yours || (chapter && chapter.manuscriptId)),
   };
 }
 
@@ -106,7 +106,7 @@ export function leaf(n, side) {
   const view = h('div', { class: 'lf-view' }, text);
   const el = h(
     'article',
-    { class: 'leaf ' + side, style: { '--cloth': p.cloth || null } },
+    { class: 'leaf ' + side + (p.yours ? ' own' : ''), style: { '--cloth': p.cloth || null } },
     h(
       p.href ? 'a' : 'div',
       { class: 'lf-head', href: p.href },

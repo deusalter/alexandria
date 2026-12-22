@@ -346,7 +346,9 @@ const rearrangeable = place => ({ state: arrangeState(place === 'graph' ? 'libra
 async function lay(o, t) {
   const agent = handName(t.by);
   const did = await travel(() => hand.direct(t.directives.map(d => ({ agent, verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || '' }))));
-  if (open === o && !did.some(r => r.status === 'applied')) draw(o, (did[0] && did[0].why) || 'That could not be done.');
+  if (did.some(r => r.status === 'applied')) return;
+  await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); // the page was drawn again, and the dialogue with it
+  if (open === o) draw(o, (did[0] && did[0].why) || 'That could not be done.');
 }
 
 // ---------- opened out ----------

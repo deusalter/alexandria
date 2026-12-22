@@ -1,16 +1,25 @@
 /* What an agent may lay out for you beyond type and order, each a verb of the hand (hand.js): passages side by side,
    and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
-import { A } from '../archive.js';
+import { A, chapterOf, isChapter } from '../archive.js';
 import { workOf } from './things.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
 
 const real = ref => typeof ref === 'string' && !!hrefFor(ref) && !!workOf(ref).id; // an address that opens, in a book you have
+const PAGE = ['text', 'chapter', 'memory', 'annotation']; // what has words of its own to show, and what is in one
+const aPage = ref => real(ref) && (!!chapterOf(ref) || PAGE.includes(A.typeOf(ref)) || isChapter(ref));
+/** Whether a list is as long as it may be, and each ref in it opens a page. */
 const oneOf = (list, least, most, what) => {
   if (!Array.isArray(list) || list.length < least || list.length > most) return `That needs ${least} to ${most} ${what}.`;
-  const gone = list.find(x => !real(typeof x === 'string' ? x : x && x.ref));
-  return gone ? `“${(gone && gone.ref) || gone}” is not in your archive.` : null;
+  const refs = list.map(x => x?.ref),
+    at = refs.findIndex(ref => !aPage(ref));
+  if (at < 0) return null;
+  return real(refs[at])
+    ? `“${refs[at]}” is not a page.`
+    : refs[at]
+      ? `“${refs[at]}” is not in your archive.`
+      : 'One of them names nothing.';
 };
 const titled = p => (typeof p.title === 'string' && p.title.trim() ? null : 'It needs a title.');
 const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
@@ -33,6 +42,7 @@ export const LAID = {
       if (!Array.isArray(p.groups) || p.groups.length < 2 || p.groups.length > 8) return 'That needs 2 to 8 shelves.';
       const ids = p.groups.flatMap(g => (g && Array.isArray(g.ids) ? g.ids : [null]));
       if (p.groups.some(g => !g || !String(g.name || '').trim())) return 'Every shelf needs a name.';
+      if (p.groups.some(g => !g.ids || !g.ids.length)) return 'Every shelf needs a book.';
       const gone = ids.find(id => !['work', 'manuscript'].includes(A.typeOf(id)));
       if (gone !== undefined) return `“${gone}” is not a book of yours.`;
       return new Set(ids).size < ids.length ? 'A book can stand on one shelf only.' : null;
