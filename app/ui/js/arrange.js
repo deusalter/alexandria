@@ -5,6 +5,8 @@ import { blockIn, buildCard, cardButton, marginPage, settleCard, standCard, take
 import { h, md } from './dom.js';
 import { AGENT_KEY } from './graph-looks.js';
 import { hand } from './hand.js';
+import { LAID_VERBS } from './mind/laid.js';
+import { travel } from './mind/travel.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { lastText } from './router.js';
 import { state } from './state.js';
@@ -15,8 +17,8 @@ import { themeOrder, themes } from './themes.js';
 let active = null;       // the arrangement being asked for or shown
 let applying = false;    // its changes are being carried out: the redraw they cause must not close its card
 
-const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull', 'list.arrange', 'graph.direct', 'view.keep', 'view.revert']);
-const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
+const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull', 'list.arrange', 'graph.direct', 'view.keep', 'view.revert', ...LAID_VERBS]);
+export const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
 
 // ---------- is it about how things are shown, or a question about the words? ----------
 // Strong interface-arrangement commands that always route to /api/arrange even if phrased as a question.
@@ -154,6 +156,7 @@ export function arrangeState(place) {
       lists: structuredClone(L.lists),
     },
     handDescription: hand.describe(),
+    supportedVerbs: [...HAND_VERBS],
   };
   const text = openText(place);
   if (text) now.openText = text;
@@ -256,7 +259,7 @@ async function carryOut(S, done) {
   }
 
   const reply = S.graph && orders.some(d => d.verb === 'graph.direct') ? graphReply(S.graph, S) : null;
-  const results = direct(orders);
+  const results = await travel(() => direct(orders));
   let sent = 0;
   results.forEach((r, i) => {
     const size = forGraph ? list.length : 1, held = (r.shellRefused || []).length;
@@ -299,7 +302,7 @@ export function startArrange({ agent, request, place, blockId = null }) {
     const result = arrangeCard(S, did.applied ? 'arranged' : 'nothing applied');
     if (did.say) result.body.append(h('p', { class: 'arr-say', html: md(did.say) }));
     if (did.refused) result.body.append(h('p', { class: 'live-arrange-counts label' }, did.applied + ' applied, ' + did.refused + ' refused'));
-    if (did.batch != null) result.foot.append(cardButton('Step back', () => { closeArrange(); hand.stepBackBatch(did.batch); }, 'arr-stepback'));
+    if (did.batch != null) result.foot.append(cardButton('Step back', () => { closeArrange(); travel(() => hand.stepBackBatch(did.batch)); }, 'arr-stepback'));
     result.foot.append(cardButton('Close (Esc)', closeArrange, 'arr-close'));
     stand(S, result); // the page it stood on may have been drawn again
   };

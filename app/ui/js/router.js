@@ -36,7 +36,7 @@ export function bookName(id) {
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
-  if (!p) return { settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources' }[r.surface] || 'Library';
+  if (!p) return { settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side' }[r.surface] || 'Library';
   let what = '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
@@ -99,6 +99,12 @@ export function replace(hash, { state: finer = null } = {}) {
 export function back() {
   if (trail.at <= 0) { toast('Nothing to go back to: this is where you started.'); return; }
   history.back();
+}
+
+/** Goes back to where you were at an address, as you left it; or there, if you never were. */
+export function backTo(hash) {
+  for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) return history.go(i - trail.at);
+  return go(hash);
 }
 
 // Browser back and forward, a link in the page, or an address typed by hand: all land here.
