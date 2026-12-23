@@ -44,6 +44,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
     for (const x of on) {
       node = h(x.tag, { class: x.cls, ...x.data }, node);
     }
+    if (text.includes(SHY) && on.some((x) => x.cls === 'sc')) entire(node, Infinity, true);
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
     (over?.el || parent).append(node); if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
   }
@@ -114,13 +115,15 @@ export function setBlock(b, o = {}) {
     put(el);
   } else if (kind === 'letter') {
     el = h('div', { class: 'blk letter' });
-    const side = (cls, t) => t && el.append(h('div', { class: cls, 'data-x': '' }, t));
-    // Its date, its greeting and its signature are among its lines, or beside them.
-    const said = text.split('\n'), parts = (k) => String(b[k] || '').split('\n').map((v) => v.trim()).filter(Boolean), known = ['dateline', 'salutation', 'signature'].map((k) => [k, parts(k)]), beside = (k) => parts(k).filter((v) => !said.some((l) => l.trim() === v)).forEach((v) => side(k, v));
-    beside('dateline'); beside('salutation');
+    // Its date, its greeting and its signature are among its lines, or beside them. The same words may stand in the letter
+    // itself: the first are its date and its greeting, the last its signature.
+    const said = text.split('\n'), lines = said.map((l) => l.trim()), known = new Map(), beside = { dateline: [], salutation: [], signature: [] };
+    for (const k in beside) for (const v of String(b[k] || '').split('\n').map((l) => l.trim()).filter(Boolean)) { const i = k === 'signature' ? lines.lastIndexOf(v) : lines.indexOf(v); if (i < 0) beside[k].push(v); else if (!known.has(i)) known.set(i, k); }
+    const side = (k) => el.append(...beside[k].map((v) => h('div', { class: k, 'data-x': '' }, k === 'salutation' ? v : v.replaceAll(SHY, ''))));
+    side('dateline'); side('salutation');
     let from = 0, begun = false;
-    for (const p of said) { const k = known.find(([, v]) => v.includes(p.trim()))?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; const line = put(h('span', { class: 'line ' + cls }), from, from + p.length); if (k && k !== 'salutation') entire(line, Infinity, text.includes(SHY)); el.append(line); from += p.length + 1; }
-    beside('signature');
+    for (const [i, p] of said.entries()) { const k = known.get(i), cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; const line = put(h('span', { class: 'line ' + cls }), from, from + p.length); if (k && k !== 'salutation') entire(line, Infinity, text.includes(SHY)); el.append(line); from += p.length + 1; }
+    side('signature');
   } else if (kind === 'pdf-page') el = h('div', { class: 'blk scanned' }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': 'Page ' + (b.pageLabel || b.page) }, b.pageLabel || b.page));
   else if (kind === 'image') {
     const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
@@ -164,7 +167,7 @@ export function setOpening({ label, title, way }) {
 // and in the date and the signature of a letter. Soft hyphens of the book's own are letters of its text: they stay, unseen.
 const LINE = 90;
 function entire(el, left = Infinity, own = el.dataset.shy === 'own') {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), all = []; for (let n; left > 0 && (n = walk.nextNode()); left -= n.length) all.push([n, n.data.slice(0, left), n.data.slice(left)]);
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), all = []; for (let n; left > 0 && (n = walk.nextNode()); left -= n.length) if (!n.parentNode.hidden) all.push([n, n.data.slice(0, left), n.data.slice(left)]);
   for (const [n, s, rest] of all) if (s.includes(SHY)) { if (own) n.replaceWith(...s.split(SHY).flatMap((x, i) => i ? [h('span', { hidden: '' }, SHY), x] : [x]).concat(rest).filter((x) => x !== '')); else n.data = s.replaceAll(SHY, '') + rest; }
 }
 export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); }

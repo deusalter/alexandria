@@ -15,13 +15,13 @@ html[data-theme] .book .text-title.long { font-size: calc(48 * var(--u, 1px)); l
 html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: var(--l-6); }
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */
-.book .blk { margin: 0; text-indent: 1.35em; text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
+.book .blk { margin: 0; text-indent: var(--indent, 1.35em); text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
 /* A chapter that runs from right to left turns the column, and a paragraph in another script itself; what stands beside keeps its side. Joined letters are not spaced, nor slanted by the computer. */
 .book[dir=rtl] { direction: ltr; } .book[dir=rtl] .column { direction: rtl; } .book :is(.blk, .text-head, .fnote):dir(rtl) { font-synthesis: none; } html .book :is(.blk, .text-head, .fnote):dir(rtl), html .book :is(.blk, .text-head, .fnote) :dir(rtl), html .book p.first:dir(rtl)::first-line { letter-spacing: 0 !important; }
 html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book .text-title:dir(rtl), html[data-theme] .book .blk-h:dir(rtl) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
-.book .quoted { text-indent: calc(1.35em - .34em); }
+.book .quoted { text-indent: calc(var(--indent, 1.35em) - .34em); }
 .book .first.quoted, .book .break + .quoted { text-indent: -.34em; }
 .book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; }
 .book p.first::first-line { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: calc(.03em + var(--open-by, 0em)); }   /* --open-by: flow.js lets the letters out or in until the line is full */
@@ -37,7 +37,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
 .book .speech { text-indent: -1.35em; padding-inline-start: 1.35em; margin-bottom: calc(var(--line) * .25); }
 .book .letter { margin: var(--line) 1.35em; text-indent: 0; }
-.book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: 1.35em; }
+.book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: var(--indent, 1.35em); }
 .book .dateline, .book .signature { text-align: end; text-align-last: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
 /* EB Garamond has a German f and a Latin u and v of its own, without small capitals: here they keep the common form. */
 .book :is(.sc, .speaker, .dateline, .signature):is(:lang(de), :lang(la)), .book p.first:is(:lang(de), :lang(la))::first-line { font-feature-settings: "locl" 0; }

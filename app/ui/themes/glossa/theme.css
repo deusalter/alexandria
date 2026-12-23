@@ -295,7 +295,7 @@ html[data-theme=glossa] .desk a.on {
   border-bottom-color: var(--ink);
   color: var(--ink);
 }
-html[data-theme=glossa] .blk { text-indent: 1.5em; }
+html[data-theme=glossa] .book { --indent: 1.5em; }
 html[data-theme=glossa] .pn {
   font-family: var(--f-text);
   font-variant-numeric: oldstyle-nums tabular-nums;
