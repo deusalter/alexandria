@@ -22,7 +22,7 @@
 .look:hover { height: 97%; } .look[aria-checked=true] { flex-grow: 7.6; height: 100%; }
 .look-name { position: absolute; top: var(--s-4); left: 0; right: 0; margin: auto; writing-mode: vertical-rl; display: flex; align-items: center; font: var(--title-style, normal) var(--title-weight, 400) var(--t-4)/1 var(--f-display); white-space: nowrap; }
 .look-in { display: none; position: absolute; inset: 0; padding: var(--s-4) var(--s-5); } .look-in b { display: block; font: var(--title-style, normal) var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); }
-.look-words { display: block; white-space: pre-line; margin-top: var(--s-3); font: 400 var(--t-3)/var(--l-prose) var(--f-text); }
+.look-words { display: block; margin-top: var(--s-3); font: 400 var(--t-3)/var(--l-prose) var(--f-text); } .look-words > span { display: block; text-wrap: pretty; } .look-words > span:not(:only-child) { padding-left: 1.5em; text-indent: -1.5em; } /* a verse that turns over is still one */
 .look[aria-checked=true] .look-name { display: none; } .look[aria-checked=true] .look-in { display: block; }
 
 .set-sheet { columns: 4 calc(180 * var(--u)); column-gap: var(--s-6); }

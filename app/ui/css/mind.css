@@ -655,7 +655,7 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-notice { font: var(--t-2)/1.4 var(--f-label); }
 .gloss .mk-asked { font-family: var(--f-you); font-size: var(--t-2); }
 /* Where there is no margin: a slip at the right edge. */
-.dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); background: var(--leaf); pointer-events: auto; }
+.dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent); background: var(--leaf); pointer-events: auto; }
 /* Opened out over the page. */
 .dl-out { z-index: 6; background: var(--ground); overflow: auto; }
 #main:has(> .dl-out) > :not(.dl-out, .path) { visibility: hidden; }

@@ -56,6 +56,13 @@ try {
     const shown = await page.evaluate(() => [...document.querySelectorAll('.stanza .line')].map(l => l.querySelector('mark')?.textContent || ''));
     if (shown.join('|') !== '|lamp|the lamp') throw new Error('Shown as ' + shown.join('|'));
   });
+  await runner.check('in Settings a verse that turns over is still one verse', async () => {
+    text.blocks = [{ id: id(1), kind: 'verse', lines: [{ text: 'Out of the dark' }, { text: 'the lamp, and after the lamp the long low line of the coast that nobody had looked for' }, { text: 'the lamp again' }] }];
+    fs.writeFileSync(file, JSON.stringify(text)); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#settings/look`); await page.waitForSelector('.look[aria-checked=true] .look-words > span');
+    const lefts = await page.evaluate(() => [...document.querySelectorAll('.look[aria-checked=true] .look-words > span')].map(l => { const r = document.createRange(); r.selectNodeContents(l); return [...new Set([...r.getClientRects()].map(x => Math.round(x.left)))]; }));
+    if (lefts.length !== 3 || lefts[0].length !== 1 || lefts[2][0] !== lefts[0][0] || lefts[1].length !== 2 || lefts[1][0] !== lefts[0][0] || lefts[1][1] <= lefts[0][0]) throw new Error('its lines begin at ' + JSON.stringify(lefts));
+  });
+
   await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
 } finally {
   if (browser) await browser.close();
