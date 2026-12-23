@@ -173,7 +173,9 @@ export function createLabels(host, S) {
     const CELL = 24, gw = Math.ceil(S.W / CELL) + 2, lg = new Map();
     for (let k = 0; k < linePts.length; k += 2) { const key = Math.floor(linePts[k] / CELL) + 1 + gw * (Math.floor(linePts[k + 1] / CELL) + 1); let a = lg.get(key); if (!a) lg.set(key, (a = [])); a.push(linePts[k], linePts[k + 1]); }
     const lineHits = (r) => { let n = 0; for (let cy = Math.floor(r[1] / CELL) + 1; cy <= Math.floor(r[3] / CELL) + 1; cy++) for (let cx = Math.floor(r[0] / CELL) + 1; cx <= Math.floor(r[2] / CELL) + 1; cx++) { const a = lg.get(cx + gw * cy); if (!a) continue; for (let q = 0; q < a.length; q += 2) if (a[q] > r[0] && a[q] < r[2] && a[q + 1] > r[1] && a[q + 1] < r[3]) n++; } return n; };
-    const hit = (r) => { for (const o of occ) if (r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]) return true; return false; };
+    const hit = (r, id) => { for (const o of occ) if (o.of !== id && r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]) return true; return false; };
+    // a name lies on nobody else's mark either
+    for (const it of list) if (it.kind === 'massif' && it.alpha > 0.2) { const [sx, sy] = it.sx !== undefined ? [it.sx, it.sy] : toScreen(it.x, it.y, it.e); occ.push(Object.assign([sx - 7, sy - 7, sx + 7, sy + 7], { of: it.id })); }
     for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; const b = e.getBoundingClientRect(); if (b.width && b.height && getComputedStyle(e).opacity !== '0') occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
     for (const it of list) if (((it.kind === 'summit' && it.peak) || it.isSummit) && it.alpha > 0.2) { const [sx, sy] = toScreen(it.x, it.y, it.e); occ.push([sx - 8, sy - 8, sx + 8, sy + 8]); }
     const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (shown.has(b.id) ? 1.25 : 1)) - (a.pri * (shown.has(a.id) ? 1.25 : 1)));
@@ -212,7 +214,7 @@ export function createLabels(host, S) {
           r = [r[0] - padX, r[1] - padY, r[2] + padX, r[3] + padY];
           if (r[0] < X0 || r[1] < Y0 || r[2] > X1 || r[3] > Y1) continue;
           if (it.valid && !it.valid(sx, sy, dx, dy, m.w, m.h, tryRot)) continue;
-          if (hit(r)) continue;
+          if (hit(r, it.id)) continue;
           // test route/expedition overlap with a 5 px clearance around the letters (covers road bone casing too)
           const rLine = it.kind === 'massif'
             ? [sx + dx - 5, sy + dy - 4, sx + dx + Math.max(m.nw, m.sw) + 5, sy + dy + m.nh + m.shh + 4]
