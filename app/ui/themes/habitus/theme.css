@@ -419,10 +419,6 @@ html[data-theme=habitus] mark.hl.lit {
   text-decoration-thickness: 2.2px;
   background: var(--hb-carmine-wash);
 }
-html[data-theme=habitus] .flash {
-  outline: 0;
-  box-shadow: -12px 0 0 -10px var(--p-you);
-}
 
 /* Your notes (RIGHT margin — never swapped!): Special Elite directly on the leaf */
 html[data-theme=habitus] .note {

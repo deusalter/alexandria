@@ -350,8 +350,7 @@ html[data-theme=legenda] mark.hl.k-question {
   text-decoration: underline dotted 1.6px var(--p-you);
   text-underline-offset: 3px;
 }
-html[data-theme=legenda] mark.hl.lit,
-html[data-theme=legenda] .flash {
+html[data-theme=legenda] mark.hl.lit {
   outline: 1.5px dotted var(--p-you);
   outline-offset: 2px;
 }

@@ -358,8 +358,7 @@ html[data-theme=engine] mark.hl.k-crossref {
   text-decoration-thickness: 1px;
   text-decoration-color: var(--ink-you);
 }
-html[data-theme=engine] mark.hl.lit,
-html[data-theme=engine] .flash {
+html[data-theme=engine] mark.hl.lit {
   outline: 1.5px solid var(--p-you);
   outline-offset: 2px;
 }

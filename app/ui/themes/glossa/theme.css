@@ -377,8 +377,7 @@ html[data-theme=glossa] mark.hl.k-question {
   text-decoration-style: dashed;
   text-decoration-thickness: 1.3px;
 }
-html[data-theme=glossa] mark.hl.lit,
-html[data-theme=glossa] .flash {
+html[data-theme=glossa] mark.hl.lit {
   outline: 1px solid var(--p-you);
   outline-offset: 2px;
 }

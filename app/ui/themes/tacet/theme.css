@@ -348,8 +348,7 @@ html[data-theme=tacet] mark.hl.k-question {
   text-decoration-thickness: 2px;
 }
 
-html[data-theme=tacet] mark.hl.lit,
-html[data-theme=tacet] .flash {
+html[data-theme=tacet] mark.hl.lit {
   outline: 2px solid var(--p-you);
   outline-offset: 2px;
 }

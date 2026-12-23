@@ -804,14 +804,13 @@ html[data-theme] .dk > .dk-by.mk-name { margin: 0 0 var(--s-3); font-size: var(-
 .dk-pile > .leaf { flex: 0 1 calc(94 * var(--u)); min-height: calc(80 * var(--u)); margin: 0; text-align: start; grid-template-rows: auto minmax(0, 1fr) auto; font-style: normal; font-weight: 400; letter-spacing: normal; text-shadow: none; text-transform: none; transition: flex-grow var(--m-2) var(--ease, ease); }
 .dk-pile > .leaf.on { flex: 1 0 0; min-height: calc(190 * var(--u)); }
 .dk-pile.still > .leaf { transition: none; }
-.dk-pile .leaf .lf-head { flex-direction: row; padding: var(--s-3) var(--s-4) var(--s-2); }
-.dk-pile .leaf .lf-chapter { text-align: right; }
+.dk-pile .leaf .lf-head { flex-flow: row wrap; gap: 0 var(--s-3); padding: var(--s-3) var(--s-4) var(--s-2); }
+.dk-pile .leaf .lf-chapter { text-align: left; }
 .dk-pile .lf-view { margin: 0 var(--s-4) var(--s-2); }
 .dk-pile .lf-words { font-size: var(--t-4); line-height: 1.32; }
 .dk-pile > .leaf:not(.on) { cursor: pointer; }
 .dk-pile > .leaf:not(.on) .lf-words { line-height: 1.75; margin-top: 0; } /* its first line is cut clear of the second */
 .dk-pile > .leaf:not(.on) :is(.ga-note, .dk-acts, .lf-title), .dk-pile > .leaf:not(.on, .near) .lf-chapter, .dk-pile > .leaf.near:not(.on) .lf-book { display: none; }
-.dk-pile > .leaf.near:not(.on) .lf-chapter { text-align: left; }
 .dk-pile > .leaf:focus-within { box-shadow: 0 0 0 1px var(--ink); }
 html .dk-pile .leaf p { text-decoration: none; }
 .dk-acts { display: flex; justify-content: flex-end; margin-top: calc(-1 * var(--s-2)); padding: 0 var(--s-2) var(--s-1); }
