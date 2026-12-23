@@ -935,6 +935,21 @@ async function main() {
       const sTwoRow = JSON.stringify(chTwoRow.blocks);
       assert.ok(sTwoRow.includes('AdaLovelace') && sTwoRow.includes('GraceHopper') && sTwoRow.includes('AlanTuring'), 'All linked names in 2-row table must survive');
 
+      // (a2) Two-row page-layout frame table (no nested table) still unwraps into separate essay paragraphs
+      const essayBr = Array.from({ length: 10 }, (_, i) => `EssayPara${i} ${p30}`).join('<br><br>');
+      const twoRowFrameHtml = `<html><head><title>Old Two Row Layout</title></head><body><table>
+        <tr><td><a href="/">Home</a></td><td><img src="/b.gif" alt="banner"></td></tr>
+        <tr><td><a href="/1">One</a><br><a href="/2">Two</a><br><a href="/3">Three</a></td><td>${essayBr}</td></tr>
+      </table></body></html>`;
+      const rTwoRowFrame = await importWebPage(dir, 'https://example.org/two-row-layout', {
+        _prefetchedHtmlBuffer: Buffer.from(twoRowFrameHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/two-row-layout',
+      });
+      const chTwoRowFrame = JSON.parse(await fs.readFile(path.join(dir, 'books', rTwoRowFrame.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chTwoRowFrame.blocks.some((b) => b.type === 'table'), 'Two-row page-layout table must unwrap instead of staying one table block');
+      const paraCountFrame = chTwoRowFrame.blocks.filter((b) => b.type === 'para').length;
+      assert.ok(paraCountFrame >= 10, `Expected >= 10 essay paragraphs from two-row layout frame, got ${paraCountFrame}`);
+
       // (b) One-column table mixing loose text and a list in each cell keeps rows separated (never glued together)
       const mixColHtml = `<html><head><title>Mixed Cell Rows</title></head><body><table>
         ${Array.from({ length: 10 }, (_, i) => `<tr><td>RowLead${i} ${p30}<ul><li>Item${i}</li></ul>RowTail${i}</td></tr>`).join('')}
@@ -947,10 +962,11 @@ async function main() {
       const mixJoined = chMix.blocks.map((b) => b.text || '').join('\n');
       assert.ok(!/RowTail0RowLead1/.test(mixJoined), 'Adjacent rows in mixed one-column table must not glue without separation');
 
-      // (c) Sidebar-named layout wrapper around a plain prose div (.row.right-sidebar > .col-md-8) saves cleanly
+      // (c) Sidebar-named layout wrapper around a plain prose div (.row.right-sidebar > .col-md-8, even with 2 long <p>s) saves cleanly,
+      //     while an actual sidebar (#sidebar.widget-wrap) inside the content column is still stripped.
       const plainSidebarWrap = `<!doctype html><html><head><title>Plain Col</title></head><body>
         <div class="row right-sidebar">
-          <div class="col-md-8">${repeatP(10)}<p>PLAIN_COL_SURVIVED</p></div>
+          <div class="col-md-8"><p>${p30} ${p30} ${p30} ${p30} ${p30}</p><p>${p30} ${p30} ${p30} ${p30} ${p30} PLAIN_COL_SURVIVED</p></div>
           <div class="sidebar"><p>SIDEBAR_WIDGET_DROPPED</p></div>
         </div>
       </body></html>`;
@@ -960,10 +976,27 @@ async function main() {
       });
       const chPlainCol = JSON.parse(await fs.readFile(path.join(dir, 'books', rPlainCol.work.id, 'text', '001.json'), 'utf8'));
       const txtPlainCol = chPlainCol.blocks.map((b) => b.text || '').join('\n');
-      assert.ok(txtPlainCol.includes('PLAIN_COL_SURVIVED'), 'Plain .col-md-8 inside .row.right-sidebar must be saved');
+      assert.ok(txtPlainCol.includes('PLAIN_COL_SURVIVED'), 'Plain .col-md-8 inside .row.right-sidebar (2 long paras) must be saved');
       assert.ok(!txtPlainCol.includes('SIDEBAR_WIDGET_DROPPED'), 'Inner .sidebar must still be stripped');
 
-      // (d) Declared Windows-1252 / ISO-8859-1 charset decodes accented characters accurately
+      const innerWidgetWrap = `<!doctype html><html><head><title>Inner Sidebar</title></head><body>
+        <div class="content-area">
+          ${repeatP(10)}
+          <div id="sidebar" class="widget-wrap"><div>
+            <p>SIDEBAR_JUNK_MUST_DROP ${p30} ${p30} ${p30}</p><p>${p30} ${p30}</p><p>${p30} ${p30}</p>
+          </div></div>
+        </div>
+      </body></html>`;
+      const rInnerSidebar = await importWebPage(dir, 'https://example.org/inner-sidebar', {
+        _prefetchedHtmlBuffer: Buffer.from(innerWidgetWrap, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/inner-sidebar',
+      });
+      const chInnerSidebar = JSON.parse(await fs.readFile(path.join(dir, 'books', rInnerSidebar.work.id, 'text', '001.json'), 'utf8'));
+      const txtInnerSidebar = chInnerSidebar.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(!txtInnerSidebar.includes('SIDEBAR_JUNK_MUST_DROP'), '#sidebar.widget-wrap inside content-area must be stripped');
+
+      // (d) Declared Windows-1252 / ISO-8859-1 charset decodes accented characters accurately,
+      //     and a meta description / HTML comment / data-charset mentioning shift_jis never garbles UTF-8.
       const latin1Html = `<!doctype html><html><head><meta charset="windows-1252"><title>Caf\xE9 Essay</title></head><body><article>${repeatP(10)}<p>The caf\xE9 in Zur\xFCch served cr\xE8me br\xFBl\xE9e.</p></article></body></html>`;
       const rLatin = await importWebPage(dir, 'https://example.org/latin1', {
         _prefetchedHtmlBuffer: Buffer.from(latin1Html, 'latin1'),
@@ -973,6 +1006,20 @@ async function main() {
       const chLatin = JSON.parse(await fs.readFile(path.join(dir, 'books', rLatin.work.id, 'text', '001.json'), 'utf8'));
       const txtLatin = chLatin.blocks.map((b) => b.text || '').join('\n');
       assert.ok(txtLatin.includes('café') && txtLatin.includes('crème brûlée'), `Expected windows-1252 accented text, got: ${txtLatin.slice(-120)}`);
+
+      const fakeCharsetUtf8 = `<!doctype html><html><head>
+        <!-- <meta charset="shift_jis"> -->
+        <meta name="description" content="Why charset=shift_jis breaks your site">
+        <meta data-charset="shift_jis">
+        <title>UTF8 Safe</title>
+      </head><body><article>${repeatP(10)}<p>The café served naïve readers well.</p></article></body></html>`;
+      const rUtf8Safe = await importWebPage(dir, 'https://example.org/utf8-meta-mention', {
+        _prefetchedHtmlBuffer: Buffer.from(fakeCharsetUtf8, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/utf8-meta-mention',
+      });
+      const chUtf8Safe = JSON.parse(await fs.readFile(path.join(dir, 'books', rUtf8Safe.work.id, 'text', '001.json'), 'utf8'));
+      const txtUtf8Safe = chUtf8Safe.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtUtf8Safe.includes('café') && txtUtf8Safe.includes('naïve'), `Mentioning charset=shift_jis in meta description/comment/data-charset must not garble UTF-8: ${txtUtf8Safe.slice(-120)}`);
 
       // (e) DNS lookup obeys timeoutMs cleanly
       await assert.rejects(

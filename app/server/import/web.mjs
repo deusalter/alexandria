@@ -975,12 +975,17 @@ function isBoilerplateContainer(node, { insideArticle = false, pageHasMainArticl
   }
   if (!matchedChrome) return false;
 
-  // Never discard a layout wrapper (e.g. "site-content right-sidebar", "row right-sidebar > .col-md-8", "wrap sidebar")
+  // Never discard a layout wrapper (e.g. "site-content right-sidebar", "row right-sidebar > .col-md-8")
   // that encloses the actual <article>, <main>, .entry-content, or a substantial prose column.
+  // Never mistake an actual sidebar itself (e.g. id="sidebar" class="widget-wrap" or class="sidebar-content") for a layout wrapper.
   if (containsProtectedArticle(node)) return false;
+  const SIDEBAR_ID_RE = /^(?:sidebar|side-bar|right-sidebar|left-sidebar|widgets?|aside)(?:[-_][\w-]+)?$/i;
+  const PURE_LAYOUT_CLASS_RE = /^(?:row|container|container-fluid|wrap|wrapper|layout|grid|page|site|site-content|page-content|main-content|content-wrap|content-wrapper|page-wrap|page-wrapper|layout-wrap|layout-wrapper)$/i;
+  const SIDEBAR_LAYOUT_CLASS_RE = /^(?:sidebar|side-bar|right-sidebar|left-sidebar|has-sidebar|with-sidebar|two-column|sidebar-right|sidebar-left)$/i;
   if (
-    /\b(?:sidebar|side-bar|right-sidebar|left-sidebar)\b/i.test(sig) &&
-    /\b(?:row|container|wrap|wrapper|layout|grid|page|site|content|main)\b/i.test(sig)
+    !SIDEBAR_ID_RE.test(rawId) &&
+    classTokens.some((tok) => PURE_LAYOUT_CLASS_RE.test(tok)) &&
+    classTokens.some((tok) => SIDEBAR_LAYOUT_CLASS_RE.test(tok))
   ) {
     for (const ch of node.children || []) {
       if (!isElement(ch)) continue;
@@ -988,20 +993,18 @@ function isBoilerplateContainer(node, { insideArticle = false, pageHasMainArticl
       if (PRUNE_TAGS.has(ct) || isHiddenElement(ch)) continue;
       const csig = `${getAttr(ch, 'id')} ${getAttr(ch, 'class')}`;
       if (/\b(?:sidebar|side-bar|right-sidebar|left-sidebar|widget|widgets)\b/i.test(csig)) continue;
-      let pCount = 0;
-      const scanP = (n) => {
-        if (!n) return;
-        if (isElement(n)) {
-          const nt = tagName(n);
-          if (PRUNE_TAGS.has(nt) || isHiddenElement(n)) return;
-          if (nt === 'p') pCount += 1;
-        }
-        if (n.children) for (const k of n.children) scanP(k);
+      const st = computeTextStats(ch, { insideArticle, pageHasMainArticle });
+      const words = wordCount(collapseProseWhitespace(extractPlainTextSimple(ch)));
+      if (words < MIN_ARTICLE_WORDS || st.linkDensity >= 0.35) continue;
+      if (st.pCount >= 1) return false;
+      let brCount = 0;
+      const scanBr = (n) => {
+        if (!n || brCount >= 2) return;
+        if (isElement(n) && tagName(n) === 'br') brCount += 1;
+        if (n.children) for (const k of n.children) scanBr(k);
       };
-      scanP(ch);
-      if (pCount >= 3 && wordCount(collapseProseWhitespace(extractPlainTextSimple(ch))) >= MIN_ARTICLE_WORDS) {
-        return false;
-      }
+      scanBr(ch);
+      if (brCount >= 2) return false;
     }
   }
   return true;
@@ -1195,6 +1198,7 @@ const KEPT_ATTRS = new Set(['href', 'alt', 'title', 'lang', 'dir', 'colspan', 'r
 
 function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainArticle = false } = {}) {
   const seenImgSet = new Set();
+  const rootTextLen = collapseProseWhitespace(extractPlainTextSimple(rootNode)).length;
 
   function walk(node, isRoot, insideArticle, inCode) {
     if (!node) return '';
@@ -1293,8 +1297,15 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
         }
       };
       walkTable(node);
-      const isSingleColProseTable = !hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300;
-      const isMultiColLayoutTable = !hasTh && maxCols >= 2 && rowCount <= 2 && (hasNestedTable || (rowCount === 1 && hasLongProseCell));
+      const tableTextLen = collapseProseWhitespace(extractPlainTextSimple(node)).length;
+      const outsideTableChars = Math.max(0, rootTextLen - tableTextLen);
+      const isPageFrameTable = isRoot || (rootTextLen > 0 && tableTextLen >= rootTextLen * 0.8 && outsideTableChars < 200);
+      const isSingleColProseTable = !hasTh && maxCols <= 1 && tableTextLen > 300;
+      const isMultiColLayoutTable =
+        !hasTh &&
+        maxCols >= 2 &&
+        rowCount <= 2 &&
+        (hasNestedTable || (hasLongProseCell && (rowCount === 1 || isPageFrameTable)));
       if (isSingleColProseTable || isMultiColLayoutTable) {
         let unwrapped = '';
         const collectCells = (n) => {
@@ -1456,6 +1467,29 @@ export function urlDisplayName(urlStr) {
   }
 }
 
+function extractMetaCharset(headAscii) {
+  const clean = headAscii.replace(/<!--[\s\S]*?(?:-->|$)/g, ' ');
+  const metaRe = /<meta\b([^>]*)>/gi;
+  let m;
+  while ((m = metaRe.exec(clean))) {
+    const attrs = {};
+    const attrRe = /([a-z][a-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+    let a;
+    while ((a = attrRe.exec(m[1]))) {
+      attrs[a[1].toLowerCase()] = (a[2] ?? a[3] ?? a[4] ?? '').trim();
+    }
+    if (attrs.charset) {
+      const c = attrs.charset.trim().toLowerCase();
+      if (/^[a-z0-9._-]+$/.test(c)) return c;
+    }
+    if (attrs['http-equiv'] && attrs['http-equiv'].toLowerCase() === 'content-type' && attrs.content) {
+      const cm = /(?:^|[;\s])charset\s*=\s*["']?\s*([a-z0-9._-]+)/i.exec(attrs.content);
+      if (cm) return cm[1].trim().toLowerCase();
+    }
+  }
+  return '';
+}
+
 function decodeHtmlBuffer(buf, rawContentType = '') {
   if (!buf || buf.length === 0) return '';
   if (
@@ -1469,9 +1503,7 @@ function decodeHtmlBuffer(buf, rawContentType = '') {
   if (ctMatch) charset = ctMatch[1].trim().toLowerCase();
   if (!charset) {
     const headAscii = buf.subarray(0, Math.min(buf.length, 2048)).toString('latin1');
-    const meta1 = /<meta\b[^>]*\bcharset\s*=\s*["']?\s*([a-z0-9._-]+)/i.exec(headAscii);
-    const meta2 = /<meta\b[^>]*http-equiv\s*=\s*["']?content-type["']?[^>]*content\s*=\s*["'][^"']*charset\s*=\s*([a-z0-9._-]+)/i.exec(headAscii);
-    charset = (meta1?.[1] || meta2?.[1] || '').trim().toLowerCase();
+    charset = extractMetaCharset(headAscii);
   }
   if (charset && charset !== 'utf-8' && charset !== 'utf8') {
     try {
