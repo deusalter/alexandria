@@ -355,6 +355,37 @@ try {
     }
   });
 
+  await runner.check('what is shown of another note follows that note, and comes back with its heading', async () => {
+    const file = path.join(root, 'Tides.md'), part = page.locator('.md-embed[data-kind="heading"] .md-embed-body');
+    fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt six.\n');
+    fs.writeFileSync(path.join(root, 'Wall.md'), 'Beside the door:\n\n![[Tides#Low]]\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Wall.md`);
+    await part.getByText('At six.').waitFor();
+    fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt seven.\n');
+    await part.getByText('At seven.').waitFor();
+    fs.writeFileSync(file, '# Tides\n\nNo more.\n');
+    await page.waitForSelector('.md-embed[data-kind="missing"]');
+    fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt eight.\n');
+    await part.getByText('At eight.').waitFor();
+    // An answer that comes late does not take the place of a newer one.
+    let asked = 0;
+    const late = new Promise(done => page.route('**/api/notes/file?path=Tides.md', async r => {
+      if (++asked > 1) return r.continue();
+      const answer = await r.fetch();
+      await part.getByText('At ten.').waitFor();
+      await r.fulfill({ response: answer });
+      done();
+    }));
+    fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt nine.\n');
+    await waitForCondition(() => asked === 1, 'it was not read again');
+    await page.waitForTimeout(300);
+    fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt ten.\n');
+    await late;
+    await page.waitForTimeout(200);
+    must((await part.textContent()).includes('At ten.'), 'it went back to older words');
+  });
+
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
