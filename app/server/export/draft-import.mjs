@@ -3746,7 +3746,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
     status: 'drafting',
     started: today,
     words: totalWords,
-    targetWords: kind === 'essay' || kind === 'essays' ? 30000 : 80000,
+    targetWords: null, // how long it is to be is yours to say
     premise: options.premise != null ? String(options.premise) : '',
     synopsis: [],
     parts,
