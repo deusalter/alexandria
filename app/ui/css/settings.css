@@ -30,12 +30,13 @@
 .set-sheet section { break-inside: avoid; padding-bottom: var(--s-5); } .set-sheet h2 { margin: 0; font: inherit; font-size: var(--t-2); color: var(--ground-soft); padding-bottom: var(--s-1); }
 .set-sheet dl { margin: 0; } .set-sheet dl > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: calc(34 * var(--u)); } .set-sheet dl > div + div { border-top: 1px solid var(--rule); }
 .set-sheet dd { margin: 0; color: var(--ground-soft); font-size: var(--t-2); white-space: pre; }
-@media (max-width: 1099px) { .page.settings { grid-template-columns: calc(148 * var(--u)) minmax(0, 1fr); gap: var(--s-5); } .set-line { grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr); } }
+@media (max-width: 1099px) { .page.settings { grid-template-columns: calc(148 * var(--u)) minmax(0, 1fr); gap: var(--s-5); } .set-line { grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr); column-gap: var(--s-3); } }
 /* In a small window the parts stand in a row above, and what is open has the whole width. */
 @media (max-width: 799px) {
   .page.settings { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: var(--s-4); padding-top: var(--s-3); }
   .set-nav { flex-direction: row; } .set-nav a { position: relative; height: var(--control-h); }
   .set-nav a.on { background: none; box-shadow: none; } .set-nav a.on::after { content: ""; position: absolute; inset: auto var(--s-3) calc(2 * var(--u)); height: calc(2 * var(--u)); background: var(--accent); }
+  .set-line, .set-agents .set-line { grid-template-columns: calc(144 * var(--u)) minmax(0, 1fr); }
   .look-in { padding: var(--s-4) var(--s-3); } .look-in b { font-size: var(--t-5); }
 }
 .set-line[hidden] { display: none; } .set-removed { flex: 1; } .set-removed > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: var(--row-h); }

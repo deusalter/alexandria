@@ -54,6 +54,7 @@ try {
             const r = box(e), n = line[i + 1] && box(line[i + 1]), inset = e === mark ? 0 : pad(e);
             if (r.height < 20 || r.top < -1 || r.bottom > 65 || r.left + inset < left - 1 || r.right - inset > right + 1 || (n && n.left < r.right - 1)) out.push(`${t}: ${e.textContent.trim()} ${Math.round(r.left)} to ${Math.round(r.right)}, ${Math.round(r.top)} to ${Math.round(r.bottom)}`);
           });
+          const add = document.querySelector('.lib-do'); if (add && box(add).right > right + 1) out.push(`${t}: Add books ends at ${Math.round(box(add).right)}`);
           if (box(places[0]).top < box(tools[0]).bottom - 1) out.push(t + ': the lines lie over one another');
           if (box(head).height > 65 || parseFloat(getComputedStyle(places[0]).fontSize) < 15) out.push(`${t}: ${box(head).height} high, in ${getComputedStyle(places[0]).fontSize}`);
         }
