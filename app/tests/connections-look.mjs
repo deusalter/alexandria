@@ -361,6 +361,15 @@ try {
     }
   });
 
+  await check('a long draft brings no more of itself than a mark does: one paragraph is one thing, and long ones are cut', async () => {
+    const { dir } = await anArchive(async (d) => {
+      await books(d); await draft(d, 'ms-long', 'Long', [{ title: 'One', text: Array.from({ length: A_LOOK.own + 9 }, (_, i) => `Rope, timber, nails and paint number ${i} from the shop by the bridge before noon.${' Then the bank, then home again by the river.'.repeat(60)}`).join('\n\n') }]);
+    });
+    const seen = new Set();
+    await one(dir, { runner: async (c) => { const n = severalIn(c.prompt), things = c.prompt.split('<PASSAGES_')[1].split(/\n\[\d+\] /).slice(1); assert.equal(things.length, n); for (const x of things) { assert.ok(x.length < 1_700, `${x.length} characters`); assert.equal(x.match(/paint number/g).length, 1); seen.add(x.match(/paint number (\d+)/)[1]); } return JSON.stringify({ passages: Array.from({ length: n }, (_, i) => ({ n: i + 1, idea: false })) }); } }, { unasked: true, maxAttempts: CALLS.unasked });
+    assert.equal(seen.size, A_LOOK.own);
+  });
+
   await check('a yes that ends between the two calls stops the second', async () => {
     const { dir } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
     const settings = path.join(dir, 'discoveries', 'settings.json'), a = agentThat();
