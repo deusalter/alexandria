@@ -25,7 +25,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
                                      a block may carry em, strong, sc: [[start, end]] and ruby: [[start, end, reading]], in letters of its text
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line; `uids` says which note it is across removals and syncs
-  manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order
+  manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order (`formerFiles`: the names a chapter's file had before)
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
   manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
   manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
