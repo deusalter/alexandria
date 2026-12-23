@@ -57,13 +57,13 @@ await check('from one passage to a second and back to the first, step by step: y
   equal([await p.textContent('.way-back'), await kept(p)], ['Back to Chapter 100', { ...HERE, visit: C + '20' }], 'the second'); await p.click('.way-back'); await active(p, C + '100'); await p.waitForFunction(() => /42/.test(document.querySelector('.way-back')?.textContent)); equal(await kept(p), first, 'the first');
   await roll(p, 300); equal(await kept(p), first, 'and a little further'); await p.click('.way-back'); await active(p, C + '42'); await p.waitForFunction(() => !document.querySelector('.way-back')); equal([await kept(p), await p.evaluate(() => AX.state.page.flow.place().block)], [HERE, spot], 'your place'); await p.close();
 });
+await check('a book you have not begun stays so when you look something up in it', async () => {
+  const p = await t.page('#library', { ready: '.page.library' }); await go(p, '#reader/t-phaedrus-1?at=t-phaedrus-1:40'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => AX.store.get('visiting', null)); equal(await p.evaluate(() => [AX.store.get('place.w-phaedrus', null), AX.store.get('last.w-phaedrus', null)]), [null, null], 'nothing kept');
+  await go(p, '#library/w-phaedrus'); await p.waitForFunction(() => document.querySelector('.lib-hand .primary')?.textContent === 'Read'); await p.click('.lib-hand .primary'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => AX.state.page.flow.place().book < .01); await p.close();
+});
 await check('another book in between, and back in the history: it is still a passage you came for', async () => {
   const { p } = await begun(); await come(p); await roll(p, 300); await p.waitForFunction((h) => location.hash === h, '#reader/' + C + '100'); await go(p, '#library'); await p.waitForSelector('.page.library'); await go(p, '#reader/t-phaedrus-1'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => !AX.store.get('visiting', null) && AX.store.get('last.reader') === 't-phaedrus-1');
   await p.evaluate(() => history.go(-2)); await active(p, C + '100'); await p.waitForSelector('.way-back'); await roll(p, 200); equal([await p.textContent('.way-back'), await kept(p)], ['Back to Chapter 42', { ...AWAY, all: 't-phaedrus-1' }], 'as it was');
   await go(p, '#reader/' + BOOK); await active(p, C + '42'); await p.waitForFunction(() => !document.querySelector('.way-back')); equal(await kept(p), HERE, 'the book itself, asked for from here'); await p.close();
-});
-await check('a book you have not begun stays so when you look something up in it', async () => {
-  const p = await t.page('#library', { ready: '.page.library' }); await go(p, '#reader/t-phaedrus-1?at=t-phaedrus-1:40'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => AX.store.get('visiting', null)); equal(await p.evaluate(() => [AX.store.get('place.w-phaedrus', null), AX.store.get('last.w-phaedrus', null)]), [null, null], 'nothing kept');
-  await go(p, '#library/w-phaedrus'); await p.waitForFunction(() => document.querySelector('.lib-hand .primary')?.textContent === 'Read'); await p.click('.lib-hand .primary'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => AX.state.page.flow.place().book < .01); await p.close();
 });
 await t.finish();
