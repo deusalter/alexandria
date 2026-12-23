@@ -8,7 +8,7 @@ import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { emptyState, toast } from '../pieces.js';
 import { go, lastText } from '../router.js';
-import { scale } from '../scale.js';
+import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { mount as openReader, waiting } from '../../reader/index.js';
@@ -41,7 +41,7 @@ function original(work) {
   if (work.sourceFormat !== 'pdf') return null;
   const url = `/api/works/${encodeURIComponent(work.id)}/source`, assets = '/ui/vendor/pdfjs/';
   return {
-    scan: !!work.scanned, count: work.pageCount,
+    scan: !!work.scanned && !work.machineReading, count: work.pageCount,
     bring: async () => (await pdfjs()).getDocument({ url, httpHeaders: { 'X-Alexandria-Token': localStorage.getItem('alexandria.token') || '' }, disableAutoFetch: true,
       cMapUrl: assets + 'cmaps/', cMapPacked: true, standardFontDataUrl: assets + 'standard_fonts/', wasmUrl: assets + 'wasm/' }),
     async save() {
@@ -70,8 +70,7 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
   A, store, api, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
-  selectionActions: (info) => [evidence.action(info)],
-  scale: () => scale,
+  scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
   foldLeft: () => hand.layout.glosses === 'folded',
