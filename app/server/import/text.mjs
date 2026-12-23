@@ -418,7 +418,8 @@ function extractLeadingTextHeader(bodyText) {
 
   // Pattern 1: Leading key: value metadata block ("Title: ...", "Author: ...") — keep body text intact
   const firstLines = blocks[0].lines.map((l) => collapseProseWhitespace(l));
-  if (firstLines.every((l) => /^(?:title|author|translator|language):\s*.+$/i.test(l))) {
+  // More than one "Title:" is a list of books, and none of them is this file's.
+  if (firstLines.every((l) => /^(?:title|author|translator|language):\s*.+$/i.test(l)) && (bodyText.match(/^[ \t]*title:[ \t]*\S/gim) || []).length < 2) {
     const meta = {};
     for (const l of firstLines) {
       const m = /^(title|author|translator|language):\s*(.+)$/i.exec(l);
@@ -519,7 +520,8 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
     title: finalTitle,
     author: headerMeta.author || 'Unknown',
     translator: headerMeta.translator || null,
-    rawLang: headerMeta.language || '',
+    // "Language:" may head any note. Only a code or a name is one: "fr", "French", "Ancient Greek".
+    rawLang: /^(?:[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*|\p{Lu}\p{L}+(?:[ -]\p{Lu}\p{L}+)?)$/u.test(headerMeta.language || '') ? headerMeta.language : '',
     edition: 'Plain Text',
     sourceFormat: 'txt',
     sourceExt: '.txt',

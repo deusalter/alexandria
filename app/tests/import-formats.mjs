@@ -901,6 +901,18 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const listText = listCh.blocks.map((b) => b.text).join('\n');
       assert.ok(listText.includes('The Road') && listText.includes('Cormac McCarthy') && listText.includes('Beloved'), 'Leading Title:/Author: lines must never be dropped from plain text body');
 
+      assert.deepEqual([rList.work.title, rList.work.author], ['Reading List', 'Unknown'], 'A list of books is not shelved as its first one');
+      const rSaid = await importTextBuffer(tmpArchive, Buffer.from('Title: My Notebook\nLanguage: the one she spoke at home\n\nA first entry.\n', 'utf8'), 'notebook.txt');
+      assert.deepEqual([rSaid.work.title, rSaid.work.language], ['My Notebook', 'English'], 'A sentence is not a language');
+      const rFrench = await importTextBuffer(tmpArchive, Buffer.from('Title: Carnet\nLanguage: fr\n\nUne ligne.\n', 'utf8'), 'carnet.txt');
+      assert.equal(rFrench.work.language, 'French');
+      // A heading underlined and a line like a clipping's do not make a page of your own a file of clippings.
+      const { detectHighlightFormat } = await import('../server/import/highlights.mjs');
+      const kind = (text) => detectHighlightFormat('plan.txt', Buffer.from(text, 'utf8'));
+      assert.equal(kind('The week\n==========\nErrands:\n- bindery | monday\n- post | tuesday\n'), null);
+      assert.equal(kind('==========\nErrands\n- bindery | monday\nand the post\n'), null);
+      assert.equal(kind('\uFEFFWalden (Thoreau)\n- Your Highlight on page 3 | Added on Monday\n\nSimplify.\n==========\n'), 'kindle-clippings');
+
       const txtSlugOnly = 'We sailed north before sunrise and charted the outer shoal.\n';
       const rSlug = await importTextBuffer(tmpArchive, Buffer.from(txtSlugOnly, 'utf8'), 'notes-on-tidal-clocks.txt');
       assert.equal(rSlug.work.title, 'Notes on Tidal Clocks');

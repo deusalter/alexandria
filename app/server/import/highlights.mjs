@@ -246,20 +246,12 @@ export function parseReaderDate(raw) {
 
 function looksLikeKindleClippingsText(text) {
   if (!text || !text.includes('==========')) return false;
-  const lines = text.split(/\r?\n/);
-  let sepCount = 0;
-  let validMetaPairs = 0;
-  for (let i = 0; i < lines.length && i < 400; i++) {
-    const line = stripBom(lines[i]).trim();
-    if (/^={8,}$/.test(line)) sepCount++;
-    if (/^[-–—]\s*.*\|/.test(line) && i > 0) {
-      const prev = stripBom(lines[i - 1]).trim();
-      if (prev && !/^={8,}$/.test(prev) && !/^[-–—]\s*.*\|/.test(prev)) {
-        validMetaPairs++;
-      }
-    }
-  }
-  return sepCount >= 1 && validMetaPairs >= 1;
+  const lines = text.split(/\r?\n/, 400).map((line) => stripBom(line).trim());
+  if (!lines.some((line) => /^={8,}$/.test(line))) return false;
+  // Every clipping is the book's name, then "- … | …", then an empty line, and a file of clippings begins with one. A page of
+  // your own with a heading underlined and a line like that further down does not.
+  const first = lines.findIndex((line) => line && !/^={8,}$/.test(line));
+  return first >= 0 && !/^[-–—]/.test(lines[first]) && /^[-–—]\s*.*\|/.test(lines[first + 1] || '') && !lines[first + 2];
 }
 
 function looksLikeKindleHtmlText(text) {
