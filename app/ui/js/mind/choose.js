@@ -172,22 +172,23 @@ export function chooser(page) {
       into = [...c.into],
       spaced = i => /[^\S\n]/.test(src[i] || '');
     while (cut.length && into.length && cut[0].open === into[0].open && cut[0].close === cut[0].open) cut.shift(), into.shift(); // the same on both sides goes on
+    const again = into.map(m => m.open).join(''),
+      shut = cut.toReversed().map(m => m.close).join('');
     let a = words ? c.words : c.from,
       b = c.to;
     // The first or the last word of a pair of signs: the space beside it goes out of them.
     const pair = !words && c.pair;
     if (pair && a === pair.a && spaced(b)) {
       while (spaced(b)) b++;
-      return [src.slice(c.to, b) + pair.open, '', pair.from, b];
+      return [src.slice(c.to, b) + pair.open + again, '', pair.from, b];
     }
     if (pair && b === pair.b && spaced(a - 1)) {
       while (spaced(a - 1)) a--;
-      return ['', pair.close + src.slice(a, c.from), a, pair.to];
+      return ['', shut + pair.close + src.slice(a, c.from), a, pair.to];
     }
     if (cut.length && !words) while (spaced(a - 1)) a--; // no sign closes after a space, or opens before one
     if (into.length) while (spaced(b)) b++;
-    const shut = cut.toReversed().map(m => m.close).join(''),
-      begun = [...into, ...c.next],
+    const begun = [...into, ...c.next],
       left = (words || src.slice(Math.max(0, a - 300), a)) + shut,
       lost = begun.length && b === c.to && begun.every(m => m.open !== '[') && (left.at(-1) === begun[0].open[0] || /https?:\/\/\S+$/.test(left)) ? begun : [], // two signs in a row would be read as another, and an address would take them in
       end = Math.max(b, ...lost.map(m => m.to));
@@ -197,7 +198,7 @@ export function chooser(page) {
     const [x, y] = [blocks[c.a], blocks[c.z]],
       line = (src.indexOf('\n', end) + 1 || src.length + 1) - 1;
     const part = x !== y && (x.kind === 'quote') !== (y.kind === 'quote') && line < y.end;
-    return [shut + (words ? '' : src.slice(a, c.from)), src.slice(c.to, b) + (lost.length ? '' : into.map(m => m.open).join('')) + after + (part ? src.slice(end, line) + '\n' : ''), a, part ? line : end, shut.length];
+    return [shut + (words ? '' : src.slice(a, c.from)), src.slice(c.to, b) + (lost.length ? '' : again) + after + (part ? src.slice(end, line) + '\n' : ''), a, part ? line : end, shut.length];
   }
 
   // ---------- what you do with it ----------
@@ -219,7 +220,7 @@ export function chooser(page) {
       const [above, below] = [src.slice(0, from), src.slice(to)],
         [up, down] = [/\n*$/.exec(above)[0], /^\n*/.exec(below)[0]],
         [a, b] = [above.slice(0, above.length - up.length), below.slice(down.length)];
-      return page.replace(from, to, '', from, a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : b);
+      return page.replace(from, to, '', from, a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : /^---\s*$/m.test(b.split('\n', 1)[0]) ? '\n' + b : b); // a line across the page, now the first, begins no properties
     }
     const first = blocks[c.a].start,
       last = blocks[c.z].end,
