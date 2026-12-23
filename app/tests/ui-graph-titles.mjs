@@ -40,11 +40,15 @@ try {
           };
         }
       });
-      // From half way Planet names the summits only, and so small a book has one.
-      const from = name === 'planet' ? `near&focus=${encodeURIComponent(chapters[1])}` : 'mid';
-      await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0&zoom=${from}`, { waitUntil: 'commit' });
+      await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0&zoom=mid`, { waitUntil: 'commit' });
       const said = () => page.evaluate(() => [...window.written, ...document.body.innerText.split('\n')].map(s => s.trim()));
       await page.waitForFunction(() => window.graph?.resting?.());
+      // From half way Planet names the summits only, and so small a book has one: it goes to a chapter, as from the app.
+      if (name === 'planet')
+        await page.evaluate(
+          id => postMessage({ type: 'graph.control', op: 'go', id }, location.origin),
+          graph.nodes.find(n => n.label === `${BOOK} · ${chapters[0]}`).id,
+        );
       let all = [];
       for (const end = Date.now() + 30000; Date.now() < end && !all.some(s => chapters.includes(s)); await page.waitForTimeout(200))
         all = await said();
