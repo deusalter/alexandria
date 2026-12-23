@@ -2,7 +2,7 @@
 // line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is.
 import { RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
-import { directionOf } from '../js/script.js';
+import { directionOf, languageOf } from '../js/script.js';
 import { places, indexAt } from './text.js';
 import { pictureIn } from './picture.js';
 
@@ -48,7 +48,7 @@ export function directions(state, all) {
   if (!all.length) return all; const first = all[0].line, over = first.number > 1 && state.doc.line(first.number - 1); let was = begins(state, first);
   const whole = !!over && !all[0].e && !!over.text.trim() && !DEF.test(over.text) && !state.field(places).some((e) => e.pos === over.from);   // it goes on from the line above
   let own = whole ? was : null;                     // the way of the paragraph we are in, once a letter has told it
-  for (const x of all) { if (x.hidden) continue; if (!(joins(x) || (x === all[0] && whole))) own = null; own ||= directionOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); x.dir = own || was; was = x.dir; }
+  for (const x of all) { if (x.hidden) continue; if (!(joins(x) || (x === all[0] && whole))) own = null; own ||= directionOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); x.dir = own || was; was = x.dir; x.lang = languageOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); }
   return all;
 }
 // The way the paragraph at a position runs.
@@ -103,7 +103,7 @@ export function setting(o = {}) {
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
       const pic = o.picture && x.p; if (pic && !pic.caption && touch(line.from, line.to)) cls.push('uncaptioned');
       if (x.hidden) { if (start < 0 && line.from > 0) start = line.from - 1; cls.push('ed-hidden'); } else start = -1;
-      attributes.class = cls.join(' '); if (x.dir) attributes.dir = x.dir; deco.push(Decoration.line({ attributes }).range(line.from));
+      attributes.class = cls.join(' '); if (x.dir) attributes.dir = x.dir; if (x.lang) attributes.lang = x.lang; deco.push(Decoration.line({ attributes }).range(line.from));
       if (x.hidden || kind === 'blank' || kind === 'break') continue;
       if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;

@@ -22,4 +22,35 @@ export function direct(els) {
     else if (was) el.dir = was;
     else el.removeAttribute('dir');
   }
+  // Characters alone could be of any of them: they are of the language of what stands around them.
+  const all = [...els], sure = all.find((el) => /^(ja|ko|zh-)/.test(el.lang))?.lang;
+  if (sure) for (const el of all) if (el.lang === 'zh') el.lang = sure;
 }
+
+// The language of a paragraph, as far as its letters tell: enough for the browser to take a face that suits, to break
+// lines where that script allows, and to read it aloud. Latin letters tell nothing, and null is said.
+const BEYOND = /[\u0370-\u1DFF\u1F00-\u1FFF\u2E80-\uFEFF]/, count = (text, re) => text.match(re)?.length || 0;
+const ONLY_SIMPLE = /[们这说时为对过发经进问门见车长东马书话语谁请让认识员现间题样实从个几关开气电无业产农历压厅严]/u, ONLY_FULL = /[們這說對發經學國會來與點體實從擇區單圖聲關鐵兩變讀賣歡觀應當歸爲麼嗎臺灣齊]/u;
+const SCRIPTS = [
+  ['ar', /\p{Script=Arabic}/gu, (t) => (/[ٹڈڑںے]/.test(t) ? 'ur' : /[پچژگ]/.test(t) || (/[کی]/.test(t) && !/[كيىة]/.test(t)) ? 'fa' : 'ar'), ['ar', 'fa', 'ur', 'ps', 'ckb', 'ug', 'sd']],
+  ['he', /\p{Script=Hebrew}/gu, (t) => (/[ײױװ]|אַ|אָ/.test(t) ? 'yi' : 'he'), ['he', 'yi']],
+  ['el', /[\p{Script=Greek}]/gu, () => 'el', ['el', 'grc']],
+  ['ru', /\p{Script=Cyrillic}/gu, (t) => (/[їєґ]/i.test(t) ? 'uk' : /ў/i.test(t) ? 'be' : /[ђћџљњј]/i.test(t) ? 'sr' : 'ru'), ['ru', 'uk', 'be', 'sr', 'bg', 'mk', 'kk', 'ky', 'mn', 'tg']],
+  ['hi', /\p{Script=Devanagari}/gu, () => 'hi', ['hi', 'mr', 'ne', 'sa']],
+  ['th', /\p{Script=Thai}/gu, () => 'th', ['th']],
+  ['ko', /\p{Script=Hangul}/gu, () => 'ko', ['ko']],
+];
+/** known: the language it is said to be in, which stands when the letters agree. */
+export function languageOf(text, known = null) {
+  if (!text || !BEYOND.test(text)) return null;
+  const t = text.slice(0, 2000), base = String(known || '').toLowerCase().split('-')[0], latin = count(t, /\p{Script=Latin}/gu) / 3;
+  const kana = count(t, /[\p{Script=Hiragana}\p{Script=Katakana}]/gu), han = count(t, /\p{Script=Han}/gu); let most = [kana + han, null];
+  for (const s of SCRIPTS) { const n = count(t, s[1]); if (n > most[0]) most = [n, s]; }
+  if (most[0] <= latin) return null;
+  if (most[1]) return most[1][3].includes(base) ? known : most[1][2](t);
+  if (kana) return 'ja';
+  if (['ja', 'zh', 'ko', 'yue'].includes(base)) return known;
+  return ONLY_SIMPLE.test(t) ? 'zh-Hans' : ONLY_FULL.test(t) ? 'zh-Hant' : 'zh';
+}
+/** What to write on an element that shows these words. */
+export const runs = (text, known) => ({ dir: directionOf(text), lang: languageOf(text, known) });
