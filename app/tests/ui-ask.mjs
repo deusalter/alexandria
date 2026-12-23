@@ -431,6 +431,12 @@ try {
     await page.unroute('**/api/conversations/*');
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
+
+    // 6. What you stopped can be asked for again.
+    next = { text: 'This time it comes to its end.' };
+    await page.click('.dl-again');
+    await says('This time it comes to its end.');
+    await rests();
     await page.click('.dlg .dl-close');
   });
 
