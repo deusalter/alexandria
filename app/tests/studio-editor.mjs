@@ -124,7 +124,7 @@ await Promise.all([
     await p.evaluate(() => at('Before.')); const was = await seen();
     equal(was, ['Before. | ed-p', '• one | ed-li apart', '• two | ed-li', '  • three | ed-li deep1', 'After. | ed-p apart', 'More. | ed-p ind', '1. first | ed-li apart', '2. second | ed-li', 'Name | ed-h', 'quoted | ed-q apart', 'In the year | ed-p apart', '1986. Not a list. | ed-line'], 'each line');
     await p.evaluate(() => at('two')); equal((await seen())[2], '- two | ed-li', 'the sign itself, where the caret is'); equal(await ch(p, 'c1'), T, 'the words');
-    await press(p, 'Backspace'); equal((await ch(p, 'c1')).slice(0, 20), 'Before.\n\n- one\ntwo\n', 'Backspace before its first letter takes the sign'); await press(p, 'Control+z'); equal(await ch(p, 'c1'), T, 'and one undo gives it back');
+    await press(p, 'Backspace'); equal((await ch(p, 'c1')).slice(0, 19), 'Before.\n\n- one\ntwo\n', 'Backspace before its first letter takes the sign'); await press(p, 'Control+z'); equal(await ch(p, 'c1'), T, 'and one undo gives it back');
   }),
   t.runner.check('the undo history outlives the editor', async () => {
     const p = await open(); await p.evaluate(() => at('One')); await p.keyboard.type('Kept. '); await press(p, 'Control+a', 'Delete');
