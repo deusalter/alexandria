@@ -208,10 +208,11 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new|templates)/.test(day) ? ' on' : ''),
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|new|templates)/.test(day) ? ' on' : ''),
               href: HOME,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
+        moving || !A.annotations.some(a => a.date && (a.quote || a.note)) ? null : h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null }, 'Marks'),
         up.length
           ? h(
               'div',
@@ -404,7 +405,7 @@ async function folderMenu(P, button) {
 /** One line in the column to write a name on. */
 function nameIt(P, was, done) {
   const box = h('input', { class: 'nc-name', value: was, 'aria-label': 'Name' });
-  (P.col.querySelector('.nc-here') || P.col.querySelector('.nc-day')).after(box);
+  (P.col.querySelector('.nc-here') || [...P.col.querySelectorAll('.nc-day')].at(-1)).after(box);
   box.focus();
   box.select();
   // Taking the box away takes the focus from it, so leaving is the one way out.
