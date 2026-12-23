@@ -10,8 +10,6 @@ import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
 import * as gathered from './gathered.js';
 import * as settings from './settings.js';
-import * as exporting from './export.js';
-import * as bringIn from './bring-in.js';
 import * as sources from './sources.js';
 import * as questions from './questions.js';
 
@@ -40,8 +38,8 @@ export const places = {
   graph,
   gathered, // what an agent laid side by side: no place of its own in the bar
   settings,
-  export: exporting,
-  'bring-in': bringIn,
+  export: whenOpened(() => import('./export.js')),
+  'bring-in': whenOpened(() => import('./bring-in.js')),
   sources,
   questions,
   errands: whenOpened(() => import('./errands.js'), 'errands', 'two'), // what agents were sent to read: marked in the bar as Discoveries

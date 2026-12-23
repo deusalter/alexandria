@@ -92,7 +92,7 @@ try {
     // roughly halves them, and must bring this limit down to what it reaches. The room left here is less
     // than one request for each of the twenty books.
     // What you open now and then comes when you first do.
-    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|themes\/\w+\/strand)\.js|\/css\/people\.css/.test(r));
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|desk\/(press|bringin)|themes\/\w+\/strand)\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
     assert.ok(requests.length <= 248, `Open made ${requests.length} requests (limit 248)`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
@@ -258,6 +258,8 @@ try {
 
   await runner.check('idle Library schedules zero animation frames, zero API polls, and near-zero script work', async () => {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    // The server looks through the archive once, a moment after the start, and tells the page what it found: that comes first.
+    await page.evaluate(async () => (await import('/ui/js/archive.js')).api('POST', '/api/archive/check', {}));
     await page.waitForTimeout(700);
     const beforeIdle = requests.length;
     const idleScriptBefore = await getScriptMs();
