@@ -33,6 +33,18 @@ let savingPromise = null;
 let retryTimer = null;
 let wantHideAfterSave = false;
 let lastRequestedHeight = MIN_HEIGHT;
+let activeEntry = null; // { id, body, date } when updating an entry edited during an in-flight save
+
+// Whether every saved word is still there: what was added went in at one place. Anything else may be
+// another note, and a saved note is only ever written over when it loses nothing.
+function keeps(text, saved) {
+  const a = saved.split(/\s+/).filter(Boolean), b = text.split(/\s+/).filter(Boolean);
+  if (b.length < a.length) return false;
+  let p = 0, s = 0;
+  while (p < a.length && a[p] === b[p]) p++;
+  while (s < a.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  return p + s === a.length;
+}
 
 function refreshDate() {
   dateEl.textContent = longDate(iso());
@@ -106,6 +118,7 @@ async function saveEntry({ hideOnSuccess = true } = {}) {
   if (!text.trim()) {
     clearRetry();
     wantHideAfterSave = false;
+    activeEntry = null;
     bodyEl.value = '';
     setFailed(false);
     lastRequestedHeight = MIN_HEIGHT;
@@ -120,38 +133,58 @@ async function saveEntry({ hideOnSuccess = true } = {}) {
   clearRetry();
   const attemptText = text;
   const today = iso();
+  const updating = activeEntry && keeps(attemptText, activeEntry.body) ? activeEntry : null;
   savingPromise = (async () => {
     try {
-      const res = await fetch('/api/memory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          date: today,
-          title: longDate(today),
-          body: attemptText,
-        }),
-      });
+      const res = updating
+        ? await fetch('/api/memory/' + encodeURIComponent(updating.id), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              body: attemptText,
+              was: updating.body,
+              beside: updating.date || today,
+            }),
+          })
+        : await fetch('/api/memory', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              date: today,
+              title: longDate(today),
+              body: attemptText,
+            }),
+          });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = await res.json().catch(() => ({}));
-      const entryId = data && data.entry && typeof data.entry.id === 'string' ? data.entry.id : '';
+      const entryId = updating
+        ? updating.id
+        : (data && data.entry && typeof data.entry.id === 'string' ? data.entry.id : '');
 
       // Only clear if the user did not keep typing additional words while the save was in flight.
       if (bodyEl.value === attemptText) {
+        const shouldHide = wantHideAfterSave;
         bodyEl.value = '';
+        activeEntry = null;
         setFailed(false);
         wantHideAfterSave = false;
         lastRequestedHeight = MIN_HEIGHT;
         if (bridge && typeof bridge.resize === 'function') bridge.resize(MIN_HEIGHT);
         if (bridge && typeof bridge.notifySaved === 'function') bridge.notifySaved(entryId);
-        if (hideOnSuccess && bridge && typeof bridge.hide === 'function') bridge.hide();
+        if (shouldHide && bridge && typeof bridge.hide === 'function') bridge.hide();
       } else {
         if (bridge && typeof bridge.notifySaved === 'function') bridge.notifySaved(entryId);
         setFailed(false);
-        // Strip the already-saved prefix if possible or leave remaining text for the next save.
-        if (bodyEl.value.startsWith(attemptText)) {
-          bodyEl.value = bodyEl.value.slice(attemptText.length).replace(/^\r?\n/, '');
+        // What was saved is taken off only where the new words begin apart from it: "Sam" is not the start of "Samantha".
+        const more = bodyEl.value.slice(attemptText.length);
+        if (!updating && bodyEl.value.startsWith(attemptText) && (/^\s/.test(more) || /\s$/.test(attemptText))) {
+          bodyEl.value = more.replace(/^\r?\n/, '');
+          activeEntry = null;
+        } else if (entryId) {
+          // Changed other than at the end while the save was in flight: the next save writes this entry anew, if it keeps every word.
+          activeEntry = { id: entryId, body: attemptText, date: updating ? updating.date : today };
         }
         updateWindowHeight();
         if (wantHideAfterSave && bodyEl.value.trim()) {
@@ -201,6 +234,7 @@ if (bridge) {
       await applyTheme(info);
       refreshDate();
       wantHideAfterSave = false;
+      if (!bodyEl.value.trim()) activeEntry = null;
       lastRequestedHeight = 0;
       void root.offsetWidth;
       updateWindowHeight();
@@ -234,6 +268,7 @@ if (bridge) {
   // The save is still under way; what you add meanwhile is kept for the next one.
   bridge.onStayed?.(() => {
     bodyEl.readOnly = false;
+    wantHideAfterSave = false;
   });
 
   bridge
