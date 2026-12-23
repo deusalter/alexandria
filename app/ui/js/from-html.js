@@ -1,0 +1,64 @@
+// What another program puts on the clipboard, as Markdown: Word, LibreOffice, Google Docs, a page on the web. Italics,
+// bold, headings, quotations, lists, tables and footnotes stay what they are, and paragraphs stay paragraphs.
+// Nothing in it is run, shown or fetched: it is only read.
+const SKIP = /^(STYLE|SCRIPT|HEAD|TITLE|META|LINK|NOSCRIPT|TEMPLATE|SVG|IMG|PICTURE|VIDEO|AUDIO|IFRAME|OBJECT|BUTTON|INPUT|SELECT|TEXTAREA|CANVAS|XML)$/i;
+const BLOCK = /^(P|DIV|SECTION|ARTICLE|MAIN|HEADER|FOOTER|ASIDE|NAV|FIGURE|FIGCAPTION|ADDRESS|PRE|DL|DT|DD|FORM|FIELDSET|DETAILS|SUMMARY|CENTER|TBODY|THEAD|TFOOT|TR|TD|TH|CAPTION|BODY)$/;
+const BREAK = /^(\*\s?\*\s?\*|#)$/, MARKDOWN = /^#{1,6} \S|\[\^[^\]\s]+\]|\[\[[^\]\n]+\]\]|(?<![*\\\p{L}\p{N}])\*{1,3}[^\s*][^*\n]*\*|^\s*```|^> \S/mu;
+const style = (el, name) => el.style?.getPropertyValue(name) || '', raw = (el) => el.getAttribute('style') || '';
+const px = (v) => { const m = /^(-?[\d.]+)(pt|px|in|cm|mm|em|rem)?/.exec(v); return m ? m[1] * ({ pt: 4 / 3, in: 96, cm: 37.8, mm: 3.78, em: 16, rem: 16 }[m[2]] || 1) : 0; };
+const left = (el) => px(style(el, 'margin-left') || style(el, 'margin-inline-start'));
+
+// ---- the letters of a paragraph: runs of { t, em, strong }, a line break being "\n" ----
+const literal = (t) => t.replace(/\*(?=\S)|(?<=\S)\*/g, '\\*').replace(/(?<![\p{L}\p{N}_])_(?=\S)/gu, '\\_').replace(/<!--/g, '\\<!--').replace(/\[(?=\^[^\]\s]+\])/g, '\\[');
+function written(runs, heading) {
+  const l = []; for (const r of runs) { const x = heading ? { ...r, strong: false } : { ...r }; if (!x.t.trim() && !x.sign) x.em = x.strong = false; const last = l.at(-1); if (last && last.em === x.em && last.strong === x.strong && !last.sign && !x.sign) last.t += x.t; else l.push(x); }
+  for (let i = 1; i < l.length; i++) { const a = l[i - 1], b = l[i]; if ((a.em || a.strong) && (b.em || b.strong) && /\S$/.test(a.t) && /^\S/.test(b.t)) { const em = a.em && b.em, strong = a.strong && b.strong; if (em || strong) { Object.assign(a, { em, strong }); Object.assign(b, { em, strong }); } else Object.assign(a.em ? b : a, { em, strong }); } }   // two kinds that touch keep what they share, or the italics
+  const same = []; for (const x of l) { const last = same.at(-1); if (last && last.em === x.em && last.strong === x.strong && !last.sign && !x.sign) last.t += x.t; else same.push(x); }
+  let out = ''; for (const { t, em, strong, sign } of same) { if (sign) { out += t; continue; } const s = '*'.repeat((em ? 1 : 0) + (strong ? 2 : 0)); out += !s ? literal(t) : t.split('\n').map((x) => { const [, a, b, c] = /^(\s*)([\s\S]*?)(\s*)$/.exec(x); return b ? a + s + literal(b) + s + c : x; }).join('\n'); }
+  return out.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/ {2,}/g, ' ').trim();
+}
+
+// html, and the same as plain text -> Markdown; or null when the plain text says as much. links: whether links are kept.
+export function markdownOf(html, plain = '', { links = false } = {}) {
+  if (!html || MARKDOWN.test(plain)) return null;       // it is Markdown already
+  const { body } = new DOMParser().parseFromString(html, 'text/html'), first = body.querySelector('div, pre, p, span'); if (first && /^pre$/.test(style(first, 'white-space')) && /mono|consol|courier|menlo/i.test(style(first, 'font-family'))) return null;   // out of a program for code
+  const gone = new Set(), notes = [], numbers = new Map(), hash = (a) => { const m = /#(.+)$/.exec(a.getAttribute('href') || ''); try { return m && decodeURIComponent(m[1]); } catch { return null; } };
+  const named = new Map(); for (const el of body.querySelectorAll('[id], a[name]')) for (const n of [el.id, el.getAttribute('name')]) if (n && !named.has(n)) named.set(n, el);
+  const SIGN = /^\s*[[(]?\s*(\d{1,4}|[a-z]|[ivxl]+|[*†‡§¶]+)\s*[\])]?\s*$/i, follows = (a, b) => !!(a.compareDocumentPosition(b) & 4) && !a.contains(b);
+  // A footnote is a small number that leads to a place further down, from which something leads back up.
+  for (const a of body.querySelectorAll('a[href*="#"]')) {
+    const to = named.get(hash(a)); if (!to || !follows(a, to) || !SIGN.test(a.textContent)) continue;
+    const home = to.closest('[style*="mso-element:footnote"], [style*="mso-element:endnote"], [id^="sdfootnote"]:not(a), [id^="sdendnote"]:not(a), li') || to.closest('p, dd, div') || to; if (home === body || home.contains(a)) continue;
+    const back = [...home.querySelectorAll('a[href*="#"]')].filter((x) => { const up = named.get(hash(x)); return up && !follows(x, up) && !home.contains(up); }); if (!back.length) continue;
+    let n = notes.find((x) => x.home === home); if (!n) { notes.push(n = { home }); gone.add(home); for (const x of back) gone.add(x); } numbers.set(a, notes.indexOf(n) + 1);
+  }
+
+  let blocks = [], runs = [], rich = notes.length > 0; const airy = [...body.querySelectorAll('div')].some((d) => d.childNodes.length === 1 && d.firstChild.nodeName === 'BR'), edge = [...body.querySelectorAll('p')].filter((p) => p.textContent.trim()).map(left), least = edge.length > 1 ? Math.min(...edge) : Infinity;
+  const flush = (kind, tight) => { const now = runs; runs = []; if (!now.some((r) => r.t.trim())) { if (blocks.length) blocks.at(-1).shut = true; return; } const parts = [[]]; for (const r of now) r.t.split(/\n[ \t]*\n\s*/).forEach((t, i) => { if (i) parts.push([]); if (t) parts.at(-1).push({ ...r, t }); }); for (const p of parts) { const text = written(p, kind[0] === 'h'); if (text) blocks.push({ kind, text, tight }); } };
+  function walk(node, c) {
+    for (const el of node.childNodes) {
+      if (el.nodeType === 3) { const t = el.data.replace(/[ \t\r\n]+/g, ' '); runs.push({ t, em: c.em, strong: c.strong }); if ((c.em || c.strong) && t.trim()) rich = true; continue; }
+      if (el.nodeType !== 1 || gone.has(el) || SKIP.test(el.nodeName)) continue; const tag = el.nodeName, css = raw(el);
+      if (/display:\s*none|mso-hide:\s*all|mso-list:\s*ignore|mso-element:\s*(foot|end)note-(separator|continuation)/i.test(css) || el.hidden) continue;
+      if (tag === 'BR') { if (el.className !== 'Apple-interchange-newline') runs.push({ t: '\n', em: false, strong: false }); continue; }
+      if (tag === 'HR') { flush(c.kind); if (!el.closest('[style*="mso-element"]') && (el.nextElementSibling || el.nextSibling) && blocks.length) { blocks.push({ kind: 'p', text: '***' }); rich = true; } continue; }
+      if (numbers.has(el)) { runs.push({ t: `[^${numbers.get(el)}]`, em: false, strong: false, sign: true }); continue; }
+      const slant = style(el, 'font-style'), weight = style(el, 'font-weight'), next = { ...c, em: slant ? /italic|oblique/.test(slant) : c.em || /^(I|EM|CITE|DFN|VAR)$/.test(tag), strong: weight ? /bold/.test(weight) || weight >= 600 : c.strong || /^(B|STRONG)$/.test(tag) };
+      const h = /^H([1-6])$/.exec(tag), quote = tag === 'BLOCKQUOTE' || /\bMso(Intense)?Quote\b/.test(el.className);
+      if (h || /\bMso(Title|Subtitle)\b/.test(el.className)) { flush(c.kind); rich = true; walk(el, { ...next, em: false, strong: false, kind: 'h' + Math.min(3, h ? +h[1] : 1) }); flush('h' + Math.min(3, h ? +h[1] : 1)); continue; }
+      if (tag === 'UL' || tag === 'OL') { flush(c.kind); rich = true; walk(el, { ...next, list: { deep: (c.list?.deep ?? -1) + 1, n: tag === 'OL' ? Number(el.getAttribute('start')) || 1 : 0 } }); flush(c.kind); continue; }
+      if (tag === 'LI' || /mso-list:\s*l\d/i.test(css)) { flush(c.kind); rich = true; const own = tag === 'LI' ? c.list || { deep: 0, n: 0 } : { deep: Number(/level(\d)/i.exec(css)?.[1] || 1) - 1, n: parseInt(/\d+/.exec([...el.querySelectorAll('[style*="Ignore" i]')][0]?.textContent)?.[0] || 0, 10) }, kind = 'l' + '  '.repeat(own.deep) + (own.n ? own.n + '. ' : '- '); if (own.n) own.n++; walk(el, { ...next, kind, list: own }); flush(kind); continue; }
+      if (tag === 'TABLE') { const rows = [...el.rows], wide = Math.max(0, ...rows.map((r) => r.cells.length)); if (rows.length > 1 && wide > 1 && !el.querySelector('table')) { flush(c.kind); const keep = blocks, line = (cells) => '| ' + cells.map((t) => t.replace(/\|/g, '\\|')).join(' | ') + ' |', all = rows.map((r) => [...Array(wide)].map((_, i) => { if (!r.cells[i]) return ''; blocks = []; walk(r.cells[i], { ...next, kind: 'p', list: null }); flush('p'); return blocks.map((b) => b.text.replace(/\n/g, ' ')).join(' '); })); blocks = keep; blocks.push({ kind: 'p', text: [line(all[0]), line(all[0].map(() => '---')), ...all.slice(1).map(line)].join('\n') }); rich = true; continue; } }
+      if (quote || (tag === 'P' && c.kind === 'p' && left(el) - least >= 30)) { flush(c.kind); rich = true; walk(el, { ...next, kind: 'q' }); flush('q'); continue; }
+      if (BLOCK.test(tag) || tag === 'TABLE') { flush(c.kind); walk(el, next); flush(c.kind, tag === 'DIV' && airy); continue; }
+      const link = links && tag === 'A' && /^https?:/.test(el.getAttribute('href') || '') && el.textContent.trim(); if (link) { runs.push({ t: '[', sign: true, em: false, strong: false }); rich = true; }
+      if (tag === 'Q') runs.push({ t: '“', em: next.em, strong: next.strong }); walk(el, next); if (tag === 'Q') runs.push({ t: '”', em: next.em, strong: next.strong }); if (link) runs.push({ t: `](${el.getAttribute('href').replace(/[()\s]/g, (x) => '%' + x.charCodeAt(0).toString(16).padStart(2, '0'))})`, sign: true, em: false, strong: false });
+    }
+  }
+  const dress = ({ kind, text }) => kind[0] === 'h' ? '#'.repeat(kind[1]) + ' ' + text.replace(/\n/g, ' ') : kind === 'q' ? text.split('\n').map((l) => '> ' + l).join('\n') : kind[0] === 'l' ? kind.slice(1) + text.replace(/\n/g, ' ') : BREAK.test(text.replace(/\\/g, '')) ? text.replace(/\\/g, '') : text.replace(/^(#{1,6} |>)/, '\\$1');
+  walk(body, { kind: 'p', em: false, strong: false, list: null }); flush('p'); const main = blocks; let out = '';
+  main.forEach((b, i) => { const a = main[i - 1]; out += (!a ? '' : a.kind[0] === 'l' && b.kind[0] === 'l' ? '\n' : a.tight && b.tight && !a.shut ? '\n' : '\n\n') + dress(b); });
+  if (!rich && main.length < 2) return null;
+  const under = notes.map(({ home }, i) => { gone.delete(home); blocks = []; walk(home, { kind: 'p', em: false, strong: false, list: null }); flush('p'); return `[^${i + 1}]: ` + blocks.map((b) => b.text.replace(/\n/g, ' ')).join('\n\n    '); });
+  return out + (under.length ? '\n\n' + under.join('\n') : '');
+}
