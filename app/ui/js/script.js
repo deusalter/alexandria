@@ -54,5 +54,7 @@ export function languageOf(text, known = null) {
   if (['ja', 'zh', 'ko', 'yue'].includes(base)) return known;
   return ONLY_SIMPLE.test(t) ? 'zh-Hans' : ONLY_FULL.test(t) ? 'zh-Hant' : 'zh';
 }
+/** Writes the language on an element. Where the letters do not tell it, the page's own stands. */
+export const speak = (el, lang) => { if (lang) el.lang = lang; else el.removeAttribute('lang'); };
 /** What to write on an element that shows these words. */
 export const runs = (text, known) => ({ dir: directionOf(text), lang: languageOf(text, known) });

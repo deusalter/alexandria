@@ -30,7 +30,7 @@ const SCRIPTS = {
     [['Batang'], ['AppleMyungjo'], ['Noto Serif CJK KR', 'Noto Serif CJK KR Bold'], ['Noto Serif KR', 'Noto Serif KR Bold'], ['Malgun Gothic', 'Malgun Gothic Bold']],
     [['Malgun Gothic', 'Malgun Gothic Bold'], ['Apple SD Gothic Neo Regular', 'Apple SD Gothic Neo Bold'], ['Noto Sans CJK KR', 'Noto Sans CJK KR Bold'], ['Noto Sans KR', 'Noto Sans KR Bold']]],
 };
-const CJK = ['zh', 'hant', 'ja', 'ko'], MARKS = 'U+2014, U+2018-2019, U+201C-201D, U+2026';   // as wide as a character in Chinese
+const CJK = ['zh', 'hant', 'ja', 'ko'], MARKS = 'U+2014, U+201C-201D, U+2026';   // as wide as a character in Chinese. ’ is not among them: it is also the apostrophe of an English word there
 // Greek with its accents, and Cyrillic: these have both, with italics of their own.
 const GREEK = { serif: ['Palatino Linotype', 'Times New Roman', 'Noto Serif', 'Liberation Serif', 'DejaVu Serif'], sans: ['Segoe UI', 'Helvetica Neue', 'Noto Sans', 'DejaVu Sans'], mono: ['Consolas', 'Menlo', 'Noto Sans Mono', 'DejaVu Sans Mono'] };
 const LANGS = { zh: ':lang(zh)', hant: ':is(:lang(zh-Hant), :lang(zh-TW), :lang(zh-HK), :lang(zh-MO))', ja: ':lang(ja)', ko: ':lang(ko)' };
@@ -42,11 +42,12 @@ function declare(script, i, range = SCRIPTS[script][0], as = script) {
 }
 const declared = () => [1, 2].flatMap((i) => [...Object.keys(SCRIPTS).flatMap((s) => declare(s, i)), ...['zh', 'hant'].flatMap((s) => declare(s, i, MARKS, s + ' marks'))]).join('\n');
 
-/** A theme's list of faces with those of the other scripts around it. first: which of the four that share characters. */
-export function around(list, first = 'zh') {
+/** A theme's list of faces with those of the other scripts around it. first: the language of the
+    words, where it is one of the four that share characters; only then are its dashes and quotation marks as wide as they. */
+export function around(list, first = null) {
   const own = list.split(',').map((x) => x.trim()).filter(Boolean), last = /^(serif|sans-serif|monospace)$/.test(own.at(-1)) ? own.pop() : 'serif', kind = last === 'serif' ? 'serif' : 'sans', behind = GREEK[last === 'monospace' ? 'mono' : kind];
-  const marks = ['zh', 'hant'].includes(first) && first !== null ? [name(first + ' marks', kind)] : [];
-  return [...marks, ...['arabic', 'hebrew', 'indic', 'thai', ...new Set([first, ...CJK])].map((s) => name(s, kind)), ...own.filter((x) => !/^"?(Georgia|Times New Roman|Segoe UI|Arial|Consolas|Courier New)"?$/.test(x)), ...behind.map((f) => `"${f}"`), last].join(', ');
+  const marks = ['zh', 'hant'].includes(first) ? [name(first + ' marks', kind)] : [];
+  return [...marks, ...['arabic', 'hebrew', 'indic', 'thai', ...new Set([first || 'zh', ...CJK])].map((s) => name(s, kind)), ...own.filter((x) => !/^"?(Georgia|Times New Roman|Segoe UI|Arial|Consolas|Courier New)"?$/.test(x)), ...behind.map((f) => `"${f}"`), last].join(', ');
 }
 
 let base = null, style = null;
@@ -55,6 +56,6 @@ export function faces() {
   if (!base) { base = document.head.appendChild(document.createElement('style')); base.textContent = declared(); style = document.head.appendChild(document.createElement('style')); }
   style.textContent = '';
   const now = getComputedStyle(document.documentElement), had = FACES.map((f) => [f, now.getPropertyValue(f).trim()]).filter(([, v]) => v);
-  const rule = (sel, first, plain) => `${sel} { ${had.map(([f, v]) => `${f}: ${plain ? around(v, first).replace(/^"the \w+ marks \w+", /, '') : around(v, first)};`).join(' ')} }`;
-  style.textContent = [rule('html[data-theme][data-light]', 'zh', true), ...Object.entries(LANGS).map(([k, sel]) => rule('html[data-theme][data-light] ' + sel, k))].join('\n');
+  const rule = (sel, first) => `${sel} { ${had.map(([f, v]) => `${f}: ${around(v, first)};`).join(' ')} }`;
+  style.textContent = [rule('html[data-theme][data-light]'), ...Object.entries(LANGS).map(([k, sel]) => rule('html[data-theme][data-light] ' + sel, k))].join('\n');
 }
