@@ -1503,6 +1503,23 @@ try {
     const inspected = await inspectBackup(bk.path);
     assert.equal(inspected.ok, true);
   });
+
+  await check('nothing is restored while another request is still writing', async () => {
+    const { enterArchiveRequest, withExclusiveArchiveAccess } = await import('../server/archive-gate.mjs');
+    const dir = path.join(rootTmp, 'gate');
+    const leave = await enterArchiveRequest(dir);
+    let ran = 0;
+    // The gate's own timer does not hold the process open, as a server would.
+    const open = setInterval(() => {}, 1000);
+    await assert.rejects(withExclusiveArchiveAccess(dir, async () => { ran += 1; }, { drainTimeoutMs: 40 }), (err) => err.statusCode === 409);
+    clearInterval(open);
+    assert.equal(ran, 0);
+    // Whoever waited behind it goes on, and once the write is over the restore runs.
+    (await enterArchiveRequest(dir))();
+    leave();
+    await withExclusiveArchiveAccess(dir, async () => { ran += 1; });
+    assert.equal(ran, 1);
+  });
 } finally {
   await fs.rm(rootTmp, { recursive: true, force: true });
 }
