@@ -49,7 +49,7 @@ export async function makeQuestions(o) {
   const named = async () => { if (notes.some((n) => (n.links || []).some((l) => l.sourceId && !l.workId && !l.textId && !sources?.has(l.sourceId)))) sources = new Map((await o.api('GET', '/api/sources').catch(() => [])).map((s) => [s.id, s.title])); };
   const add = (note) => { gone = null; return run(async () => { project ||= (await o.api('POST', base, o.ms ? { title: o.ms.title, manuscriptId: o.ms.id } : { title: 'Research' })).project; const made = (await o.api('POST', url(), note)).note; notes.push(made); return made; }); };
   const change = (n, patch) => { gone = null; return run(async () => { const now = (await o.api('PATCH', url(n.id), patch)).note; notes = notes.map((x) => x.id === n.id ? now : x); }); };
-  // Taking away a question takes what stands under it, and Undo brings all of it back.
+  // Taking away a question takes what stands under it, and Undo brings all of it back; so it does a note you emptied.
   const under = (id, seen = new Set([id])) => notes.filter((n) => n.parentId === id && !seen.has(n.id)).flatMap((n) => { seen.add(n.id); return [n, ...under(n.id, seen)]; });
   const offer = (text) => { tell(text); say.querySelector('button')?.focus(); };
   async function remove(n) {
@@ -59,8 +59,8 @@ export async function makeQuestions(o) {
   }
   async function undo() {
     if (!gone || gone.busy) return; const back = gone; back.busy = true; let failed = '';
-    try { await run(async () => { while (back.all.length) { const { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds } = back.all[0]; notes.push((await o.api('POST', url(), { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds })).note); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
-    back.busy = false; if (dead) return; if (failed) { draw(); offer(failed); return; } if (gone === back) gone = null; tell(); open = back.was; draw();
+    try { await run(async () => { if (back.note) { const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } while (back.all?.length) { const { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds } = back.all[0]; notes.push((await o.api('POST', url(), { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds })).note); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
+    back.busy = false; if (dead) return; if (failed) { draw(); offer(failed); return; } if (gone === back) gone = null; tell(); if (back.was) open = back.was; draw();
   }
 
   // Words that could not be kept wait for their line to be on the page again.
@@ -69,7 +69,7 @@ export async function makeQuestions(o) {
   // ---- what is written stands where it is read ----
   function words(n, cls, name, after) {
     const t = h('textarea', { class: 'ask-words ' + cls, rows: 1, 'aria-label': name, spellcheck: 'true', 'data-key': n.kind + ':' + n.id }); let was = bare(n) ? '' : n.title; t.defaultValue = was; const quote = n.kind === 'evidence' && n.links?.find((l) => l.quote)?.quote;
-    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v && !quote) { t.value = was; return; } const old = was; was = v; after?.(v); change(n, { title: v || quote }).then(() => { t.defaultValue = v; if (lost.get(t.dataset.key) === v) lost.delete(t.dataset.key); after?.(v); if (!v) { noting.delete(n.id); again('', () => false); } }, () => { was = old; t.defaultValue = old; hold(t, v); if (!dead) after?.(old); }); };
+    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v && !quote) { t.value = was; return; } const old = was; was = v; after?.(v); change(n, { title: v || quote }).then(() => { t.defaultValue = v; if (lost.get(t.dataset.key) === v) lost.delete(t.dataset.key); after?.(v); if (!v) { noting.delete(n.id); gone = { note: { id: n.id, title: old } }; again('', () => false).then(() => { if (dead) return; tell(); if (document.activeElement === document.body) say.querySelector('button')?.focus(); }); } }, () => { was = old; t.defaultValue = old; hold(t, v); if (!dead) after?.(old); }); };
     t.addEventListener('blur', () => { if (!drawing) keep(); }); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); t.blur(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); t.value = was; t.blur(); } }); t.readOnly = !n.id; return t;
   }
   // A note beside a passage that has none: one word opens it, and left empty it goes again.
