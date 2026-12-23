@@ -3,6 +3,7 @@
 import { AGENTS, agentName } from '../archive.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
+import { announce } from '../pieces.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
@@ -32,7 +33,7 @@ export function dialogue(act) {
   const send = h('button', { type: 'submit', class: 'mbt dl-send' }, 'Ask');
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     foot = h('div', { class: 'dl-foot' }),
-    notice = h('p', { class: 'dl-notice', role: 'status', 'aria-live': 'polite', hidden: true });
+    notice = h('p', { class: 'dl-notice', hidden: true });
   /** Two of them at once: both names are pressed, and what it costs stands beside them. Choosing a third lets go of the first. */
   const pressed = id => (now.two ? now.two.includes(id) : id === now.agent);
   const pick = id => {
@@ -222,6 +223,7 @@ export function dialogue(act) {
       ).filter(Boolean),
     );
     rows();
+    if (now.notice && notice.textContent !== now.notice) announce(now.notice);
     if (turned) grow(); // the question has more room beside it, or less
     notice.hidden = !now.notice;
     notice.textContent = now.notice || '';
@@ -251,6 +253,8 @@ export function dialogue(act) {
     get attended() {
       return el.contains(document.activeElement) || document.activeElement === document.body;
     },
+    /** An answer as it is read out: its words without their signs. */
+    aloud: t => (bodies.get(t)?.innerText || '').replace(/\s+/g, ' ').trim(),
     /** While an answer comes there is no line to write on, but Esc still stops it. */
     wait() {
       el.focus({ preventScroll: true });
