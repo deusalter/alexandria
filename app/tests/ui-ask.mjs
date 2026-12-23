@@ -448,6 +448,7 @@ try {
       await page.route('**/api/conversations/*', hold);
       await card();
       await ask('These are my own words.');
+      await page.waitForSelector('.dl-failed');
       release();
       await page.waitForSelector('.dl-foot >> text=Stop');
       must(!/my own words/.test(await page.locator('.dl-said').innerText()), 'it stands there as if it had been asked');
