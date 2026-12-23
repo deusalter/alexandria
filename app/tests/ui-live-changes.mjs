@@ -197,6 +197,90 @@ try {
     await waitForCondition(() => page.evaluate(() => Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30), 'The page moved');
   });
 
+  await check('what an agent says about the chapter you read comes into the margin, changes there and goes, and what you opened stays open', async () => {
+    const mind = path.join(srv.archiveDir, 'memory', 'agents', 'claude'), talks = path.join(srv.archiveDir, 'summons'), long = 'The lead counts what the eye cannot. '.repeat(9).trim();
+    const reading = (n, text, at = n) => ({ id: 'cl-i-' + n, agent: 'claude', kind: 'interpretation', date: '2026-01-02', target: `${one}:${at}`, title: 'Reading ' + n, text });
+    const says = async (...all) => { fs.mkdirSync(mind, { recursive: true }); fs.writeFileSync(path.join(mind, 'interpretations.jsonl'), all.map(x => JSON.stringify(x) + '\n').join('')); };
+    const glosses = page.locator('.page.reader .margin.left .gloss, .page.reader .gloss.under'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
+    await start('#reader/' + one);
+    await page.waitForSelector('.page.reader [data-block]');
+    await page.evaluate(() => { document.querySelector('.page-run').scrollTop = 300; document.querySelector('.page.reader [data-block]').kept = true; });
+    await says(reading(2, long));
+    await has('Reading 2');
+    const first = glosses.filter({ hasText: 'Reading 2' });
+    await first.getByRole('button', { name: 'Read the rest' }).click();
+    await first.evaluate(e => { e.yours = true; });
+    await says(reading(2, long), reading(4, 'Fathoms are arms held out.'));
+    await has('arms held out');
+    equal(await first.evaluate(e => [e.yours === true, e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle')]), [true, 'true', true], 'What you opened stays open, with the keyboard on it');
+    // A word changed far down, past what stands there before you open it.
+    await says(reading(2, long), reading(5, 'A second one about the same paragraph.', 2));
+    await has('A second one');
+    await says(reading(2, long.replace(/cannot\.$/, 'could never count.')), reading(5, 'A second one about the same paragraph.', 2));
+    await has('could never count.');
+    equal(await first.evaluate(e => [e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle'), e.getBoundingClientRect().top < [...document.querySelectorAll('.page.reader .gloss')].find(x => x.textContent.includes('A second one')).getBoundingClientRect().top]), ['true', true, true], 'It changed where it stood: open, with the keyboard on it, above the second one');
+    fs.mkdirSync(talks, { recursive: true });
+    const talk = answer => fs.writeFileSync(path.join(talks, 's-9100.json'), JSON.stringify({ id: 's-9100', agent: 'claude', date: '2026-01-02T03:04:05.000Z', prompt: 'How deep is it?', response: [answer], anchor: { textId: one, block: `${one}:3`, quote: 'twelve fathoms' } }));
+    talk('Twelve fathoms, at low water.');
+    await has('at low water');
+    talk('Fourteen, when the tide is in.');
+    await has('when the tide is in'); await has('at low water', 0);
+    await says(reading(2, long), reading(4, 'Fathoms are ropes let down.'));
+    await has('ropes let down'); await has('arms held out', 0);
+    await says(reading(2, long));
+    await has('Reading 4', 0); await has('Reading 2');
+    equal(await page.evaluate(() => [document.querySelector('.page.reader [data-block]').kept === true, Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30]), [true, true], 'The page was not set again and did not move');
+    // A claim you took stands there once, however often something comes after it.
+    const taken = path.join(srv.archiveDir, 'proposals'), claim = { id: 'pn-9100', status: 'accepted', by: 'claude', agent: 'claude', target: `${one}:3`, note: 'The keeper counts in fathoms.', reason: 'e-9100: a claim', date: '2026-01-02' };
+    fs.mkdirSync(taken, { recursive: true });
+    fs.writeFileSync(path.join(taken, 'notes.jsonl'), JSON.stringify(claim) + '\n');
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
+    await has('counts in fathoms');
+    for (const n of [6, 7]) {
+      await says(reading(2, long), reading(n, 'One more, number ' + n + '.'));
+      await has('One more, number ' + n);
+      await has('counts in fathoms');
+    }
+    fs.rmSync(path.join(taken, 'notes.jsonl'));
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
+    await has('counts in fathoms', 0);
+    await says(); fs.rmSync(path.join(talks, 's-9100.json'));
+    await has('Reading 2', 0); await has('when the tide is in', 0);
+  });
+
+  await check('a conversation that went on in another window while its card was open here goes on here too once you close it, and one taken away goes', async () => {
+    const talks = path.join(srv.archiveDir, 'summons'), file = path.join(talks, 's-9200.json'), third = `.page.reader [data-block="${one}:3"]`;
+    const talk = (...followups) => ({ id: 's-9200', agent: 'claude', date: '2026-01-02T03:04:05.000Z', surface: 'reader', prompt: 'How deep is it?', response: ['Twelve fathoms, at low water.'], followups,
+      turns: [{ who: 'you', text: 'How deep is it?' }, { who: 'claude', text: 'Twelve fathoms, at low water.' }, ...followups].map(({ who, text }, i) => ({ id: 'turn-' + (i + 1), by: who, text, status: 'done' })), anchor: { textId: one, block: `${one}:3`, quote: 'clean shingle' } });
+    const keep = (...followups) => { fs.mkdirSync(talks, { recursive: true }); fs.writeFileSync(file, JSON.stringify(talk(...followups))); };
+    const glosses = page.locator('.page.reader .margin.left .gloss'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
+    await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await page.route('**/api/summon', r => { keep(); return r.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' }, body: `event: done\ndata: ${JSON.stringify({ summon: talk() })}\n\n` }); });
+    const ask = async () => {
+      await start('#reader/' + one);
+      await page.waitForSelector(third);
+      await selectSubstringInBlock(page, third, 'clean shingle');
+      await page.keyboard.press('@');
+      await page.locator('.margin.left .dl-line').fill('How deep is it?');
+      await page.locator('.margin.left .dl-line').press('Enter');
+      await page.waitForFunction(() => document.querySelector('.margin.left .dlg .ans-body')?.innerText.includes('at low water'));
+    };
+    const words = await (async () => { await start('#reader/' + one); return page.locator(third).innerText(); })();
+    try {
+      await ask();
+      await elsewhere(async () => keep({ who: 'you', text: 'And at high water?' }, { who: 'claude', text: 'Fourteen, when the tide is in.' }));
+      await page.keyboard.press('Escape');
+      await has('when the tide is in'); await has('at low water', 0);
+      fs.rmSync(file);
+      await has('when the tide is in', 0);
+      await ask();
+      await elsewhere(async () => fs.rmSync(file));
+      await page.keyboard.press('Escape');
+      await has('at low water', 0);
+      equal(await page.evaluate(s => [document.querySelectorAll('.page.reader .asked').length, document.querySelector(s).innerText], third), [0, words], 'The words it was about are not marked any more, and whole');
+    } finally { await page.unroute('**/api/agents'); await page.unroute('**/api/summon'); fs.rmSync(file, { force: true }); }
+  });
+
   await check('a note made, changed and removed elsewhere is followed beside its words, and the page is not set again', async () => {
     await page.evaluate(() => { window.__line = document.querySelector('.page.reader [data-block$=":1"]'); });
     const { annotation } = await send('POST', '/api/annotations', { textId: one, block: 3, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'From the other window' });
@@ -270,7 +354,7 @@ try {
     equal([await mine.count(), await mine.locator('.note-conflict').count()], [1, 0], 'Your note, with nothing left to choose');
     await mine.locator('.nt').click(); await page.keyboard.press('Control+End'); await page.keyboard.type('!'); await page.keyboard.press('Escape');
     await keeps('Slack water now, mine!', 'Your note');
-    await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes')); // nothing is still to be saved
+    await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes'))); // nothing is still to be saved
     await send('DELETE', '/api/annotations/' + await mine.getAttribute('data-a')); await mine.waitFor({ state: 'detached' });
   });
 
@@ -329,7 +413,7 @@ try {
       await send('DELETE', '/api/annotations/' + id);
       await page.waitForSelector(`.note[data-a="${id}"]`, { state: 'detached' });
       equal(await words.innerText(), 'Late, and mine', 'Your words meanwhile');
-      answer(); await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes') && !document.querySelector('.note[data-a^="draft-"]'));
+      answer(); await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes')) && !document.querySelector('.note[data-a^="draft-"]'));
       await page.unroute(url);
       equal([await onDisk(), await words.allInnerTexts(), await page.evaluate(() => window.ALEXANDRIA.annotations.filter(a => /^Late/.test(a.note || '')).length)], [['Late, and mine'], ['Late, and mine'], 1], 'On disk, on the page and in the window');
       const now = await page.locator('.note', { hasText: 'Late' }).getAttribute('data-a');
@@ -342,7 +426,7 @@ try {
     const words = page.locator('.note .nt', { hasText: 'Last' }); await words.waitFor(); await words.click(); await page.keyboard.press('Control+End');
     await page.route('**/api/annotations/' + id + '*', r => r.abort()); await page.keyboard.type(' of all'); await page.locator('.note .nt[data-unsaved]').waitFor();
     await send('DELETE', '/api/annotations/' + id); await page.unroute('**/api/annotations/' + id + '*'); await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes') && !document.querySelector('.note[data-a^="draft-"], .nt[data-unsaved]')); // the new one may be given the old id
+    await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes')) && !document.querySelector('.note[data-a^="draft-"], .nt[data-unsaved]')); // the new one may be given the old id
     equal(await words.allInnerTexts(), ['Last of all'], 'Your words');
     const now = await page.locator('.note', { hasText: 'Last of all' }).getAttribute('data-a'), { annotations } = await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json();
     equal(annotations.filter(a => a.note === 'Last of all').map(a => a.id), [now], 'On disk');
@@ -464,12 +548,15 @@ try {
     equal(await box.evaluate(b => [b.same, b === document.activeElement, b.selectionStart, b.value]), [true, true, 4, 'The second one.'], 'The block under your caret');
     await page.keyboard.type('very ');
     await waitForCondition(() => text() === 'A new opening.\n\nFirst line, longer now.\n\nThe very second one.\n\nThe last, and one more.\n', 'Both are in the file');
-    // Written in the very block you are in: yours stays, and both are kept.
-    write(text().replace('second one.', 'second one, said the other.')); await page.waitForTimeout(1500);
-    equal(await box.inputValue(), 'The very second one.', 'Your block');
-    await page.keyboard.type('much ');
+    // Written in the very block you are in. All of yours is saved: the new words appear there, with your caret where it was.
+    write(text().replace('second one.', 'second one, said the other.')); await page.waitForFunction(() => document.querySelector('.sheet textarea.md-edit')?.value === 'The very second one, said the other.');
+    equal(await box.evaluate(b => [b === document.activeElement, b.selectionStart]), [true, 9], 'Your caret in the block that changed');
+    await page.keyboard.type('much '); await waitForCondition(() => text().includes('The very much second one, said the other.'), 'Your words and the other ones are in the file');
+    // Something of yours is not saved yet: yours stays, and both are kept.
+    await page.keyboard.type('later '); write(text().replace('said the other', 'said a third')); await page.waitForTimeout(100);
+    equal(await box.inputValue(), 'The very much later second one, said the other.', 'Your block');
     await waitForCondition(() => fs.readdirSync(dir).some(f => f.startsWith('Moon (yours')), 'What you wrote is beside it');
-    equal(text().includes('said the other'), true, 'The other text');
+    equal(text().includes('said a third'), true, 'The other text');
     // The folder you have open.
     await start('#human-memory/f/Tides'); await page.waitForSelector('.fp-row');
     fs.writeFileSync(path.join(dir, 'Neap.md'), 'Half of it.\n');
