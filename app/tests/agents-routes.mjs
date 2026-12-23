@@ -338,6 +338,9 @@ async function main() {
         body: JSON.stringify({ ref: 'w-private', label: 'Private Book' }),
       });
 
+      await createManuscript(archiveDir, { title: 'Lamp Draft', kind: 'essay' });
+      await saveManuscriptChapter(archiveDir, 'ms-lamp-draft', 1, { title: 'Dusk', text: 'The lamps are lit at dusk.<!-- SELF-NOTE one\n\nSELF-NOTE two --> Nobody waits for them.' });
+
       let capturedPrompt = '';
       setConversationRunner(async ({ prompt, onDelta }) => {
         capturedPrompt = prompt;
@@ -380,6 +383,7 @@ async function main() {
         assert.equal(claimEvents[0].data.item.evidence[0].yours, true, 'Streamed Read me claim must carry yours flag');
         assert.ok(events.some((e) => e.event === 'done' && e.data.added === 1));
         assert.ok(!capturedPrompt.includes('SECRET-ROUTE-CANARY-8822'));
+        assert.ok(capturedPrompt.includes('lit at dusk. Nobody waits') && !capturedPrompt.includes('SELF-NOTE'), 'Your draft goes without your notes to yourself');
         assert.ok(!capturedPrompt.includes('SECRET-CLAIM-9944'), 'Excluded prior memory claim must not enter Read me prompt');
         assert.ok(capturedPrompt.includes('You keep brief morning notes before long drafts.'));
 
