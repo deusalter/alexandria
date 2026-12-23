@@ -10,10 +10,12 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { idBeside } from '../note-ids.mjs';
+import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
-import { findRenamed, readPrints, rememberPrints, withRenamed } from './entry-prints.mjs';
+import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
@@ -363,13 +365,63 @@ function normalizeExclusionList(list) {
 }
 
 /**
+ * The removed notes that are private with the note `ref`: those named after it and, when another note has the id by
+ * now, those that had it, under the id they would come back with. What the note itself was before is not another one.
+ */
+async function removedBeside(archiveDir, ref, taken) {
+  const out = [];
+  const present = [];
+  const rowsOf = (raw) => raw.split(/\r?\n/).flatMap((line) => {
+    if (!line.includes(ref)) return [];
+    try {
+      const row = JSON.parse(line);
+      return typeof row?.id === 'string' ? [{ line, row }] : [];
+    } catch {
+      return [];
+    }
+  });
+  const read = async (folder, each) => {
+    const names = await fs.readdir(safeResolve(archiveDir, folder)).catch(() => []);
+    for (const name of names) {
+      if (name.endsWith('.jsonl')) for (const x of rowsOf(await fs.readFile(safeResolve(archiveDir, folder, name), 'utf8').catch(() => ''))) each(x);
+    }
+  };
+  if (taken) await read('notes', ({ row }) => { if (row.id === ref) present.push(row); });
+  const same = (a, b) => a.date === b.date && markUids(a).some((u) => markUids(b).includes(u));
+  await read('.trash', ({ line, row }) => {
+    const label = String(row.note || row.quote || '').trim().slice(0, 80);
+    if (noteIdsBefore(row.id).includes(ref)) out.push({ id: row.id, label });
+    else if (row.id === ref && taken && !present.some((x) => same(x, row))) out.push({ id: idBeside(ref, line), label });
+  });
+  return out;
+}
+
+/**
  * The rules without those for `ref`, and what a new one for it says about its files. The id of an entry can have
  * passed to another file since: what you said about that other one stays with it.
  */
 async function rulesBeside(archiveDir, current, ref, marking) {
   if (!ref.startsWith('h-')) {
     const others = (rules) => rules.filter((x) => x.ref !== ref);
-    return { items: others(current.items), allow: others(current.allow), its: () => ({}), held: false };
+    const items = others(current.items);
+    if (!marking && ref.startsWith('a-') && items.length < current.items.length) {
+      // A note named after this one was private with it, and may be the one you meant: from now on by itself.
+      const { annotationToWork } = await loadArchiveExclusionMap(archiveDir);
+      const own = new Set([...current.items, ...current.allow].map((x) => x.ref));
+      for (const id of annotationToWork.keys()) {
+        if (!own.has(id) && noteIdsBefore(id).includes(ref)) items.push({ ref: id, kind: 'note', label: '', added: todayIso() });
+      }
+      // So was one that lies in the trash, and it may come back.
+      for (const { id, label } of await removedBeside(archiveDir, ref, annotationToWork.has(ref))) {
+        if (!own.has(id) && !annotationToWork.has(id) && !items.some((x) => x.ref === id)) items.push({ ref: id, kind: 'note', label, added: todayIso() });
+      }
+    }
+    return {
+      items,
+      allow: others(current.allow),
+      its: () => ({}),
+      held: noteIdsBefore(ref).some((old) => items.some((x) => x.ref === old)) && {},
+    };
   }
   const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
   const items = rulesOfOthers(current.items, ref, ids, { strip: !marking, wait: true });
@@ -402,13 +454,14 @@ export async function learnEntryRules(archiveDir) {
     const ids = await idsOfEntries(dirAbs);
     const prints = await readPrints(archiveDir);
     const renamed = await findRenamed(dirAbs, current, ids.names, prints);
-    const named = withRenamed(current, renamed);
-    const learnt = learnFiles(named, ids) || (renamed.size ? named : null);
+    const doubted = await withDoubted(dirAbs, withRenamed(current, renamed), ids.names, prints);
+    const named = doubted || withRenamed(current, renamed);
+    const learnt = learnFiles(named, ids) || (doubted || renamed.size ? named : null);
     if (learnt) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
     }
-    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints).catch(() => {});
+    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed).catch(() => {});
   });
 }
 
@@ -659,10 +712,18 @@ export async function getArchiveSensitivity(archiveDir) {
   };
 }
 
+/** The ids that a mark or note had before it got one of its own beside another, the last one first. */
+export function noteIdsBefore(ref) {
+  const before = /^(a-.+)-[0-9a-f]{6}(?:-\d+)?$/i.exec(ref)?.[1];
+  return before ? [before, ...noteIdsBefore(before)] : [];
+}
+
 /**
  * The rule that keeps a page private because of another one it may be a copy of, or null:
  * - a note whose name a sync program gives to copies, when the note of that name is private, also when that
  *   note is gone;
+ * - a mark or note that got a new id because another one has its own: two versions kept after a sync, two notes of
+ *   two computers with one id, or a removed one that came back. It is called `<its old id>-<6 hex>`;
  * - an entry whose file has no `id`. It is given `h-<day>`, or `h-<day>-<title>` when another file has that, and
  *   which of them has it changes as files come and go. So a rule for the shorter id holds for all of them, one for
  *   a longer id also for the entry that would have it, and one that names a file for that file under any id.
@@ -672,6 +733,10 @@ export async function getArchiveSensitivity(archiveDir) {
  * One page too many stays private, rather than one too few. A rule of its own always comes first.
  */
 function matchAlike(findExcluded, items, ref, archiveMap) {
+  for (const old of noteIdsBefore(ref)) {
+    const hit = findExcluded(old);
+    if (hit) return hit;
+  }
   if (ref.startsWith('note:')) {
     for (const rel of originalsOfNote(ref.slice('note:'.length))) {
       const hit = findExcluded(`note:${rel}`);
@@ -703,14 +768,16 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
 export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
   const out = {};
   const said = new Set(exclusionsData.items.map((x) => (x.ref.startsWith('note:') ? x.ref.toLowerCase() : x.ref)));
-  const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => x.ref.startsWith('note:') || x.ref.startsWith('h-')) };
-  const archiveMap = entryIds.length ? await loadArchiveExclusionMap(archiveDir) : null;
+  const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => /^(?:note:|h-|a-)/.test(x.ref)) };
+  const notes = without.items.some((x) => x.ref.startsWith('a-'));
+  const archiveMap = entryIds.length || notes ? await loadArchiveExclusionMap(archiveDir) : null;
   const look = (ref) => {
     if (said.has(ref.startsWith('note:') ? ref.toLowerCase() : ref)) return;
     const hit = matchExclusion(without, ref, {}, archiveMap);
     if (hit) out[ref] = hit.ref;
   };
   for (const id of entryIds) look(id);
+  if (notes) for (const id of archiveMap.annotationToWork.keys()) if (noteIdsBefore(id).length) look(id);
   const folders = new Set(without.items.filter((x) => x.ref.startsWith('note:')).map((x) => path.posix.dirname(x.ref.slice('note:'.length))));
   for (const folder of folders) {
     const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
