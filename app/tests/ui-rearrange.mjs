@@ -366,11 +366,10 @@ try {
       await is(one);
       await page.waitForSelector('.desk-beside [data-block]');
       must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
-      // From elsewhere, too. A leaf out of the same draft can be seen as well as the others.
-      const first = await page.evaluate(id => window.ALEXANDRIA.get(id).blocks[0].id, `${id}/01`);
+      // From elsewhere, too. The other chapter of the draft can be seen there as well as a book.
       await page.evaluate(to => (location.hash = to), start);
       await is(start);
-      const [own] = await direct('desk.set', { chapter: two, beside: [road.id, first] });
+      const [own] = await direct('desk.set', { chapter: two, beside: [road.id, `${id}/01`] });
       must(own.status === 'applied', own.why);
       await is('#studio/' + two);
       await page.waitForFunction(() => document.querySelectorAll('.dk-pile .leaf').length === 2);
