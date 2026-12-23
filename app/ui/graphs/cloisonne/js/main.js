@@ -834,7 +834,7 @@ function buildFocusSeams(i) {
     const p = routes.get(r.j); if (!p) continue;
     const kind = W.ek[r.e], pv = W.ep[r.e];
     const [style, width] = kindStyle(kind);
-    list.push({ path: p, from: i, to: r.j, style, metal: metalOf(pv), width: width * (W.real[r.j] ? 1.1 : 1), conf: W.econf[r.e], studFrom: false, studTo: true, e: r.e, j: r.j, kind });
+    list.push({ path: p, from: i, to: r.j, style, metal: metalOf(pv), width: width * (W.real[r.j] ? 1.1 : 1), conf: W.econf[r.e], studFrom: true, studTo: true, e: r.e, j: r.j, kind });
   }
   focusSeams = { list, targets: new Set(list.map((s) => s.to)), cell: i, rest, drawn };
   const [segs, studs] = seamGeometry(list, SEAM_BASE.focus);
@@ -1070,7 +1070,7 @@ function placeInscriptions(nameAlpha, panels = []) {
   const cand = [];
   const rlim = minPx / z;
   if (!W.byInR) { W.byInR = Array.from({ length: W.N }, (_, i) => i).sort((a, b) => W.incR[b] - W.incR[a]); }
-  for (const i of W.byInR) {
+  if (state.link < 0) for (const i of W.byInR) {
     if (W.incR[i] < rlim) break;
     const x = W.incX[i], y = W.incY[i], r = W.incR[i];
     if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1) continue;
