@@ -3,7 +3,7 @@
 import { Transaction } from '../vendor/codemirror/state.js';
 import { add, bodyOf, endings, entries, indexAt, join, nn, orderOf, places, replace, rewrite, sectionOf, sections, structure } from './text.js';
 import { packUndo } from './editor.js';
-import { wordsIn } from './count.js';
+import { tally } from './tally.js';
 
 const versioned = new Set();   // chapters as they were changed elsewhere, that are in a version already
 // Words that come in whole are told apart from those you type, for the record of writing days.
@@ -77,7 +77,7 @@ async function load(id, o, free) {
   function changed(u) {
     st = u.state; if (!u.docChanged) return;
     u.changes.iterChangedRanges((_a, _b, from, to) => { const l = st.field(places); for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos <= to; i++) if (l[i].kind === 'chapter') touched.add(l[i].n); });
-    for (const tr of u.transactions || []) { const how = tr.docChanged && WHOLE.find(([event]) => tr.isUserEvent(event))?.[1]; if (!how) continue; let n = 0; tr.changes.iterChanges((_a, _b, _c, _d, text) => { n += wordsIn(text.toString()); }); if (n) came = [...came.slice(-999), { how, words: n, ...(tr.isUserEvent('structure.kept') && { kept: true }) }]; }
+    for (const tr of u.transactions || []) { const how = tr.docChanged && WHOLE.find(([event]) => tr.isUserEvent(event))?.[1]; if (!how) continue; const went = [], text = []; tr.changes.iterChanges((a, b, _c, _d, t) => { went.push(tr.startState.sliceDoc(a, b)); text.push(t.toString()); }); const n = tally(went, text).added; if (n) came = [...came.slice(-999), { how, words: n, ...(tr.isUserEvent('structure.kept') && { kept: true }) }]; }
     later();
   }
   function later() { const now = Date.now(); since ||= now; clearTimeout(timer); timer = setTimeout(save, Math.max(0, Math.min(PAUSE, LONGEST - (now - since)))); keeping ||= setTimeout(journal, KEEP); }
