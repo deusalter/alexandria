@@ -170,7 +170,20 @@ export function mountDetails(page, app, w) {
   }
   const made = FIELDS.map(field), clothRow = row('Cloth', cloth), dyed = () => { dyes(); clothRow.firstChild.textContent = w.cover && w.binding !== 'cloth' ? 'Spine' : 'Cloth'; }; // behind a picture only the spine is seen
   const ocrRow = w.machineReading ? row('Text', h('span', { class: 'det-val' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language))) : null;
-  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
+  // Chapters an earlier version of the app left out, which came since. They can go again, and come back once more.
+  const addedRow = row('Added later');
+  function sayAdded() {
+    const came = (A.get(w.id) || w).addedLater?.texts || []; addedRow.hidden = !came.length;
+    addedRow.replaceChildren(addedRow.firstChild, h('div', { class: 'det-cover' }, came.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)), h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
+  }
+  async function addedGo(button, how) {
+    if (button) button.disabled = true;
+    try { await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh(); if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST') }); }
+    catch (e) { toast(e.message, 6000); }
+    if (page.isConnected) { sayAdded(); (button ? status.querySelector('[tabindex="0"]') : addedRow.querySelector('button'))?.focus({ preventScroll: true }); }
+  }
+  sayAdded();
+  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, addedRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
 
   // ----- the book itself, bound as you say -----
   const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
