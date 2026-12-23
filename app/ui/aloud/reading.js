@@ -16,17 +16,18 @@ export function makeReading(o) {
   if (marks) { marks['aloud-word'].priority = 2; marks.aloud.priority = 1; for (const [k, v] of Object.entries(marks)) CSS.highlights.set(k, v); }
   const act = (name, key, fn) => h('button', { type: 'button', ...(key ? keyed(key, name) : { title: name }), onclick: fn }, name);
   const listen = act('Listen', o.key, () => press()), pause = act('Pause', o.key, () => press()), usual = [...near.children, listen], mine = [pause, act('Slower', '', () => pace(-1)), act('Faster', '', () => pace(1))]; listen.hidden = true; near.append(listen);
-  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0; const free = () => { moved = false; page.free?.(); }; voice.ready().then((yes) => { if (!dead) listen.hidden = !yes; });
+  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0, lang = null; const free = () => { moved = false; page.free?.(); }; voice.ready().then((yes) => { if (!dead) listen.hidden = !yes; });
   const here = () => (voice.now?.text.key === text.key ? voice.now : null);
 
   // ---- the light ----
   const block = (range) => { const n = range?.startContainer; return (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.blk, .text-head, .cm-content'); };
   const still = matchMedia('(prefers-reduced-motion: reduce)'), over = (el, how) => el?.animate?.(how, { duration: FADE, easing: 'ease-out' });
+  const COMES = { '--lit': ['var(--ink-soft)', 'var(--ink)'], '--glow': ['transparent', 'var(--lamplight, transparent)'] }, GOES = { '--out': ['var(--ink)', 'var(--ink-soft)'] };
   function light(is, key) {
     const was = shown, el = block(is.said), again = was?.key === key; marks?.aloud.clear(); marks?.['aloud-word'].clear(); marks?.aloud.add(is.said); if (is.word) marks?.['aloud-word'].add(is.word);
     if (was?.first && was.first !== is.first) was.first.classList.remove('said-first'); is.first?.classList.add('said-first'); shown = { key, range: is.said, el, first: is.first }; if (again) return;
     root.classList.add('hearing', 'lamp'); clearTimeout(going); marks?.['aloud-out'].clear(); if (still.matches || !was) return;
-    marks?.['aloud-out'].add(was.range); going = setTimeout(() => marks?.['aloud-out'].clear(), FADE); if (was.el === el) over(el, { '--lit': ['var(--ink-soft)', 'var(--ink)'], '--out': ['var(--ink)', 'var(--ink-soft)'] }); else { over(el, { '--lit': ['var(--ink-soft)', 'var(--ink)'] }); over(was.el, { '--out': ['var(--ink)', 'var(--ink-soft)'] }); }
+    marks?.['aloud-out'].add(was.range); going = setTimeout(() => marks?.['aloud-out'].clear(), FADE); if (was.el === el) over(el, { ...COMES, ...GOES }); else { over(el, COMES); over(was.el, GOES); }
   }
   function dark() {
     if (!shown) return; shown.first?.classList.remove('said-first'); shown = null; for (const m of Object.values(marks || {})) m.clear(); clearTimeout(going);
@@ -47,15 +48,17 @@ export function makeReading(o) {
     near.replaceChildren(...(yes ? mine : usual)); if (focus) (yes ? pause : listen).focus({ preventScroll: true });
   }
   function pace(d) { const now = voice.wish().speed, to = d > 0 ? SPEEDS.find((x) => x > now + .01) : SPEEDS.findLast((x) => x < now - .01); if (to) voice.set({ speed: to }); o.say(`${to || now}×`); }
-  const off = voice.hear((what) => { if (dead) return; if (what === 'state') dress(); if (what === 'wish') o.onVoice?.(); if (['word', 'sentence', 'state'].includes(what)) draw(what !== 'state'); });
+  const off = voice.hear((what) => { if (dead) return; if (what === 'state') dress(); if (what === 'wish' || lang !== spoken()) { lang = spoken(); o.onVoice?.(); } if (['word', 'sentence', 'state'].includes(what)) draw(what !== 'state'); });
   function press() { free(); if (here()?.on) voice.pause(); else page.begin(); }
   const gone = (e) => { if (!near.parentElement.contains(e.target) && !(e.type === 'keydown' && (e.altKey || /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key)))) moved = true; }, KINDS = ['wheel', 'pointerdown', 'keydown'];
   for (const k of KINDS) root.addEventListener(k, gone, { capture: true, passive: true });
   voice.mouth = o.say;
 
+  // The language it is reading, or would begin with.
+  function spoken() { return here()?.on ? voice.tongue : tongueOf('', text.lang); }
   /** Which voice, for the line where the type is set. Nothing when there is no choice. */
   function choice() {
-    const lang = here()?.on ? undefined : tongueOf('', text.lang), l = voice.voices(lang), i = l.indexOf(voice.chosen(lang)); if (l.length < 2) return [];
+    const lang = spoken(), l = voice.voices(lang), i = l.indexOf(voice.chosen(lang)); if (l.length < 2) return [];
     const names = l.map((x) => calledBy(x.name)), name = names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : `${names[i]}, ${l[i].lang}`, to = (d) => voice.set({ voice: l[(i + d + l.length) % l.length].voiceURI, lang });
     const turn = (d, sign) => h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', onclick: () => to(d) }, sign);
     return [h('div', { class: 'dial voice', role: 'spinbutton', tabindex: '0', 'data-k': 'voice', 'aria-label': 'Voice', 'aria-valuemin': 1, 'aria-valuemax': l.length, 'aria-valuenow': i + 1, 'aria-valuetext': name, onkeydown: (e) => { const d = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(d); } } },

@@ -98,7 +98,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     /** What is being read: null, or { text, place, on, sentence, word, from }. */
     get now() { return text && { text, place, on, sentence: list[n] || null, word, from }; },
     /** Who shows it: the key of the text that is open. The bar says the rest. */
-    came: null, get shown() { return shown; }, show(key) { if (shown === key) return; shown = key; tell('shown'); },
+    get tongue() { return tongue(); }, came: null, get shown() { return shown; }, show(key) { if (shown === key) return; shown = key; tell('shown'); },
   };
   return me;
 }

@@ -3,12 +3,18 @@
    transition of its own, so the two colours it uses are what fades (ui/aloud/reading.js). */
 @property --lit { syntax: '<color>'; inherits: true; initial-value: #000; }
 @property --out { syntax: '<color>'; inherits: true; initial-value: #000; }
+@property --glow { syntax: '<color>'; inherits: true; initial-value: transparent; }
+/* --said: the word, never fainter than 4.5 to 1. --lamplight: what a theme lets fall around the sentence. */
 html { --said: color-mix(in srgb, var(--accent) 82%, var(--ink)); }
+html[data-theme=selvedge][data-light=day] { --said: var(--accent-ink); }
+html[data-theme=zwischenraum][data-light=night] { --said: color-mix(in srgb, var(--accent) 62%, var(--ink)); }
+html[data-theme=lucubration][data-light=night] { --lamplight: rgba(233, 169, 91, .5); }
 @media not ((prefers-contrast: more) or (forced-colors: active)) {
-  .hearing :is(.book .blk, .book .text-title, .cm-content.ed) { --lit: var(--ink); --out: var(--ink-soft); transition: color 240ms ease-out; }
+  .hearing :is(.book .blk, .book .text-title, .cm-content.ed) { --lit: var(--ink); --out: var(--ink-soft); --glow: var(--lamplight, transparent); transition: color 240ms ease-out; }
   html[data-theme] .lamp :is(.book .blk, .book .text-title, .cm-content.ed) { color: var(--ink-soft); }
-  html[data-theme] .lamp .book :is(.blk.drop:not(.said-first)::first-letter, .fnref) { color: inherit; }
-  ::highlight(aloud) { color: var(--lit); }
+  html[data-theme] .lamp .book .blk.drop:not(.said-first)::first-letter { color: inherit; }
+  html[data-theme] .lamp .book .fnref { color: inherit; }
+  ::highlight(aloud) { color: var(--lit); text-shadow: 0 0 .7em var(--glow); }
   ::highlight(aloud-out) { color: var(--out); }
   ::highlight(aloud-word) { color: var(--said); }
 }
