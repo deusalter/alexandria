@@ -12,7 +12,10 @@ export async function privateGroups(archiveDir, graph) {
   graph.clusters.forEach((c, i) => {
     if ((c.workIds || []).some(shut) || (c.folders || []).some(f => shut(`note-folder:${f || '.'}`))) out.add(i);
   });
-  for (const n of graph.nodes) if (!out.has(n.cluster || 0) && shut(n.ref || n.id)) out.add(n.cluster || 0);
+  for (const [i, n] of graph.nodes.entries()) {
+    if (i % 200 === 199) await new Promise(setImmediate); // others get their turn: a graph has thousands of notes
+    if (!out.has(n.cluster || 0) && shut(n.ref || n.id)) out.add(n.cluster || 0);
+  }
   return out;
 }
 
