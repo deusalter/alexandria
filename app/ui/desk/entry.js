@@ -75,8 +75,8 @@ export function makeEntry(source, { change, done }) {
   }
   function open(f) { const x = (f && el.querySelector(`[data-field="${f}"]`)) || el.querySelector('.gap') || el.querySelector('.part'); x?.focus({ preventScroll: true }); if (x?.textContent) getSelection().selectAllChildren(x); }
   const write = (f, text, gentle = false) => {
-    if (gentle && (dirty.has(f) || going.has(f) || el.querySelector(`[data-field="${f}"]`) === document.activeElement)) return;
-    source = { ...source, [f]: readPart(source, f, text) }; if (!el.querySelector(`[data-field="${f}"]`)) { asked.add(f); draw(); } const x = el.querySelector(`[data-field="${f}"]`); if (x) { x.textContent = text; x.classList.toggle('gap', !text); failed.add(f); }
+    if (gentle && (dirty.has(f) || going.has(f))) return;   // you have written something newer there
+    source = { ...source, [f]: readPart(source, f, text) }; if (!el.querySelector(`[data-field="${f}"]`)) { asked.add(f); draw(); } const x = el.querySelector(`[data-field="${f}"]`); if (x) { x.textContent = text; x.classList.toggle('gap', !text); failed.add(f); if (x === document.activeElement) { getSelection().selectAllChildren(x); getSelection().collapseToEnd(); } }
   };
   // What the archive made of it is shown, but not in the part you are writing in, nor over words not kept yet.
   const now = (s) => { kept = s; source = { ...s, ...Object.fromEntries(going) }; for (const x of el.querySelectorAll('.part')) { const f = x.dataset.field; if (x === document.activeElement || failed.has(f)) continue; const t = wordsOf(source, f); if (x.textContent !== t) x.textContent = t; x.classList.toggle('gap', !t); } stops(); };

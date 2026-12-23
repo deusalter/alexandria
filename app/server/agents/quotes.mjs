@@ -30,6 +30,30 @@ export function foldQuote(text) {
 
 const splitsWord = (a, b) => Boolean(a && b && WORD_RE.test(a) && WORD_RE.test(b) && !UNSPACED_RE.test(a) && !UNSPACED_RE.test(b));
 
+// What an agent was sent may hold a link whose name was kept from it: [[…]], [[…|words]] or [words](…). A quotation
+// of that stands for the real link.
+const KEPT = /(\[\[(?:…|\.\.\.)|\]\((?:…|\.\.\.)\))/;
+const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function withKept(wanted) {
+  if (!KEPT.test(wanted)) return null;
+  const parts = wanted.split(KEPT);
+  return new RegExp(parts.map((part, i) => {
+    if (i % 2 === 0) {
+      // A link's words that only said the name were kept too: […](…).
+      return parts[i + 1]?.startsWith('](') && part.endsWith('[…') ? literal(part.slice(0, -1)) + '[^[\\]]*?' : literal(part);
+    }
+    if (part.startsWith(']')) return '\\]\\((?:<[^<>\\n]*>|(?:[^()\\n]|\\([^()\\n]*\\))+)\\)';
+    // With no words of yours left, the whole of the link is between the brackets.
+    return parts[i + 1].startsWith(']]') ? '\\[\\[[^[\\]]*?' : '\\[\\[[^[\\]|]*?(?:\\\\(?=\\|))?';
+  }).join(''), 'g');
+}
+
+/** `quote` in the words `text` has, or null when it is not there. */
+export function realQuote(text, quote) {
+  if (String(text).includes(quote)) return quote;
+  return KEPT.test(quote) ? locateQuote(text, quote)?.quote ?? null : null;
+}
+
 /** A word or two prove nothing: "of the" stands in every book. */
 export function isLongEnoughToQuote(quote) {
   const q = foldQuote(quote).folded.trim();
@@ -46,8 +70,12 @@ export function locateQuote(text, quote) {
   const { folded, at } = foldQuote(src);
   const wanted = foldQuote(quote).folded.trim();
   if (!wanted) return null;
-  for (let from = folded.indexOf(wanted); from !== -1; from = folded.indexOf(wanted, from + 1)) {
-    const to = from + wanted.length;
+  const kept = withKept(wanted);
+  const places = kept
+    ? [...folded.matchAll(kept)].map((found) => [found.index, found.index + found[0].length])
+    : [];
+  for (let from = folded.indexOf(wanted); !kept && from !== -1; from = folded.indexOf(wanted, from + 1)) places.push([from, from + wanted.length]);
+  for (const [from, to] of places) {
     if (splitsWord(folded[from - 1], folded[from]) || splitsWord(folded[to - 1], folded[to])) continue;
     const start = at[from];
     const end = at[to - 1] + 1;

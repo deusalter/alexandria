@@ -17,6 +17,15 @@ const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at
 
 // Four at a time: each opens the whole app.
 const checks = [
+  () => check('undoing all of a new piece leaves its chapter, so that what you type next is kept', async () => {
+    const a = await t.archive(null), p = await open(a); await p.fill('.begin-title', 'Ebb'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    await p.keyboard.type('Name'); await p.keyboard.press('Enter'); await p.keyboard.type('One line.'); for (let i = 0; i < 12; i++) await p.keyboard.press('Control+z');
+    equal((await words(p)).length, 1, 'the chapter is still there'); await p.keyboard.press('Control+End'); await p.keyboard.type('Typed after it.');
+    const kept = () => { try { const d = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0]; return fs.readdirSync(d).filter((f) => /\.(md|json)$/.test(f)).map((f) => fs.readFileSync(d + '/' + f, 'utf8')).join(); } catch { return ''; } };
+    await within(() => kept().includes('Typed after it.'), 'the words on disk'); await p.reload(); await here(p); equal(await p.evaluate(() => AX.state.page.view.state.doc.toString().includes('Typed after it.')), true, 'and after a reload');
+    await p.evaluate(() => { const v = AX.state.page.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length }, filter: false }); }); await p.waitForFunction(() => document.querySelector('.cm-content .unnamed, .cm-content .cm-line')); equal((await words(p)).length, 1, 'a chapter also when an older history takes it away');
+    await p.locator('.cm-content').focus(); await p.keyboard.press('Control+End'); await p.keyboard.type('Once more.'); await within(() => kept().includes('Once more.'), 'those words on disk too');
+  }),
   () => check('nothing written yet: a title begins a manuscript, and what you type is a file', async () => {
     const a = await t.archive(null), p = await open(a); equal(await p.getAttribute('.begin-bring', 'href'), '#bring-in', 'the way in for a draft'); await p.fill('.begin-title', 'The Salt Bench'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
     await p.keyboard.type('Low Water'); await p.keyboard.press('Enter'); await p.keyboard.type('The "tide" went out.'); await p.keyboard.press('Enter'); await p.keyboard.type('Nobody saw it.');
@@ -91,6 +100,14 @@ const checks = [
     for (const [theme, paper] of [['zwischenraum', '.z-leaf'], ['habitus', '.hb-leaf']]) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((s) => { const l = document.querySelector('.writing-page ' + s)?.getBoundingClientRect(), c = document.querySelector('.writing-page .cm-content').getBoundingClientRect(); return document.querySelector('.writing-page.narrow') && l && l.left < c.left && l.right > c.right - 1; }, paper); }   // the paper of a theme lies under all of the text
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
   }),
+  () => check('a note or a footnote asked for inside a word stands after the word, and no word is cut in two', async () => {
+    const text = 'She was twenty-one, and didn’t say *so much* [@weil, 12]. 今天天气很好。', a = await t.archive({ title: 'T', chapters: [{ n: 1, title: 'One', text }] }); fs.mkdirSync(a.dir + '/scholar/sources', { recursive: true }); fs.writeFileSync(a.dir + '/scholar/sources/weil.json', JSON.stringify({ id: 'weil', type: 'book', title: 'Gravity and Grace', author: [{ family: 'Weil', given: 'Simone' }] }));
+    const p = await open(a, `/${t.MS}/01`); await here(p);
+    const count = () => p.textContent('.read-n'); await p.waitForFunction(() => /word/.test(document.querySelector('.read-n')?.textContent)); const was = await count();
+    for (const [i, [at, then]] of [['twen', 'twenty-one<!-- N0 -->,'], ['did', 'didn’t<!-- N1 -->'], ['so mu', 'much<!-- N2 -->*'], ['@we', '[@weil, 12]<!-- N3 -->.'], ['She', 'She<!-- N4 --> was'], ['say ', 'say <!-- N5 -->*so']].entries()) { await put(p, at); await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('N' + i); await p.keyboard.press('Escape'); await within(() => a.files()['01'].includes(then), then); }
+    equal(await count(), was, 'as many words as before'); await put(p, '今天天'); await p.keyboard.press('Control+Alt+f'); await p.keyboard.type('F'); await within(() => /今天天气\[\^1\]很好。/.test(a.files()['01']), 'where no spaces stand, after that word and not after the sentence');
+    equal(a.files()['01'].replace(/<!--.*?-->|\[\^1\](?!:)|\n\n\[\^1\]: F$/g, ''), text, 'your words are as they were');
+  }),
   () => check('a note taken out while you are in it never costs a word around it', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`), one = async () => (await words(p))[1].split('\n').slice(1).join('\n').trimEnd(), was = 'The lorries came down before light.\n\nNobody spoke.'; await here(p); await put(p, 'before light'); equal(await one(), was, 'as it was');
     await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('Hm'); for (let i = 0; i < 5 && (await one()) !== was; i++) await p.keyboard.press('Control+z'); equal(await one(), was, 'undone'); ok(await p.evaluate(() => !!document.activeElement.closest('.cm-content')), 'you are in the text again'); await p.keyboard.type('!'); equal(await one(), was.replace('light', 'light!'), 'what you type next is text'); await p.keyboard.press('Control+z'); equal(await one(), was, 'and undone');
@@ -154,6 +171,11 @@ const checks = [
     const a = await t.archive(); let p = await open(a, '/ms-none/01'); ok(await p.evaluate(() => !!document.querySelector('.begin-title, .desk-gone')), 'no such manuscript'); await p.evaluate((id) => { location.hash = `#studio/${id}/99`; }, t.MS); await here(p); ok((await words(p)).length === 4, 'no such chapter: the manuscript'); await p.close();
     p = await open(a, `/${t.MS}/01`, null, { viewport: { width: 700, height: 700 } }); await here(p); await put(p, 'before light'); await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('tide?'); ok(await p.evaluate(() => { const r = document.querySelector('.desk-dock .note').getBoundingClientRect(); return r.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth; }), 'the note is written at the foot'); await p.close();
     p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'before light'); await p.click('#ask'); await p.waitForSelector('.margin.left > .dlg'); await p.waitForFunction(() => { const r = document.querySelector('.margin.left > .dlg').getBoundingClientRect(); return r.width > 100 && r.top > 40 && r.top < 700; }); await p.keyboard.press('Escape'); await p.waitForFunction(() => !document.querySelector('.dlg'));
+  }),
+  () => check('Ask takes your sentence, or the words you chose, and never a note to yourself', async () => {
+    const a = await t.archive({ title: 'The Salt Road', chapters: [{ n: 1, title: 'The Weighbridge', text: 'They sailed. <!-- Secret one. Secret two -->Then she slept. <!-- Secret three\n\nSecret four. Five -->He woke.' }] }), p = await open(a, `/${t.MS}/01`); await here(p);
+    const asks = (from, to) => p.evaluate(([from, to]) => { const v = AX.state.page.view, s = v.state.doc.toString(), a = s.indexOf(from) + (to ? 0 : 2); v.dispatch({ selection: { anchor: a, head: to ? s.indexOf(to) + to.length : a } }); return AX.state.page.getEditorSelection().quote; }, [from, to]);
+    equal([await asks('she slept'), await asks('He woke'), await asks('sailed', 'woke'), await asks('two', 'Then'), await asks('three', 'four')], ['Then she slept.', 'He woke.', 'sailed. Then she slept. He woke', 'Then', ''], 'the words');
   }),
   () => check('a finger that taps where something is hidden brings it back and presses nothing: what you type stays in your text', async () => {
     const mark = '<!-- ask about the tide -->', text = 'The lorries came down before light.\n\nNobody spoke' + mark + '.', a = await t.archive({ title: 'The Salt Road', parts: [{ n: 1, title: 'Out' }], chapters: [{ n: 1, title: 'The Weighbridge', part: 1, text }, { n: 2, title: 'Toll', part: 1, text: 'First.' }, { n: 3, title: 'Sea', part: 1, text: 'The sea.' }] });

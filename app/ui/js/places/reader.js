@@ -1,5 +1,6 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
+import { voice } from '../aloud.js';
 import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter, openChapter, putNote } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
 import { h, lead } from '../dom.js';
@@ -59,10 +60,17 @@ const lay = {
   opened(P, block) { const flow = now?.reader?.flow; if (flow) flow.type.turned ? flow.reflow({ textId: P.id, block, at: 0 }) : flow.settle(P); },
   at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reveal(P, el); },
 };
+const choose = { label: 'Choose a book', onclick: () => go('#library') };
+// Taken out of the archive while it was open: the list of books may have forgotten it already, the open book has not.
+async function missing(id, e) {
+  if (e.message !== 'Chapter not found.') throw e;
+  const work = A.get(id)?.workId || now?.reader?.work, gone = work && await api('GET', '/api/works/' + encodeURIComponent(work) + '/texts').then(() => false, x => x.status === 404);
+  throw new Error(gone ? 'This book is not in the archive any more.' : 'This chapter is not in the archive any more.');
+}
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
-  A, store, api, chapter: openChapter, stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
+  A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
@@ -75,7 +83,7 @@ const context = shell => ({
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
-  empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', { label: 'Choose a book', onclick: () => go('#library') }))),
+  empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', choose))),
 });
 
 // ---------- what to open ----------
@@ -84,10 +92,13 @@ const chaptersIn = work => work.chapterCount ?? (work.anchorTexts || []).length;
 const indexing = () => Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
 const readable = id => canOpen(id) && (isChapter(id) || (A.typeOf(id) === 'work' && (chaptersIn(A.get(id)) > 0 || (indexing() && !A.isWorkTextsLoaded(id)))));
 const toOpen = arg => [arg, lastText('reader'), defaultText(), ...A.works.map(w => w.id)].find(readable) || null;
+/** A book that is here, but without a word in it. No other book is opened in its place. */
+const wordless = id => A.typeOf(id) === 'work' && !!A.get(id) && !readable(id);
 /** Whether the list of its book's chapters is here. */
 const listed = id => { const x = A.get(id); return !!x && A.isWorkTextsLoaded(x.workId || x.id); };
 
 function open(it, route, shell) {
+  if (it.wordless = wordless(route.arg)) { it.host.append(h('div', { class: 'page reading reader' }, emptyState('“' + A.get(route.arg).title + '” has no chapters to read.', choose))); return; }
   const id = toOpen(route.arg);
   if (!id || listed(id)) { it.reader = openReader(it.host, id === route.arg ? route : { ...route, arg: id, query: new URLSearchParams(route.arg ? '' : route.query) }, context(shell)); return; }
   // The first time a book is opened, the list of its chapters has to be brought.
@@ -114,7 +125,7 @@ function pageOf(it, id) {
 }
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
-  if (now && !now.reader && now.arg === route.arg) { /* its chapters are on their way */ }
+  if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
   else if (now?.reader?.flow && (!route.query.get('at') && (now.arg === route.arg || !route.arg || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();

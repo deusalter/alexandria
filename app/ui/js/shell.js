@@ -2,6 +2,7 @@
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
 import { askOnRedraw } from './ask.js';
+import { startHeard } from './aloud.js';
 import { on } from './bus.js';
 import { commands, keyLabel, run } from './commands.js';
 import { h, twin } from './dom.js';
@@ -42,7 +43,7 @@ function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
   document.getElementById('places').replaceChildren(...PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (WITHIN[surface] || surface))));
+    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
@@ -140,6 +141,8 @@ function wireHead() {
   document.fonts.addEventListener('loadingdone', fitHead);
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
+  new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
+  startHeard();
   // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
   let lastTypingPing = 0;
   const noteTyping = () => {
