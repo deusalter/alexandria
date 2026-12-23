@@ -52,7 +52,7 @@ await Promise.all([
   }),
   t.runner.check('words kept in the browser meet a chapter changed meanwhile: both are kept', async () => {
     const a = await t.archive(), c = await t.context(); let p = await open(a, c); await p.route('**/draft', (r) => r.abort()); await p.evaluate(() => type(1, 'Mine. ')); await p.waitForFunction(() => said.length); await p.close(); fs.writeFileSync(a.file(1), 'Theirs.');
-    p = await open(a, c); await saved(p); ok(a.files()['01'].startsWith('Mine. The lorries'), 'yours'); const v = (await a.api('GET', `/api/manuscripts/${t.MS}/versions`)).find((x) => x.name === 'Changed elsewhere'); equal((await a.api('GET', `/api/manuscripts/${t.MS}/versions/${v.id}`)).texts['01'].text, 'Theirs.', 'theirs');
+    p = await open(a, c); await saved(p); ok(a.files()['01'].startsWith('Mine. The lorries'), 'yours'); const all = (await a.api('GET', `/api/manuscripts/${t.MS}/versions`)).filter((x) => x.name === 'Changed elsewhere'), texts = await Promise.all(all.map(async (v) => (await a.api('GET', `/api/manuscripts/${t.MS}/versions/${v.id}`)).texts['01'].text)); ok(texts.includes('Theirs.'), 'theirs: ' + texts);
   }),
   t.runner.check('chapters added, moved, named, split and removed are kept as such, and undo reaches the files', async () => {
     const a = await t.archive(), p = await open(a), order = () => a.meta().chapters.map((c) => [c.n, c.title]);

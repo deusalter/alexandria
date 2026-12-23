@@ -106,6 +106,14 @@ async function main() {
       }
     });
 
+    await check('a model is named only when one was chosen, and only by a plain name', () => {
+      const bin = { executable: 'fake-claude', prefixArgs: [] };
+      const args = (model) => buildAgentInvocation('claude', bin, '/tmp/empty-dir', 'Hello', { useMcp: false, model }).args;
+      assert.ok(!args(null).includes('--model'));
+      assert.equal(args('claude-sonnet-5-6')[args('claude-sonnet-5-6').indexOf('--model') + 1], 'claude-sonnet-5-6');
+      assert.ok(!args('--dangerous').includes('--model'));
+    });
+
     await check('Codex always disables shell, unified_exec, view_image, apps/plugins/hooks/browser/computer, user config, and subagents (while keeping MCP working)', () => {
       const bin = { executable: 'fake-codex', prefixArgs: [] };
       const inv = buildAgentInvocation('codex', bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
