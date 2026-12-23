@@ -38,11 +38,14 @@ function fitHead() {
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
-function drawHead() {
+/** stay: the keyboard stays on the place in the bar it was on. When you go somewhere, it goes to the page instead. */
+function drawHead(stay = true) {
+  const on = stay && document.activeElement?.closest?.('#places a')?.getAttribute('href');
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
   document.getElementById('places').replaceChildren(...PLACES.map(p =>
     here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
+  if (on) document.querySelector(`#places a[href="${on}"]`)?.focus({ preventScroll: true });
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
@@ -79,7 +82,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   main.innerHTML = '';
   try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
   catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
-  drawHead();
+  drawHead(keepScroll);
   drawOrnament();
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
@@ -167,7 +170,7 @@ export function start() {
   wireHead();
   on('route', render);
   on('route', rememberPlace);
-  on('archive:named', drawHead);
+  on('archive:named', () => drawHead());
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first: opensHere() ? '#morning' : null });
