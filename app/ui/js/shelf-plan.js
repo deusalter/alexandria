@@ -30,10 +30,10 @@ export function linesOf(title, px, length, measure) {
     W, H: the room, and caseH: the room for a case, which leaves a smaller strip below it; u: one unit; chosen: an id; still: the chosen book does not change who faces you;
     air: the room above the books, in units; apart: the room between two groups. With little air a case has as many rows as
     let the books be largest; with much, as few as will do.
-    measure(text, px): its width on a spine.
+    measure(text, px): its width on a spine; nameWide(name): the width of a group's name, where it is set in another face.
     Returns { mode: 'faces' | 'row' | 'case', rows: [{ books: [{ id, x, w, h, px, lines, face }], names: [{ x, name }], runs: [{ x, end }] }],
     rowH, growth (room for plants), base (room under the line), width, scrolls }. */
-export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 130, apart = 16, measure }) {
+export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u) }) {
   const by = new Map(books.map((b) => [b.id, b]));
   const sets = groups.map((g) => ({ name: g.name, books: g.ids.map((id) => by.get(id)).filter(Boolean) })).filter((g) => g.books.length);
 
@@ -58,20 +58,20 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
           lines = Math.min(12, lines);
           w = Math.max((b.thick || 20) * k * 1.02 * big, px * (.62 + 1.12 * lines) + 3 * u);
         }
-        const last = row.books.at(-1);
-        const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, apart * u) : face || last.face ? wide : 3 * u;
+        const last = row.books.at(-1); // and a group is at least as wide as its name, or a thin one would seem to belong to its neighbour
+        const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
         if (mode !== 'row' && last && x + gap + w > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else { x += gap; if (first) owed = null; }
         // A group that runs on is named again only in a row that would otherwise name nothing.
         const runsOn = first && b !== g.books[0] && !owed;
         if (runsOn) row.later = g.name;
         if (first && !runsOn && g.name) owed = g.name;
-        const call = (at) => { row.names.push({ x: at, name: owed }); named = at + measure(owed, 15 * u) + 14 * u; owed = null; };
+        const call = (at) => { row.names.push({ x: at, name: owed }); named = at + nameWide(owed) + 14 * u; owed = null; };
         if (first && owed && x > named) call(x);
         if (first) row.runs.push({ x });
         first = false;
         row.books.push({ id: b.id, x, w, h, px, lines, face });
         x += w; row.end = row.runs.at(-1).end = x;
-        if (owed && x > named + measure(owed, 15 * u)) call(named); // the name before it was in the way: a little further on
+        if (owed && x > named + nameWide(owed)) call(named); // the name before it was in the way: a little further on
       }
     }
     for (const r of rows) { if (r.later && !r.names.length) r.names.push({ x: 0, name: r.later }); delete r.later; }
