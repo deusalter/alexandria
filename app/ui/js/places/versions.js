@@ -3,6 +3,7 @@
    goes to the archive's trash. */
 import { A, agentName, api, known, refresh } from '../archive.js';
 import { inside, none, same, when } from '../beside.js';
+import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
@@ -92,13 +93,27 @@ export function mount(main, route, ctx) {
       h('div', { class: 'tw scroller' }, h('div', { class: 'tw-text' }, box)));
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0);
   }
+  /** One of the two was written elsewhere, or settled there. The page follows while you have taken nothing and written nothing. */
+  const yours = () => busy || gone || !!back || picks.some(p => p && (p.mine || p.theirs)) || !!page.querySelector('.tw-hand') || !(getSelection()?.isCollapsed ?? true);
+  async function follow() {
+    if (!c || yours()) return;
+    let now = null;
+    try { now = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; } catch (e) { if (e.status !== 404) return; }
+    if (yours() || (now && JSON.stringify(now.rev) === JSON.stringify(c.rev))) return;
+    const top = page.querySelector('.tw')?.scrollTop || 0, all = () => [...page.querySelectorAll('button, .tw')], had = all().indexOf(document.activeElement);
+    await read();
+    if (gone) return;
+    if (page.querySelector('.tw')) page.querySelector('.tw').scrollTop = top;
+    if (had >= 0) (all()[had] || page.querySelector('a, button'))?.focus({ preventScroll: true });
+  }
+  const stops = [on('sync', follow), on('notes:elsewhere', follow), on('archive:changed', follow)];
   async function read() {
     try { c = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; }
     catch (e) {
       if (gone) return;
       back = null;
       page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, e.status === 404 ? 'There is one version now' : 'It could not be read'),
-        e.status === 404 ? h('a', { class: 'mbt main big', href: '#human-memory' }, 'Notes') : press('Try again', read, 'main big')));
+        e.status === 404 ? h('a', { class: 'mbt main big', href: home() }, c ? 'Open the page' : 'Notes') : press('Try again', read, 'main big')));
       return false;
     }
     if (gone) return false;
@@ -110,5 +125,5 @@ export function mount(main, route, ctx) {
   }
   read();
   ctx.onKey(['Escape'], () => (back ? back() : ctx.back()));
-  return { focus: () => page.querySelector('button, a')?.focus(), destroy: () => { gone = true; } };
+  return { focus: () => page.querySelector('button, a')?.focus(), destroy: () => { gone = true; stops.forEach(stop => stop()); } };
 }

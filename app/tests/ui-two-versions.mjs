@@ -144,6 +144,20 @@ try {
     const kept = fs.readFileSync(path.join(notes, work + '.jsonl'), 'utf8');
     must(kept.includes('the masts') && kept.includes('the men'), kept);
   });
+  await runner.check('a second version that comes while the page is open is said at once, and so is its going', async () => {
+    await goTo(note('One')); await page.waitForSelector('.ns .sheet'); must(!(await page.locator('#two').count()), 'a tab before there are two');
+    fs.writeFileSync(file(`One.${COPY}.md`), 'Somebody else did.\n'); await page.waitForSelector('a#two');
+    fs.unlinkSync(file(`One.${COPY}.md`)); await page.waitForSelector('a#two', { state: 'detached' });
+  });
+  await runner.check('both versions follow what is written elsewhere, but not while you have taken something', async () => {
+    two('Live'); await open('Live');
+    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Six')); await page.waitForFunction(() => /Six feet/.test(document.querySelector('.tw-text').textContent));
+    await page.locator('.tw-side').first().click();
+    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Five')); await page.waitForTimeout(1000);
+    must(/Six feet/.test(await page.textContent('.tw-text')) && (await page.locator('.tw-side[aria-pressed=true]').count()) === 1, 'what you took is gone');
+    await page.locator('.tw-side').first().click();
+    fs.unlinkSync(file(`Live.${COPY}.md`)); await page.getByRole('link', { name: 'Open the page' }).press('Enter'); await at('Live');
+  });
   await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
 } catch (e) {
   await runner.check('the page could be driven', () => { throw e; });

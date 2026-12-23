@@ -72,6 +72,9 @@ function tellNotes(paths) {
   if (!paths) notes = null; else if (notes) for (const p of paths) notes.add(p);
   telling ||= setTimeout(() => { const paths = notes; telling = null; notes = new Set(); emit('notes:elsewhere', { paths }); }, GATHER);
 }
+/** A second version of a page came, or went. */
+let differs = null;
+const tellSync = () => { differs ||= setTimeout(() => { differs = null; emit('sync'); }, GATHER); };
 const soon = () => { if (!timer) timer = setTimeout(read, GATHER); };
 
 let heard = null;  // the last change told of: which run of the server, and its number there
@@ -91,7 +94,7 @@ export async function listen() {
   told('ready', (r, id) => {
     pause = 1000; reached = true;
     if (heard === null) heard = id;
-    if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); tellNotes(null); }
+    if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); tellNotes(null); tellSync(); }
     revision = r.revision;
   });
   told('change', (c, id) => {
@@ -99,8 +102,9 @@ export async function listen() {
     if (c.clientId === WINDOW) return;
     const free = c.changes.filter(x => x.kind === 'note-doc' && x.relPath);
     if (free.length) tellNotes(free.map(x => x.relPath));
+    if (c.changes.some(x => x.kind === 'sync')) tellSync();
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });
-  told('reset', (r, id) => { heard = id; all = true; soon(); tellNotes(null); });
+  told('reset', (r, id) => { heard = id; all = true; soon(); tellNotes(null); tellSync(); });
 }
