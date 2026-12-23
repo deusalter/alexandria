@@ -13,7 +13,7 @@ const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const own = new AsyncLocalStorage();
 function makeRunner() {
   const runner = createRunner();
-  return { ...runner, check: (name, fn) => runner.check(name, async () => { const mine = []; try { await own.run(mine, fn); } finally { for (const c of mine) await c.close(); } }) };
+  return { ...runner, check: (name, fn) => runner.check(name, async () => { const mine = []; try { await own.run(mine, fn); } finally { await Promise.allSettled(mine.map((c) => c.close())); } }) };
 }
 
 // `beside` is another of these whose browser and count of failures are shared; only the first is finished.
