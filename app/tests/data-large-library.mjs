@@ -68,9 +68,9 @@ async function open({ beforeSweep = null } = {}) {
 function slowly(idx) {
   const seen = { books: 0, hold: 25 };
   const sweep = idx._sweepBook.bind(idx);
-  idx._sweepBook = async (dirName) => {
+  idx._sweepBook = async (dirName, found) => {
     await new Promise((r) => setTimeout(r, seen.hold));
-    await sweep(dirName);
+    await sweep(dirName, found);
     seen.books += 1;
   };
   return seen;
@@ -114,6 +114,43 @@ try {
       await until('the new note', () => changes.some((c) => JSON.stringify(c).includes('Harbour')));
       assert.ok(idx.getTextById(chapterId(4, 2)), 'The other chapters of that book stay');
       assert.ok(changes.some((c) => c.id === chapterId(3, 2)), 'The window hears of the rewritten chapter');
+    } finally {
+      idx.close();
+    }
+  });
+
+  await check('Many changed books: the marks are matched once, and the window hears of the books together', async () => {
+    await fs.mkdir(path.join(archive, 'notes'), { recursive: true });
+    for (const b of [1, 2]) {
+      const lines = [1, 2, 3].map((n) => JSON.stringify({ id: `m-${b}-${n}`, date: '2025-03-01', kind: 'note', target: `${chapterId(b, CHAPTERS + 1)}:1`, quote: 'Plain', start: 0, end: 5, note: `Kestrel ${n}` }));
+      await fs.writeFile(path.join(archive, 'notes', `${book(b)}.jsonl`), `${lines.join('\n')}\n`);
+    }
+    const marks = (idx) => idx.db.prepare('SELECT text_id FROM annotations').all();
+    const before = await open();
+    try {
+      await until('the marks', () => marks(before).length === 6);
+      assert.ok(marks(before).every((m) => m.text_id === null), 'Their chapter is not there yet');
+    } finally {
+      before.close();
+    }
+
+    for (let b = 1; b <= BOOKS; b++) await writeChapter(b, CHAPTERS + 1, 'Plain words that came while it was closed.');
+    let matched = 0;
+    const heard = [];
+    const watchMarks = (i) => { const match = i._reconcileAnnotationsIfNeeded.bind(i); i._reconcileAnnotationsIfNeeded = () => { matched += 1; match(); }; };
+    let seen;
+    let idx = await open({ beforeSweep: (i) => { watchMarks(i); seen = slowly(i); i.on('change', (c) => { if (c.changes.some((x) => x.kind === 'work' || x.kind === 'text')) heard.push(c); }); } });
+    try {
+      // Closed before the end: the books looked at are up to date, their marks not yet.
+      await until('some of the books', () => seen.books >= 4);
+      idx.close();
+      assert.equal(matched, 0, 'Not after every book');
+      idx = await open({ beforeSweep: (i) => { watchMarks(i); seen = slowly(i); seen.hold = 0; i.on('change', (c) => { if (c.changes.some((x) => x.kind === 'work' || x.kind === 'text')) heard.push(c); }); } });
+      await until('the marks to follow their books', () => marks(idx).every((m) => m.text_id !== null));
+      await until('the sweep to end', () => !idx._warmReconciling);
+      assert.equal(matched, 1, `The marks were matched ${matched} times`);
+      assert.ok(heard.length >= 1 && heard.length <= 2, `The window heard of ${BOOKS} books ${heard.length} times`);
+      assert.equal(marks(idx).length, 6);
     } finally {
       idx.close();
     }
