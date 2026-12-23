@@ -8,6 +8,7 @@ import { iso } from './daybook.js';
 import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
+import { daysHref } from '../edge.js';
 import { openMenu } from '../menu.js';
 import { renderEmbed } from './embed.js';
 import { pages } from './pdf.js';
@@ -139,9 +140,11 @@ export async function note(P, at) {
     spellcheck: 'true',
   });
   title.value = untitled ? '' : stem(P.path);
+  const heading = h('h1', { class: 'sr-only' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
+    heading.textContent = title.value.trim() || 'Untitled';
   };
   const body = sheet({
     text: n.content,
@@ -255,6 +258,7 @@ export async function note(P, at) {
         if (e.status !== 409) throw e;
         toast('There is already a note called ' + name + '.');
         title.value = '';
+        fit();
         return post('');
       });
     } catch (e) {
@@ -335,6 +339,7 @@ export async function note(P, at) {
       body.start();
     } else if (e.key === 'Escape') {
       title.value = P.path ? stem(P.path) : '';
+      fit();
       title.blur();
     }
   });
@@ -345,6 +350,7 @@ export async function note(P, at) {
     h(
       'header',
       { class: 'ns-head' },
+      heading,
       title,
       h(
         'button',
@@ -358,6 +364,7 @@ export async function note(P, at) {
                 label: 'Move',
                 act: () => P.save().then(() => P.path && startMoving(P.path)),
               },
+              ...(P.path ? [{ label: 'Earlier days', act: () => P.save().then(() => go(daysHref('memory/notes/' + P.path))) }] : []),
               {
                 label: 'Move to the trash',
                 act: () => P.save().then(() => (P.path ? throwAway(P.path, toFolder(P.folder)) : go(toFolder(P.folder)))),

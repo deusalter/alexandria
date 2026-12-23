@@ -46,6 +46,7 @@ const CHAPTER_TX_SLICE = 6;
 const MAX_SYNC_SLICE_MS = 12;
 const ASYNC_BLOCK_READ_BATCH = 16;
 const COLD_HEADSTART_MS = 35;
+const SWEEP_TELLS_EVERY_MS = 2000;
 const WATCH_DEBOUNCE_MS = 50;
 
 function yieldEventLoop() {
@@ -423,8 +424,9 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
   const extraMeta = {};
   for (const key of [
     'cover', 'binding', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
+    'sourceUrl', 'siteName', 'published', 'fetchedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
-    'hasTextLayer', 'pageSizes',
+    'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress',
   ]) {
     if (meta[key] !== undefined) extraMeta[key] = meta[key];
   }
@@ -1195,6 +1197,14 @@ export class ArchiveIndex extends EventEmitter {
     return !fs.existsSync(targetPath);
   }
 
+  // A broken index is set aside, not deleted; the archive check removes the copy once the new index is whole.
+  _setDbAside(targetPath = this.dbPath) {
+    for (const suffix of ['', '-wal', '-shm']) {
+      try { fs.renameSync(targetPath + suffix, `${targetPath}${suffix}.aside`); } catch {}
+    }
+    return !fs.existsSync(targetPath);
+  }
+
   _cleanupStaleIndexFiles(activePath) {
     try {
       const activeBase = path.basename(activePath || '');
@@ -1220,8 +1230,8 @@ export class ArchiveIndex extends EventEmitter {
       this._stmts = null;
     }
     this._hasSyncedOnce = false;
-    const removed = this._removeDbFiles(this.dbPath);
-    if (!removed && !this.inMemory) {
+    const aside = this._setDbAside(this.dbPath);
+    if (!aside && !this.inMemory) {
       this.dbPath = this._uniqueSiblingDbPath();
     }
     this.open();
@@ -1306,7 +1316,7 @@ export class ArchiveIndex extends EventEmitter {
         return null;
       } catch (err) {
         if (isCorruptDbError(err)) {
-          if (this._removeDbFiles(candidatePath)) {
+          if (this._setDbAside(candidatePath)) {
             try {
               const res = initDb(candidatePath);
               if (res.db) return { db: res.db, path: candidatePath };
@@ -1369,6 +1379,10 @@ export class ArchiveIndex extends EventEmitter {
       getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
       setMeta: db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)'),
       allFiles: db.prepare('SELECT rel_path, kind, entity_id, mtime_ms, size FROM files'),
+      fileByPath: db.prepare('SELECT mtime_ms, size FROM files WHERE rel_path = ?'),
+      filesOfBook: db.prepare(
+        'SELECT rel_path, kind, entity_id, mtime_ms, size FROM files WHERE rel_path >= ? AND rel_path < ?'
+      ),
       upsertFile: db.prepare(
         'INSERT OR REPLACE INTO files (rel_path, kind, entity_id, mtime_ms, size) VALUES (?, ?, ?, ?, ?)'
       ),
@@ -1426,7 +1440,10 @@ export class ArchiveIndex extends EventEmitter {
       ),
 
       countAnnotations: db.prepare('SELECT COUNT(*) AS c FROM annotations'),
-      allAnnotationsRaw: db.prepare('SELECT file_name, seq, file_work_id, raw_json FROM annotations'),
+      allAnnotationsRaw: db.prepare(`
+        SELECT a.file_name, a.seq, a.file_work_id, a.raw_json, a.data_json, s.author AS said_author, s.title AS said_title
+        FROM annotations a LEFT JOIN search_docs s ON s.ref_key = 'note-row:' || a.file_name || ':' || a.seq
+      `),
       deleteAnnotationsByFile: db.prepare('DELETE FROM annotations WHERE file_name = ?'),
       selectAnnotationsByFile: db.prepare('SELECT seq, id FROM annotations WHERE file_name = ?'),
       upsertAnnotation: db.prepare(`
@@ -1796,7 +1813,7 @@ export class ArchiveIndex extends EventEmitter {
         for (let i = 0; i < diskBookDirs.length; i++) {
           if (this.closed || !this.db) return;
           const dirName = diskBookDirs[i];
-          const prep = await this._prepareBookChanges(dirName, existingFiles);
+          const prep = await this._prepareBookChanges(dirName, this._rowsOfBook(dirName));
           if (this.closed || !this.db) return;
           if (prep.hasChanges) {
             const applied = await this._applyPreparedBookSliced(prep);
@@ -2148,7 +2165,7 @@ export class ArchiveIndex extends EventEmitter {
         this._warmBgTimer = null;
         if (this.closed) return;
         this._warmReconciling = true;
-        this.sync({ force: true })
+        this._sweepQuietly()
           .catch((err) => {
             if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
           })
@@ -2196,6 +2213,74 @@ export class ArchiveIndex extends EventEmitter {
       }),
     ]);
     return { warm: false, indexing: this.getIndexingState(), revision: this.getRevision() };
+  }
+
+  /**
+   * The quiet sweep after a warm start: everything on disk compared with the index, each book in its
+   * own place in the queue. Whatever is asked for or saved meanwhile goes in between, instead of
+   * waiting until thousands of chapter files have been looked at.
+   */
+  async _sweepQuietly() {
+    const onDisk = (await safeReadDir(path.join(this.archiveDir, 'books')))
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+    if (this.closed || !this.db) return;
+    const indexed = this.db.prepare('SELECT dir_name FROM works').all().map((r) => r.dir_name);
+    const inQueue = async (work) => {
+      const task = this._syncQueue.then(work);
+      this._syncQueue = task.catch(() => {});
+      return task;
+    };
+    const found = { changes: [], filesScanned: 0, filesUpdated: 0, filesRemoved: 0, since: performance.now() };
+    try {
+      for (const dirName of new Set([...onDisk, ...indexed])) {
+        await inQueue(() => this._sweepBook(dirName, found));
+        if (this.closed) return;
+        if (performance.now() - found.since > SWEEP_TELLS_EVERY_MS) this._tellOfSweep(found);
+        await yieldEventLoop();
+      }
+      // The marks are matched with their books once, after the last book, also when an earlier sweep was cut short.
+      await inQueue(() => {
+        if (!this.closed && this.db && this.getMeta('marks_due')) this._reconcileAnnotationsIfNeeded();
+      });
+      this._tellOfSweep(found);
+    } catch (err) {
+      if (this.closed) return;
+      if (isCorruptDbError(err)) {
+        await this.sync({ force: true });
+        return;
+      }
+      throw err;
+    }
+    await this.sync({ dirtyPaths: new Set(['notes', 'manuscripts', 'memory', 'summons', 'state.json']) });
+  }
+
+  async _sweepBook(dirName, found) {
+    if (this.closed || !this.db) return;
+    const { scanned, updated, removed, changes } = await this._syncSingleBook(dirName, this._rowsOfBook(dirName));
+    if (this.closed || !this.db || (changes.length === 0 && updated === 0 && removed === 0)) return;
+    if (!this.getMeta('marks_due')) this.setMeta('marks_due', '1');
+    found.changes.push(...changes);
+    found.filesScanned += scanned;
+    found.filesUpdated += updated;
+    found.filesRemoved += removed;
+  }
+
+  /** Many books may have changed at once: the window hears of them together, now and then, not of each. */
+  _tellOfSweep(found) {
+    const { since, ...told } = found;
+    const now = performance.now();
+    if (told.changes.length === 0 && told.filesUpdated === 0 && told.filesRemoved === 0) return;
+    Object.assign(found, { changes: [], filesScanned: 0, filesUpdated: 0, filesRemoved: 0, since: now });
+    if (this.closed || !this.db) return;
+    this.emit('change', { changed: true, revision: this._bumpRevision(), ...told, ms: Math.round((now - since) * 100) / 100 });
+  }
+
+  _rowsOfBook(dirName) {
+    if (this.closed || !this.db) return new Map();
+    // '0' is the character after '/', so this is every file of the book and of no other.
+    const rows = this._stmts.filesOfBook.all(`books/${dirName}/`, `books/${dirName}0`);
+    return new Map(rows.map((row) => [row.rel_path, row]));
   }
 
   getRevision() {
@@ -2597,7 +2682,7 @@ export class ArchiveIndex extends EventEmitter {
         }
       } else if (parts[0] === 'summons') {
         if (parts.length === 1) { scanAllSummons = true; }
-        else if (parts.length === 2 && parts[1].toLowerCase().endsWith('.json')) {
+        else if (parts.length === 2 && !parts[1].startsWith('.') && parts[1].toLowerCase().endsWith('.json')) {
           touchedSummonFiles.add(parts[1]);
         }
       } else if (rel === 'state.json') {
@@ -2677,7 +2762,7 @@ export class ArchiveIndex extends EventEmitter {
       const onlyFiles = !touchedBookDirs.has(dirName) && !touchedBookMetaDirs.has(dirName)
         ? touchedBookTextFiles.get(dirName)
         : null;
-      const stats = await this._syncSingleBook(dirName, existingFiles, {
+      const stats = await this._syncSingleBook(dirName, this._rowsOfBook(dirName), {
         onlyTextFiles: onlyFiles,
         forceMeta: touchedBookMetaDirs.has(dirName),
       });
@@ -2877,7 +2962,7 @@ export class ArchiveIndex extends EventEmitter {
   async _syncAllSummonsDir(existingFiles) {
     const summonsBase = path.join(this.archiveDir, 'summons');
     const diskSummonFiles = (await safeReadDir(summonsBase))
-      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .filter((d) => d.isFile() && !d.name.startsWith('.') && d.name.toLowerCase().endsWith('.json'))
       .map((d) => d.name)
       .sort(naturalSort);
     const diskSummonSet = new Set(diskSummonFiles);
@@ -2920,14 +3005,16 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     const diskBookSet = new Set(diskBookDirs);
 
-    const indexedBookDirs = new Set();
+    const rowsByBook = new Map();
     for (const [rel, row] of existingFiles) {
       if (row.kind === 'book_meta' || row.kind === 'book_text') {
         const parts = rel.split('/');
-        if (parts.length >= 2) indexedBookDirs.add(parts[1]);
+        if (parts.length < 2) continue;
+        if (!rowsByBook.has(parts[1])) rowsByBook.set(parts[1], new Map());
+        rowsByBook.get(parts[1]).set(rel, row);
       }
     }
-    const removedBookDirs = [...indexedBookDirs].filter((d) => !diskBookSet.has(d));
+    const removedBookDirs = [...rowsByBook.keys()].filter((d) => !diskBookSet.has(d));
     if (removedBookDirs.length > 0) {
       booksMutated = true;
       this._runTx(() => {
@@ -2942,7 +3029,7 @@ export class ArchiveIndex extends EventEmitter {
     for (let i = 0; i < diskBookDirs.length; i++) {
       if (this.closed || !this.db) return this._emptySyncResult(t0);
       const dirName = diskBookDirs[i];
-      const prep = await this._prepareBookChanges(dirName, existingFiles);
+      const prep = await this._prepareBookChanges(dirName, rowsByBook.get(dirName) || new Map());
       if (this.closed || !this.db) return this._emptySyncResult(t0);
       filesScanned += prep.scanned;
       if (prep.hasChanges) {
@@ -3068,7 +3155,7 @@ export class ArchiveIndex extends EventEmitter {
     // 6. Summons
     const summonsBase = path.join(this.archiveDir, 'summons');
     const diskSummonFiles = (await safeReadDir(summonsBase))
-      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .filter((d) => d.isFile() && !d.name.startsWith('.') && d.name.toLowerCase().endsWith('.json'))
       .map((d) => d.name)
       .sort(naturalSort);
     const diskSummonSet = new Set(diskSummonFiles);
@@ -3687,6 +3774,7 @@ export class ArchiveIndex extends EventEmitter {
       note,
       motifs: Array.isArray(a.motifs) ? a.motifs : [],
       links: Array.isArray(a.links) ? a.links : [],
+      ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
     };
     norm.rev = annotationRevision(norm, fileWorkId);
     return {
@@ -3697,15 +3785,23 @@ export class ArchiveIndex extends EventEmitter {
 
   _reconcileAnnotationsIfNeeded() {
     const countRow = this._stmts.countAnnotations.get();
-    if (!countRow || Number(countRow.c) === 0) return;
+    const nfc = (text) => sqlStr(text).normalize('NFC');
 
     this._runTx(() => {
+      if (this.getMeta('marks_due')) this.setMeta('marks_due', '');
+      if (!countRow || Number(countRow.c) === 0) return;
       const rows = this._stmts.allAnnotationsRaw.all();
       for (const r of rows) {
         let parsed;
         try { parsed = JSON.parse(r.raw_json); } catch { continue; }
         if (!parsed || typeof parsed !== 'object') continue;
         const { hasExplicitId, norm } = this._resolveAnnotationRow(parsed, r.file_work_id);
+        const data = JSON.stringify(norm);
+        const wRow = this._stmts.getWorkById.get(norm.workId);
+        const author = wRow ? sqlStr(wRow.author) : '';
+        const title = wRow ? sqlStr(wRow.short) : sqlStr(norm.workId);
+        // Most marks belong to books that did not change: what already stands there is not written again.
+        if (data === r.data_json && nfc(author) === r.said_author && nfc(title) === r.said_title) continue;
         this._stmts.upsertAnnotation.run(
           sqlStr(r.file_name),
           sqlInt(r.seq),
@@ -3721,9 +3817,8 @@ export class ArchiveIndex extends EventEmitter {
           sqlStr(norm.quote),
           sqlStr(norm.note),
           r.raw_json,
-          JSON.stringify(norm)
+          data
         );
-        const wRow = this._stmts.getWorkById.get(norm.workId);
         const content = [norm.note, norm.quote].filter(Boolean).join('\n\n');
         this._stmts.upsertSearch.run(
           `note-row:${r.file_name}:${r.seq}`,
@@ -3732,8 +3827,8 @@ export class ArchiveIndex extends EventEmitter {
           sqlStr(norm.workId),
           sqlNullableStr(norm.textId),
           sqlStr(norm.target),
-          wRow ? sqlStr(wRow.author) : '',
-          wRow ? sqlStr(wRow.short) : sqlStr(norm.workId),
+          author,
+          title,
           sqlStr(norm.kind),
           sqlStr(norm.date),
           sqlStr(content)
@@ -5411,8 +5506,9 @@ export class ArchiveIndex extends EventEmitter {
     if (this.watching || this.closed) return;
     if (!fs.existsSync(this.archiveDir)) return;
 
-    const onFsEvent = (_eventType, filename) => {
+    const onFsEvent = (eventType, filename) => {
       if (this.closed) return;
+      if (filename && eventType === 'change' && this._wasOnlyOpened(toPosixRel(String(filename)))) return;
       invalidateSyncCache(this.archiveDir);
       if (!filename) {
         if (this._coldIndexing.active) {
@@ -5487,8 +5583,9 @@ export class ArchiveIndex extends EventEmitter {
         const target = sub ? path.join(this.archiveDir, sub) : this.archiveDir;
         if (!fs.existsSync(target)) continue;
         try {
-          const w = fs.watch(target, { persistent: false }, (_ev, fn) => {
+          const w = fs.watch(target, { persistent: false }, (eventType, fn) => {
             if (this.closed) return;
+            if (fn && eventType === 'change' && this._wasOnlyOpened(toPosixRel(sub ? `${sub}/${fn}` : String(fn)))) return;
             if (!fn) {
               if (this._coldIndexing.active) {
                 if (sub === 'books') return;
@@ -5509,6 +5606,22 @@ export class ArchiveIndex extends EventEmitter {
         } catch {}
       }
       this.watching = this._watchers.length > 0;
+    }
+  }
+
+  /**
+   * Windows reports a file or a folder as changed when it was only opened, because the time of its last
+   * use moves. If the index already holds the file as it is on disk, there is nothing to look at; what
+   * really happens inside a folder is reported under its own name.
+   */
+  _wasOnlyOpened(rel) {
+    if (!this.db || rel.startsWith(`${INDEX_DIR_NAME}/`)) return false;
+    try {
+      const stat = fs.statSync(path.join(this.archiveDir, ...rel.split('/')));
+      if (stat.isDirectory()) return process.platform === 'win32';
+      return isSameStat(stat, this._stmts.fileByPath.get(rel)) && !detectCloudPlaceholder(rel, stat);
+    } catch {
+      return false;
     }
   }
 

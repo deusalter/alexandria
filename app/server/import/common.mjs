@@ -1443,6 +1443,14 @@ export async function writeImportedWork(archiveDir, {
       await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {});
     }
 
+    // Auto-place any waiting highlights that belong to this book.
+    try {
+      const { reconcileWaitingHighlights } = await import('./highlights.mjs');
+      await reconcileWaitingHighlights(archiveDir, { workId: finalMeta.id });
+    } catch {
+      // Never fail a book import because of waiting-highlight reconciliation
+    }
+
     return { work: finalMeta, texts: builtTexts.map((t) => t.data.id) };
   } catch (err) {
     await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
@@ -1900,6 +1908,7 @@ export async function finalizeDocumentWork(archiveDir, {
   rights = 'personal copy',
   cover = null,
   assets = [],
+  extraMeta = null,
   sections = [],
   options = {},
 }) {
@@ -2262,6 +2271,7 @@ export async function finalizeDocumentWork(archiveDir, {
     startTextId,
     toc: tocTree,
     textIds,
+    ...(extraMeta && typeof extraMeta === 'object' ? extraMeta : {}),
   };
 
   return writeImportedWork(archiveDir, {

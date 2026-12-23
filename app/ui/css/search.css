@@ -4,6 +4,7 @@
 #finder[hidden] { display: none; }
 .fi-field { display: flex; align-items: center; gap: var(--s-4); margin: 0 var(--edge); border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
 .fi-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0 !important; box-shadow: none !important; background: none; color: inherit; caret-color: var(--accent); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); }
+.fi-field:has(input:focus-visible) { border-bottom-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
 .fi-field .word[hidden] { display: none; }
 .fi-field input::placeholder { color: var(--ground-soft); opacity: 1; }
 .fi-chips { margin: 0 var(--edge); font-size: var(--t-3); line-height: var(--l-3); } .fi-chips > * { padding-top: var(--s-3); flex-wrap: wrap; }
