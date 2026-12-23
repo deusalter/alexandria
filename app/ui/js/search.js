@@ -263,6 +263,18 @@ function asKept(a, read) {
   const words = from < 0 ? paras(a.quote).map(q => p(paint(text(q)))) : [p(text(here.slice(0, from)), paint(text(a.quote)), text(here.slice(to))), ...read.slice(at + 1, at + 8).map(b => p(text(b.text)))];
   return [...paras(a.note).map(n => h('p', { class: 'fi-text mk-you fi-beside' }, text(n))), ...words];
 }
+/* The other places in the chapter that say it, in their order. Each opens there. */
+const foldedOf = new WeakMap(), inFold = b => foldedOf.get(b) ?? (foldedOf.set(b, fold(b.text)), foldedOf.get(b));
+const FEW = 40; // as many are drawn at once, and more when you come near the last
+function places(read, chapter) {
+  const all = read.filter(b => holds(inFold(b), terms)), telling = terms.filter(t => !COMMON.has(t.s));
+  return (all.length ? all : read.filter(b => telling.some(t => seek(inFold(b), t) >= 0))).map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
+}
+function listOf(some) {
+  const el = h('div', { class: 'fi-places' });
+  el.more = () => { const n = el.children.length; el.append(...some.slice(n, n + FEW).map((x, i) => h('button', { type: 'button', class: 'fi-place', tabindex: n + i ? '-1' : null, onclick: () => open(x) }, h('span', { ...runs(x.b.text) }, text(x.b.text, 320))))); };
+  el.more(); return el;
+}
 /** The chosen one, in its place. */
 function show(x) {
   see.replaceChildren(); see.scrollTop = 0;
@@ -275,12 +287,16 @@ function show(x) {
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), h('h2', { class: 'fi-title' + (x.agent ? ' voice' : ''), 'data-agent': x.agent || null }, x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.act || 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
   if (x.kept) return see.append(header(), ...asKept(x.kept, read));
-  const around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
+  let around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
+  const others = around && x.block ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
+  if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += b.text.length; return fits; }); } // room for them
+  const besides = others.filter(p => !around.includes(p.b));
   const first = x.piece ? firstWords(x.piece) : begins && read && (read.find(b => b.text.length > 160) || read[0])?.text; // its first long paragraph
   const words = around ? around.map(b => b.text) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
   see.append(...[header(),
     x.drawn, ...(x.drawn ? [] : words).map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
-    first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null].filter(Boolean));
+    first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
+    besides.length ? listOf(besides) : null].filter(Boolean));
 }
 function open(x) {
   if (!x) return;
@@ -313,6 +329,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
     if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
     else look();
   });
+  see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); });
   list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
   let rest = 0;
@@ -324,8 +341,12 @@ export const searching = () => !host.hidden;
 
 host.addEventListener('keydown', e => {
   if (e.key.length > 1 && e.key !== 'Escape') upToDate();
-  const inField = e.target === field, page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
+  const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
   if (e.key === 'Escape') searchFor(false);
+  else if (by && place) {
+    const box = place.parentNode, at = [...box.children].indexOf(place) + by; if (at >= box.children.length - 1) box.more();
+    const to = box.children[Math.max(0, Math.min(box.children.length - 1, at))]; place.tabIndex = -1; to.tabIndex = 0; to.focus();
+  }
   else if (by && !e.target.closest('.choice')) { chosen = Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(); }
   else if (e.key === 'Enter' && inField) { if (rows.length) open(rows[chosen]); else wanted = asked.get(typed) === null; }
   else if (e.key === 'Tab') { // it goes round inside

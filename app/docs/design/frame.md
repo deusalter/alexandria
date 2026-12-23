@@ -129,7 +129,7 @@ Everything that can be done from anywhere is one entry in `commands.js`: an id, 
 
 ## Search
 
-One field over the whole window. It finds things by name and by the words in them, goes to places and runs commands. The hits stand at the left in groups, the chosen one at the right in its place, and Enter opens exactly that.
+One field over the whole window. It finds things by name and by the words in them, goes to places and runs commands. The hits stand at the left in groups, the chosen one at the right in its place, and Enter opens exactly that. Under a passage of a book stand the other places in its chapter that say it, and each opens there.
 
 - A new kind of thing is one line in `gather()`: its group, name, where it leads, its text. Whose words they are is always said.
 - Names come before words. A hit is one line and says where it is from. Every hit can be reached, however many.

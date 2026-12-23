@@ -87,6 +87,19 @@ try {
     await type('anchorage'); await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.page.reader .blk'); ok(await page.locator('#finder').isHidden(), 'it stays open');
     await waitForCondition(() => page.evaluate(() => { const b = [...document.querySelectorAll('.page.reader .blk')].find((x) => /anchorage/.test(x.textContent.replaceAll('\u00AD', ''))), r = b && b.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; }), 'the paragraph is not in view');
   });
+  await runner.check('under a passage stand the other places in its chapter that say it, all of them, and each opens there', async () => {
+    const shown = async () => { await page.waitForSelector('.fi-places'); return page.locator('.fi-see .fi-text, .fi-place').evaluateAll((all) => all.map((p) => Number(/^Paragraph (\d+)/.exec(p.textContent)?.[1] ?? -1))); };
+    await type('"says nothing more"'); const some = await shown(), before = await page.locator('.fi-see .fi-text').count(); ok(some.length > 20 && some.length < 60 && before > 1 && before < 8, `${before} and ${some.length} of them`);
+    ok(some.every((n, i) => n === some[0] + i), 'they are not in their order: ' + some.join(' ')); ok(await page.locator('.fi-place').first().locator('mark').innerText() === 'says nothing more', 'what was found is not marked');
+    await page.locator('.fi-go .primary').focus(); await page.keyboard.press('Tab'); const at = () => page.evaluate(() => Number(/^Paragraph (\d+)/.exec(document.activeElement.textContent)?.[1] ?? -1)); ok(await at() === before, 'Tab does not lead there: ' + await at());
+    for (let i = 0; i < 60; i++) await page.keyboard.press('ArrowDown'); ok(await at() === before + 60, 'the arrows end at ' + await at()); await page.keyboard.press('ArrowUp'); ok(await page.locator('#finder [aria-selected=true]').getAttribute('data-i') === '0', 'the list went along');
+    await waitForCondition(async () => { await page.locator('.fi-see').evaluate((el) => { el.scrollTop = el.scrollHeight; }); return (await shown()).at(-1) === 149; }, 'the last place is not reached');
+    await page.keyboard.press('Tab'); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'Tab does not go round'); await page.keyboard.press('Shift+Tab'); ok(await at() === before + 59, 'the way back is lost');
+    await page.keyboard.press('Enter'); await page.waitForSelector('.page.reader .blk'); ok(await page.locator('#finder').isHidden(), 'it stays open');
+    await waitForCondition(() => page.evaluate((n) => { const b = [...document.querySelectorAll('.page.reader .blk')].find((x) => x.textContent.replaceAll('\u00AD', '').startsWith(`Paragraph ${n} `)), r = b && b.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; }, before + 59), 'the paragraph is not in view');
+    await type('anchorage'); ok(await page.locator('.fi-places').count() === 0, 'a word that stands in one place has others');
+    await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.getElementById('finder').hidden);
+  });
   await runner.check('it says what you last asked, so the next hit is one key away; the pointer can open too', async () => {
     await page.keyboard.press('Control+k'); ok(await page.locator('#finder input').inputValue() === 'anchorage', 'forgotten'); await type('morning'); await page.locator('.fi-hit').first().click(); await page.waitForFunction(() => location.hash.startsWith('#human-memory/'));
   });
