@@ -103,6 +103,10 @@ try {
     await page.click('.mind-menu >> text=Murmuration');
     night = await seen();
     must(night.sun < -6, `the sun stands at ${night.sun}`);
+    const slide = await graph().evaluate(
+      () => [...document.querySelectorAll('.cap')].filter(e => getComputedStyle(e).transitionDuration !== '0s').length,
+    );
+    must(!slide, 'without motion the names still slide to their flocks');
     must(night.names.length === 3, `names: ${JSON.stringify(night.names)}`);
     must(
       night.names.every(([, much]) => much >= 3),
