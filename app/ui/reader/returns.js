@@ -17,7 +17,7 @@ export function makeReturns(o) {
   const light = (place, yes) => { if (!lit) return; lit.clear(); if (yes) for (const [a, b] of place.at) { const r = rangeOf(place.el, a, b); if (r) lit.add(r); } };
 
   function item(P, x, place) {
-    const here = x.work.id === book.work.id, c = x.chapter || {}, where = here ? c.title || 'Chapter ' + c.n : c.page || '';
+    const here = x.work.id === book.work.id, c = x.chapter || {}, where = here ? c.title || 'Chapter ' + c.n : String(c.page || '').replace(/^\[(.+)\]$/, '$1');   // as printed, without the brackets some books set about it
     const acts = h('div', { class: 'cf-acts' }, h('button', { type: 'button', onclick: () => letGo(P, it, x) }, 'Let go'));
     const el = h('div', { class: 'cf', role: 'note', 'aria-label': `You marked this in ${x.work.title}`, style: `--cloth:${ctx.A.get(x.work.id)?.spineColor || 'transparent'}` },
       h('a', { class: 'cf-from', href: x.place.route }, 'cf. ', h('cite', null, here ? where : x.work.title), !here && where ? ', ' + where : ''), h('p', { class: 'cf-quote', dir: 'auto' }, x.quote), x.note ? h('p', { class: 'cf-note', dir: 'auto' }, x.note) : '', acts);
