@@ -6,7 +6,7 @@ import { h } from '../reader/set.js';
 import { copied, indexAt, places, section, sectionOf, sections } from './text.js';
 import { setting } from './setting.js';
 
-// o: { place, of(): the state of the page, set: what the page is set with (see setting.js), lang, geo(): its sizes, onPlace(section), onRest() }
+// o: { place, of(): the state of the page, set: what the page is set with (see setting.js), lang, geo(): its sizes, onPlace(section, titled): its title is in sight, onRest() }
 export function makeSecond(o) {
   const page = h('div', { class: 'writing-page second' }); o.place.replaceChildren(page);
   let owed = null, frame = 0, spot = null, over = null, rest = 0;
@@ -18,7 +18,8 @@ export function makeSecond(o) {
   const st = () => view.state, box = view.scrollDOM;
 
   // The page is written first; the pane is right again in the same moment for the eye.
-  function follow(u) { owed = owed ? owed.compose(u.changes) : u.changes; frame ||= requestAnimationFrame(caught); }
+  function follow(u) { owed = owed ? owed.compose(u.changes) : u.changes; frame ||= requestAnimationFrame(drawn); }
+  function drawn() { caught(); tell(); }
   function caught() { cancelAnimationFrame(frame); frame = 0; const c = owed; owed = null; if (c) view.dispatch({ changes: c }); }
 
   // As wide as the page is set, or as there is room for.
@@ -26,7 +27,8 @@ export function makeSecond(o) {
 
   // ---- where it is open ----
   const top = () => { const r = box.getBoundingClientRect(); return view.lineBlockAtHeight(Math.max(0, r.top + r.height * .2 - view.documentTop)).from; };
-  function tell() { const s = section(st(), indexAt(st(), top())); if (s && s.pos !== over) { over = s.pos; o.onPlace(s); } }
+  const titled = (s) => { const c = view.coordsAtPos(s.head, -1), r = box.getBoundingClientRect(); return !!c && c.bottom > r.top + 8 && c.top < r.bottom; };
+  function tell() { const s = section(st(), indexAt(st(), top())); if (!s) return; const seen = titled(s), is = [s.pos, seen, s.title].join(); if (is !== over) { over = is; o.onPlace(s, seen); } }
   box.addEventListener('scroll', () => { clearTimeout(rest); rest = setTimeout(o.onRest, 400); requestAnimationFrame(() => { if (view.dom.isConnected) tell(); }); }, { passive: true });
   function go(pos) {
     caught(); pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body; spot = pos;
