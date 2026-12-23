@@ -85,8 +85,8 @@ const checks = [
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p);
     for (const [name, keys] of [['Contents', 'Alt+c'], ['Find', 'Control+f'], ['Versions', 'Alt+v'], ['Sources', 'Alt+s']]) {
       const panel = `.desk-panel[aria-label="${name}"]`; await p.keyboard.press(keys); await p.waitForFunction((s) => document.querySelector(s + ':not([hidden])')?.contains(document.activeElement), panel); await settle(p);
-      const at = () => p.evaluate((s) => { const x = document.activeElement; if (!document.querySelector(s).contains(x)) return 'outside, on ' + (x.id || x.className || x.tagName); window.seen ||= []; if (!window.seen.includes(x)) window.seen.push(x); return window.seen.indexOf(x); }, panel);
-      for (const press of ['Tab', 'Shift+Tab']) { const been = []; for (let i = 0; i < 14; i++) { await p.keyboard.press(press); been.push(await at()); } equal(been.filter((x) => typeof x === 'string'), [], `${press} in ${name} stays there`); ok(been.some((x, i) => been.indexOf(x) < i), `${press} in ${name} comes round`); }
+      const at = () => p.evaluate((s) => { const x = document.activeElement; if (!document.querySelector(s).contains(x)) return 'outside, on ' + (x.id || x.className || x.tagName); return { on: [x.tagName, x.getAttribute('aria-label') || x.textContent.trim().slice(0, 30), x.type || ''].join(' ') }; }, panel);
+      for (const press of ['Tab', 'Shift+Tab']) { const been = []; let round = false; for (let i = 0; i < 40 && !round; i++) { await p.keyboard.press(press); const x = await at(); equal(typeof x, 'object', `${press} in ${name} stays there, but is ${x}`); round = been.length > 1 && x.on === been[0]; been.push(x.on); } ok(round, `${press} in ${name} comes round: ${been.join(', ')}`); }
       for (let i = 0; i < 3 && await p.locator(panel).isVisible(); i++) await p.keyboard.press('Escape'); ok(await p.locator(panel).isHidden(), `Esc closes ${name}`); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
     }
   }),
