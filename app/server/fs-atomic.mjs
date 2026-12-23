@@ -321,6 +321,13 @@ function leftOut(was, buf) {
   }
   return were;
 }
+/** The app moved files into their places, a backup's perhaps: as good as written, and later than any copy of what stood there. */
+export async function rememberMoved(filePaths) {
+  for (const file of filePaths) {
+    const buf = MARKS_RE.test(path.resolve(file)) ? await fs.readFile(file).catch(() => null) : Buffer.alloc(0);
+    if (buf) await rememberWritten(file, buf);
+  }
+}
 /** The app gave a file it has just written another time. */
 export async function rememberTime(filePath) {
   const was = written.get(path.resolve(filePath));
