@@ -1175,6 +1175,7 @@ export class ArchiveIndex extends EventEmitter {
     this.watching = false;
     this._watchers = [];
     this._watchDirtyPaths = new Set();
+    this._canvases = new Map(); // path -> what it was when it was told of last
     this._watchNeedsFullScan = false;
     this._watchTimer = null;
     this._watchRestartTimer = null;
@@ -2550,6 +2551,7 @@ export class ArchiveIndex extends EventEmitter {
     const touchedMsDirs = new Set();
     const touchedMemPaths = new Set();
     const touchedLinkedNoteRels = new Set();
+    const touchedCanvases = new Set();
     const touchedAgents = new Set();
     const touchedSummonFiles = new Set();
     let scanBooksMeta = false;
@@ -2674,6 +2676,8 @@ export class ArchiveIndex extends EventEmitter {
             const ext = path.posix.extname(rel).toLowerCase();
             if (LINKED_NOTE_EXTS.has(ext)) {
               touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
+            } else if (ext === '.canvas') {
+              touchedCanvases.add(rel);
             } else {
               scanAllLinkedNotes = true;
             }
@@ -2697,6 +2701,16 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     const changes = [...syncChanges];
+    // A canvas is in no table here, but one that is open follows its file. Windows also tells of a file that was only
+    // read: it is told of again only when it is another than the last time.
+    for (const rel of touchedCanvases) {
+      const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
+      if (st?.isDirectory()) { scanAllLinkedNotes = true; continue; }
+      const now = st ? `${st.mtimeMs}:${st.size}` : null;
+      if (this._canvases.get(rel) === now) continue;
+      this._canvases.set(rel, now);
+      changes.push({ kind: 'note-file', action: st ? 'updated' : 'removed', id: '', relPath: rel.slice('memory/notes/'.length) });
+    }
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;

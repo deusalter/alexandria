@@ -2,7 +2,7 @@
    Transcluded notes are read-only and never rewrite their source file. */
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, isNote, stem, toNote } from './folders.js';
+import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
 import { blocksOf, draw } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
@@ -20,7 +20,7 @@ function again() {
 }
 on('notes:changed', again);
 on('archive:changed', again);
-on('elsewhere', ({ changes }) => (!changes || changes.some(c => c.kind === 'note-doc')) && again());
+on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again());
 
 function fetchEmbeddedNote(path) {
   if (!noteCache.has(path)) {

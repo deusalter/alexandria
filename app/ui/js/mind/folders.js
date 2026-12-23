@@ -63,8 +63,10 @@ async function afresh() {
   }
   drawing = false;
 }
+/** A change of a note, or of another file among them (a canvas). */
+export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
 on('elsewhere', ({ changes, own }) => {
-  const notes = changes && changes.filter(c => c.kind === 'note-doc');
+  const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
   const P = openPage;
   if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
