@@ -7,6 +7,7 @@ import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
+import { capitals } from '../script.js';
 import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -81,11 +82,13 @@ function linesOf(w) {
     : joined([w.yearLabel || w.year, chapterCount(w) > 1 ? count(chapterCount(w), 'chapter') : '', w.scanned && !w.machineReading ? 'Pictures only' : '']);
   return { by, of };
 }
+/** Who it is by in parts, each of which is there as a whole or not at all where the strip is narrow: "Dante Alighieri" and ", translated by …". */
+const wholes = by => by.split(/(?=, translated by )/).map(x => h('span', { class: 'lib-who' }, x));
 /** The strip below the shelf: what the book is, and the way in, with one more thing to do under it. */
 export function inHand(w, open, more = null) {
   const said = isManuscript(w) ? w.premise || w.synopsis : w.note, title = w.title || w.id, { by, of } = linesOf(w);
   return [
-    h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, by), h('h2', { class: 'lib-title' }, title), of ? h('p', { class: 'lib-of' }, of) : null),
+    h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), h('h2', { class: 'lib-title', ...capitals(title) }, title), of ? h('p', { class: 'lib-of' }, of) : null),
     said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
     h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'aria-label': openLabel(w) + ' ' + title, onclick: () => open(w.id) }, openLabel(w)), more),
   ];
@@ -165,7 +168,7 @@ export function mount(main, r, app) {
   takeDrops(page);
   if (r.arg === 'waiting') return later(page, import('./waiting.js').then(m => () => m.mountWaiting(page, app)));
   if (r.arg === 'calibre') return later(page, import('./calibre.js').then(m => () => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle })));
-  if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, fitTitle);
+  if (r.arg === 'classics' || everything().every(x => x.guide)) return mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) return mountDetails(page, app, A.get(about));
 
