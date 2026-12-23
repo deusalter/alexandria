@@ -13,6 +13,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
+import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
@@ -326,6 +327,7 @@ export async function startServer({
     throw err;
   }
   attachArchiveEvents(resolvedArchiveDir);
+  const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -350,6 +352,7 @@ export async function startServer({
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+    entryRules.stop();
     closeEventStreams(resolvedArchiveDir);
     closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
@@ -398,6 +401,7 @@ export async function startServer({
           await archiveIndex.stopColdWorker().catch(() => {});
           await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
+          await entryRules.stop();
         } finally {
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);

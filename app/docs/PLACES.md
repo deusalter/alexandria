@@ -75,6 +75,7 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `places/two.js` | Two agents on one question: `#two/<conversation>?claim=<turn>/<claim>`. One on each side, the book between them, where they disagree first. Chosen where you ask (`mind/dialogue.js`), or found again in the margin and by Search. `errands.js` puts what you take into the margin, with the other's objection |
 | `byline.js` | how a book is named in a small place, and whether its author is said beside it |
 | `places/versions.js` | A page two computers wrote on: `#versions/<conflict>`. Both versions as one text that parts where they differ (`two.js`), and the ways to settle it. `versions.js` knows what there is and hangs the tab on the page it is about |
+| `places/all-days.js` | The whole archive on an earlier day: `#days`. The pages that are not as they were, each leading to its own earlier days, and the way back to that day |
 | `places/days.js` | A page on an earlier day: `#days/<file>`. `edge.js` is its edge of days, for any list of versions; `beside.js` draws two texts as one, here and for two versions |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
 | `ui/reader/` | the Reader’s book: its page, margins, marks, contents, search and type. `places/reader.js` gives it the archive and an address |

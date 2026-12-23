@@ -455,6 +455,27 @@ try {
     assert.deepEqual(r.conversation.turns.map((t) => t.status), ['done', 'done', 'stopped', 'done', 'streaming', 'streaming']);
     await again.srv.close();
   });
+
+  await check('a link to what you closed is named to neither, also when the one quoted it, and you see your own words', async () => {
+    const at = await open('closed-name', { harbour: ['A quiet evening.', 'He wrote beside [[Letters]] that the lamp went out by ten.'], letters: [WIND] });
+    await setExclusion(at.dir, 'w-letters', true, { label: 'Letters' });
+    const seen = [];
+    setConversationRunner(async ({ agent, prompt }) => {
+      seen.push(prompt);
+      const evidence = [{ ref: 't-harbour-1:1', quote: 'wrote beside [[…]] that the lamp went out' }];
+      return JSON.stringify({ claims: [isRead(prompt) ? { id: 'c1', say: 'disagree', why: `${agent} finds ten too early.`, evidence } : { text: 'The lamp went out by ten.', evidence }] });
+    });
+    const { id } = await at.ask({ prompt: 'When did the lamp go out?' });
+    await at.until(id);
+    await at.call('POST', `/api/two/${id}/go-on`, { prompt: 'Is that sure of the lamp?' });
+    const c = await at.until(id);
+    assert.equal(seen.length, 8);
+    for (const prompt of seen) assert.ok(prompt.includes('[[…]]') && !prompt.includes('Letters'), prompt);
+    for (const t of c.turns.filter((x) => x.by !== 'you')) {
+      for (const e of [t.claims[0].evidence, t.claims[0].said.evidence]) assert.equal(e[0].quote, 'wrote beside [[Letters]] that the lamp went out');
+    }
+    await at.srv.close();
+  });
 } finally {
   resetConversationRunner();
   setTwoFreeMemory(null);

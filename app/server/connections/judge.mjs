@@ -386,6 +386,7 @@ export async function runIsolatedAgentPrompt({
   onDelta = null,
   allowContestAgents = false,
   model = null,
+  typed = '',
 }) {
   const agentId = normalizeAgentId(agent);
   if (!agentId) {
@@ -415,6 +416,7 @@ export async function runIsolatedAgentPrompt({
     const out = await streamAgentReply({
       agent: agentId,
       prompt,
+      typed,
       archiveDir,
       signal,
       onDelta,
@@ -1077,6 +1079,7 @@ async function invokeAgentWithAudit({
   runnerMeta,
   onDelta = null,
   allowContestAgents = false,
+  typed = '',
 }) {
   if (signal?.aborted) {
     const err = new Error('Discovery check cancelled.');
@@ -1138,6 +1141,7 @@ async function invokeAgentWithAudit({
         useMcp: false,
         timeoutMs,
         runner: globalRunner,
+        typed,
       });
     } else {
       raw = await runIsolatedAgentPrompt({
@@ -1149,6 +1153,7 @@ async function invokeAgentWithAudit({
         bin: preResolvedBin,
         onDelta,
         allowContestAgents,
+        typed,
       });
     }
   } catch (err) {
@@ -1442,6 +1447,7 @@ export async function answerContestedDiscovery(
     agentId,
     purpose: 'discovery-contest-answer',
     prompt: built.prompt,
+    typed: verbatimObjection || '',
     runner,
     signal,
     timeoutMs,

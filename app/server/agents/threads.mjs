@@ -1084,6 +1084,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     useMcp: false,
     timeoutMs: 30_000,
     runner,
+    typed: question,
   });
 
   const cruxText = parseCruxResponse(raw);
@@ -1633,6 +1634,7 @@ export async function runConversationTurn(
     await streamAgentReply({
       agent,
       prompt: fullPrompt,
+      typed: effectivePrompt,
       archiveDir: resolvedArchiveDir,
       signal: controller.signal,
       onDelta: (chunk) => splitter.push(chunk),

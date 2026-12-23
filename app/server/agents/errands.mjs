@@ -457,6 +457,7 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
   const raw = await streamAgentReply({
     agent: rec.agent,
     prompt,
+    typed: rec.question,
     archiveDir,
     signal: controller.signal,
     useMcp: false,
