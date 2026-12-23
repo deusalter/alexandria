@@ -183,7 +183,7 @@ html[data-theme=legenda] .k {
 }
 
 /* Bodoni draws a cross in hairlines, which vanish at the size of a button: what closes is drawn in the face you write in. */
-html[data-theme=legenda] :is(.ask-close, .dl-close, .hand-head .x) { font-family: var(--f-you); }
+html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .hand-head .x) { font-family: var(--f-you); }
 
 /* ------------------------------------------------------------------ running head (#head) */
 
