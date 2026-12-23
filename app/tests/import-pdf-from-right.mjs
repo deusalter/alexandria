@@ -153,7 +153,10 @@ try {
   });
   await check('vowel signs, a hamza and the points of Hebrew are written after the letter they are drawn on', () => {
     // Where Chromium puts them in Arial, Tahoma and Segoe UI: [letters, x, width, how much higher], from left to right.
-    const said = (list) => buildLineFromItems(marksOnLetters(list.map(([str, x, width, up = 0]) => ({ str, dir: 'rtl', x, x1: x + width, width, y: 80 - up, height: SIZE, fontName: 'f' }))), new Map(), 1, 0, [0, W]).text;
+    const said = (list) => {
+      const all = list.map(([str, x, width, up = 0]) => ({ str, dir: 'rtl', x, x1: x + width, width, y: 80 - up, height: SIZE, fontName: 'f' }));
+      return buildLineFromItems(marksOnLetters(all.filter((i) => i.str !== ' '), all.filter((i) => i.str === ' ')), new Map(), 1, 0, [0, W]).text;
+    };
     assert.equal(said([['ﺐ', 100, 8.6], ['َ', 101.6, 0, -1], ['ﺘ', 108.6, 2.9], [' َ', 108.2, 0, 1], ['ﻛ', 111.5, 4.7], ['َ', 111.8, 0]]), 'كَتَبَ');
     assert.equal(said([['ه', 100, 3.4], [' ٔ', 100.1, 0, -3], ['ر', 103.4, 6], ['ﺎ', 109.4, 3], ['ﻤ', 112.4, 5], ['ﺷ', 117.4, 6]]), 'شمارهٔ');
     assert.equal(said([['ل', 100, 6.1], [' ُ', 100.9, 0], ['ﺟ', 106.1, 6.4], ['ُ', 107, 0, 1], ['ر', 112.5, 5.9], ['\uFC60', 114.3, 0, -2], ['ﻟ', 118.4, 2], ['ا', 120.4, 2]]), 'الرَّجُلُ'.normalize('NFD').replace(/\u064E\u0651/g, '\u0651\u064E'));
@@ -162,9 +165,21 @@ try {
     assert.equal(said([['ם', 100, 7], ['\u05B9ו', 107, 3], ['ל', 110, 6], ['\u05C1ש', 116, 8], ['ָ', 119, 0]]), 'ש\u05C1\u05B8לו\u05B9ם');
     assert.equal(said([['\u05C1ש', 100, 8.3], ['י', 108.3, 3], ['אִ', 114.3, 6.8], ['ה', 118.1, 7.2], ['ָ', 120.4, 0]]), 'ה\u05B8א\u05B4יש\u05C1', 'a letter measured from its sign');
     assert.equal(said([['ﺑ', 100, 3], ['ْ', 100.3, 0], ['\uFEFB', 103, 6.5], ['ِ', 106.9, 0]]), 'لِابْ', 'two letters drawn as one');
-    assert.equal(said([['ר', 100, 6], ['מַ', 107.8, 7], ['אָ', 114.8, 7]]).normalize('NFC'), 'אָמַר'.normalize('NFC'), 'and the next one too');
-    assert.equal(said([['איש', 100, 18], ['הָ', 120.7, 8.1], ['אמר', 130, 18]]).normalize('NFC'), 'אמר הָאיש'.normalize('NFC'), 'beside a space');
+    assert.equal(said([[' ', 96, 4.4], ['ר', 100, 6], ['מַ', 107.8, 7], ['אָ', 114.8, 7]]).normalize('NFC'), 'אָמַר'.normalize('NFC'), 'and the next one too');
+    assert.equal(said([['איש', 100, 18], ['הָ', 120.7, 8.1], [' ', 126.7, 4.4], ['אמר', 130, 18]]).normalize('NFC'), 'אמר הָאיש'.normalize('NFC'), 'beside a space');
     assert.equal(said([['أ', 100, 2.5], ['رَ', 104.2, 5.9, -5], ['ﻗ', 108.4, 3.2], ['ا', 111.6, 2.5]]), 'اقرَأ', 'on a line of its own');
+    // A space between two words stays, whether it is drawn or the words only stand apart.
+    const same = (list, want) => assert.equal(said(list).normalize('NFC'), want.normalize('NFC'));
+    same([['ם', 100, 7.2], ['ִ', 108.2, 0], ['י', 107.2, 3], ['ַ', 112.6, 0], ['מ', 110.2, 7.2], [' ', 117.4, 4.4], ['\u05B9ו', 120.7, 3], ['\u05BCב', 123.7, 6.5]], 'בּוֹ מַיִם');
+    same([['ם', 100, 7.2], ['ִ', 108.2, 0], ['י', 107.2, 3], ['ַ', 112.6, 0], ['מ', 110.2, 7.2], ['\u05B9ו', 120.7, 3], ['\u05BCב', 123.7, 6.5]], 'בּוֹ מַיִם');
+    same([['ים', 100, 10], ['ִ', 113, 0], ['\u05BCב', 110, 6.8], ['רַ', 120.6, 6.7], [' ', 123.5, 4.4], ['ם', 126.8, 8.3]], 'ם רַבִּים');
+    for (const text of ['كَتَبَ الوَلَدُ دَرْسَهُ فِي الدَّفْتَرِ', 'شمارهٔ خانهٔ پدرم بزرگ است', 'مثلاً این کتاب تقریباً تمام شده است', 'לְךָ הַבַּיִת וְלָהּ הַגַּן', 'وَ رَ دَ']) {
+      let x = 500; const words = text.split(' ').map((w) => { const width = w.replace(/\p{M}/gu, '').length * STEP; x -= width + 3.3; return [w, x, width]; });
+      same(words, text);
+    }
+    // Tahoma sets the signs of narrow letters to the left of them. Each is drawn right before its letter, as on most pages.
+    same([['ים', 100, 10], ['ִ', 111, 0], ['ב', 110, 7.7], ['\u05B9ו', 117.7, 3.3], ['ט', 121, 8.4], ['ְ', 127.7, 0], ['ו', 129.4, 3.3], [' ', 132.7, 5], ['ים', 136.5, 11.5], ['ִ', 148.5, 0], ['\u05BCב', 148, 7.7], ['ַ', 157.3, 0], ['ר', 155.6, 6.8]], 'רַבִּים וְטוֹבִים');
+    same([['ﺮ', 100, 5], ['َ', 106, 0], ['ﺘ', 105, 4.2], ['ﻔ', 109.2, 5], ['ﺪ\uFC60', 115, 6.6, 2], [' ', 118, 4.4]], 'دَّفتَر');
     // On no letter it stays, and Latin accents are not touched.
     assert.equal(marksOnLetters([{ str: 'َ', dir: 'rtl', x: 10, x1: 10, width: 0, y: 80, height: SIZE }]).length, 1);
     assert.deepEqual(marksOnLetters([{ str: 'e', x: 10, x1: 15, width: 5, y: 80, height: SIZE }, { str: '\u0301', x: 15, x1: 15, width: 0, y: 80, height: SIZE }]).map((i) => i.str), ['e', '\u0301']);

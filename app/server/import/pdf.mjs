@@ -772,17 +772,22 @@ const markRank = (c) => (/[\u05C1\u05C2]/.test(c) ? 0 : /[\u05BC\u0651\u0654\u06
  * The signs over and under Arabic and Hebrew letters (vowels, shadda, dagesh, the hamza of ۀ) are drawn by themselves,
  * without a width, a little higher or lower than the line. Each is written after the letter it is drawn on, and does not
  * stand among the words as a piece of its own. It begins at the left end of its letter, or a hair before it. One that
- * lies on no letter is left where it was.
+ * lies on no letter is left where it was. blanks: the spaces the page draws, which say where a word ends.
  */
-export function marksOnLetters(items) {
+export function marksOnLetters(items, blanks = []) {
   const out = [];
   const marks = [];
+  const loose = new Set();
   for (const it of items) {
     const str = normalizeArabicPresentationForms(it.str).replace(/\s+/g, '');
-    if (RTL_MARKS_RE.test(str) && it.width < it.height * 0.1) marks.push({ it, str });
-    // A letter named together with its sign is turned round with it: the sign then stands before the letter.
-    else if (isRtlItem(it) && /[\u0591-\u05C7]/.test(it.str)) out.push({ ...it, str: lettersFirst(it.str) });
-    else out.push({ ...it, str: normalizeArabicPresentationForms(it.str) }); // ﻻ is two letters, and either can have a sign
+    if (RTL_MARKS_RE.test(str) && it.width < it.height * 0.1) marks.push({ it, str, next: out.length });
+    else {
+      // A letter named together with its sign is turned round with it: the sign then stands before the letter.
+      const turned = isRtlItem(it) && (/[\u0591-\u05C7]/.test(it.str) || /^\p{M}/u.test(str));
+      out.push({ ...it, str: turned ? lettersFirst(it.str) : normalizeArabicPresentationForms(it.str).replace(/ (?=[\u064B-\u0652])/g, '') }); // ﻻ is two letters, and either can have a sign
+      // One letter that is drawn after its sign is measured from the sign. A word is not, though a sign may end it.
+      if (isRtlItem(it) && /^\p{M}*\p{L}\p{M}+$/u.test(str)) loose.add(out.at(-1));
+    }
   }
   const letters = out.filter((it) => hasLetter(it) && RTL_ITEM_CHAR_RE.test(it.str));
   const rows = new Map();
@@ -792,15 +797,16 @@ export function marksOnLetters(items) {
     rows.get(y).push(it);
   };
   letters.forEach(put);
+  const spaces = new Set(blanks.map((it) => ({ ...it })));
+  spaces.forEach(put);
   const near = (it) => {
     const found = [];
     const reach = Math.ceil(it.height * 0.6);
     for (let y = Math.round(it.y) - reach; y <= Math.round(it.y) + reach; y++) for (const h of rows.get(y) || []) if (h !== it) found.push(h);
     return found;
   };
-  // A piece that is drawn sign first is measured from the sign: it lies too far to the right, and too high or too low.
-  // Its line is that of the letters beside it, and it stands against the one before it or the one after it.
-  const loose = new Set(letters.filter((it) => /\p{M}\s*$/u.test(it.str) && isRtlItem(it)));
+  // Such a letter lies too far to one side, and too high or too low. Its line is that of what stands beside it. Where a
+  // page draws its spaces, it stands against the letter or the space before it, or against the letter after it.
   const middle = (o) => (o.x + o.x1) / 2;
   const beside = (it) => {
     const all = near(it).filter((o) => Math.abs(middle(o) - middle(it)) < it.height * 0.6 + (o.x1 - o.x + it.x1 - it.x) / 2);
@@ -824,23 +830,29 @@ export function marksOnLetters(items) {
   }
   for (const it of inTurn) {
     const { right, over } = beside(it);
-    if (right && !loose.has(right) && over > -0.3) settle(it, over > 0.5 ? over : 0);
+    if (!right || loose.has(right)) continue;
+    if (spaces.size ? Math.abs(over) < it.height * 0.34 : over > -0.3) settle(it, spaces.size || over > 0.5 ? over : 0);
   }
   for (const it of inTurn.reverse()) {
     if (!loose.has(it)) continue;
     const { left, room } = beside(it);
-    // More room than that is a space between two words.
-    settle(it, left && !loose.has(left) && room > 0.3 && room < it.height * 0.34 ? room : 0);
+    // Where no space is drawn, room may be one between two words.
+    settle(it, spaces.size && left && !spaces.has(left) && !loose.has(left) && Math.abs(room) < it.height * 0.34 ? room : 0);
   }
   if (!marks.length) return out;
-  const on = new Map();
-  for (const { it, str } of marks) {
-    let host = null;
-    const hair = it.height * 0.08;
-    for (const h of near(it)) {
-      if (it.x < h.x - hair || it.x >= h.x1 - hair) continue;
-      if (!host || Math.abs(h.y - it.y) < Math.abs(host.y - it.y)) host = h;
+  const under = (it, h, hair = it.height * 0.08) => it.x >= h.x - hair && it.x < h.x1 - it.height * 0.08;
+  for (const m of marks) {
+    for (const h of near(m.it)) {
+      if (!spaces.has(h) && under(m.it, h) && (!m.host || Math.abs(h.y - m.it.y) < Math.abs(m.host.y - m.it.y))) m.host = h;
     }
+  }
+  // Most pages draw a sign right before its letter. There the order tells more than the place: Tahoma sets the signs of
+  // narrow letters to the left of them.
+  const before = marks.filter((m) => m.host && m.host === out[m.next]).length > marks.filter((m) => m.host && m.host === out[m.next - 1]).length * 2;
+  const on = new Map();
+  for (const { it, str, next, host: at } of marks) {
+    const drawn = before && near(it).includes(out[next]) && under(it, out[next], it.height * 0.25);
+    const host = drawn ? out[next] : at;
     if (!host) {
       out.push(it);
       continue;
@@ -2734,10 +2746,11 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       }
 
       const rawItems = [];
+      const blanks = [];
       for (const item of tc.items || []) {
         if (!item || typeof item.str !== 'string') continue;
         const cleanCheck = item.str.replace(/[\s\u00AD]+/g, '');
-        if (!cleanCheck) continue;
+        if (!cleanCheck && !(item.width > 0 && /^\s+$/.test(item.str))) continue;
         totalNonWsChars += cleanCheck.length;
 
         const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
@@ -2748,7 +2761,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         const itemH = Math.hypot(tx[2], tx[3]) || item.height || Math.hypot(tx[0], tx[1]) || 10;
         const itemW = typeof item.width === 'number' && item.width >= 0 ? item.width : Math.abs(tx[0]) * item.str.length * 0.5;
 
-        rawItems.push({
+        (cleanCheck ? rawItems : blanks).push({
           str: item.str,
           x,
           x1: x + itemW,
@@ -2760,7 +2773,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         });
       }
 
-      const { lines } = extractOrderedPageLines(mirrorPage(marksOnLetters(rawItems), width), fontStyles, pageNum, width, height);
+      const { lines } = extractOrderedPageLines(mirrorPage(marksOnLetters(rawItems, blanks), width), fontStyles, pageNum, width, height);
       pages.push({ page: pageNum, width, height, pageLabel: String(pageNum), lines, footnotes: [] });
     }
 
