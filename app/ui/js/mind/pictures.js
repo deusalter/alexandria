@@ -2,7 +2,7 @@
    what the agent was after. The first is blank, but for your own graph in pencil: write what you have in mind, or nothing,
    and press an agent's name. While it works its colours come into the drawing, and the picture comes out of the blur.
    To have one changed, the same sheet is laid over it like tracing paper: write what should be different.
-   After the paintings come the five drawings as they are. */
+   A painting you stop at is drawn again as your graph is today. After the paintings come the five drawings as they are. */
 import { agentName } from '../archive.js';
 import { agentsHere } from '../ask.js';
 import { h, picture } from '../dom.js';
@@ -28,6 +28,7 @@ async function paint(what, then = () => {}) {
   const c = await make(what);
   if (!c) return;
   last = c.id;
+  today.set(c.id, pictureOf(c));
   if (what.wish === wish.trim() && what.from === over) ((wish = ''), (over = null)); // it has been granted
   if (place) then(c, await place.show(c));
   else
@@ -46,8 +47,9 @@ export function paintFor(what, wear) {
 
 // ---------- the five as they are ----------
 const DRAWN = Object.entries(PAINTED).map(([graph, title]) => ({ id: `plain-${graph}`, graph, title, plain: true }));
+let today = new Map(); // id of a painting → the address of it on your graph as it is now
 let drawn = new Map(); // `graph light` → { src, pencil, dark }: addresses of its picture and of one to lie under the blank sheet
-on('archive:changed', () => (drawn = new Map()));
+on('archive:changed', () => ([drawn, today] = [new Map(), new Map()]));
 const keyOf = graph => `${graph} ${graph === 'pixelfield' && document.documentElement.dataset.light}`;
 function draws(graph) {
   const key = keyOf(graph),
@@ -110,6 +112,9 @@ export function picturesPlace(main, graph) {
       s.foot.inert = k !== id;
     }
     drawOn();
+    clearTimeout(stopped);
+    const s = sheets.get(id);
+    if (s.c && !s.c.plain && !today.has(id)) stopped = setTimeout(() => at === id && want(id, () => again(s)), 700);
   }
   const step = by => {
     const ids = order(),
@@ -119,7 +124,8 @@ export function picturesPlace(main, graph) {
     bring(to);
     said.textContent = sheets.get(to).el.getAttribute('aria-label');
   };
-  let resting = 0;
+  let resting = 0,
+    stopped = 0;
   strip.addEventListener('scroll', () => {
     clearTimeout(resting);
     resting = setTimeout(() => {
@@ -150,7 +156,7 @@ export function picturesPlace(main, graph) {
   // ---------- a sheet ----------
   function sheet(c) {
     const look = { class: 'sh-pic', draggable: 'false' },
-      img = c.plain ? h('img', { ...look, alt: '' }) : picture(pictureOf(c), look),
+      img = c.plain ? h('img', { ...look, alt: '' }) : picture(today.get(c.id) || pictureOf(c), look),
       el = h('li', { class: 'sh', 'data-id': c.id, 'aria-label': c.plain ? c.title : `${c.title}, ${agentName(c.agent)}` }, img),
       foot = h('div', { class: 'sh-foot' });
     img.addEventListener('click', () => (at === c.id ? put(c) : bring(c.id)));
@@ -196,6 +202,27 @@ export function picturesPlace(main, graph) {
   async function develop({ c, img }) {
     img.src = (await draws(c.graph)).src;
     if (!still()) img.animate([{ filter: 'blur(24px)' }, { filter: 'none' }], { duration: 700, easing: 'ease-out' });
+  }
+  /** The picture that is kept was taken when it was made. The one of today comes through it. */
+  async function again({ c, el, img }) {
+    const now = today;
+    if (at !== c.id || now.has(c.id)) return;
+    let src;
+    try {
+      const [is] = await pictures(c.graph, c, [{ width: 1600 }]);
+      src = URL.createObjectURL(is);
+      await Object.assign(new Image(), { src }).decode();
+    } catch {
+      return now.set(c.id, pictureOf(c)); // it stays as it was
+    }
+    now.set(c.id, src);
+    if (gone) return;
+    const was = img.cloneNode();
+    img.src = src;
+    if (still()) return;
+    was.classList.add('sh-was');
+    el.append(was);
+    was.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 900, easing: 'ease-in-out' }).finished.finally(() => was.remove());
   }
   function fill(s) {
     const { c } = s,
@@ -420,6 +447,7 @@ export function picturesPlace(main, graph) {
       try {
         const c = await takeIn(f);
         last = c.id;
+        today.set(last, pictureOf(c));
         if (!gone) await draw().then(() => bring(c.id));
       } catch (e) {
         toast(e.message, 6000);

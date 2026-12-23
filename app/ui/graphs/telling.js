@@ -142,7 +142,8 @@ ${things(graph, how)}
 
 HOW TO MAKE IT GOOD
 Begin with something seen in the world: an hour, a weather, a material, a place, a craft. Not with a palette, and not with “glowing neon on black”.
-Few colours that belong together, and one that does not. Large calm areas, and one place the eye goes to first. Darks that have a colour of their own.
+Be quiet: most of a good picture is ground, large and calm, where nothing asks to be looked at. One thing leads the eye, and all the rest gives way to it.
+Few colours that belong together, and one that does not. Darks that have a colour of their own.
 Let something true decide what stands out: age, ties, how large its group is, whose it is. Somebody who looks for a while should be able to find out what.
 Surfaces have texture close by and stay quiet from far away. Movement is slow, like weather: time * 0.02 to time * 0.2.
 
