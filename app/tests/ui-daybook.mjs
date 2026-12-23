@@ -97,13 +97,17 @@ try {
   });
 
   await runner.check('the first words of today make its file, and it goes on in the same one', async () => {
+    await page.waitForFunction(() => document.querySelectorAll('.fe i').length === 3); // a line for each day with words, and none for today yet
     let fail = 1;
     await page.route('**/api/memory', r => (r.request().method() === 'POST' && fail-- > 0 ? r.abort() : r.continue()));
     await page.locator('.today .db-write').click();
     await page.waitForSelector('.db-write:focus');
     await page.keyboard.type('Rain all day. ', { delay: 5 });
     await page.waitForFunction(() => !document.getElementById('toast').hidden); // the first try did not get through
+    await page.waitForFunction(() => document.querySelectorAll('.fe i').length === 4 && document.querySelector('.fe i').classList.contains('on')); // today has its line as soon as it has words
+    const long = await page.evaluate(() => document.querySelector('.fe i').offsetWidth);
     await page.keyboard.type('Then it stopped.', { delay: 60 });
+    await page.waitForFunction(was => document.querySelector('.fe i').offsetWidth > was, long); // and it grows with them
     for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
     must(newest().length === 1, `files for today: ${newest()}`);
     await file(newest()[0], t => t.endsWith('\n\nRain all day. Then it stopped.'));
@@ -255,6 +259,15 @@ try {
     await page.locator('.db-note').first().hover();
     const [edit, del] = await page.locator('.db-note').first().locator('.live-note-act').evaluateAll(all => all.map(e => e.getBoundingClientRect()).map(r => [r.left, r.right]));
     must(del[0] - edit[1] >= 10, `Edit and Delete stand ${del[0] - edit[1]} apart`);
+    // However long the name of the book is, they stay beside its first line.
+    const [name, act, two] = await page.locator('.db-note').first().evaluate(row => {
+      const from = row.querySelector('.db-from'), was = from.textContent;
+      from.textContent = 'The Life and Strange Surprizing Adventures of Robinson Crusoe, of York, Mariner, Who Lived Eight and Twenty Years All Alone in an Un-inhabited Island · I Go to Sea';
+      const line = from.getClientRects()[0], it = row.querySelector('.live-note-act').getBoundingClientRect(), high = from.offsetHeight > parseFloat(getComputedStyle(from).lineHeight) * 1.5;
+      from.textContent = was;
+      return [[line.top, line.right], [it.top, it.left], high];
+    });
+    must(two && act[1] > name[1] && Math.abs(act[0] - name[0]) < 12, `beside a long name: ${JSON.stringify([name, act, two])}`);
     await page.click('.db-quote');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });
