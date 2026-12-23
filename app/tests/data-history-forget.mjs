@@ -78,7 +78,16 @@ async function held(files, fn) {
   }
 }
 const OBJECTS = path.join('history', 'objects');
-const waiting = (a) => fs.readdir(path.join(a.dir, 'history', 'forgotten')).catch(() => []);
+// The records that still have a kept copy to remove.
+async function waiting(a) {
+  const at = path.join(a.dir, 'history', 'forgotten');
+  const out = [];
+  for (const name of await fs.readdir(at).catch(() => [])) {
+    const { files } = await fs.readFile(path.join(at, name), 'utf8').then(JSON.parse).catch(() => ({ files: ['?'] }));
+    if (files.length) out.push(name);
+  }
+  return out;
+}
 
 try {
   await check('another page had the same words, and only a day that cannot be read says so: they stay for it', async () => {
@@ -148,6 +157,33 @@ try {
       await assert.rejects(getHistoryDayFile(a.dir, first.id, NOTE), { statusCode: 404 });
       assert.ok(!(await fs.readFile(a.record(first.id), 'utf8')).includes('Gone.md'), 'nor is its name there');
       assert.deepEqual(await waiting(a), []);
+    }
+  });
+
+  await check('a day of another computer that arrives after the forgetting gives the page up, and keeps the rest', async () => {
+    for (const how of ['later', 'while it could not be read, and away for a while']) {
+      const a = await archive('arrives-' + how.slice(0, 5));
+      await a.write(OTHER, 'Of another page.\n');
+      await a.write(NOTE, 'Words to forget.\n');
+      const theirs = await captureArchiveSnapshot(a.dir, { auto: true, day: '2026-12-01', now: Date.parse('2026-12-01T12:00:00Z'), machineTag: 'm-two' });
+      const day = await fs.readFile(a.record(theirs.id), 'utf8');
+      const obj = path.join(a.dir, 'history', 'objects', ...JSON.parse(day).files.find((f) => f.path === NOTE).obj.split('/'));
+      const words = await fs.readFile(obj);
+      if (how === 'later') await fs.unlink(a.record(theirs.id));
+      else await fs.writeFile(a.record(theirs.id), day.slice(0, 40));
+      await a.day(2);
+      await a.remove(NOTE);
+      await a.forget(NOTE);
+      await fs.unlink(a.record(theirs.id)).catch(() => {});
+      await a.day(3);
+      assert.deepEqual(await a.held(), ['Of another page.\n'], how);
+      await fs.writeFile(a.record(theirs.id), day);
+      await fs.mkdir(path.dirname(obj), { recursive: true });
+      await fs.writeFile(obj, words);
+      await a.day(4);
+      assert.deepEqual([await a.held(), (await listPageHistory(a.dir, { relPath: NOTE })).versions], [['Of another page.\n'], []], how);
+      assert.equal((await getHistoryDayFile(a.dir, theirs.id, OTHER)).text, 'Of another page.\n');
+      assert.ok(!(await fs.readFile(a.record(theirs.id), 'utf8')).includes('Gone.md'), 'nor is its name there');
     }
   });
 
