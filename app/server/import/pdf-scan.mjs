@@ -118,7 +118,7 @@ function unitOf(text) {
   const unit = UNITS.find((u) => word === u || word === `${u}s` || (u.length > 5 && Math.abs(word.length - u.length) <= 1 && word[0] === u[0] && likeness(word, u) >= 0.6));
   if (!unit) return null;
   // "CHAPTER I. Of the Bridge" and "Chapter I — Of the Bridge" say the title in the same line.
-  const said = /^([\p{L}\p{N}|!-]{1,12})\s*(?:[.:]\s+|\s?[—–]\s*|\s-\s*)(\p{Lu}.{2,})$/u.exec(m[2]), titled = said && isNumbered(said[1]);
+  const said = /^([\p{L}\p{N}|!-]{1,12})\s*(?:[.:]\s+|\s?[—–]\s*|\s-\s*)(\p{Lu}.{2,})$/u.exec(m[2]), titled = said && (isNumbered(said[1]) || /^\p{Lu}{1,2}$/u.test(said[1]));
   if (!titled && m[2].length > 40) return null;
   return { unit: unit[0].toUpperCase() + unit.slice(1), many: word.endsWith('s') && word !== unit, number: titled ? said[1] : m[2], title: titled ? said[2] : '' };
 }
@@ -249,8 +249,8 @@ export function readScan(pages, pdfLabels) {
     const inside = r.filter((row) => unitOf(row.text)).length > 2 || [r.head, ...r.slice(0, 3)].some((row) => row && /contents/i.test(row.text) && row.text.length < 40);   // a table of contents
     const wide = r.filter((row) => row.x1 - row.x0 > (column[i].x1 - column[i].x0) * 0.85).length;
     r.forEach((row, k) => {
-      const top = k <= 3 && !headed(r), u = !inside && row.text.length <= 90 && (centred(row, i) || (top && /^\W*\p{Lu}{4}/u.test(row.text))) && unitOf(row.text);
-      if (u && u.number.split(/\s*(?:,|&|\band\b)\s*/i).every((x) => !x || isNumbered(x)) && (top ? row.at > 0.1 : alone(r, k))) { found.push({ i, k, row, u }); return; }
+      const top = k <= 3 && !headed(r), u = !inside && row.text.length <= 90 && (centred(row, i) || (top && (/^\W*\p{Lu}{4}/u.test(row.text) || (unitOf(row.text)?.title && row.x1 - row.x0 < (column[i].x1 - column[i].x0) * 0.9)))) && unitOf(row.text);
+      if (u && u.number.split(/\s*(?:,|&|\band\b)\s*/i).every((x) => !x || u.title || isNumbered(x)) && (top ? row.at > 0.1 : alone(r, k))) { found.push({ i, k, row, u }); return; }
       const known = KNOWN_PART.test(row.text) && (!inside || /contents/i.test(row.text));
       if (!headed(r) && k <= (known ? 5 : 2) && row.at >= 0.12 && centred(row, i) && isWords(row.text) && !allThrough(row.letters) && found.at(-1)?.i !== i) {
         const follows = hasHeads && !inside && wide >= 3 && [1, 2, 3, 4, 5, 6].filter((d) => rows[i + d]?.head && likeness(rows[i + d].head.letters, row.letters) >= 0.75).length >= (labels[i] ? 1 : 2);
@@ -295,7 +295,7 @@ export function readScan(pages, pdfLabels) {
         if (!(centred(row, f.i) || goes) || !isWords(row.text) || unitOf(row.text) || !(capitals || broken || (row.x1 - row.x0 < (column[f.i].x1 - column[f.i].x0) * 0.8 && words.length && words.every((w) => /^\P{L}*\p{Lu}/u.test(w)) && !/[,;]$/.test(row.text)))) break;
         under.push(row); taken.add(row);
       }
-      title = [f.u?.title, ...under.map((x) => x.text)].filter(Boolean).join(' ').replace(/(\p{L})- (?=\p{Ll})/gu, '$1');
+      title = [label ? f.u?.title : f.u?.title && f.row.text, ...under.map((x) => x.text)].filter(Boolean).join(' ').replace(/(\p{L})- (?=\p{Ll})/gu, '$1');
     } else title = f.row.text;
     for (const row of taken) mark(row, depth + 1, taken);   // "CHAPTER V." and its title are one heading
     title = title.replace(/^[^\p{L}\p{N}("'‘“]+|[\s.,:;*^'"]+$/gu, '').slice(0, 160);

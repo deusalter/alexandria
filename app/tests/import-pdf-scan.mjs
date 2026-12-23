@@ -160,14 +160,14 @@ try {
   });
 
   await check('Sections with parts of their own, titles in the line of the number, a page number over a title', async () => {
-    const opens = { 1: 'SECTION I. OF BRIDGES', 5: 'SECTION II. OF FORDS', 7: 'PART I', 9: 'PART II', 11: 'SECTION III. WHAT WINTER IS', 13: 'PART I', 15: 'PART II', 17: 'SECTION IV — OF ICE AND THE PEO-' }, pages = [];
+    const opens = { 1: 'SECTION I. OF BRIDGES', 5: 'Section Il — Of Fords', 7: 'PART I', 9: 'PART II', 11: 'SECTION III. WHAT WINTER IS', 13: 'PART I', 15: 'PART II', 17: 'SECTION IV — OF ICE AND THE PEO-' }, pages = [];
     let now = '';
     for (let n = 1; n <= 20; n++) {
-      if (/^S/.test(opens[n] || '')) now = opens[n].replace(/^SECTION \w+\W+/, '');
-      pages.push(opens[n] ? [[String(n), 40, 10, 195], [opens[n], 130, 12, middle(opens[n], 11)], ...(n === 17 ? [['ple of the Valley', 148, 12, middle(opens[n], 11)]] : []), ...body(n, 200)] : [head(`${now} ${n}`), ...body(n)]);
+      if (/^S/.test(opens[n] || '')) now = opens[n].replace(/^SECTION \w+\W+/i, '');
+      pages.push(opens[n] ? [[String(n), 40, 10, 195], [opens[n], 130, 12, n === 5 ? 60 : middle(opens[n], 11)], ...(n === 17 ? [['ple of the Valley', 148, 12, middle(opens[n], 11)]] : []), ...body(n, 200)] : [head(`${now} ${n}`), ...body(n)]);
     }
     const { texts } = await read(scan(pages, { title: 'Four Sections' }), 'sections.pdf');
-    assert.deepEqual(texts.map((t) => `${'  '.repeat(t.depth || 0)}${t.label} ${t.title}`), ['Section 1 OF BRIDGES', 'Section 2 OF FORDS', '  Part 1 Part 1', '  Part 2 Part 2', 'Section 3 WHAT WINTER IS', '  Part 1 Part 1', '  Part 2 Part 2', 'Section 4 OF ICE AND THE PEOple of the Valley']);
+    assert.deepEqual(texts.map((t) => `${'  '.repeat(t.depth || 0)}${t.label} ${t.title}`), ['Section 1 OF BRIDGES', 'Section 2 Of Fords', '  Part 1 Part 1', '  Part 2 Part 2', 'Section 3 WHAT WINTER IS', '  Part 1 Part 1', '  Part 2 Part 2', 'Section 4 OF ICE AND THE PEOple of the Valley']);
   });
 
   await check('Two volumes in one file: no part goes over the end of the first', async () => {
