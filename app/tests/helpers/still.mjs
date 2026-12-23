@@ -1,0 +1,106 @@
+// What goes on in a window of the app while nobody touches it. Used by ui-still.mjs.
+// A page is quiet when for a moment (REST) no timer of its own ran, no picture was asked for, nothing was sent and nothing moves.
+// Counts, not times: a busy machine takes longer to become quiet, and is judged by the same rule.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { generateSyntheticArchive } from '../../scripts/seed-generator.mjs';
+import { authenticateContext, patient } from '../ui-harness.mjs';
+
+const REST = 1300; // longer than a second, so that what looks again every second is caught
+
+/** Twelve books, two manuscripts, some days and notes. */
+export async function makeArchive() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-still-'));
+  await generateSyntheticArchive({ archiveDir: dir, books: 12, chapters: 4, notes: 30, manuscripts: 2, memories: 6, seed: 11, force: true });
+  const notes = path.join(dir, 'memory', 'notes', 'Harbours');
+  fs.mkdirSync(notes, { recursive: true });
+  fs.writeFileSync(path.join(notes, 'Soundings.md'), '# Soundings\n\nThe lead line, and [[Tides]].\n\n> [!note] Slack water\n> An hour, no more.\n\n- [ ] Measure twice\n- [x] Once\n\n| Mark | Fathoms |\n| --- | --- |\n| Red | 7 |\n');
+  fs.writeFileSync(path.join(notes, 'Tides.md'), '# Tides\n\nTwice a day, and $h = a \\cos(\\omega t)$.\n\n![[Soundings]]\n');
+  return dir;
+}
+
+/** Runs in every frame before its own scripts. */
+function watchFrame() {
+  const P = (window.__still = { last: performance.now(), log: [], armed: new Map() });
+  window.__later = window.setTimeout.bind(window); // for the check itself: not counted
+  const Stream = window.EventSource;
+  if (Stream) window.EventSource = class extends Stream { constructor(...a) { super(...a); this.addEventListener('change', () => { window.__told = (window.__told || 0) + 1; }); } };
+  const where = () => {
+    const line = new Error().stack.split('\n').slice(3).find((l) => /\/(ui|node_modules)\//.test(l));
+    return line ? line.replace(/^.*?\/(ui|node_modules)\//, '').replace(/\?[^:]*/, '').replace(/\)$/, '') : '';
+  };
+  const ran = (what, at) => { P.last = performance.now(); P.log.push(`${what} ${at}`); if (P.log.length > 400) P.log.shift(); };
+  for (const [set, clear] of [['setTimeout', 'clearTimeout'], ['setInterval', 'clearInterval'], ['requestAnimationFrame', 'cancelAnimationFrame']]) {
+    const real = window[set].bind(window), stop = window[clear].bind(window), key = (id) => (set[0] === 'r' ? 'r' : 't') + id;
+    window[set] = (fn, ms, ...rest) => {
+      if (typeof fn !== 'function') return real(fn, ms, ...rest);
+      const at = where();
+      const id = real((...args) => { if (set !== 'setInterval') P.armed.delete(key(id)); ran(set, at); return fn(...args); }, ms, ...rest);
+      P.armed.set(key(id), { what: set, ms: Number(ms) || 0, at });
+      return id;
+    };
+    window[clear] = (id) => { P.armed.delete(key(id)); stop(id); };
+  }
+}
+
+/** Runs in the page: what goes on in it and in every frame in it. */
+function look() {
+  const all = { rested: Infinity, moving: [], armed: [], log: [] };
+  const into = (w) => {
+    try {
+      const P = w.__still;
+      if (P) { all.rested = Math.min(all.rested, w.performance.now() - P.last); all.armed.push(...P.armed.values()); all.log.push(...P.log.slice(-40)); }
+      for (const a of w.document.getAnimations()) {
+        if (a.playState !== 'running') continue;
+        const el = a.effect?.target;
+        all.moving.push(`${a.animationName || a.transitionProperty || 'animation'} on ${el?.id ? '#' + el.id : el?.getAttribute?.('class') ? '.' + el.getAttribute('class').trim().split(/\s+/)[0] : el?.localName}`);
+      }
+      for (const f of w.document.querySelectorAll('iframe')) into(f.contentWindow);
+    } catch {}
+  };
+  into(window);
+  return all;
+}
+
+const tally = (list) => Object.entries(list.reduce((n, x) => ({ ...n, [x]: (n[x] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]).map(([x, n]) => (n > 1 ? `${x} (${n} times)` : x));
+
+/** A window on the app that is watched. */
+export async function openWatched(browser, srv, { address = '#library', viewport = { width: 1280, height: 800 }, theme = 'mordant' } = {}) {
+  const context = await browser.newContext({ viewport });
+  await authenticateContext(context, srv);
+  await context.addInitScript(watchFrame);
+  const page = await context.newPage(), sent = [], errors = [];
+  let asked = performance.now();
+  const open = new Set(); // sent and not answered; the stream of changes is never answered to the end
+  const done = (r) => { asked = performance.now(); open.delete(r); };
+  page.on('request', (r) => {
+    const at = new URL(r.url()).pathname;
+    asked = performance.now(); sent.push(`${r.method()} ${at}`);
+    if (r.resourceType() !== 'eventsource' && at !== '/api/events') open.add(r);
+  });
+  page.on('response', (r) => done(r.request())); // an answer nobody reads is never finished
+  page.on('requestfinished', done); page.on('requestfailed', done);
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day${address}`, { waitUntil: 'load' });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** Waits until nothing goes on, or says what does. Gives back what is still to come: timers that have not run. */
+  async function quiet(what, { within = 12000 } = {}) {
+    const until = performance.now() + patient(within);
+    for (;;) {
+      const now = await page.evaluate(look), since = performance.now() - asked;
+      if (now.rested > REST && since > REST && !open.size && !now.moving.length) return now;
+      if (performance.now() > until) {
+        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= REST && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= REST && `asks: ${tally(sent.slice(-10)).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
+        throw new Error(`${what} is never still. ${why.filter(Boolean).join('. ')}`);
+      }
+      await wait(150);
+    }
+  }
+  return {
+    page, context, sent, errors, quiet,
+    look: () => page.evaluate(look),
+    go: (hash) => { asked = performance.now(); return page.evaluate((h) => { location.hash = h; }, hash); },
+  };
+}

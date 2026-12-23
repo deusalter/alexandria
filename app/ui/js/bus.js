@@ -20,3 +20,18 @@ export function emit(name, detail = {}) {
     try { fn(detail); } catch (e) { console.error('[' + name + ']', e); }
   }
 }
+
+const DOING = ['pointerup', 'keyup', 'focusin', 'focusout', 'selectionchange'];
+/** Calls fn once, when you have done something, or gone somewhere, and then nothing for so many ms. For what must wait until
+    you are done with something: looking again every second whether you are would keep the computer busy while you do nothing. */
+export function afterYou(ms, fn) {
+  let timer = null;
+  const did = () => { clearTimeout(timer); timer = setTimeout(done, ms); };
+  const off = on('route', did);
+  const done = () => {
+    off();
+    for (const what of DOING) removeEventListener(what, did, true);
+    fn();
+  };
+  for (const what of DOING) addEventListener(what, did, true);
+}

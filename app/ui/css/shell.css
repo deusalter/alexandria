@@ -241,9 +241,10 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-w); }
 .graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .2s ease; }
 #graph-host[data-state=ready] .graph-veil { opacity: 0; }
-.gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; animation: gv-breathe 3.2s ease-in-out infinite; }
+.gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; }
+#graph-host.on[data-state=loading] .gv-name { animation: gv-breathe 3.2s ease-in-out infinite; } /* only while you wait: behind the drawing it would keep the window busy */
 @keyframes gv-breathe { 50% { opacity: .14; } }
-@media (prefers-reduced-motion: reduce) { .gv-name { animation: none; } #graph-host .graph-frame, .graph-veil { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #graph-host.on[data-state=loading] .gv-name { animation: none; } #graph-host .graph-frame, .graph-veil { transition: none; } }
 
 /* ---------- the hand, the stamp, help, toast ---------- */
 /* A place ends where the hand begins, so nothing in it lies under the hand. Words you read or write keep their lines instead:
