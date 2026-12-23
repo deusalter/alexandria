@@ -66,6 +66,8 @@ async function read() {
     all = all || everything;
   }
   // What is in your hands leaves them only when you do something, so until then nothing is looked at again.
+  if (timer === true) return; // it waits for you already
+  clearTimeout(timer);
   timer = true; // set, so that soon() leaves it to this
   afterYou(1000, read);
 }
