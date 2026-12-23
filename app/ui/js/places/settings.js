@@ -33,10 +33,12 @@ function skin(id, light) {
   return own;
 }
 const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--f-text': 'serif', '--title-style': 'normal', '--title-weight': '400' };
+// Before you have a book open: the first lines of the Divine Comedy that comes with Alexandria.
+const FIRST = 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.';
 /** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
     are, or from the start, that has a few lines of verse or a long enough paragraph. */
 async function sample() {
-  const here = lastText('reader'); if (!isChapter(here)) return '';
+  const here = lastText('reader'); if (!isChapter(here)) return FIRST;
   await openChapter(here);
   const open = A.get(here), book = A.texts.filter(t => t.workId === open.workId), at = book.indexOf(open);
   for (const { id } of [...book.slice(at), ...book.slice(0, at)].slice(0, 12)) {
@@ -48,7 +50,7 @@ async function sample() {
     let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
     return out.trim();
   }
-  return '';
+  return FIRST;
 }
 function look(host) {
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
@@ -235,6 +237,7 @@ function newVersions(desktop) {
     if (now.phase === 'available' && !now.canTake) return void window.open(now.releaseUrl, '_blank', 'noopener');
     show(await { idle: desktop.checkForUpdates, available: desktop.downloadUpdate, ready: desktop.openDownloadedUpdate }[now.phase]());
   });
+  const enough = word('Stop', async () => { go.focus(); show(await desktop.stopUpdate()); });
   function show(next) {
     if (!next) return;
     const { phase, version, percent, size, canTake, isPortable, message } = now = next, coming = phase === 'downloading';
@@ -242,6 +245,12 @@ function newVersions(desktop) {
     go.setAttribute('aria-disabled', String(coming || phase === 'checking')); // not `disabled`, which would take the focus away
     said.setAttribute('aria-live', coming ? 'off' : 'polite');
     said.textContent = message || (coming && percent !== null ? `${percent}%` : phase === 'available' && canTake && size ? sizeOf(size) : phase === 'ready' ? version : '');
+    if (phase === 'ready' && !message) said.append(h('span', { class: 'sr-only' }, ' downloaded')); // the button that changed is not read out
+    if (coming && !enough.isConnected) said.after(enough); // once: put there again it would lose the keyboard, and a press half done
+    else if (!coming) {
+      if (enough === document.activeElement) go.focus();
+      enough.remove();
+    }
   }
   const stop = desktop.onUpdateState(show); desktop.getUpdateState().then((s) => show(s && s.phase === 'idle' ? { ...s, message: '' } : s)); // "Up to date" was true when you asked
   return { row: line('Updates', go, said), stop };
