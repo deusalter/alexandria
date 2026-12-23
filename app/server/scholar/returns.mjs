@@ -263,7 +263,8 @@ function makeEventMatcher(marks) {
 
 /**
  * The note somebody was shown. Its id may have gone to another note since, or it may have been given a new one in a sync:
- * with the `uids` it came with it is that very note or none.
+ * with the `uids` it came with it is that very note or none. Of two versions kept side by side since then neither is taken
+ * for it: each has a `v-` of its own since they parted, which the page did not send.
  */
 function findMark(marks, annotationId, workId, uids) {
   if (uids !== undefined) {
@@ -271,9 +272,10 @@ function findMark(marks, annotationId, workId, uids) {
       throw httpError(400, 'uids must be the list the note came with.');
     }
     const same = marks.filter((m) => uids.every((u) => m.uids.includes(u)));
-    const it = same.find((m) => m.id === annotationId && (!workId || m.workId === workId)) || (same.length === 1 ? same[0] : null);
+    const whole = same.filter((m) => m.uids.every((u) => uids.includes(u) || !u.startsWith('v-')));
+    const it = whole.length > 1 ? whole.find((m) => m.id === annotationId && (!workId || m.workId === workId)) : whole[0];
     if (it) return it;
-    throw same.length ? httpError(409, 'There are two versions of this note now. Load the list again.') : httpError(404, 'This note is not there any more.');
+    throw same.length ? httpError(409, 'This note was kept in two versions since. Load the list again.') : httpError(404, 'This note is not there any more.');
   }
   const found = marks.filter((m) => m.id === annotationId && (!workId || m.workId === workId));
   if (found.length === 0) throw httpError(404, `Mark "${annotationId}" not found.`);

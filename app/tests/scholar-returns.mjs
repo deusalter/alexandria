@@ -737,6 +737,40 @@ for (const old of [false, true]) {
   });
 }
 
+await check('of two versions kept since you were shown a note, neither is taken for it', async () => {
+  for (const removed of [false, true]) {
+    await withTwoComputers((dir) => mark(dir, 'on both', { note: 'as shown' }), async (dirA, dirB, sync, m) => {
+      const [item] = (await back(dirA)).items;
+      await updateAnnotation(removed ? dirB : dirA, m.id, { note: 'other words' });
+      if (removed) await updateAnnotation(dirA, m.id, { note: 'as shown, and more' });
+      else await updateAnnotation(dirB, m.id, { note: 'as shown, and more' });
+      const [conflict] = await sync();
+      await resolveSyncConflict(dirA, conflict.id, { choice: 'keep-both' });
+      if (removed) await deleteAnnotation(dirA, m.id);
+      const said = { workId: item.work.id, uids: item.uids };
+      await assert.rejects(actOnReturningMark(dirA, item.annotationId, { action: 'let-go', ...said }), { statusCode: 409 });
+      await assert.rejects(recordShownReturns(dirA, { surface: 'today', items: [{ annotationId: item.annotationId, ...said }] }), { statusCode: 409 });
+      assert.deepEqual((await listLetGoMarks(dirA)).items, []);
+
+      // The list read again says which
+      const now = (await back(dirA)).items[0];
+      const done = await actOnReturningMark(dirA, now.annotationId, { action: 'let-go', workId: now.work.id, uids: now.uids });
+      assert.equal(done.annotationId, now.annotationId);
+      assert.deepEqual(notesOf(await listLetGoMarks(dirA)), [now.note]);
+    });
+  }
+});
+
+await check('two notes joined by a sync are still found by the name one of them had', async () => {
+  await withTwoComputers(async () => {}, async (dirA, dirB, sync) => {
+    await mark(dirA, 'the same sentence');
+    const b = await mark(dirB, 'the same sentence');
+    assert.deepEqual(await sync(), []);
+    await actOnReturningMark(dirA, b.id, { action: 'let-go', uids: b.uids });
+    assert.deepEqual(quotes(await listLetGoMarks(dirA)), ['the same sentence']);
+  });
+});
+
 await check('the same words marked on two computers become one mark with the history of both', async () => {
   await withTwoComputers(async () => {}, async (dirA, dirB, sync) => {
     await mark(dirA, 'the same sentence');
