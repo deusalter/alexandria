@@ -235,8 +235,7 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 #graph-host[data-state=ready] .graph-frame { opacity: 1; }
 #graph-host .graph-frame[hidden] { display: block; visibility: hidden; }
 /* With the hand open, the graph gives it room instead of lying under it. */
-html[data-surface=graph] body.hand-open .graph-stage { margin-right: 380px; }
-html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 272px; }
+html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-w); }
 .graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .2s ease; }
 #graph-host[data-state=ready] .graph-veil { opacity: 0; }
 .gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; animation: gv-breathe 3.2s ease-in-out infinite; }
@@ -244,11 +243,15 @@ html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 2
 @media (prefers-reduced-motion: reduce) { .gv-name { animation: none; } #graph-host .graph-frame, .graph-veil { transition: none; } }
 
 /* ---------- the hand, the stamp, help, toast ---------- */
-#hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; width: 380px; z-index: 28; overflow-y: auto; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: 18px 22px 40px; font-family: var(--f-label); }
+/* A place ends where the hand begins, so nothing in it lies under the hand. Words you read or write keep their lines instead:
+   there it stands over the margin, and so it does in a window too narrow for both. */
+@media (min-width: 1200px) { html:not([data-surface=reader], [data-surface=studio], [data-surface=graph]) body.hand-open #main { right: var(--hand-w); } }
+body { --hand-w: 380px; } body.hand-slim { --hand-w: 272px; }
+#hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; width: var(--hand-w); z-index: 28; overflow-y: auto; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: 18px 22px 40px; font-family: var(--f-label); }
 .hand-head { display: flex; justify-content: space-between; align-items: baseline; }
 .hand-head h2 { font: 400 26px var(--f-display); margin: 0; }
 .hand-head .x { font-size: 12px; color: var(--ink-soft); }
-.hand-intro { font-size: 13px; color: var(--ink-soft); margin: 6px 0 16px; line-height: 1.4; }
+.hand-none { font-size: 15px; color: var(--ink-soft); margin: 14px 0 0; }
 .lh { margin: 20px 0 6px; }
 .hlog { list-style: none; padding: 0; margin: 0; }
 .he { padding: 9px 0 9px 12px; border-left: 3px solid var(--p-claude); margin-bottom: 8px; font-size: 13.5px; line-height: 1.4; }
@@ -262,6 +265,7 @@ html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 2
 .empty { padding: 6px 0; }
 .hand-ctl { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 .hand-ctl button, .view { font-size: 13px; padding: 6px 10px; border: 1px solid var(--ink); }
+.hand-ctl button:disabled { opacity: .45; cursor: default; }
 .views { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .given { margin-top: 22px; }
 .given pre { font: 11px/1.45 var(--f-mono); white-space: pre-wrap; background: color-mix(in srgb, var(--ink) 5%, transparent); padding: 10px; max-height: 300px; overflow: auto; }
@@ -282,8 +286,8 @@ button { text-transform: inherit; letter-spacing: inherit; }
 /* the hand, slim: the log only, narrow enough to stay open while reading */
 .hand-head .hb { display: flex; gap: 12px; }
 .hand-head .slim-btn { font-size: 12px; color: var(--ink-soft); }
-body.hand-slim #hand { width: 272px; padding: 14px 16px 30px; }
-body.hand-slim #hand .hand-intro, body.hand-slim #hand .given, body.hand-slim #hand .he .hr, body.hand-slim #hand .views, body.hand-slim #hand .lh.vh { display: none; }
+body.hand-slim #hand { padding: 14px 16px 30px; }
+body.hand-slim #hand .given, body.hand-slim #hand .he .hr, body.hand-slim #hand .views, body.hand-slim #hand .lh.vh { display: none; }
 body.hand-slim #hand .hand-head h2 { font-size: 19px; }
 body.hand-slim .he { font-size: 12.5px; padding: 6px 0 6px 10px; margin-bottom: 4px; }
 body.hand-slim .hand-ctl button { font-size: 12px; padding: 4px 7px; }
