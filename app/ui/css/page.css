@@ -59,6 +59,8 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* A reading printed over words: small, upright, and never part of what you select or copy. */
 .book rt { font-size: .5em; line-height: 1; font-style: normal; font-weight: 400; letter-spacing: 0; text-indent: 0; user-select: none; }
 .book .fnref { font-size: .72em; line-height: 0; vertical-align: .42em; font-style: normal; text-decoration: none; color: var(--accent); padding: .3em .18em; margin-inline-start: .04em; font-variant-numeric: lining-nums; }
+/* A key in the guide as this keyboard writes it, in front of the book's own words for it. */
+.book .key { white-space: nowrap; } .book .key::before { content: attr(data-as); } .book .key > span { display: inline-block; font-size: 0; line-height: 0; }
 .book mark.hl { cursor: pointer; padding: .06em 0; }
 
 /* Margins */

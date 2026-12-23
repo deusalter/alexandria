@@ -72,7 +72,12 @@ try {
   });
   await check('every key in it is a key, and does what it says', () => {
     const keys = read('ui/js/everywhere.js') + read('ui/js/commands.js') + read('ui/js/places/reader.js') + read('ui/studio/keys.js'); const said = [...all.matchAll(/`([^`]+)`/g)].map((m) => m[1]); assert.ok(said.length > 25);
-    const known = [...keys.matchAll(/'([^'\n]*)'/g)].flatMap((m) => [m[1], ...m[1].split(' ')]); for (const k of new Set(said)) assert.ok(known.includes(k) || /^[1-7]$/.test(k), `${k} is no key`);
+    const known = [...keys.matchAll(/'([^'\n]*)'/g)].flatMap((m) => [m[1], ...m[1].split(' ')]); for (const k of new Set(said)) assert.ok(known.includes(k) || /^(Alt )?[1-7]$/.test(k), `${k} is no key`);
+  });
+  await check('on a Mac every key in it is a key too, and is written as a Mac has it', async () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'navigator'); Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { platform: 'MacIntel' } });
+    const { altKey, keyLabel } = await import('../ui/js/commands.js').finally(() => (own ? Object.defineProperty(globalThis, 'navigator', own) : delete globalThis.navigator)); assert.equal(keyLabel('Alt C'), '⌃⌘ C');
+    for (const k of new Set([...all.matchAll(/`([^`]+)`/g)].map((m) => m[1]))) { assert.ok(!/Alt|Ctrl/.test(keyLabel(k)), `${k} is written ${keyLabel(k)}`); const x = /^Alt (?:Shift )?([A-Z0-9])$/.exec(k)?.[1]; if (x) assert.equal(altKey({ key: x.toLowerCase(), code: (/\d/.test(x) ? 'Digit' : 'Key') + x, ctrlKey: true, metaKey: true }), x.toLowerCase(), `${keyLabel(k)} is the Mac’s own`); }
   });
   await check('every place has a chapter, and F1 opens it', async () => {
     const { chapters } = (await api('POST', '/api/guide')).body, about = [...read('ui/js/guide.js').matchAll(/(?:'([\w/-]+)'|\b(\w+)): '([\w-]+)'/g)].map((m) => [m[1] || m[2], m[3]]), places = [...read('ui/js/router.js').matchAll(/\{ id: '([\w-]+)', key/g)].map((m) => m[1]);

@@ -26,8 +26,8 @@ await check('every offset in every kind of block goes to the page and back', asy
     { id: 'g', kind: 'p', text: 'שלום considerable 😀 extraordinary' },
     { id: 'i', kind: 'letter', text: 'Its own soft\u00ADhyphen here\nconsiderable extraordinary' },
   ];
-  for (const b of blocks) for (const marks of [[], [{ id: 'm', start: 5, end: 17, note: 'x' }, { id: 'n', start: 12, end: 25 }]]) {
-    const el = setBlock(b, { soften, marks, n: 7 }); document.body.append(el); const s = el._text;
+  for (const b of blocks) for (const keys of [null, () => '⌃⌘ C']) for (const marks of [[], [{ id: 'm', start: 5, end: 17, note: 'x' }, { id: 'n', start: 12, end: 25 }]]) {
+    const el = setBlock(b, { soften, marks, keys, n: 7 }); if (el.querySelectorAll('[data-as]').length !== (keys && b.strong ? 1 : 0)) bad.push([b.id, 'a key is not drawn once']); document.body.append(el); const s = el._text;
     for (let i = 0; i < s.length; i++) { const r = rangeOf(el, i, i + 1); if (offsetAt(el, r.startContainer, r.startOffset) !== i || (s[i] !== '\n' && r.toString().replaceAll(s.includes('\u00AD') ? '\u0000' : '\u00AD', '') !== s[i])) bad.push([b.id, i, r.toString()]); }
     el.remove();
   }
