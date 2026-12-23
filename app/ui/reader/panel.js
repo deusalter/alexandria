@@ -27,12 +27,18 @@ export function makePanel(o) {
   const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, [c?.label, c?.title].filter(Boolean).join('  ')); };
   function grouped(xs) { const m = Map.groupBy(xs, (x) => x.textId); return o.book.chapters.filter((c) => m.has(c.id)).map((c) => [c.id, ...m.get(c.id)]); }
 
+  // "37%" and "page 214" are places. A page is one only in a book that knows its printed pages.
+  function places(q) {
+    const share = /^(\d{1,3}(?:[.,]\d+)?)\s*%$/.exec(q), n = share && parseFloat(share[1].replace(',', '.')), page = /^(?:(?:pages?|pp?\.?)\s*)?(\d{1,5}|[ivxlc]+)$/i.exec(q);
+    if (share) { if (n > 100) return []; const p = o.book.share(n / 100); return p && [p]; } return page ? o.book.page(page[1]) : [];
+  }
   function find(q) {
-    const low = q.toLowerCase(), names = o.book.chapters.filter((c) => (c.label + ' ' + c.title).toLowerCase().includes(low)).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [];
-    if (!hits) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
+    const low = q.toLowerCase(), names = o.book.chapters.filter((c) => (c.label + ' ' + c.title).toLowerCase().includes(low)).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [], named = places(q);
+    if (!hits || !named) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
+    for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('span', { class: 'pp-q' }, x.quote)));
     list.append(...names.map(chapterRow));
     for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', h('span', { class: 'pp-line' }, x.before, h('b', null, x.hit), x.after)) : head(x)));
-    count.textContent = !hits ? '' : hits.length ? String(hits.length) + (hits.length >= 400 ? '+' : '') : names.length ? '' : 'Not in this book';
+    count.textContent = !hits ? '' : hits.length ? String(hits.length) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
   }
 
   function select(i, move = true) {

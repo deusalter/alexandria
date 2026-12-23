@@ -167,6 +167,7 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .read-thread svg { position: absolute; inset: 0; height: 100%; width: 100%; } .read-thread .read { color: var(--accent); clip-path: inset(0 calc(100% - var(--at, 0) * 100%) 0 0); }
 .read-thread i { position: absolute; bottom: 0; width: 3px; height: 11px; margin-left: -1px; background: var(--p-you); }
 .thread-label { position: absolute; z-index: 22; bottom: calc(14 * var(--u, 1px)); font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); padding: var(--s-1) var(--s-3); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); white-space: nowrap; pointer-events: none; }
+.thread-label:has(.thread-words) { width: min(46ch, 100% - 16px); } .thread-label > * { display: block; overflow: hidden; text-overflow: ellipsis; } .thread-label:has(.thread-words) .thread-name { font-style: italic; color: var(--ink-soft); }
 
 /* A bookmark hangs from the head of the page. */
 .ribbon { position: absolute; z-index: 12; top: 0; left: 50%; width: calc(13 * var(--u, 1px)); height: calc(54 * var(--u, 1px)); margin-left: calc(-6.5 * var(--u, 1px)); background: var(--p-you); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 84%, 0 100%); animation: ribbon var(--m-2, 240ms) var(--ease); transform-origin: top; }

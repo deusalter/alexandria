@@ -13,6 +13,12 @@ export function pattern(q) {
   return new RegExp(out, 'giu');
 }
 
+// Where the sentence begins that the nth letter is in. A short name with a point, as in "Mr. Starbuck", ends none.
+export function sentence(text, n) {
+  let at = 0; for (const m of text.matchAll(/(?:(?<!(?<!\p{L})\p{Lu}\p{L}{0,2})\.|[!?…؟])["'”’»)\]]*\s+|[。！？]["”」』）]*\s*|\n+/gu)) { const e = m.index + m[0].length; if (e > n || e >= text.length) break; at = e; }
+  return at;
+}
+
 // Which way the words of a chapter run. The words themselves decide: a book in Arabic can have an English preface. The
 // chapter's own say comes first; the book's, and its language, count when there are too few words to tell.
 const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u, FROM_RIGHT = /^(ar|arc|ckb|dv|fa|he|iw|ks|nqo|ps|sd|syr|ug|ur|yi|ji)\b|-(arab|hebr|syrc|thaa|nkoo)\b/i;
@@ -97,7 +103,32 @@ export function openBook(ctx, id) {
     }
     return out;
   }
-  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
+
+  // ---- a place by its share of the book, and by its printed page ----
+  const some = (text, at) => { const t = text.slice(at, at + 120).replace(/\s+/g, ' ').trim(); return at + 120 < text.length ? t.replace(/\s+\S*$/, '') + ' …' : t; };
+
+  // The words that stand a share of the way through the book, from the beginning of their sentence. A place nearer than
+  // `near` to where a chapter begins is the chapter itself. Null while the words are on their way.
+  function share(f, near = 0) {
+    if (!whole) return null;
+    const all = chapters.reduce((n, c) => n + c.chars, 0); let into = Math.max(0, Math.min(1, f)) * all, i = 0; while (i < chapters.length - 1 && into >= chapters[i].chars) into -= chapters[i++].chars;
+    const c = chapters[i], said = (whole.get(c.id) || []).map((b) => ({ b, text: linesOf(b) })).filter((x) => x.text.trim()), sum = said.reduce((n, x) => n + x.text.length, 0);
+    const top = () => { const x = said.find((x) => x.b.kind !== 'h') || said[0]; return { textId: c.id, quote: x ? some(x.text, 0) : '' }; };
+    if (!sum || into < Math.min(near * all, c.chars / 4)) return top();
+    let n = Math.min(into / c.chars, 1) * sum, k = 0; while (k < said.length - 1 && n >= said[k].text.length) n -= said[k++].text.length;
+    const at = sentence(said[k].text, n); return k || at ? { textId: c.id, block: said[k].b.id, at, quote: some(said[k].text, at) } : top();
+  }
+
+  // Where a printed page of that name begins: more than one place when a book counts its pages twice.
+  function page(name) {
+    if (!whole) return null; const want = String(name).toLowerCase(), out = []; let leaf = null;
+    for (const t of texts) for (const b of whole.get(t.id) || []) for (const x of [{ page: b.page, pageLabel: b.pageLabel, offset: 0 }, ...(b.pageBreaks || [])]) {
+      if (!x.page || x.page === leaf) continue; leaf = x.page;
+      if (String(x.pageLabel || x.page).toLowerCase() === want) out.push({ textId: t.id, block: b.id, at: x.offset || 0, quote: some(linesOf(b), x.offset || 0) });
+    }
+    return out;
+  }
+  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
 const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi' })[String(name || '').toLowerCase()] || name || 'en';
 export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';

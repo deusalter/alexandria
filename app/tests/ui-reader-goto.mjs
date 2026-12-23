@@ -1,0 +1,40 @@
+// Going to a place in a book: a press on the line at the foot, a share of the book ("37%") and a printed page ("page 214").
+import fs from 'node:fs';
+import path from 'node:path';
+import { openReader, equal, ok } from './helpers/reader.mjs';
+import { openBook, sentence } from '../ui/reader/book.js';
+
+const t = await openReader(['w-moby-dick']), check = t.runner.check, dir = path.join(t.dir, 'books', 'w-moby-dick', 'text');
+// The seed's file knows no printed pages: every fifth paragraph begins one, the first chapter's in Roman numbers.
+let leaf = 0; for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
+  const x = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); x.blocks.forEach((b, i) => { if (i % 5 === 0) leaf++; b.page = leaf; b.pageLabel = leaf <= 4 ? ['i', 'ii', 'iii', 'iv'][leaf - 1] : String(leaf - 4); }); fs.writeFileSync(path.join(dir, f), JSON.stringify(x));
+}
+
+const book = async (chapters) => {   // a small book without a browser
+  const texts = chapters.map((blocks, i) => ({ id: 't' + i, workId: 'w', title: 'Chapter ' + i, chars: blocks.reduce((n, b) => n + (b.text || '').length, 0), blocks }));
+  const b = openBook({ A: { get: (id) => id === 'w' ? { id: 'w' } : texts.find((x) => x.id === id), texts, isWorkTextsLoaded: () => true, annotationsOn: () => [] }, api: async () => ({ texts }) }, 'w'); return b;
+};
+await check('a sentence begins after the one before it, not after "Mr."', () => {
+  const s = 'He came in. “Mr. Starbuck sat down.” Then nobody spoke'; const at = (w) => s.slice(sentence(s, s.indexOf(w))).split(' ')[0];
+  equal([at('came'), at('Starbuck'), at('spoke'), sentence('one two three', 9), '夜。雨。'.slice(sentence('夜。雨。', 2))], ['He', '“Mr.', 'Then', 0, '雨。'], 'beginnings');
+});
+await check('a share of a book is the words that stand there; near its name it is the chapter', async () => {
+  const p = (c, n) => ({ id: c + n, kind: 'p', text: `First of ${c}${n} ${'x'.repeat(40)}. Second of ${c}${n} ${'y'.repeat(120)}.` }), b = await book([[p('a', 1), p('a', 2)], [{ id: 'pic', kind: 'fig' }], [p('c', 1), p('c', 2)]]);
+  equal(b.share(.5), null, 'before the words are here'); await b.words(); const at = (f, near) => { const x = b.share(f, near); return `${x.textId} ${x.block || 'top'} ${x.quote.split(' ').slice(0, 3).join(' ')}`; };
+  equal([at(0), at(.2), at(.3), at(.52), at(.65), at(1), at(.11), at(.11, .2)], ['t0 top First of a1', 't0 a1 Second of a1', 't0 a2 First of a2', 't2 top First of c1', 't2 c1 Second of c1', 't2 c2 Second of c2', 't0 a1 Second of a1', 't0 top First of a1'], 'places'); equal(b.page('1'), [], 'a book without printed pages');
+  const bare = await book([[{ id: 'pic', kind: 'fig' }]]); await bare.words(); equal(bare.share(.7), { textId: 't0', quote: '' }, 'a book of pictures');
+});
+await check('a press on the line of the book goes to the words it shows, and there is a way back', async () => {
+  const p = await t.page('#reader/t-moby-dick-44'); const line = await p.locator('.read-thread').boundingBox(); await p.mouse.move(line.width * .612, line.y + 1); await p.waitForSelector('.thread-words');
+  const shown = await p.textContent('.thread-words'), name = await p.textContent('.thread-name'); ok(shown.length > 20, shown); await p.mouse.click(line.width * .612, line.y + 1);
+  await p.waitForFunction(() => AX.state.page.id !== 't-moby-dick-44' && document.querySelector('.way-back')); const at = await p.evaluate(() => { const x = AX.state.page.flow.place(), el = AX.state.page.flow.active.blocks.get(x.block)?.el; return { book: x.book, words: el?._text.slice(x.at).replace(/\s+/g, ' ') || '', name: AX.state.page.flow.active.title }; });
+  ok(Math.abs(at.book - .612) < .01, 'at ' + at.book); ok(name.includes(at.name), name + ' / ' + at.name); ok(at.words.startsWith(shown.slice(0, 20)), at.words.slice(0, 60) + ' / ' + shown);
+  await p.click('.way-back'); await p.waitForFunction(() => AX.state.page.id === 't-moby-dick-44'); await p.close();
+});
+await check('Find knows "37%" and "page 214", and says when a book has no such page', async () => {
+  const p = await t.page('#reader/t-moby-dick-44'), find = async (q) => { await p.keyboard.press('f'); await p.fill('.pp-find', q); }, place = () => p.evaluate(() => { const x = AX.state.page.flow.place(), b = AX.state.page.flow.active.blocks.get(x.block)?.b; return { book: x.book, at: x.at, label: b?.pageLabel }; });
+  await find('37%'); await p.waitForSelector('.pp-row.words .pp-q'); await p.keyboard.press('Enter'); await p.waitForFunction(() => Math.abs(AX.state.page.flow.place().book - .37) < .01); await p.waitForFunction(() => document.querySelector('.page-panel').hidden);
+  for (const [q, label] of [['page 214', '214'], ['p. 90', '90'], ['iii', 'iii']]) { await find(q); await p.waitForFunction((q) => document.querySelector('.pp-find').value === q && document.querySelector('.pp-row .pp-q'), q); const says = await p.textContent('.pp-row .pp-q'); await p.keyboard.press('Enter'); await p.waitForFunction((l) => { const f = AX.state.page.flow, x = f.place(); return f.active.blocks.get(x.block)?.b.pageLabel === l; }, label); const now = await place(); equal([now.label, now.at], [label, 0], q); ok(says.length > 0, 'its words'); await p.waitForFunction(() => document.querySelector('.page-panel').hidden); }
+  await find('page 99999'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === 'Not in this book'); await p.keyboard.press('Escape'); await p.close();
+});
+await t.finish();
