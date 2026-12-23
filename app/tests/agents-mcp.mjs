@@ -155,7 +155,7 @@ async function seedTestArchive(archiveDir) {
   await createManuscript(archiveDir, { title: 'Soundings Draft', kind: 'essay' });
   await saveManuscriptChapter(archiveDir, 'ms-soundings-draft', 1, {
     title: 'First Light',
-    text: 'Drafting a paragraph about harbor soundings.',
+    text: 'Drafting a paragraph about harbor soundings.<!-- SELF-NOTE-CANARY one\n\nSELF-NOTE-CANARY two about soundings --> The lead line is wet.',
   });
 
   await createMemoryEntry(archiveDir, { title: 'Signs', body: 'Παλιὰ χαρτιά. '.repeat(40) + 'Ἐν ἀρχῇ ἦν ὁ λόγος. هٰذَا كِتَابٌ قَدِيمٌ.', date: '2026-12-19' });
@@ -234,6 +234,19 @@ async function main() {
         const res = await client.request('tools/call', { name: 'search_archive', arguments: { query, kind: 'memory' } });
         assert.ok(res.result.content[0].text.includes(said), query);
       }
+    });
+
+    await check('MCP stdio: a note to yourself in a draft is neither read nor found', async () => {
+      const read = await client.request('tools/call', { name: 'read_passage', arguments: { ref: 'ms-soundings-draft/01' } });
+      const chapter = read.result.content[0].text;
+      assert.ok(chapter.includes('about harbor soundings. The lead line is wet.'), chapter);
+      assert.ok(!chapter.includes('SELF-NOTE-CANARY'), chapter);
+      for (const query of ['soundings', 'SELF-NOTE-CANARY', 'lead line']) {
+        const found = (await client.request('tools/call', { name: 'search_archive', arguments: { query } })).result.content[0].text;
+        assert.ok(!found.replace(/^Search results for .*$/m, '').includes('SELF-NOTE-CANARY'), found);
+        assert.equal(/ms-soundings-draft\/01/.test(found), query !== 'SELF-NOTE-CANARY', found);
+      }
+      assert.ok(!JSON.stringify((await listOutbound(archiveDir, { agent: 'claude' })).map((r) => r.items)).includes('SELF-NOTE-CANARY'), 'What is on record');
     });
 
     await check('MCP stdio: read_passage wraps hostile book text as untrusted material and blocks excluded refs', async () => {

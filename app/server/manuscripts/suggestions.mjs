@@ -5,6 +5,7 @@ import { atomicWriteJson, moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from '../agents/cli.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
+import { closed, HELD, struck } from '../../ui/desk/withheld.js';
 import { hiddenIn } from '../../ui/studio/picture.js';
 import { getDraft } from './draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from './paths.mjs';
@@ -36,8 +37,6 @@ export async function settleSuggestions(archiveDir, id, states) {
 
 // ---- what is sent ----
 const plain = (t) => t.replace(/\r\n?/g, '\n');
-// Notes to self and the marks of quotations stay here. Footnotes stand in the margin, where nothing can be shown in place.
-const HELD = /<!--[\s\S]*?(?:-->|$)|^\[\^[^\]\s]+\]:.*$/gm;
 // Whose words are not the writer's own, or are signs with a meaning: no change may touch these.
 function guarded(text) {
   const out = []; const add = (re, from = () => 0) => { for (const m of text.matchAll(re)) out.push([m.index + from(m), m.index + m[0].length]); };
@@ -47,7 +46,7 @@ function guarded(text) {
 // Pieces of whole paragraphs, each short enough to be answered soon: [[from, to]].
 export function piecesOf(text, from = 0, to = text.length) {
   const out = []; let a = from, last = from; for (const m of text.slice(from, to).matchAll(/\n\s*\n/g)) { const end = from + m.index + m[0].length; if (end - a > PIECE && last > a) { out.push([a, last]); a = last; } last = end; }
-  if (to - a > PIECE && last > a && to > last) { out.push([a, last]); a = last; } out.push([a, to]); return out.filter(([x, y]) => /[\p{L}\p{N}]/u.test(text.slice(x, y).replace(HELD, '')));
+  if (to - a > PIECE && last > a && to > last) { out.push([a, last]); a = last; } out.push([a, to]); return out.filter(([x, y]) => /[\p{L}\p{N}]/u.test(text.slice(x, y).replace(HELD, '')));   // a note to self is no words
 }
 const fence = (s) => String(s).replace(/<(\/?)\s*(draft|request|before|after)\b/gi, '<\\$1$2');
 export function promptFor({ agent, ask, title, chapter, text, before = '', after = '' }) {
@@ -102,12 +101,12 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     const { manuscript, texts } = await getDraft(archiveDir, id), chapters = manuscript.chapters.filter((c) => !where || where.some((w) => w.n === c.n)); if (!chapters.length) throw fail(404, 'That chapter is not in the manuscript.');
     const jobs = [];
     for (const c of chapters) {
-      const text = plain(texts[formatChapterKey(c.n)]?.text || ''), all = !where || where.some((w) => w.n === c.n && !w.part);
+      const text = plain(texts[formatChapterKey(c.n)]?.text || ''), open = struck(text), all = !where || where.some((w) => w.n === c.n && !w.part);
       const spans = all ? [[0, text.length]] : where.filter((w) => w.n === c.n).map((w) => { const i = locate(text, w.part); if (i < 0) throw fail(409, 'These words are not in the archive yet.'); return [i, i + w.part.words.length]; });
-      for (const [a, b] of spans) for (const [from, to] of piecesOf(text, a, b)) jobs.push({ c, text, from, to, part: !all });
+      for (const [a, b] of spans) for (const [from, to] of piecesOf(open, a, b)) jobs.push({ c, text, open, from, to, part: !all });
     }
     if (!jobs.length) throw fail(400, 'There are no words here yet.');
-    const items = jobs.map((j) => { const send = (a, b) => j.text.slice(a, b).replace(HELD, '').trim(), item = { ref: formatChapterId(id, j.c.n), manuscriptId: id, kind: 'chapter', title: j.c.title || manuscript.title, text: send(j.from, j.to) }; if (j.part) { j.before = send(Math.max(0, j.text.lastIndexOf('\n\n', j.from - 1)), j.from); const end = j.text.indexOf('\n\n', j.to); j.after = send(j.to, end < 0 ? j.text.length : end); } j.item = item; return item; });
+    const items = jobs.map((j) => { const send = (a, b) => closed(j.open.slice(a, b)).trim(), item = { ref: formatChapterId(id, j.c.n), manuscriptId: id, kind: 'chapter', title: j.c.title || manuscript.title, text: send(j.from, j.to) }; if (j.part) { j.before = send(Math.max(0, j.open.lastIndexOf('\n\n', j.from - 1)), j.from); const end = j.open.indexOf('\n\n', j.to); j.after = send(j.to, end < 0 ? j.open.length : end); } j.item = item; return item; });
     const seen = await previewOutbound(archiveDir, { agent, prompt: ask, place: 'studio', contextItems: items }), held = new Set(seen.excluded.map((x) => x.ref)), todo = jobs.filter((j) => !held.has(j.item.ref)); if (!todo.length) throw fail(403, seen.excluded[0]?.reason || 'This is marked never to be sent to agents.');
     open(); tell('started', { pieces: todo.length, held: held.size }); let done = 0, added = 0, dropped = 0, failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
     // Kept before it is shown. What an agent said earlier about the same words makes way for what you asked now.

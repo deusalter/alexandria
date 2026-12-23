@@ -722,8 +722,8 @@ async function run() {
           await setExclusion(reuseDir, privRef, true);
           await deleteAnnotation(reuseDir, oldNote);
 
-          // Write a new note on a PUBLIC book -> reuses the exact same note id (`a-001`)!
-          const newNote = (await createAnnotation(reuseDir, {
+          // A new note on a PUBLIC book has the removed one's id, as happened before ids were given once only.
+          const freshNote = (await createAnnotation(reuseDir, {
             textId: 't-walden-1',
             block: 1,
             start: 0,
@@ -732,7 +732,11 @@ async function run() {
             kind: 'note',
             note: 'Farms and fences.',
           })).annotation.id;
-          assert.equal(newNote, oldNote, 'Expected note id reuse to exercise regression');
+          const notesPath = path.join(reuseDir, 'notes', 'w-walden.jsonl');
+          const notesRaw = await fs.readFile(notesPath, 'utf8');
+          assert.ok(notesRaw.includes(`"${freshNote}"`));
+          await fs.writeFile(notesPath, notesRaw.replace(`"${freshNote}"`, `"${oldNote}"`));
+          const newNote = oldNote;
 
           // 1) Taste prompt must NOT contain the old discovery's title or claim!
           let tastePrompt = '';
