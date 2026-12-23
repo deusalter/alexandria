@@ -63,6 +63,16 @@ await runner.check('group names never run into each other', () => {
   const groups = Array.from({ length: 26 }, (_, i) => ({ name: 'A long name ' + i, ids: ['w' + i] })), p = lay(26, { groups });
   for (const r of p.rows) r.names.forEach((n, i) => { if (i) ok(n.x >= r.names[i - 1].x + measure(r.names[i - 1].name, 13), n.name); });
 });
+await runner.check('in a grid a long name stands over its own books: not over the edge, not in the next one, and no book moves for it', () => {
+  const nameWide = (t) => measure(t, 15), long = 'Natural things, and weather', short = 'A';
+  for (const [least, most] of [[136, 720], [260, 1184]]) for (const [W, H, u] of [[560, 300, 1], [836, 370, 1], [1176, 450, 1], [1800, 640, 1.167]]) for (const n of [4, 11, 40, 200]) for (const each of [1, 2, 5]) {
+    const books = shelf(n), made = (name) => { const groups = Array.from({ length: Math.ceil(n / each) }, (_, g) => ({ name: name + g, ids: books.slice(g * each, g * each + each).map((b) => b.id) })); return layGrid({ books, groups, W, H, caseH: H + 90 * u, u, least, most, across: 12, down: 8, tall: (w) => w * .62 + 66, nameWide }); };
+    const p = made(long), at = `${n} books, ${each} to a group, at ${W}`; ok(all(p).map((b) => b.id).join() === books.map((b) => b.id).join(), at + ': the books are not all there, in their order'); ok(p.rows.every((r, i) => i === p.rows.length - 1 || r.books.length === p.rows[0].books.length), at + ': an empty place in a row');
+    ok(p.rows.flatMap((r) => r.names).length === Math.ceil(n / each), at + ': a name is missing'); ok(p.scrolls || p.rows.length * p.rowH + p.over <= H + 98 * u + .5, `${at}: ${p.rows.length} rows of ${p.rowH.toFixed()}, and it does not scroll`);
+    for (const r of p.rows) r.names.forEach((x, i) => { const end = x.x + (x.w || nameWide(x.name)), next = r.names[i + 1]; ok(end <= W + 10 * u + .5 && (!next || end < next.x), `${at}: “${x.name}” ends at ${end.toFixed()}`); ok(!x.w || x.y + 40 * u <= p.growth, at + ': two lines have no room'); ok(x.name.split(' ').every((w) => nameWide(w) <= (x.w || Infinity)), `${at}: a word is wider than ${x.w}`); });
+    ok(made(short).rows.every((r) => r.names.every((x) => !x.w && !x.y)), at + ': a short name moved');
+  }
+});
 await runner.check('every group is named at its first book, also when it is one thin spine', () => {
   for (const n of [5, 10, 26]) { const groups = Array.from({ length: n }, (_, i) => ({ name: 'This month ' + i, ids: ['w' + i] })), p = lay(n, { groups, W: n === 10 ? 1800 : 1176 }), at = new Map(all(p).map((b) => [b.id, b.x]));
     const named = p.rows.flatMap((r) => r.names); ok(named.length === n && named.every((x, i) => x.name === groups[i].name && x.x === at.get('w' + i)), n + ': ' + JSON.stringify(named)); }
