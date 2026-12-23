@@ -1201,6 +1201,11 @@ export function parseWikiInner(inner) {
 /**
  * Parse a Markdown file completely without altering any bytes.
  */
+/** The stretches of a note no link stands in or may be made in: front matter, code and comments. */
+export function unlinkable(content) {
+  return scanProtectedRanges(content, parseFrontMatter(content).bodyOffset, buildLineOffsets(content)).protectedRanges;
+}
+
 export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
   const text = String(content || '');
   const lineOffsets = buildLineOffsets(text);

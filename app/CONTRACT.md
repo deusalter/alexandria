@@ -191,6 +191,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `DELETE /api/notes/file`, `POST /api/notes/trash` | `?path=` / `{ path }` | `{ trashed: { id, originalPath, trashRelPath, isDir, trashedAt } }` |
 | `GET /api/notes/trash`, `POST /api/notes/trash/restore` | `{ id, targetPath? }` | `{ items }` / `{ restored }` |
 | `POST /api/notes/folder`, `POST /api/notes/move` | `{ path }` / `{ from, to, updateLinks? }` | `{ folder, ref }` / `{ moved, updatedFiles, skippedFiles? }` |
+| `GET /api/notes/mentions` | `path` | Where the note's name or another name of it is written in other notes without a link: `{ mentions: [{ path, title, rev, at, end, words, link, text, start, stop }], more }`. Writing `link` in place of `content.slice(at, end)` makes it one. Names that are ordinary words are answered only where written with a capital inside a sentence. Private notes are left out. |
 | `GET /api/notes/backlinks`, `/links`, `/resolve`, `/tags`, `/tasks`, `/search` | query params | Sentence backlinks (`{ path, title, folder, text, start, end }`), outgoing links, resolution, tags, tasks, full-text search |
 | `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
 | `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |

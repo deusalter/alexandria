@@ -45,6 +45,7 @@ import {
   listTrashedTemplates,
   restoreTemplate,
 } from '../notes/templates.mjs';
+import { getMentions } from '../notes/mentions.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
 function parseBoolParam(val, fallback) {
@@ -238,6 +239,15 @@ export const routes = [
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await getBacklinks(archiveDir, relPath, { sync });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/mentions',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const relPath = query.get('path');
+      if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      sendJson(res, 200, await getMentions(archiveDir, relPath));
     },
   },
   {
