@@ -3,6 +3,7 @@ import { BUILTIN_STYLES, chosenCitationStyle, nameOfCitationStyle } from '../../
 import { makeSources } from '../../desk/sources.js';
 import { A, api } from '../archive.js';
 import { go } from '../router.js';
+import { state } from '../state.js';
 import { store } from '../store.js';
 
 export function mount(main, route, ctx) {
@@ -25,5 +26,7 @@ export function mount(main, route, ctx) {
   page.show(null, route.arg);
   loadStyles().then((changed) => { if (changed) page.draw(); });
   ctx.onKey(['Escape'], () => ctx.back());
-  return { focus: page.focus, destroy: page.destroy };
+  /** Another light or theme is the stylesheet's affair: it stays as it is, with what you are writing. */
+  const again = () => state.route.surface === 'sources' && state.route.arg === route.arg;
+  return { focus: page.focus, again, destroy: page.destroy };
 }

@@ -75,7 +75,19 @@ function drawTethers(P, body, col, view, z) {
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
-    if (far) { it.anchor?.closest?.('.blk')?.classList.add('told'); const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
+    if (far) { const block = it.anchor?.closest?.('.blk'), back = !!block?.matches(':dir(rtl)'); block?.classList.add('told'); const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '') + (back ? ' back' : '')); t.setAttribute('x', back ? it._ar.right - body.left + 10 : it._ar.left - body.left - 10);   // where the paragraph begins
+      t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
     line(from.get(it).right - body.left + 6, it._top + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
+}
+
+/** Moves what stands beside the text without taking it off the page: a note you are writing in is not left by it, and keeps the caret. */
+export function move(into, el, before = null) {
+  const on = el.contains(document.activeElement) && document.activeElement, sel = getSelection(), caret = on && on.contains(sel.anchorNode) && [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset];
+  try { into.moveBefore(el, before); } catch { into.insertBefore(el, before); }
+  if (!on) return;
+  if (document.activeElement !== on) on.focus({ preventScroll: true });
+  // The browser forgets at a move that what has the keyboard is in here (:focus-within), so it is written down until you leave.
+  if (!el.classList.contains('held')) { el.classList.add('held'); const left = (e) => { if (el.contains(e.relatedTarget)) return; el.classList.remove('held'); el.removeEventListener('focusout', left); }; el.addEventListener('focusout', left); }
+  if (caret) sel.setBaseAndExtent(...caret);
 }
