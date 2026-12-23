@@ -9,9 +9,11 @@ html { --said: color-mix(in srgb, var(--accent) 82%, var(--ink)); }
 html[data-theme=selvedge][data-light=day] { --said: var(--accent-ink); }
 html[data-theme=zwischenraum][data-light=night] { --said: color-mix(in srgb, var(--accent) 62%, var(--ink)); }
 html[data-theme=lucubration][data-light=night] { --lamplight: rgba(233, 169, 91, .42); }
-html[data-theme=lucubration][data-light=night] .hearing :is(.blk, .text-title, .cm-line) { text-shadow: 0 0 .7em transparent; }   /* room for it: a highlight's own shadow is cut off at the edge of the text */
+html[data-theme=lucubration][data-light=night] .hearing :is(.blk, .text-head, .cm-line) { text-shadow: 0 0 .7em transparent; }   /* room for it: a highlight's own shadow is cut off at the edge of the text */
 @media not ((prefers-contrast: more) or (forced-colors: active)) {
-  .hearing :is(.book .blk, .book .text-title, .cm-content.ed) { --lit: var(--ink); --out: var(--ink-soft); --glow: var(--lamplight, transparent); transition: color 240ms ease-out; }
+  .hearing :is(.book .blk, .book .text-head, .cm-content.ed) { --lit: var(--ink); --out: var(--ink-soft); --glow: var(--lamplight, transparent); }
+  .hearing :is(.book .blk, .book .text-title, .cm-content.ed) { transition: color 240ms ease-out; }
+  .hearing:not(.lamp) :is(.book .blk, .book .text-head, .cm-content.ed) { --out: var(--ink); }   /* paused: the page comes back to the sentence, which has never left */
   html[data-theme] .lamp :is(.book .blk, .book .text-title, .cm-content.ed) { color: var(--ink-soft); }
   html[data-theme] .lamp .book .blk.drop:not(.said-first)::first-letter { color: inherit; }
   html[data-theme] .lamp .book .fnref { color: inherit; }
