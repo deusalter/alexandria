@@ -110,7 +110,9 @@ try {
     const leave = async left => { await page.locator('.wait-one').first().hover(); await page.locator('.wait-out').first().click(); await until(n => document.querySelectorAll('.wait-one').length === n, left); };
     const inLibrary = () => until(() => location.hash === '#library' && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
     await leave(1); await leave(0); await inLibrary();
-    must(!await page.locator('[aria-label^="Which books"]').count(), 'The Library still offers a page with nothing on it');
+    await page.locator('[aria-label^="Which books"]').first().click();
+    must(!/Waiting/.test(await page.locator('.menu-list').innerText()), 'The Library still offers a page with nothing on it');
+    await page.keyboard.press('Escape');
     await page.locator('#toast button').click();
     await until(() => location.hash === '#library/waiting' && document.querySelectorAll('.wait-one').length === 1);
     await leave(0); await inLibrary();
