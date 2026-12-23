@@ -176,9 +176,19 @@ function look(afresh = true) {
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.name === was.name); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
   const drawn = afresh ? 60 : Math.max(60, shown); // as many as you had come past, so that the list stays where it is
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
-  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(drawn, false); list.scrollTop = at;
+  // What more comes in stands around the hit you are on: drawn again, a screen reader would say it again.
+  const held = afresh ? null : list.querySelector('[aria-selected=true]');
+  if (held) [...list.children].forEach(x => x !== held && x.remove()); else list.replaceChildren();
+  list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(drawn, false); if (held) keep(held); list.scrollTop = at;
   if (!rows.length && asked.get(typed) !== null) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
   mark(afresh);
+}
+/** held stands before the new rows: it takes the place of the one that is the same, or goes. */
+function keep(held) {
+  const same = list.querySelector(`.fi-hit:not([aria-selected=true])[data-i="${chosen}"]`);
+  if (!same || same.id !== held.id || same.innerHTML !== held.innerHTML || same.className !== held.className) { held.remove(); return; }
+  while (held.nextSibling !== same) list.insertBefore(held.nextSibling, held);
+  same.remove();
 }
 /** Draws the next rows, as far as they are wanted. */
 function more(upTo = shown + 60, loadMore = true) {
@@ -198,8 +208,8 @@ function mark(into = true) {
   if (chosen >= shown) more(chosen + 30, true);
   else if (chosen >= Math.max(0, rows.length - 40) && rows.length && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
   const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
-  if (was) was.setAttribute('aria-selected', 'false');
-  if (now) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
+  if (was && was !== now) was.setAttribute('aria-selected', 'false');
+  if (now) { if (now !== was) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); } if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
   show(rows[chosen]);
 }
 /** The chapter a book begins with, past the title page and the thanks. */

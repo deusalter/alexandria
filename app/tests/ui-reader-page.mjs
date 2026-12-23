@@ -17,6 +17,9 @@ await t.together([
     const p = await t.page('#reader/t-phaedrus-1'), cdp = await p.context().newCDPSession(p); await cdp.send('Performance.enable'); const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value, many = await p.locator('.book .blk').count(); ok(many > 300, 'a long chapter: ' + many);
     for (const theme of ['tacet', 'engine', 'habitus', 'lucubration', 'selvedge']) { const was = await layouts(); await p.evaluate((x) => AX.userSetTheme(x, { quiet: true }), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); await settle(p); await settle(p); const n = await layouts() - was; ok(n < many / 2, `${theme}: ${n} times for ${many} paragraphs`); }
   }),
+  () => check('while you write in a panel, Alt with a bracket still changes chapter', async () => {
+    const p = await t.page(M + '42'); await press(p, 'f'); await p.keyboard.type('whale'); await press(p, 'Alt+]'); await active(p, 't-moby-dick-43'); await p.close();
+  }),
   () => check('after a restart, a chapter not yet here says what to do', async () => {
     const p = await t.page(M + '42'), said = 'Alexandria restarted. Open the new link printed when the server started, or reopen the desktop app.';
     await p.route('**/api/texts/t-moby-dick-120', (r) => r.fulfill({ status: 403, json: { error: said, code: 'invalid_token' } })); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector(`.saying .read-status >> text=${said}`);
@@ -70,13 +73,14 @@ await t.together([
   }),
   () => check('the same page is open when the text was made larger and smaller again, also one that begins in the middle of a word', async () => {
     const p = await t.page(M + '44', { w: 1920, h: 1080 }), r = await p.evaluate(async () => {
-      const { flow } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = { moved: [], broken: 0 }; flow.setType({ turned: true }); await rest(); const { size } = flow.type, all = flow.place().sheets;
-      for (let s = 2; s <= all; s++) {
+      const { flow } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = { moved: [], broken: 0 }; flow.setType({ turned: true }); await rest(); const first = flow.type.size;
+      // whether a page ends in the middle of a word is up to the browser: larger letters are tried until one does
+      for (let size = first; size === first || (!out.broken && size < first + 8); size++) for (let s = (flow.setType({ size }), await rest(), 2); s <= flow.place().sheets; s++) {
         await flow.go('t-moby-dick-44'); for (let i = 1; i < s; i++) flow.turn(1); while (flow.place().sheet !== s) await rest(); await new Promise((r) => setTimeout(r, 300));
         const a = flow.place(), text = flow.active.blocks.get(a.block)?.el._text || ''; if (/\p{L}{2}$/u.test(text.slice(0, a.at)) && /^\p{L}/u.test(text.slice(a.at))) out.broken++;
         for (const x of [size + 1, size]) { flow.setType({ size: x }); await rest(); } if (flow.place().sheet !== s) out.moved.push([s, flow.place().sheet]);
       }
-      return out;
+      flow.setType({ size: first }); await rest(); return out;
     });
     equal(r.moved, [], 'pages that were left'); ok(r.broken, 'one of them begins in the middle of a word');
     await p.evaluate(async () => { const { flow } = AX.state.page; await flow.go('t-moby-dick-44'); await flow.turn(1); }); await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2); await settle(p); const kept = () => p.locator('.read-thread i').count(), before = await kept(); await press(p, 'b'); await p.waitForSelector('[aria-pressed=true]:text-is("Bookmarked")'); equal(await kept(), before + 1, 'a bookmark there'); await press(p, 'b'); equal(await kept(), before, 'is found again, and not made twice'); await p.close();
@@ -85,10 +89,10 @@ await t.together([
     const p = await t.page(M + '45'), top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop), sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet); await settle(p);
     for (const y of [20, 775]) { const was = await top(); await p.mouse.move(520, y); await p.mouse.wheel(0, 200); await p.waitForFunction((was) => document.querySelector('.page-run').scrollTop > was + 150, was); }
     const [was, is] = await p.evaluate(async () => {   // also in the moment after a jump, when a wheel still turning is held off
-      const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame); run.dispatchEvent(new WheelEvent('wheel')); await AX.state.page.flow.go('t-moby-dick-54'); const was = run.scrollTop;
-      document.getElementById('head').dispatchEvent(new WheelEvent('wheel', { deltaY: 200, cancelable: true })); await frame(); await frame(); return [was, run.scrollTop];
+      const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame), at = () => Math.round(document.querySelector('.book[data-text="t-moby-dick-54"]').getBoundingClientRect().top); run.dispatchEvent(new WheelEvent('wheel')); await AX.state.page.flow.go('t-moby-dick-54'); const was = at();   // where the chapter stands: another may still be set above it
+      document.getElementById('head').dispatchEvent(new WheelEvent('wheel', { deltaY: 200, cancelable: true })); await frame(); await frame(); return [was, at()];
     });
-    ok(Math.abs(is - was - 200) < 3, `after a jump: ${was}, then ${is}`);
+    ok(Math.abs(was - is - 200) < 3, `after a jump: ${was}, then ${is}`);
     await p.evaluate(async () => { const { flow } = AX.state.page; flow.setType({ turned: true }); await flow.go('t-moby-dick-45'); }); await settle(p); equal(await sheet(), 1, 'the first'); await p.mouse.move(520, 20); await p.mouse.wheel(0, 120); await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2); await p.close();
   }),
   () => check('on a large screen what stands beside the words keeps to its lines when pages turn, forth and back', async () => {

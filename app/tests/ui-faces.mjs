@@ -5,6 +5,7 @@ import { openStudio, equal, ok } from './helpers/studio.mjs';
 import { languageOf } from '../ui/js/script.js';
 
 const WORDS = { ar: 'المترجم أيًّا', fa: 'هیچ‌کدام گفت', he: 'המתרגם שְׁלוֹמִי', hi: 'अनुवादक घरों', ja: '無鉄砲で小供の 立っている', zh: '译者站在两座房子之间', 'zh-Hant': '譯者站在兩座房子之間 屬於', ko: '번역가는 사이에', ru: 'Переводчик Ёжик', uk: 'їжак ґанок', el: 'μεταφραστὴς ἀνάμεσα Ὠδὴ πολύ ἔργον Ωμέγα', th: 'ผู้แปลยืน', en: 'naïve œuvre Émigré' };
+WORDS['zh-Hans'] = 'it’s O’Brien';   // English words in a Chinese paragraph
 const t = await openStudio(), { check } = t.runner;
 async function open(a, hash, wait, theme = 'mordant') { const p = t.watch(await (await t.context()).newPage()); await p.goto(`${a.base}/ui/index.html?theme=${theme}&light=day&nohint${hash}`, { timeout: 45000 }); await p.waitForSelector(wait); return p; }
 
