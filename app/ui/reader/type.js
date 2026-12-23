@@ -32,3 +32,6 @@ export function makeTypeLine(o) {
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
   return { el, show, close, draw, get open() { return open; }, destroy() { el.remove(); } };
 }
+
+// A message that is wider than the room between the buttons stands on a line of its own above them.
+export function fits(foot, status) { foot.classList.remove('tall'); if (foot.classList.contains('saying')) foot.classList.toggle('tall', status.offsetWidth > status.parentNode.clientWidth + 1); }

@@ -22,6 +22,7 @@
 <link rel="stylesheet" data-lazy="themes/tacet/theme.css" blocking="render">
 <link rel="stylesheet" data-lazy="themes/lucubration/theme.css" blocking="render">
 <link rel="stylesheet" href="css/places.css">
+<link rel="stylesheet" href="css/scripts.css">
 <link rel="stylesheet" data-lazy="css/library.css">
 <link rel="stylesheet" data-lazy="css/morning.css">
 <link rel="stylesheet" href="css/notes.css">
@@ -33,6 +34,7 @@
 <link rel="stylesheet" href="css/graph.css">
 <link rel="stylesheet" data-lazy="css/page.css">
 <link rel="stylesheet" data-lazy="css/desk.css">
+<link rel="stylesheet" data-lazy="css/aloud.css">
 <link rel="stylesheet" data-lazy="css/citing.css">
 <link rel="stylesheet" data-lazy="css/suggesting.css">
 <link rel="stylesheet" data-lazy="css/near.css">
@@ -40,6 +42,8 @@
 <link rel="stylesheet" data-lazy="css/agents-see.css">
 <link rel="stylesheet" data-lazy="css/backup.css">
 <link rel="stylesheet" href="css/mind.css">
+<link rel="stylesheet" data-lazy="css/errands.css">
+<link rel="stylesheet" data-lazy="css/two.css">
 <link rel="stylesheet" href="css/search.css">
 <link rel="stylesheet" data-lazy="css/press.css">
 <link rel="stylesheet" data-lazy="css/bringin.css">
@@ -76,6 +80,7 @@
   <div id="stamp" hidden></div>
   <div id="tools">
     <a id="unsent" class="tool" hidden></a>
+    <span id="heard" hidden></span>
     <button id="to-search" class="tool" type="button">Search</button>
     <button id="ask" class="tool" type="button">Ask</button>
     <a id="to-settings" class="tool" href="#settings">Settings</a>
@@ -84,7 +89,7 @@
 
 <main id="main" tabindex="-1"></main>
 
-<aside id="hand" hidden tabindex="-1" aria-label="The agents' hand"></aside>
+<aside id="hand" class="even" hidden tabindex="-1" aria-label="The agents' hand"></aside>
 <div id="finder" role="dialog" aria-modal="true" aria-label="Search" hidden></div>
 <div id="toast" hidden></div>
 <div id="say" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>

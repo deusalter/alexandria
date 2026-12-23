@@ -25,8 +25,9 @@ export function announce(msg) {
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
 export function toast(msg, ms = 2600, action = null) {
   const t = document.getElementById('toast'), hide = () => { t.hidden = true; };
-  t.replaceChildren(msg, ...(action ? [h('button', { type: 'button', onclick: () => { hide(); action.run(); } }, action.label)] : [])); t.hidden = false;
-  announce(action ? `${msg} ${action.label}.` : msg);
+  const acts = [].concat(action || []);
+  t.replaceChildren(msg, ...acts.map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false;
+  announce(acts.length ? `${msg} ${acts.map(a => a.label).join('. ')}.` : msg);
   const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.matches(':hover, :focus-within') ? wait() : hide()), ms); };
   wait();
 }
@@ -121,11 +122,12 @@ export function pick(name, options, chosen, choose) {
   return root;
 }
 
-/** One of a few: a row of words, the chosen one marked. Arrows move among them. */
-export function choice(name, options, chosen, choose) {
+/** One of a few: a row of words, the chosen one marked. Arrows move among them, and choose; with passed they only call that,
+    for a choice that must be pressed. */
+export function choice(name, options, chosen, choose, passed = choose) {
   const row = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': name }, options.map(([id, label]) =>
     h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(id === chosen), tabindex: id === chosen ? 0 : -1, onclick: () => choose(id) }, label)));
-  roam(row, choose);
+  roam(row, passed);
   return row;
 }
 /** Arrows move among the radios of a row. */

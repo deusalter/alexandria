@@ -5,6 +5,7 @@ import {
   collapseProseWhitespace,
   detectDirection,
   normalizeRanges,
+  normalizeReadings,
   stripSoftHyphens,
 } from './common.mjs';
 import { IMPORT_LIMITS, assertSafeDomDepth } from '../import-guard.mjs';
@@ -539,6 +540,31 @@ function getImageSrcFromNode(node, cssHints = null) {
   return null;
 }
 
+// A first letter set in a block of its own, over the paragraph it begins (`<div class="initial"><img alt="O"></div>`
+// and then `<p>ld Roger…`), goes to the head of that paragraph: it is the first letter of its first word.
+function joinLoneInitial(block, next, cssHints) {
+  if (!['div', 'p'].includes(tagName(block)) || !next || tagName(next) !== 'p') return false;
+  const inside = (block.children || []).filter((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
+  const letter = inside.length === 1 && isElement(inside[0]) ? inside[0] : null;
+  if (!letter) return false;
+  const image = tagName(letter) === 'img';
+  if (!(isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints))) return false;
+  const said = collapseProseWhitespace(image ? getAttr(letter, 'alt') : extractPlainTextSimple(letter));
+  const rest = extractPlainTextSimple(next).replace(/^[\s“"‘'«]+/, '');
+  if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\p{L}/u.test(rest)) return false;
+  // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
+  if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
+  // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
+  for (let first = next; first?.children?.length; first = first.children[0]) {
+    const c = first.children[0];
+    if (c.type === 'text') { c.data = c.data.replace(/^\s+/, ''); if (c.data) break; first.children.shift(); first = { children: [first] }; }
+  }
+  // Away from its block it must still be known for the first letter, or a picture saying “É” would be only a picture.
+  if (!isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
+  next.children.unshift(letter); letter.parent = next;
+  return true;
+}
+
 function resolveHrefTarget(basePath, href) {
   const raw = String(href || '').trim();
   if (!raw || /^(?:https?:|mailto:|tel:|javascript:)/i.test(raw)) return null;
@@ -560,6 +586,35 @@ function resolveHrefTarget(basePath, href) {
   return { targetPath, frag };
 }
 
+/**
+ * One `<ruby>` element: which words each reading stands over. `under()` gives the reading over the words being read now,
+ * `over(rt)` says what it is. Readings come after each part (漢<rt>かん</rt>字<rt>じ</rt>), or after all parts, in their order
+ * (<rb>漢</rb><rb>字</rb><rt>かん</rt><rt>じ</rt>). A second set, in an `<rtc>` of its own, is set after the first.
+ */
+function readingsOf() {
+  const parts = [];
+  let open = null;
+  const waiting = () => parts.find((p) => p.reading === null) || null;
+  return {
+    next() { open = null; },
+    under() {
+      if (!open) parts.push((open = { reading: null }));
+      return open;
+    },
+    over(n) {
+      open = null;
+      if (!parts.length) return;
+      const own = tagName(n) === 'rtc' ? (n.children || []).filter((c) => isElement(c) && tagName(c) === 'rt') : [];
+      if (own.length && waiting()) return void own.forEach((rt) => this.over(rt));
+      const words = (own.length ? own : [n]).map(readingText);
+      if (own.length === parts.length) return void parts.forEach((p, i) => { p.reading = [p.reading, words[i]].filter(Boolean).join(' '); });
+      const part = waiting() || parts.at(-1);
+      part.reading = [part.reading, words.join('')].filter(Boolean).join(' ');
+    },
+  };
+}
+const readingText = (n) => n.type === 'text' ? n.data || '' : (n.children || []).filter((c) => !isElement(c) || tagName(c) !== 'rp').map(readingText).join('');
+
 // ---------- Exact-Offset Rich Inline Extractor ----------
 // Note: Footnote marker text is KEPT in `text` with exact `[markerStart, markerEnd)` offsets,
 // so `epub.mjs` strips it ONLY when the reference actually resolves to a real footnote!
@@ -570,6 +625,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
     const emRanges = [];
     const strongRanges = [];
     const scRanges = [];
+    const readings = []; // [start, end, the reading's own object]: one reading may cover several runs and the spaces between
     const refMarks = [];
     const openRefs = [];
     let curEm = -1;
@@ -577,9 +633,12 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
     let curSc = -1;
     let dropcapLen = 0;
     let dropcapImage = null;
+    let dropcapDrawn = false;   // the letter is a picture, whether or not its file was found
     let seenNonSpace = false;
     let pendingSpace = false;
     let pendingSpaceFlags = null;
+    let spaceOutsideDropcap = false;
+    let spaceBreaksLine = false;   // a source file's own line break after the letter, as often inside a word as not
 
     const pushChar = (ch, flags) => {
       const pos = out.length;
@@ -587,8 +646,14 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
       if (flags.em) { if (curEm < 0) curEm = pos; } else if (curEm >= 0) { emRanges.push([curEm, pos]); curEm = -1; }
       if (flags.strong) { if (curStrong < 0) curStrong = pos; } else if (curStrong >= 0) { strongRanges.push([curStrong, pos]); curStrong = -1; }
       if (flags.sc) { if (curSc < 0) curSc = pos; } else if (curSc >= 0) { scRanges.push([curSc, pos]); curSc = -1; }
+      if (flags.ruby) {
+        const last = readings.at(-1);
+        if (last && last[2] === flags.ruby) last[1] = pos + 1;
+        else readings.push([pos, pos + 1, flags.ruby]);
+      }
       if (flags.dropcap && pos === dropcapLen) {
         dropcapLen++;
+        if (flags.drawn) dropcapDrawn = true;
         if (flags.dropcapImage && !dropcapImage) dropcapImage = flags.dropcapImage;
       }
     };
@@ -613,6 +678,10 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
           if (seenNonSpace) {
             pendingSpace = true;
+            if (!seg.dropcap) {
+              spaceOutsideDropcap = true;
+              if (ch === '\n' || ch === '\r') spaceBreaksLine = true;
+            }
             pendingSpaceFlags = pendingSpaceFlags
               ? {
                 em: pendingSpaceFlags.em && seg.em,
@@ -626,7 +695,9 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
           if (pendingSpace) {
             // Do not insert a spurious space right after a dropcap letter before the rest of the word
             // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
-            const suppressAfterDropcap = dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
+            // A letter that is a word of its own keeps the space the source has after it: "A wonderful", "I was".
+            const itsOwnWord = spaceOutsideDropcap && !spaceBreaksLine && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
+            const suppressAfterDropcap = !itsOwnWord && dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
             if (!suppressAfterDropcap) {
               pushChar(' ', {
                 em: pendingSpaceFlags.em && seg.em,
@@ -637,6 +708,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
             }
             pendingSpace = false;
             pendingSpaceFlags = null;
+            spaceOutsideDropcap = false;
+            spaceBreaksLine = false;
           }
           seenNonSpace = true;
           pushChar(ch, seg);
@@ -654,6 +727,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
       em: normalizeRanges(emRanges, end),
       strong: normalizeRanges(strongRanges, end),
       sc: normalizeRanges(scRanges, end),
+      ruby: normalizeReadings(readings.map(([s, e, r]) => [s, e, r.reading]), end),
       refMarks,
       dropcap: null,
     };
@@ -694,7 +768,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
 
   const normLines = rawLines.map((rl) => {
     const r = normalizeSegmentList(rl.segs, { preserveBreaks: false });
-    return { text: r.text, em: r.em, strong: r.strong, sc: r.sc, refMarks: r.refMarks, indent: rl.indent || 0 };
+    return { text: r.text, em: r.em, strong: r.strong, sc: r.sc, ruby: r.ruby, refMarks: r.refMarks, indent: rl.indent || 0 };
   });
 
   while (normLines.length && !normLines[0].text) normLines.shift();
@@ -716,6 +790,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
   const allEm = [];
   const allStrong = [];
   const allSc = [];
+  const allRuby = [];
   const allRefMarks = [];
   for (let i = 0; i < compacted.length; i++) {
     const l = compacted[i];
@@ -724,6 +799,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
     for (const [s, e] of l.em) allEm.push([offset + s, offset + e]);
     for (const [s, e] of l.strong) allStrong.push([offset + s, offset + e]);
     for (const [s, e] of l.sc) allSc.push([offset + s, offset + e]);
+    for (const [s, e, r] of l.ruby) allRuby.push([offset + s, offset + e, r]);
     for (const rm of l.refMarks || []) {
       allRefMarks.push({
         ...rm,
@@ -742,6 +818,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
     em: normalizeRanges(allEm, fullText.length),
     strong: normalizeRanges(allStrong, fullText.length),
     sc: normalizeRanges(allSc, fullText.length),
+    ruby: normalizeReadings(allRuby, fullText.length),
     refMarks: allRefMarks,
     dropcap: null,
   };
@@ -781,6 +858,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       if (text.trim()) hasAnyContent = true;
       segments.push({
         text,
+        ruby: text.trim() ? state.ruby?.under() : null,
         em: state.em,
         strong: state.strong,
         sc: state.sc,
@@ -792,7 +870,11 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
     }
     if (!isElement(n)) return;
     const tag = tagName(n);
-    if (FORBIDDEN_TAGS.has(tag) || tag === 'rt' || tag === 'rp' || tag === 'annotation' || tag === 'annotation-xml') return;
+    if (FORBIDDEN_TAGS.has(tag) || tag === 'rp' || tag === 'annotation' || tag === 'annotation-xml') return;
+    if (tag === 'rt' || tag === 'rtc') {
+      state.ruby?.over(n);
+      return;
+    }
     if (skipNodeSet && skipNodeSet.has(n)) return;
     if (isPgBoilerplateNode(n)) return;
 
@@ -860,6 +942,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
           strong: state.strong,
           sc: state.sc,
           dropcap: true,
+          drawn: true,
           dropcapImage: imgRef,
           indent: state.indent,
         });
@@ -955,7 +1038,9 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       dropcapImage: state.dropcapImage,
       indent: lineIndent,
       inSup: state.inSup || tag === 'sup',
+      ruby: state.ruby || (tag === 'ruby' ? readingsOf() : null),
     };
+    if (tag === 'rb') state.ruby?.next();
 
     if (n.children) {
       for (const ch of n.children) walk(ch, nextState);
@@ -1050,7 +1135,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       } else if (t === 'table') {
         const tbl = extractTableBlock(ch, { stripBacklinks: true, cssHints, sourcePath });
         if (tbl.block && tbl.block.text) {
-          rawParas.push({ text: tbl.block.text, em: [], strong: [], sc: [] });
+          rawParas.push({ text: tbl.block.text, em: [], strong: [], sc: [], ruby: [] });
         } else if (tbl.unwrap) {
           walkFnBlocks(ch);
         }
@@ -1081,10 +1166,10 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
   const shiftRanges = (ranges, delta, newLen) => {
     if (!ranges || !ranges.length) return [];
     const shifted = [];
-    for (const [s, e] of ranges) {
+    for (const [s, e, ...reading] of ranges) {
       const ns = Math.max(0, s - delta);
       const ne = Math.min(newLen, e - delta);
-      if (ne > ns) shifted.push([ns, ne]);
+      if (ne > ns) shifted.push([ns, ne, ...reading]);
     }
     return shifted;
   };
@@ -1101,6 +1186,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       em: shiftRanges(first.em, delta, newText.length),
       strong: shiftRanges(first.strong, delta, newText.length),
       sc: shiftRanges(first.sc, delta, newText.length),
+      ruby: shiftRanges(first.ruby, delta, newText.length),
     };
   } else if (rawParas.length > 1 && /^(\*+|†|‡|\[\d+\]|\d+[.)]?|Footnote\s+\d+:?)$/i.test(first.text)) {
     mark = first.text.replace(/^Footnote\s+/i, '').replace(/[:.)]+$/, '').replace(/^\[(.*)\]$/, '$1').trim() || '*';
@@ -1118,6 +1204,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       last.em = normalizeRanges(last.em, trimmed.length);
       last.strong = normalizeRanges(last.strong, trimmed.length);
       last.sc = normalizeRanges(last.sc, trimmed.length);
+      last.ruby = normalizeReadings(last.ruby, trimmed.length);
     }
   }
 
@@ -1127,6 +1214,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
   const hasEm = cleaned.some((p) => p.em.length > 0);
   const hasStrong = cleaned.some((p) => p.strong.length > 0);
   const hasSc = cleaned.some((p) => p.sc.length > 0);
+  const hasRuby = cleaned.some((p) => p.ruby.length > 0);
 
   return {
     htmlId: primaryId,
@@ -1137,6 +1225,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     ...(hasEm ? { em: cleaned.map((p) => p.em) } : {}),
     ...(hasStrong ? { strong: cleaned.map((p) => p.strong) } : {}),
     ...(hasSc ? { sc: cleaned.map((p) => p.sc) } : {}),
+    ...(hasRuby ? { ruby: cleaned.map((p) => p.ruby) } : {}),
   };
 }
 
@@ -1294,6 +1383,7 @@ function extractLetterBlock(node, opts) {
   const allEm = [];
   const allStrong = [];
   const allSc = [];
+  const allRuby = [];
   const shiftedRefs = [];
   let offset = 0;
 
@@ -1305,6 +1395,7 @@ function extractLetterBlock(node, opts) {
       for (const [s, e] of ranges.em || []) allEm.push([offset + s, offset + e]);
       for (const [s, e] of ranges.strong || []) allStrong.push([offset + s, offset + e]);
       for (const [s, e] of ranges.sc || []) allSc.push([offset + s, offset + e]);
+      for (const [s, e, r] of ranges.ruby || []) allRuby.push([offset + s, offset + e, r]);
       for (const rm of ranges.refMarks || []) {
         shiftedRefs.push({
           ...rm,
@@ -1335,16 +1426,17 @@ function extractLetterBlock(node, opts) {
     em: normalizeRanges(allEm, fullText.length),
     strong: normalizeRanges(allStrong, fullText.length),
     sc: normalizeRanges(allSc, fullText.length),
+    ruby: normalizeReadings(allRuby, fullText.length),
     fnHrefs: shiftedRefs,
   };
 }
 
 // ---------- Check if an element is purely an internal TOC link ----------
 
-function isInternalLinkOnlyNode(node) {
+function isInternalLinkOnlyNode(node, longest = 140, share = 0.7) {
   if (!isElement(node)) return false;
   const full = collapseProseWhitespace(extractPlainTextSimple(node));
-  if (!full || full.length > 140) return false;
+  if (!full || full.length > longest) return false;
   const links = [];
   function gatherA(n) {
     if (!n || !isElement(n)) return;
@@ -1359,7 +1451,7 @@ function isInternalLinkOnlyNode(node) {
   });
   if (!hasInternalHref) return false;
   const linkText = collapseProseWhitespace(links.map(extractPlainTextSimple).join(' '));
-  return linkText.length >= full.length * 0.7;
+  return linkText.length >= full.length * share;
 }
 
 // ---------- Main HTML/XHTML Document Extractor ----------
@@ -1556,7 +1648,11 @@ export function extractHtmlDocument(html, {
   function emitImageInfo(info, caption, ids, node, curDir, curLang) {
     if (!resolveImage || !info) return;
     const asset = resolveImage(info.src, sourcePath);
-    if (!asset) return;
+    if (!asset) {
+      // A picture that cannot be had still leaves its caption: those are the book's words.
+      if (caption) pushTextItem({ kind: 'p', text: caption, em: [], strong: [], sc: [], ids, fnHrefs: [] }, node, curDir, curLang);
+      return;
+    }
     const cap = caption || info.title || '';
     pushTextItem({
       kind: 'image',
@@ -1665,7 +1761,7 @@ export function extractHtmlDocument(html, {
       const sliceRange = (arr) =>
         (arr || [])
           .filter(([s, e]) => e > sOff && s < eOff)
-          .map(([s, e]) => [Math.max(0, s - sOff), Math.min(grpText.length, e - sOff)]);
+          .map(([s, e, ...reading]) => [Math.max(0, s - sOff), Math.min(grpText.length, e - sOff), ...reading]);
       const sliceRefs = (arr) =>
         (arr || [])
           .filter((rm) => rm.markerStart >= sOff && rm.markerEnd <= eOff)
@@ -1683,6 +1779,7 @@ export function extractHtmlDocument(html, {
         em: sliceRange(rich.em),
         strong: sliceRange(rich.strong),
         sc: sliceRange(rich.sc),
+        ruby: sliceRange(rich.ruby),
         ids: gi === 0 ? ids : [],
         fnHrefs: sliceRefs(fnHrefs),
       }, node, curDir, curLang);
@@ -1731,6 +1828,7 @@ export function extractHtmlDocument(html, {
           em: rich.em,
           strong: rich.strong,
           sc: rich.sc,
+          ruby: rich.ruby,
           ids: flushPendingIds(),
           fnHrefs,
         }, node, curDir, curLang);
@@ -1827,8 +1925,10 @@ export function extractHtmlDocument(html, {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        ruby: rich.ruby,
         ids,
         fnHrefs,
+        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true } : {}),
       }, node, curDir, curLang);
     }
 
@@ -1912,6 +2012,7 @@ export function extractHtmlDocument(html, {
           em: rich.em,
           strong: rich.strong,
           sc: rich.sc,
+          ruby: rich.ruby,
           ...(isLast && attribution ? { attribution } : {}),
           ids,
           fnHrefs,
@@ -1941,6 +2042,7 @@ export function extractHtmlDocument(html, {
       em: rich.em,
       strong: rich.strong,
       sc: rich.sc,
+      ruby: rich.ruby,
       ...(attribution ? { attribution } : {}),
       ids,
       fnHrefs,
@@ -2035,6 +2137,7 @@ export function extractHtmlDocument(html, {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        ruby: rich.ruby,
         ids,
         fnHrefs,
         ...(isLinkOnly ? { isLinkOnly: true } : {}),
@@ -2047,6 +2150,7 @@ export function extractHtmlDocument(html, {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        ruby: rich.ruby,
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
         ids,
         fnHrefs,
@@ -2112,6 +2216,7 @@ export function extractHtmlDocument(html, {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        ruby: rich.ruby,
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
         ids: flushPendingIds(chunkIds),
         fnHrefs,
@@ -2129,7 +2234,7 @@ export function extractHtmlDocument(html, {
       }
     };
 
-    for (const ch of container.children) {
+    for (const [at, ch] of container.children.entries()) {
       if (ch.type === 'text') {
         inlineBuf.push(ch);
         continue;
@@ -2137,6 +2242,14 @@ export function extractHtmlDocument(html, {
       if (!isElement(ch)) continue;
       const t = tagName(ch);
       if (FORBIDDEN_TAGS.has(t)) continue;
+      // What follows it at once: words standing between would be the ones it begins.
+      const after = container.children.slice(at + 1).find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
+      const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
+      if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss)) {
+        flushInline();
+        for (const id of collectAnchorIds(ch)) pendingIds.add(id);
+        continue;
+      }
       if (isPgBoilerplateNode(ch)) {
         flushInline();
         const txt = extractInlineText(ch, { cssHints: mergedCss, sourcePath });
@@ -2270,7 +2383,8 @@ export function extractHtmlDocument(html, {
       if (tbl.skip) return;
       if (tbl.block) {
         const ids = flushPendingIds(collectAnchorIds(node));
-        pushTextItem({ ...tbl.block, ids }, node, nextDir, nextLang);
+        const isLinkOnly = isInternalLinkOnlyNode(node, Infinity, 0.5);   // the contents of many books are a table
+        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true } : {}) }, node, nextDir, nextLang);
         return;
       }
       // tbl.unwrap -> walk children

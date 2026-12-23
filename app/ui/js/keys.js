@@ -1,7 +1,8 @@
 /* The keyboard: it runs commands, then the keys the open place answers to. While you type, only keys held
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
-import { askOpen, closeAsk } from './ask.js';
-import { commandFor, keyName } from './commands.js';
+import { arrangeOpen, closeArrange } from './arrange.js';
+import { askOpen, backOutOfAsk } from './ask.js';
+import { commandFor, keyName, optionWrites } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
@@ -36,7 +37,7 @@ addEventListener('pointerdown', () => { since = 9; }, true);
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
   if (searching()) searchFor(false);
-  else if (askOpen()) closeAsk();
+  else if (askOpen()) backOutOfAsk();
   else if (closeGraphSelection()) return true;
   else if (!document.getElementById('hand').hidden) hand.toggle(false);
   else if (state.route.surface === 'settings') back();
@@ -44,14 +45,17 @@ function closeOne() {
   return true;
 }
 
+// F1 is heard wherever you are, also in a field that keeps its keys to itself.
+addEventListener('keydown', e => { const c = keyName(e) === 'F1' && commandFor('F1'); if (c) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) c.run(); } }, true);
+
 const pressable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"]';
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented) return;
   // The open place sees every key first, unless something lies over it.
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
-  const name = keyName(e), held = /^(Ctrl|Alt) /.test(name);
-  const number = /^[1-7]$/.test(name), onward = number && since === 1 && typing(e);
-  if (typing(e) && !held && !onward) { if (name === 'Esc') e.target.blur(); return; }
+  const name = keyName(e), held = /^(Ctrl|Alt) /.test(name) && !(optionWrites(e) && typing(e)); // a Mac's Option in a field is writing
+  const number = /^[0-7]$/.test(name), onward = number && since === 1 && typing(e);
+  if (typing(e) && !held && !onward) { if (name === 'Esc') { if (arrangeOpen()) closeArrange(); else e.target.blur(); } return; } // the card stands beside what you write, and your caret stays there
   const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
   if (burst) return;
@@ -63,6 +67,7 @@ document.addEventListener('keydown', e => {
   for (const k of placeKeys) if (k.keys.includes(e.key)) {
     const at = document.activeElement;
     if (e.key === 'Enter' && at && at.id !== 'main' && !at.classList.contains('shelf') && at.matches(pressable)) return;
+    if (e.key === ' ' && at?.matches('button:not([role="option"]), summary')) return; // Space presses a button, whatever else it does in this place
     e.preventDefault(); k.fn(e); return;
   }
 });

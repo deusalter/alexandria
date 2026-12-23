@@ -21,6 +21,7 @@ import {
   extractDominantSpineColor,
   sanitizeAssetFilename,
   writeImportedWork,
+  decodeBrokenUtf8,
   safeResolve,
   todayIso,
 } from './common.mjs';
@@ -189,11 +190,11 @@ function decodeTextBuffer(buf) {
       return new TextDecoder('utf-16be').decode(buf);
     }
   }
-  // Strict UTF-8 check: if invalid UTF-8 bytes exist, fall back to Windows-1252
+  // Bytes that are not UTF-8 mean Windows-1252, unless nearly all the file is UTF-8 after all.
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf);
   } catch {
-    return new TextDecoder('windows-1252').decode(buf);
+    return decodeBrokenUtf8(buf);
   }
 }
 
@@ -711,6 +712,30 @@ function cleanHeadingTitle(raw) {
     .trim();
 }
 
+const CONTENTS_RE = /^(?:contents|table of contents|list of illustrations|list of figures|illustrations|index of illustrations)$/i;
+const isContentsHeading = (it) => it.kind === 'h' && CONTENTS_RE.test(cleanHeadingTitle(it.text));
+// Words to read, not a list that leads to them.
+const readable = (it) => !/^(?:h|image|break|fn-inline|chapter-marker)$/.test(it.kind) && !it.isLinkOnly;
+const wordsIn = (items) => items.filter(readable).reduce((n, it) => n + countTextWords(it.text), 0);
+const SOME_WORDS = 20;
+
+// A small book, or a careless one, has its title page, its contents and its preface in one piece, and only the contents
+// are left out. What stands before their heading is kept when there is something to read, and what comes after them from
+// the heading that stands right above words to read.
+function besideContents(items) {
+  const from = items.findIndex(isContentsHeading), before = from > 0 ? items.slice(0, from) : [];
+  const listed = items.filter((it) => it.kind === 'h' && it.isLinkOnly).length > 2;   // the contents are headings themselves
+  let at = -1;
+  for (let i = Math.max(from, 0) + 1; i < items.length && at < 0; i++) {
+    if (items[i].kind !== 'h' || isContentsHeading(items[i]) || (listed && items[i].isLinkOnly)) continue;
+    const below = items.slice(i + 1).filter((it) => it.kind !== 'break' && it.kind !== 'fn-inline');
+    if (below.length && readable(below[0]) && below.filter((it) => it.isLinkOnly).length * 3 < below.length && wordsIn(below) >= SOME_WORDS) at = i;
+  }
+  // "CHAPTER I" over its name belongs to it.
+  while (at > 0 && items[at - 1].kind === 'h' && !isContentsHeading(items[at - 1]) && (items[at - 1].level < items[at].level || (parseExplicitChapterInfo(items[at - 1].text) && !parseExplicitChapterInfo(items[at - 1].text).rest))) at--;
+  return [...(wordsIn(before) >= SOME_WORDS ? before : []), ...(at >= 0 ? items.slice(at) : [])];
+}
+
 function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   const pathLower = fullPath.toLowerCase();
   const labelLower = cleanHeadingTitle(tocLabel || '').toLowerCase();
@@ -730,11 +755,12 @@ function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
     return true;
   }
 
-  // Skip pure Table of Contents or List of Illustrations pages
-  if (metaFlags.isToc && totalWords < 1500) return true;
+  // Skip pure Table of Contents or List of Illustrations pages. That a file has the contents in it says nothing about the
+  // rest of it.
   const headingItems = items.filter((it) => it.kind === 'h');
+  if (metaFlags.isToc && totalWords < 1500 && (CONTENTS_RE.test(labelLower) || headingItems.some(isContentsHeading) || wordsIn(items) < SOME_WORDS)) return true;
   const firstHeading = cleanHeadingTitle(headingItems[0]?.text || labelLower || '').toLowerCase();
-  if (/^(?:contents|table of contents|list of illustrations|list of figures|illustrations|index of illustrations)$/.test(firstHeading)) {
+  if (CONTENTS_RE.test(firstHeading)) {
     if (contentBlocks.every((b) => countTextWords(b.text) < 25)) return true;
   }
   if (/(?:^|\/)(?:nav|toc)\b/.test(pathLower) && totalWords < 120) return true;
@@ -787,7 +813,7 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
     EXACT_BACKMATTER_HEADING_RE.test(firstHeading) ||
     (isAmbiguousBackHeading && (isBeforeBodymatter || totalWords < 350 || LEGAL_OR_CREDIT_SAMPLE_RE.test(combinedSample))) ||
     (isBeforeBodymatter && hasBackSubheading) ||
-    /^(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
+    /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^\[?colophon\b/i.test(firstText) ||
     /^there are several editions of this ebook in the project gutenberg collection/i.test(firstText) ||
@@ -944,7 +970,12 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
 
   const validSections = rawSections.filter((sec) => {
     const nonMeta = sec.items.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'chapter-marker');
-    if (isPureSkipSection(fullPath, nonMeta, sec.tocTitle, metaFlags)) return false;
+    if (isPureSkipSection(fullPath, nonMeta, sec.tocTitle, metaFlags)) {
+      const kept = besideContents(sec.items);
+      if (!kept.length) return false;
+      sec.items = kept;
+      return true;
+    }
     return nonMeta.some((it) => it.kind !== 'h' && it.kind !== 'break');
   });
 
@@ -1032,7 +1063,10 @@ function deriveChapterHeading(sec, fallbackIndex) {
       // Name short quoted opening sections "Epigraph" instead of "Section 1"
       const bodyTextBlocks = (sec.bodyItems || []).filter((it) => it.kind !== 'fn-inline' && it.kind !== 'break');
       const totalW = bodyTextBlocks.reduce((s, b) => s + countTextWords(b.text), 0);
-      if (fallbackIndex === 1 && bodyTextBlocks.length <= 2 && totalW > 0 && totalW <= 90) {
+      const [, itself] = /^\[?\s*(transcriber[’']?s?\s+notes?)\b/i.exec(bodyTextBlocks[0]?.text || '') || [];
+      if (itself) {
+        title = itself;
+      } else if (fallbackIndex === 1 && bodyTextBlocks.length <= 2 && totalW > 0 && totalW <= 90) {
         title = 'Epigraph';
       } else {
         title = `Section ${fallbackIndex}`;
@@ -1693,6 +1727,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       if (item.em && item.em.length) block.em = item.em;
       if (item.strong && item.strong.length) block.strong = item.strong;
       if (item.sc && item.sc.length) block.sc = item.sc;
+      if (item.ruby && item.ruby.length) block.ruby = item.ruby;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
@@ -1754,6 +1789,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
             shiftRangesOnDelete(block.em, delStart, delLen);
             shiftRangesOnDelete(block.strong, delStart, delLen);
             shiftRangesOnDelete(block.sc, delStart, delLen);
+            shiftRangesOnDelete(block.ruby, delStart, delLen);
             for (const other of resolvedRefs) {
               if (other === rem) {
                 other.markerEnd = delStart;
@@ -1779,6 +1815,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
           if (block.em && !block.em.length) delete block.em;
           if (block.strong && !block.strong.length) delete block.strong;
           if (block.sc && !block.sc.length) delete block.sc;
+          if (block.ruby) block.ruby = block.ruby.filter(([s, e]) => e > s);
+          if (block.ruby && !block.ruby.length) delete block.ruby;
 
           block.refs = resolvedRefs.map((r) => ({
             at: Math.max(0, Math.min(block.text.length, r.markerStart)),
@@ -1850,6 +1888,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(entry.em ? { em: entry.em } : {}),
       ...(entry.strong ? { strong: entry.strong } : {}),
       ...(entry.sc ? { sc: entry.sc } : {}),
+      ...(entry.ruby ? { ruby: entry.ruby } : {}),
     }));
 
     const verseBlocks = blocks.filter((b) => b.kind === 'verse').length;
@@ -2036,6 +2075,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     onBeforeWrite: options.onBeforeWrite,
     onCommit: options.onCommit,
     signal: options.signal,
+    builtOnly: options.builtOnly,
   });
 }
 

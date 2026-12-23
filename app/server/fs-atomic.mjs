@@ -396,11 +396,19 @@ function truncateUtf8(str, maxBytes) {
   return out;
 }
 
+/** Whether the name of a copy in the trash, which writes `/` as `__`, could mean another page as well as this one. */
+export function trashNameReadsTwoWays(rel) {
+  const parts = rel.split(/[\\/]+/);
+  // The trash of a draft is read by its names.
+  return parts[0] !== 'manuscripts' && parts.some((p) => /__|^_|_$/.test(p));
+}
+
 function buildTrashFileName(rel) {
   const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
   const unique = crypto.randomBytes(4).toString('hex');
   const flatRel = rel.replace(/[\\/]+/g, '__');
-  if (Buffer.byteLength(flatRel, 'utf8') <= MAX_TRASH_REL_BYTES) {
+  // `F__a.md` would read as `F/a.md`, and pass for a copy of that page.
+  if (!trashNameReadsTwoWays(rel) && Buffer.byteLength(flatRel, 'utf8') <= MAX_TRASH_REL_BYTES) {
     return `${timestamp}-${unique}-${flatRel}`;
   }
   const pathHash = crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
@@ -570,8 +578,8 @@ export function slugify(input, fallback = 'item') {
   return s || fallback;
 }
 
-export function todayIso() {
-  const d = new Date();
+/** The day it is here, or was at `d`. */
+export function todayIso(d = new Date()) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');

@@ -2,7 +2,7 @@
 // on the paragraph they have just written, or silence.
 //
 // 1. Free and local, always: an earlier passage that already says it in nearly the same words.
-// 2. Only when the person has said yes to it (`whileWriting.allowed`): their own agent puts the
+// 2. Only when the person has said yes to this agent (`whileWriting.allowed`, `.agent`): their own agent puts the
 //    paragraph's idea into plain sentences and names passages it remembers. Those words are only
 //    search terms: the archive's full-text index is searched with them on this computer, and
 //    nothing the agent remembers is ever shown.
@@ -31,7 +31,7 @@ import { isLinkedNoteRef } from './linked-notes.mjs';
 import { findShortlist, readChoice, readSearchAnswer, safeTag, sentText } from './bearing.mjs';
 import { firstOf, ftsAnyOf, getIndexCache, isBookDoc, isOwnDoc, loadPassages, lruGet, lruSet, privacyEntryFor, searchDocs, toItem } from './passages.mjs';
 import { getDiscoverySettings, releaseUsageSlot, reserveUsageSlot, WHILE_WRITING } from './store.mjs';
-import { forgetAsked, printOf, recallAsked, rememberAsked, sameSentence } from './while-writing-asked.mjs';
+import { forgetAsked, printOf, recallAsked, rememberAsked, sameSentence, wordForWord } from './while-writing-asked.mjs';
 import {
   countWords,
   createYieldBudget,
@@ -43,6 +43,7 @@ import {
   splitSentencesWithOffsets,
   STOP_WORDS,
 } from './text-utils.mjs';
+import { NOTES } from '../../ui/desk/withheld.js';
 
 const MAX_PARAGRAPH_CHARS = 20_000;
 const MIN_PARAGRAPH_WORDS = 10;
@@ -76,7 +77,7 @@ export function forgetWhileWritingTrouble(archiveDir) {
 }
 
 const AX_QUOTE_RE = /<!--\s*ax-quote\s+([^\r\n]*?)-->/g;
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
+const HTML_COMMENT_RE = NOTES;   // also one whose end is not in this paragraph
 const OBS_COMMENT_RE = /%%[\s\S]*?%%/g;
 const CITE_BRACKET_RE = /\[[^\[\]\r\n]*@[A-Za-z0-9_.:-]+[^\[\]\r\n]*\]/g;
 const CITE_KEY_RE = /@([A-Za-z0-9_.:-]+)/g;
@@ -343,7 +344,9 @@ const inTrouble = (root) => Date.now() - (troubles.get(root)?.at ?? -Infinity) <
 async function askAgent(archiveDir, ctx, prompt, items) {
   const { agent, runner, date, timeoutMs, entry } = ctx;
   const stopIfNotAllowed = async () => {
-    if (entry.off || (await getDiscoverySettings(archiveDir, { date })).whileWriting.allowed !== true) throw new Stopped('off');
+    // The yes was given to this agent, not to one chosen since.
+    const { whileWriting: may } = await getDiscoverySettings(archiveDir, { date });
+    if (entry.off || may.allowed !== true || may.agent !== agent) throw new Stopped('off');
     if (entry.ac.signal.aborted) throw new Stopped('aborted');
     if (!(await checkRefsPrivacy(archiveDir, ctx.draftEntries)).allowed) throw new Stopped('excluded');
   };
@@ -390,6 +393,9 @@ export async function forgetWhileWritingAnswers(archiveDir) {
   await forgetAsked(archiveDir);
 }
 
+/** The words of one sentence of the paragraph, or of all of it. */
+const wordsAt = (rawParagraph, at) => parseDraftParagraph(at ? rawParagraph.slice(at.start, at.end) : rawParagraph).clean;
+
 /** What the agent chose before, read again from the archive as it is now: gone, private, dismissed or changed is silence. */
 async function itemAgain(archiveDir, idx, found, draft, rawParagraph, keep, maybeYield) {
   const cache = getIndexCache(idx);
@@ -399,12 +405,16 @@ async function itemAgain(archiveDir, idx, found, draft, rawParagraph, keep, mayb
   const passages = await loadPassages(archiveDir, idx, cache, [...cache.docs.values()].filter(holds), maybeYield);
   for (const p of passages) {
     if (p.ref !== found.ref || !keep(p)) continue;
-    const item = toItem(p, found.quote, found.relation, { judged: true, agent: found.agent, fit: found.fit });
+    const sentences = splitSentencesWithOffsets(rawParagraph);
+    const words = sentences.map((s) => wordsAt(rawParagraph, s));
+    // The very sentence, or else the one most like it.
+    const at = found.sentence && (sentences.find((s, i) => wordForWord(draft, words[i]) === found.read) || sentences[sameSentence(draft, found.sentence, words)]) || null;
+    // A word more can turn it round. The passage stays, but the agent signs only what it has read.
+    const read = found.read === wordForWord(draft, wordsAt(rawParagraph, at));
+    const item = read ? toItem(p, found.quote, found.relation, { judged: true, agent: found.agent, fit: found.fit }) : toItem(p, found.quote, null);
     if (!item) continue;
     if (!(await checkRefsPrivacy(archiveDir, [privacyEntryFor(p)])).allowed) return null;
-    const sentences = splitSentencesWithOffsets(rawParagraph);
-    const at = sentences[sameSentence(draft, found.sentence, sentences.map((s) => parseDraftParagraph(rawParagraph.slice(s.start, s.end)).clean))];
-    return { ...item, sentence: at ? { start: at.start, end: at.end } : null };
+    return { ...item, sentence: at && { start: at.start, end: at.end } };
   }
   return null;
 }
@@ -500,9 +510,10 @@ export async function findWhileWriting(archiveDir, opts = {}) {
     if (!opts.measuring) {
       // Of the draft only hashes are kept: which sentence it was, too.
       const at = item?.sentence;
-      const sentence = at ? printOf(manuscriptId, parseDraftParagraph(rawParagraph.slice(at.start, at.end)).clean).words : null;
+      const sentence = at ? printOf(manuscriptId, wordsAt(rawParagraph, at)).words : null;
       await rememberAsked(archiveDir, print, item && {
         ref: item.ref, kind: item.kind, textId: item.textId, quote: item.quote, relation: item.relation, fit: item.fit, agent, sentence,
+        read: wordForWord(manuscriptId, wordsAt(rawParagraph, at)),
       });
     }
     return item;

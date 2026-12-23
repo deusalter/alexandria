@@ -159,24 +159,16 @@ function specimenSVG(w, g) {
   return s;
 }
 
-// Presentational Zeyada lead on the first 2-3 words of your notes (matches 06-codex LG.Margin.lead).
-function applyZeyadaLead(el) {
-  if (!el || el.classList.contains('lg-led')) return;
-  el.classList.add('lg-led');
-  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  const tn = tw.nextNode();
-  if (!tn || !tn.nodeValue.trim()) return;
-  const m = /^(\s*\S+(?:\s+\S+){0,2})/.exec(tn.nodeValue);
-  if (!m) return;
-  let head = m[1];
-  const cut = head.search(/[.;:!?—]/);
-  if (cut > 0) head = head.slice(0, cut + 1);
-  const sp = document.createElement('span');
-  sp.className = 'lg-lead';
-  sp.textContent = head;
-  tn.nodeValue = tn.nodeValue.slice(head.length);
-  tn.parentNode.insertBefore(sp, tn);
+// A short note is in the hand throughout, a long one in italic throughout: one note, one hand.
+// Zeyada has the letters of western Europe and no others, so a note in any other script is in italic too.
+const HAND = 160;
+// Says whether that changed.
+function inHand(el) {
+  const t = el.textContent.trim(), was = el.classList.contains('lg-hand');
+  return was !== el.classList.toggle('lg-hand', t.length > 0 && t.length <= HAND && /^[\s\x20-\x7E\u00A1-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2026]*$/.test(t));
 }
+// While you write it too: it begins in the hand, and goes over to italic with the letter that makes it long.
+document.addEventListener('input', e => { if (e.target.matches?.('.note .nt') && kit.state.theme === 'legenda') inHand(e.target); }, true);
 
 kit.registerTheme({
   id: 'legenda',
@@ -198,7 +190,7 @@ kit.registerTheme({
   swatch: { ground: '#F3F3EE', leaf: '#F3F3EE', ink: '#24232B', accent: '#2438C8', chips: ['#F3F3EE', '#2438C8', '#CF2F72'] },
   outlines: true,
   graph: 'cloisonne',
-  reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, opening in Zeyada and continuing in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness and coloured upward only as far as you have read (or drafted, for your manuscripts in ruled blue; reference works use lighter single-pass hatching). Hatching colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read.',
+  reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, a short one in Zeyada and a long one in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness and coloured upward only as far as you have read (or drafted, for your manuscripts in ruled blue; reference works use lighter single-pass hatching). Hatching colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read.',
 
   slots: {
     // Corpus Libri: books in pen, hatched in the pencil of their kind as far up as you have read. One that faces you shows its beast.
@@ -237,6 +229,9 @@ kit.registerTheme({
     furniture(el, ctx) {
       const P = ctx.page;
       if (!P || !P.col || !P.body) return;
+      // The notes beside this page take their hand, whenever they came; one that grew or shrank by it is given its place again.
+      const hands = () => { if ([...P.page.querySelectorAll('.note .nt')].filter(inHand).length) requestAnimationFrame(() => { const flow = P.flow || kit.state.page?.flow; if (flow) flow.settle(P); else P.lay?.(); }); };
+      hands(); if (P.notes && !(P.notes instanceof Map)) P.onNotes = hands;
       const z = parseFloat(getComputedStyle(P.body).zoom) || 1;
       const pageR = P.page.getBoundingClientRect();
       const bodyR = P.body.getBoundingClientRect();
@@ -289,10 +284,13 @@ kit.registerTheme({
       }
 
       // Fathom corner glyph (`┌`) in the left gutter beside the chapter heading (above paragraph numbers)
-      if (colL - Math.round(28 * z) > leftMarginR + 4) {
+      // clear of the rule: beside the text where there is room, outside the rule where there is not
+      const chap = P.col.querySelector('.chap')?.getBoundingClientRect();
+      const near = colL - Math.round(26 * z), artX = leftGutterX == null || near > leftGutterX + 6 * z ? near : leftGutterX - Math.round(24 * z);
+      if (ctx.surface !== 'studio' && colL - Math.round(28 * z) > leftMarginR + 4) {
         const art = svgEl('svg', { class: 'lg-art-mark', width: String(Math.round(16 * z)), height: String(Math.round(38 * z)), viewBox: '0 0 16 38', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round' });
-        art.append(svgEl('path', { d: ctx.surface === 'studio' ? 'M5 35V4M5 9L13 5.5M5 15L13 11.5M5 21L13 17.5' : 'M5 35V4M5 10L14 6' }));
-        Object.assign(art.style, { left: Math.round(colL - 26 * z) + 'px', top: Math.round(top + 28 * z) + 'px' });
+        art.append(svgEl('path', { d: 'M5 35V4M5 10L14 6' }));
+        Object.assign(art.style, { left: artX + 'px', top: Math.round(chap ? chap.top - pageR.top - 6 * z : top + 28 * z) + 'px' });
         el.append(art);
       }
 
@@ -327,6 +325,6 @@ kit.registerTheme({
   },
 
   decorate(main) {
-    main.querySelectorAll('.note .nt, .ld-note p.mk-you, .your-verdict p, .hn p.mk-you').forEach(applyZeyadaLead);
+    main.querySelectorAll('.note .nt, .ld-note p.mk-you, .your-verdict p, .hn p.mk-you').forEach(inHand);
   },
 });

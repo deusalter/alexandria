@@ -18,4 +18,6 @@ export const places = {
   questions: { load: () => import('./questions.js'), css: ['page', 'suggesting', 'questions', 'table'] }, // page, suggesting: the Ask strip on the table
   versions: { load: () => import('./versions.js'), css: ['versions'] }, // two versions of one page: no place of its own in the bar
   days: { load: () => import('./days.js'), css: ['versions', 'edge'] }, // one page on an earlier day: no place of its own in the bar
+  errands: { load: () => import('./errands.js'), css: ['errands', 'two'] }, // what agents were sent to read: marked in the bar as Discoveries
+  two: { load: () => import('./two.js'), css: ['errands', 'two'] }, // two agents on one question
 };
