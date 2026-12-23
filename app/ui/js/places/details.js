@@ -81,11 +81,11 @@ export function mountDetails(page, app, w) {
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
+    const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      if (patch.status) youSay(w, patch.status);
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
-    }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
+    }, e => { if (unsay) unsay(); for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); } throw e; });
     writing = done.catch(() => {}); return done;
   };
   const rows = [];

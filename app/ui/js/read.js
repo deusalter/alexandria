@@ -3,7 +3,7 @@
    as long as you stay where you were when you said it. */
 import { A } from './archive.js';
 import { on } from './bus.js';
-import { howFar } from './how-far.js';
+import { howFar, movedOn } from './how-far.js';
 import { store } from './store.js';
 
 const came = new WeakMap(); // for each book what the archive has of it, and what it says here
@@ -12,11 +12,17 @@ const placeIn = w => { const p = store.get('place.' + w.id, null)?.book; return 
 /** This book says how far you are in it by now. What it has that was not said here was read or written anew: that is what the archive has. */
 export function tell(w) {
   const kept = came.get(w), as = k => (kept && kept.said[k] === w[k] ? kept.had[k] : w[k] || undefined), had = { status: as('status'), progress: as('progress') };
-  const said = howFar(had, placeIn(w), store.get('said.' + w.id, null)); Object.assign(w, said); came.set(w, { had, said });
+  const at = placeIn(w); let word = store.get('said.' + w.id, null); if (word && !word.over && movedOn(at, word)) store.set('said.' + w.id, word = { ...word, over: true });
+  const said = howFar(had, at, word); Object.assign(w, said); came.set(w, { had, said });
 }
 /** Every book does. */
 export const tellAll = () => A.works.forEach(tell);
 on('archive:changed', tellAll);
 
-/** You say that you have not begun a book, are reading it, or have read it. */
-export function youSay(w, status) { store.set('said.' + w.id, { status, at: placeIn(w) }); tell(w); }
+/** You say that you have not begun a book, are reading it, or have read it, and w has it already. What it returns takes that back. */
+export function youSay(w, status) {
+  const key = 'said.' + w.id, was = store.get(key, null), kept = came.get(w);
+  if (kept) came.set(w, { had: kept.had, said: { progress: kept.said.progress } }); // what it has now is what you say, also when it looked so before
+  store.set(key, { status, at: placeIn(w) }); tell(w);
+  return () => { store.set(key, was); if (kept) came.set(w, kept); else came.delete(w); };
+}
