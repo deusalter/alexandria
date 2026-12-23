@@ -490,7 +490,8 @@ export async function collectTrackedArchiveFiles(archiveDir) {
       const abs = path.join(absDir, ent.name);
       const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
       if (ent.isDirectory()) {
-        if (ent.name === 'versions' && relPrefix.startsWith('manuscripts/')) continue;
+        // Versions keep their own past, and the days of writing are numbers, not pages to go back to.
+        if (['versions', 'days'].includes(ent.name) && /^manuscripts\/[^/]+$/.test(relPrefix)) continue;
         await walk(abs, rel);
       } else if (ent.isFile()) {
         found.push({ path: normalizePosix(rel), abs, referenceOnly: false });
@@ -656,6 +657,30 @@ export async function readAllSnapshotManifests(archiveDir) {
     configurable: true,
   });
   return manifests;
+}
+
+/**
+ * For each path, the newest day whose copy `sound` accepts, with the days read once for all of them. `here` says
+ * whether a stored copy may be opened (one that is only in the cloud is not).
+ */
+export async function findSoundVersions(archiveDir, relPaths, { sound, here }) {
+  const base = path.resolve(archiveDir);
+  const manifests = await readAllSnapshotManifests(base);
+  const found = new Map();
+  for (const relPath of relPaths) {
+    // A folder or a name the history does not know must not lose the offer for every other file.
+    const declared = await getDeclaredChapterInfo(base, relPath).catch(() => null);
+    for (const m of manifests) {
+      const entry = await findSnapshotEntryForPath(base, m, relPath, declared);
+      if (!entry?.obj || !entry.sha256) continue;
+      if (!(await here(safeResolve(historyObjectsDir(base), ...entry.obj.split('/'))))) continue;
+      const buf = await readHistoryObject(base, entry.obj, entry.sha256);
+      if (!buf || !sound(relPath, buf)) continue;
+      found.set(relPath, { versionId: `snap:${m.id}`, day: m.day });
+      break;
+    }
+  }
+  return found;
 }
 
 /**
@@ -1642,13 +1667,13 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null }
   };
 }
 
-async function loadPageVersionBytes(archiveDir, relPath, versionId) {
+export async function loadPageVersionBytes(archiveDir, relPath, versionId) {
   const base = path.resolve(archiveDir);
   if (typeof versionId !== 'string' || !versionId.trim()) {
     throw httpError(400, 'versionId is required.');
   }
 
-  const declaredChapter = await getDeclaredChapterInfo(base, relPath);
+  const declaredChapter = await getDeclaredChapterInfo(base, relPath).catch(() => null);
 
   if (versionId.startsWith('snap:')) {
     const snapId = versionId.slice(5);

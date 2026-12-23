@@ -43,6 +43,7 @@ html[data-theme=fairsheet] {
   --fs-hair2: #BCC3C4;
   --fs-lamp: #D8A21E;
   --fs-hach: #8A6A2A;
+  --fs-frame: #47525A;
 
   /* Type roles (all from design/shared/fonts/) */
   --f-text: "STIX Two Text", Georgia, serif;
@@ -118,6 +119,7 @@ html[data-theme=fairsheet][data-light=night] {
   --fs-hair2: #2B3B44;
   --fs-lamp: #F2C14E;
   --fs-hach: #8A7648;
+  --fs-frame: #5D6A70;
 
   /* Agents' memory (Reports) night room: Admiralty red-lamp claret chartroom + Notice Plate */
   --fs-am-head: #1C0F19;
@@ -151,9 +153,9 @@ html[data-theme=fairsheet] body {
   --soft: var(--ink-soft);
 }
 
-/* Stay strictly inside the 1px inner neatline border (68..69 top, 18..19 L/R/B) */
+/* Stay strictly inside the inner neat line: eleven pixels below the bar, nineteen from the other three edges */
 html[data-theme=fairsheet]:not([data-surface=graph]) #main {
-  top: 69px;
+  top: calc(var(--bar-h) + 11px);
   left: 19px;
   right: 19px;
   bottom: 19px;
@@ -162,7 +164,7 @@ html[data-theme=fairsheet]:not([data-surface=graph]) #main {
 /* Reader & Studio scrollers inset 13px clear of the top and bottom neatline so half-scrolled lines never touch the frame */
 html[data-theme=fairsheet][data-surface=reader] #main,
 html[data-theme=fairsheet][data-surface=studio] #main {
-  top: 82px;
+  top: calc(var(--bar-h) + 20px);
   bottom: 32px;
   left: 20px;
   right: 20px;
@@ -204,64 +206,43 @@ html[data-theme=fairsheet] .place-title .ep {
   margin-left: 14px;
 }
 
-/* ── Ornament slot: pure-CSS Admiralty double neat line & outer flanks ───── */
+/* ── Ornament slot: the Admiralty double neat line. It is measured from the bar, so its four sides are alike;
+      the minutes are laid from the middle of each side, so its four corners are too ───── */
 .fs-neatline {
+  --line: linear-gradient(var(--fs-frame), var(--fs-frame));
+  --corner: linear-gradient(var(--leaf), var(--leaf));
+  --bar-x: linear-gradient(90deg, transparent 28px, var(--fs-frame) 28px 84px, transparent 84px);
+  --bar-y: linear-gradient(180deg, transparent 28px, var(--fs-frame) 28px 84px, transparent 84px);
+  --tick-x: linear-gradient(90deg, transparent 7px, var(--fs-frame) 7px 8px, transparent 8px);
+  --tick-y: linear-gradient(180deg, transparent 7px, var(--fs-frame) 7px 8px, transparent 8px);
   position: fixed;
-  top: 58px;
+  top: var(--bar-h);
   left: 8px;
   right: 8px;
   bottom: 8px;
-  border: 1px solid var(--ink);
+  border: 1px solid var(--fs-frame);
   background-color: var(--leaf);
-  /* Four miter corners + alternating minute bars + 16px hairline ticks on all 4 edges */
   background-image:
-    linear-gradient(var(--ground), var(--ground)),
-    linear-gradient(var(--ground), var(--ground)),
-    linear-gradient(var(--ground), var(--ground)),
-    linear-gradient(var(--ground), var(--ground)),
-    repeating-linear-gradient(90deg, var(--ink) 0 56px, transparent 56px 112px),
-    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 14px),
-    repeating-linear-gradient(90deg, var(--ink) 0 56px, transparent 56px 112px),
-    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 14px),
-    repeating-linear-gradient(180deg, var(--ink) 0 56px, transparent 56px 112px),
-    repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 14px),
-    repeating-linear-gradient(180deg, var(--ink) 0 56px, transparent 56px 112px),
-    repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 14px);
+    var(--line), var(--line), var(--line), var(--line),
+    var(--corner), var(--corner), var(--corner), var(--corner),
+    var(--bar-x), var(--bar-x), var(--bar-y), var(--bar-y),
+    var(--tick-x), var(--tick-x), var(--tick-y), var(--tick-y);
   background-size:
-    9px 9px,
-    9px 9px,
-    9px 9px,
-    9px 9px,
-    calc(100% - 18px) 3px,
-    calc(100% - 18px) 9px,
-    calc(100% - 18px) 3px,
-    calc(100% - 18px) 9px,
-    3px calc(100% - 18px),
-    9px calc(100% - 18px),
-    3px calc(100% - 18px),
-    9px calc(100% - 18px);
+    100% 1px, 100% 1px, 1px 100%, 1px 100%,
+    9px 9px, 9px 9px, 9px 9px, 9px 9px,
+    112px 3px, 112px 3px, 3px 112px, 3px 112px,
+    14px 9px, 14px 9px, 9px 14px, 9px 14px;
   background-position:
-    0 0,
-    100% 0,
-    0 100%,
-    100% 100%,
-    9px 3px,
-    9px 0,
-    9px calc(100% - 3px),
-    9px 100%,
-    3px 9px,
-    0 9px,
-    calc(100% - 3px) 9px,
-    100% 9px;
-  background-repeat: no-repeat;
+    0 9px, 0 calc(100% - 9px), 9px 0, calc(100% - 9px) 0,
+    0 0, 100% 0, 0 100%, 100% 100%,
+    50% 3px, 50% calc(100% - 3px), 3px 50%, calc(100% - 3px) 50%,
+    50% 0, 50% 100%, 0 50%, 100% 50%;
+  background-repeat:
+    no-repeat, no-repeat, no-repeat, no-repeat,
+    no-repeat, no-repeat, no-repeat, no-repeat,
+    repeat-x, repeat-x, repeat-y, repeat-y,
+    repeat-x, repeat-x, repeat-y, repeat-y;
   overflow: hidden;
-  pointer-events: none;
-}
-.fs-neatline::after {
-  content: "";
-  position: absolute;
-  inset: 9px;
-  border: 1px solid var(--ink);
   pointer-events: none;
 }
 
@@ -272,15 +253,13 @@ html[data-theme=fairsheet] .place-title .ep {
   height: calc(100% - 20px);
   pointer-events: none;
 }
-.fs-coast-l { left: 10px; width: calc(96px * var(--ax-scale, 1)); }
-.fs-coast-r { right: 10px; width: calc(48px * var(--ax-scale, 1)); }
-@media (max-width: 1460px) {
-  .fs-coast-l { width: 28px; }
-  .fs-coast-r { width: 16px; }
-}
+/* clear of the words at the foot, which begin and end 72px from the edge */
+.fs-coast-l { left: 10px; width: calc(44px * var(--ax-scale, 1)); }
+.fs-coast-r { right: 10px; width: calc(34px * var(--ax-scale, 1)); }
 @media (max-width: 1180px) {
   .fs-coast { display: none; }
 }
+body:has(:is(.page-panel, .desk-panel):not([hidden])) .fs-coast-l { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
 .fs-coast .c-sh2 { fill: var(--fs-shoal2); }
 .fs-coast .c-sh1 { fill: var(--fs-shoal); }
 .fs-coast .c-iso { fill: none; stroke: var(--fs-isob); stroke-width: .85; }
@@ -623,6 +602,7 @@ html[data-theme=fairsheet] .thesis.mk-agent.mk-inferred .who::after {
 html[data-theme=fairsheet][data-light=night] .mk-agent.mk-inferred .who::after {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7 -7 14 14'%3E%3Ccircle r='5.4' fill='none' stroke='%23D478A8' stroke-width='1.15' stroke-dasharray='1.3 2.1' stroke-linecap='round'/%3E%3Cpath d='M-2.5 0 H2.5 M0 -2.5 V2.5' stroke='%23D478A8' stroke-width='1.1'/%3E%3C/svg%3E");
 }
+html[data-theme=fairsheet] .gloss .gx { color: var(--ink); }
 html[data-theme=fairsheet] .gloss .gt {
   font-weight: 500;
   color: var(--on-agent);
@@ -723,37 +703,6 @@ html[data-theme=fairsheet] .conf .cn {
   font-variant-numeric: tabular-nums;
   color: var(--p-claude);
 }
-
-/* ── Reader & Studio furniture slot: vertical bathymetric sounding strip ── */
-.fs-section-wrap {
-  position: fixed;
-  right: 40px;
-  top: 84px;
-  bottom: 34px;
-  width: 54px;
-  display: flex;
-  flex-direction: column;
-  pointer-events: none;
-  z-index: 2;
-}
-.fs-section {
-  width: 100%;
-  flex: 1 1 0;
-  min-height: 0;
-  display: block;
-  overflow: hidden;
-}
-.fs-section .s-axis { stroke: var(--ink); stroke-width: .9; }
-.fs-section .s-iso { stroke: var(--fs-hair2); stroke-width: .55; stroke-dasharray: 1.5 3.5; }
-.fs-section .s-fill { fill: var(--fs-shoal2); opacity: .7; }
-.fs-section .s-bed { fill: none; stroke: var(--ink); stroke-width: .85; }
-.fs-section .s-hach { stroke: var(--ink); stroke-width: .5; opacity: .55; }
-.fs-section .s-cast { stroke: var(--p-you); stroke-width: .65; }
-.fs-section .s-dot { fill: var(--ink); }
-.fs-section .s-dot-cur { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.2; }
-.fs-section .s-ax { font: italic 9.5px "Old Standard TT", serif; fill: var(--ink-soft); }
-.fs-section .s-cur { stroke: var(--accent); stroke-width: 1.1; }
-.fs-section .s-tri { fill: var(--accent); }
 
 /* ── Your memory (Leadline), Agents' memory (Reports), Discoveries (Notices) ── */
 html[data-theme=fairsheet] .disc-list {
@@ -1044,4 +993,3 @@ html[data-theme=fairsheet] #toast {
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=fairsheet] { --rail-l: 22; }
-html[data-theme=fairsheet][data-surface=reader] .fs-coast-l { width: calc(44px * var(--ax-scale, 1)); }

@@ -74,17 +74,71 @@ try {
   browser = await launchBrowser({ args: EAR });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
-  const page = await ctx.newPage();
-  page.setDefaultTimeout(PATIENCE);
-  const ear = await listen(page);
-  page.on('pageerror', e => errors.push(e.message));
-  const cdp = await ctx.newCDPSession(page);
-  await cdp.send('Accessibility.enable');
 
-  await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`, { waitUntil: 'load' });
-  await page.waitForSelector('#graph-host[data-state="ready"]', { state: 'attached', timeout: PATIENCE });
+  // Every check has a page of its own: it says nothing about what the one before it left behind, and does not wait for it.
+  let page, ear, cdp;
+  const open = async () => {
+    await page?.close();
+    page = await ctx.newPage();
+    page.setDefaultTimeout(PATIENCE);
+    ear = await listen(page);
+    page.on('pageerror', e => errors.push(e.message));
+    cdp = await ctx.newCDPSession(page);
+    await cdp.send('Accessibility.enable');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`, { waitUntil: 'load' });
+    await page.waitForSelector('#graph-host[data-state="ready"]', { state: 'attached', timeout: PATIENCE });
+  };
+  const check = (name, fn) => runner.check(name, async () => {
+    await open();
+    await fn();
+    ok(await page.locator('.gc:not([hidden]), .gc-over').count() === 0, 'A card is left open');
+  });
 
-  await runner.check('Graph has one h1, hides decorative #graph-host from AX tree, and never traps Tab', async () => {
+  /** Lets the picture draw a few frames of its own. */
+  const drawn = () => page.evaluate(() => new Promise(done => {
+    const w = document.querySelector('#graph-host iframe.graph-frame:not([hidden])').contentWindow;
+    let n = 0;
+    const next = () => (++n > 4 ? done() : w.requestAnimationFrame(next));
+    next();
+  }));
+  /** Reads the page until it is as it should be, and still is some frames later: the picture is drawn after the card, so
+      that nothing is in the way can be true only because nothing has moved yet. Gives back what stood there last. */
+  const settled = async (read, good, given) => {
+    const end = Date.now() + PATIENCE;
+    for (;;) {
+      let now = await page.evaluate(read, given);
+      if (good(now)) { await drawn(); now = await page.evaluate(read, given); }
+      if (good(now) || Date.now() > end) return now;
+      await page.waitForTimeout(50);
+    }
+  };
+  const name = async () => (await page.locator('.gc h2').textContent())?.trim();
+  const another = (was, what) => waitForCondition(async () => { const now = await name(); return now && now !== was; }, what, PATIENCE);
+
+  /** Walks from the thing whose card is open to one that has an `echoes` tie: into what a thing holds, or on to the next hub. */
+  const findEcho = () => page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside, label: b.getAttribute('aria-label') || '' })).find(t => !t.inside && t.label.startsWith('echoes:')));
+  const toEcho = async () => {
+    let cross = await findEcho();
+    for (let h = 0; h < 6 && !cross; h++) {
+      const hasInside = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].findIndex(b => b.dataset.inside));
+      if (hasInside >= 0) {
+        const was = await name();
+        for (let s = 0; s <= hasInside; s++) await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('ArrowRight');
+        await another(was, 'Did not step into what ' + was + ' holds');
+        cross = await findEcho();
+        if (cross) break;
+      }
+      const was = await name();
+      await page.keyboard.press('PageDown');
+      await another(was, 'PageDown stayed on ' + was);
+      cross = await findEcho();
+    }
+    ok(cross, 'Expected an echoes tie to follow in the real graph');
+    return cross;
+  };
+
+  await check('Graph has one h1, hides decorative #graph-host from AX tree, and never traps Tab', async () => {
     const ax = await cdp.send('Accessibility.getFullAXTree');
     const h1s = (ax.nodes || []).filter(n => !n.ignored && n.role?.value === 'heading' && (n.properties || []).some(p => p.name === 'level' && p.value?.value === 1));
     ok(h1s.length === 1 && h1s[0].name?.value === 'Graph', `Expected 1 Graph h1, got ${JSON.stringify(h1s.map(h => h.name?.value))}`);
@@ -103,7 +157,7 @@ try {
     }
   });
 
-  await runner.check('Arrows walk from a thing to its ties, into a link with why, across to the far end, and back', async () => {
+  await check('Arrows walk from a thing to its ties, into a link with why, across to the far end, and back', async () => {
     await page.evaluate(() => document.getElementById('main')?.focus());
     // 1. ArrowDown starts at the first hub/book, lights it up, opens .gc, focuses Open, announces in #say
     await page.keyboard.press('ArrowDown');
@@ -117,30 +171,7 @@ try {
     ok(first.ties.length > 0 && first.ties.every(t => t.label && t.label.includes(':')), 'Tie buttons missing full aria-label: ' + JSON.stringify(first.ties));
 
     // 2. Walk down to a tie and follow it with ArrowRight (if first node only has `holds`, step into its chapter to find a cross-tie `echoes`)
-    let linkFound = false;
-    const findCrossTie = async () => {
-      const ties = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside, label: b.getAttribute('aria-label') || '' })));
-      return ties.find(t => !t.inside && t.label.startsWith('echoes:'));
-    };
-    let cross = await findCrossTie();
-    if (!cross) {
-      // Find a book hub, then step into its chapter where the echoes tie lives
-      for (let h = 0; h < 6 && !cross; h++) {
-        const hasInside = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].findIndex(b => b.dataset.inside));
-        if (hasInside >= 0) {
-          const wasTitle = (await page.locator('.gc h2').textContent())?.trim();
-          for (let s = 0; s <= hasInside; s++) await page.keyboard.press('ArrowDown');
-          await page.keyboard.press('ArrowRight');
-          await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() !== wasTitle, 'Did not step into contained node');
-          cross = await findCrossTie();
-          if (cross) break;
-        }
-        await page.keyboard.press('PageDown');
-        await page.waitForTimeout(80);
-        cross = await findCrossTie();
-      }
-    }
-    ok(cross, 'Expected an echoes cross-tie to follow in the real graph');
+    const cross = await toEcho();
 
     // Focus that cross-tie purely with ArrowDown presses
     for (let step = 0; step <= cross.i; step++) await page.keyboard.press('ArrowDown');
@@ -151,8 +182,7 @@ try {
     // ArrowRight follows the tie to the link card showing both ends and why
     await page.keyboard.press('ArrowRight');
     await page.waitForSelector('.gc .gc-why');
-    await page.waitForTimeout(150);
-    const linkState = await page.evaluate(() => {
+    const linkState = await settled(() => {
       const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
       const doc = f?.contentDocument;
       const lit = f?.contentWindow?.graph?.lit?.() || [];
@@ -167,15 +197,13 @@ try {
         litIds: lit.map(x => x.id),
         ghostIns,
       };
-    });
+    }, l => l.ghostIns === 0 && l.litIds.length === 2 && l.activeCls === 'gc-end');
     ok(linkState.ends.length === 2 && linkState.why, 'Link card missing ends or why: ' + JSON.stringify(linkState));
     ok(linkState.litIds.length === 2 && linkState.endIds.every(id => linkState.litIds.includes(id)), 'Lit tie ends in picture do not match card ends: ' + JSON.stringify(linkState));
     ok(linkState.ghostIns === 0, 'Ghost inscription stayed visible over Cloisonne link: ' + linkState.ghostIns);
     ok(linkState.activeCls === 'gc-end', 'Focus not on far end of link: ' + JSON.stringify(linkState));
     ok(linkState.said && linkState.said.includes(linkState.why), 'Why they are tied is not said: ' + JSON.stringify(linkState));
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
-    linkFound = true;
-    ok(linkFound, 'Did not reach link card');
 
     // ArrowRight on the far end walks onto that node
     const targetName = linkState.activeName;
@@ -208,7 +236,7 @@ try {
     ok(afterEsc.tag === 'BUTTON' && afterEsc.cls.includes('gfoot-which'), 'Esc did not restore focus to graph foot button: ' + JSON.stringify(afterEsc));
   });
 
-  await runner.check('Arrow walk works across a discovery tie (.gc-over) without losing the trail', async () => {
+  await check('Arrow walk works across a discovery tie (.gc-over) without losing the trail', async () => {
     // Walk from the first book -> its chapter -> its discovery tie (which opens .gc-over and hides .gc)
     await page.evaluate(() => document.getElementById('main')?.focus());
     await page.keyboard.press('ArrowDown');
@@ -255,13 +283,13 @@ try {
     await page.waitForSelector('.gc[hidden]', { state: 'attached' });
   });
 
-  await runner.check('A screen reader hands the arrows over, and hears what a thing is, first and once', async () => {
+  await check('A screen reader hands the arrows over, and hears what a thing is, first and once', async () => {
     await page.locator('.gfoot-which').focus();
     await ear.said();
     ear.kept.length = 0;
     const node = await ear.press('ArrowDown');
-    const name = (await page.locator('.gc h2').textContent()).trim();
-    ok(node.length === 1 && node[0].startsWith(name + ', ') && node[0].endsWith('Open, button'), 'Heard at a thing: ' + JSON.stringify(node));
+    const thing = await name();
+    ok(node.length === 1 && node[0].startsWith(thing + ', ') && node[0].endsWith('Open, button'), 'Heard at a thing: ' + JSON.stringify(node));
     const walk = [];
     for (const key of ['ArrowDown', 'ArrowRight', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'PageDown']) walk.push([key, await ear.press(key)]);
     for (const [key, heard] of walk) ok(heard.length === 1 && !twice(heard).length, `${key} is not said once: ${JSON.stringify(heard)}`);
@@ -283,9 +311,9 @@ try {
     await page.waitForSelector('.gc[hidden]', { state: 'attached' });
   });
 
-  await runner.check('Works across Murmuration and Planet (Mordant night) too', async () => {
-    await page.evaluate(() => window.AX.setLight('night'));
-    for (const [label, gid] of [['Murmuration', 'murmuration'], ['Planet', 'planet']]) {
+  for (const [label, gid] of [['Murmuration', 'murmuration'], ['Planet', 'planet']]) {
+    await check(`Works across ${label} (Mordant night) too`, async () => {
+      await page.evaluate(() => window.AX.setLight('night'));
       await page.click('.gfoot-which');
       await page.click(`.mind-menu >> text=${label}`);
       await page.waitForSelector(`#graph-host[data-graph="${gid}"][data-state="ready"]`, { state: 'attached', timeout: PATIENCE });
@@ -293,28 +321,11 @@ try {
       await page.keyboard.press('ArrowDown');
       await page.waitForSelector('.gc:not([hidden]) h2');
       // Step to an echoes cross-tie link so both ends light up beside .gc
-      const findEcho = () => page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside, label: b.getAttribute('aria-label') || '' })).find(t => !t.inside && t.label.startsWith('echoes:')));
-      let cross = await findEcho();
-      for (let h = 0; h < 6 && !cross; h++) {
-        const hasInside = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].findIndex(b => b.dataset.inside));
-        if (hasInside >= 0) {
-          const was = (await page.locator('.gc h2').textContent())?.trim();
-          for (let s = 0; s <= hasInside; s++) await page.keyboard.press('ArrowDown');
-          await page.keyboard.press('ArrowRight');
-          await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() !== was, `${label}: did not step into chapter`);
-          cross = await findEcho();
-          if (cross) break;
-        }
-        await page.keyboard.press('PageDown');
-        await page.waitForTimeout(80);
-        cross = await findEcho();
-      }
-      ok(cross, `${label}: expected an echoes cross-tie`);
+      const cross = await toEcho();
       for (let s = 0; s <= cross.i; s++) await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowRight');
       await page.waitForSelector('.gc .gc-why');
-      await page.waitForTimeout(300);
-      const check = await page.evaluate((g) => {
+      const seen = await settled((g) => {
         const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
         const litIds = (f?.contentWindow?.graph?.lit?.() || []).map(x => x.id);
         const endIds = [...document.querySelectorAll('.gc-end')].map(e => e.dataset.id);
@@ -333,9 +344,9 @@ try {
           }
         }
         return { match: litIds.length === 2 && endIds.every(id => litIds.includes(id)), overlap };
-      }, gid);
-      ok(check.match, `${label}: lit ends do not match card ends`);
-      ok(check.overlap.length === 0, `${label}: focus label runs under .gc card: ${JSON.stringify(check.overlap)}`);
+      }, s => s.match && !s.overlap.length, gid);
+      ok(seen.match, `${label}: lit ends do not match card ends`);
+      ok(seen.overlap.length === 0, `${label}: focus label runs under .gc card: ${JSON.stringify(seen.overlap)}`);
       if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(/\.png$/, `-${gid}-night.png`) });
       if (gid === 'planet') {
         // Names may stand in all of the room there is once the window is larger, without choosing anything again.
@@ -350,8 +361,8 @@ try {
       }
       await page.keyboard.press('Escape');
       await page.waitForSelector('.gc[hidden]', { state: 'attached' });
-    }
-  });
+    });
+  }
 
   ok(errors.length === 0, 'Page errors: ' + errors.join('; '));
 } finally {
