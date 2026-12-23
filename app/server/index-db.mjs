@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { parseFrontMatter } from './front-matter.mjs';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
@@ -140,57 +141,7 @@ export function splitParagraphs(text) {
   return trimmed ? trimmed.split(/\r?\n\s*\r?\n/).map((p) => p.trim()).filter(Boolean) : [];
 }
 
-function parseYamlScalar(raw) {
-  const v = raw.trim();
-  if (!v || v === 'null' || v === '~') return null;
-  if (v === 'true') return true;
-  if (v === 'false') return false;
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-    const inner = v.slice(1, -1);
-    return v.startsWith('"') ? inner.replace(/\\"/g, '"').replace(/\\\\/g, '\\') : inner.replace(/''/g, "'");
-  }
-  if (v.startsWith('[') && v.endsWith(']')) {
-    const inner = v.slice(1, -1).trim();
-    if (!inner) return [];
-    return inner.split(',').map((item) => parseYamlScalar(item)).filter((item) => item !== null && item !== '');
-  }
-  return v;
-}
-
-export function parseFrontMatter(raw) {
-  const text = String(raw || '');
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!match) return { fm: {}, body: text };
-
-  const fm = {};
-  const lines = match[1].split(/\r?\n/);
-  let currentListKey = null;
-
-  for (const line of lines) {
-    if (!line.trim() || line.trim().startsWith('#')) continue;
-    const listMatch = /^\s*-\s+(.*)$/.exec(line);
-    if (listMatch && currentListKey) {
-      if (!Array.isArray(fm[currentListKey])) fm[currentListKey] = [];
-      const val = parseYamlScalar(listMatch[1]);
-      if (val !== null && val !== '') fm[currentListKey].push(val);
-      continue;
-    }
-    const kvMatch = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
-    if (kvMatch) {
-      const key = kvMatch[1];
-      const rest = kvMatch[2].trim();
-      if (rest === '') {
-        fm[key] = [];
-        currentListKey = key;
-      } else {
-        fm[key] = parseYamlScalar(rest);
-        currentListKey = null;
-      }
-    }
-  }
-
-  return { fm, body: text.slice(match[0].length) };
-}
+export { parseFrontMatter };
 
 export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
   const footnotes = (Array.isArray(rawFootnotes) ? rawFootnotes : [])
