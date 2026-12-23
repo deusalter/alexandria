@@ -7,7 +7,7 @@ import { places, indexAt } from './text.js';
 import { pictureIn } from './picture.js';
 
 // ---- what each line is ----
-const DEF = /^\[\^([^\]\s]+)\]:(\s|$)/;
+export const DEF = /^\[\^([^\]\s]+)\]:(\s|$)/;
 // Lines from one position to another, each with its kind. Hidden lines are the empty ones between paragraphs and the
 // words of footnotes, which stand in the margin. An empty one shows while the caret stands in it (own): you have just
 // broken it off, and your next letter makes it a line like any other.
@@ -22,7 +22,7 @@ export function lines(state, from, to, own = state.selection.main.empty ? state.
     const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
     if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; }
     else if (!t.trim()) {
-      const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || !more(line.number + 1)); run++;
+      const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || (!DEF.test(doc.line(line.number - 1).text) && !more(line.number + 1))); run++;
       hidden = run % 2 === 1 && !begins; kind = hidden ? 'gap' : 'blank'; if (begins) run = 0;
       if (hidden && own >= line.from && own <= line.to) { hidden = false; kind = near && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind) ? 'line' : 'p'; run = 0; }
     }

@@ -6,6 +6,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendo
 import { keyLabel } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
+import { opened } from '../studio/caret.js';
 
 const MARK = /<!--\s*ax-quote\s[^\r\n]*?-->/g, attr = (s, name) => new RegExp('\\s' + name + '="([^"]*)"').exec(s)?.[1] || '';
 export const marksIn = (text, at = 0) => [...text.matchAll(MARK)].map((m) => ({ from: at + m.index, to: at + m.index + m[0].length, raw: m[0], work: attr(m[0], 'work'), text: attr(m[0], 'text'), block: attr(m[0], 'block'), start: Number(attr(m[0], 'start')) || 0, end: Number(attr(m[0], 'end')) || 0 }));
@@ -99,10 +100,10 @@ export function makeQuoting(room) {
       try { mark = (await room.api('POST', '/api/scholar/quotations/copy', { workId: work.id, textId, blockId: block, quote: text, sourceId: key, manuscriptId: room.id })).marker; } catch (e) { if (e.status !== 400) throw e; }
     } catch (e) { return room.say('It could not be quoted. ' + e.message); }
     const view = room.view(); if (dead || !view) return; const state = view.state, long = /\n/.test(text) || text.split(/\s+/).length > 40, s = section(state, indexAt(state, state.selection.main.to)); if (s.kind !== 'chapter') return room.say('A part has no text of its own.');
-    let at = Math.max(state.selection.main.to, s.body), insert; const cite = `[@${key}]${mark}`;
-    if (long) { at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + '\n> ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
+    let at = state.selection.main.to, gap = '', insert; if (at < s.body) ({ at, gap } = opened(state, s)); const cite = `[@${key}]${mark}`;
+    if (long) { gap = ''; at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + '\n> ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
     else insert = (/[\p{L}\p{N},;:.]/u.test(state.sliceDoc(Math.max(s.body, at - 1), at)) ? ' ' : '') + `“${text}” ${cite}`;
-    view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.taken?.(); ask(0);
+    view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.taken?.(); ask(0);
   }
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-from'); if (!el || e.button) return false; const m = view.state.field(marks).find((x) => x.from === Number(el.dataset.at)); if (!m) return false; e.preventDefault(); read(m); return true; } });
   // Whose words the caret stands in, or just after.

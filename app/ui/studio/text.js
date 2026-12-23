@@ -93,7 +93,7 @@ const cleared = (doc, sel) => sel.ranges.every((r) => clear(doc, r.anchor) === r
 // Paragraphs pasted where a chapter has its name are the chapter's words. At the name of a part they are the words of its
 // first chapter, and of a new one when it has none. Only a first line that reads as a name becomes
 // one, and only where there is none yet. -> [the name, the words], or null for a single line, or a name broken over two or three.
-const TITLE = 100;
+const TITLE = 100, NOTE = /^\[\^[^\]\s]+\]:(\s|$)/;
 function parted(was, empty) {
   const l = unmarked(was).split(LINES); while (l.length && !l[0].trim()) l.shift(); while (l.length && !l.at(-1).trim()) l.pop(); if (l.length < 2) return null;
   const first = l[0].trim(), ends = /[.,;:…"”'’»\-–—。、，；：」』]$/, short = first.length <= TITLE && !ends.test(first) && !ends.test(first.replace(/(?:\[\^[^\]]*\]|[*_)\]])+$/, '')), name = empty && short && (!l[1].trim() || l[1].length > TITLE);
@@ -115,7 +115,8 @@ const tidy = EditorState.transactionFilter.of((tr) => {
       const at = clear(st.doc, from), e = section(st, indexAt(st, at)), named = e && at >= e.name && at <= e.head, was = ins.toString();
       const before = named && st.doc.sliceString(e.name, at).trim(), behind = named && st.doc.sliceString(Math.min(Math.max(at, to), e.head), e.head).trim();
       const home = named && ins.lines > 1 && (e.kind === 'chapter' ? e : section(st, e.i + 1)), has = home?.kind === 'chapter', two = named && ins.lines > 1 && (!has || home.body > home.head) && parted(was, !before && !behind);
-      const now = two ? two[0] : named ? oneLine(was.replace(before ? /^$/ : /^\s*\n\s*/, '').replace(behind ? /^$/ : /\s*\n\s*$/, '')) : unmarked(was); if (two && has) { const gap = tr.newDoc.sliceString(tr.changes.mapPos(home.body, -1), tr.changes.mapPos(home.end, 1)).trim() ? '\n\n' : ''; into = { pos: home.body, gap: gap.length }; specs.push({ from: home.body, insert: st.toText(two[1] + gap) }); }
+      let now = two ? two[0] : named ? oneLine(was.replace(before ? /^$/ : /^\s*\n\s*/, '').replace(behind ? /^$/ : /\s*\n\s*$/, '')) : unmarked(was); if (!named && NOTE.test(was.trimEnd().split(LINES).at(-1)) && st.doc.sliceString(Math.max(at, to), st.doc.lineAt(Math.max(at, to)).to).trim()) now = now.trimEnd() + '\n\n';   // what comes after it is no part of the footnote
+      if (two && has) { const gap = tr.newDoc.sliceString(tr.changes.mapPos(home.body, -1), tr.changes.mapPos(home.end, 1)).trim() ? '\n\n' : ''; into = { pos: home.body, gap: gap.length }; specs.push({ from: home.body, insert: st.toText(two[1] + gap) }); }
       odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
       if (two && !has) { into = { pos: e.end, gap: 0 }; specs.push({ from: e.end, insert: st.toText('\n' + markOf('chapter', newChapter(st)) + '\n' + two[1]) }); }
     });

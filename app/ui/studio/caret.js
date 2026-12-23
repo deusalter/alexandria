@@ -2,7 +2,7 @@
 // or the words of a footnote. What you typed there would break the footnote, or stand somewhere you did not see.
 import { EditorState } from '../vendor/codemirror/state.js';
 import { indexAt, section, structural } from './text.js';
-import { lines } from './setting.js';
+import { DEF, lines } from './setting.js';
 
 const first = (x) => x.line.from + (x.p?.a || 0), last = (x) => x.line.from + (x.p ? x.p.b : x.line.length);
 // Where the words of a chapter begin on the page, or null when there is no line to write in: only footnotes.
@@ -15,9 +15,15 @@ function seen(st, pos, own) {
 // A line to write in before anything else in a chapter: its first one, or one made for it above the footnotes it consists of.
 // -> { at, gap } where the words go, and what goes in after them.
 export function opened(st, s) { const at = beginning(st, s); return { at: at ?? s.body, gap: at == null ? '\n\n' : '' }; }
-// Going somewhere, and moving chapters about. What you type is let be: a line you have just broken off is empty until the next letter.
+// Going somewhere, moving chapters about, and putting in words that end with their footnotes: you go on after the last words
+// you see. What you type is let be: a line you have just broken off is empty until the next letter.
 export const standing = EditorState.transactionFilter.of((tr) => {
-  if (!tr.selection && !tr.docChanged || (tr.docChanged && !tr.annotation(structural))) return tr;
-  const { empty, head } = tr.newSelection.main; if (!empty) return tr;
+  if (!tr.selection && !tr.docChanged) return tr; const { empty, head } = tr.newSelection.main; if (!empty) return tr;
+  if (tr.docChanged && !tr.annotation(structural)) {
+    const l = tr.newDoc.lineAt(head), to = (spec) => [tr, { ...spec, sequential: true }];
+    if (DEF.test(l.text)) { if (tr.isUserEvent('input.type')) return tr; const at = seen(tr.state, head, head); return at === head ? tr : to({ selection: { anchor: at } }); }
+    // Everything after a footnote is gone, and its own line break too: one empty line stays between them, or the next words would be the note's.
+    return tr.isUserEvent('delete') && !l.text.trim() && l.number > 1 && DEF.test(tr.newDoc.line(l.number - 1).text) ? to({ changes: { from: head, insert: '\n' }, selection: { anchor: head + 1 } }) : tr;
+  }
   const at = tr.docChanged ? seen(tr.state, head, tr.selection ? -1 : head) : seen(tr.startState, head); return at === head ? tr : [tr, { selection: { anchor: at }, sequential: true }];
 });

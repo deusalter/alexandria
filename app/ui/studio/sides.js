@@ -96,6 +96,7 @@ export function makeSides(o) {
   }
   function remove(it) {
     const there = stands(it); it.gone = true; if (!there) return; const st = view.state, changes = [{ from: it.from, to: it.to }];
+    if (it.what === 'note') { const s = section(st, indexAt(st, it.from)); if (it.from === s?.body && /^\n\n\[\^/.test(st.doc.sliceString(it.to, it.to + 4))) changes[0].to += 2; }   // the line made for it above a footnote
     if (it.what === 'foot') { const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s, o.printed).defs.get(it.id); if (d) changes.push({ from: Math.max(s.body, d.from - 1), to: d.to }); }
     view.dispatch({ changes, userEvent: 'delete.note' });
   }

@@ -33,6 +33,10 @@ const checks = [
     const { a, p, file } = await open('The king answers.\n\nNext.'); await put(p, 'king answers'); await beside(p); await choose(p, FIRST, 'a preservative', 'old age'); await p.keyboard.press('q');
     await within(() => file().includes('old age'), 'in the file'); ok(new RegExp(`^The king answers “a preservative against the forgetfulness of old age” \\[@[\\w-]+\\]<!-- ax-quote [^\\n]*block="${FIRST}"[^\\n]*-->\\.\\n\\nNext\\.$`).test(file()), 'the text and nothing else: ' + file()); equal((await a.api('GET', '/api/scholar/sources')).sources?.[0]?.title ?? 'none', 'Phaedrus', 'a source'); await p.waitForSelector('.ed-from'); equal(await p.locator('.ed-from.changed').count(), 0, 'the book’s own words'); equal(await p.locator('.writing-page .margin.right .note').count(), 0, 'not a note to self');
   }),
+  () => check('quoted from the name of a chapter that begins with a footnote, a passage goes to its words and the footnote stays whole', async () => {
+    const { p, file } = await open('[^1]: Opening footnote.\n\nWords here[^1].'); await put(p, 'On Shelves'); await beside(p); await choose(p, FIRST, 'a preservative', 'old age'); await p.keyboard.press('q');
+    await within(() => file().includes('old age'), 'in the file'); ok(/^\[\^1\]: Opening footnote\.\n\n“a preservative against the forgetfulness of old age” \[@[\w-]+\]<!-- ax-quote [^\n]*-->Words here\[\^1\]\.$/.test(file()), file());
+  }),
   () => check('one press goes back to the line, and the caret stays in the writing after Esc', async () => {
     const { p } = await open(`It was said “${WORDS}”${marker()}.`); await p.click('.ed-from'); await shown(p, BLOCK); await p.keyboard.press('Escape'); await within(() => p.evaluate(() => AX.state.page.view.hasFocus), 'back in the writing');
   }),
