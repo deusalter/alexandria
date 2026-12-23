@@ -213,6 +213,22 @@ try {
     const parsed6 = await parseDraftBuffer(Buffer.from(mdPartIntro, 'utf8'), 'part-intro.md');
     assert.equal(parsed6.parts.length, 1, `Expected 1 part with two-line intro, got ${JSON.stringify(parsed6.parts)}`);
     assert.ok(parsed6.chapters.some((c) => c.title === 'The Arrival') && parsed6.chapters.some((c) => c.title === 'The Departure'));
+
+    // Single part with named chapters and curly-apostrophe Author’s Note stays a part
+    const mdCurlyAuthorNote = [
+      '# Book',
+      '',
+      '## Part One',
+      '### The Arrival',
+      'Alpha.',
+      '### The Departure',
+      'Beta.',
+      '## Author\u2019s Note',
+      'Closing note.',
+    ].join('\n');
+    const parsed7 = await parseDraftBuffer(Buffer.from(mdCurlyAuthorNote, 'utf8'), 'curly-note.md');
+    assert.equal(parsed7.parts.length, 1, `Expected 1 part with curly-apostrophe Author\u2019s Note, got ${JSON.stringify(parsed7.parts)}`);
+    assert.ok(parsed7.chapters.some((c) => c.title === 'The Arrival') && parsed7.chapters.some((c) => c.title === 'The Departure'));
   });
 
   await check('Multi-line HTML comments containing a nested <!-- ... --> comment are stripped cleanly', () => {

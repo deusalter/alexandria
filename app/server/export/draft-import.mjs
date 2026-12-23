@@ -2433,7 +2433,7 @@ function redistributeMarkdownFootnotes(rawChapters, warnings = null) {
   });
 }
 
-const STANDALONE_H2_MATTER_RE = /^(?:dedication|epigraph|prologue|epilogue|preface|foreword|introduction|conclusion|afterword|interlude|coda|bibliography|references|works\s+cited|further\s+reading|appendix(?:\b.*)?|notes|endnotes|author'?s?\s+note|about\s+the\s+(?:author|book)|acknowledg(?:e)?ments?(?:\s+and\s+thanks)?|thanks|glossary|colophon|index)$/i;
+const STANDALONE_H2_MATTER_RE = /^(?:dedication|epigraph|prologue|epilogue|preface|foreword|introduction|conclusion|afterword|interlude|coda|bibliography|references|works\s+cited|further\s+reading|appendix(?:\b.*)?|notes|endnotes|(?:a\s+)?notes?\s+on\s+.+|(?:author|translator|editor)['\u2019]?s?\s+notes?|about\s+the\s+(?:author|book)|acknowledg(?:e)?ments?(?:\s+and\s+thanks)?|thanks|glossary|colophon|index)$/i;
 
 function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
   const chapterLevel = partLevel + 1;
