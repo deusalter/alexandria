@@ -12,6 +12,7 @@ import {
   endArchiveMutation,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
+import { answerFor } from './writers.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
@@ -94,8 +95,11 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return ['memory/yours'];
   if (pathname === '/api/notes' || pathname.startsWith('/api/notes/')) return ['memory/notes'];
   if (pathname === '/api/state' || pathname.startsWith('/api/state/')) return ['state.json'];
+  // An agent may be at work in these for minutes: what is written elsewhere meanwhile must not wait for it.
   if (pathname === '/api/summon' || pathname.startsWith('/api/summon/')) return ['summons'];
+  if (pathname === '/api/conversations' || pathname.startsWith('/api/conversations/')) return ['summons'];
   if (pathname === '/api/agents' || pathname.startsWith('/api/agents/')) return ['memory/agents'];
+  if (pathname === '/api/agent-memory' || pathname.startsWith('/api/agent-memory/')) return ['memory/agents'];
   if (pathname === '/api/discoveries' || pathname.startsWith('/api/discoveries/')) return ['discoveries'];
   if (pathname === '/api/works' || pathname.startsWith('/api/works/') || pathname === '/api/import' || pathname.startsWith('/api/import/') || pathname === '/api/trash' || pathname.startsWith('/api/trash/')) {
     return ['books:meta'];
@@ -232,7 +236,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
+            beginArchiveMutation(resolvedArchiveDir, scope);
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -241,18 +245,11 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             mutationPool.add(mutationToken);
           }
           try {
-            await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+            const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+            const tell = () => endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
+            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : answer());
           } finally {
-            if (tracksIndexMutation) {
-              try {
-                await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
-              } finally {
-                if (isMutation) {
-                  mutationPool.delete(mutationToken);
-                  settleMutation();
-                }
-              }
-            } else if (isMutation) {
+            if (isMutation) {
               mutationPool.delete(mutationToken);
               settleMutation();
             }

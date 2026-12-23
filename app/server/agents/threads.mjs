@@ -34,6 +34,7 @@ import {
   streamAgentReply,
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
+import { wrote } from '../writers.mjs';
 import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
@@ -354,6 +355,7 @@ export async function deleteConversation(archiveDir, id) {
       id: cleanId,
       conversation: raw,
     });
+    wrote(filePath);
     await fs.unlink(filePath);
     return { ok: true, id: cleanId, trashPath };
   });
