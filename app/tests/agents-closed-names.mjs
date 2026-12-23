@@ -87,6 +87,22 @@ await check('what you typed in this question goes as you typed it, and only that
   assert.equal(sent, `An open note says [[…]].\n\n${typed}`);
 });
 
+await check('what is left of a link in a text cut short says no closed name either', async () => {
+  const link = 'Then [[Marigold ledger]] and [accounts](../quiet/Marigold%20ledger.md) again.';
+  // Every place the text could be cut, from either side, with and without the dots.
+  for (let i = 0; i <= link.length; i++) {
+    for (const cut of [link.slice(0, i), `${link.slice(0, i)}…`, `- a-1: ${link.slice(0, i)}\n- a-2: next`, `…${link.slice(i)}`, link.slice(i)]) {
+      const sent = await hideClosedNames(dir, cut);
+      assert.ok(!/(\[\[|\]\(\.\.\/quiet\/)Mari|[a-z] ledger\]\]|%20ledger\.md\)/i.test(sent), JSON.stringify([cut, sent]));
+    }
+  }
+  // An open note's cut link stays, and so does a reference to a closed one.
+  assert.equal(await hideClosedNames(dir, 'See [[Lighth'), 'See [[Lighth');
+  assert.equal(await hideClosedNames(dir, 'I read [it][a].\n\n[a]: ../quiet/Marigold%20ledger.md'), 'I read [it][a].\n\n[a]: …');
+  const asked = 'The question: ledger\n\nSee [[Marigold ledger]] first.';
+  assert.equal(await hideClosedNames(dir, asked, { typed: 'ledger' }), 'The question: ledger\n\nSee [[…]] first.');
+});
+
 await check('a prompt is sent without the closed names', async () => {
   let got = '';
   await streamAgentReply({

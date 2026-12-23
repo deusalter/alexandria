@@ -13,7 +13,22 @@ const bare = (s) => s.replace(/\.(md|markdown)$/, '');
 
 const WIKI = /(!?)\[\[((?:[^[\]]|\\n){1,600})\]\]/g;
 const INLINE = /(!?\[(?:[^[\]]|\[[^[\]]*\]){0,600}\])\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\s*\)/g;
+/** An address whose link words were cut off before it. */
+const ADDRESS = /\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\s*\)/g;
 const DEFINITION = /^([ \t]{0,3}\[[^\]\n]+\]:[ \t]*)(<[^<>\n]*>|\S+)/gm;
+
+// What is left of a link when a text is cut short inside it. Snippets and excerpts are cut in many places, before
+// they reach the gate.
+const CUT = String.raw`(?:(?!\\n|…|\.\.\.)`;
+const EDGE = String.raw`(?:^|\n|\\n|…|\.\.\.|"|>)`;
+const STOP = String.raw`(?=\\n|\n|…|\.\.\.|"|<|$)`;
+/** `[[Na` with its end cut off. */
+const CUT_END = new RegExp(String.raw`\[\[(?![^[\]\n]{0,600}\]\])(${CUT}[^[\]\n"<]){1,600})`, 'g');
+/** `me]]` with its beginning cut off. */
+const CUT_START = new RegExp(String.raw`(${EDGE}\[?)(${CUT}[^[\]\n"<>]){1,600})(?=\]\])`, 'g');
+/** `](path/Na` and `th/Name.md)`. */
+const CUT_ADDRESS_END = new RegExp(String.raw`\]\(\s*<?(${CUT}[^()\n"<>]){1,600})${STOP}`, 'g');
+const CUT_ADDRESS_START = new RegExp(String.raw`(${EDGE}\]?\(?)(${CUT}[^()[\]\n"<>\s]){1,600})(?=\))`, 'g');
 
 /** A link's target as a name: no heading, no %20, no ./ before it. */
 function targetName(target) {
@@ -51,6 +66,19 @@ function hideIn(text, names) {
     return names.has(t) || names.has(bare(t));
   };
   const address = (url) => closed(url.replace(/^<|>$/g, ''));
+  /** Whether what is left of a target could be a closed name: its beginning, or its end. */
+  const begins = (part) => {
+    const t = targetName(part.replace(/%[0-9a-f]?$/i, ''));
+    return Boolean(t) && names.some((name) => name.startsWith(t));
+  };
+  const ends = (part) => {
+    const t = targetName(part.replace(/^[0-9a-f]?(?=%)/i, ''));
+    return Boolean(t) && names.some((name) => name.endsWith(t));
+  };
+  const insideLink = (all, at) => {
+    const open = all.lastIndexOf('[[', at);
+    return open >= 0 && open > all.lastIndexOf(']]', at) && open > all.lastIndexOf('\n', at);
+  };
   return text
     .replace(WIKI, (raw, bang, inner) => {
       const [target, words] = inner.split(/\\?\|/);
@@ -62,7 +90,19 @@ function hideIn(text, names) {
       const bang = label.startsWith('!') ? '!' : '';
       return closed(label.slice(bang.length + 1, -1)) ? `${bang}[…](…)` : hiddenLink(raw);
     })
-    .replace(DEFINITION, (raw, label, url) => (address(url) ? `${label}…` : raw));
+    .replace(DEFINITION, (raw, label, url) => (address(url) ? `${label}…` : raw))
+    .replace(ADDRESS, (raw, url) => (address(url) ? '](…)' : raw))
+    .replace(CUT_END, (raw, inner) => {
+      const [target, words] = inner.split(/\\?\|/);
+      return (words === undefined ? begins(target) : closed(target)) ? '[[…' : raw;
+    })
+    .replace(CUT_START, (raw, edge, inner, at, all) => {
+      if (insideLink(all, at + edge.length)) return raw;
+      const bar = inner.search(/\\?\|/);
+      return ends(bar < 0 ? inner : inner.slice(0, bar)) ? `${edge}…` : raw;
+    })
+    .replace(CUT_ADDRESS_END, (raw, url) => (begins(url) ? '](…' : raw))
+    .replace(CUT_ADDRESS_START, (raw, edge, url) => (/[/%]|\.md/i.test(url) && ends(url) ? `${edge}…` : raw));
 }
 
 /** Every way a link can name something closed: a set with `has`, or null when nothing is closed. */
@@ -136,6 +176,8 @@ export async function closedNames(archiveDir) {
   return {
     has: (name) => names.has(name)
       || (!open.has(name) && folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`))),
+    /** For what is left of a cut link, where only part of a name is there to compare. */
+    some: (test) => [...names].some(test) || folders.some((f) => test(`${f}/`)),
   };
 }
 
@@ -144,10 +186,16 @@ export async function closedNames(archiveDir) {
  * typed it, since you chose to say it.
  */
 export async function hideClosedNames(archiveDir, text, { typed = '' } = {}) {
-  if (typeof text !== 'string' || (!text.includes('[[') && !text.includes(']('))) return text;
+  if (typeof text !== 'string' || !/\[\[|\]\]|\]\(|\]:|\.md\)/i.test(text)) return text;
   const names = await closedNames(archiveDir);
   if (!names) return text;
-  const at = typed ? text.lastIndexOf(typed) : -1;
+  // Your question as you typed it, not the same words found inside a link.
+  let at = typed ? text.lastIndexOf(typed) : -1;
+  const inLink = (i) => [['[[', ']]'], ['](', ')']].some(([from, to]) => {
+    const open = text.lastIndexOf(from, i - 1);
+    return open >= 0 && open > text.lastIndexOf(to, i - 1) && open > text.lastIndexOf('\n', i - 1);
+  });
+  while (at >= 0 && inLink(at)) at = at > 0 ? text.lastIndexOf(typed, at - 1) : -1;
   if (at < 0) return hideIn(text, names);
   return hideIn(text.slice(0, at), names) + typed + hideIn(text.slice(at + typed.length), names);
 }
