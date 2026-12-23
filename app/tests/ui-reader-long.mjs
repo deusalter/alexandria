@@ -30,6 +30,9 @@ await check('its words are styled once when it opens, and not again while you sc
   const opened = await styled(p, () => go(p, ID)); await beside(p); const all = await size(p); ok(all > 6000, all + ' elements'); ok(opened.sum < all * 2, 'opening: ' + opened.why);
   const read = await styled(p, () => p.evaluate(async () => { const s = document.querySelector('.page-run'); for (let i = 0; i < 60; i++) { s.scrollTop += 90; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); } })); ok(read.sum < all / 4, 'scrolling: ' + read.why); await p.close();
 });
+await check('a highlight is asked of the page it lies on, not of every word', async () => {
+  const css = new URL('../ui/css/', import.meta.url), bare = fs.readdirSync(css).filter((f) => f.endsWith('.css')).flatMap((f) => (fs.readFileSync(new URL(f, css), 'utf8').match(/(?<![\w\])])::highlight\([\w-]+\)/g) || []).map((x) => f + ' ' + x)); equal(bare.join(', '), '', 'without a page before them');
+});
 await check('nor while you turn its pages', async () => {
   const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await still(p); await go(p, ID); const all = await size(p);
   const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < all, 'five pages: ' + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
