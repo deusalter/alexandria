@@ -512,7 +512,8 @@ kit.registerTheme({
       const straddle = (innerWidth <= 1120 ? 8 : 12) * z;
       const rightPad = (innerWidth <= 1400 ? 12 : 26) * z;
       const chainReserve = innerWidth <= 1260 ? 8 : (innerWidth <= 1400 ? 40 : 56);
-      const L = Math.max(8, colR.left - pageR.left - realGutter - straddle);
+      // Two pages are one sheet, with a margin for the book's notes on both sides.
+      const L = Math.max(8, leftR && P.body.closest('.spread') ? leftR.left - pageR.left - rightPad : colR.left - pageR.left - realGutter - straddle);
       const R = Math.min(pageR.width - chainReserve, rightR.right - pageR.left + rightPad);
       const T = Math.max(8, bodyR.top - pageR.top + 10 * z);
       Object.assign(leaf.style, {
