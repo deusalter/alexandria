@@ -46,13 +46,23 @@ try {
   const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
   const says = data => page.evaluate(d => window.says(d), data);
   const shows = async (title, graph) => {
-    await page.waitForFunction(
-      ([t, g]) =>
-        location.hash === '#graph' &&
-        document.querySelector('.gfoot-which .gn')?.textContent === t &&
-        document.querySelector(`#graph-host[data-state=ready][data-graph=${g}]`),
-      [title, graph],
-    );
+    await page
+      .waitForFunction(
+        ([t, g]) =>
+          location.hash === '#graph' &&
+          document.querySelector('.gfoot-which .gn')?.textContent === t &&
+          document.querySelector(`#graph-host[data-state=ready][data-graph=${g}]`),
+        [title, graph],
+      )
+      .catch(async () => {
+        const is = await page.evaluate(() => [
+          location.hash,
+          document.querySelector('.gfoot-which .gn')?.textContent,
+          { ...document.getElementById('graph-host')?.dataset },
+          window.alexandria.log.slice(-3).map(e => [e.d.verb, e.status, e.why]),
+        ]);
+        must(false, `“${title}” (${graph}) does not come: ${JSON.stringify(is)}`);
+      });
     return page.locator('#stamp').innerText();
   };
   // who painted what the graph wears, at its foot; the bar above says who put it on
@@ -162,9 +172,10 @@ try {
         params: { list: [{ verb: 'light', target: { all: true }, params: { weather: 'rain' } }] },
       },
     ]);
-    await page.waitForFunction(() => window.alexandria.log.at(-1).status === 'applied');
+    await page.waitForFunction(() => window.alexandria.log.at(-1).status !== 'sent');
+    must((await page.evaluate(() => window.alexandria.log.at(-1).status)) === 'applied', 'the graph refuses it');
     await choose('Murmuration');
-    await page.reload();
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#graph`); // without “fresh”, which forgets
     await shows('Murmuration', 'murmuration');
     must(/Step back/.test(await choose('Cloisonné')), 'the look it gave has gone from its graph');
     await choose('Murmuration');
