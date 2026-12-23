@@ -128,7 +128,7 @@ function renderPageBreak() {
   return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 }
 
-function createDocxContext({ preset, font, citationStyle, smartTypography, space }) {
+function createDocxContext({ preset, font, citationStyle, smartTypography, space, notesThrough = false }) {
   const pictures = new Map(); // name -> { data, ext, mime, rId, file }
   let drawn = 0;
   const footnotes = []; // { id, blocks }
@@ -154,6 +154,25 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
     return id;
   };
 
+  // A footnote you refer to more than once is one note with one number: Word's own cross-reference to it stands at the
+  // later places. The first place is marked at the end, when it is known which are referred to again.
+  let ofChapter = new Map(), before = 0;
+  const again = new Set();
+  const refer = (label, blocks) => {
+    const known = ofChapter.get(label), mark = '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr>';
+    if (!known) {
+      ofChapter.set(label, addFootnote(blocks));
+      return `${mark}<w:footnoteReference w:id="${ofChapter.get(label)}"/></w:r>`;
+    }
+    again.add(known);
+    return `${mark}<w:fldChar w:fldCharType="begin"/></w:r>${mark}<w:instrText xml:space="preserve"> NOTEREF _RefNote${known} \\f \\h </w:instrText></w:r>` +
+      `${mark}<w:fldChar w:fldCharType="separate"/></w:r>${mark}<w:t>${known - before}</w:t></w:r>${mark}<w:fldChar w:fldCharType="end"/></w:r>`;
+  };
+  const markReferred = (xml) => again.size === 0 ? xml : xml.replace(
+    /<w:r><w:rPr>(?:(?!<\/w:rPr>).)*<\/w:rPr><w:footnoteReference w:id="(\d+)"\/><\/w:r>/g,
+    (run, id) => again.has(Number(id)) ? `<w:bookmarkStart w:id="${id}" w:name="_RefNote${id}"/>${run}<w:bookmarkEnd w:id="${id}"/>` : run
+  );
+
   const addHyperlink = (href, inFootnote = false) => {
     if (inFootnote) {
       if (footnoteHyperlinkByUrl.has(href)) return footnoteHyperlinkByUrl.get(href);
@@ -178,9 +197,11 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
     hyperlinks,
     footnoteHyperlinks,
     orderedLists,
-    setChapterCitations(map) { chapterCitations = map; },
+    setChapterCitations(map) { chapterCitations = map; ofChapter = new Map(); if (!notesThrough) before = footnotes.length; },
     getChapterCitation(index) { return chapterCitations ? chapterCitations.get(index) : null; },
     addFootnote,
+    refer,
+    markReferred,
     addHyperlink,
     addOrderedList,
     pictures,
@@ -230,8 +251,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
         ctx.chapterUsedFootnotes?.add(node.label);
         for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.chapterUsedFootnotes?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        const fnId = ctx.addFootnote(fnBlocks);
-        xml += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
+        xml += ctx.refer(node.label, fnBlocks);
       } else {
         xml += renderTextRun(`[${node.label}]`, styleState);
       }
@@ -907,11 +927,11 @@ function buildFootnotesXml(ctx) {
   return `${XML_HEADER}<w:footnotes xmlns:w="${W_NS}" xmlns:r="${R_NS}">\n${items.join('\n')}\n</w:footnotes>\n`;
 }
 
-function buildSettingsXml() {
+function buildSettingsXml(restart) {
   return `${XML_HEADER}<w:settings xmlns:w="${W_NS}">
   <w:defaultTabStop w:val="720"/>
   <w:footnotePr>
-    <w:numRestart w:val="eachSect"/>
+    <w:numRestart w:val="${restart}"/>
     <w:footnote w:id="-1"/>
     <w:footnote w:id="0"/>
   </w:footnotePr>
@@ -1157,22 +1177,25 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
 
   const sideMargin = preset === 'manuscript' ? 1440 : 1800; // 1in manuscript, 1.25in essay
 
-  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  // The parts of an essay follow each other on the page: they are one section, and its notes are numbered through.
+  const runsOn = preset === 'essay' && !options.pageBreakChapters, restart = runsOn ? 'continuous' : 'eachSect';
+  const citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough: runsOn });
   const citationStyle = citePlan.styleId;
   const ctx = createDocxContext({
+    notesThrough: runsOn,
     preset,
     font,
     citationStyle,
     smartTypography,
     space: { wide: (paper.width - 2 * sideMargin) / 1440, high: (paper.height - 2880) / 1440 * 0.68 },
   });
-  const warnings = [];
+  const warnings = [...(citePlan.warnings || [])];
 
   const restartBodyPageNum = preset === 'manuscript' && includeTitlePage;
   const buildBodySectPr = ({ isFirstSection = false, continuous = false } = {}) => `<w:sectPr>
     <w:headerReference w:type="default" r:id="rId6"/>
     <w:footerReference w:type="default" r:id="rId7"/>
-    <w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>
+    <w:footnotePr><w:numRestart w:val="${restart}"/></w:footnotePr>
     ${continuous ? '<w:type w:val="continuous"/>' : (isFirstSection && restartBodyPageNum ? '<w:type w:val="nextPage"/>' : '')}
     <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
     <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
@@ -1197,7 +1220,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   let currentPart = null;
 
   ms.chapters.forEach((ch, idx) => {
-    if (idx > 0) {
+    if (idx > 0 && !runsOn) {
       // End the preceding chapter's section so Word restarts footnote numbering at 1 in each chapter.
       bodyParas.push(`<w:p><w:pPr>${buildBodySectPr({ isFirstSection: idx === 1, continuous: idx > 1 })}</w:pPr></w:p>`);
     }
@@ -1307,11 +1330,11 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   }
 
   const sectPr = buildBodySectPr({
-    isFirstSection: ms.chapters.length <= 1,
-    continuous: ms.chapters.length > 1,
+    isFirstSection: runsOn || ms.chapters.length <= 1,
+    continuous: !runsOn && ms.chapters.length > 1,
   });
 
-  const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"${ctx.pictures.size ? ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' : ''}>\n<w:body>\n${bodyParas.join('\n')}\n${sectPr}\n</w:body>\n</w:document>\n`;
+  const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"${ctx.pictures.size ? ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' : ''}>\n<w:body>\n${ctx.markReferred(bodyParas.join('\n'))}\n${sectPr}\n</w:body>\n</w:document>\n`;
 
   const footnotesXml = buildFootnotesXml(ctx);
   const entries = [
@@ -1321,7 +1344,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     { name: 'word/_rels/document.xml.rels', data: buildDocumentRelsXml(ctx) },
     { name: 'word/styles.xml', data: buildStylesXml({ preset, font, book }) },
     { name: 'word/numbering.xml', data: buildNumberingXml(ctx.orderedLists) },
-    { name: 'word/settings.xml', data: buildSettingsXml() },
+    { name: 'word/settings.xml', data: buildSettingsXml(restart) },
     { name: 'word/fontTable.xml', data: buildFontTableXml(font) },
     { name: 'word/footnotes.xml', data: footnotesXml },
     ...(ctx.footnoteHyperlinks.length ? [{ name: 'word/_rels/footnotes.xml.rels', data: buildFootnotesRelsXml(ctx) }] : []),
