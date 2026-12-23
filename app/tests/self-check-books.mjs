@@ -82,7 +82,7 @@ await check('a chapter that is gone is called by its name, comes back from the b
   await run(dir);
   const [item, ...rest] = (await getCheck(dir)).items;
   assert.equal(rest.length, 0);
-  assert.deepEqual([item.code, item.file, item.name, item.problem, item.leave], ['book', `${book}/text/003.json`, 'The Whale', '“The Counterpane” is gone.', 'Leave it']);
+  assert.deepEqual([item.code, item.file, item.name, item.problem, item.leave], ['book', `${book}/text/003.json`, 'The Whale', 'The chapter “The Counterpane” is gone.', 'Leave it']);
   assert.deepEqual(item.fix, { kind: 'book', label: 'Bring it back' });
   assert.ok(!('parts' in item) && !('stamp' in item) && !('dir' in item), 'what only the server needs is not sent');
   const done = await resolveCheck(dir, { id: item.id });
@@ -107,7 +107,7 @@ await check('everything that is wrong with one book is one line, and all of it i
   const { items } = await run(dir, { full: true });
   assert.equal(items.length, 1);
   assert.equal(items[0].file, book);
-  assert.equal(items[0].problem, '“Loomings” is gone. 2 chapters cannot be read. Its cover is gone. A picture in it cannot be shown.');
+  assert.equal(items[0].problem, 'The chapter “Loomings” is gone. 2 chapters cannot be read. Its cover is gone. A picture in it cannot be shown.');
   assert.equal(items[0].detail, 'Loomings, The Carpet-Bag, The Counterpane');
   const done = await resolveCheck(dir, { id: items[0].id });
   assert.equal(done.done, 'They are back. What was there is in the trash.');
@@ -249,7 +249,7 @@ await check('what you leave is not said again until more of the book is lost', a
   await resolveCheck(dir, { id: items[0].id, leave: true });
   assert.deepEqual((await run(dir, { full: true })).items, []);
   await lose(dir, `${book}/text/001.json`);
-  assert.deepEqual((await run(dir)).items.map((i) => i.problem), ['“Loomings” is gone. Its cover is gone.']);
+  assert.deepEqual((await run(dir)).items.map((i) => i.problem), ['The chapter “Loomings” is gone. Its cover is gone.']);
   await close(dir);
 });
 

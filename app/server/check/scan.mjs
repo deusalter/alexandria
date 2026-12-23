@@ -40,8 +40,8 @@ export const KINDS = {
   part: { rank: 2, problem: 'Part of it cannot be read.', head: 'Partly unreadable', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
   empty: { rank: 2, problem: 'It is empty.', head: 'Empty', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
   blank: { rank: 2, problem: 'Part of it is blank, as if the writing stopped.', head: 'Partly blank', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  book: { rank: 2, problem: 'Part of it is gone.', head: 'Books', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' }, leave: 'Leave it' },
-  differs: { rank: 3, problem: 'A second version of it was never finished saving.', head: 'A second version, never finished saving', fix: { kind: 'keep', label: 'Set it aside' } },
+  book: { rank: 3, problem: 'Part of it is gone.', head: 'Books', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' }, leave: 'Leave it' },
+  differs: { rank: 4, problem: 'A second version of it was never finished saving.', head: 'A second version, never finished saving', fix: { kind: 'keep', label: 'Set it aside' } },
 };
 
 export const byRisk = (a, b) => KINDS[a.code].rank - KINDS[b.code].rank || a.file.localeCompare(b.file);

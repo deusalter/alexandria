@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { importBuffer } from '../server/import/index.mjs';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -111,6 +112,20 @@ try {
     await page.locator('.set-line', { hasText: 'Quay' }).getByRole('button', { name: /^Bring back, yesterday \d\d:\d\d$/ }).click();
     await waitForCondition(() => there(path.join(dir, 'memory/notes/Quay.md')), 'not brought back');
     ok(await fs.readFile(path.join(dir, 'memory/notes/Quay.md'), 'utf8') === 'Quay by the sea.', 'other words');
+  });
+  await runner.check('a chapter of a book comes back from the book’s own file, in place, and is there to be read', async () => {
+    const list = page.locator('.set-wrong');
+    const { work } = await importBuffer(dir, Buffer.from('# Tides\n\n## Ebb\n\nThe water left.\n\n## Flood\n\nThe water came back.\n'), 'tides.md');
+    const chapter = path.join(dir, 'books', work.id, 'text/002.json'), was = await fs.readFile(chapter, 'utf8');
+    await check(); await fs.rm(chapter); await check();
+    await open('settings/archive'); await list.getByText(`books/${work.id}/text/002.json`).waitFor();
+    const line = list.locator('.set-line', { hasText: 'Tides' });
+    ok(/The chapter “.+” is gone\./.test(await line.textContent()), 'not said which');
+    await line.getByRole('button', { name: 'Bring it back' }).press('Enter');
+    await waitForCondition(() => there(chapter), 'not brought back');
+    ok(await fs.readFile(chapter, 'utf8') === was, 'not as it was');
+    await line.waitFor({ state: 'detached' });
+    await waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/texts/${encodeURIComponent(JSON.parse(was).id)}`, { headers: { 'X-Alexandria-Token': srv.token } })).text()).includes('The water came back.'), 'the reader does not have it');
   });
   await runner.check('the page raised no errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {

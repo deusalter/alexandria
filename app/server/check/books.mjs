@@ -71,8 +71,8 @@ export function saidOf(parts, { total, called }) {
   const chapters = (list, how) => {
     if (!list.length) return;
     const name = list.length === 1 && called(list[0].textId);
-    if (total > 1 && list.length === total) said.push(`None of its chapters ${how === 'gone' ? 'are there' : 'can be read'}.`);
-    else said.push(name ? `“${name}” ${how === 'gone' ? 'is gone' : 'cannot be read'}.` : `${many(list.length, 'A chapter', 'chapters')} ${how === 'gone' ? (list.length === 1 ? 'is gone' : 'are gone') : 'cannot be read'}.`);
+    if (list.length === total) said.push(total === 1 ? `Its words ${how === 'gone' ? 'are gone' : 'cannot be read'}.` : `None of its chapters ${how === 'gone' ? 'are there' : 'can be read'}.`);
+    else said.push(name ? `The chapter “${name}” ${how === 'gone' ? 'is gone' : 'cannot be read'}.` : `${many(list.length, 'A chapter', 'chapters')} ${how === 'gone' ? (list.length === 1 ? 'is gone' : 'are gone') : 'cannot be read'}.`);
   };
   chapters(of('chapter', 'gone'), 'gone');
   chapters(of('chapter', 'broken'), 'broken');
