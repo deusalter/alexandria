@@ -146,6 +146,15 @@ try {
     must(/stands twice now/.test(await page.locator('.wait-one', { hasText: 'a date in pencil' }).innerText()) && /Whose hand\?/.test(await page.locator('.wait-one').first().innerText()), 'What you wrote, or why it waits, is not there');
   });
 
+  await runner.check('a link to a paragraph that is in another chapter now leads to it, and so do your bookmark and your place', async () => {
+    const [old, now] = await page.evaluate(async id => { const { A } = await import('/ui/js/archive.js'), { moved } = A.get(id); return Object.entries(moved).find(([k]) => k.includes(':')); }, book);
+    const sees = () => until(words => [...document.querySelectorAll('.page-flow p, article p')].some(p => { const r = p.getBoundingClientRect(); return p.innerText.replace(/\u00ad/g, '') === words && r.top >= 0 && r.bottom <= innerHeight; }), STONE);
+    await open('#library'); await until(() => document.querySelector('.lib-title')); await page.evaluate(([id, at]) => { const p = { textId: at.split(':')[0], block: at, at: 0 }; AX.store.set('place.' + id, p, { immediate: true }); AX.store.set('bookmarks.' + id, [p], { immediate: true }); }, [book, old]);
+    await open(`#reader/${old.split(':')[0]}?at=${old}`); await sees(); must(await page.evaluate(id => AX.store.get('bookmarks.' + id)[0].block, book) === now, 'The bookmark is where nothing is');
+    await page.evaluate(([id, at]) => AX.store.set('place.' + id, { textId: at.split(':')[0], block: at, at: 0 }, { immediate: true }), [book, old]); await open('#library/' + book); await until(() => document.querySelector('.lib-title')); must(await page.evaluate(id => AX.store.get('place.' + id).block, book) === now, 'The place you were at is lost');
+    await open('#reader/' + book); await sees(); await open('#library/waiting'); await until(() => document.querySelectorAll('.wait-one').length === 2);
+  });
+
   await runner.check('one of them leads to where it was; left out it is gone, and comes back', async () => {
     const one = page.locator('.wait-one', { hasText: 'trusting a single figure' }); await one.hover(); await one.locator('.wait-out').click(); await until(() => document.querySelectorAll('.wait-one').length === 1); must((await theirs()).length === 2, 'It is still in the book');
     await page.locator('#toast button').click(); await until(() => document.querySelectorAll('.wait-one').length === 2); must((await theirs()).some(x => x[0] === 'trusting a single figure' && x[2] === 'gone'), 'It came back as something else');

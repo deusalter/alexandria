@@ -6,6 +6,7 @@ import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { followed } from './went.js';
 
 export const PLACES = [
   { id: 'library', key: '1', name: 'Library' },
@@ -22,7 +23,7 @@ export function parse(hash) {
   const h = (hash || '').replace(/^#/, '') || 'library';
   const [path, q] = h.split('?');
   const parts = path.split('/');
-  return { surface: parts[0], arg: parts.slice(1).join('/') || null, query: new URLSearchParams(q || ''), hash: '#' + h, state: null };
+  return followed({ surface: parts[0], arg: parts.slice(1).join('/') || null, query: new URLSearchParams(q || ''), hash: '#' + h, state: null });
 }
 export const currentSurface = () => (state.route && state.route.surface) || 'library';
 

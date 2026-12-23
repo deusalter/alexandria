@@ -75,35 +75,58 @@ function renamed(x, names) {
   return x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, WORDS.has(k) ? v : renamed(v, names)])) : x;
 }
 
-/** was, now: chapters as they stand in the archive. A map from every name that `now` came with to the one it goes by. */
-export function namesKept(was, now) {
-  const names = new Map(), of = chapterPairs(was, now), free = namer(was.map((t) => t.id));
+/**
+ * was, now: chapters as they stand in the archive. A map from every name that `now` came with to the one it goes by.
+ * before: names that were something once, and what that is called since. Nothing new is called so, but what comes back is.
+ */
+export function namesKept(was, now, before = {}) {
+  const gone = Object.keys(before), says = new Map(was.flatMap((t) => [...t.blocks, ...(t.footnotes || [])].map((b) => [sayOf(b), b.id])));
+  const names = new Map(), of = chapterPairs(was, now), free = namer([...was.map((t) => t.id), ...gone.filter((id) => !id.includes(':'))]);
   now.forEach((t, i) => {
     const old = of.has(i) ? was[of.get(i)] : null, id = old ? old.id : free(t.id); names.set(t.id, id);
     const under = (x) => (x.startsWith(t.id) ? id + x.slice(t.id.length) : x);
     for (const part of ['blocks', 'footnotes']) {
-      const here = t[part] || [], there = old?.[part] || [], same = pairs(there, here), fresh = namer(there.map((b) => b.id));
+      const here = t[part] || [], there = old?.[part] || [], same = pairs(there, here), fresh = namer([...there.map((b) => b.id), ...gone.filter((x) => x.startsWith(id + ':'))]);
       here.forEach((b, k) => { if (b.id && same.has(k)) names.set(b.id, there[same.get(k)].id); });
-      here.forEach((b, k) => { if (b.id && !same.has(k)) names.set(b.id, fresh(under(b.id))); });
+      const back = new Map(gone.filter((x) => x.startsWith(id + ':')).map((x) => [before[x], x])), again = (b) => { const at = says.get(sayOf(b)), x = back.get(at); back.delete(at); return x; };
+      here.forEach((b, k) => { if (b.id && !same.has(k)) names.set(b.id, again(b) || fresh(under(b.id))); });
     }
   });
   return names;
 }
 
+/**
+ * Where a paragraph is that is called something else now: in another chapter, because the book is cut otherwise. Only where its
+ * words stand once. A chapter that is no more is where the first of its paragraphs went. before: what an earlier time found.
+ */
+function whereItWent(was, now, before = {}) {
+  const parts = (t) => [...t.blocks, ...(t.footnotes || [])], there = new Set(now.flatMap((t) => [t.id, ...parts(t).map((b) => b.id)])), says = new Map(), went = {};
+  for (const t of now) for (const b of parts(t)) { const k = sayOf(b); says.set(k, says.has(k) ? null : b.id); }
+  for (const t of was) {
+    for (const b of parts(t)) { const to = !there.has(b.id) && says.get(sayOf(b)); if (to) went[b.id] = to; }
+    if (!there.has(t.id)) { const first = parts(t).find((b) => went[b.id] || there.has(b.id)); if (first) went[t.id] = (went[first.id] || first.id).split(':')[0]; }
+  }
+  for (const [id, to] of Object.entries(before)) { const at = there.has(to) ? to : went[to]; if (at && !there.has(id)) went[id] = at; }
+  return went;
+}
+
+const bookIn = async (dir) => ({ was: await chaptersIn(path.join(dir, 'text')), before: (await readJsonIfExists(path.join(dir, 'meta.json'), null).catch(() => null))?.moved || {} });
 /** The chapters this book had: on the shelf, or in the trash, from where the same file takes its name again. */
-async function chaptersBefore(archiveDir, id) {
-  const here = await chaptersIn(path.join(archiveDir, 'books', id, 'text')); if (here.length) return here;
+async function bookBefore(archiveDir, id) {
+  const here = await bookIn(path.join(archiveDir, 'books', id)); if (here.was.length) return here;
   const trash = path.join(archiveDir, 'trash', 'books'); let last = null;
   for (const name of await fs.readdir(trash).catch(() => [])) {
     const about = await readJsonIfExists(path.join(trash, name, 'trash-meta.json'), null).catch(() => null);
     if (about?.originalId === id && !(String(about.trashedAt || '') < String(last?.at || ''))) last = { name, at: about.trashedAt };
   }
-  return last ? chaptersIn(path.join(trash, last.name, 'text')) : [];
+  return last ? bookIn(path.join(trash, last.name)) : here;
 }
 
 /** For the book that is about to be written: { meta, texts } with the names it had, or null for one that is new. */
 export async function keepNumbers(archiveDir, meta, texts) {
-  const was = await chaptersBefore(archiveDir, meta.id); if (!was.length) return null;
-  const names = namesKept(was, texts.map((t) => t.data)); if ([...names].every(([a, b]) => a === b)) return { meta, texts };
-  return { meta: renamed(meta, names), texts: texts.map((t) => ({ ...t, data: renamed(t.data, names) })) };
+  const { was, before } = await bookBefore(archiveDir, meta.id); if (!was.length) return null;
+  const names = namesKept(was, texts.map((t) => t.data), before);
+  if ([...names].some(([a, b]) => a !== b)) { meta = renamed(meta, names); texts = texts.map((t) => ({ ...t, data: renamed(t.data, names) })); }
+  const moved = whereItWent(was, texts.map((t) => t.data), before);
+  return { meta: Object.keys(moved).length ? { ...meta, moved } : meta, texts };
 }

@@ -87,6 +87,16 @@ await check('a mark goes to its words when its paragraph has them no more; where
   assert.deepEqual(await placeMarksIn(dir, work.id), { moved: 0, waiting: 0 }, 'it stays where you had it'); assert.equal((await placeMarksIn(dir, work.id, { again: true })).moved, 1); assert.deepEqual((await marksOf(dir, work.id))[0], moved);
 });
 
+await check('what names a paragraph by its old name comes to it in its new chapter, also after a second time; a new one never takes an old name', async () => {
+  const dir = await archive(), work = await bring(dir, epub(FIRST)), was = await chapters(dir, work.id), idOf = (list, words) => list.flatMap((t) => t.blocks).filter((b) => b.text === words).map((b) => b.id); assert.equal((await details(dir, work.id)).moved, undefined);
+  const table = idOf(was, TIDES[1][0])[0], tin = idOf(was, TIDES[1][1])[0], ice = idOf(was, WINTER[1][0])[0]; await bring(dir, epub(CHANGED), { replaceWorkId: work.id });
+  const now = await chapters(dir, work.id), { moved } = await details(dir, work.id); assert.equal(moved[table], idOf(now, TIDES[1][0])[0]); assert.equal(moved[tin], idOf(now, TIDES[1][1])[0]); assert.notEqual(moved[table].split(':')[0], table.split(':')[0]);
+  assert.equal(moved[ice], undefined, 'it is in its place, with other words'); const names = new Set(said(now).keys()); assert.ok(Object.keys(moved).every((id) => !names.has(id)) && Object.values(moved).every((id) => names.has(id) || now.some((t) => t.id === id)));
+  // Cut in another way once more: the table of tides ends Arrival.
+  await bring(dir, epub([[ARRIVAL[0], [...ARRIVAL[1], TIDES[1][0]]], ['Tides', [TIDES[1][1]]], PILOT, ['Winter', ['A new line altogether, of which nobody had heard.', ...CHANGED[3][1]]]]), { replaceWorkId: work.id });
+  const then = await chapters(dir, work.id), next = (await details(dir, work.id)).moved; assert.equal(next[table], idOf(then, TIDES[1][0])[0]); assert.equal(next[table].split(':')[0], by(then, 'Arrival').id); assert.equal(next[moved[table]], next[table]); assert.ok(![...said(then).keys()].includes(table));
+});
+
 await check('the first file read in once more, or the first book brought back from the trash: every mark is where it was, and none waits', async () => {
   const dir = await archive(), work = await bring(dir, epub(FIRST)), written = (await mark(dir, work.id, QUOTES)).join('\n') + '\n', all = () => fs.readFile(marksFile(dir, work.id), 'utf8');
   await bring(dir, epub(CHANGED), { replaceWorkId: work.id }); assert.notEqual(await all(), written); await bring(dir, epub(FIRST), { replaceWorkId: work.id }); assert.equal(await all(), written);
