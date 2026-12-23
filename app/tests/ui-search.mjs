@@ -129,6 +129,7 @@ try {
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
     const lean = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(lean.context(), srv); lean.on('pageerror', (e) => pageErrors.push('lean: ' + e.message));
     await lean.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await lean.waitForSelector('.page.library'); await lean.keyboard.press('Control+k');
+    await lean.waitForTimeout(400); // the book you were in is first, and its words are not asked for yet
     ok(await lean.evaluate(() => ALEXANDRIA.texts.every((t) => !t.blocks.length)), 'the text is in the page');
     await lean.locator('#finder input').fill('anchorage'); await lean.waitForSelector('.fi-hit mark'); ok(/^The word anchorage is here once\./.test(await lean.locator('.fi-hit').first().innerText()), await lean.locator('.fi-hit').first().innerText());
     await waitForCondition(async () => /Paragraph 3 speaks/.test(await lean.locator('.fi-see').innerText()), 'its place is not shown');
@@ -310,6 +311,10 @@ try {
     const still = await after.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
     ok(still.some((r) => /^The Northern Soundings/.test(r)) && still.some((r) => /Field Notes on Ice$/.test(r)) && still.filter((r) => /^Post \d+ Last$/.test(r)).length === 6, 'the book or the chapter was pushed out: ' + still.join(' / '));
     await after.close();
+    // A book's own address is not a chapter's: its words are not asked for under that name.
+    const missed = []; page.on('response', (r) => { if (r.url().includes('/api/texts/') && r.status() === 404) missed.push(r.url()); });
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, book.work.id); await page.waitForSelector('.book'); await page.waitForTimeout(500);
+    ok(!missed.length, 'asked for a chapter by a book’s name: ' + missed.join(' '));
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
