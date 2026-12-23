@@ -165,7 +165,7 @@ function captionEnd(text, pos) {
 
 // What a note mark goes after: a closing quote, then stops, with whatever closes behind them.
 // The "!" that opens a picture is not one of them.
-const NOTE_AFTER = /^(?:["'\u201D\u2019]+(?=$|[\s.,;:!?)\]\u2014\u2013]))?(?:(?:[.,;:?]|!(?!\[))+["'\u201D\u2019)\]]*)?/;
+const NOTE_AFTER = /^(?:["'\u201D\u2019]+(?=$|[\s.,;:!?)\]\u2014\u2013\uE000]))?(?:(?:[.,;:?]|!(?!\[))+["'\u201D\u2019)\]]*)?/;
 
 const GOES_ON = /^(?:[,;:!?\])\u201D\u2019"']|[ \t]*(?:\r?\n[ \t]*)?(?:[\u2014\u2013(]|--|[*_]*\p{Ll}))/u;
 const SHORTENED = /(?:^|[^\p{L}])(?:ibid|id|al|n\.d|n\.p|etc|jr|sr|inc|ltd|co)\.$/iu;

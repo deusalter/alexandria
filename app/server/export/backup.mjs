@@ -1405,11 +1405,17 @@ async function collectArchiveFileEntries(
   const rootReal = await fs.realpath(base);
   const activeRealpaths = new Set([process.platform === 'win32' ? rootReal.toLowerCase() : rootReal]);
   const collected = [];
-  const listed = new Set();
+  const listed = new Map(); // by its name in small letters
   let runningBytes = 0;
 
   async function addRegularFile(fullPath, relPosix) {
-    if (listed.has(relPosix)) return;
+    const named = listed.get(relPosix.toLowerCase());
+    if (named) {
+      if (named.path === relPosix) return;
+      // Renamed only in its capitals since it was listed: one file, not two.
+      const [was, is] = await Promise.all([fs.stat(named.fullPath, { bigint: true }), fs.stat(fullPath, { bigint: true })]);
+      if (was.ino === is.ino && was.dev === is.dev) return;
+    }
     // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits match.
     if (collected.length + 1 >= maxEntries) {
       throw httpError(
@@ -1423,7 +1429,7 @@ async function collectArchiveFileEntries(
       throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
     }
     collected.push({ path: relPosix, fullPath, size, sha256 });
-    listed.add(relPosix);
+    listed.set(relPosix.toLowerCase(), { path: relPosix, fullPath });
   }
 
   async function walk(currentDir, relPrefix) {

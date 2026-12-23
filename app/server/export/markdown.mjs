@@ -629,7 +629,9 @@ function parsePassageLocator(rawLocator) {
 }
 
 // A chapter's number, or two of them: "Chapter 2-3" and "Chapter II–IV" name both.
-const NUMBER = '(?:\\d+(?:[-\\u2013]\\d+)?|[ivxlcdm]+(?:[-\\u2013][ivxlcdm]+)?)';
+// The second of two roman numbers must be one, below a hundred: "Chapter I-Civil" is a chapter and its name.
+const TO = '(?=[ivxlc])(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})(?![a-z])';
+const NUMBER = `(?:\\d+(?:[-\\u2013]\\d+)?|[ivxlcdm]+(?:[-\\u2013]${TO})?)`;
 const NUMBERED = new RegExp(`^chapter\\s+(${NUMBER})\\b`, 'i');
 const BARE = new RegExp(`^chapter\\s+(${NUMBER})\\s*$`, 'i');
 const TITLED = new RegExp(`^chapter\\s+(${NUMBER})\\s*[:.\\-\\u2013\\u2014]\\s*(.+)$`, 'i');

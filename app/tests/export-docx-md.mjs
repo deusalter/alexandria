@@ -512,6 +512,8 @@ try {
       const cited = await formatPassageCitation(tmpDir, { quote: 'The same words.', author: 'Clara Fenwick', title: 'Letters', chapter, locator: '\u00B64', style: 'chicago' });
       assert.match(cited.citation, shown, cited.citation);
     }
+    const named = await formatPassageCitation(tmpDir, { quote: 'The same words.', author: 'Clara Fenwick', title: 'Letters', chapter: 'Chapter I-Civil', locator: '\u00B64', style: 'chicago' });
+    assert.doesNotMatch(named.citation, /I[-\u2013]Civ/i, 'a name after a hyphen is not a second number: ' + named.citation);
   });
 
   await check('Passage citation resolves book/chapter/block via Scholar CSL in Chicago, Author-Date, MLA, APA, Plain, and custom CSL', async () => {
@@ -1129,6 +1131,7 @@ try {
       ['Sub\n---\n[@plato-phaedrus] starts.', 'Sub\n---\n# starts.'],
       ['See [@plato-phaedrus]![a map](m.png).', 'See#![a map](m.png).'],
       ['It is "a drug [@plato-phaedrus]". Then.', 'It is "a drug".# Then.'],
+      ['It is "a drug [@plato-phaedrus] [@plato-phaedrus]" and more.', 'It is "a drug"## and more.'],
       ["It is 'a drug [@plato-phaedrus]' and more.", "It is 'a drug'# and more."],
     ]) {
       const ms = { chapters: [{ n: 1, rawText: text }] };

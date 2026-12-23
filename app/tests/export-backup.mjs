@@ -1526,6 +1526,19 @@ try {
       const kept = made.manifest.files.map((f) => f.path).filter((p) => p.startsWith('memory/notes/'));
       assert.ok(moved, 'the note was moved while listing');
       assert.deepEqual(kept, ['memory/notes/aa/first.md', 'memory/notes/aa/walk.md']);
+
+      // Renamed only in its capitals after it was listed: it is one file, and the backup is still made.
+      moved = false;
+      fs.readdir = async (dir, ...rest) => {
+        if (!moved && path.basename(String(dir)) === 'zz') {
+          moved = true;
+          await fs.rename(path.join(notes, 'aa', 'first.md'), path.join(notes, 'aa', 'First.md'));
+        }
+        return readdir.call(fs, dir, ...rest);
+      };
+      const again = await createArchiveBackup(arch, {});
+      const names = again.manifest.files.map((f) => f.path.toLowerCase()).filter((p) => p.startsWith('memory/notes/'));
+      assert.deepEqual(names, ['memory/notes/aa/first.md', 'memory/notes/aa/walk.md']);
     } finally {
       fs.readdir = readdir;
     }
