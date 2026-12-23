@@ -102,7 +102,7 @@ try {
       for (const title of ['The Sea', 'INTRODUCTION', 'INCOMPREHENSIBILITIES', 'x'.repeat(90)]) {
         told({ type: 'graph.select', node: n('Phaedrus · ' + title) });
         seen.push({ title, outside: outside(), size: size(), above: card.querySelector('.gc-kind').textContent });
-        told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'book', why: '', source: n('A · ' + title), target: n('B · I') } });
+        told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'book', why: '', source: n('A · ' + title), target: { ...n('B · I'), id: 'elsewhere' } } });
         seen.push({ title, outside: outside(), size: size() });
       }
       told({ type: 'graph.select', node: null });
