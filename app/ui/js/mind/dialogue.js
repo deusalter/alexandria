@@ -190,6 +190,7 @@ export function dialogue(act) {
                 'aria-pressed': String(!!now.two),
                 onmousedown: e => e.preventDefault(),
                 onclick: () => {
+                  if (now.slip) act.errand(false); // an errand goes with one
                   draw({ two: now.two ? null : [now.agent, choice.find(id => id !== now.agent)] });
                   line.focus();
                 },

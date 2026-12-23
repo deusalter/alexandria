@@ -20,12 +20,13 @@ const calls = n => h('span', { class: 'du-calls' }, n === 1 ? '1 call' : n + ' c
 const STANCE = { disagree: 'Disagrees', 'cannot-say': 'Cannot say', agree: 'Agrees' };
 const FIRST = ['disagree', 'cannot-say', undefined, 'agree'];
 
+const drafts = new Map(); // conversation -> { words, open }: a reply you have not sent
 let leave = [];
 export function mount(main, r) {
   const page = h('div', { class: 'page mind duo even' });
   main.append(page);
   leave = [];
-  one(page, r.arg, r.query.get('claim'));
+  one(page, r.arg, r.query.get('claim'), r.query.get('note'));
   return { destroy: () => leave.forEach(f => f()) };
 }
 
@@ -55,12 +56,15 @@ function passagesOf(p) {
   return out.sort((x, y) => y.of.length - x.of.length);
 }
 
-function one(page, id, chosenId) {
+/** Where the claim stands that a note in a margin was taken from. */
+const claimOf = (c, note) => c.turns.flatMap(t => (t.claims || []).filter(x => x.proposalId === note || x.said?.proposalId === note).map(x => t.id + '/' + x.id))[0] || null;
+
+function one(page, id, chosenId, note) {
   let c = null,
     round = null,
     askedId = null, // the question that is shown; the last one while this is null
     chosen = null,
-    follows = !chosenId, // while they answer, the first point is shown until you choose
+    follows = !chosenId && !note, // while they answer, the first point is shown until you choose
     passage = 0,
     whole = false,
     book = null;
@@ -86,11 +90,13 @@ function one(page, id, chosenId) {
   function take(next) {
     const was = c && round?.answers.map(t => t?.status);
     c = next;
+    if (!round && !chosenId && note) follows = !(chosenId = claimOf(c, note));
     if (!round && chosenId) askedId = askedIn(c, chosenId.split('/')[0]) || null;
     round = roundOf(c, askedId);
     const had = chosen && round.points.find(p => p.id === chosen.id);
-    chosen = (!(follows && c.running) && had) || (!follows && round.points.find(p => p.id === chosenId)) || round.points[0] || null;
+    chosen = (!follows && had) || (!follows && round.points.find(p => p.id === chosenId)) || round.points[0] || null;
     if (chosen !== had) passage = 0;
+    if (!was) isWriting = !c.running && !!drafts.get(id)?.open;
     if (was) {
       const news = round.answers.filter((t, i) => t && was[i] === 'streaming' && t.status !== 'streaming');
       if (news.length) spoken.textContent = news.map(t => (t.status === 'done' ? `${agentName(t.by)} answered.` : `${agentName(t.by)}: ${whyNot(t)}`)).join(' ');
@@ -118,6 +124,7 @@ function one(page, id, chosenId) {
   const turn = k => {
     const all = chosen ? passagesOf(chosen) : [];
     if (all.length < 2 || whole) return;
+    follows = false;
     passage = (passage + k + all.length) % all.length;
     draw();
     spoken.textContent = `Passage ${passage + 1} of ${all.length}, ${all[passage].node.title}`;
@@ -135,7 +142,7 @@ function one(page, id, chosenId) {
     head.querySelector('h1').focus({ preventScroll: true });
   }
 
-  const decide = (p, said, state) => api('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r.conversation), takenAgain()), sorry);
+  const decide = (p, said, state) => (follows = false, api('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r.conversation), takenAgain()), sorry));
   const decideOn = state => chosen?.claim.evidence.length && !whole && chosen.claim.state !== state && decide(chosen, false, state);
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -192,7 +199,9 @@ function one(page, id, chosenId) {
   };
 
   // ---------- your reply ----------
-  const line = h('textarea', { class: 'dl-line mk-you', rows: 1, maxlength: 2000, placeholder: 'Reply to both', 'aria-label': 'Reply to both', oninput: () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; } });
+  const line = h('textarea', { class: 'dl-line mk-you', rows: 1, maxlength: 2000, placeholder: 'Reply to both', 'aria-label': 'Reply to both', oninput: () => { drafts.set(id, { words: line.value, open: true }); grow(); } });
+  const grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; };
+  line.value = drafts.get(id)?.words || '';
   const form = h('form', { class: 'du-reply', onsubmit: e => { e.preventDefault(); reply(); } }, line, calls(4), h('button', { type: 'submit', class: 'mbt main' }, 'Send'), b('Cancel', () => writing(false)));
   let isWriting = false,
     sending = false;
@@ -204,6 +213,7 @@ function one(page, id, chosenId) {
   });
   function writing(yes) {
     isWriting = yes;
+    if (line.value) drafts.set(id, { words: line.value, open: yes });
     drawFoot();
     if (yes) line.focus();
     else foot.querySelector('.eo-away')?.focus();
@@ -213,7 +223,7 @@ function one(page, id, chosenId) {
     if (!prompt) return line.focus();
     if (sending) return;
     sending = true;
-    goOn({ prompt }).then(() => { line.value = ''; line.style.height = 'auto'; isWriting = false; whole = false; drawFoot(); head.querySelector('h1').focus({ preventScroll: true }); }, sorry).finally(() => { sending = false; });
+    goOn({ prompt }).then(() => { line.value = ''; drafts.delete(id); line.style.height = 'auto'; isWriting = false; whole = false; drawFoot(); head.querySelector('h1').focus({ preventScroll: true }); }, sorry).finally(() => { sending = false; });
   }
 
   // ---------- the page ----------
@@ -254,7 +264,10 @@ function one(page, id, chosenId) {
     settle();
   }
   function drawFoot() {
-    if (isWriting) return foot.firstChild === form || foot.replaceChildren(form);
+    if (isWriting) {
+      if (foot.firstChild !== form) { foot.replaceChildren(form); grow(); }
+      return;
+    }
     const { points } = round,
       held = foot.contains(document.activeElement) && (document.activeElement.getAttribute('aria-label') || document.activeElement.textContent);
     foot.replaceChildren(
@@ -264,7 +277,7 @@ function one(page, id, chosenId) {
         : h('span'),
       c.running ? b('Stop', () => api('POST', `/api/two/${id}/stop`, {}).then(r => take(r.conversation), sorry), 'eo-away') : b('Reply to both', () => writing(true), 'eo-away'),
     );
-    if (held) [...foot.querySelectorAll('button')].find(x => (x.getAttribute('aria-label') || x.textContent) === held)?.focus({ preventScroll: true });
+    if (held) ([...foot.querySelectorAll('button')].find(x => (x.getAttribute('aria-label') || x.textContent) === held) || foot.querySelector('.eo-away')).focus({ preventScroll: true });
   }
   function showLeaf(at, n) {
     const lay = () => {
@@ -313,7 +326,7 @@ function one(page, id, chosenId) {
       lines = [...book.words.getClientRects()].filter(x => x.bottom < foot_ + 2);
     if (!lines.length) return;
     canvas.setAttribute('width', box.width);
-    canvas.setAttribute('height', box.height);
+    canvas.setAttribute('height', spread.scrollHeight);
     const above = seen.top >= page_.bottom - 2; // a narrow window: the book lies above them
     for (const agent of at.of) {
       const s = rows.querySelector(`.du-point.on [data-of="${agent}"] .du-say`)?.getBoundingClientRect();

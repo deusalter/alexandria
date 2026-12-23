@@ -7,6 +7,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 5;
@@ -20,6 +21,12 @@ function partingOf(s) {
     if (c) return { by: safeToString(t.by), text: safeToString(c.text), against: safeToString(c.said.by) };
   }
   return null;
+}
+/** What each of the two said last, each paragraph under the name of the one who said it: never one's words as the word of both. */
+function saidByTwo(s) {
+  const turns = Array.isArray(s.turns) ? s.turns : [];
+  return s.two.flatMap((agent) => (turns.findLast((t) => t?.by === agent && Array.isArray(t.claims) && t.claims.length > 0)?.claims || [])
+    .map((c) => `${AGENT_DISPLAY_NAME[agent] || agent}: ${safeToString(c?.text)}`));
 }
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
@@ -4555,7 +4562,7 @@ export class ArchiveIndex extends EventEmitter {
         prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),
         response,
         followups: Array.isArray(s.followups) ? s.followups : [],
-        ...(Array.isArray(s.two) ? { two: s.two.map((a) => safeToString(a)), parting: partingOf(s) } : {}),
+        ...(Array.isArray(s.two) ? { two: s.two.map((a) => safeToString(a)), parting: partingOf(s), response: saidByTwo(s) } : {}),
         residue: {
           gloss: typeof residueRaw.gloss === 'string' ? residueRaw.gloss : '',
           crossrefs: Array.isArray(residueRaw.crossrefs) ? residueRaw.crossrefs : [],
@@ -4579,7 +4586,7 @@ export class ArchiveIndex extends EventEmitter {
       const contentParts = [
         norm.prompt,
         norm.anchor.quote,
-        norm.residue.gloss,
+        norm.two ? '' : norm.residue.gloss,
         ...norm.response,
         ...norm.followups.map((f) => (f && f.text ? safeToString(f.text) : '')),
       ].filter(Boolean);
@@ -4591,8 +4598,8 @@ export class ArchiveIndex extends EventEmitter {
         null,
         null,
         sqlNullableStr(norm.anchor.ref),
-        sqlStr(norm.agent),
-        sqlStr(norm.residue.gloss || norm.prompt || norm.id),
+        norm.two ? '' : sqlStr(norm.agent),
+        sqlStr((!norm.two && norm.residue.gloss) || norm.prompt || norm.id),
         sqlStr(norm.surface),
         sqlStr(norm.date),
         sqlStr(contentParts.join('\n\n'))

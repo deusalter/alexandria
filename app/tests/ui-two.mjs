@@ -55,7 +55,7 @@ try {
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id), version: '1' })) }));
   const open = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForSelector('#main .page'); };
-  const ask = async () => { await open('#reader/t-harbour-1?at=t-harbour-1:2'); await page.locator('[data-block="t-harbour-1:2"]').waitFor(); await page.evaluate(() => { const at = document.querySelector('[data-block="t-harbour-1:2"]'); getSelection().selectAllChildren(at); }); await page.keyboard.press('a'); if (!(await page.locator('.dl-line').count())) await page.getByRole('button', { name: 'Ask', exact: true }).first().click(); await page.locator('.dl-line').fill('Who put the lamp out?'); await page.locator('.dl-who button, .dl-who span').first().waitFor(); };
+  const ask = async () => { await open('#reader/t-harbour-1?at=t-harbour-1:2'); await page.locator('[data-block="t-harbour-1:2"]').waitFor(); await page.evaluate(() => { const at = document.querySelector('[data-block="t-harbour-1:2"]'); getSelection().selectAllChildren(at); }); await page.keyboard.press('a'); if (!(await page.locator('.dl-line').count())) await page.getByRole('button', { name: 'Ask', exact: true }).first().click(); await page.locator('.dl-line').fill('Who put the lamp out?'); await page.locator('.dl-who button').first().waitFor({ state: 'attached' }); };
   const text = async sel => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
   const names = () => page.locator('.dl-who button').allInnerTexts();
   const key = async k => { await page.waitForTimeout(720); await page.keyboard.press(k); };
@@ -76,6 +76,11 @@ try {
     await ask();
     equal(await names(), ['Claude Code', 'Codex', 'Both'], 'Who answers');
     ok(!(await text('.dl-who')).includes('calls'), 'One agent costs one call, as always');
+    await page.locator('.dl-errand').click();
+    await page.locator('.et-calls').waitFor();
+    await page.locator('.dl-two').click();
+    equal(await page.locator('.et-calls').count(), 0, 'An errand goes with one');
+    await page.locator('.dl-two').click();
     await page.locator('.dl-two').click();
     equal(await text('.dl-who'), 'Claude Code Codex Both 4 calls', 'What it means');
     equal(calls, 0, 'Calls before you ask');
@@ -165,6 +170,10 @@ try {
     let [book, mine, other] = [await at('.du-book'), await at('.du-point .du-side:not(.said)'), await at('.du-point .said')];
     ok(book.b <= mine.t && mine.r <= other.l && Math.abs(mine.t - other.t) < 40, 'At 800: ' + JSON.stringify({ book, mine, other }));
     await waitForCondition(() => page.evaluate(() => document.querySelectorAll('.duo .threads g').length === 2), 'the threads go down to them');
+    // However long the question, the book shows its words.
+    await page.locator('.du-q').evaluate(x => { x.dataset.was = x.textContent; x.textContent = 'What did the keeper do on that night, and why was nobody told of it, when the oil had been counted and the whole harbour could see that there was no light at all in the tower?'; x.classList.add('long'); dispatchEvent(new Event('resize')); });
+    await waitForCondition(() => page.evaluate(() => { const v = document.querySelector('.duo .leaf .lf-view'), w = document.querySelector('.duo .lf-words').getClientRects()[0], cut = parseFloat(getComputedStyle(v).clipPath.split('inset(')[1]) || 0, r = v.getBoundingClientRect(); return r.height >= 60 && w.top >= r.top + cut - 2 && w.bottom <= r.bottom + 2; }), 'the book is empty');
+    await page.locator('.du-q').evaluate(x => { x.textContent = x.dataset.was; x.classList.remove('long'); });
     await page.setViewportSize({ width: 600, height: 700 });
     [mine, other] = [await at('.du-point .du-side:not(.said)'), await at('.du-point .said')];
     ok(other.t >= mine.b && (await at('.du-point:nth-child(2)')).t >= other.b, 'At 600 what the other says comes right after the claim');
@@ -193,6 +202,7 @@ try {
     await note.locator('.gf a').evaluate(x => x.click());
     await page.waitForFunction(want => location.hash.startsWith('#two/' + want), id);
     await settled();
+    equal(await text('.du-point.on .du-side:not(.said) .du-say'), 'The keeper put the lamp out.', 'It opens at that claim');
   });
 
   await check('a reply goes to both; the question before stays one press away', async () => {
@@ -204,6 +214,10 @@ try {
     equal([await page.locator('.du-reply').count(), calls], [0, 4], 'Escape sends nothing');
     await page.getByRole('button', { name: 'Reply to both' }).click();
     equal(await page.locator('.du-reply textarea').inputValue(), 'k and x are letters here', 'What you wrote is still there');
+    await page.locator('.du-about').click();
+    await page.locator('[data-block="t-harbour-1:2"]').waitFor();
+    await page.goBack();
+    equal(await page.locator('.du-reply textarea').inputValue(), 'k and x are letters here', 'And when you come back from the book');
     await page.locator('.du-reply textarea').fill('And who saw it?');
     await page.keyboard.press('Enter');
     await page.locator('.du-q', { hasText: 'And who saw it?' }).waitFor();
@@ -239,8 +253,9 @@ try {
     await ask();
     await page.locator('.dl-two').click();
     await page.locator('.dl-line').press('Enter');
-    await page.locator('.duo').getByRole('button', { name: 'Stop' }).click();
+    await page.locator('.duo').getByRole('button', { name: 'Stop' }).press('Enter');
     await settled();
+    equal(await page.evaluate(() => document.activeElement.textContent), 'Reply to both', 'The keyboard');
     equal(await page.locator('.du-none > span:first-child').allInnerTexts(), ['Stopped.', 'Stopped.'], 'Both');
     ok((await page.locator('.du-book .pick a').count()) > 0, 'The books lie closed');
     await page.route('**/api/two', r => r.fulfill({ status: 403, json: { error: 'This is marked never to be sent to agents.' } }));
@@ -252,11 +267,27 @@ try {
     await page.unroute('**/api/two');
   });
 
+  await check('while you choose nothing it stays with the first point, also when both have read', async () => {
+    const reading = hold();
+    mood = { reads: reading.until };
+    await ask();
+    await page.locator('.dl-two').click();
+    await page.locator('.dl-line').press('Enter');
+    await page.locator('.du-who.r .ans-pulse[aria-label="Reading the other answer"]').waitFor();
+    await key(' ');
+    reading.letGo();
+    await settled();
+    equal(await page.locator('.du-point').evaluateAll(all => all.findIndex(x => x.classList.contains('on'))), 0, 'Which point is chosen');
+  });
+
   await check('it is found again by Search', async () => {
     mood = {};
     await open('#two/s-99');
     equal(await text('.duo'), 'That conversation is not here.', 'One that is gone');
     await page.keyboard.press('/');
+    await page.keyboard.type('The wind put the lamp');
+    equal((await page.getByRole('option', { name: /Codex: The wind put the lamp out/ }).count()) > 0, true, 'What only one of them said is found, under its name');
+    await page.keyboard.press('Control+A');
     await page.keyboard.type('Who put the lamp');
     await page.getByRole('option', { name: /Who put the lamp out/ }).first().click();
     await page.waitForFunction(() => location.hash.startsWith('#two/s-') && !location.hash.includes('s-99'));
