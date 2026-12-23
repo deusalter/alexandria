@@ -950,7 +950,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
       manifest.push({ id: partId, href: partHref, mediaType: 'application/xhtml+xml' });
       spine.push({ idref: partId });
       oebpsFiles.push({ relPath: partHref, data: partXhtml });
-      currentPartToc = { type: 'part', title: `Part ${partKey}: ${partName}`, href: partHref, children: [] };
+      currentPartToc = { type: 'part', of: partName, title: `Part ${partKey}: ${partName}`, href: partHref, children: [] };
       tocEntries.push(currentPartToc);
     }
 
@@ -1065,9 +1065,9 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
         const sub = entry.children
           .map((child) => `        <li${line(child.title)}><a href="${escapeXml(child.href)}">${escapeXml(child.title)}</a></li>`)
           .join('\n');
-        return `      <li${line(entry.title)}><a href="${escapeXml(entry.href)}">${escapeXml(entry.title)}</a>\n        <ol>\n${sub}\n        </ol>\n      </li>`;
+        return `      <li${line(entry.of || entry.title)}><a href="${escapeXml(entry.href)}">${escapeXml(entry.title)}</a>\n        <ol>\n${sub}\n        </ol>\n      </li>`;
       }
-      return `      <li${line(entry.title)}><a href="${escapeXml(entry.href)}">${escapeXml(entry.title)}</a></li>`;
+      return `      <li${line(entry.of || entry.title)}><a href="${escapeXml(entry.href)}">${escapeXml(entry.title)}</a></li>`;
     })
     .join('\n');
 
