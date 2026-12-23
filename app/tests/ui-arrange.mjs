@@ -907,15 +907,17 @@ try {
     const same = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}`); };
     const first = await hand();
     same([first.words, first.others], [['Close', 'Step back', 'Undo all', 'As it was'], 0], 'What can be pressed');
-    same([first.names, first.states, first.reasons], [['Claude Code', 'Codex', 'Claude Code'], ['refused', 'applied', 'applied'], ['“Tiny letters.”', '“Larger letters.”', '“By author.”']], 'What was done');
+    // What the checks before this one did may still stand under these three.
+    const three = list => list.slice(0, 3), backed = first.states.filter(x => x === 'stepped-back').length;
+    same([first.names, first.states, first.reasons].map(three), [['Claude Code', 'Codex', 'Claude Code'], ['refused', 'applied', 'applied'], ['“Tiny letters.”', '“Larger letters.”', '“By author.”']], 'What was done');
 
     const back = page.locator('#hand .hand-ctl button', { hasText: 'Step back' });
     await back.focus();
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => document.querySelectorAll('#hand .st-stepped-back').length === 1, undefined, { timeout: 5000 });
+    await page.waitForFunction(n => document.querySelectorAll('#hand .st-stepped-back').length === n, backed + 1, { timeout: 5000 });
     same((await hand()).at, 'Step back', 'After the first step the focus is on');
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => document.querySelectorAll('#hand .st-stepped-back').length === 2, undefined, { timeout: 5000 });
+    await page.waitForFunction(n => document.querySelectorAll('#hand .st-stepped-back').length === n, backed + 2, { timeout: 5000 });
     same((await hand()).at, 'Close', 'With nothing left to step back the focus is on');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#hand[hidden]', { state: 'attached', timeout: 5000 });
