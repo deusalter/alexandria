@@ -446,7 +446,7 @@ try {
     put('Coast/chart.png', TINY_PNG);
     const card = (id, x, more) => ({ id, x, y: 0, width: 260, height: 160, ...more });
     const file = path.join(root, 'Coast.canvas');
-    fs.writeFileSync(file, JSON.stringify({ nodes: [card('t', 0, { type: 'text', text: 'In [[#Here]] and [the log](Coast/Log.md).\n\n![[chart.png|40]]' }), card('f', 320, { type: 'file', file: 'Coast/Log.md' })], edges: [] }) + '\n');
+    fs.writeFileSync(file, JSON.stringify({ nodes: [card('t', 0, { type: 'text', text: 'In [[#Here]] and [the log](Coast/Log.md), [far]( https://example.org/far).\n\n![[chart.png|40]]\n\n![[chart.png|50x20]]' }), card('f', 320, { type: 'file', file: 'Coast/Log.md' })], edges: [] }) + '\n');
     await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
     const at = () => page.evaluate(() => decodeURIComponent(location.hash)), a = (id, text) => page.locator('.cv-node[data-node-id="' + id + '"] a', { hasText: text });
     const open = async () => { await page.evaluate(() => { location.hash = '#human-memory/n/Coast.canvas'; }); await a('f', /^Pilot$/).waitFor(); };
@@ -454,6 +454,10 @@ try {
     await page.locator('.cv-node[data-node-id="t"]', { hasText: 'In Here' }).waitFor();
     must((await a('t', 'Here').count()) === 0, 'a heading the canvas does not have is a link');
     await page.waitForFunction(() => document.querySelector('.cv-node[data-node-id="t"] img[width="40"]')?.naturalWidth > 0);
+    await page.waitForFunction(() => document.querySelector('.cv-node[data-node-id="t"] img[width="50"]')?.naturalWidth > 0);
+    const sized = await page.locator('.cv-node[data-node-id="t"] img[width="50"]').evaluate((e) => [e.offsetWidth, e.offsetHeight].join('x'));
+    must(sized === '50x20', 'the size written in the card is ' + sized);
+    must((await a('t', 'far').getAttribute('href')) === 'https://example.org/far', 'an address after a space leads into the notes');
     for (const [id, text, to] of [['t', 'the log', '#human-memory/n/Coast/Log.md'], ['f', 'Soundings', '#human-memory/n/Coast/Log.md?at=Soundings'], ['f', 'the pilot', '#human-memory/n/Coast/Pilot.md'], ['f', /^Pilot$/, '#human-memory/n/Coast/Pilot.md']]) {
       await a(id, text).click();
       await page.waitForFunction(() => !document.querySelector('.cv'));

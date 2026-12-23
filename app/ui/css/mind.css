@@ -391,12 +391,13 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-node-head a:hover { text-decoration: underline; text-decoration-color: var(--accent); }
 .cv-node-head + .cv-body > :is(h1, h2):first-child { display: none; } /* it only repeats the name above it */
 .cv-body { flex: 1; min-height: 0; overflow: auto; font: var(--t-3)/1.45 var(--f-you); user-select: text; cursor: default; } .cv-node.is-read .cv-body { cursor: text; }
-.mind .cv-body :is(h1, h2, h3) { font: 600 var(--t-3)/1.3 var(--f-you); margin: 0 0 var(--s-1); }
+.mind .cv-body :is(h1, h2, h3, h4, h5, h6) { font: 600 var(--t-3)/1.3 var(--f-you); margin: 0 0 var(--s-1); }
 .mind .cv-body > * + * { margin-top: .5em; }
-.mind .cv-body > * + :is(h1, h2, h3) { margin-top: .8em; }
+.mind .cv-body > * + :is(h1, h2, h3, h4, h5, h6) { margin-top: .8em; }
 .cv-body > :first-child, .mind .cv-node-head + .cv-body > :is(h1, h2):first-child + * { margin-top: 0; }
 .cv-body > :last-child { margin-bottom: 0; }
-.cv-img { max-width: 100%; height: auto; display: block; }
+.cv-img { max-width: 100%; display: block; object-fit: contain; }
+.cv-img:not([width][height]) { height: auto; }
 .cv-link a { word-break: break-all; }
 .cv-raw { max-width: 100%; overflow: auto; font: var(--t-2)/1.5 var(--f-mono); text-align: left; }
 .mind .ns.is-pdf:focus-visible { outline-offset: -4px !important; box-shadow: none !important; }

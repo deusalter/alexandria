@@ -266,7 +266,7 @@ function edgeGeometry(from, to, edge) {
 
 /** currentPath: the file the words are written in, which its links are meant from: the canvas, or the note a card shows. */
 function makeReadOnlyCtx(P, currentPath, picture) {
-  const web = s => /^(https?|mailto):/i.test(s);
+  const web = s => /^\s*(https?|mailto):/i.test(s);
   const plain = s => {
     try {
       return decodeURIComponent(s);
@@ -317,8 +317,8 @@ function makeReadOnlyCtx(P, currentPath, picture) {
       ),
     address: (href, kids) =>
       web(href)
-        ? h('a', { href, target: '_blank', rel: 'noreferrer noopener' }, kids)
-        : ctx.link(plain(href), kids.map(k => k.textContent ?? k).join('')),
+        ? h('a', { href: href.trim(), target: '_blank', rel: 'noreferrer noopener' }, kids)
+        : ctx.link(plain(href.trim()), kids.map(k => k.textContent ?? k).join('')),
     // A picture is shown; anything else is named, and leads there.
     embed: (target, alt) => {
       const it = parseEmbedTarget(target, alt), file = plain(it.filePart), name = it.alt || plain(it.targetPart);
