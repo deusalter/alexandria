@@ -1067,10 +1067,11 @@ export function validateJudgementOutput(parsed, candidate, archive, {
   return { accepted: true, malformed: false, discovery, reason: null };
 }
 
-async function invokeAgentWithAudit({
+export async function invokeAgentWithAudit({
   archiveDir,
   agentId,
   purpose,
+  place = 'discoveries',
   items,
   prompt,
   runner,
@@ -1115,7 +1116,7 @@ async function invokeAgentWithAudit({
       const rec = await recordOutbound(archiveDir, {
         agent: agentId,
         purpose,
-        place: 'discoveries',
+        place,
         items,
         excluded: [],
         promptChars: prompt.length,
