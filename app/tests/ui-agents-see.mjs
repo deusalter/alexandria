@@ -110,7 +110,7 @@ try {
     await start(); await page.fill('.see-find', 'taken shoal'); await waitForCondition(async () => await rows.count() === 12, 'not twelve at first');
     await page.getByRole('button', { name: '200 more of 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 212, 'not 200 more'); equal(await on(), name(13), 'After the first press');
     await page.getByRole('button', { name: 'All 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 230, 'not all'); equal(await on(), name(213), 'After the second');
-    ok(await page.locator('.see-what .see-name').first().evaluate(e => e.scrollWidth <= e.clientWidth && getComputedStyle(e).whiteSpace === 'normal'), 'a title is cut');
+    ok(await page.locator('.see-what .see-name').first().evaluate(e => e.textContent.length > 80 && e.scrollWidth <= e.clientWidth + 1), 'a title is cut');
     await page.fill('.see-find', 'taken'); await waitForCondition(async () => await rows.count() === 12, 'other words do not begin again');
   });
 

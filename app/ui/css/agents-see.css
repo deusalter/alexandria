@@ -17,17 +17,17 @@
 .see-list > .word { border-top: 0; margin-top: var(--s-2); }
 .see-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--row-h); width: 100%; }
 .see-what { min-width: 0; display: flex; align-items: baseline; gap: var(--s-3); }
-.see-name { font-size: var(--t-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.see-name { font-size: var(--t-3); min-width: 0; overflow-wrap: anywhere; } /* a title is there whole */
 .see-under { font-size: var(--t-2); color: var(--ground-soft); }
-/* A title is there whole: what it is stands beside it, or under it when the two do not fit on a line. */
-.see-what { flex: 1; flex-wrap: wrap; column-gap: var(--s-3); row-gap: 0; padding: var(--s-1) 0; } .see-what > * { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+/* What it is stands beside its title, or under it when the two do not fit on a line. */
+.see-what { flex: 1; flex-wrap: wrap; column-gap: var(--s-3); row-gap: 0; padding: var(--s-1) 0; } .see-what > * { max-width: 100%; overflow-wrap: anywhere; }
 .see-row .choice { flex-shrink: 0; margin: 0 calc(var(--s-3) * -1) 0 0; }
 .see-writing { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-4); } .see-writing p { margin: 0; padding: calc(14 * var(--u)) 0; max-width: 62ch; line-height: calc(24 * var(--u)); } .see-writing .choice { flex-shrink: 0; margin-right: calc(var(--s-3) * -1); margin-top: calc((52 * var(--u) - var(--control-h)) / 2); }
 .see-writing .choice.open button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .28em; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); } .see-writing .choice.open button:hover { text-decoration-color: currentColor; }
 .see-day { display: flex; align-items: center; gap: var(--s-4); min-height: var(--row-h); }
 .see-none { margin: 0; line-height: calc(52 * var(--u)); color: var(--ground-soft); }
 
-.see-open { text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+.see-open { text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: var(--s-1) 0; }
 .see-open:hover { background: var(--wash-1); } .see-open[aria-expanded=true] { background: var(--wash-1); }
 .see-open .see-agent { width: calc(132 * var(--u)); flex-shrink: 0; font-size: var(--t-3); }
 .see-open .see-name { flex: 1; } .see-when { flex-shrink: 0; font-size: var(--t-1); color: var(--ground-soft); font-variant-numeric: tabular-nums; white-space: pre; }
