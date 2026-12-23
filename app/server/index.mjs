@@ -458,6 +458,9 @@ function parseCliArgs(argv) {
       const val = arg.slice('--port='.length);
       if (!val) throw new Error('Missing value for --port.');
       port = Number(val);
+    } else {
+      // A misspelt option would otherwise start a server on the port that was not asked for.
+      throw new Error(`There is no option ${arg}. --help lists them.`);
     }
   }
 
