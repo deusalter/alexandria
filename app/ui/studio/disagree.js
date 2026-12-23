@@ -1,6 +1,6 @@
 // Two passages that cannot both be true, found by an agent you ask about one name. What it found is kept in the archive and
 // looked up in the text as it stands: when you have changed one of the two, it is gone. “This is meant” puts it away for good.
-import { locate } from '../desk/passage.js';
+import { stands } from '../desk/passage.js';
 import { bodyOf, sectionOf } from './text.js';
 import { same } from './said.js';
 
@@ -15,7 +15,7 @@ export function makeDisagreements(o) {
   }
   // Those about this line whose two passages both stand in the text now: [{ d, first: { n, off, long }, second }].
   function of(line) {
-    const state = o.view.state, find = (s) => { const own = sectionOf(state, 'chapter', s.chapter), i = own ? locate(bodyOf(state, own), s) : -1; return i < 0 ? null : { n: String(s.chapter).padStart(2, '0'), off: i, long: s.words.length }; };
+    const state = o.view.state, find = (s) => { const own = sectionOf(state, 'chapter', s.chapter), i = own ? stands(bodyOf(state, own), s) : -1; return i < 0 ? null : { n: String(s.chapter).padStart(2, '0'), off: i, long: s.words.length }; };
     return list.filter((d) => [line.name, ...line.also].some((n) => same(n, d.name))).map((d) => ({ d, first: find(d.first), second: find(d.second) })).filter((x) => x.first && x.second);
   }
   const settle = (d, state) => { if (state === 'meant') list = list.filter((x) => x !== d); else if (!list.includes(d)) list = [...list, d]; o.drawn(); told = told.then(() => o.api('PATCH', url, { states: { [d.id]: state } })).catch(() => o.say('It could not be kept.')); };

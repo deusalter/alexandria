@@ -9,6 +9,7 @@ import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
 import { pairOf, placesOf } from '../server/people/disagree.mjs';
+import { anchor as heldAt, stands } from '../ui/desk/passage.js';
 
 const MS = 'ms-the-salt-road', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-disagree-')), servers = []; let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log('PASS: ' + name); } catch (e) { failed++; console.log('FAIL: ' + name + ': ' + String(e.message).replace(/\s+/g, ' ').slice(0, 600)); } };
@@ -52,6 +53,13 @@ await check('what you said is meant goes along only where both passages are sent
 await check('“this is meant” stays said: it is not brought again, one step back brings it back', async () => {
   const a = await open(ONE, TWO); let asked = ''; says((q) => { asked = q; return pair(q, 'grey hair', 'black as the grate'); }); await a.ask({}); equal(await a.settle({ 'd-0001': 'meant' }), { status: 200, settled: 1 }, 'put away'); equal(await a.list(), [], 'gone'); ok(a.kept()[0].settled, 'when');
   const { events } = await a.ask({}); equal([events.at(-1).added, (await a.list()).length, a.kept().length], [0, 0, 1], 'not again'); fs.writeFileSync(path.join(a.at, '01-c1.md'), ONE.replace('her grey', 'her long grey')); await a.ask({}); equal(a.kept().length, 1, 'nor when a word before it is another'); ok(/<meant>\n“grey hair” and “black as the grate”\n<\/meant>/.test(asked), 'and the agent knows'); await a.settle({ 'd-0001': 'open' }); equal([(await a.list())[0].id, 'settled' in a.kept()[0]], ['d-0001', false], 'back'); equal((await a.settle({ 'd-0001': 'wrong' })).status, 400, 'no other word');
+});
+await check('another pair is brought though its words hold those of one you know, and so is a slip mended into another', async () => {
+  const same = 'There was a fire. There was a long cold night and nothing more to say of it at all, not then.', texts = [`Mara had one boat. Mara sat.\n\n${same} Mara said someone had gone. She was twenty that winter, said Mara.`, `Mara had two boats. Mara stood.\n\n${same} Mara paid two pence. Mara had turned thirty before the thaw.`], a = await open(...texts);
+  says((q) => pair(q, 'one', 'two') + '\n' + pair(q, 'had one boat', 'had two boats') + '\n' + pair(q, 'twenty', 'thirty')); await a.ask({}); equal(a.kept().map((x) => x.first.words), ['one', 'twenty'], 'once each'); await a.settle({ 'd-0001': 'meant' });
+  says((q) => pair(q, 'someone had gone', 'paid two pence') + '\n' + pair(q, 'one boat', 'two boats')); await a.ask({}); equal(a.kept().map((x) => x.first.words), ['one', 'twenty', 'someone had gone'], 'the other one too, and not the one that is meant');
+  fs.writeFileSync(path.join(a.at, '01-c1.md'), texts[0].replace('twenty', 'twenty-one')); says((q) => pair(q, 'twenty-one', 'thirty')); await a.ask({}); equal(a.kept().map((x) => x.first.words), ['one', 'twenty', 'someone had gone', 'twenty-one'], 'as it is now');
+  const t = 'She was six, or so.', six = heldAt(t, 8, 11); equal([stands(t, six), stands(t.replace('six', 'sixteen'), six), stands(t.replace('six', 'fifty-six'), six), stands('Oh. ' + t, six), stands(t + ' Or more.', six)], [8, -1, -1, 12, 8], 'where it stands');
 });
 await check('a chapter that is never sent is not sent, and what cannot be asked is said at once', async () => {
   const a = await open(ONE, TWO, THREE), sent = []; await setExclusion(a.dir, MS + '/01', true); says((q) => { sent.push(q); return '{"none":true}'; }); const { events } = await a.ask({}); equal([sent.length, sent.join().includes('grey hair'), events[0].held, events.at(-1).e], [1, false, 1, 'done'], 'held');

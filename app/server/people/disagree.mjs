@@ -9,7 +9,7 @@ import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { objectsIn } from '../manuscripts/suggestions.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
-import { anchor, locate } from '../../ui/desk/passage.js';
+import { anchor, stands } from '../../ui/desk/passage.js';
 import { closed, struck } from '../../ui/desk/withheld.js';
 import { keyOf } from './cast.mjs';
 import { castFor } from './index.mjs';
@@ -80,7 +80,12 @@ export function pairOf(raw, places) {
   const order = (s) => places.findIndex((p) => p.n === s.chapter), later = a.chapter === b.chapter ? a.at > b.at : order(a) > order(b), about = typeof raw.about === 'string' ? raw.about.replace(/[\s\uE000-\uF8FF]+/g, ' ').trim().slice(0, 60) : '';
   return { about, first: later ? b : a, second: later ? a : b };
 }
-const alike = (a, b) => a.chapter === b.chapter && (a.words.includes(b.words) || b.words.includes(a.words)), samePair = (x, y) => (alike(x.first, y.first) && alike(x.second, y.second)) || (alike(x.first, y.second) && alike(x.second, y.first));
+// Whether what an agent brings is kept already: the same two places, though it may take a word more or less this time. One that is
+// kept and no longer stands in the text is not shown either, so it is in nobody's way; what is meant stays meant.
+function samePair(kept, pair, places) {
+  const alike = (a, b) => { if (a.chapter !== b.chapter) return false; const i = stands(places.find((p) => p.n === a.chapter).text, a); return i < 0 ? kept.state === 'meant' && a.words === b.words : a.words === b.words || (i < b.at + b.words.length && b.at < i + a.words.length); };
+  return (alike(kept.first, pair.first) && alike(kept.second, pair.second)) || (alike(kept.first, pair.second) && alike(kept.second, pair.first));
+}
 
 // ---- asking ----
 const running = new Set();
@@ -106,10 +111,10 @@ export async function askForDisagreements(archiveDir, id, { agent: rawAgent, nam
       }
       if (places.length > 1) {
         // What you have said is meant goes along where both of its passages are among the places that are sent anyway.
-        const goes = (s) => { const i = places.findIndex((p) => p.n === s.chapter), at = i < 0 ? -1 : locate(places[i].text, s), to = at + s.words.length; return at >= 0 && !places[i].open.slice(at, to).includes('\0') && places.some((p) => p.n === s.chapter && p.from <= at && p.to >= to); };
+        const goes = (s) => { const i = places.findIndex((p) => p.n === s.chapter), at = i < 0 ? -1 : stands(places[i].text, s), to = at + s.words.length; return at >= 0 && !places[i].open.slice(at, to).includes('\0') && places.some((p) => p.n === s.chapter && p.from <= at && p.to >= to); };
         const meant = (await read(archiveDir, id)).list.filter((d) => isOne(d) && d.state === 'meant' && keyOf(d.name) === keyOf(line.name) && goes(d.first) && goes(d.second)); let last = Promise.resolve(), wrong = null;
         // Kept before it is shown. One that is there already, or that the person has put away, is not brought again.
-        const keep = async (p) => { const d = await change(archiveDir, id, (list) => { if (list.some((x) => isOne(x) && samePair(x, p))) return null; const n = 1 + list.reduce((m, x) => Math.max(m, Number(/^d-(\d+)$/.exec(x?.id)?.[1]) || 0), 0), one = { id: 'd-' + String(n).padStart(4, '0'), agent, date: new Date().toISOString(), name: line.name, ...p, state: 'open' }; list.push(one); return one; }); if (d) { added++; tell('found', { disagreement: d }); } };
+        const keep = async (p) => { const d = await change(archiveDir, id, (list) => { if (list.some((x) => isOne(x) && samePair(x, p, places))) return null; const n = 1 + list.reduce((m, x) => Math.max(m, Number(/^d-(\d+)$/.exec(x?.id)?.[1]) || 0), 0), one = { id: 'd-' + String(n).padStart(4, '0'), agent, date: new Date().toISOString(), name: line.name, ...p, state: 'open' }; list.push(one); return one; }); if (d) { added++; tell('found', { disagreement: d }); } };
         const take = objectsIn((o) => { for (const x of Array.isArray(o.disagreements) ? o.disagreements : [o]) { if (x?.none) continue; const p = pairOf(x, places); if (!p) { dropped++; continue; } last = last.then(() => keep(p)).catch((e) => { wrong ||= e; }); } });
         try { await say(places, promptFor({ ...who, places, meant }), take); } finally { await last; } if (wrong) throw wrong;
       }
