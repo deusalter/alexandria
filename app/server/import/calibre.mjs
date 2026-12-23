@@ -99,6 +99,31 @@ function parseCalibreYear(pubdate) {
   return y;
 }
 
+const NAMED_HTML_ENTITIES = {
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+  mdash: '\u2014', ndash: '\u2013', hellip: '\u2026',
+  lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201C', rdquo: '\u201D',
+  laquo: '\u00AB', raquo: '\u00BB', sbquo: '\u201A', bdquo: '\u201E',
+  bull: '\u2022', middot: '\u00B7', times: '\u00D7', divide: '\u00F7',
+  copy: '\u00A9', reg: '\u00AE', trade: '\u2122', deg: '\u00B0',
+  plusmn: '\u00B1', sect: '\u00A7', para: '\u00B6', dagger: '\u2020', Dagger: '\u2021',
+  euro: '\u20AC', pound: '\u00A3', yen: '\u00A5', cent: '\u00A2',
+  frac12: '\u00BD', frac14: '\u00BC', frac34: '\u00BE',
+  aacute: '\u00E1', agrave: '\u00E0', acirc: '\u00E2', auml: '\u00E4', atilde: '\u00E3', aring: '\u00E5', aelig: '\u00E6',
+  eacute: '\u00E9', egrave: '\u00E8', ecirc: '\u00EA', euml: '\u00EB',
+  iacute: '\u00ED', igrave: '\u00EC', icirc: '\u00EE', iuml: '\u00EF',
+  oacute: '\u00F3', ograve: '\u00F2', ocirc: '\u00F4', ouml: '\u00F6', otilde: '\u00F5', oslash: '\u00F8', oelig: '\u0153',
+  uacute: '\u00FA', ugrave: '\u00F9', ucirc: '\u00FB', uuml: '\u00FC',
+  ntilde: '\u00F1', ccedil: '\u00E7', szlig: '\u00DF', yacute: '\u00FD', yuml: '\u00FF', eth: '\u00F0', thorn: '\u00FE',
+  Aacute: '\u00C1', Agrave: '\u00C0', Acirc: '\u00C2', Auml: '\u00C4', Atilde: '\u00C3', Aring: '\u00C5', AElig: '\u00C6',
+  Eacute: '\u00C9', Egrave: '\u00C8', Ecirc: '\u00CA', Euml: '\u00CB',
+  Iacute: '\u00CD', Igrave: '\u00CC', Icirc: '\u00CE', Iuml: '\u00CF',
+  Oacute: '\u00D3', Ograve: '\u00D2', Ocirc: '\u00D4', Ouml: '\u00D6', Otilde: '\u00D5', Oslash: '\u00D8', OElig: '\u0152',
+  Uacute: '\u00DA', Ugrave: '\u00D9', Ucirc: '\u00DB', Uuml: '\u00DC',
+  Ntilde: '\u00D1', Ccedil: '\u00C7', Yacute: '\u00DD', Yuml: '\u0178', ETH: '\u00D0', THORN: '\u00DE',
+};
+const CASE_INSENSITIVE_ENTITIES = new Set(['nbsp', 'amp', 'lt', 'gt', 'quot', 'apos']);
+
 function stripHtmlToPlain(html) {
   const s = String(html || '');
   if (!s.trim()) return '';
@@ -114,12 +139,16 @@ function stripHtmlToPlain(html) {
       const code = parseInt(hex, 16);
       return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
     })
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&([a-zA-Z][a-zA-Z0-9]+);/g, (m, name) => {
+      if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, name)) {
+        return NAMED_HTML_ENTITIES[name];
+      }
+      const low = name.toLowerCase();
+      if (CASE_INSENSITIVE_ENTITIES.has(low)) {
+        return NAMED_HTML_ENTITIES[low];
+      }
+      return m;
+    })
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -603,7 +632,7 @@ function normMatchTitle(s) {
     .trim();
 }
 
-function stripSubtitleForMatch(rawTitle) {
+function stripSubtitleForMatch(rawTitle, { allowCommaAnd = true } = {}) {
   let s = String(rawTitle || '').trim();
   if (!s) return '';
 
@@ -619,18 +648,34 @@ function stripSubtitleForMatch(rawTitle) {
     if (normMatchTitle(head).length >= 3) s = head;
   }
 
-  // 1. Comma-conjunction paired titles like "Walden, and On The Duty Of Civil Disobedience"
-  //    (never collections like "The Metamorphosis, and Other Stories")
-  const commaConj = /,\s+(?:and|or)\s+/i.exec(s);
-  if (commaConj) {
-    const head = s.slice(0, commaConj.index).trim();
-    const tail = s.slice(commaConj.index + commaConj[0].length).trim();
+  // 1a. Comma-alternative titles like "Frankenstein, or The Modern Prometheus" and "Twelfth Night, or What You Will"
+  const commaOr = /,\s+or\s+/i.exec(s);
+  if (commaOr) {
+    const head = s.slice(0, commaOr.index).trim();
+    const tail = s.slice(commaOr.index + commaOr[0].length).trim();
     if (
       normMatchTitle(head).length >= 3 &&
       !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
       !COLLECTION_OR_ADAPTATION_RE.test(tail)
     ) {
       return head;
+    }
+  }
+
+  // 1b. Comma-conjunction paired titles like "Walden, and On The Duty Of Civil Disobedience"
+  //     (only stripped on the archive side so a two-work Calibre edition is not skipped when you only have one)
+  if (allowCommaAnd) {
+    const commaAnd = /,\s+and\s+/i.exec(s);
+    if (commaAnd) {
+      const head = s.slice(0, commaAnd.index).trim();
+      const tail = s.slice(commaAnd.index + commaAnd[0].length).trim();
+      if (
+        normMatchTitle(head).length >= 3 &&
+        !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
+        !COLLECTION_OR_ADAPTATION_RE.test(tail)
+      ) {
+        return head;
+      }
     }
   }
 
@@ -728,9 +773,12 @@ async function indexExistingWorks(archiveDir) {
     if (typeof meta.calibreKey === 'string' && meta.calibreKey.trim()) {
       byCalibreKey.set(meta.calibreKey.trim(), wid);
     }
+    const authorRaw = String(meta.author || '').trim();
+    const isTrulyUnknown = !authorRaw || /^(?:unknown|various|various authors|n\/a|none)$/i.test(authorRaw);
     const authorTokens = parseAuthorTokens(meta.author);
     const fp = meta.fingerprint || computeWorkFingerprint(meta.title, meta.author);
-    if (fp && fp !== '::' && !byFingerprint.has(fp)) {
+    // Avoid matching two unrelated books with missing/"Unknown" author on fingerprint alone, while keeping exact Anonymous matches
+    if (!isTrulyUnknown && fp && fp !== '::' && !byFingerprint.has(fp)) {
       byFingerprint.set(fp, wid);
     }
     const fullTitle = normMatchTitle(meta.title);
@@ -752,8 +800,10 @@ function findExistingWorkForCalibreBook(existing, book) {
   const byKey = existing.byCalibreKey.get(book.calibreKey);
   if (byKey) return byKey;
 
+  const bookAuthorRaw = String(book.author || '').trim();
+  const bookTrulyUnknown = !bookAuthorRaw || /^(?:unknown|various|various authors|n\/a|none)$/i.test(bookAuthorRaw);
   const fp = computeWorkFingerprint(book.title, book.author);
-  if (fp && fp !== '::') {
+  if (!bookTrulyUnknown && fp && fp !== '::') {
     const exactFp = existing.byFingerprint.get(fp);
     if (exactFp) return exactFp;
   }
@@ -770,12 +820,13 @@ function findExistingWorkForCalibreBook(existing, book) {
   }
 
   // 2. Subtitle-stripped match only when the short title is the ENTIRE title of one side
+  //    (strip ", and …" only from the archive side so a two-work Calibre book isn't skipped for a single-work archive book)
   if (fullTitle.length >= 3) {
     for (const rec of existing.byBaseTitle.get(fullTitle) || []) {
       if (authorsMatchForCalibre(authorTokens, rec.authorTokens)) return rec.wid;
     }
   }
-  const baseTitle = normMatchTitle(stripSubtitleForMatch(book.title));
+  const baseTitle = normMatchTitle(stripSubtitleForMatch(book.title, { allowCommaAnd: false }));
   if (baseTitle && baseTitle.length >= 3 && baseTitle !== fullTitle) {
     for (const rec of existing.byFullTitle.get(baseTitle) || []) {
       if (authorsMatchForCalibre(authorTokens, rec.authorTokens)) return rec.wid;
@@ -1077,7 +1128,7 @@ export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { pr
   if (!meta || typeof meta !== 'object') return null;
 
   const next = { ...meta };
-  const isUnknownAuthor = !next.author || /^(?:unknown|anonymous|anon)$/i.test(String(next.author).trim());
+  const isUnknownAuthor = !next.author || /^unknown$/i.test(String(next.author).trim());
   const isBlankTitle = !next.title || /^(?:untitled|unknown)$/i.test(String(next.title).trim());
 
   if (calibreMeta.title && (!preserveExisting || isBlankTitle)) {
@@ -1102,8 +1153,13 @@ export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { pr
       next.seriesIndex = calibreMeta.seriesIndex;
     }
   }
-  if (Array.isArray(calibreMeta.tags) && calibreMeta.tags.length > 0) {
-    const existingTags = Array.isArray(next.tags) ? next.tags : [];
+  const hadCalibreAlready = Boolean(next.calibreKey);
+  const existingTags = Array.isArray(next.tags) ? next.tags : [];
+  if (
+    Array.isArray(calibreMeta.tags) &&
+    calibreMeta.tags.length > 0 &&
+    (!preserveExisting || (!hadCalibreAlready && existingTags.length === 0))
+  ) {
     next.tags = [...new Set([...existingTags, ...calibreMeta.tags])];
   }
   if (calibreMeta.description && !next.description) {

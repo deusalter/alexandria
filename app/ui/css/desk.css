@@ -56,7 +56,6 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 
 /* While you write, nothing else is on the screen. */
 .desk-host .read-foot .middle, .desk-host .read-thread, .writing-page .margin > *, .writing-page .tethers, .writing-page .furniture { transition: opacity var(--m-2, 240ms) var(--ease); }
-.read-foot.saying.tall { z-index: 24; } .read-foot.tall .read-status { position: absolute; inset: auto 0 100% 0; justify-content: center; white-space: normal; padding: var(--s-1) 0; background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .desk-host.away .read-foot .middle, .desk-host.away .read-thread, .desk-host.away .margin > :not(:focus-within), .desk-host.away .tethers { opacity: 0; }
 html .desk-host:is(.away, .waking) :is(.read-foot .acts:not(:focus-within), .read-foot .middle, .read-thread, .margin > :not(:focus-within), .tethers), :is(body.writing, body:has(.desk-host.waking)) #head:not(:focus-within) { pointer-events: none; }   /* what is not seen cannot be pressed */
 .desk-host.away .cm-content { cursor: none; } body.writing #head { opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); } body.writing #head:focus-within { opacity: 1; }

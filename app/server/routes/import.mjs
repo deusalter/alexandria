@@ -291,9 +291,12 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/import/calibre/run',
-    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
       const folder = typeof body.folder === 'string' ? body.folder : body.path;
+      if (body.bookIds !== undefined && body.bookIds !== null && !Array.isArray(body.bookIds)) {
+        throw httpError(400, 'bookIds must be an array of book ids.');
+      }
       const result = await runCalibreImport(archiveDir, {
         folder,
         bookIds: Array.isArray(body.bookIds) ? body.bookIds : null,
