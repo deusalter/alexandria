@@ -5,8 +5,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths, listPageHistory } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory } from '../server/history/engine.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
+import { createNamedVersion } from '../server/manuscripts/versions.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
 let failed = 0;
@@ -28,6 +29,7 @@ async function archive(name) {
   const id = manuscript.id, at = path.join(dir, 'manuscripts', id);
   const a = {
     dir,
+    id,
     at,
     rel: (file) => `manuscripts/${id}/${file}`,
     files: async () => (await fs.readdir(at)).filter((f) => f.endsWith('.md')).sort(),
@@ -50,6 +52,11 @@ async function archive(name) {
         if (f.isFile() && f.name.endsWith('.md')) out.push(await fs.readFile(path.join(f.parentPath, f.name), 'utf8'));
       }
       return out.sort();
+    },
+    // Every text in the trash.
+    async trashed() {
+      const names = await fs.readdir(path.join(dir, '.trash')).catch(() => []);
+      return (await Promise.all(names.filter((f) => f.endsWith('.md')).map((f) => fs.readFile(path.join(dir, '.trash', f), 'utf8')))).sort();
     },
   };
   return a;
@@ -121,6 +128,99 @@ try {
     assert.deepEqual(await a.held(), ['First wording.\n', 'The quay.\n']);
     await a.forget('02-toll.md');
     assert.deepEqual(await a.held(), ['The quay.\n']);
+  });
+  await check('a removed chapter that had two names, and whose number a file of yours has since: all of it is one page still', async () => {
+    for (const by of ['02-toll-house.md', '02-toll.md']) {
+      const a = await archive('reused-' + by.slice(3, -3));
+      await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+      await a.day(1);
+      await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+      await a.day(2);
+      await a.save([[1, 'Quay']]);
+      await a.day(3);
+      await fs.writeFile(path.join(a.at, '02-other.md'), 'Another chapter.\n');
+      await a.save([[1, 'Quay'], [2, 'Other']]);
+      await a.day(4);
+      assert.deepEqual([await a.listed(by), await a.listed('02-other.md')], [DAYS.slice(0, 2), DAYS.slice(3)]);
+      await a.forget(by);
+      assert.deepEqual([await a.held(), (await a.trashed()).filter((t) => /wording/.test(t))], [['Another chapter.\n', 'The quay.\n'], []]);
+    }
+  });
+
+  await check('a file you added, renamed in the app and then removed: asked for by its first name it is all there', async () => {
+    const a = await archive('by-hand-gone');
+    await a.save([[1, 'Quay']], { 1: 'The quay.\n' });
+    await fs.writeFile(path.join(a.at, '02-by-hand.md'), 'Written by hand.\n');
+    await a.day(1);
+    await a.save([[1, 'Quay'], [2, 'The Weighbridge']], { 2: 'Written on.\n' });
+    await a.day(2);
+    await a.save([[1, 'Quay']]);
+    await a.day(3);
+    assert.deepEqual([await a.listed('02-by-hand.md'), await a.listed('02-the-weighbridge.md')], [DAYS.slice(0, 2), DAYS.slice(0, 2)]);
+    await a.forget('02-by-hand.md');
+    assert.deepEqual([await a.held(), await a.trashed()], [['The quay.\n'], []]);
+  });
+
+  await check('a removed chapter asked for by its first name: the copies under a name it had between two days go too', async () => {
+    const a = await archive('between');
+    await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+    await a.day(1);
+    await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Middle wording.\n' });
+    await a.save([[1, 'Quay'], [2, 'The Toll House']], { 2: 'Third wording.\n' });
+    await a.day(2);
+    await a.save([[1, 'Quay']]);
+    await a.day(3);
+    assert.deepEqual(await a.trashed(), ['First wording.\n', 'Middle wording.\n', 'Third wording.\n']);
+    await a.forget('02-toll.md');
+    assert.deepEqual([await a.held(), await a.trashed()], [['The quay.\n'], []]);
+  });
+
+  await check('a file of yours that had a name before the chapter had it, or has it after: each stays itself', async () => {
+    const a = await archive('two-of-a-name');
+    await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+    await fs.writeFile(path.join(a.at, '02-toll-house.md'), 'My outline.\n');
+    const meta = JSON.parse(await fs.readFile(path.join(a.at, 'manuscript.json'), 'utf8'));
+    assert.deepEqual(meta.chapters.map((c) => c.file), ['01-quay.md', '02-toll.md']);
+    await a.day(1);
+    await fs.unlink(path.join(a.at, '02-toll-house.md'));
+    await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+    await fs.writeFile(path.join(a.at, '02-toll.md'), 'Something else of mine.\n');
+    await a.day(2);
+    await fs.unlink(path.join(a.at, '02-toll.md'));
+    await a.day(3);
+    const first = (await listPageHistory(a.dir, { relPath: a.rel('02-toll-house.md') })).versions.find((v) => v.day === DAYS[0]);
+    assert.equal((await getPageVersionDetail(a.dir, { relPath: a.rel('02-toll-house.md'), versionId: first.id })).other.text, 'First wording.\n');
+    await a.forget('02-toll-house.md');
+    assert.deepEqual(await a.held(), ['My outline.\n', 'Something else of mine.\n', 'The quay.\n']);
+  });
+
+  await check('a file of yours that has the former name of a chapter, gone too: to forget it leaves the chapter alone', async () => {
+    const a = await archive('own-gone');
+    await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+    await a.day(1);
+    await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+    await fs.writeFile(path.join(a.at, '02-toll.md'), 'Something else of mine.\n');
+    await a.day(2);
+    await fs.unlink(path.join(a.at, '02-toll.md'));
+    await a.day(3);
+    await a.forget('02-toll.md');
+    const held = await a.held();
+    assert.ok(!held.includes('Something else of mine.\n') && held.includes('Second wording.\n'), held.join('|'));
+  });
+
+  await check('the versions of the draft list a removed chapter and the one that has its number now apart', async () => {
+    const a = await archive('versions');
+    await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+    await createNamedVersion(a.dir, a.id, { name: 'Before' });
+    await a.day(1);
+    await a.save([[1, 'Quay']]);
+    await a.day(2);
+    await fs.writeFile(path.join(a.at, '02-other.md'), 'Another chapter.\n');
+    await a.save([[1, 'Quay'], [2, 'Other']]);
+    await createNamedVersion(a.dir, a.id, { name: 'After' });
+    await a.day(3);
+    const named = async (file) => (await listPageHistory(a.dir, { relPath: a.rel(file) })).versions.filter((v) => v.source === 'manuscript-version' && ['Before', 'After'].includes(v.name)).map((v) => v.name);
+    assert.deepEqual([await named('02-toll.md'), await named('02-other.md')], [['Before'], ['After']]);
   });
 } finally {
   await fs.rm(root, { recursive: true, force: true });
