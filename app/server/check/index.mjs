@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads';
 
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { atomicWriteFile, copyToTrash, todayIso } from '../fs-atomic.mjs';
+import { atomicWriteFile, copyToTrash, moveToTrash, todayIso } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
 import { statOrNull } from './files.mjs';
@@ -90,15 +90,18 @@ export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
     const result = await inWorker(a, { full, retryMs, synced, databases: full ? databasesOf(a.dir) : [] });
     await rebuild(a.dir, result.caches);
     if (result.changed) say(a.dir, result.items);
+    if (result.again && !a.stopped) a.timers.push(setTimeout(() => runCheck(a.dir).catch(() => {}), result.again).unref());
     return result;
   }).finally(() => { a.running--; });
 }
 
 const unchanged = (stat, stamp) => Boolean(stat && stamp && stat.size === stamp[0] && stat.mtimeMs === stamp[1]);
 
-// An entry is still true while its file is as it was read. A stopped restore has only its marker to be there or not.
+// An entry is still true while its file is as it was read, or still gone. A stopped restore has only its marker to be
+// there or not.
 async function stillStands(dir, item) {
   const stat = await statOrNull(path.join(dir, item.file));
+  if (item.code === 'gone') return !stat;
   return item.stamp ? unchanged(stat, item.stamp) : Boolean(stat);
 }
 
@@ -161,10 +164,33 @@ function inItsTurn(dir, rel, work) {
   return scope ? enqueueWrite(archiveQueueKey(dir, scope), work) : work();
 }
 
+/** Rules that keep notes from agents follow a note when it moves. One that comes back to an old place may need its own. */
+async function keepPrivate(dir, items) {
+  const days = new Map();
+  for (const item of items) {
+    if (item.code !== 'gone' || !item.file.startsWith('memory/notes/') || !item.fix.versionId?.startsWith('snap:')) continue;
+    days.set(item.fix.versionId, [...(days.get(item.fix.versionId) || []), item]);
+  }
+  if (!days.size) return [];
+  const { loadPageVersionBytes, readAllSnapshotManifests } = await import('../history/engine.mjs');
+  const { keepNotesPrivate, notesToKeepPrivate } = await import('../history/restore-privacy.mjs');
+  const kept = [];
+  for (const record of await readAllSnapshotManifests(dir)) {
+    const back = [];
+    for (const item of days.get(`snap:${record.id}`) || []) {
+      const was = await loadPageVersionBytes(dir, item.file, item.fix.versionId).catch(() => null);
+      if (was) back.push({ path: item.file, existedBefore: false, buf: was.buf });
+    }
+    if (back.length) kept.push(...await notesToKeepPrivate(dir, record, back));
+  }
+  if (kept.length) await keepNotesPrivate(dir, kept);
+  return kept;
+}
+
 // One entry's one thing, and what it takes to take it back. Null when the file is no longer as it was listed.
 async function act(a, item) {
   const from = path.join(a.dir, item.file);
-  if (!unchanged(await statOrNull(from), item.stamp)) return null;
+  if (!(await stillStands(a.dir, item))) return null;
   if (item.fix.kind === 'restore') {
     const { loadPageVersionBytes } = await import('../history/engine.mjs');
     const earlier = await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null);
@@ -172,6 +198,16 @@ async function act(a, item) {
     return inItsTurn(a.dir, item.file, async () => {
       let next = earlier.buf;
       let left = 0;
+      if (item.code === 'gone') {
+        const beforeRename = async () => { if (await statOrNull(from)) throw Object.assign(new Error('It is there again.'), { statusCode: 409 }); };
+        try {
+          await atomicWriteFile(from, next, 'utf8', { beforeRename });
+        } catch (err) {
+          if (err.statusCode === 409) return null;
+          throw err;
+        }
+        return { item, from, put: sha(next) };
+      }
       if (item.fix.mend) {
         // What is there now is mended, with whatever was written to it since it was listed.
         const made = mend(await fs.readFile(from), earlier.buf);
@@ -195,6 +231,14 @@ async function act(a, item) {
 
 // The reverse, when nothing was written there since.
 async function unact(dir, was) {
+  if (was.item.code === 'gone') {
+    return inItsTurn(dir, was.item.file, async () => {
+      const now = await fs.readFile(was.from).catch(() => null);
+      if (!now || sha(now) !== was.put) return null;
+      await moveToTrash(dir, was.from);
+      return was.item;
+    });
+  }
   if (was.kept) {
     return inItsTurn(dir, was.item.file, async () => {
       const now = await fs.readFile(was.from).catch(() => null);
@@ -212,10 +256,11 @@ async function unact(dir, was) {
 
 // The rest of the app hears of a file that was written over.
 async function tell(a, done) {
-  const restored = done.filter((d) => d.kept);
+  const restored = done.filter((d) => d.put);
   if (!restored.length) return;
   const index = getActiveArchiveIndex(a.dir);
   if (index && !index.closed) await index.sync({ force: true }).catch(() => {});
+  if (restored.some((d) => d.item.file.startsWith('memory/notes/'))) await syncNoteIndex(a.dir).catch(() => {});
   notifyArchiveChanged(a.dir, { changes: restored.map((d) => ({ kind: 'history', action: 'restored-page', relPath: d.item.file, mode: 'replace' })) });
 }
 
@@ -224,7 +269,7 @@ function said(done, asked) {
     const [{ item, to, dir, left }] = done;
     if (item.fix.kind === 'keep') return `It is in the ${path.relative(dir, to).split(path.sep)[0]} folder of your archive.`;
     if (item.fix.mend) return left ? 'Part of it is mended; the rest is still listed. The old file is in the trash.' : 'It is mended. The broken one is in the trash.';
-    return item.fix.kind === 'restore' ? 'It is back. The broken one is in the trash.' : 'It is back.';
+    return item.fix.kind === 'restore' && item.code !== 'gone' ? 'It is back. The broken one is in the trash.' : 'It is back.';
   }
   const left = asked - done.length;
   const how = done.every((d) => d.item.fix.mend) ? 'mended' : 'back';
@@ -245,7 +290,8 @@ export async function resolveCheck(archiveDir, body) {
       let failure = null;
       for (const was of a.undo.get(body.undo) || []) {
         try {
-          const item = await unact(a.dir, was);
+          const item = was.leftSo ? was.item : await unact(a.dir, was);
+          if (was.leftSo) delete state.left?.[was.item.id];
           if (item) { back.push(item); done.push(was); }
         } catch (err) {
           failure = err;
@@ -256,6 +302,8 @@ export async function resolveCheck(archiveDir, body) {
         if (failure) throw failure;
         throw await changedSince(a, state);
       }
+      const rules = done.filter((d) => d.madePrivate).map((d) => d.item.file);
+      if (rules.length) await (await import('../history/restore-privacy.mjs')).forgetRestoreRules(a.dir, rules);
       if (stuck.length) a.undo.set(body.undo, stuck);
       else a.undo.delete(body.undo);
       state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id)), ...back].sort(byRisk);
@@ -265,15 +313,24 @@ export async function resolveCheck(archiveDir, body) {
       return { items: state.items.map(shown), done: words, undo: stuck.length ? body.undo : null };
     }
     const wanted = new Set(ids);
-    const items = state.items.filter((i) => wanted.has(i.id) && DOABLE.has(i.fix.kind));
+    const items = state.items.filter((i) => wanted.has(i.id) && (body.leave === true ? i.leave : DOABLE.has(i.fix.kind)));
     if (!items.length) throw httpError(404, 'There is nothing to do for that entry.');
+    const token = crypto.randomBytes(8).toString('hex');
+    if (body.leave === true) {
+      state.left = { ...state.left, ...Object.fromEntries(items.map((i) => [i.id, i.stamp || 0])) };
+      state.items = state.items.filter((i) => !items.includes(i));
+      await writeState(a.dir, state);
+      a.undo.set(token, items.map((item) => ({ item, leftSo: true })));
+      return { items: state.items.map(shown), done: items.length === 1 ? 'Left as it is.' : 'Left as they are.', undo: token };
+    }
     const done = [];
     let failure = null;
+    const madePrivate = new Set(await keepPrivate(a.dir, items)); // before any of them can be read
     for (const item of items) {
       // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
       try {
         const did = await act(a, item);
-        if (did) done.push(did);
+        if (did) done.push(madePrivate.has(item.file) ? { ...did, madePrivate: true } : did);
       } catch (err) {
         failure = err;
       }
@@ -282,7 +339,6 @@ export async function resolveCheck(archiveDir, body) {
       if (failure) throw failure;
       throw await changedSince(a, state);
     }
-    const token = crypto.randomBytes(8).toString('hex');
     a.undo.set(token, done);
     state.items = state.items.filter((i) => !done.some((d) => d.item.id === i.id));
     await writeState(a.dir, state);

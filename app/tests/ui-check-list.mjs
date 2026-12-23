@@ -91,6 +91,26 @@ try {
     await open('settings/archive'); await page.waitForSelector('.set-wrong .set-line');
     ok((await page.locator('.set-wrong .set-name').allTextContents()).includes('Your notes, 4 Mar 2026'), 'the day is not written so');
   });
+  await runner.check('what is gone comes back with one word, or is left with another, and Undo takes either back', async () => {
+    const list = page.locator('.set-wrong');
+    for (const name of ['Pier', 'Quay']) await put(`memory/notes/${name}.md`, `${name} by the sea.`);
+    await put('memory/yours/2026-03-04.json', '{}'); await put('books/w-gone/meta.json', '{}');
+    ok((await fetch(`${srv.baseUrl}/api/history/snapshot`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ auto: true, day: yesterday }) })).ok, 'no snapshot');
+    for (const name of ['Pier', 'Quay']) await fs.rm(path.join(dir, `memory/notes/${name}.md`));
+    await check();
+    await open('settings/archive'); await list.getByText('memory/notes/Pier.md').waitFor();
+    ok(await rows() === 2, 'not one line each');
+    ok(await list.getByText('It is gone.').count() === 2, 'not said');
+    await page.locator('.set-line', { hasText: 'Pier' }).getByRole('button', { name: 'Leave it' }).press('Enter');
+    await list.getByText('memory/notes/Pier.md').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Undo');
+    await page.keyboard.press('Enter');
+    await list.getByText('memory/notes/Pier.md').waitFor();
+    ok(!(await there(path.join(dir, 'memory/notes/Pier.md'))), 'leaving it brought it back');
+    await page.locator('.set-line', { hasText: 'Quay' }).getByRole('button', { name: 'Bring back yesterday’s' }).click();
+    await waitForCondition(() => there(path.join(dir, 'memory/notes/Quay.md')), 'not brought back');
+    ok(await fs.readFile(path.join(dir, 'memory/notes/Quay.md'), 'utf8') === 'Quay by the sea.', 'other words');
+  });
   await runner.check('the page raised no errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
   await browser.close(); await srv.stop(false); await fs.rm(dir, { recursive: true, force: true });

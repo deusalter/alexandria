@@ -1,0 +1,168 @@
+// What is not where it was. The days the history keeps say what the archive held. Whatever of that is no longer there,
+// and was not moved, renamed or put in the trash, is gone, and stays listed until it is back or you leave it.
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import { canonicalPathKey as keyOf } from '../sync/names.mjs';
+import { isOnlineOnly, statOrNull } from './files.mjs';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const PAGE_RE = /\.(?:md|markdown|txt)$/i;
+const MOST_BYTES = 1024 * 1024;
+
+const at = (base, rel) => path.join(base, ...rel.split('/'));
+const stemOf = (rel) => path.posix.basename(rel).replace(/\.[^.]+$/, '');
+
+/** The days read since the last check, and the newest one, newest first. The days before it had nothing new to say. */
+async function recentDays(base, since, inCloud) {
+  const dir = path.join(base, 'history', 'days');
+  const names = (await fs.readdir(dir).catch(() => [])).filter((n) => /^\d{4}-\d{2}-\d{2}.*\.json$/.test(n)).sort().reverse();
+  const from = since > 0 ? new Date(since - DAY_MS).toISOString().slice(0, 10) : '9999';
+  const days = [];
+  for (const name of names) {
+    if (days.length && name.slice(0, 10) < from) break;
+    const file = path.join(dir, name);
+    if (isOnlineOnly(await statOrNull(file), inCloud)) continue;
+    try {
+      const day = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (Array.isArray(day?.files) && typeof day.at === 'string') days.push(day);
+    } catch { /* a day that cannot be read says nothing */ }
+  }
+  return days.sort((a, b) => (a.at < b.at ? 1 : -1));
+}
+
+async function filesUnder(base, rel, out = []) {
+  for (const e of await fs.readdir(at(base, rel), { withFileTypes: true }).catch(() => [])) {
+    const one = `${rel}/${e.name}`;
+    if (e.isDirectory()) await filesUnder(base, one, out);
+    else if (e.isFile()) out.push(one);
+  }
+  return out;
+}
+
+const hasWord = (text, word) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^\\p{L}\\p{N}])`, 'iu').test(text);
+
+/** Whether the trash says that this file was put there: by its name, since the day it was last seen. */
+async function trashKnows(base, trash) {
+  const { trashStampFor } = await import('../history/engine.mjs');
+  const notes = (await fs.readFile(at(base, 'trash/notes/manifest.jsonl'), 'utf8').catch(() => '')).split('\n')
+    .map((l) => { try { return JSON.parse(l)?.originalPath; } catch { return null; } }).filter((p) => typeof p === 'string');
+  const loose = trash.filter((t) => /^\.trash\/[^/]+$/.test(t)).map((t) => t.slice(7));
+  const whole = trash.filter((t) => /^\.trash\/pre-/.test(t)).map(keyOf);
+  const kept = trash.filter((t) => t.startsWith('trash/') && !t.startsWith('trash/notes/'));
+  return (rel, last) => {
+    if (rel.startsWith('memory/notes/')) {
+      const own = keyOf(rel.slice('memory/notes/'.length));
+      if (notes.some((p) => own === keyOf(p) || own.startsWith(keyOf(p) + '/'))) return true;
+    }
+    if (whole.some((t) => t.endsWith('/' + keyOf(rel)))) return true;
+    // A copy is also put there before a page is written over: only one made after the page was last seen counts.
+    if (loose.some((name) => { const when = trashStampFor(name, rel); return when && when >= last.at; })) return true;
+    if (rel.startsWith('books/')) {
+      const book = `trash/books/${rel.split('/')[1].slice(0, 160)}-`;
+      return kept.some((t) => t.startsWith(book) && /^\d{10}/.test(t.slice(book.length)));
+    }
+    return kept.some((t) => hasWord(t, stemOf(rel)));
+  };
+}
+
+const linesOf = (text) => [...new Set(text.split(/\r?\n/).map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l) && !/^#{1,6}\s/.test(l)))];
+const idOf = (text) => /^---\r?\n[\s\S]*?^id:\s*["']?([^\s"']+)/m.exec(text.slice(0, 4096))?.[1];
+
+/** The same page under another name, with something changed in it: its own id, or half of its lines. */
+function samePage(was, now) {
+  if (idOf(was) && idOf(was) === idOf(now)) return true;
+  const [a, b] = [linesOf(was), new Set(linesOf(now))];
+  const shared = a.filter((l) => b.has(l)).length;
+  return shared > 0 && shared * 2 >= Math.min(a.length, b.size);
+}
+
+/**
+ * `files` is every file seen in this reading, `unread` the folders that could not be looked into, `known` what was gone
+ * before, `settled` which of that you left as it is. Answers with what is gone now, by path: { sha, size, obj, at, seen }.
+ */
+export async function findGone(base, { files, unread, known = {}, settled = () => false, since = 0, inCloud, now }) {
+  const asked = Object.entries(known).filter(([rel]) => !settled(rel));
+  const days = await recentDays(base, Math.min(since, ...asked.map(([, g]) => Date.parse(g.at) || since)), inCloud);
+  const last = new Map();
+  for (const day of days) {
+    for (const f of day.files) {
+      // The file a book came from is known by name only, and an empty file had nothing in it to lose.
+      if (typeof f?.path !== 'string' || typeof f.sha256 !== 'string' || !f.obj || !f.size || last.has(f.path)) continue;
+      last.set(f.path, { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag });
+    }
+  }
+  for (const [rel, g] of Object.entries(known)) {
+    const newer = last.get(rel);
+    last.set(rel, { ...(newer || g), seen: g.seen });
+  }
+
+  const here = new Set([...files.keys()].map(keyOf));
+  const missing = [];
+  for (const [rel, was] of last) {
+    if (here.has(keyOf(rel)) || unread.some((dir) => dir === '' || rel.startsWith(dir + '/'))) continue;
+    if (!(await statOrNull(at(base, rel)))) missing.push([rel, was]);
+  }
+  if (!missing.length) return {};
+
+  // On a synced folder another computer's day may be here before its files are.
+  let own = null;
+  if (inCloud) own = await (await import('../history/engine.mjs')).getMachineHistoryTag(base).catch(() => null);
+
+  const { readHistoryObject } = await import('../history/engine.mjs');
+  const trash = [...await filesUnder(base, '.trash'), ...await filesUnder(base, 'trash')];
+  const inTrash = await trashKnows(base, trash);
+  const heldOn = new Map(days.map((d) => [d.at, new Set(d.files.map((f) => keyOf(String(f?.path))))]));
+  const isNew = (rel, was) => !heldOn.get(was.at)?.has(keyOf(rel));
+
+  const sizes = new Map();
+  for (const rel of [...files.keys(), ...trash]) {
+    const stat = files.get(rel) || (await statOrNull(at(base, rel)).catch(() => null));
+    if (stat) sizes.set(stat.size, [...(sizes.get(stat.size) || []), [rel, stat]]);
+  }
+  const shas = new Map();
+  const shaOf = async (rel) => {
+    if (!shas.has(rel)) shas.set(rel, await fs.readFile(at(base, rel)).then((b) => crypto.createHash('sha256').update(b).digest('hex'), () => null));
+    return shas.get(rel);
+  };
+  // Its very bytes stand somewhere they did not stand on the day it was last seen.
+  const moved = async (was) => {
+    for (const day of days) if (day.at > was.at && day.files.some((f) => f?.sha256 === was.sha && isNew(String(f.path), was))) return true;
+    for (const [rel, stat] of sizes.get(was.size) || []) {
+      if (!isNew(rel, was)) continue;
+      if (isOnlineOnly(stat, inCloud) || (await shaOf(rel)) === was.sha) return true;
+    }
+    return false;
+  };
+  const pages = new Map();
+  const pageOf = async (rel) => {
+    if (!pages.has(rel)) {
+      const stat = files.get(rel) || (await statOrNull(at(base, rel)));
+      pages.set(rel, stat && stat.size <= MOST_BYTES && !isOnlineOnly(stat, inCloud) ? await fs.readFile(at(base, rel), 'utf8').catch(() => '') : '');
+    }
+    return pages.get(rel);
+  };
+  const renamed = async (rel, was) => {
+    if (!PAGE_RE.test(rel)) return false;
+    const [top, second] = rel.split('/');
+    const beside = [...files.keys()].filter((f) => f.startsWith(`${top}/${second}/`) && PAGE_RE.test(f) && isNew(f, was));
+    const n = top === 'manuscripts' && /^\d+/.exec(path.posix.basename(rel))?.[0];
+    if (n && beside.some((f) => Number(/^\d+/.exec(path.posix.basename(f))?.[0]) === Number(n))) return true;
+    if (!beside.length) return false;
+    const words = (await readHistoryObject(base, was.obj, was.sha).catch(() => null))?.toString('utf8');
+    if (!words) return false;
+    for (const f of beside) if (samePage(words, await pageOf(f))) return true;
+    return false;
+  };
+
+  const gone = {};
+  for (const [rel, was] of missing) {
+    const { tag, ...rest } = was;
+    if (settled(rel)) { gone[rel] = rest; continue; }
+    if (own && tag && tag !== own && !was.seen) continue;
+    if (inTrash(rel, was) || (await moved(was)) || (await renamed(rel, was))) continue;
+    gone[rel] = { ...rest, seen: was.seen || now };
+  }
+  return gone;
+}
