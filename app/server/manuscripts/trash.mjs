@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import {
+  MAX_N_IN_NAME,
   assertManuscriptId,
   hashBytes,
   listDirSafe,
@@ -67,7 +68,7 @@ export async function listTrashedChapterNs(archiveDir, msId) {
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const parsed = parseTrashedChapterName(entry.name, msId);
-    if (parsed) ns.add(parsed.n);
+    if (parsed && parsed.n <= MAX_N_IN_NAME) ns.add(parsed.n);
   }
   return ns;
 }

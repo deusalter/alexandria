@@ -9,6 +9,8 @@ import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 
 export const MAX_UNDO_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_CHAPTER_N = 999999;
+/** A file whose name begins with more digits than this has a year or a date there. */
+export const MAX_N_IN_NAME = 999;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_SLUG_BYTES = 60;
@@ -40,9 +42,9 @@ export function assertValidUnicode(str, label = 'Text') {
   }
 }
 
-/** The highest chapter number that a `manuscript.json` knows to have been given out. */
+/** The highest chapter number that a `manuscript.json` knows to have been given out. A count that no chapter can have was once taken from a date. */
 export function lastNumberIn(meta) {
-  let last = Number.isInteger(meta?.nextN) && meta.nextN >= 1 ? meta.nextN - 1 : 0;
+  let last = Number.isInteger(meta?.nextN) && meta.nextN >= 1 && meta.nextN <= MAX_CHAPTER_N ? meta.nextN - 1 : 0;
   for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
     if (ch && Number.isInteger(Number(ch.n)) && Number(ch.n) > last) last = Number(ch.n);
   }
@@ -360,7 +362,7 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
     const m = /^(\d+)(?:-(.*))?\.md$/i.exec(d.name);
     if (m) {
       const num = parseInt(m[1], 10);
-      if (Number.isInteger(num) && num >= 1 && num <= MAX_CHAPTER_N) {
+      if (Number.isInteger(num) && num >= 1 && num <= MAX_N_IN_NAME) {
         ns.add(num);
       }
     }
@@ -432,7 +434,7 @@ export async function discoverUnlistedChapters(
     usedNums.add(c.n);
     nOf.set(c.fileName, c.n);
   }
-  let nextFree = Math.max(nextNHint, 1, ...[...usedNums, ...(await listTrashedChapterNs(archiveDir, msId))].map((n) => n + 1));
+  let nextFree = Math.max(nextNHint <= MAX_CHAPTER_N ? nextNHint : 1, 1, ...[...usedNums, ...(await listTrashedChapterNs(archiveDir, msId))].map((n) => n + 1));
   const discovered = [];
 
   for (const { fileName, title: named } of candidates) {

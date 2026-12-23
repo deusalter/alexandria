@@ -122,6 +122,36 @@ try {
     const { manuscripts } = await loadArchive(dir);
     assert.deepEqual(manuscripts.map((m) => m.chapters.map((c) => c.n)), [[1, 3]]);
   });
+
+  await check('a year or a date at the front of a file is no number: the next chapter gets the next one, and can be saved', async () => {
+    for (const [one, two] of [['2025-03-02-first.md', '2025-03-05-second.md'], ['20250302 first.md', '20250305-second.md'], ['20250302.md', '1984.md']]) {
+      const dir = path.join(root, String((made += 1)));
+      await ensureArchiveLayout(dir);
+      const { manuscript: { id } } = await createManuscript(dir, { title: 'Days' });
+      const at = path.join(dir, 'manuscripts', id);
+      const numbers = async () => { const d = await getDraft(dir, id); return [d.manuscript.chapters.map((c) => c.n), d.nextN]; };
+      const save = async (more = []) => {
+        const { manuscript, texts } = await getDraft(dir, id);
+        const order = [...manuscript.chapters.map((c) => ({ n: c.n, title: c.title })), ...more.map((n) => ({ n, title: 'New' }))];
+        const key = String(order.at(-1).n).padStart(2, '0');
+        await saveDraft(dir, id, { base: Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, v.rev])), order, texts: { [key]: `Written in ${key}.\n` } });
+      };
+      await fs.writeFile(path.join(at, one), 'First.\n');
+      await save();
+      await fs.writeFile(path.join(at, two), 'Second.\n');
+      assert.deepEqual(await numbers(), [[1, 2], 3], one);
+      await save();
+      await save([3]);
+      assert.deepEqual(await numbers(), [[1, 2, 3], 4], one);
+      // A count that was once taken from a date stands in the way no more, and a file without a number is shown.
+      const file = path.join(at, 'manuscript.json');
+      await fs.writeFile(file, JSON.stringify({ ...JSON.parse(await fs.readFile(file, 'utf8')), nextN: 20250303 }));
+      await fs.writeFile(path.join(at, 'epilogue.md'), 'My own.\n');
+      assert.deepEqual(await numbers(), [[1, 2, 3, 4], 5], one);
+      await save([5]);
+      assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).nextN, 6);
+    }
+  });
 } finally {
   closeAllArchiveIndexes();
   closeAllNoteIndexes();
