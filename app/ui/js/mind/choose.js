@@ -387,7 +387,7 @@ export function chooser(page) {
   function down(e) {
     if (e.button) return;
     writing = false;
-    dragged = page.open && e.target === page.open.box && !e.shiftKey ? { box: page.open.box } : null;
+    dragged = page.open && e.target === page.open.box && !e.shiftKey ? { box: page.open.box, x: e.clientX, y: e.clientY } : null;
     if (!e.shiftKey || !page.open || e.target === page.open.box) return;
     const to = under(e);
     if (!to) return;
@@ -407,9 +407,12 @@ export function chooser(page) {
     if (dragged.box) {
       const r = dragged.box.getBoundingClientRect();
       if (page.open?.box !== dragged.box || (e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2)) return;
-      const from = start(e.clientY > r.bottom);
+      const from = start(e.clientY > r.bottom),
+        cell = page.open.cell;
       page.close();
       choose(from, from);
+      const p = cell && under({ clientX: dragged.x, clientY: dragged.y });
+      if (p) getSelection().setBaseAndExtent(...p, ...p); // within the table from where you pressed
       dragged = {};
     }
     const to = under(e),

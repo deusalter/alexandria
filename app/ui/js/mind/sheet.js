@@ -567,7 +567,7 @@ function mirror(box, upTo) {
         width: box.clientWidth + 'px',
       },
     });
-  for (const p of ['font', 'fontSizeAdjust', 'lineHeight', 'letterSpacing', 'padding', 'textIndent', 'tabSize']) m.style[p] = c[p];
+  for (const p of ['font', 'fontSizeAdjust', 'lineHeight', 'letterSpacing', 'padding', 'boxSizing', 'textIndent', 'tabSize']) m.style[p] = c[p];
   const mark = h('span', null, '\u200b');
   m.append(box.value.slice(0, upTo), mark, box.value.slice(upTo));
   box.parentElement.append(m);

@@ -62,7 +62,8 @@ await Promise.all([
   }),
   t.runner.check('| a | b | and Enter begins a table; F2 shows its signs and goes back; a table can be chosen whole and taken out', async () => {
     const p = await lay('Beds.\n'); await p.click('.sheet-end'); await p.keyboard.type('| Bed | Spring |'); await keys(p, 'Enter'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n|  |  |', 'begun'); await p.keyboard.type('Lower'); await keys(p, 'Tab'); await p.keyboard.type('beans'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n| Lower | beans |', 'and written');
-    await keys(p, 'ArrowLeft', 'F2'); equal(await at(p), 'not a cell: | Bed | Spring |\n| --- | --- |\n| Lower | bean|s |', 'its signs, the caret where it was'); await keys(p, 'F2'); equal(await at(p), 'bean|s', 'and back');
+    await keys(p, 'Shift+Tab', 'Control+a', 'Backspace', 'Tab', 'Control+a', 'Backspace', 'Shift+Tab'); await p.keyboard.type('|:--|--:|'); await keys(p, 'Enter'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n|:--|--:|\n|  |  |', 'the line under the head, by your own hand'); await p.keyboard.type('Lower'); await keys(p, 'Tab'); await p.keyboard.type('beans');
+    await keys(p, 'ArrowLeft', 'F2'); equal(await at(p), 'not a cell: | Bed | Spring |\n|:--|--:|\n| Lower | bean|s |', 'its signs, the caret where it was'); await keys(p, 'F2'); equal(await at(p), 'bean|s', 'and back');
     await keys(p, 'Shift+ArrowUp', 'Delete'); equal(await now(p), 'Beds.\n', 'taken out whole'); await keys(p, 'Control+z'); ok((await now(p)).endsWith('| Lower | beans |'), 'and undone');
     await cell(p, 'beans').click(); await keys(p, 'Control+a'); equal(await p.evaluate(() => { const b = document.activeElement; return b.value.slice(b.selectionStart, b.selectionEnd); }), 'beans', 'Ctrl A is the cell'); await keys(p, 'Control+a'); ok(await p.evaluate(() => /Beds[^]*beans/.test(getSelection().toString())), 'and then the note');
   }),

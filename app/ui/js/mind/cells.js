@@ -225,7 +225,9 @@ export function grid(page) {
         else if (!e.shiftKey) down > last ? move(last + 1, 0, null, from, addRow(src)) : move(down, 0, null, from);
         else if (up >= 0) move(up, cols - 1, null, from);
       } else if (e.key === 'Enter' && bare) {
-        if (down <= last) move(down, from, null);
+        const rule = r === 2 && last === 2 && box.value.includes('|') && begun(rows[0].line + '\n' + box.value);
+        if (rule) move(2, 0, 0, 0, rule); // you wrote the line under the head yourself
+        else if (down <= last) move(down, from, null);
         else if (r && empty(rows[r])) {
           // an empty line ends the table, as it ends a list
           const words = dropRow(src, r) + '\n\n',
@@ -243,9 +245,10 @@ export function grid(page) {
         else if (!on && (c || up >= 0)) c ? move(r, c - 1) : move(up, cols - 1);
       } else if (e.key === 'Backspace' && flat && !n) {
         if (rows.every((x, i) => i === 1 || empty(x))) {
-          page.close();
-          page.swap(start, end, '');
-          page.write(start);
+          const above = page.src.slice(0, start).trimEnd(),
+            below = page.src.slice(end),
+            rest = below.trimStart();
+          page.replace(start, end, '', start, above && rest ? above + '\n\n' + rest : above ? above + below : rest);
         } else if (r && empty(rows[r])) move(up, cols - 1, null, undefined, dropRow(src, r));
       } else return false;
       e.preventDefault();
