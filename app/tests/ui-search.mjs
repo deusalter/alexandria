@@ -233,7 +233,7 @@ try {
     await page.evaluate((id) => { location.hash = '#studio/' + id; }, msId);
     await page.waitForSelector('.cm-content');
     await page.click('.cm-content');
-    await page.keyboard.type('The glacier<!-- inline note --> creaked under starlight. <!-- ax-quote id="q-ice" work="w-soundings" --> <!-- check tide table -->');
+    await page.keyboard.type('The glacier<!-- inline note --> creaked under starlight. <!-- ax-quote id="q-ice" work="w-soundings" --> <!-- check tide table --> The harbour<!-- first --> <!-- second -->was dark.');
     // Open Search immediately without leaving Studio (and without waiting for a reload).
     const hitRows = await type('glacier creaked');
     ok(hitRows.some((r) => /The glacier creaked under starlight\./.test(r)), `new Studio words missing or glued: ${hitRows.join(' / ')}`);
@@ -249,6 +249,8 @@ try {
     // Searching a phrase immediately after an inline note finds it cleanly.
     const afterNote = await type('creaked under');
     ok(afterNote.some((r) => /The glacier creaked under starlight\./.test(r)), `phrase after inline note missing: ${afterNote.join(' / ')}`);
+    // Two comments with only a space between them leave that space.
+    const between = await type('harbour was dark'); ok(between.some((r) => /The harbour was dark\./.test(r)), `two notes glued their words: ${between.join(' / ')}`);
     // Pressing Enter on the already-open chapter restores focus to the editor.
     await type('starlight');
     await page.locator('#finder input').focus();
