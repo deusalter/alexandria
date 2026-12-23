@@ -1,5 +1,6 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
+import { capitals } from '../js/script.js';
 import { SHY } from './hyphenate.js';
 import { canRun, differing, directionOf } from '../js/script.js';
 
@@ -100,7 +101,7 @@ export function setBlock(b, o = {}) {
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften, b.ruby); return el; };
   let el;
-  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
+  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h', ...capitals(text) }));
   else if (kind === 'verse') {
     el = h('div', { class: 'blk stanza' });
     let from = 0;
@@ -121,10 +122,10 @@ export function setBlock(b, o = {}) {
     el = h('div', { class: 'blk letter' });
     const side = (cls, t) => t && el.append(h('div', { class: cls, 'data-x': '' }, t));
     // Its date, its greeting and its signature are among its lines, or beside them.
-    const said = text.split('\n'), known = ['dateline', 'salutation', 'signature'].map((k) => [k, String(b[k] || '').trim()]).filter(([, v]) => v), among = (v) => said.some((l) => l.trim() === v), beside = (k) => { const v = known.find((x) => x[0] === k)?.[1]; if (v && !among(v)) side(k, v); };
+    const said = text.split('\n'), parts = (k) => String(b[k] || '').split('\n').map((v) => v.trim()).filter(Boolean), known = ['dateline', 'salutation', 'signature'].map((k) => [k, parts(k)]), beside = (k) => parts(k).filter((v) => !said.some((l) => l.trim() === v)).forEach((v) => side(k, v));
     beside('dateline'); beside('salutation');
     let from = 0, begun = false;
-    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; const line = put(h('span', { class: 'line ' + cls }), from, from + p.length); if (k && k !== 'salutation') entire(line); el.append(line); from += p.length + 1; }
+    for (const p of said) { const k = known.find(([, v]) => v.includes(p.trim()))?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; const line = put(h('span', { class: 'line ' + cls }), from, from + p.length); if (k && k !== 'salutation') entire(line, Infinity, text.includes(SHY)); el.append(line); from += p.length + 1; }
     beside('signature');
   } else if (kind === 'pdf-page') el = h('div', { class: 'blk scanned' }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': 'Page ' + (b.pageLabel || b.page) }, b.pageLabel || b.page));
   else if (kind === 'image') {
@@ -166,15 +167,15 @@ export function setOpening({ label, title, way }) {
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), ...way },
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title' }, title || label || ''));
+    h('h1', { class: 'text-title', ...capitals(title || label) }, title || label || ''));
 }
 
 // In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first line,
-// and in the date and the signature of a letter.
+// and in the date and the signature of a letter. Soft hyphens of the book's own are letters of its text: they stay, unseen.
 const LINE = 90;
-function entire(el, left = Infinity) {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let n; left > 0 && (n = walk.nextNode());) { const s = n.data.slice(0, left), t = s.replaceAll(SHY, ''); left -= s.length; if (t !== s) n.data = t + n.data.slice(s.length); }
+function entire(el, left = Infinity, own = el.dataset.shy === 'own') {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), all = []; for (let n; left > 0 && (n = walk.nextNode()); left -= n.length) all.push([n, n.data.slice(0, left), n.data.slice(left)]);
+  for (const [n, s, rest] of all) if (s.includes(SHY)) { if (own) n.replaceWith(...s.split(SHY).flatMap((x, i) => i ? [h('span', { hidden: '' }, SHY), x] : [x]).concat(rest).filter((x) => x !== '')); else n.data = s.replaceAll(SHY, '') + rest; }
 }
 export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); }
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that

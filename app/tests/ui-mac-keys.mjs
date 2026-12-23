@@ -47,6 +47,7 @@ for (const run of [
     await press(CTRL | META, 'c', 'KeyC'); await p.waitForSelector('.pp-row');
     // ⌃⌘D, ⌃⌘F and ⌃⌘Q are the Mac's own.
     equal(await p.evaluate(async () => { const { altKey } = await import('./js/commands.js'); return ['d', 'f', 'q', 'g'].map((key) => altKey({ key, code: 'Key' + key.toUpperCase(), ctrlKey: true, metaKey: true })); }), ['', '', '', 'g'], 'left to the Mac');
+    equal(await p.evaluate(() => [...document.querySelectorAll('.read-foot [aria-keyshortcuts]')].filter((b) => /^Control\+Meta\+[DFQ]$/.test(b.getAttribute('aria-keyshortcuts'))).map((b) => b.textContent)), [], 'and no button here waits for one of them');
     await p.close();
   }),
   () => check('on a Mac what Option types lands in the draft and starts nothing', async () => {
