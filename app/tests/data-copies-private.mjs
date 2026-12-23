@@ -600,12 +600,30 @@ try {
       await soon('another one, made while it asks');
       await fs.rename(at(yours('Clover')), at(yours('Dahlia')));
       await soon('with a new name');
+      // Changed in its place, which its folder does not tell; and then it gets another name.
+      await put(yours('Dahlia'), day('2025-10-01', 'Rook, longer than it was'));
+      await soon('changed in its place');
+      await fs.rename(at(yours('Dahlia')), at(yours('Erica')));
+      await soon('changed, and with a new name');
+      await put(yours('Erica'), `---\nid: h-by-hand\ndate: 2025-10-01\n---\n\nThe sextant of Rook.\n`);
+      await soon('given an id');
+      // What cannot be learnt keeps every entry closed, and is learnt when it can be.
+      const locks = at('.alexandria/locks');
+      await fs.rm(locks, { recursive: true, force: true });
+      await fs.writeFile(locks, '');
+      await put(yours('Fennel'), day('2025-10-01', 'Rook'));
+      await fs.copyFile(at(yours('Bryony')), at(yours('Gentian')));
+      assert.deepEqual(await told(), [false, false], 'nothing can be learnt');
+      await fs.rm(locks);
+      const end = Date.now() + 9000;
+      while (!(await told())[1] && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+      await soon('learnt later');
     } finally {
       await mcp.close?.();
       await open();
     }
-    const now = await until(['Bryony', 'Dahlia', 'Aster']);
-    assert.deepEqual([await isExcluded(dir, now.Bryony), await isExcluded(dir, now.Dahlia), await isExcluded(dir, now.Aster)], [true, true, false]);
+    const now = await until(['Bryony', 'Erica', 'Gentian', 'Aster']);
+    for (const name of ['Bryony', 'Erica', 'Gentian', 'Fennel', 'Aster']) assert.equal(await isExcluded(dir, now[name]), name !== 'Aster', name);
   });
 
   await check('two entries that swap their names while the app is closed: the private one stays private', async () => {

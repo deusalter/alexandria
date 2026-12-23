@@ -467,6 +467,20 @@ export async function learnEntryRules(archiveDir) {
   });
 }
 
+/** What the rules about entries are learnt from, as it is now: it is another word when a file changed. Null without such rules. */
+export async function entriesNow(archiveDir) {
+  const rules = await getExclusions(archiveDir);
+  if (![...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'))) return null;
+  const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
+  const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => /\.md$/i.test(n)).sort();
+  const hash = crypto.createHash('sha256').update(JSON.stringify([rules.items, rules.allow]));
+  for (let i = 0; i < names.length; i += 64) {
+    const stats = await Promise.all(names.slice(i, i + 64).map((n) => fs.stat(path.join(dirAbs, n)).catch(() => null)));
+    stats.forEach((st, k) => hash.update(`\n${names[i + k]} ${st?.size} ${st?.mtimeMs}`));
+  }
+  return hash.digest('hex');
+}
+
 /** The same now, and again whenever an entry changes. `await stop()` ends it. */
 export async function followEntryRules(archiveDir, index) {
   let running = null;
