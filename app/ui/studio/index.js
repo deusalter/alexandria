@@ -209,7 +209,7 @@ export function mount(host, route, ctx) {
     if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
     if (macsPress(e)) return false;
     if (round(e)) return true;
-    if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true;
+    if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true; if (beside?.holds(e)) return false;
     const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
     if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (foot.contains(e.target)) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && (sides?.hush(e.target) || desk?.near.hush(e.target))) return true; if (desk?.near.holds(e.target)) return false; if (!only && root.classList.contains('away')) { wake(); return !e.target.closest?.('.nt'); } return false; }   // in a note, Esc leads back to the text at once
