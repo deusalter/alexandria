@@ -66,7 +66,7 @@ export function mountClassics(page, app, fitTitle) {
     strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[1]) lead.append(...own('Add books', 'word').reverse());
     strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.yearLabel)),
-      h('div', { class: 'lib-go' }, h('button', { type: 'button', class: (here(b) || mine ? 'primary' : 'word') + ' lib-act', 'aria-disabled': busy ? 'true' : null, onclick: () => act(b.id) }, here(b) || guide.includes(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
+      h('div', { class: 'lib-go' }, h('button', { type: 'button', class: (mine ? 'primary' : 'word') + ' lib-act', 'aria-disabled': busy ? 'true' : null, onclick: () => act(b.id) }, here(b) || guide.includes(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
       ...(mine ? [] : [h('div', { class: 'lib-own' }, own('Add your own', 'primary'))]));
     fitTitle(strip);
     if (held) (held === 'act' ? page.querySelector('.lib-act') : [...page.querySelectorAll('.lib-do > *, .lib-own > *')].find(x => x.textContent === held) || page.querySelector('.lib-import')).focus();
