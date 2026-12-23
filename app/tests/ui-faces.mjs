@@ -19,7 +19,7 @@ await Promise.all([
       await p.evaluate(async ([theme, words]) => {
         (await import('/ui/js/themes.js')).wear(theme, 'day'); document.getElementById('words')?.remove(); const box = document.createElement('div'); box.id = 'words';
         for (const [lang, all] of Object.entries(words)) for (const w of all.split(' ')) for (const face of ['text', 'you', 'display', 'label', 'mono']) for (const style of ['normal', 'italic']) { const e = document.createElement('p'); e.style.cssText = `font-family:var(--f-${face});font-style:${style};font-size:40px;position:absolute`; e.lang = lang; e.textContent = w; e.dataset.k = [lang, face, style, w].join(' '); box.append(e); }
-        document.body.append(box); await Promise.all([...box.children].map((e) => document.fonts.load(((s) => `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`)(getComputedStyle(e)), e.textContent))); await document.fonts.ready;
+        document.body.append(box); await Promise.all([...box.children].map((e) => document.fonts.load(((s) => `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`)(getComputedStyle(e)), e.textContent).catch(() => null))); await document.fonts.ready;
       }, [theme, WORDS]);
       const { root } = await s.send('DOM.getDocument', { depth: -1 }), { nodeIds } = await s.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '#words p' });
       const all = await Promise.all(nodeIds.map(async (nodeId) => { const [{ fonts }, { attributes: at }] = await Promise.all([s.send('CSS.getPlatformFontsForNode', { nodeId }), s.send('DOM.getAttributes', { nodeId })]); return [at[at.indexOf('data-k') + 1], [...new Set(fonts.map((f) => f.familyName))]]; }));
