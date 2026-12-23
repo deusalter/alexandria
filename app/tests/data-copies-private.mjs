@@ -544,7 +544,7 @@ try {
   });
 
   // Copies of an entry that has an id of its own: only one is known by it, and which one changes as files come and go.
-  const copies = (name) => {
+  const family = (name) => {
     const entry = (n, id = true) => `---\n${id ? `id: h-${name.toLowerCase()}\n` : ''}date: 2025-11-01\n---\n\nThe barge of ${name}.\n`;
     const file = (n) => yours(`${name} ${n}`);
     return {
@@ -580,7 +580,7 @@ try {
   };
 
   await check('a private entry with an id of its own stays private when you copy its file, whichever of the two has the id then', async () => {
-    const it = copies('Moor');
+    const it = family('Moor');
     await it.put('M');
     await it.are({ M: false }, 'New');
     await it.mark('M');
@@ -603,7 +603,7 @@ try {
   });
 
   await check('an opened copy that gets the id of a private entry does not open that one', async () => {
-    const it = copies('Fen');
+    const it = family('Fen');
     await it.put('M');
     await it.are({ M: false }, 'New');
     await it.mark('M');
@@ -621,7 +621,7 @@ try {
   });
 
   await check('an entry that was marked before it had an id stays marked beside a copy of it that you open', async () => {
-    const it = copies('Weir');
+    const it = family('Weir');
     await it.put('M', false);
     await it.are({ M: false }, 'New');
     await it.mark('M');
