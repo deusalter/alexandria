@@ -1520,6 +1520,46 @@ try {
     await withExclusiveArchiveAccess(dir, async () => { ran += 1; });
     assert.equal(ran, 1);
   });
+
+  await check('a note moved into a folder already listed, while the backup is being listed, is in the backup', async () => {
+    const arch = path.join(rootTmp, 'moved-behind-arch');
+    const notes = path.join(arch, 'memory', 'notes');
+    await fs.mkdir(path.join(notes, 'aa'), { recursive: true });
+    await fs.mkdir(path.join(notes, 'zz'), { recursive: true });
+    await fs.writeFile(path.join(notes, 'aa', 'first.md'), 'one\n');
+    await fs.writeFile(path.join(notes, 'zz', 'walk.md'), 'my words\n');
+    const readdir = fs.readdir;
+    let moved = false;
+    // The move happens between the listing of the folder it goes to and that of the folder it leaves.
+    fs.readdir = async (dir, ...rest) => {
+      if (!moved && path.basename(String(dir)) === 'zz') {
+        moved = true;
+        await fs.rename(path.join(notes, 'zz', 'walk.md'), path.join(notes, 'aa', 'walk.md'));
+      }
+      return readdir.call(fs, dir, ...rest);
+    };
+    try {
+      const made = await createArchiveBackup(arch, {});
+      const kept = made.manifest.files.map((f) => f.path).filter((p) => p.startsWith('memory/notes/'));
+      assert.ok(moved, 'the note was moved while listing');
+      assert.deepEqual(kept, ['memory/notes/aa/first.md', 'memory/notes/aa/walk.md']);
+
+      // Renamed only in its capitals after it was listed: it is one file, and the backup is still made.
+      moved = false;
+      fs.readdir = async (dir, ...rest) => {
+        if (!moved && path.basename(String(dir)) === 'zz') {
+          moved = true;
+          await fs.rename(path.join(notes, 'aa', 'first.md'), path.join(notes, 'aa', 'First.md'));
+        }
+        return readdir.call(fs, dir, ...rest);
+      };
+      const again = await createArchiveBackup(arch, {});
+      const names = again.manifest.files.map((f) => f.path.toLowerCase()).filter((p) => p.startsWith('memory/notes/'));
+      assert.deepEqual(names, ['memory/notes/aa/first.md', 'memory/notes/aa/walk.md']);
+    } finally {
+      fs.readdir = readdir;
+    }
+  });
 } finally {
   await fs.rm(rootTmp, { recursive: true, force: true });
 }
