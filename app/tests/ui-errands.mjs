@@ -242,7 +242,7 @@ try {
     await key('x');
     await page.locator('.ec.on .th-verdict', { hasText: 'Left' }).waitFor();
     const before = await said();
-    await page.setViewportSize({ width: 1280, height: 560 });
+    await page.setViewportSize({ width: 1280, height: 420 });
     await page.locator('.ec-say').last().click(); // the last claim is chosen, and the foot of the list in sight
     await page.getByRole('button', { name: 'Read the rest' }).press('Enter');
     await waitForCondition(async () => (await said()).length > before.length && (await page.locator('.eo-by .mbt').count()) === 0, 'it did not read the rest');
