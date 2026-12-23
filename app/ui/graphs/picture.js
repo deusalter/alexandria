@@ -47,6 +47,8 @@ async function faces(families) {
   return written.join('');
 }
 
+const NAMES = '#labels, #captions, #names, #years'; // where the graphs write; a card or a page that is open is not in the picture
+const PATIENCE = 20_000; // a window that is hidden draws nothing
 const SKIP = new Set(['CANVAS', 'SCRIPT', 'STYLE', 'LINK', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'INPUT', 'BUTTON']);
 /** What is written over the drawing, as it looks now: a copy with every style on it. */
 function copyOf(el, families) {
@@ -90,7 +92,9 @@ async function written(copies, families, width, height) {
     scheduler (rest.js) runs when a picture has just been drawn: only then can the drawing be read. */
 export function pictureOf(sched, { width = 1600, names = true, quality = 0.86 } = {}) {
   return new Promise((done, no) => {
+    const late = setTimeout(() => no(new Error('The picture could not be made.')), PATIENCE);
     sched.after(() => {
+      clearTimeout(late);
       const k = width / innerWidth,
         out = document.createElement('canvas');
       out.width = width;
@@ -106,7 +110,7 @@ export function pictureOf(sched, { width = 1600, names = true, quality = 0.86 } 
         c.drawImage(layer, r.left * k, r.top * k, r.width * k, r.height * k);
       }
       c.globalAlpha = 1;
-      const copies = names ? [...document.body.children].map(el => copyOf(el, families)).filter(Boolean) : [];
+      const copies = names ? [...document.querySelectorAll(NAMES)].map(el => copyOf(el, families)).filter(Boolean) : [];
       written(copies, families, out.width, out.height)
         .then(image => image && c.drawImage(image, 0, 0, out.width, out.height))
         .then(() => out.toBlob(blob => (blob ? done(blob) : no(new Error('The picture could not be made.'))), 'image/jpeg', quality))
