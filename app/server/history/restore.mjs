@@ -95,10 +95,7 @@ async function draftsToLeaveWhole(base, record, leftFiles) {
 }
 
 function formatStamp(nowMs = Date.now()) {
-  return new Date(nowMs)
-    .toISOString()
-    .replace(/\.\d{3}Z$/, 'Z')
-    .replace(/:/g, '-');
+  return new Date(nowMs).toISOString().replace(/[:.]/g, '-'); // to the thousandth: what is written back comes after it
 }
 
 async function safeStat(filePath) {

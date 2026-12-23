@@ -67,8 +67,8 @@ export async function findSpoiled(base, { files, past, known = {}, own = {}, lef
     const stamp = [stat.size, stat.mtimeMs];
     const before = known[rel];
     if (before && String(before.stamp) === String(stamp)) { spoiled[rel] = before; continue; }
-    // A day that holds the damage we knew of already says nothing new.
-    const kept = (past.versions.get(rel) || []).filter((v) => !before || v.size !== before.stamp[0] || v.mtimeMs !== Math.round(before.stamp[1]));
+    // A day that holds the damage we knew of already says nothing new. Of marks it still says which there were.
+    const kept = (past.versions.get(rel) || []).filter((v) => !before || MARKS.test(rel) || v.size !== before.stamp[0] || v.mtimeMs !== Math.round(before.stamp[1]));
     const versions = [...(before ? [before, ...(before.more || [])] : []), ...kept].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     if (versions.length === 1 && stat.size === versions[0].size && Math.round(stat.mtimeMs) === versions[0].mtimeMs) continue;
     const after = before?.after || 0;
@@ -102,18 +102,18 @@ export async function findSpoiled(base, { files, past, known = {}, own = {}, lef
   /** The marks that are missing and that you neither removed nor left so: { sha, size, obj, at, ids }, newest first. */
   async function lostMarks({ rel, versions, now, since, entry }) {
     const seen = new Set(marksIn(now).map((m) => m.id));
-    const [, , , ids = [], were = {}] = own[rel] || [];
+    const [, , when = 0, ids = [], were = {}] = own[rel] || [];
     leftSo[rel] = (leftSo[rel] || []).filter((id) => !seen.has(id));
     if (!leftSo[rel].length) delete leftSo[rel];
     // You removed a mark, here or on another computer, when it lies in the trash as it was, or was put there after the
-    // app last wrote it with the rest.
+    // app last wrote it with the rest. Where the app wrote it last of all, a copy of the whole file is not enough.
     let trash = null;
     const removed = async (mark, from) => {
       trash ||= await (await past.trash()).marks(rel);
       if (trash.removed.has(linePrint(mark))) return true;
-      if (ids.includes(mark.id)) return false;
-      const least = Math.max(from, (were[mark.id] || 0) + 1);
-      return trash.copies.some(([when, has]) => !(when < least) && has(mark.id));
+      const last = ids.includes(mark.id);
+      const least = Math.max(from, (last ? when : were[mark.id] || 0) + 1);
+      return trash.copies.some(([put, has, alone]) => (alone || !last) && !(put < least) && has(mark.id));
     };
     const sha256 = sha(now);
     const lost = [];
