@@ -10,6 +10,7 @@ import {
 } from '../archive.mjs';
 import { buildCorpusData, buildCorpusScript } from '../corpus.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
+import { inTurn } from '../turns.mjs';
 
 const gzipAsync = promisify(zlib.gzip);
 const MAX_BATCH_TEXT_IDS = 20;
@@ -91,8 +92,8 @@ export const routes = [
       const q = query.get('q');
       if (q !== null) {
         const limit = Number(query.get('limit') || 40);
-        const texts = await searchTextsByName(archiveDir, q, { limit });
-        sendJson(res, 200, { texts });
+        const texts = await inTurn(res, () => searchTextsByName(archiveDir, q, { limit }));
+        if (texts) sendJson(res, 200, { texts });
         return;
       }
       const rawIds = query.get('ids');

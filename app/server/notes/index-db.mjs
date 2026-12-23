@@ -7,7 +7,7 @@ import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -156,7 +156,8 @@ function initSchema(db) {
       tags,
       body,
       said UNINDEXED,
-      tokenize='unicode61 remove_diacritics 2'
+      tokenize='unicode61 remove_diacritics 2',
+      prefix='1 2'
     );
 
     CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder);
@@ -1762,32 +1763,46 @@ function buildFtsMatchExpr(rawQuery) {
   return tokens.join(' AND ');
 }
 
-/** What a note says around the first of the words asked for, from the text as it was written. */
-function saidAround(said, rawQuery) {
-  const { text, at, end } = bareWithPlaces(said.slice(0, 200_000));
+/** All the words of a query one after another, for FTS5; null where that says no more than the query itself. */
+function asTypedExpr(rawQuery) {
+  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [];
+  return parts.length > 1 && words.length > 1 ? `"${words.join(' ')}"${/"$/.test(parts.at(-1)) ? '' : '*'}` : null;
+}
+
+/** A text in small letters without accents, letter for letter as long as it was: null if it has signs that stand alone. */
+function level(text) {
+  if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
+  const out = /\p{M}/u.test(text) ? '' : text.replace(/[\u00c0-\u024f\u1e00-\u1eff]/g, (c) => c.normalize('NFD')[0]).toLowerCase();
+  return out.length === text.length ? out : null;
+}
+
+const AROUND = 160; // letters of a note that are shown
+
+/** What a note says where the words asked for stand as typed, or else where most of them are together, from the text as it was written. */
+function saidAround(whole, rawQuery) {
+  const said = whole.slice(0, 200_000), same = bare(said) === said ? level(said) : null;
+  const { text, at, end } = same === null ? bareWithPlaces(said) : { text: same };
   const asked = [...bareWithPlaces(rawQuery).text.matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(/[\p{L}\p{N}]+/gu)).filter(Boolean);
-  let first = null;
-  for (const words of asked) {
-    const m = new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}`, 'u').exec(text);
-    if (m && (!first || m.index < first.index)) first = m;
+  const where = (words) => new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}`, 'gu');
+  let first = asked.length > 1 ? where(asked.flat()).exec(text) : null;
+  if (!first) {
+    const found = [];
+    asked.forEach((words, which) => { let n = 0; for (const m of text.matchAll(where(words))) { m.which = which; found.push(m); if (++n >= 300) break; } });
+    found.sort((a, b) => a.index - b.index);
+    let most = 0;
+    for (let i = 0; i < found.length && most < asked.length; i++) {
+      const near = new Set();
+      for (let j = i; j < found.length && found[j].index - found[i].index < AROUND - 60; j++) near.add(found[j].which);
+      if (near.size > most) { most = near.size; first = found[i]; }
+    }
   }
-  if (!first) return { text: said.slice(0, 160).trim(), start: 0, end: 0 };
-  const from = at[first.index], to = end[first.index + first[0].length - 1];
+  if (!first) return { text: said.slice(0, AROUND).trim(), start: 0, end: 0 };
+  const last = first.index + first[0].length - 1, from = at ? at[first.index] : first.index, to = end ? end[last] : last + 1;
   let a = Math.max(0, from - 60), b = Math.min(said.length, to + 100);
   if (a) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
   if (b < said.length) b = Math.max(to, to + said.slice(to, b).search(/\s\S*$/));
   const lead = a ? '…' : '';
   return { text: lead + said.slice(a, b) + (b < said.length ? '…' : ''), start: lead.length + from - a, end: lead.length + to - a };
-}
-
-function parseMarkedSnippet(rawMarked) {
-  const s = String(rawMarked || '');
-  const openIdx = s.indexOf('\x01');
-  if (openIdx === -1) return { text: s, start: 0, end: 0 };
-  const closeIdx = s.indexOf('\x02', openIdx + 1);
-  const clean = s.replace(/\x01/g, '').replace(/\x02/g, '');
-  if (closeIdx === -1) return { text: clean, start: openIdx, end: openIdx };
-  return { text: clean, start: openIdx, end: Math.max(openIdx, closeIdx - 1) };
 }
 
 /**
@@ -1851,27 +1866,24 @@ export function queryListSearch(
   const combined = titleRows.map((r) => ({ ...r, match: null }));
 
   // 2. Words (body/tags) matches via FTS5 (rank without snippet first; compute snippets only for the returned page)
+  // Those that say it as it was typed come before those that have the words somewhere.
   const matchExpr = buildFtsMatchExpr(q);
   if (matchExpr) {
     try {
-      const ftsRows = db.prepare(`
-        SELECT
-          notes_fts.rowid AS fts_rowid,
-          f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
-          f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
-          bm25(notes_fts, 0.0, 10.0, 5.0, 1.0) AS rank
+      const ranked = db.prepare(`
+        SELECT notes_fts.rowid AS fts_rowid, notes_fts.path AS path
         FROM notes_fts
-        JOIN files f ON f.path = notes_fts.path
-        WHERE notes_fts MATCH ?
+        ${scopeSql ? 'JOIN files f ON f.path = notes_fts.path' : ''}
+        WHERE notes_fts MATCH ? AND rank MATCH 'bm25(0.0, 10.0, 5.0, 1.0)'
           ${scopeSql}
-        ORDER BY rank ASC
+        ORDER BY rank
         LIMIT 500
-      `).all(matchExpr, ...scopeParams);
-
-      for (const r of ftsRows) {
+      `);
+      const typed = asTypedExpr(q);
+      for (const r of [...(typed ? ranked.all(typed, ...scopeParams) : []), ...ranked.all(matchExpr, ...scopeParams)].slice(0, 500)) {
         if (seen.has(r.path)) continue;
         seen.add(r.path);
-        combined.push({ ...r, _ftsRowid: r.fts_rowid, match: null });
+        combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
       }
     } catch {
       // Malformed FTS syntax falls back cleanly to title matches
@@ -1881,21 +1893,14 @@ export function queryListSearch(
   const page = combined.slice(off, off + cap);
   const ftsPageRows = page.filter((r) => r._ftsRowid !== undefined);
   if (matchExpr && ftsPageRows.length > 0) {
-    try {
-      const placeholders = ftsPageRows.map(() => '?').join(',');
-      const snippetRows = db.prepare(
-        `SELECT rowid, said, CASE WHEN said IS NULL THEN snippet(notes_fts, 3, char(1), char(2), '…', 24) END AS marked_snippet FROM notes_fts WHERE notes_fts MATCH ? AND rowid IN (${placeholders})`
-      ).all(matchExpr, ...ftsPageRows.map((r) => r._ftsRowid));
-      const byRowid = new Map(snippetRows.map((s) => [s.rowid, s.said ? saidAround(s.said, q) : parseMarkedSnippet(s.marked_snippet)]));
-      for (const r of ftsPageRows) {
-        r.match = byRowid.get(r._ftsRowid) || { text: '', start: 0, end: 0 };
-        delete r._ftsRowid;
-      }
-    } catch {
-      for (const r of ftsPageRows) {
-        r.match = { text: '', start: 0, end: 0 };
-        delete r._ftsRowid;
-      }
+    // SQLite's snippet() takes a second or more for a hundred long notes and a word of one letter; reading them does not.
+    const file = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
+    const body = db.prepare('SELECT coalesce(said, body) AS text FROM notes_fts WHERE rowid = ?');
+    for (const r of ftsPageRows) {
+      const id = r._ftsRowid;
+      delete r._ftsRowid;
+      Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0 } });
+      try { r.match = saidAround(body.get(id)?.text || '', q); } catch {}
     }
   }
 

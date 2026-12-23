@@ -188,6 +188,24 @@ async function run() {
       assert.equal((await find('μυθος')).length, 0);
     });
 
+    await check('notes that say it as typed come before the others, and are quoted where they say it', async () => {
+      const filler = 'A lamp, and a bridge far from it: café, “signs” – and more of them. '.repeat(30);
+      for (const [title, content] of [['One', `lamp ${filler}`.repeat(3)], ['Two', `${filler}The lamp on the bridge was out. ${filler}`], ['Three', `${filler.replaceAll('lamp', 'light')}Here is a lamp. ${'x '.repeat(80)} on and on. ${'x '.repeat(80)} the lamp, on that bridge.`]])
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title, content });
+      const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Lamps&q=${encodeURIComponent(q)}`)).json.notes;
+      const quoted = (n) => n.match.text.slice(n.match.start, n.match.end);
+      for (const q of ['lamp on the bridge', 'lamp on the br', '"lamp" "on" "the" bridge']) {
+        const [n] = await find(q);
+        assert.equal(n.title, 'Two', q);
+        assert.match(quoted(n), /^lamp on the br/, q);
+      }
+      const three = (await find('lamp on bridge')).find((n) => n.title === 'Three');
+      assert.match(three.match.text, /the lamp, on that bridge/, 'where most of the words are together');
+      const accent = (await find('cafe')).find((n) => n.title === 'One');
+      assert.equal(quoted(accent), 'café', 'as it was written');
+      for (const n of await find('l b')) assert.ok(n.match.text.length < 260, 'only what stands around it');
+    });
+
     await check('issue #38 fix: moving note into existing C#/ or Papers [2024]/ folder never writes broken wiki-links', async () => {
       const notesDir = path.join(tmpArchive, 'memory', 'notes');
       await fsp.mkdir(path.join(notesDir, 'C#'), { recursive: true });
