@@ -414,9 +414,9 @@ export function sheet({ text, ctx, onChange, complete }) {
         place = at => { const i = blocks.findIndex(b => b.end >= at); return i < 0 ? blocks.length - 1 : i; };
       // what holds still: the lines you write in, or the first block in view
       const view = el.closest('.scroller'), edge = view?.getBoundingClientRect().top ?? 0,
-        first = [...el.children].findIndex(d => d.getBoundingClientRect().bottom > edge + 1),
-        held = box || el.children[first], was = held?.getBoundingClientRect().top,
-        stays = box ? null : blocks[first] && moves(blocks[first].start),
+        seen = [...el.children].map((d, i) => ({ d, i, r: d.getBoundingClientRect() })).filter(x => x.d !== end && x.d !== box && blocks[x.i] && x.r.bottom > edge + 1 && x.r.top < innerHeight)
+          .map(({ d, i, r }) => ({ d, top: r.top, first: i === 0, to: moves(moved(blocks[i].start)) })),
+        was = box?.getBoundingClientRect().top,
         focus = el.contains(document.activeElement);
       src = next;
       crlf = ends(t);
@@ -432,8 +432,8 @@ export function sheet({ text, ctx, onChange, complete }) {
         edit(b, within(a), el.children[i]);
         open.box.setSelectionRange(within(a), within(z ?? a));
       } else if (focus && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
-      const now = open?.box || (held?.isConnected ? held : stays != null && el.children[place(stays)]);
-      if (view && now && was != null && (open || was < edge || first > 0)) view.scrollTop += now.getBoundingClientRect().top - was;
+      const hold = open ? { d: open.box, top: was } : seen.find(x => x.d.isConnected || x.to != null);
+      if (view && hold && (open || !hold.first || hold.top < edge)) view.scrollTop += (hold.d.isConnected ? hold.d : el.children[place(hold.to)]).getBoundingClientRect().top - hold.top;
     },
     destroy() {
       hide();
