@@ -719,6 +719,17 @@ function isSuspiciousOcrWord(word) {
 }
 
 export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, engine, language }) {
+  const pageW = Number(rawResult?.width) || 0;
+  const pageH = Number(rawResult?.height) || 0;
+  const r4 = (v) => Math.round(Math.max(0, Math.min(1, v)) * 10000) / 10000;
+  const normBox = (x, y, w, h) => {
+    if (!(pageW > 0 && pageH > 0 && w > 0 && h > 0)) return null;
+    const nx = r4(x / pageW);
+    const ny = r4(y / pageH);
+    const nw = r4(Math.min(1 - nx, w / pageW));
+    const nh = r4(Math.min(1 - ny, h / pageH));
+    return nw > 0 && nh > 0 ? [nx, ny, nw, nh] : null;
+  };
   const lines = Array.isArray(rawResult?.lines) ? rawResult.lines : [];
   const cleanedLines = lines
     .map((l) => ({
@@ -728,6 +739,7 @@ export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, 
       w: typeof l?.w === 'number' ? l.w : 0,
       h: typeof l?.h === 'number' ? l.h : 16,
       confidence: typeof l?.confidence === 'number' ? l.confidence : null,
+      words: Array.isArray(l?.words) ? l.words : null,
     }))
     .filter((l) => l.text.length > 0);
 
@@ -778,10 +790,18 @@ export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, 
     const grp = groups[gi];
     let text = '';
     const uncertainSpans = [];
+    const uncertainBoxes = [];
     const confValues = [];
+    let bMinX = Infinity, bMinY = Infinity, bMaxX = 0, bMaxY = 0;
 
     for (let li = 0; li < grp.length; li++) {
       const line = grp[li];
+      if (line.w > 0 && line.h > 0) {
+        if (line.x < bMinX) bMinX = line.x;
+        if (line.y < bMinY) bMinY = line.y;
+        if (line.x + line.w > bMaxX) bMaxX = line.x + line.w;
+        if (line.y + line.h > bMaxY) bMaxY = line.y + line.h;
+      }
       let piece = line.text;
       if (li > 0) {
         if (text.endsWith('-') && /^[a-z]/.test(piece)) {
@@ -798,20 +818,39 @@ export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, 
         confValues.push(line.confidence);
         if (line.confidence < 0.72) {
           uncertainSpans.push([lineStart, lineEnd]);
+          uncertainBoxes.push(normBox(line.x, line.y, line.w, line.h));
         }
       } else {
         // When the OS engine does not expose float confidence (Windows WinRT),
         // flag suspicious OCR-corrupted tokens honestly rather than smoothing them over.
         const wordRe = /\S+/g;
         let m;
+        let wordIdx = 0;
         while ((m = wordRe.exec(piece))) {
           if (isSuspiciousOcrWord(m[0])) {
             uncertainSpans.push([lineStart + m.index, lineStart + m.index + m[0].length]);
+            let wb = null;
+            if (Array.isArray(line.words) && line.words.length > 0) {
+              const cand = line.words[wordIdx]?.text === m[0]
+                ? line.words[wordIdx]
+                : line.words.find((w) => w && w.text === m[0]);
+              if (cand && typeof cand.x === 'number' && typeof cand.y === 'number') {
+                wb = normBox(cand.x, cand.y, cand.w, cand.h);
+              }
+            }
+            if (!wb && line.w > 0 && line.h > 0 && piece.length > 0) {
+              const wx = line.x + line.w * (m.index / piece.length);
+              const ww = line.w * (m[0].length / piece.length);
+              wb = normBox(wx, line.y, ww, line.h);
+            }
+            uncertainBoxes.push(wb);
           }
+          wordIdx++;
         }
       }
     }
 
+    const blockBox = Number.isFinite(bMinX) ? normBox(bMinX, bMinY, bMaxX - bMinX, bMaxY - bMinY) : null;
     const avgH = grp.reduce((s, l) => s + l.h, 0) / grp.length;
     const isHeading = grp.length <= 2 && text.length <= 120 && avgH >= medianH * 1.28 && !/[.,;]$/.test(text);
     const avgConfidence =
@@ -837,6 +876,8 @@ export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, 
         uncertain: isUncertain,
         ...(avgConfidence !== null ? { confidence: avgConfidence } : {}),
         ...(uncertainSpans.length > 0 ? { uncertainSpans } : {}),
+        ...(uncertainBoxes.some(Boolean) ? { uncertainBoxes } : {}),
+        ...(blockBox ? { box: blockBox } : {}),
       },
     });
   }
