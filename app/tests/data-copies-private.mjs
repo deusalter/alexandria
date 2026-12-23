@@ -508,6 +508,70 @@ try {
     }
   });
 
+  await check('an exact copy of a private entry is private, also when the first one is gone', async () => {
+    const day = (on) => `---\ndate: ${on}\n---\n\nWords without a name, of ${on}.\n`;
+    const other = (on) => `---\ndate: ${on}\n---\n\nAnother of ${on}.\n`;
+    const rules = async () => JSON.parse(await fs.readFile(at('privacy/exclusions.json'), 'utf8'));
+    for (const [n, running] of [[1, true], [2, false]]) {
+      const on = `2025-08-0${n}`;
+      const [first, beside, copy] = [`Mast${n}`, `Aloe${n}`, `Bell${n}`];
+      await put(yours(first), day(on));
+      await put(yours(beside), other(on));
+      const before = await until([first, beside]);
+      await shut(before[first]);
+      await allow(before[beside]);
+      const whenShut = async (fn) => {
+        if (!running) await srv.close();
+        await fn();
+        if (!running) await open();
+      };
+      await whenShut(() => put(yours(copy), day(on)));
+      const end = Date.now() + 6000;
+      while (!(await rules()).items.some((x) => x.files?.includes(`${copy}.md`)) && Date.now() < end) await new Promise((r) => setTimeout(r, 30));
+      let ids = await until([first, beside, copy]);
+      const secret = async (...names) => Object.fromEntries(await Promise.all(names.map(async (x) => [x, await isExcluded(dir, ids[x])])));
+      assert.deepEqual(await secret(first, beside, copy), { [first]: true, [beside]: false, [copy]: true });
+      await whenShut(() => fs.rm(at(yours(first))));
+      const gone = Date.now() + 6000;
+      while ((await entries())[first] && Date.now() < gone) await new Promise((r) => setTimeout(r, 30));
+      ids = await entries();
+      assert.deepEqual(await secret(beside, copy), { [beside]: false, [copy]: true });
+      // It is opened by itself, and stays so.
+      await allow(ids[copy]);
+      assert.equal(await isExcluded(dir, ids[copy]), false);
+      await srv.close();
+      await open();
+      ids = await until([beside, copy]);
+      assert.deepEqual(await secret(beside, copy), { [beside]: false, [copy]: false });
+    }
+  });
+
+  await check('a private entry that was copied and renamed at once: both are private', async () => {
+    const day = (on) => `---\ndate: ${on}\n---\n\nWords for two, of ${on}.\n`;
+    const rules = async () => JSON.parse(await fs.readFile(at('privacy/exclusions.json'), 'utf8'));
+    for (const [n, running] of [[1, true], [2, false]]) {
+      const on = `2025-09-0${n}`;
+      const [first, one, two] = [`Nave${n}`, `Oriel${n}`, `Plinth${n}`];
+      await put(yours(first), day(on));
+      await shut((await until([first]))[first]);
+      if (!running) await srv.close();
+      await put(yours(one), day(on));
+      await fs.rename(at(yours(first)), at(yours(two)));
+      if (!running) await open();
+      const both = (all) => all.items.some((x) => [one, two].every((f) => x.files?.includes(`${f}.md`)));
+      const end = Date.now() + 6000;
+      while (!both(await rules()) && Date.now() < end) await new Promise((r) => setTimeout(r, 30));
+      assert.ok(both(await rules()), 'One rule names both');
+      // Also when one of them gets another day.
+      await put(yours(one), day(`2025-09-1${n}`));
+      const till = Date.now() + 6000;
+      while ((await entries())[one] !== `h-2025-09-1${n}` && Date.now() < till) await new Promise((r) => setTimeout(r, 40));
+      const ids = await entries();
+      assert.equal(ids[one], `h-2025-09-1${n}`);
+      assert.deepEqual([await isExcluded(dir, ids[one]), await isExcluded(dir, ids[two])], [true, true]);
+    }
+  });
+
   await check('two entries that swap their names while the app is closed: the private one stays private', async () => {
     const day = (title, date) => `---\ndate: ${date}\ntitle: ${title}\n---\n\nWords of ${title}.\n`;
     const swap = async (a, b) => {
