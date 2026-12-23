@@ -205,6 +205,21 @@ test('ties are drawn by how many they are and whose', () => {
   near(at(3)[3], 0.3);
   assert.deepEqual([...tiesOf(compose(made()), [1, 0, 0], 0.5).subarray(40, 44)], [1, 0, 0, 0.5]);
 });
+test('a thing can be faint, and is never gone', () => {
+  const sky = { graph: 'celestial', title: 'Nothing', reason: 'None.', sky: { colour: '#101418' }, star: { colour: '#ffffff', seen: '0' } };
+  assert.equal(compose(sky).parts.star.value('seen', {}), 0.25);
+  assert.match(compose(sky).parts.star.code, /0\.25/);
+});
+test('of a part that knows nothing it is said that it knows nothing', () => {
+  const sky = {
+    graph: 'celestial',
+    title: 'Hours',
+    reason: 'None.',
+    sky: { colour: '#101418' },
+    chart: { colour: 'mix(#000000, #ffffff, time)' },
+  };
+  assert.throws(() => compose(sky), /There is no “time” here\. It is one for the whole graph/);
+});
 test('what is true of a thing is true', () => {
   const nodes = [
     { type: 'work', cluster: 0, year: -370, provenance: 'book' },
