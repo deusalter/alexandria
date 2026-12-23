@@ -216,7 +216,7 @@ try {
           delayedOnce = true;
           await new Promise((r) => setTimeout(r, 250));
         }
-        await route.continue();
+        await route.continue().catch(() => {}); // the answer asked for after the refresh may be here first, and then this one is not wanted any more
       };
       await page.route('**/api/search?*', delayRoute);
       try {
