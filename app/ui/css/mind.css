@@ -100,6 +100,11 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 1199px) {
   .nts { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr) calc(192 * var(--u)); gap: 0 var(--s-5); }
 }
+/* The agents' hand stands where the days or what is related stood, so the leaf stays wide enough to write on. */
+@media (min-width: 1200px) and (max-width: 1799px) {
+  body.hand-open .nts { grid-template-columns: calc(240 * var(--u)) minmax(0, 1fr); }
+  body.hand-open .nt-side { display: none; }
+}
 .nts .mk-you { color: inherit; font-style: normal; }
 .nt-col { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
 .nc-top { display: flex; align-items: center; height: var(--action-h); margin-top: var(--s-3); border-bottom: 1px solid var(--rule); }
@@ -179,11 +184,12 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-quote q { display: block; quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ink-soft); }
 .db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
 .db-from:hover { text-decoration: underline; }
-.nts .db-do { display: flex; align-items: center; gap: var(--s-3); }
+.nts .db-do, .nts .db-do .live-note-acts:not([hidden]) { display: flex; align-items: center; gap: var(--s-3); }
 .nts .db-do button { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); background: none; border: 0; padding: 0; min-height: 28px; opacity: 0; }
 .mind .db-who { font: var(--t-1)/1.6 var(--f-label); color: var(--ink-soft); }
 .db-turn + .db-turn { margin-top: var(--s-3); }
 .nts .db-note:is(:hover, :focus-within) .db-do button { opacity: 1; }
+@media (hover: none) { .nts .db-do button { opacity: 1; } }
 .nts .db-do button:hover { color: inherit; text-decoration: underline; }
 .db-day.found .db-date b { color: var(--accent); }
 /* its fore-edge */
@@ -204,7 +210,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-text .sheet > .md-block { content-visibility: visible; }
 .db-text .sheet-end { min-height: calc(12 * var(--u)); margin-top: 0; }
 .md-edit { display: block; width: 100%; border: 0; background: none; color: inherit; font: inherit; resize: none; padding: 0; overflow: hidden; }
-.md-edit:focus { outline: none; } .md-edit.both { unicode-bidi: plaintext; text-align: start; } /* each paragraph in it runs its own way */
+.md-edit:focus { outline: none; } .md-edit.both, .sheet .both { unicode-bidi: plaintext; text-align: start; } /* each line in it runs its own way */
 .md-edit.is-code, .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }
 .mind .sheet h2, .md-edit.n1 { font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); }
 .mind .sheet h3, .md-edit.n2 { font: 600 var(--t-4)/1.3 var(--f-you); }

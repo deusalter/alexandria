@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: a composition an agent made (ui/graphs/composed.js) is worn by the graphs and taken off again. Worn, it is what
 // was asked for; for whoever asked for no movement it stands still; one that is refused changes nothing; of two asked for at
-// once the last is worn; and without it the graph is exactly as it was.
+// once the last is worn; and without it the graph is exactly as it was. A face that comes late moves no name.
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
 
 const MADE = {
@@ -57,7 +57,7 @@ const compare = (a, b) =>
   );
 
 /** Does something with one of the graphs, where it is that hour of the day. */
-async function on(name, work, hour = 12) {
+async function on(name, work, { hour = 12, before = null } = {}) {
   const east = ((hour - new Date().getUTCHours() + 36) % 24) - 12,
     timezoneId = `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}`;
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce', timezoneId });
@@ -68,21 +68,25 @@ async function on(name, work, hour = 12) {
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
   try {
+    await before?.(page);
     await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2`, { waitUntil: 'commit' });
     await page.waitForFunction(() => window.isReady && window.graph?.wear);
     const wear = made => page.evaluate(m => window.graph.wear(m).catch(e => e.message), made && { graph: name, ...made });
-    // The picture once nothing on it moves any more.
+    // The picture once the graph says that it rests. Two alike would not do: on a busy computer nothing may have come yet between them.
+    const rests = () => page.waitForFunction(() => document.fonts.status === 'loaded' && window.graph.resting());
     const picture = async () => {
+      await rests();
       let last = await page.screenshot();
       for (let i = 0; i < 60; i++) {
         await page.waitForTimeout(120);
+        await rests();
         const next = await page.screenshot();
         if (last.equals(next)) return next;
         last = next;
       }
       throw new Error('it never stands still');
     };
-    const got = await work({ page, wear, picture });
+    const got = await work({ page, wear, picture, rests });
     must(!errors.length, errors.join(' | '));
     return got;
   } finally {
@@ -139,14 +143,31 @@ try {
   browser = await launchBrowser();
   desk = await (await browser.newContext()).newPage();
   for (const name of Object.keys(MADE)) await runner.check(`${name}: worn, refused, changed and taken off`, () => wears(name));
+  await runner.check('murmuration: a face that comes after the names were measured leaves each where it belongs', async () => {
+    const places = page => page.evaluate(() => [...document.querySelectorAll('.cap')].map(c => c.style.transform));
+    const usual = await on('murmuration', async ({ page, rests }) => (await rests(), places(page)));
+    let send;
+    const held = new Promise(done => (send = done));
+    const late = await on(
+      'murmuration',
+      async ({ page, rests }) => {
+        await page.waitForFunction(() => document.querySelector('.cap')?.style.transform);
+        const first = await places(page);
+        send();
+        await rests();
+        return [first, await places(page)];
+      },
+      { before: page => page.route(/\.woff2/, async r => (await held, r.continue())) },
+    );
+    must(late[0].join() !== usual.join(), 'the names were not measured before their face came');
+    must(late[1].join() === usual.join(), `they stand elsewhere: ${late[1]}, not ${usual}`);
+  });
   await runner.check('a window worn at midnight is as light as at noon', async () => {
     const worn = await Promise.all(
       [12, 0].map(hour =>
-        on(
-          'cloisonne',
-          async ({ wear, picture }) => (must(await wear({ pane: { colour: '#e01404' } }), 'it was not worn'), picture()),
+        on('cloisonne', async ({ wear, picture }) => (must(await wear({ pane: { colour: '#e01404' } }), 'it was not worn'), picture()), {
           hour,
-        ),
+        }),
       ),
     );
     const { apart, mean } = await compare(...worn);

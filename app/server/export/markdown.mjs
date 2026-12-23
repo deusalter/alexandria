@@ -247,9 +247,25 @@ function scopeChapterFootnotes(raw, chapterNum, usedLabels) {
     .join('\n');
 }
 
+/** Headings inside a chapter, moved below the chapter's own, each as far as the others. */
+function headingsBelow(body, level) {
+  const lines = body.split('\n'), at = [];
+  let fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1];
+    if (fence) { if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null; continue; }
+    if (mark) { fence = mark; continue; }
+    const m = /^(#{1,6})(?=\s+\S)/.exec(lines[i]);
+    if (m) at.push([i, m[1].length]);
+  }
+  const down = at.length ? level + 1 - Math.min(...at.map(([, n]) => n)) : 0;
+  if (down > 0) for (const [i, n] of at) lines[i] = '#'.repeat(Math.min(6, n + down)) + lines[i].slice(n);
+  return lines.join('\n');
+}
+
 /**
  * Export a manuscript as Markdown (either a single combined `.md` file or a ZIP of chapter `.md` files).
- * The person's chapter prose is preserved verbatim.
+ * The person's chapter prose is preserved verbatim, but for the level of its headings in a single file.
  */
 export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
@@ -382,6 +398,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     if (includeChapterHeadings && (ch.title || ms.chapters.length > 1)) {
       const headingLevel = partTitles.size > 0 ? '###' : '##';
       const headingLabel = ch.title || `Chapter ${ch.order}`;
+      cleanBody = headingsBelow(cleanBody, headingLevel.length);
       sections.push(cleanBody ? `${headingLevel} ${headingLabel}\n\n${cleanBody}` : `${headingLevel} ${headingLabel}`);
     } else if (cleanBody) {
       sections.push(cleanBody);
