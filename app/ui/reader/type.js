@@ -25,7 +25,7 @@ export function makeTypeLine(o) {
   function draw() {
     const f = el.contains(document.activeElement) && document.activeElement.closest('[data-k]')?.dataset.k;
     el.replaceChildren(dial('Size', 'size', String), dial('Lines', 'leading', (v) => v.toFixed(2)), dial('Width', 'chars', String), ...(o.choices || READING).map(([key, ...opts]) => Array.isArray(opts[0]) ? pick(key, ...opts) : h('button', { type: 'button', class: 'one', 'data-k': key, 'aria-pressed': String(!!o.get()[key]), onclick: () => change({ [key]: !o.get()[key] }) }, opts[0])), ...(o.more?.() || []));
-    if (f) { const x = el.querySelector(`[data-k="${f}"]`); (x.matches('[tabindex],button') ? x : x.querySelector('[tabindex="0"]')).focus({ preventScroll: true }); }
+    if (f) { const x = el.querySelector(`[data-k="${f}"]`) || el.querySelector('.dial'); (x.matches('[tabindex],button') ? x : x.querySelector('[tabindex="0"]')).focus({ preventScroll: true }); }
   }
   function show(by) { from = by || document.activeElement; open = true; el.hidden = false; draw(); el.querySelector('.dial').focus({ preventScroll: true }); }
   function close() { if (!open) return; open = false; el.hidden = true; o.onClose(from); }
