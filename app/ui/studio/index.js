@@ -141,9 +141,16 @@ export function mount(host, route, ctx) {
     'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) { view.dispatch(s); view.focus(); contents.started(n); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) go(s.kind === 'chapter' ? s.body : s.name); };
+  // In a panel Tab goes round, as it does in Search: a panel is the last thing in the window, so past its end the keyboard would be nowhere.
+  function round(e) {
+    const el = e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.closest?.('.desk-panel'); if (!el) return false;
+    const all = [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true })), out = e.shiftKey ? all[0] : all.at(-1);
+    if (!out || (e.target !== out && !(e.shiftKey && e.target === el))) return false; (e.shiftKey ? all.at(-1) : all[0]).focus(); return true;
+  }
   function key(e) {
     if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
     if (macsPress(e)) return false;
+    if (round(e)) return true;
     if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true;
     const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');

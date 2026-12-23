@@ -81,6 +81,15 @@ const checks = [
     await p.keyboard.press('Alt+c'); await p.waitForSelector(list); await p.locator(list + ' .pp-row.chapter', { hasText: 'Toll' }).dblclick(); await p.waitForSelector(list, { state: 'detached' }).catch(() => {}); equal(await p.locator(list).count(), 0, 'two presses close it'); await p.keyboard.type('Here. '); await within(() => a.files()['02'].startsWith('Here. '), 'and lead there');
     await p.keyboard.press('Alt+c'); await p.waitForSelector(list + ' .pp-row.here'); await p.keyboard.press('Delete'); await within(() => a.meta().chapters.length === 3, 'taken away'); await p.click('.read-status >> text=Undo'); await within(() => a.meta().chapters.length === 4, 'back again'); await p.keyboard.press('Escape'); equal(await p.locator(list).count(), 0, 'Esc closes');
   }),
+  () => check('in a panel Tab goes round, forwards and backwards, and Esc leads back to your words', async () => {
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p);
+    for (const [name, keys] of [['Contents', 'Alt+c'], ['Find', 'Control+f'], ['Versions', 'Alt+v'], ['Sources', 'Alt+s']]) {
+      const panel = `.desk-panel[aria-label="${name}"]`; await p.keyboard.press(keys); await p.waitForFunction((s) => document.querySelector(s + ':not([hidden])')?.contains(document.activeElement), panel); await settle(p);
+      const at = () => p.evaluate((s) => { const x = document.activeElement; if (!document.querySelector(s).contains(x)) return 'outside, on ' + (x.id || x.className || x.tagName); window.seen ||= []; if (!window.seen.includes(x)) window.seen.push(x); return window.seen.indexOf(x); }, panel);
+      for (const press of ['Tab', 'Shift+Tab']) { const been = []; for (let i = 0; i < 14; i++) { await p.keyboard.press(press); been.push(await at()); } equal(been.filter((x) => typeof x === 'string'), [], `${press} in ${name} stays there`); ok(been.some((x, i) => been.indexOf(x) < i), `${press} in ${name} comes round`); }
+      for (let i = 0; i < 3 && await p.locator(panel).isVisible(); i++) await p.keyboard.press('Escape'); ok(await p.locator(panel).isHidden(), `Esc closes ${name}`); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    }
+  }),
   () => check('a note to self and a footnote stand beside the line, and are written in the text', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'before light'); await p.click('.read-foot button:has-text("Note")'); await p.keyboard.type('what time was it?'); await p.keyboard.press('Enter'); await put(p, 'Nobody spoke'); await p.keyboard.press('Control+Alt+f'); await p.keyboard.type('They were tired.'); await p.keyboard.press('Enter');
     await within(() => a.files()['01'] === 'The lorries came down before light<!-- what time was it? -->.\n\nNobody spoke[^1].\n\n[^1]: They were tired.', 'the file'); equal(await p.evaluate(() => [...document.querySelectorAll('.writing-page .margin.right > *')].map((x) => x.textContent.trim())), ['what time was it?', '1 They were tired.'], 'beside it');
