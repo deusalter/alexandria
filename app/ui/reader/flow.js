@@ -205,7 +205,7 @@ export function makeFlow(scroller, o) {
       apply();
       if (!type.turned && P === active) { scroller.scrollTop = P.page.offsetTop; know(); }
     } else {
-      stay(apply);
+      stay(apply); if (mirrored && type.turned && P === active) know();   // a page caught in its slide has arrived
     }
   }
   function fillNotes(P) {
