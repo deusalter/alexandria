@@ -40,7 +40,6 @@ import { loadArchive } from '../archive.mjs';
 import {
   buildMcpCommands,
   getExternalMcpStatus,
-  setExternalMcpConfig,
   changeExternalLimits,
   connectExternalAgent,
   disconnectExternalAgent,
@@ -107,10 +106,12 @@ export const routes = [
         disconnected = offRes.disconnected;
         warnings = offRes.warnings;
         if (body.scope !== undefined || body.projects !== undefined) {
-          await setExternalMcpConfig(archiveDir, {
+          // Off comes first and never fails for a folder. The limits hold also for one whose CLI did not let go.
+          const { warnings: more } = await changeExternalLimits(archiveDir, {
             ...(body.scope !== undefined ? { scope: body.scope } : {}),
             ...(body.projects !== undefined ? { projects: body.projects } : {}),
-          });
+          }, { validateProjects: false });
+          warnings = [...warnings, ...more];
         }
       } else {
         ({ warnings } = await changeExternalLimits(archiveDir, {
@@ -131,11 +132,11 @@ export const routes = [
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
-      await connectExternalAgent(archiveDir, body.agent, {
+      const { warnings } = await connectExternalAgent(archiveDir, body.agent, {
         ...(body.scope !== undefined ? { scope: body.scope } : {}),
         ...(body.projects !== undefined ? { projects: body.projects } : {}),
       });
-      sendJson(res, 200, await getExternalMcpStatus(archiveDir));
+      sendJson(res, 200, { ...(await getExternalMcpStatus(archiveDir)), warnings });
     },
   },
   {
@@ -245,8 +246,8 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/conversations/:id/stop',
-    async handler(_req, res, { params, sendJson }) {
-      const result = stopConversation(params.id);
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = stopConversation(archiveDir, params.id);
       sendJson(res, 200, result);
     },
   },
