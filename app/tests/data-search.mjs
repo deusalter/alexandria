@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { parseSearchQuery, searchArchive } from '../server/search.mjs';
+import { inTurn } from '../server/turns.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import {
   createAnnotation,
@@ -62,6 +63,16 @@ async function run() {
       assert.equal(pCurly.phrases[0].text, 'white whale');
       assert.equal(pCurly.terms[0].word, 'naiv');
       assert.equal(pCurly.terms[0].prefix, true);
+    });
+
+    await check('searches take turns, and what nobody waits for any more is not looked up', async () => {
+      const done = [], ask = (name, res = {}, ms = 20) => inTurn(res, async () => { done.push(name); await new Promise((r) => setTimeout(r, ms)); return name; });
+      const gone = { destroyed: false }, all = [ask('a'), ask('b', gone), ask('c'), ask('d').then((x) => x)];
+      gone.destroyed = true; // the next letter was typed
+      assert.deepEqual(await Promise.all(all), ['a', undefined, 'c', 'd']);
+      assert.deepEqual(done, ['a', 'c', 'd']);
+      await assert.rejects(inTurn({}, async () => { throw new Error('no'); }), /no/);
+      assert.equal(await ask('after a failure'), 'after a failure');
     });
 
     // 2. Build a multi-kind archive (books, notes, manuscripts, memories, linked notes, agent memory, summons)
@@ -248,6 +259,29 @@ async function run() {
           assert.ok(streak <= 2, `Found ${streak} consecutive hits from ${w} while other books remained`);
         }
       }
+    });
+
+    await check('words that stand together as they were typed come first, and show their own passage', async () => {
+      const sea = 'the sea of the south and the great calm of the evening, ';
+      await writeBook('w-shroud', 'Of the Sea', 'Nobody', [
+        { id: 't-shroud-1', title: 'The Great Sea', blocks: ['A shroud was sewn.', 'The great sea, the great sea.'] },
+        { id: 't-shroud-2', title: 'The Sea', blocks: [sea.repeat(12), 'A shroud of linen, great and white.', sea.repeat(12)] },
+        { id: 't-shroud-3', title: 'Last', blocks: [sea.repeat(8), 'It closed; and the great shroud of the sea rolled on.', 'The sea, the great sea.', sea.repeat(8)] },
+        { id: 't-shroud-4', title: 'Notes', blocks: ['A shroud, great as the sea.', sea.repeat(8)], footnotes: [{ id: 'fn-1', paragraphs: ['Compare the great shroud of the seafarers.'] }] },
+      ]);
+      const ask = async (q, more = '') => (await authFetch(`${base}/api/search?kind=passage&q=${encodeURIComponent(q)}${more}`)).json();
+      const said = (h) => h.snippet.filter(([, is]) => is).map(([t]) => t);
+      // As it is typed, as Search sends it with every finished word in quotes, and while the last word is still growing.
+      for (const q of ['great shroud of the sea', '"great" "shroud" "of" "the" sea', 'Great shroud, of the se']) {
+        const { hits, total } = await ask(q);
+        assert.equal(total, 4, q);
+        assert.deepEqual(hits.slice(0, 2).map((h) => h.block).sort(), ['fn-1', 't-shroud-3:2'], `${q}: the two that say it, a footnote too`);
+        const three = hits.find((h) => h.textId === 't-shroud-3');
+        assert.ok(said(three).some((t) => /great shroud of the sea/.test(t)), `${q}: ${JSON.stringify(three.snippet)}`);
+      }
+      assert.deepEqual((await ask('great shroud of the sea', '&limit=2&offset=2')).hits.map((h) => h.textId), (await ask('great shroud of the sea')).hits.slice(2).map((h) => h.textId), 'the pages follow each other');
+      assert.equal((await ask('great shroud of the sea')).hits.find((h) => h.textId === 't-shroud-2').block, 't-shroud-2:1', 'else the paragraph with most of the words');
+      assert.deepEqual((await ask('"shroud of the sea" great')).hits.map((h) => h.textId), ['t-shroud-3'], 'words in quotes keep their meaning');
     });
 
     // 6. Filters: kind, workId, author (accent-insensitive), offset pagination, and empty/hostile queries
