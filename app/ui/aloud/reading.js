@@ -39,7 +39,7 @@ export function makeReading(o) {
   // The page goes with the voice, unless you have gone somewhere else on it yourself.
   async function draw(put) {
     const now = here(); if (dead || !now?.on || !now.place || !now.sentence) return dark(); const is = page.show(now);
-    if (is?.seen && performance.now() - stirred > 500) moved = false; if (is?.said && !is.yours && !moved) light(is, JSON.stringify([now.place, now.sentence.start])); else { dark(); if (is?.yours && is.word) marks?.['aloud-word'].add(is.word); }   // while you write the page keeps its ink, and only the word shows where the voice is
+    if (is?.seen && performance.now() - stirred > 500) moved = false; if (is?.said && !is.yours && (!moved || is.seen)) light(is, JSON.stringify([now.place, now.sentence.start])); else { dark(); if (is?.yours && is.word) marks?.['aloud-word'].add(is.word); }   // while you write the page keeps its ink, and only the word shows where the voice is
     if (is?.seen || !put || moved || bringing) return;
     bringing = true; try { await page.follow(now); } catch { /* the voice goes on; the page stays */ } finally { bringing = false; } draw(false);
   }
@@ -52,7 +52,7 @@ export function makeReading(o) {
   function pace(d) { const now = voice.wish().speed, to = d > 0 ? SPEEDS.find((x) => x > now + .01) : SPEEDS.findLast((x) => x < now - .01); if (to) voice.set({ speed: to }); o.say(`${to || now}×`); }
   const off = voice.hear((what) => { if (dead) return; if (what === 'state') dress(); if (what === 'wish' || lang !== spoken()) { lang = spoken(); o.onVoice?.(); } if (['word', 'sentence', 'state'].includes(what)) draw(what !== 'state'); });
   function press() { free(); if (here()?.on) voice.pause(); else page.begin(); }
-  const gone = (e) => { if (!near.parentElement.contains(e.target) && !e.target.closest?.('.type-line') && !(e.type === 'keydown' && (e.altKey || /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key)))) { moved = true; stirred = performance.now(); } }, KINDS = ['wheel', 'pointerdown', 'keydown'];
+  const gone = (e) => { if (!near.parentElement.contains(e.target) && !e.target.closest?.('.type-line') && !(e.type === 'keydown' && (e.altKey || /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key)))) { moved = true; if (e.type === 'wheel') stirred = performance.now(); } }, KINDS = ['wheel', 'pointerdown', 'keydown'];
   const rolls = () => { if (moved && !bringing) stirred = performance.now(); };   // on your way, the words are still in sight for a while: that is not coming back to them
   for (const k of KINDS) root.addEventListener(k, gone, { capture: true, passive: true }); root.addEventListener('scroll', rolls, { capture: true, passive: true });
   voice.mouth = o.say;
