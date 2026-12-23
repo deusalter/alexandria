@@ -45,6 +45,7 @@ export function openMenu(button, items, { within = document.body, label = button
   });
   // Something else took the focus (Search, by its key): the menu does not stay on top of it.
   el.addEventListener('focusout', e => { if (open?.el === el && e.relatedTarget && e.relatedTarget !== button && !el.contains(e.relatedTarget)) closeMenu(false); });
+  el.addEventListener('pointermove', e => e.target.closest('button')?.focus({ preventScroll: true })); // one row lit, by hand or by key
   el.addEventListener('mousedown', e => { if (!e.target.closest('button')) e.preventDefault(); }); // its edge, a line or its scroll bar: the focus stays in the row
   within.append(el);
   button.setAttribute('aria-haspopup', 'menu');
