@@ -253,7 +253,7 @@ function looksLikeKindleClippingsText(text) {
   if (!text || !text.includes('==========')) return false;
   const lines = text.split(/\r?\n/).map((l) => stripBom(l).trim());
   const own = lines.slice(lines.findIndex((l) => l && !/^={8,}$/.test(l)));
-  const [title, meta] = own.filter((l) => l); // the two stand together, with no line drawn between them
+  const [title, meta] = own; // the two stand together, with nothing between them
   const isMeta = (l) => /^[-–—]\s*.*\|/.test(l || '') && /\d/.test(l);
   return Boolean(title) && !isMeta(title) && isMeta(meta);
 }
@@ -1852,7 +1852,10 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
 }
 
 /** The names of the books in Apple Books, by what a mark calls them, as far as they were ever brought in. */
-const appleNames = (archiveDir) => readJsonIfExists(safeResolve(archiveDir, APPLE_NAMES_REL), {}).catch(() => ({}));
+const appleNames = async (archiveDir) => {
+  const names = await readJsonIfExists(safeResolve(archiveDir, APPLE_NAMES_REL), {}).catch(() => null);
+  return names && typeof names === 'object' && !Array.isArray(names) ? names : {};
+};
 
 /**
  * Apple Books keeps the names of its books in a file of their own. Marks that wait get them, and are looked for again;
