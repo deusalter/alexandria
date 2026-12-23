@@ -2,7 +2,7 @@
 // larger still, and follows the hand. What brought it takes it back: Escape, a press beside it, or Close.
 import { h } from './set.js';
 
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), AIR = 28, LOOK = ['filter', 'mix-blend-mode'];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), AIR = 28;
 /** The picture at this place on the page, when there is more of it to see than the page shows (set.js says which). */
 export const plateAt = (el) => el?.closest?.('.plate img[role=button]') || null;
 
@@ -32,8 +32,8 @@ export function makePlate(o) {
 
   let from = null;
   function show(img) {
-    if (!img || own) return; own = img; from = document.activeElement; const mine = ++turn, kin = img.closest('.plate'), said = kin?.querySelector('figcaption')?.textContent || '', look = getComputedStyle(img);
-    pic.src = img.currentSrc || img.src; pic.alt = img.alt; for (const p of LOOK) pic.style.setProperty(p, look.getPropertyValue(p)); el.setAttribute('aria-label', img.alt || said || 'Picture'); name.textContent = said; name.lang = img.closest('[lang]')?.lang || '';
+    if (!img || own) return; own = img; from = document.activeElement; const mine = ++turn, kin = img.closest('.plate'), said = kin?.querySelector('figcaption')?.textContent || '';
+    pic.src = img.currentSrc || img.src; pic.alt = img.alt; el.setAttribute('aria-label', img.alt || said || 'Picture'); name.textContent = said; name.lang = img.closest('[lang]')?.lang || '';
     el.hidden = false; k = 1; measure(); const r = home(); if (r) { pic.classList.add('still'); fly(r); } void el.offsetWidth; if (mine !== turn) return;
     img.classList.add('lent'); el.classList.add('here'); put(); el.focus({ preventScroll: true });
   }

@@ -45,8 +45,8 @@ html[data-theme] .book[dir=rtl] .pn { right: auto; left: calc(100% + 14px); text
 .book .break.bare::after { content: var(--break, "⁂"); font-family: var(--f-text); font-size: 1.05em; line-height: 1; }
 .book .plate { text-indent: 0; margin: var(--line) 0; text-align: center; break-inside: avoid; }
 .book .plate img { max-width: 100%; max-height: 78vh; width: auto; height: auto; display: inline-block; vertical-align: top; }
-html[data-light=day] .book .plate img { mix-blend-mode: multiply; }
-html[data-light=night] .book .plate img { filter: brightness(.86); }
+html[data-light=day] :is(.book .plate img, .near-pic) { mix-blend-mode: multiply; }
+html[data-light=night] :is(.book .plate img, .near-pic) { filter: brightness(.86); } html[data-light=night] .near-plate.closer .near-pic { filter: brightness(.82); }   /* a light one that fills the window glares */
 .book figcaption, .book caption { font-size: var(--t-2); line-height: var(--l-3); font-style: italic; color: var(--ink-soft); margin-top: var(--s-2); text-align: center; text-wrap: balance; }
 /* One that is larger than the column comes nearer: alone, on the paper of the book. */
 .book .plate img[role=button] { cursor: zoom-in; } .book .plate img.lent { opacity: 0; }   /* still there for the keyboard, which goes back to it before it has landed */
@@ -58,7 +58,7 @@ html[data-light=night] .book .plate img { filter: brightness(.86); }
 .near-foot button { justify-self: start; font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ink); white-space: nowrap; } .near-foot button:last-child { justify-self: end; } .near-foot button:hover { background: var(--wash-1); }
 .near-name { margin: 0; padding: var(--s-2) 0; font-family: var(--f-text); font-style: italic; font-size: var(--t-2); line-height: var(--l-2); color: var(--ink-soft); text-align: center; text-wrap: balance; max-height: calc(var(--l-2) * 4 + var(--s-4)); overflow: auto; }
 .near-plate::before, .near-foot { opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); } .near-plate.here::before, .near-plate.here .near-foot { opacity: 1; }
-.near-pic { transition: transform var(--m-2, 240ms) var(--ease); } .near-pic.still { transition: none; }
+.near-pic { transition: transform var(--m-2, 240ms) var(--ease), filter var(--m-2, 240ms) var(--ease); } .near-pic.still { transition: none; }
 .book .table { margin: var(--line) 0; text-indent: 0; overflow-x: auto; break-inside: avoid; }
 .book table { border-collapse: collapse; margin: 0 auto; font-size: var(--t-2); line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; text-align: start; border-block: 1.5px solid var(--ink); }
 .book th { font-weight: 400; font-style: italic; border-bottom: 1px solid var(--rule); } .book th, .book td { padding: var(--s-1) var(--s-3); text-align: start; vertical-align: top; }
