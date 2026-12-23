@@ -615,6 +615,7 @@ body.graph-wide :is(#main, #hand) { top: 0; }
 .gfoot { position: absolute; left: var(--s-5); bottom: var(--s-4); z-index: 3; display: flex; align-items: center; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }
 .gfoot .mbt, .gfoot-find { height: calc(40 * var(--u)); }
 html[data-surface=graph]:has(.gfoot) body #toast { bottom: calc(40 * var(--u) + var(--s-4) + var(--s-3)); } /* above the foot, not on it */
+html[data-surface=graph]:has(.pictures) #toast { --clear: var(--s-3); } /* under who paints the next one, not on it */
 .gfoot .mbt { border: 0; font: var(--t-2)/1 var(--f-label); }
 .gfoot-find { width: calc(88 * var(--u)); border: 0; background: none; color: inherit; padding: 0 var(--s-3); font: var(--t-2)/1 var(--f-label); transition: width var(--m-2); }
 .gfoot-find::placeholder { color: inherit; opacity: 1; }
@@ -681,7 +682,7 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .mind .sh-title[data-long=very] { font-size: var(--t-4); line-height: var(--l-4); }
 input.sh-title { width: 100%; box-sizing: border-box; padding: 0; border: 0; background: none; box-shadow: 0 1px 0 var(--rule); }
 input.sh-title::placeholder { color: var(--ground-soft); opacity: 1; }
-input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; }
+input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
 .sh-title[hidden] { display: none; }
 .sh-blank .sh-foot { grid-template-areas: "title acts" "say acts"; }
 .sh-say { grid-area: say; margin-top: var(--s-2); justify-self: start; color: var(--ground-ink); }
