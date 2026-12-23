@@ -34,7 +34,9 @@ function plate(work) {
     const book = shelf.querySelector('[data-picture]') || shelf.querySelector('[role=option], .det-book'); if (!book) return;
     stage.style.transform = '';
     const b = book.dataset.picture == null ? book.getBoundingClientRect() : inkOf(book), s = stage.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight, k = Math.min(1.45, (W * .94) / b.width, (H * .9) / b.height), low = el.parentNode.matches('.mn-sheet');
-    const x = (W - b.width * k) / 2 - (b.left - s.left) * k, y = (low ? H * .97 - b.height * k : H * .05) - (b.top - s.top) * k;
+    // It stands on the foot of the page. What is much lower than the page would leave a hole above it: that stands level with the first words.
+    const words = low && b.height * k < H * .45 && el.parentNode.querySelector('.mn-lead .mn-words'), head = words ? words.getBoundingClientRect().top - el.getBoundingClientRect().top : low ? H * .97 - b.height * k : H * .05;
+    const x = (W - b.width * k) / 2 - (b.left - s.left) * k, y = head - (b.top - s.top) * k;
     stage.style.transform = `translate(${x}px, ${y}px) scale(${k})`; el.classList.add('is-set');
   };
   return el;
