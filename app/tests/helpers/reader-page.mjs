@@ -318,6 +318,13 @@ await t.together(half([
   () => check('copying gives the words of the book, whole', async () => {
     const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
   }),
+  () => check('the sign of Legenda stands beside the head of a chapter, also when that has a name and no number', async () => {
+    for (const [to, numbered] of [[M + '42', true], ['#reader/t-phaedrus-1', false]]) {
+      const p = await t.page(to); await p.evaluate(() => AX.userSetTheme('legenda')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'legenda' && document.querySelector('.lg-art-mark')); await p.evaluate(() => document.fonts.ready); await settle(p);
+      const [chap, off, gap] = await p.evaluate(() => { const c = AX.state.page.col, r = (e) => e.getBoundingClientRect(), chap = c.querySelector('.chap'), head = r(chap || c.querySelector('.text-title')), foot = r(c.querySelector('.text-title')), s = r(AX.state.page.furniture.querySelector('.lg-art-mark')), mid = s.top + s.height / 2; return [!!chap, mid < head.top ? mid - head.top : Math.max(0, mid - foot.bottom), head.left - s.right]; });
+      equal([chap, off], [numbered, 0], to + ': beside its head'); ok(gap > 0 && gap < 40, to + ': ' + gap + ' px before it'); await p.close();
+    }
+  }),
 ]));
 // What comes now is asked for one after the other, and by the second half alone.
 if (second) {

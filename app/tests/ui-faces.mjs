@@ -43,5 +43,13 @@ await Promise.all([
       ok(at(WORDS.ja).face.indexOf('the ja') < at(WORDS.ja).face.indexOf('the zh') && at(WORDS.zh).face.indexOf('the zh') < at(WORDS.zh).face.indexOf('the ja'), theme + ': whose shapes come first'); await p.close();
     }
   }),
+  () => check('what stands under the folders of Notes goes on one line in the letters of every theme', async () => {
+    const a = await t.archive(null), p = await open(a, '#human-memory', '.nc-foot'), broken = await p.evaluate(async () => {
+      const { wear, themeOrder } = await import('/ui/js/themes.js'), out = [], all = () => [...document.querySelectorAll('.nc-foot > *')].map((e) => e.getBoundingClientRect());
+      for (const theme of themeOrder) { wear(theme, 'day'); all(); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const b = all(); if (b.length < 3 || b.some((x) => Math.abs(x.top - b[0].top) > 2)) out.push(theme + ' ' + b.map((x) => Math.round(x.top))); }
+      return out;
+    });
+    equal(broken, [], 'on more than one line');
+  }),
 ].map((f) => f()));
 await t.finish();
