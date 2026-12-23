@@ -66,7 +66,7 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 **Find and replace** (`Ctrl F`, `Ctrl H`) runs through the whole manuscript, shows each change in its line before it is made, and is undone in one step.
 
-**Targets** are off until set: for the book, for a day. They show in the foot as a number and in the line of the book, and never congratulate.
+**Targets** are off until set, under the title in Contents: a length for the book, a day to have it by, words for a day. In the foot one number shows how much of today is there, as in *612 of 740 today*; a length by a day gives each day its share, and the share stands still while you write. Nothing congratulates, and a day gone by says nothing. An agent may set a target when you ask it to (`draft.aim`): it lies over your own, signed, and *Step back* gives you yours again.
 
 **Versions.** One is kept each time you sit down to write, and whenever you name one. *Versions* shows the list by day; choosing one sets it beside the present text with what changed marked in both. *Bring back* works for a chapter or the whole, and keeps what was there first.
 
