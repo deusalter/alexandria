@@ -94,10 +94,17 @@ try {
 
   await check('a mark that came back by Undo, or by writing its old words again, is kept', async () => {
     const [a, b] = await two('undo');
+    const twice = await mark(a, 'out again');
     const back = await mark(a, 'back');
+    const line = (await read(a, MARKS)).split('\n').at(-2);
     const { trash } = await deleteAnnotation(a, back.id);
-    const first = await restoreAnnotation(a, back.id, { trash });
-    assert.equal(first.annotation.note, 'back');
+    await fs.copyFile(abs(a, MARKS), abs(b, MARKS)); // the other computer has heard of the removal
+    await restoreAnnotation(a, back.id, { trash });
+    assert.equal((await read(a, MARKS)).split('\n').at(-2), line, 'It is the very line it was');
+    const out = await deleteAnnotation(a, twice.id);
+    await restoreAnnotation(a, twice.id, { trash: out.trash });
+    await new Promise((r) => setTimeout(r, 5));
+    await deleteAnnotation(a, twice.id);
     const again = await mark(a, 'again');
     await updateAnnotation(a, again.id, { note: 'something else' });
     await updateAnnotation(a, again.id, { note: 'again' });

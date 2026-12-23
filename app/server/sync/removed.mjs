@@ -3,7 +3,8 @@
 // still stands in the other copy looks like a new one. The archive's trash knows better, and it is synced as well.
 //
 // A line only stays away when it is, letter for letter, the one that was taken out, and stands in one of the two copies.
-// Changed since, or brought back since, it is kept: rather a line too many than one too few.
+// Changed since, or brought back since, it is kept: rather a line too many than one too few. What is brought back is
+// noted beside the removals, so that the line itself can come back as it was.
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { atomicWriteFile, safeResolve, slugify } from '../fs-atomic.mjs';
@@ -19,28 +20,42 @@ export const removedMarkName = (workId, id = null) => ({
   end: `${id === null ? '' : slugify(id, 'note').slice(0, 32)}__removed.jsonl`,
 });
 
-/** Say it before lines are put back from an earlier day or a backup: what was taken out until now may stand there again. */
-export async function bringingBack(archiveDir) {
+/**
+ * Say it before lines are put back: what was taken out until now may stand there again. With `line` this is said of that
+ * line only (Undo), else of all (an earlier day, a backup). Gives the file that says it, for when nothing came of it.
+ */
+export async function bringingBack(archiveDir, line = null) {
   const now = new Date().toISOString();
-  const name = `${stampOf(now)}-${crypto.randomBytes(4).toString('hex')}-brought-back.json`;
-  await atomicWriteFile(safeResolve(archiveDir, '.trash', name), `${JSON.stringify({ at: now })}\n`, 'utf8');
+  const file = safeResolve(archiveDir, '.trash', `${stampOf(now)}-${crypto.randomBytes(4).toString('hex')}-brought-back.json`);
+  await atomicWriteFile(file, `${JSON.stringify({ at: now, ...(line ? { line: linePrint(line) } : {}) })}\n`, 'utf8');
+  return file;
 }
 
-/** The prints of the lines you took out of this file, since anything was last brought back. */
+/** The prints of the lines you took out of this file and did not bring back since. */
 export async function removedFrom(archiveDir, relPath) {
   const parts = String(relPath).split('/');
   const trash = safeResolve(archiveDir, '.trash');
   const trashed = await names(trash);
-  const since = trashed.map((name) => BROUGHT_BACK.exec(name)?.[1]).filter(Boolean).sort().at(-1) || '';
+  const back = new Map(); // print of a line, or null for all of them -> when it was last brought back
+  for (const name of trashed) {
+    const stamp = BROUGHT_BACK.exec(name)?.[1];
+    if (!stamp) continue;
+    const said = await fs.readFile(safeResolve(trash, name), 'utf8').then(JSON.parse).catch(() => null);
+    const line = typeof said?.line === 'string' ? said.line : null;
+    if (stamp > (back.get(line) || '')) back.set(line, stamp);
+  }
   const prints = new Set();
+  const add = (print, stamp) => {
+    if (stamp > (back.get(null) || '') && stamp > (back.get(print) || '')) prints.add(print);
+  };
 
   if (parts.length === 2 && parts[0] === 'notes') {
     const { start, end } = removedMarkName(parts[1].replace(/\.jsonl$/i, ''));
     for (const name of trashed) {
       const [, stamp, rest] = /^(\d{8}T\d{9}Z)-[a-f0-9]+-(.+)$/.exec(name) || [];
-      if (!stamp || stamp <= since || !rest.startsWith(start) || !rest.endsWith(end)) continue;
+      if (!stamp || !rest.startsWith(start) || !rest.endsWith(end)) continue;
       const line = await fs.readFile(safeResolve(trash, name), 'utf8').then(JSON.parse).catch(() => null);
-      if (line) prints.add(linePrint(line));
+      if (line) add(linePrint(line), stamp);
     }
     return prints;
   }
@@ -51,7 +66,7 @@ export async function removedFrom(archiveDir, relPath) {
   for (const name of await names(dir)) {
     if (!name.endsWith('.json') || (agent && !name.includes(`-${agent}-`))) continue;
     const it = await fs.readFile(safeResolve(dir, name), 'utf8').then(JSON.parse).catch(() => null);
-    if (typeof it?.was === 'string' && stampOf(it.deletedAt) > since) prints.add(it.was);
+    if (typeof it?.was === 'string') add(it.was, stampOf(it.deletedAt));
   }
   return prints;
 }

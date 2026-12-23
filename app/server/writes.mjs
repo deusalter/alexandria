@@ -20,7 +20,7 @@ import {
 import { getActiveArchiveIndex } from './archive.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
-import { removedMarkName } from './sync/removed.mjs';
+import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
 import { takenEntryIds } from './memory/privacy.mjs';
 
@@ -643,8 +643,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
 
     const parsed = entry.obj;
     const existing = await findAnnotationFile(archiveDir, id);
-    const isBack = (cur) => JSON.stringify({ ...cur, uids: parsed.uids }) === JSON.stringify(parsed);
-    if (existing && isBack(existing.items[existing.index].obj)) {
+    if (existing && existing.items[existing.index].raw === entry.raw) {
       const existingWork = path.basename(existing.filePath, '.jsonl');
       const cur = existing.items[existing.index].obj;
       rememberRestore(id);
@@ -673,13 +672,14 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
       restoredObj = { ...parsed, id: freshId, uids: markUids(parsed) };
       restoredRaw = JSON.stringify(restoredObj);
     }
-    if (!existing) {
-      // It is not the line that was taken out any more: a sync with a computer that never had it leaves it here.
-      restoredObj = { ...parsed, uids: [...markUids(parsed), `back-${crypto.randomUUID()}`] };
-      restoredRaw = JSON.stringify(restoredObj);
-    }
     lines.push(restoredRaw);
-    await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+    const said = await bringingBack(archiveDir, restoredObj); // or a sync would take the line for one still removed
+    try {
+      await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+    } catch (writeErr) {
+      await safeUnlink(said);
+      throw writeErr;
+    }
     rememberRestore(restoredObj.id);
 
     return {
