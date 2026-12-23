@@ -391,14 +391,9 @@ function toRomanNumeral(num) {
 
 function toAlphaNumeral(num, upper = false) {
   if (!Number.isInteger(num) || num <= 0) return String(num);
-  let n = num;
-  let out = '';
-  while (n > 0) {
-    n -= 1;
-    out = String.fromCharCode((upper ? 65 : 97) + (n % 26)) + out;
-    n = Math.floor(n / 26);
-  }
-  return out;
+  // Word's OOXML lowerLetter/upperLetter repeats letters after 26: a..z, aa, bb, cc...
+  const ch = String.fromCharCode((upper ? 65 : 97) + ((num - 1) % 26));
+  return ch.repeat(Math.floor((num - 1) / 26) + 1);
 }
 
 function normalizeBulletGlyph(raw, ilvl = 0) {
@@ -435,12 +430,14 @@ function parseLvlElement(lvlEl) {
   const lvlText = lvlTextEl ? String(getXmlAttr(lvlTextEl, 'val') ?? '') : (numFmt.toLowerCase() === 'bullet' ? '\u2022' : `%${ilvl + 1}.`);
   const suffEl = findFirstChild(lvlEl, 'suff');
   const suff = suffEl ? String(getXmlAttr(suffEl, 'val') || 'tab').trim().toLowerCase() : 'tab';
+  const isLgl = readOoxmlToggle(lvlEl, 'islgl') === true;
   return {
     ilvl: Number.isFinite(ilvl) && ilvl >= 0 && ilvl <= 8 ? ilvl : 0,
     start: Number.isFinite(startRaw) ? startRaw : 1,
     numFmt,
     lvlText,
     suff,
+    isLgl,
   };
 }
 
@@ -491,28 +488,34 @@ function resolveListMarker(numId, rawIlvl, numbering, state) {
   if (!numId || numId === '0') return '';
   const ilvl = Number.isFinite(rawIlvl) && rawIlvl >= 0 && rawIlvl <= 8 ? rawIlvl : 0;
   const num = numbering?.nums?.get(numId);
-  if (!num) return '\u2022 ';
+  if (!num) return '';
 
+  const absKey = num.abstractNumId ? `abs:${num.abstractNumId}` : `num:${numId}`;
   const abs = numbering.abstractNums.get(num.abstractNumId);
   const getLvlSpec = (k) => {
     const ov = num.lvlOverrides.get(k);
-    const base = ov?.lvl || abs?.levels.get(k) || { ilvl: k, start: 1, numFmt: 'decimal', lvlText: `%${k + 1}.`, suff: 'tab' };
+    const base = ov?.lvl || abs?.levels.get(k) || { ilvl: k, start: 1, numFmt: 'decimal', lvlText: `%${k + 1}.`, suff: 'tab', isLgl: false };
     return {
       ...base,
       start: ov?.startOverride !== undefined ? ov.startOverride : base.start,
+      hasStartOverride: ov?.startOverride !== undefined,
     };
   };
 
   const spec = getLvlSpec(ilvl);
-  if (!state.has(numId)) state.set(numId, new Array(9).fill(undefined));
-  const counters = state.get(numId);
+  if (!state.counters.has(absKey)) state.counters.set(absKey, new Array(9).fill(undefined));
+  const counters = state.counters.get(absKey);
 
   for (let k = 0; k < ilvl; k++) {
     if (counters[k] === undefined) {
       counters[k] = getLvlSpec(k).start;
     }
   }
-  if (counters[ilvl] === undefined) {
+  const overrideKey = `${numId}:${ilvl}`;
+  if (spec.hasStartOverride && !state.appliedOverrides.has(overrideKey)) {
+    state.appliedOverrides.add(overrideKey);
+    counters[ilvl] = spec.start;
+  } else if (counters[ilvl] === undefined) {
     counters[ilvl] = spec.start;
   } else {
     counters[ilvl] += 1;
@@ -533,7 +536,8 @@ function resolveListMarker(numId, rawIlvl, numbering, state) {
     const k = parseInt(d, 10) - 1;
     const kSpec = getLvlSpec(k);
     const val = counters[k] !== undefined ? counters[k] : kSpec.start;
-    return formatNumberingValue(val, kSpec.numFmt, k, kSpec.lvlText);
+    const fmt = spec.isLgl && k < ilvl ? 'decimal' : kSpec.numFmt;
+    return formatNumberingValue(val, fmt, k, kSpec.lvlText);
   });
   const trimmed = rendered.trim();
   if (!trimmed) return '';
@@ -542,67 +546,75 @@ function resolveListMarker(numId, rawIlvl, numbering, state) {
 
 // ---------- OMML Equation Formatting (m:oMath / m:oMathPara) ----------
 
+const MATH_OP_RE = /[\s+\-*/=<>^_\u2212\u00B1\u2213\u00D7\u00B7\u22C5\u00F7\u2264\u2265\u2260\u2248\u2261\u2190-\u21FF,;]/;
+const MATH_SCRIPT_OP_RE = /[\s+\-*/=<>^_\u2212\u00B1\u2213\u00D7\u00B7\u22C5\u00F7\u2264\u2265\u2260\u2248\u2261\u2190-\u21FF,;]/;
+
 function wrapMathPart(s, forBase = false) {
   const t = String(s || '').trim();
   if (!t) return '';
   if (t.length <= 1) return t;
   if (/^\([^()]+\)$/.test(t)) return t;
-  if (forBase) {
-    return /[\s+\-*/=^_]/.test(t) ? `(${t})` : t;
-  }
-  return /[\s+\-*/=]/.test(t) ? `(${t})` : t;
+  return (forBase ? MATH_OP_RE : MATH_SCRIPT_OP_RE).test(t) ? `(${t})` : t;
 }
 
-function formatOmmlNode(node) {
-  if (!node) return '';
+function formatOmmlNode(node, depth = 0) {
+  if (!node || depth > 64) return '';
   if (node.type === 'text') return '';
   if (!isEl(node)) return '';
   const tag = localTag(node);
   if (tag.endsWith('pr') || tag === 'rpr' || tag === 'ctrlpr') return '';
+  const fmt = (n) => formatOmmlNode(n, depth + 1);
 
   if (tag === 't') return textContentRaw(node);
   if (tag === 'r') {
-    return (node.children || []).map(formatOmmlNode).join('');
+    return (node.children || []).map(fmt).join('');
   }
   if (tag === 'omathpara') {
-    const eqs = childElements(node, 'omath').map(formatOmmlNode).filter(Boolean);
+    const eqs = childElements(node, 'omath').map(fmt).filter(Boolean);
     if (eqs.length) return eqs.join('; ');
-    return (node.children || []).map(formatOmmlNode).join('');
+    return (node.children || []).map(fmt).join('');
+  }
+  if (tag === 'eqarr') {
+    const rows = childElements(node, 'e').map((e) => fmt(e).trim()).filter(Boolean);
+    return rows.join('; ');
   }
   if (tag === 'f') {
-    const num = formatOmmlNode(findFirstChild(node, 'num')).trim();
-    const den = formatOmmlNode(findFirstChild(node, 'den')).trim();
+    const num = fmt(findFirstChild(node, 'num')).trim();
+    const den = fmt(findFirstChild(node, 'den')).trim();
     if (!num && !den) return '';
     return `${wrapMathPart(num)}/${wrapMathPart(den)}`;
   }
   if (tag === 'ssup') {
-    const e = formatOmmlNode(findFirstChild(node, 'e')).trim();
-    const sup = formatOmmlNode(findFirstChild(node, 'sup')).trim();
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const sup = fmt(findFirstChild(node, 'sup')).trim();
     return sup ? `${wrapMathPart(e, true)}^${wrapMathPart(sup)}` : e;
   }
   if (tag === 'ssub') {
-    const e = formatOmmlNode(findFirstChild(node, 'e')).trim();
-    const sub = formatOmmlNode(findFirstChild(node, 'sub')).trim();
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const sub = fmt(findFirstChild(node, 'sub')).trim();
     return sub ? `${wrapMathPart(e, true)}_${wrapMathPart(sub)}` : e;
   }
   if (tag === 'ssubsup') {
-    const e = formatOmmlNode(findFirstChild(node, 'e')).trim();
-    const sub = formatOmmlNode(findFirstChild(node, 'sub')).trim();
-    const sup = formatOmmlNode(findFirstChild(node, 'sup')).trim();
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const sub = fmt(findFirstChild(node, 'sub')).trim();
+    const sup = fmt(findFirstChild(node, 'sup')).trim();
     return `${wrapMathPart(e, true)}${sub ? `_${wrapMathPart(sub)}` : ''}${sup ? `^${wrapMathPart(sup)}` : ''}`;
   }
   if (tag === 'rad') {
-    const deg = formatOmmlNode(findFirstChild(node, 'deg')).trim();
-    const e = formatOmmlNode(findFirstChild(node, 'e')).trim();
-    return deg ? `${wrapMathPart(deg)}\u221A(${e})` : `\u221A(${e})`;
+    const deg = fmt(findFirstChild(node, 'deg')).trim();
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    if (!deg || deg === '2') return `\u221A(${e})`;
+    if (deg === '3') return `\u221B(${e})`;
+    if (deg === '4') return `\u221C(${e})`;
+    return `root(${deg}, ${e})`;
   }
   if (tag === 'nary') {
     const naryPr = findFirstChild(node, 'narypr');
     const chrEl = naryPr ? findFirstChild(naryPr, 'chr') : null;
     const chr = (chrEl && getXmlAttr(chrEl, 'val')) || '\u222B';
-    const sub = formatOmmlNode(findFirstChild(node, 'sub')).trim();
-    const sup = formatOmmlNode(findFirstChild(node, 'sup')).trim();
-    const e = formatOmmlNode(findFirstChild(node, 'e')).trim();
+    const sub = fmt(findFirstChild(node, 'sub')).trim();
+    const sup = fmt(findFirstChild(node, 'sup')).trim();
+    const e = fmt(findFirstChild(node, 'e')).trim();
     return `${chr}${sub ? `_${wrapMathPart(sub)}` : ''}${sup ? `^${wrapMathPart(sup)}` : ''}${e ? ` ${e}` : ''}`;
   }
   if (tag === 'd') {
@@ -613,32 +625,32 @@ function formatOmmlNode(node) {
     const beg = begEl ? (getXmlAttr(begEl, 'val') ?? '(') : '(';
     const end = endEl ? (getXmlAttr(endEl, 'val') ?? ')') : ')';
     const sep = sepEl ? (getXmlAttr(sepEl, 'val') ?? '|') : '|';
-    const parts = childElements(node, 'e').map((e) => formatOmmlNode(e).trim());
+    const parts = childElements(node, 'e').map((e) => fmt(e).trim());
     return `${beg}${parts.join(sep)}${end}`;
   }
   if (tag === 'func') {
-    const fn = formatOmmlNode(findFirstChild(node, 'fname')).trim();
-    const arg = formatOmmlNode(findFirstChild(node, 'e')).trim();
+    const fn = fmt(findFirstChild(node, 'fname')).trim();
+    const arg = fmt(findFirstChild(node, 'e')).trim();
     if (!fn) return arg;
     return arg ? (arg.startsWith('(') ? `${fn}${arg}` : `${fn}(${arg})`) : fn;
   }
   if (tag === 'limlow') {
-    const e = formatOmmlNode(findFirstChild(node, 'e')).trim();
-    const lim = formatOmmlNode(findFirstChild(node, 'lim')).trim();
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const lim = fmt(findFirstChild(node, 'lim')).trim();
     return lim ? `${e}_${wrapMathPart(lim)}` : e;
   }
   if (tag === 'limupp') {
-    const e = formatOmmlNode(findFirstChild(node, 'e')).trim();
-    const lim = formatOmmlNode(findFirstChild(node, 'lim')).trim();
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const lim = fmt(findFirstChild(node, 'lim')).trim();
     return lim ? `${e}^${wrapMathPart(lim)}` : e;
   }
   if (tag === 'm') {
     const rows = childElements(node, 'mr').map((mr) =>
-      childElements(mr, 'e').map((e) => formatOmmlNode(e).trim()).join(', ')
+      childElements(mr, 'e').map((e) => fmt(e).trim()).join(', ')
     );
     return `[${rows.join('; ')}]`;
   }
-  return (node.children || []).map(formatOmmlNode).join('');
+  return (node.children || []).map(fmt).join('');
 }
 
 // ---------- Rich Run Segment Normalization (Exact UTF-16 Offsets) ----------
@@ -1006,9 +1018,9 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   }
   walkInlineChildren(pNode);
 
-  // Detect verse-like line breaks if >= 2 manual line breaks with short lines
+  // Detect verse-like line breaks if >= 2 manual line breaks with short lines (never reclassify list items as verse)
   let isVerse = false;
-  if (brCount >= 2 && role === 'body') {
+  if (brCount >= 2 && role === 'body' && !isListItem) {
     const preview = normalizeDocxSegments(segments, { preserveBreaks: true });
     const lines = preview.text.split('\n').map((l) => l.trim()).filter(Boolean);
     if (lines.length >= 3) {
@@ -1019,9 +1031,11 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   }
 
   const normalized = normalizeDocxSegments(segments, { preserveBreaks: isVerse });
-  if (isListItem && normalized.text && numbering && numState && !isVerse) {
+  if (isListItem && numbering && numState) {
+    // Always advance the list counter even for empty numbered paragraphs (matching Word),
+    // and always prepend the marker to non-empty items (even if text starts with "2.5" or "A.").
     const marker = resolveListMarker(numId, ilvl, numbering, numState);
-    if (marker && !normalized.text.startsWith(marker.trim())) {
+    if (marker && normalized.text) {
       const shift = marker.length;
       normalized.text = marker + normalized.text;
       normalized.em = normalized.em.map(([s, e]) => [s + shift, e + shift]);
@@ -1155,7 +1169,7 @@ function extractDocxTable(tblNode, { styles, rels, resolveRelImage, allNotes, nu
             const content = findFirstChild(ch, 'sdtcontent');
             if (content) walkCellContainer(content);
           } else if (tag === 'tbl') {
-            const nested = extractDocxTable(ch, { styles, rels, resolveRelImage, allNotes });
+            const nested = extractDocxTable(ch, { styles, rels, resolveRelImage, allNotes, numbering, numState });
             if (nested && nested.table && (nested.table.text || (nested.table.resolvedRefSpecs && nested.table.resolvedRefSpecs.length > 0))) {
               if (cellParts.length > 0) cellLen += 1;
               const rawNested = nested.table.text || '';
@@ -1277,7 +1291,7 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
   const core = parseCoreMetadata(zip);
   const styles = parseStyles(zip);
   const numbering = parseNumbering(zip);
-  const numState = new Map();
+  const numState = { counters: new Map(), appliedOverrides: new Set() };
   const rels = parseRels(zip, 'word/_rels/document.xml.rels', 'word');
   const footnotesMap = parseNotesXml(zip, 'word/footnotes.xml', 'fn', styles);
   const endnotesMap = parseNotesXml(zip, 'word/endnotes.xml', 'en', styles);

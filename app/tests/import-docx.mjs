@@ -179,6 +179,68 @@ try {
     assert.ok(allText.includes('/2a'), `Missing fraction slash /2a: ${allText}`);
     assert.ok(allText.includes('\u2211_(i=1)^n a_i^2'), `Missing formatted summation ∑_(i=1)^n a_i^2: ${allText}`);
   });
+
+  await check('keeps markers on numeric/letter text, handles soft breaks/empty items/nested tables/shared abstractNum, and brackets Unicode math operators & cube roots', async () => {
+    const numberingXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:abstractNum w:abstractNumId="0">
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+  </w:abstractNum>
+  <w:abstractNum w:abstractNumId="1">
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="upperRoman"/><w:lvlText w:val="%1."/></w:lvl>
+    <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:isLgl/><w:lvlText w:val="%1.%2"/></w:lvl>
+  </w:abstractNum>
+  <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+  <w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num>
+  <w:num w:numId="3"><w:abstractNumId w:val="1"/></w:num>
+</w:numbering>`;
+
+    const body = `
+      <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Edge Cases</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Water</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>2.5 litres of milk</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Line a</w:t><w:br/><w:t>Line b</w:t><w:br/><w:t>Line c</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>
+      <w:tbl><w:tr><w:tc><w:tbl><w:tr><w:tc>
+        <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Nested cell item</w:t></w:r></w:p>
+      </w:tc></w:tr></w:tbl></w:tc></w:tr></w:tbl>
+      <w:p><w:r><w:t>Break paragraph</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Continues shared abstractNum</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>Article</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>Legal clause</w:t></w:r></w:p>
+      <w:p>
+        <m:oMath>
+          <m:f><m:num><m:r><m:t>a&#x2212;b</m:t></m:r></m:num><m:den><m:r><m:t>c</m:t></m:r></m:den></m:f>
+          <m:r><m:t>, </m:t></m:r>
+          <m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>n&#x2212;1</m:t></m:r></m:sup></m:sSup>
+          <m:r><m:t>, </m:t></m:r>
+          <m:f><m:num><m:r><m:t>a&#x00B1;b</m:t></m:r></m:num><m:den><m:r><m:t>c&#x00D7;d</m:t></m:r></m:den></m:f>
+          <m:r><m:t>, </m:t></m:r>
+          <m:rad><m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+          <m:r><m:t>, </m:t></m:r>
+          <m:rad><m:deg><m:r><m:t>5</m:t></m:r></m:deg><m:e><m:r><m:t>y</m:t></m:r></m:e></m:rad>
+        </m:oMath>
+      </w:p>
+    `;
+
+    const buf = makeDocxBuffer({ documentBodyXml: body, numberingXml });
+    const res = await importDocxBuffer(tmpDir, buf, 'edge-cases.docx');
+    const ch = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+    const allJson = JSON.stringify(ch.blocks);
+
+    assert.ok(allJson.includes('1. Water'), `Missing 1. Water: ${allJson}`);
+    assert.ok(allJson.includes('2. 2.5 litres of milk'), `Item starting with "2.5" lost marker: ${allJson}`);
+    assert.ok(allJson.includes('3. Line a Line b Line c'), `Soft-break list item lost marker: ${allJson}`);
+    // Item 4 was empty numbered paragraph -> nested table item must be 5., shared abstractNum numId 2 must be 6.
+    assert.ok(allJson.includes('5. Nested cell item'), `Nested table item after empty item wrong: ${allJson}`);
+    assert.ok(allJson.includes('6. Continues shared abstractNum'), `Second numId sharing abstractNum must continue at 6.: ${allJson}`);
+    assert.ok(allJson.includes('1.1 Legal clause'), `w:isLgl must format parent Roman as decimal 1.1: ${allJson}`);
+    assert.ok(allJson.includes('(a\u2212b)/c'), `Unicode minus fraction must bracket numerator: ${allJson}`);
+    assert.ok(allJson.includes('x^(n\u22121)'), `Unicode minus superscript must bracket exponent: ${allJson}`);
+    assert.ok(allJson.includes('(a\u00B1b)/(c\u00D7d)'), `Unicode ±/× fraction must bracket both: ${allJson}`);
+    assert.ok(allJson.includes('\u221B(x)'), `Cube root must render as ∛(x): ${allJson}`);
+    assert.ok(allJson.includes('root(5, y)'), `Higher root must render as root(5, y): ${allJson}`);
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
 }
