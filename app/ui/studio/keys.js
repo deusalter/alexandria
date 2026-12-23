@@ -25,9 +25,15 @@ function softBreak({ state: st, dispatch }) {
   const { here } = around(st, st.selection.main.from); if (here.e) return enter({ state: st, dispatch });
   dispatch(st.update(st.replaceSelection('\n' + (here.kind === 'q' ? '> ' : '')), { userEvent: 'input', scrollIntoView: true })); return true;
 }
+// A footnote's number, or the mark of a note to self, is chosen first and goes with the second press, with its words.
+function sign({ state: st, dispatch }, side) {
+  const { empty, head } = st.selection.main, l = st.doc.lineAt(head); if (!empty) return false;
+  const p = pieces(l.text, l.from).find((x) => (x.kind === 'ref' || (x.kind === 'note' && !x.text.startsWith('ax-'))) && x[side] === head); if (!p) return false;
+  dispatch(st.update({ selection: side === 'to' ? { anchor: p.from, head: p.to } : { anchor: p.to, head: p.from }, userEvent: 'select' })); return true;
+}
 // Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, or a footnote.
 function back({ state: st, dispatch }) {
-  const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, lead } = around(st, r.head), l = here.line;
+  if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, lead } = around(st, r.head), l = here.line;
   if (r.head > start(here) + lead) return false;
   if (lead) { dispatch(st.update({ changes: { from: l.from, to: l.from + lead }, userEvent: 'delete.backward', scrollIntoView: true })); return true; }
   if (!before || here.e || before.e) return true;
@@ -35,7 +41,7 @@ function back({ state: st, dispatch }) {
   dispatch(st.update({ changes: { from: before.kind === 'break' ? before.line.from : before.line.to, to: l.from }, userEvent: 'delete.backward', scrollIntoView: true })); return true;
 }
 function ahead({ state: st, dispatch }) {
-  const r = st.selection.main; if (!r.empty) return false; const l = st.doc.lineAt(r.head); if (r.head < l.to) return false;
+  if (sign({ state: st, dispatch }, 'from')) return true; const r = st.selection.main; if (!r.empty) return false; const l = st.doc.lineAt(r.head); if (r.head < l.to) return false;
   let n = l.number + 1, notes = false, next = null;
   for (; n <= st.doc.lines; n++) { const x = lines(st, st.doc.line(n).from, st.doc.line(n).from).at(-1); if (!x.hidden) { next = x; break; } notes ||= x.kind === 'def'; }
   if (!next || next.e || notes || around(st, r.head).here.e) return true;

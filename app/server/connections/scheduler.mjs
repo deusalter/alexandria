@@ -5,6 +5,7 @@
 // - Never runs while the reader is typing or active (within idleSeconds).
 // - Strictly honors perDay discovery target and daily agent-call ceiling.
 // - Single-flight (never overlaps runs) and stops cleanly on server close.
+// - Sleeps when there is nothing to do: off, no timer is set until the settings are saved or you write something.
 
 import path from 'node:path';
 import { todayIso } from '../fs-atomic.mjs';
@@ -15,6 +16,7 @@ import { lookForOne } from './finding.mjs';
 import { NOT_ASKED } from './index.mjs';
 
 const DEFAULT_POLL_MS = 60_000;
+const REST_MS = 15 * 60_000; // when no agent was asked: on battery, enough for today, or nothing left to compare. Asking about the battery starts a program on Windows
 const schedulersByArchive = new Map();
 
 export function createDiscoveryScheduler({
@@ -39,6 +41,7 @@ export function createDiscoveryScheduler({
     if (busy && activeAbort) {
       try { activeAbort.abort(); } catch {}
     }
+    if (running && !timer) next(pollIntervalMs); // it slept
     return lastActivityAt;
   }
 
@@ -157,19 +160,47 @@ export function createDiscoveryScheduler({
     }
   }
 
+  function next(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(() => { look().catch(() => {}); }, Math.max(1_000, ms));
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
+  /** One look, and when the next is due. None is when you turned discoveries off. */
+  async function look() {
+    const mine = timer;
+    let wait = REST_MS;
+    try {
+      const settings = await getDiscoverySettings(resolvedDir, { date: dateFn() });
+      if (settings.mode !== 'daily' || settings.asks) wait = null; // your yes, or another choice, wakes it
+      else {
+        const still = () => settings.idleSeconds * 1000 - (nowFn() - lastActivityAt); // how long until you have been
+        if (still() <= 0 && (await tick()).result?.attempts) wait = pollIntervalMs;
+        if (still() > 0) wait = still();
+      }
+    } finally {
+      if (timer === mine) { // else it was stopped, or the settings were saved meanwhile
+        timer = null;
+        if (wait !== null) next(wait);
+      }
+    }
+  }
+
   function start() {
     if (running) return;
     running = true;
-    timer = setInterval(() => {
-      tick().catch(() => {});
-    }, Math.max(1_000, pollIntervalMs));
-    if (typeof timer.unref === 'function') timer.unref();
+    next(pollIntervalMs);
+  }
+
+  /** The settings were saved: they may have woken it. */
+  function settingsChanged() {
+    if (running) next(pollIntervalMs);
   }
 
   function stop() {
     running = false;
     if (timer) {
-      clearInterval(timer);
+      clearTimeout(timer);
       timer = null;
     }
     if (activeAbort) {
@@ -185,6 +216,7 @@ export function createDiscoveryScheduler({
     abortActive,
     tick,
     recordActivity,
+    settingsChanged,
     getStatus,
     evaluateGate,
   };

@@ -167,10 +167,9 @@ export const routes = [
       } else if ('agent' in body && updated.asks) {
         abortActiveLooks(archiveDir, NOT_ASKED);
       }
-      if (updated.mode !== 'daily' || updated.asks) {
-        const sched = getDiscoveryScheduler(archiveDir);
-        if (sched && typeof sched.abortActive === 'function') sched.abortActive();
-      }
+      const sched = getDiscoveryScheduler(archiveDir);
+      if (updated.mode !== 'daily' || updated.asks) sched?.abortActive();
+      sched?.settingsChanged();
       if (updated.whileWriting.allowed !== true) abortActiveWhileWriting(archiveDir);
       else if (body.whileWriting?.allowed === true) forgetWhileWritingTrouble(archiveDir);
       const payload = await buildSettingsPayload(archiveDir);
