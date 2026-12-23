@@ -39,6 +39,7 @@ The date is the title, in the theme's own display face. No thing has a label: a 
 - What led yesterday does not lead today if something else is new.
 - The side the book stands on, which passage is high, and the order under the rule change with the day. Your sentence stands at the head of the page one time and breaks off at its foot the next.
 - Words that stood on yesterday's page do not lead. When you have neither read nor written since, and nothing was found, the shelf leads quietly: a book of yours open at words you once marked, or another book at its first page, each once in sixty days. When there is not even that, no page is made and the app opens where you stopped.
+- A place you stopped at stands on three mornings as you left it. Then it rests, so that a draft you have put aside does not look at you every day. It is back the morning after you have been there; `Enter` goes there as before.
 - A question is not asked twice, and a discovery that has led does not lead again.
 - During one day the page stays as it was made. Only the two places where you stopped move with you.
 

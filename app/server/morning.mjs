@@ -52,13 +52,16 @@ const theState = async (archiveDir) => (await getState(archiveDir)).state || {};
 /** Where you are in your draft and your book: when this changes, a page made earlier may be made again. */
 const stands = (state) => JSON.stringify([state['last.studio'] ?? null, state['last.reader'] ?? null, ...Object.keys(state).filter((k) => k.startsWith('place.')).sort().map((k) => [k, state[k]?.textId ?? state[k]?.n ?? null, state[k]?.block ?? null, state[k]?.at ?? null])]);
 
-/** Everything the page can be made of, as { kind, ref, title, text }: nothing you keep from agents is in it. */
-async function gather(archiveDir, archive, state, day) {
+/** Whether you stopped at a place mornings ago and have not been there since: the page has let it rest (ui/js/morning.js), and so does one made ahead. */
+const rests = (state, kind, ...keys) => state.morning?.page?.rests?.[kind] === JSON.stringify(keys.map((k) => state[k] ?? null));
+
+/** Everything the page can be made of, as { kind, ref, title, text }: nothing you keep from agents is in it. asked: you asked for the page, so what rests is there too. */
+async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   const privacy = await buildPrivacyChecker(archiveDir, archive), all = await loadAllDiscoveries(archiveDir);
   const open = (ref) => { const d = ref && all.find((x) => x.id === ref); return d ? (d.nodes || []).every((n) => open(n.ref)) : !!ref && !privacy.isExcluded({ ref }); };
   const items = [], kinds = [];
   const [msId, nn] = String(state['last.studio'] || '').split('/'), ms = (archive.manuscripts || []).find((m) => m.id === msId);
-  if (ms) {
+  if (ms && (asked || !rests(state, 'writing', 'last.studio', `place.${ms.id}`))) {
     const at0 = state[`place.${ms.id}`], kept = at0?.kind === 'part' ? null : at0, c = ms.chapters.find((x) => x.n === kept?.n) || ms.chapters.find((x) => x.n === Number(nn));
     const body = String(c?.rawText ?? (c?.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
     if (body) kinds.push('writing');
@@ -70,7 +73,7 @@ async function gather(archiveDir, archive, state, day) {
   }
   const last = String(state['last.reader'] || ''), inHand = (archive.texts || []).find((t) => t.id === last), work = archive.works.find((w) => w.id === (inHand?.workId || last));
   const place = work && state[`place.${work.id}`], text = work && ((archive.texts || []).find((t) => t.id === place?.textId) || inHand || archive.texts.find((t) => t.workId === work.id));
-  if (text) {
+  if (text && (asked || !rests(state, 'reading', 'last.reader', `place.${work.id}`))) {
     kinds.push('reading');
     const blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.findIndex((b) => b.id === place?.block));
     if (open(text.id) && open(work.id)) items.push({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, text: blocks.slice(Math.max(0, i - 4), i + 1).map((b) => `[${b.id}] ${b === blocks[i] ? round(b.text, place?.at || 0, 900) : cut(b.text, 700)}`).join('\n'), what: `The page they stopped reading at, in [${blocks[i]?.id}]` });
@@ -177,7 +180,7 @@ function standsNow(standing, items) {
 
 /** For an agent that is asked for a page (server/arrange.mjs): the same brief, so that it need not go and look, and what is in it for the record of what was sent. */
 export async function morningBrief(archiveDir, { now = Date.now(), standing = null } = {}) {
-  const day = dayOf(now), { items, kinds, open } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day);
+  const day = dayOf(now), { items, kinds, open } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day, { asked: true });
   if (!items.length) return null;
   const has = standsNow(standing, items);
   return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, open) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text }))] };

@@ -113,7 +113,7 @@ function writing() {
   let at = kept && kept.kind !== 'part' && kept.n === c.n ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length;
   if (at <= 0) at = body.length; // opened, and nothing written: where the words end
   const found = brokenAt(body, at) || brokenAt(body, body.length); // above the first words: where they end
-  return found && { kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: c.title && c.title !== ms.title ? c.title : '', mark: `${c.id} ${hash(found.words)}`, ...found };
+  return found && { kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: c.title && c.title !== ms.title ? c.title : '', keys: ['last.studio', 'place.' + ms.id], mark: `${c.id} ${hash(found.words)}`, ...found };
 }
 const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.lastEdited : d), '');
 
@@ -170,7 +170,7 @@ function reading() {
   const { last, begun, w } = inHand();
   if (!w) return null;
   const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') ? last : opening(w));
-  return Object.assign(open('reading', w, id, kept), { href: '#reader/' + (begun && id ? id : w.id), mark: [id, kept.block, kept.at].join(' ') });
+  return Object.assign(open('reading', w, id, kept), { href: '#reader/' + (begun && id ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at].join(' ') });
 }
 /** For a day with nothing new: words you once marked, or the opening of another book of yours. Each comes once in sixty days. */
 function shelf(id, day, shown) {
@@ -216,24 +216,38 @@ export function compose({ day, have, past = [], last = null }) {
   const was = past.map(led).findLast(p => p.lead === lead), rest = KINDS.filter(k => k !== lead), by = turn % rest.length;
   return { day, lead, side: was ? other(was.side) : turn % 2 ? 'r' : 'l', order: [...rest.slice(by), ...rest.slice(0, by)] };
 }
+const MORNINGS = 3;
+/** Whether a place you stopped at has stood on so many pages just as it is now. Then it rests: it is not brought up again until you have been
+    there. Pages that did not open, because they were yesterday's again, do not count. */
+function left(t, past) {
+  let n = 0;
+  for (let i = past.length - 1; i >= 0 && (past[i].stood || {})[t.kind] === t.mark; i--) if (!past[i].same || past[i].theirs) n++;
+  return n >= MORNINGS;
+}
+/** Where you were in what rests, for the server: a page made ahead leaves it out too, unless you have been there since (server/morning.mjs). */
+const placeOf = t => JSON.stringify(t.keys.map(k => store.get(k, null)));
 /** How today's page stands: { page, things }, or null when there is nothing for one. What was chosen in the morning holds for the day.
-    page.same: there is nothing on it that was not on the last one. */
+    page.same: there is nothing on it that was not on the last one. page.rests: where you stopped, and have let it be. */
 function plan(now, by = null) {
   const day = dayOf(now), kept = store.get('morning', null) || {}, past = (kept.past || []).slice(-60);
   let page = kept.page || null;
   if (page && page.day !== day) { past.push(page); page = null; }
   const shown = new Set(past.flatMap(p => [p.found, p.question, p.shelf, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
-  const things = [writing(), reading(), found(page && page.found, shown), question(page && page.question, shown)].filter(Boolean), fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
-  if (!things.length) return null;
+  const places = [writing(), reading()].filter(Boolean), resting = places.filter(t => left(t, past));
+  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown), question(page && page.question, shown)].filter(Boolean);
+  const fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
   const quiet = page ? page.shelf && shelf(page.shelf, day, shown) : !fresh.length && shelf(null, day, shown);
   if (quiet) things.push(quiet);
+  if (!things.length) things = places; // nothing else in the whole archive: it is there when you ask for the page
+  if (!things.length) return null;
   if (!page) {
     const at = String(store.get('lastPlace', '')), last = at.startsWith('#studio') ? 'writing' : at.startsWith('#reader') ? 'reading' : null;
     page = compose({ day, have: (quiet ? [quiet] : fresh.length ? fresh : things).map(t => t.kind), past, last });
-    page.stood = Object.fromEntries(things.filter(t => t.mark).map(t => [t.kind, t.mark])); page.same = !fresh.length && !quiet;
+    page.stood = Object.fromEntries(places.map(t => [t.kind, t.mark])); page.same = !fresh.length && !quiet;
   }
   for (const t of things) if (t.id) page[t.kind] = t.id;
-  const agents = by && laidBy(by, page, things, shown);
+  if (resting.length) page.rests = Object.fromEntries(resting.map(t => [t.kind, placeOf(t)])); else delete page.rests;
+  const agents = by && laidBy(by, page, [...new Set([...places, ...things])], shown);
   if (agents) page.theirs = agents.page; else delete page.theirs;
   store.set('morning', { page, past: past.slice(-60) });
   return agents ? { page: { ...page, ...agents.page }, things: agents.things } : { page, things: [page.lead, ...page.order].map(k => things.find(t => t.kind === k)).filter(Boolean) };

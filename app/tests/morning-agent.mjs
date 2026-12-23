@@ -8,7 +8,7 @@ import { startServer } from '../server/index.mjs';
 import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
-import { composeMorning, dayAhead, dayOf, readMorning } from '../server/morning.mjs';
+import { composeMorning, dayAhead, dayOf, morningBrief, readMorning } from '../server/morning.mjs';
 import { validateDirectives } from '../server/vocab/validate.mjs';
 import { resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
 
@@ -95,6 +95,14 @@ try {
     for (const quote of ['It is warm.', 'body ever counted the shells', 'Nobody ever counted the she']) { r = await composeMorning(archive().dir, { day: '2026-12-23', runner: async () => reply({ ...good, order: ['passage', 'question'], passage: { ref: 't-shore-1:1', quote } }) }); assert.equal(r.status, 'none', quote); assert.match(r.reason, /what they marked there/); }
     r = await made('2026-12-23', 'Good morning! {"lead":', reply(good)); assert.equal(r.status, 'made', r.reason);
     r = await made('2026-12-24', reply(good), reply({ ...good, question: { text: 'What did the lamp cost him?', about: 'ms-salt/01' } })); assert.equal(r.status, 'made', r.reason); assert.match(r.told[0], /Not again[\s\S]*Which of the two books/); assert.match(r.told[1], /asked before/);
+  });
+
+  await check('where you stopped mornings ago, and have let be, is left out until you have been there, or ask', async () => {
+    const { dir, put } = archive(), was = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), rests = { writing: JSON.stringify([was['last.studio'], was['place.ms-salt']]), reading: JSON.stringify([was['last.reader'], was['place.w-sea']]) }, morning = { page: { day: '2026-12-22', lead: 'question', rests }, past: [] };
+    const told = async (state) => { put('state.json', { ...was, morning, ...state }); let all = ''; await composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { all += prompt; return 'nothing'; } }); return all; };
+    let all = await told(); assert.ok(all.includes(MARKED) && !all.includes(DRAFT) && !all.includes(QUOTE) && !/writing:|reading:/.test(all), 'brought up again');
+    all = await told({ 'place.ms-salt': { ...was['place.ms-salt'], at: was['place.ms-salt'].at - 5 } }); assert.match(all, /writing:/); assert.ok(!/reading:/.test(all));
+    const { text } = await morningBrief(dir); assert.ok(text.includes(QUOTE) && /writing:[\s\S]*reading:/.test(text), 'asked for, and not there');
   });
 
   await check('with one book and nothing else, the second morning is not led by what led the first', async () => {
