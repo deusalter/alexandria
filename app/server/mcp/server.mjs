@@ -15,6 +15,8 @@ import {
   retractMemoryEntry,
   getExclusions,
   entriesForRules,
+  entriesNow,
+  learnEntryRules,
   entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -239,6 +241,8 @@ function toolResult(payload, { isError = false } = {}) {
   };
 }
 
+const LEARN_AGAIN_MS = 5_000; // how long a door waits before it tries to learn once more
+
 /**
  * Create an in-process MCP JSON-RPC 2.0 dispatcher bound to a single archive and agent identity.
  */
@@ -292,8 +296,31 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     };
   }
 
+  /**
+   * The rules about your entries, told first of what became of the files. The app does this while it runs; an agent
+   * outside may ask while it is closed. Says whether they know: when they could not be told, they are told again at a
+   * later question, but a lock that cannot be had is not waited for each time.
+   */
+  let learnt = { from: null, done: true, again: 0 };
+  async function learnFirst() {
+    const from = await entriesNow(resolvedArchiveDir);
+    if (from === null) return true;
+    if (from !== learnt.from || Date.now() >= learnt.again) {
+      const now = { from, again: Infinity };
+      now.done = learnEntryRules(resolvedArchiveDir).then(() => true, () => {
+        now.again = Date.now() + LEARN_AGAIN_MS;
+        return false;
+      });
+      learnt = now;
+    }
+    return learnt.done;
+  }
+
   async function loadPrivacyContext({ needFootnotes = false } = {}) {
+    const known = await learnFirst();
     const exclusions = await getExclusions(resolvedArchiveDir);
+    // Nobody can say which entries are private: then all are, for now.
+    if (!known) Object.assign(exclusions, { items: [...exclusions.items, { ref: 'all:memory', kind: 'scope', label: '', added: '' }], allow: exclusions.allow.filter((x) => !x.ref.startsWith('h-')) });
     if (exclusions.items.length === 0) {
       return { exclusions, archiveMap: null };
     }
