@@ -1131,7 +1131,7 @@ export class ImportQueue extends EventEmitter {
           placed: res.placed,
           waiting: res.waiting,
           duplicates: res.duplicates,
-          ...(res.names ? { names: res.names, named: res.named, fromWaiting: res.fromWaiting } : {}),
+          ...Object.fromEntries(['names', 'named', 'fromWaiting', 'noted', 'removed'].filter((k) => res[k]).map((k) => [k, res[k]])),
           works: res.works || [],
         };
       } else {
