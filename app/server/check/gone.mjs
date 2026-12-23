@@ -7,26 +7,28 @@ import path from 'node:path';
 import { canonicalPathKey as keyOf } from '../sync/names.mjs';
 import { isOnlineOnly, statOrNull } from './files.mjs';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const PAGE_RE = /\.(?:md|markdown|txt)$/i;
 const MOST_BYTES = 1024 * 1024;
 
 const at = (base, rel) => path.join(base, ...rel.split('/'));
 const stemOf = (rel) => path.posix.basename(rel).replace(/\.[^.]+$/, '');
 
-/** The days read since the last check, and the newest one, newest first. The days before it had nothing new to say. */
+/** The days kept since the last reading and the one it knew, newest first; only the newest when there was no reading. */
 async function recentDays(base, since, inCloud) {
   const dir = path.join(base, 'history', 'days');
   const names = (await fs.readdir(dir).catch(() => [])).filter((n) => /^\d{4}-\d{2}-\d{2}.*\.json$/.test(n)).sort().reverse();
-  const from = since > 0 ? new Date(since - DAY_MS).toISOString().slice(0, 10) : '9999';
   const days = [];
+  let enough = null; // the date in the name of a day that was already kept then
   for (const name of names) {
-    if (days.length && name.slice(0, 10) < from) break;
+    if (enough && name.slice(0, 10) < enough) break;
     const file = path.join(dir, name);
     if (isOnlineOnly(await statOrNull(file), inCloud)) continue;
     try {
       const day = JSON.parse(await fs.readFile(file, 'utf8'));
-      if (Array.isArray(day?.files) && typeof day.at === 'string') days.push(day);
+      if (Array.isArray(day?.files) && typeof day.at === 'string') {
+        days.push(day);
+        if (!enough && (!(since > 0) || Date.parse(day.at) <= since)) enough = name.slice(0, 10);
+      }
     } catch { /* a day that cannot be read says nothing */ }
   }
   return days.sort((a, b) => (a.at < b.at ? 1 : -1));

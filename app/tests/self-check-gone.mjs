@@ -8,7 +8,7 @@ import { closeArchiveIndex } from '../server/archive.mjs';
 import { deleteConversation } from '../server/agents/threads.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
-import { atomicWriteFile, copyToTrash, moveToTrash } from '../server/fs-atomic.mjs';
+import { atomicWriteFile, copyToTrash, moveToTrash, todayIso } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot, forgetHistoryPaths } from '../server/history/engine.mjs';
 import { trashWork } from '../server/import/works.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
@@ -52,7 +52,7 @@ const FILES = {
 async function archive(name, more = {}) {
   const dir = path.join(root, name);
   for (const [rel, body] of Object.entries({ ...FILES, ...more })) await put(dir, rel, body);
-  await captureArchiveSnapshot(dir, { auto: true, now: YESTERDAY });
+  await keepDay(dir, YESTERDAY);
   await look(dir);
   return dir;
 }
@@ -61,6 +61,7 @@ async function put(dir, rel, body) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, body);
 }
+const keepDay = (dir, now = Date.now()) => captureArchiveSnapshot(dir, { auto: true, now, day: todayIso(new Date(now)) }); // as the app does, once a day
 const lose = (dir, rel) => fs.rm(path.join(dir, rel), { recursive: true });
 const look = (dir, options) => scanArchive(dir, { retryMs: 0, synced: false, ...options });
 const read = (dir, rel) => fs.readFile(path.join(dir, rel), 'utf8').catch(() => null);
@@ -130,7 +131,7 @@ await check('what another program moved or renamed is not gone', async () => {
 await check('a page moved and then changed so that nothing is left of it is known by the days between', async () => {
   const dir = await archive('between');
   await fs.rename(path.join(dir, 'memory/notes/deep/idea.md'), path.join(dir, 'memory/notes/deep/moved.md'));
-  await captureArchiveSnapshot(dir, { auto: true, now: YESTERDAY + 24 * HOUR });
+  await keepDay(dir, YESTERDAY + 24 * HOUR);
   await put(dir, 'memory/notes/deep/moved.md', 'Quite other words.');
   assert.deepEqual(listed((await look(dir)).items), []);
 });
@@ -143,7 +144,7 @@ await check('a second page with the same words does not hide that one is gone, n
   await put(old, 'state.json', '{"theme":"proof"}');
   await copyToTrash(old, path.join(old, 'state.json'));
   await put(old, 'state.json', '{"theme":"mordant"}');
-  await captureArchiveSnapshot(old, { auto: true, now: Date.now() + HOUR });
+  await keepDay(old, Date.now() + HOUR);
   await lose(old, 'state.json');
   assert.deepEqual(listed((await look(old)).items), ['gone state.json']);
 });
@@ -151,7 +152,7 @@ await check('a second page with the same words does not hide that one is gone, n
 await check('a loss is noticed though a day without it has been kept since, and stays listed', async () => {
   const dir = await archive('later');
   await lose(dir, 'summons/s-1.json');
-  await captureArchiveSnapshot(dir, { auto: true });
+  await keepDay(dir);
   assert.deepEqual(listed((await look(dir)).items), ['gone summons/s-1.json']);
   const [item] = (await look(dir, { now: Date.now() + 9 * 24 * HOUR })).items;
   assert.equal(item?.file, 'summons/s-1.json');
@@ -173,7 +174,7 @@ await check('what you leave as it is is not spoken of again, until it is lost on
   await put(dir, 'memory/notes/deep/idea.md', FILES['memory/notes/deep/idea.md']);
   assert.deepEqual((await look(dir)).items, []);
   await lose(dir, 'memory/notes/deep/idea.md');
-  await captureArchiveSnapshot(dir, { auto: true });
+  await keepDay(dir);
   assert.deepEqual(listed((await look(dir)).items), ['gone memory/notes/deep/idea.md']);
   assert.equal(await resolveCheck(dir, { id: 'chk-none', leave: true }).catch((e) => e.statusCode), 404);
 });
@@ -201,10 +202,10 @@ await check('a page you had forgotten is not spoken of', async () => {
 await check('a note that comes back to a folder that was private then stays private', async () => {
   const dir = await archive('private', { 'memory/notes/closed/secret.md': 'What nobody is to read.\n', 'memory/notes/closed/other.md': 'More of it, on another line.\n' });
   await setEntityAgentAccess(dir, [{ ref: 'note-folder:closed', kind: 'note-folder', label: 'closed', allowAgents: false }]);
-  await captureArchiveSnapshot(dir, { auto: true, now: YESTERDAY + HOUR });
+  await keepDay(dir, YESTERDAY + HOUR);
   await moveNoteOrFolder(dir, 'closed', 'shut');
   await lose(dir, 'memory/notes/shut/secret.md');
-  await captureArchiveSnapshot(dir, { auto: true });
+  await keepDay(dir);
   const allowed = async (rel) => evaluateAgentAccess(await readPrivacyDoc(dir), rel).allowed;
   assert.equal(await allowed('closed/secret.md'), true, 'the rule should have moved with the folder');
   const [item, ...rest] = (await runCheck(dir, { retryMs: 0, synced: false })).items;
