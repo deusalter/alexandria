@@ -46,6 +46,6 @@ The newer a thing, the more ember it has, and each breathes slowly in its own ti
 
 ## What always holds
 
-- **Nothing flashes.** Whatever is drawn may go up and down three times a second at most. This is found from the formula for the worst case, not by watching, so it can refuse a little too much and never too little. `tests/formula.mjs` counts how often many formulas truly go up and down, and compares.
+- **Nothing flashes.** Whatever is drawn may go up and down three times a second at most. This is found from the formula for the worst second there can be, not by watching, so it can refuse a little too much and should never let through what flashes. What goes up or down by less than a tenth, of all the light there is, is no flash. `tests/formula.mjs` counts how often many formulas truly go up and down, many of them made up by chance, and compares.
 - **Nothing breaks the drawing.** Dividing by nothing, a root of less than nothing and the like come to a plain number.
 - **A small text stays a small shader.** At most 1,200 characters, 60 levels, 16 colours in a row, and numbers up to a million.
