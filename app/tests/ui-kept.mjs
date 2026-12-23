@@ -18,6 +18,26 @@ try {
     await page.waitForSelector('.page.reader .column .blk', { timeout: 10000 });
   });
 
+  await runner.check('a book opens, also when the archive is read again each time before its chapters or their words come', async () => {
+    const work = await page.evaluate(() => window.ALEXANDRIA.works[0].id), words = u => /^\/api\/(texts\/[^/]+|works\/[^/]+\/texts)$/.test(u.pathname);
+    for (const address of ['#reader/' + work, '#reader']) {
+      let asked = 0, reading = false; // what reading it again asks for itself goes through
+      const between = async r => {
+        if (!reading) {
+          reading = true; asked++;
+          await page.evaluate(async () => { await (await import('/ui/js/archive.js')).refresh(); }).catch(() => {});
+          reading = false;
+        }
+        await r.continue().catch(() => {});
+      };
+      await page.route(words, between);
+      await at(address);
+      await page.waitForSelector('.page.reader .column .blk', { timeout: 10000 }).catch(() => { throw new Error(`${address}: asked for ${asked} times, and never there`); });
+      await page.unroute(words, between);
+      if (!asked) throw new Error(address + ': its chapters were not asked for');
+    }
+  });
+
   await runner.check('a theme and a light you choose outlast the ones named in the address', async () => {
     await at('?theme=mordant&light=day#library');
     await page.waitForSelector('.page.library');
