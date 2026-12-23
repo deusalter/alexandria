@@ -82,7 +82,8 @@ async function readNote(x) {
   const at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
-  for (const n of said) n.replaceWith(...text(n.data));
+  for (const n of said) if (!n.parentElement.closest('[data-math], [data-lang=mermaid]')) n.replaceWith(...text(n.data));
+  for (const m of el.querySelectorAll('.md-call-body mark')) for (let c = m; (c = c.parentElement.closest('.is-folded'));) c.classList.remove('is-folded'); // what was found is not folded away
   for (const n of el.querySelectorAll('button')) n.replaceWith(h('span', { class: n.className }, ...n.childNodes));
   x.drawn = h('div', { class: 'mind fi-note' }, el);
 }
@@ -259,6 +260,7 @@ function show(x) {
   see.append(...[header(),
     x.drawn, ...(x.drawn ? [] : words).map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
     first ? h('p', { class: 'fi-text' }, first.text) : null].filter(Boolean));
+  if (x.drawn?.querySelector('[data-math]:not([data-math-done]), [data-lang=mermaid]:not([data-mermaid-done])')) import('./mind/enhance.js').then(m => m.enhance(x.drawn)).catch(() => {});
 }
 function open(x) {
   if (!x) return;
@@ -313,7 +315,6 @@ host.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
 });
 // What is in the archive changed: it is gathered again when it is next asked.
-on('archive:changed', () => { cancelAsking(); things = null; asked.clear(); if (searching()) look(); });
 // So did your notes, maybe by the last words you wrote before you came here: an Enter already pressed still counts.
-on('notes:changed', () => { const enter = wanted; cancelAsking(); things = null; asked.clear(); if (searching()) { look(false); wanted = enter; } });
+for (const what of ['archive:changed', 'notes:changed']) on(what, () => { const enter = wanted; cancelAsking(); things = null; asked.clear(); if (searching()) { look(false); wanted = enter; } }); // you stay where you are in the list, and an Enter still waits
 on('manuscripts:changed', () => { things = null; if (searching()) look(false); });

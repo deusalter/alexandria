@@ -42,6 +42,11 @@ try {
     const { hits } = await (await fetch(srv.baseUrl + '/api/search?q=perigee', { headers: srv.headers })).json();
     await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.ns'); ok(await page.evaluate(() => location.hash) === '#human-memory/n/Coast/Spring%20tides.md' && hits[0].open === '#human-memory/n/Coast/Spring%20tides.md', hits[0].open);
   });
+  await runner.check('what was found in a folded callout of a note is not hidden in it, and a formula is set', async () => {
+    await post('/api/notes/file', { path: 'Coast/Logbook.md', content: '> [!note]- Storm\n> The barograph fell all night.\n\n> [!note]- Calm\n> Nothing to tell.\n\nThe height is $h = 2^3$ there.\n' });
+    await type('barograph'); await page.waitForSelector('.fi-note mark'); ok(await page.locator('.fi-note .md-call-body mark').isVisible(), 'the word is folded away'); ok(!await page.getByText('Nothing to tell.').isVisible(), 'the other stays folded'); await page.waitForSelector('.fi-note .md-math math');
+    await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
+  });
   await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
     const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
     await page.click('.ns-title'); await page.keyboard.press('Control+a'); await page.keyboard.type('King tides'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /King%20tides/.test(location.hash));
@@ -139,7 +144,13 @@ try {
     await waitForCondition(async () => /Paragraph 3 speaks/.test(await lean.locator('.fi-see').innerText()), 'its place is not shown');
     await lean.locator('#finder input').fill('zzzz'); await lean.waitForSelector('.fi-none');
     await lean.locator('#finder input').evaluate((i) => { i.value = 'lantern quay'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
-    await waitForCondition(() => lean.evaluate(() => /^#reader\/.*\?at=/.test(location.hash)), 'Enter was lost'); await lean.close();
+    await waitForCondition(() => lean.evaluate(() => /^#reader\/.*\?at=/.test(location.hash)), 'Enter was lost');
+    // Something is imported, or written elsewhere, while Enter waits for the passages.
+    const first = await lean.evaluate(() => location.hash); await lean.route('**/api/search?*', async (r) => { await new Promise((go) => setTimeout(go, 500)); await r.continue().catch(() => {}); });
+    await lean.keyboard.press('Control+k'); await lean.waitForSelector('#finder input'); const sent = lean.waitForRequest('**/api/search?*');
+    await lean.locator('#finder input').evaluate((i) => { i.value = 'cut into stone'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await sent; await lean.evaluate(async () => { (await import('/ui/js/bus.js')).emit('archive:changed'); });
+    await waitForCondition(() => lean.evaluate((was) => location.hash !== was && /^#reader\/.*\?at=/.test(location.hash), first), 'Enter was lost when the archive changed'); await lean.close();
   });
   await runner.check('first passage search asks for 60 hits and rapid typing settles cleanly on the final query', async () => {
     const limits = [];
