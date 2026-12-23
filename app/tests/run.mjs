@@ -55,10 +55,10 @@ const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.h
 // suites go first, each to the part with least to do. Seconds as measured on GitHub Actions; the rest are guessed from the name.
 const SECONDS = {
   'ui-reader-notes': 177, 'ui-live-changes': 165, 'ui-library': 148, 'ui-shelves-b': 145, 'ui-shelves': 130,
-  'ui-reader-page-b': 126, 'ui-studio': 125, 'ui-rearrange': 119, 'ui-reader-page-a': 106, 'ui-frame': 105,
+  'ui-comes-back-a': 115, 'ui-comes-back-b': 110, 'ui-reader-page-b': 126, 'ui-studio': 125, 'ui-rearrange': 119, 'ui-reader-page-a': 106, 'ui-frame': 105,
   'ui-graph-words': 94, 'ui-graph-hosted-b': 90, 'ui-desk-near': 77, 'ui-notes': 71, 'ui-first-run': 69,
   'ui-walk-graph': 68, 'ui-graph-pace': 67, 'ui-writing-stays': 67, 'ui-search': 66, 'ui-check-list': 64,
-  'ui-still': 62, 'ui-details': 59, 'ui-templates': 59, 'ui-adding': 57, 'ui-scholar-evidence': 55,
+  'ui-still': 62, 'ui-still-themes': 75, 'ui-details': 59, 'ui-templates': 59, 'ui-adding': 57, 'ui-scholar-evidence': 55,
   'ui-text-on-demand': 53, 'ui-notes-kept': 52, 'ui-desk-sources': 50, 'ui-desk-press': 48, 'ui-ask': 48,
   'ui-arrange': 48, 'ui-morning': 46, 'ui-graph-planet-routes': 44, 'ui-said-library': 44, 'ui-discoveries': 43,
   'ui-a11y': 42, 'ui-daybook': 41, 'ui-desk-citing': 37, 'ui-agents-memory': 35, 'ui-unsent': 35, 'ui-composed': 34,
