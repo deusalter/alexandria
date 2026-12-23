@@ -251,6 +251,8 @@ try {
     await page.waitForSelector('.page.library');
     const afterLeave = await type('icebound');
     ok(afterLeave.some((r) => /Icebound anchorage/.test(r)), `words missing after leaving Studio: ${afterLeave.join(' / ')}`);
+    // Chosen by its name, a piece shows its first words, as a book does.
+    await type('field notes on ice'); const piece = await seen(); ok(/Field Notes on Ice/.test(piece) && /The glacier creaked under starlight\./.test(piece), `a piece of yours shows only its name: ${piece}`);
     await page.keyboard.press('Escape');
   });
   await runner.check('what you marked or noted in any book stands under Marked, with its book and chapter, and opens there', async () => {
