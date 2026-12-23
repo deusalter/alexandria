@@ -109,7 +109,7 @@ export function giveIds(entries) {
  * What the entries of a folder say about their ids: `carried`, every id a file has written in it;
  * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
  * `given`, by the id an entry has now, its file, when that has no id in it its long id, and whether it says no
- * date: `{ file, long, undated }`;
+ * date, and the day it has: `{ file, long, undated, date }`;
  * `names`, the names of all the files, and `dir`, where they are.
  */
 export async function idsOfEntries(dirAbs) {
@@ -140,10 +140,10 @@ export async function idsOfEntries(dirAbs) {
     const { date: said, title, day } = heads.get(name);
     const dated = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(stem(name));
     const date = said || dated?.[1] || day || todayIso();
-    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
+    shown.push({ date, undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
   }
   const given = new Map();
-  for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated });
+  for (const [id, { rel, long, undated, date }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated, date });
   return { dir: dirAbs, carried, besides, given, names: new Set(names) };
 }
 

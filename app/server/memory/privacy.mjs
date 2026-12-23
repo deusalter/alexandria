@@ -917,14 +917,18 @@ export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
   const own = carried.has(id);
   const ofDay = (x) => x === day || x.startsWith(`${day}-`);
   let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files : !carried.has(x.ref))) || null;
-  for (const [at, { file, long }] of given) {
+  for (const [at, { file, long, date }] of given) {
     if (other) break;
-    if (at === id || (own && !long) || !(ofDay(at) || file.startsWith(day.slice(2)))) continue;
+    if (at === id || (own && !long) || !(ofDay(at) || date === day.slice(2) || file.startsWith(day.slice(2)))) continue;
     other = matchExclusion(exclusionsData, at, { kind: 'memory' }, archiveMap);
   }
-  if (!other || !given.has(id) || !isLongEnoughToQuote(meta.quote)) return other;
+  // One that is gone may have been private only because all your days are. Then words that are not in this one tell.
+  const quoted = isLongEnoughToQuote(meta.quote);
+  if (!other && quoted) other = matchExclusion({ ...exclusionsData, allow: [] }, id, { kind: 'memory' }, archiveMap);
+  if (!other || !given.has(id) || !quoted) return other;
   try {
-    return locateQuote(readFileSync(path.join(dir, given.get(id).file), 'utf8'), meta.quote) ? null : other;
+    const text = readFileSync(path.join(dir, given.get(id).file), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+    return locateQuote(text, meta.quote) ? null : other;
   } catch {
     return other;
   }
@@ -944,7 +948,8 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
     if (direct) return direct;
   }
   if (typeof mem.target === 'string' && mem.target.trim()) {
-    const targetHit = matchKept(exclusionsData, mem.target, {}, archiveMap);
+    const said = Array.isArray(mem.evidence) ? mem.evidence.find((ev) => ev?.quote && resolveAnchorRef(ev) === mem.target.trim()) : null;
+    const targetHit = matchKept(exclusionsData, mem.target, { quote: said?.quote }, archiveMap);
     if (targetHit) return targetHit;
   }
   if (Array.isArray(mem.evidence)) {
