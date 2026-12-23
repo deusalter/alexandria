@@ -224,16 +224,14 @@ export function chooser(page) {
     const first = blocks[c.a].start,
       last = blocks[c.z].end,
       lines = src[from - 1] === '\n' || from === first,
-      ends = to === last || src[to] === '\n';
-    if (lines && ends && from > first) return page.replace(from - 1, to, '', from - 1); // lines of a list, a quotation, a paragraph
+      ends = to === last || src[to] === '\n',
+      apart = blocks[c.a].kind === blocks[c.z].kind || to === last ? '' : '\n'; // what is left of a quotation does not go on in a list
+    if (lines && ends && from > first) return page.replace(from - 1, to, apart, from - 1); // lines of a list, a quotation, a paragraph
     if (lines && from === first && (src[to] === '\n' || src[to - 1] === '\n')) return page.replace(from, src[to - 1] === '\n' ? to : to + 1, '', from + LEAD.exec(src.slice(src[to - 1] === '\n' ? to : to + 1))[0].length);
-    if (lines && src[to - 1] === '\n') {
-      const apart = blocks[c.a].kind === blocks[c.z].kind ? '' : '\n'; // what is left of a quotation does not go on in a list
-      return page.replace(from, to, apart, from + apart.length + LEAD.exec(src.slice(to))[0].length);
-    }
+    if (lines && src[to - 1] === '\n') return page.replace(from, to, apart, from + apart.length + LEAD.exec(src.slice(to))[0].length);
     const [before, after, a, b] = mended(c, ''),
-      apart = (src.slice(0, a) + before).endsWith('$') && (after + src.slice(b)).startsWith('$') ? ' ' : ''; // two formulas stay two
-    page.replace(a, b, before + apart + after, a + before.length);
+      two = (src.slice(0, a) + before).endsWith('$') && (after + src.slice(b)).startsWith('$') ? ' ' : ''; // two formulas stay two
+    page.replace(a, b, before + two + after, a + before.length);
   }
 
   // ---------- by keyboard ----------
