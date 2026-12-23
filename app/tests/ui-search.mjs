@@ -17,11 +17,12 @@ await post('/api/manuscripts', { title: 'Field Notes on Ice', kind: 'essay' });
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
 page.on('pageerror', (e) => pageErrors.push(e.message));
-const rows = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+const rows = () => page.locator('#finder .fi-hit:not(.fi-make)').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
 const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); await page.waitForTimeout(100); await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
 const seen = () => page.locator('.fi-see').innerText();
-/** What was found: not the row that offers a note of that name when nothing was. */
-const found = async (text) => { const got = await type(text); return await page.locator('.fi-none').count() ? [] : got; };
+/** What was found. The last row, which makes a note of what you typed, is not of it. */
+const found = type;
+const offered = () => page.locator('#finder .fi-hit.fi-make .fi-name').allInnerTexts();
 
 try {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
@@ -66,14 +67,15 @@ try {
   await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
     ok((await found('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await found('lanter ')).length === 0, 'finished');
   });
-  await runner.check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); const none = await type('zzzz'); ok(none.length === 1 && none[0] === 'zzzz' && /Nothing found\s+New note\s+zzzz/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said: ' + await page.locator('.fi-list').innerText()); ok(!pageErrors.length, pageErrors.join()); });
+  await runner.check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); ok(!(await type('zzzz')).length && (await offered())[0] === 'zzzz' && /Nothing found\s+New note\s+zzzz/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said: ' + await page.locator('.fi-list').innerText()); ok(!pageErrors.length, pageErrors.join()); });
 
   await runner.check('a chapter is found by its name, and not every chapter of a book that is called so', async () => {
     ok(/^Light 77/.test((await type('light 77'))[0]), (await rows())[0]); const r = (await type('lamps')).slice(0, 2).join(' / '); ok(r === 'Lamps Ada Wick / The Lamps Go Out Lamps', r); await type('light'); ok(/Chapters 100\+/.test(await page.locator('.fi-chips').innerText()), await page.locator('.fi-chips').innerText());
   });
   await runner.check('every passage can be reached by keys, though they come two hundred at a time, and the one in view is shown in its place', async () => {
     await type('lantern quay'); const all = () => page.locator('#finder .fi-hit').count(); ok(await all() < 100, 'all are drawn at once');
-    await waitForCondition(async () => { await page.keyboard.press('PageDown'); return await page.locator('#finder [aria-selected=true]').getAttribute('data-i') === '230'; }, 'the last is not reached');
+    await waitForCondition(async () => { await page.keyboard.press('PageDown'); return await page.locator('#finder [aria-selected=true]').getAttribute('data-i') === '231'; }, 'the last is not reached'); // 231 passages, and after them the row that makes a note
+    await page.keyboard.press('ArrowUp'); await page.waitForTimeout(100);
     const r = await page.evaluate(() => { const a = document.querySelector('#finder [aria-selected=true]').getBoundingClientRect(), b = document.querySelector('.fi-list').getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }); ok(r, 'it is out of sight');
     ok(/lantern/.test(await seen()), 'it is not shown');
   });
@@ -295,7 +297,18 @@ try {
     await waitForCondition(async () => (await page.locator('.ns-title').inputValue()) === 'Kelp drying racks', 'it is not open');
     ok((await page.evaluate(() => location.hash)) === '#human-memory/n/Kelp%20drying%20racks.md', await page.evaluate(() => location.hash));
     ok((await type('kelp drying'))[0].startsWith('Kelp drying racks'), 'it is not found: ' + (await rows()).join(' / '));
-    ok((await type('Tern ledger.md')).some((r) => /^Tern ledger$/m.test(r.trim())), 'the name would end .md.md: ' + (await rows()).join(' / '));
+    await type('Tern ledger.md'); ok((await offered()).join() === 'Tern ledger', 'the name would end .md.md: ' + (await offered()).join());
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('the last row makes a note of the words typed, unless a note is called just that', async () => {
+    await post('/api/notes/file', { path: 'Coast/Pears.md', content: 'Wardens and jargonelles.\n' });
+    const got = await type('Pear');
+    ok(got[0].startsWith('Pears') && (await offered()).join() === 'Pear', 'no way to a note called Pear: ' + got.join(' / '));
+    ok(await page.locator('#finder .fi-hit').last().evaluate(e => e.classList.contains('fi-make')), 'it is not the last row');
+    await type('pears'); ok(!(await offered()).length, 'offered beside the note that is called so');
+    await type('Pear'); await page.locator('#finder .fi-hit.fi-make').click();
+    await waitForCondition(async () => (await page.locator('textarea.ns-title').inputValue().catch(() => '')) === 'Pear', 'the note is not open');
+    await type('PEAR'); ok(!(await offered()).length, 'offered again once it is there: ' + (await offered()).join());
     await page.keyboard.press('Escape');
   });
   await runner.check('a book found by its title stands once, not chapter by chapter', async () => {

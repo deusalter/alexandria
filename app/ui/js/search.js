@@ -157,6 +157,8 @@ function find(typed) {
   hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
+/** Two names a folder would take for one. */
+const alike = (a, b) => a.normalize().toLowerCase() === b.normalize().toLowerCase();
 /** A note of the name you typed, made and opened. One that is there already is opened. */
 async function makeNote(name) {
   let path = name + '.md';
@@ -238,12 +240,14 @@ function look(afresh = true) {
     if (id === 'marked') for (const x of all.slice(0, few)) marks.add(x.block);
     return all.length <= few ? all : [...all.slice(0, few), { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }];
   });
+  const none = !rows.length && asked.get(typed) !== null;
+  // The last row makes a note of what you typed, unless one is called just that: what was found may be near it and not it.
+  // A name a file can have: no second .md, and no longer than a disk allows in any script.
+  const answered = asked.get(typed) !== null || stood?.words === typed;
+  const name = terms.length && answered && !found.why && only === 'all' ? fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')) : '';
+  if (name && !found.hits.notes.some(x => x.note && alike(x.name, name))) rows.push({ group: 'New note', name, under: '', run: () => makeNote(name) });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.name === was.name); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
   const drawn = afresh ? 60 : Math.max(60, shown); // as many as you had come past, so that the list stays where it is
-  const none = !rows.length && asked.get(typed) !== null;
-  // A name a file can have: no second .md, and no longer than a disk allows in any script.
-  const name = none && terms.length && !found.why ? fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')) : '';
-  if (name) rows = [{ group: 'New note', name, under: '', run: () => makeNote(name) }]; // Enter makes it
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
   // What more comes in stands around the hit you are on: drawn again, a screen reader would say it again.
   const held = afresh ? null : list.querySelector('[aria-selected=true]');
@@ -266,17 +270,22 @@ function more(upTo = shown + 60, loadMore = true) {
     const x = rows[shown], i = shown, before = rows[i - 1];
     if (!terms.length ? !before || before.group !== x.group : only === 'all' && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1]));
     const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : ''), ...runs(x.line) }, text(x.line, 150)) : h('span', { class: 'fi-name', lang: languageOf(x.name) }, x.group === 'New note' ? x.name : text(x.name, Infinity, terms.map(t => ({ ...t, whole: false }))));
-    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false' },
+    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : x.group === 'New note' ? ' fi-make' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false' },
       x.work ? h('i', { class: 'fi-cloth', style: { background: x.work.spineColor || null } }) : null,
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line ? joined([x.name, x.under]) : text(x.under)) : null),
       x.key ? h('kbd', null, keyLabel(x.key)) : null));
   }
   for (const e of list.querySelectorAll('.fi-line[dir=rtl]:not(.long)')) e.classList.toggle('long', e.scrollWidth > e.clientWidth + 2); // its end fades only when it is cut (a found word reaches a hair past its letters)
-  if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
+  if (loadMore && rows.length && shown > rows.length - 40 && goesOn()) further();
+}
+/** Whether the passages in books end the list, so that more may come after them. The row that makes a note stands below. */
+function goesOn() {
+  const x = rows.at(rows.at(-1)?.group === 'New note' ? -2 : -1);
+  return x?.group === 'words' && !x.more;
 }
 function mark(into = true) {
   if (chosen >= shown) more(chosen + 30, true);
-  else if (chosen >= Math.max(0, rows.length - 40) && rows.length && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
+  else if (chosen >= Math.max(0, rows.length - 40) && rows.length && goesOn()) further();
   const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
   if (was && was !== now) was.setAttribute('aria-selected', 'false');
   if (now) { if (now !== was) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); } if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
