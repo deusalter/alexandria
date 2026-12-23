@@ -219,16 +219,16 @@ try {
         await page.evaluate(() => getComputedStyle(document.querySelector('.read-thread')).visibility === 'hidden'),
         'two lines, one over the other',
       );
-      // A short message and the list of changes end above it.
+      // A short message and the list of changes end above it, and the message leaves the foot of the book free.
       const over = await page.evaluate(async () => {
         (await import('/ui/js/pieces.js')).toast('Copied.', 60000);
         const list = document.getElementById('hand'), was = list.hidden;
         list.hidden = false;
-        const [path, toast, hand] = [document.querySelector('.path'), document.getElementById('toast'), list].map(e => e.getBoundingClientRect());
+        const [path, toast, hand, foot] = [document.querySelector('.path'), document.getElementById('toast'), list, document.querySelector('.read-foot button')].map(e => e.getBoundingClientRect());
         list.hidden = was; document.getElementById('toast').hidden = true;
-        return [toast.bottom - path.top, hand.bottom - path.top];
+        return [toast.bottom - path.top, hand.bottom - path.top, toast.bottom - foot.top];
       });
-      must(over[0] < 0 && over[1] <= 1, `the message and the list lie over the path: ${over}`);
+      must(over[0] < 0 && over[1] <= 1 && over[2] <= 0, `the message and the list lie over the path or the foot: ${over}`);
       await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: the reason stands over the names
       await page.waitForFunction(() => {
         const [why, on] = ['.pa-why', '.pa-turn.on'].map(s => document.querySelector(s).getBoundingClientRect());
