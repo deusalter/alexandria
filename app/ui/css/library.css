@@ -28,6 +28,7 @@
 .page.library[data-shelf=case] .lib-title { order: -1; margin: 0; text-wrap: nowrap; font-size: var(--t-5); line-height: var(--l-5); } .page.library[data-shelf=case] .lib-book > p { flex: none; }
 .page.library[data-shelf=case] .lib-title.long { font-size: var(--t-4); line-height: var(--l-4); } .page.library[data-shelf=case] .lib-title.longer { font-size: var(--t-3); line-height: var(--l-3); text-wrap: balance; white-space: normal; }
 .page.library[data-shelf=case] .lib-title.longest { flex: 0 0 100%; font-size: var(--t-2); line-height: var(--l-2); text-wrap: wrap; white-space: normal; } .page.library[data-shelf=case] .lib-book:has(.longest) { flex-wrap: wrap; row-gap: 0; }
+.page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by { max-width: 100%; height: var(--l-2); white-space: normal; overflow: hidden; } .lib-book:has(.longest) > .lib-by > span { display: inline-block; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
 .page.library[data-shelf=case] .lib-said { display: none; }
 .page.library[data-shelf=case] .lib-go { flex-direction: row-reverse; align-items: center; gap: var(--s-5); }
 
