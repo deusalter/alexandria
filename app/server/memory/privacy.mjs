@@ -19,6 +19,7 @@ import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
 import { parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
+import { readRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
@@ -555,8 +556,7 @@ function normalizeAllowedAgents(list) {
  * and any unisolated agents explicitly allowed by the person on this archive.
  */
 export async function getExclusions(archiveDir) {
-  const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-  const raw = await readJsonIfExists(filePath, null);
+  const raw = await readRules(archiveDir);
   return {
     version: 1,
     updated: typeof raw?.updated === 'string' ? raw.updated : null,

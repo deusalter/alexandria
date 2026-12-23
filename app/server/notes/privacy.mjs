@@ -3,13 +3,13 @@ import path from 'node:path';
 import {
   safeResolve,
   atomicWriteJson,
-  readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
+import { readRules } from '../sync/rules.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 /** The rules for every linked note there is, and every one to come. */
@@ -87,8 +87,7 @@ export function ancestorFolders(relPath, isFolder = false) {
  * the agents area (`items` for exclusions, `allow` for explicit overrides).
  */
 export async function readPrivacyDoc(archiveDir) {
-  const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-  const raw = await readJsonIfExists(filePath, null);
+  const raw = await readRules(archiveDir);
   const items = Array.isArray(raw?.items)
     ? raw.items.filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
     : [];

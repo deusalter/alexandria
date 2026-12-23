@@ -39,6 +39,9 @@ import {
   splitMark,
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
+import { RULES_REL, readRules } from './rules.mjs';
+import { withArchiveLock } from '../memory/lock.mjs';
+import { rulesChanged } from '../memory/rules-changed.mjs';
 
 // An app says that it is there when it starts and when you write, not by the clock: in a synced folder every saying is sent
 // to your other computers, and an app left open would go on saying it all day.
@@ -727,6 +730,17 @@ export async function reconcileSyncArchive(
           continue;
         }
 
+        // What you closed to agents on either computer is closed (`rules.mjs`): never a choice between the two.
+        if (primaryRel === RULES_REL && autoMerge && conflictInfo.status === 'ok' && conflictInfo.json) {
+          if (await writeJoinedRules(base, fullPath)) {
+            autoMerged += 1;
+            mergedRelPaths.push(primaryRel);
+          } else {
+            incomplete.push({ relPath: primaryRel, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+          }
+          continue;
+        }
+
         // Record-level merge for append-only `.jsonl` files (notes/*.jsonl, agent memory, logs).
         if (cls.isAppendOnlyJsonl && conflictInfo.status === 'ok') {
           const merge = async (raw) => mergeJsonlContent(raw || '', conflictInfo.text || '', { domain: cls.domain, removed: await removedFrom(base, primaryRel) });
@@ -829,6 +843,12 @@ export async function reconcileSyncArchive(
               mergedRelPaths.push(relPath);
               continue;
             }
+          }
+          if (relPath === RULES_REL && autoMerge && (await writeJoinedRules(base))) {
+            fileCheckCache.delete(relPath);
+            autoMerged += 1;
+            mergedRelPaths.push(relPath);
+            continue;
           }
           if (cls.domain === 'state' && autoMerge) {
             try {
@@ -1143,6 +1163,23 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
 
 /** What you save here takes its turn to write a book's marks, and so does a sync: neither writes over the other. */
 const inTurn = (base, relPath, work) => (classifyArchiveFile(relPath).domain === 'annotations' ? enqueueWrite(archiveQueueKey(base, 'notes'), work) : work());
+
+/** Writes down the rules of both computers as one, and puts the other's file away. False when that cannot be done now. */
+async function writeJoinedRules(base, otherPath = null) {
+  const file = safeResolve(base, ...RULES_REL.split('/'));
+  try {
+    await withArchiveLock(base, 'privacy', async () => {
+      const joined = await readRules(base);
+      await copyToTrash(base, file).catch(() => {});
+      await atomicWriteJson(file, joined);
+      if (otherPath) await moveToTrash(base, otherPath);
+    });
+  } catch {
+    return false;
+  }
+  rulesChanged.emit('change', base);
+  return true;
+}
 
 /**
  * Writes the lines of both into the file, which held `seen` when they were first looked at. When something was saved there
