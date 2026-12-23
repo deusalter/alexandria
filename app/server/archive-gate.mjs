@@ -75,8 +75,8 @@ export async function enterArchiveRequest(archiveDir) {
 /**
  * Run `fn` with exclusive access to `archiveDir`:
  * - Blocks new incoming `enterArchiveRequest` calls until `fn` completes.
- * - Waits for all already-in-flight shared requests on `archiveDir` to finish
- *   (bounded by `drainTimeoutMs` so a stalled client cannot deadlock restore).
+ * - Waits for all already-in-flight shared requests on `archiveDir` to finish. If one is still running after
+ *   `drainTimeoutMs`, `fn` is not run and the caller is told to try again: nothing is restored under a write.
  * - Releases waiting requests immediately once `fn` completes (or throws).
  */
 export async function withExclusiveArchiveAccess(archiveDir, fn, { drainTimeoutMs = 10_000 } = {}) {
@@ -106,6 +106,11 @@ export async function withExclusiveArchiveAccess(archiveDir, fn, { drainTimeoutM
         if (typeof timer.unref === 'function') timer.unref();
         gate.drainWaiters.push(finish);
       });
+    }
+    if (gate.activeShared > 0) {
+      const busy = new Error('Alexandria is still busy with something else, perhaps an answer from an agent or books still coming in. Try again when it has finished.');
+      busy.statusCode = 409;
+      throw busy;
     }
     return await fn();
   } finally {
