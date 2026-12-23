@@ -76,6 +76,7 @@ export function dialogue(act) {
   el.addEventListener('keydown', e => {
     if (e.isComposing) return;
     if (e.target === line && e.key === 'Enter' && !e.shiftKey) submit(e);
+    if (e.target === el && e.key === ' ') e.preventDefault(); // typed on while there is no line: it would turn the page under you
     if (e.key === 'Escape') {
       e.preventDefault();
       if (running()) act.stop();
