@@ -39,7 +39,7 @@ await t.together([
     });
     // The line as it is drawn against the paper as it is drawn: a page's own ground is not always the colour behind it.
     const contrast = async () => {
-      const box = await p.locator('.passage-line').boundingBox(); if (!box) return 0; const shot = await p.screenshot({ clip: { x: Math.round(box.x) - 5, y: Math.round(box.y + box.height / 2), width: 8, height: 1 } });
+      const box = await p.locator('.passage-line').boundingBox(); if (!box || box.y + box.height / 2 < 0 || box.y + box.height / 2 > p.viewportSize().height - 1) return 0; const shot = await p.screenshot({ clip: { x: Math.round(box.x) - 5, y: Math.round(box.y + box.height / 2), width: 8, height: 1 } });
       return p.evaluate(async (png) => {
         const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (x) => x.charCodeAt(0))])), c = Object.assign(document.createElement('canvas'), { width: 8, height: 1 }).getContext('2d'); c.drawImage(img, 0, 0); const d = c.getImageData(0, 0, 8, 1).data;
         const lum = (x) => [0, 1, 2].map((n) => d[x * 4 + n] / 255).map((n) => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4).reduce((a, n, i) => a + n * [.2126, .7152, .0722][i], 0), paper = lum(0);
