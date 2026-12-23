@@ -26,8 +26,8 @@ export function makeVersions(o) {
   }
   const sign = (d) => d > 0 ? '+' + o.num(d) : d < 0 ? '−' + o.num(-d) : '±0';
   async function load() { const mine = ++asked; await draft.save(); let l; try { l = await draft.versions(); } catch { if (open) box.replaceChildren(h('p', { class: 'pp-none' }, 'The versions could not be read.')); return; } if (mine !== asked || !open) return; list = l; draw(rows[on]?.key); if (wanted?.day) find(); }
-  // A day chosen elsewhere: the version it began with, or the next one kept, on the chapter you wrote first.
-  function find() { const { day, n } = wanted, key = (v) => { const d = new Date(v.at); return `${d.getFullYear()}-${nn(d.getMonth() + 1)}-${nn(d.getDate())}`; }; wanted.day = null; const v = list.findLast((x) => key(x) >= day) || list[0], i = rows.findIndex((r) => r.v === v); if (i < 0) return; choose(i, 'center'); see(n); }
+  // A day chosen elsewhere: the version it began with, or the last one before it, on the chapter you wrote first.
+  function find() { const { day, n } = wanted, key = (v) => { const d = new Date(v.at); return `${d.getFullYear()}-${nn(d.getMonth() + 1)}-${nn(d.getDate())}`; }; wanted.day = null; const v = list.findLast((x) => key(x) === day) || list.find((x) => key(x) < day) || list.at(-1), i = rows.findIndex((r) => r.v === v); if (i < 0) return; choose(i, 'center'); see(n); }
   function draw(key) {
     const out = []; rows = []; let head = ''; const put = (r, cls, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'th-' + rows.length, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const v of list) {
@@ -78,5 +78,5 @@ export function makeVersions(o) {
   function resize() { if (open) el.style.width = o.width() + 'px'; }
   function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; got.clear(); rows = []; on = -1; list = []; box.replaceChildren(); foot.hidden = true; resize(); load(); box.focus({ preventScroll: true }); }
   function close() { if (!open) return; open = false; asked++; clearTimeout(wait); el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(from); }
-  return { el, show, close, resize, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); then.remove(); } };
+  return { el, show, close, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { clearTimeout(wait); el.remove(); then.remove(); } };
 }
