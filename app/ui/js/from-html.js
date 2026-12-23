@@ -60,7 +60,7 @@ export function markdownOf(html, plain = '', { links = false } = {}) {
   }
   const dress = ({ kind, text }) => kind[0] === 'h' ? '#'.repeat(kind[1]) + ' ' + text.replace(/\n/g, ' ') : kind === 'q' ? text.split('\n').map((l) => '> ' + l).join('\n') : kind[0] === 'l' ? kind.slice(1) + text.replace(/\n/g, ' ') : BREAK.test(text.replace(/\\/g, '')) ? text.replace(/\\/g, '') : text.replace(/^(#{1,6} |>)/gm, '\\$1');
   walk(body, { kind: 'p', em: false, strong: false, list: null }); flush('p'); const main = blocks; let out = '';
-  main.forEach((b, i) => { const a = main[i - 1]; out += (!a ? '' : a.kind[0] === 'l' && b.kind[0] === 'l' ? '\n' : a.tight && b.tight && !a.shut ? '\n' : '\n\n') + dress(b); });
+  main.forEach((b, i) => { const a = main[i - 1]; out += (!a ? '' : a.kind[0] === 'l' && b.kind[0] === 'l' ? '\n' : a.tight && b.tight && a.kind === b.kind && !a.shut ? '\n' : '\n\n') + dress(b); });
   if (!rich && main.length < 2) return null; if (main.length === 1 && main[0].kind === 'p' && !notes.length) out = (/^[ \t\xa0]/.test(plain) ? ' ' : '') + out + (/[ \t\xa0]$/.test(plain) ? ' ' : '');   // a few words, with the space that was chosen with them
   const under = notes.map(({ home }, i) => { gone.delete(home); blocks = []; walk(home, { kind: 'p', em: false, strong: false, list: null }); flush('p'); return `[^${i + 1}]: ` + blocks.map((b) => b.text.replace(/\n/g, ' ')).join('\n\n    '); });
   return out + (under.length ? '\n\n' + under.join('\n') : '');
