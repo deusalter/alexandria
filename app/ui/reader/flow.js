@@ -84,8 +84,9 @@ export function makeFlow(scroller, o) {
   }
 
   // ---- a chapter as a page ----
+  const ownOf = (chapter) => ({ lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' });
   function makePage(chapter, soften) {
-    const own = { lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' }, page = h('section', { class: 'page reading reader book even', 'data-text': chapter.id, ...own });
+    const own = ownOf(chapter), page = h('section', { class: 'page reading reader book even', 'data-text': chapter.id, ...own });
     const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }), left = h('div', { class: 'margin left' }), right = h('div', { class: 'margin right' }), col = h('article', { class: 'column', tabindex: '-1' });
     const tethers = document.createElementNS(SVG, 'svg'); tethers.setAttribute('class', 'tethers'); tethers.setAttribute('aria-hidden', 'true');
     const body = h('div', { class: 'reading-body' }, tethers, left, col, right);
@@ -130,8 +131,10 @@ export function makeFlow(scroller, o) {
   // or jumping the reader's position.
   function updateChapter(P, nextChapter, { fromScan = false } = {}) {
     if (!P || dead) return;
+    const own = ownOf(nextChapter), mirrored = own.dir !== P.own.dir;   // a scan says which way its book runs only when its words are read
+    if (mirrored && P === active) arrive();
     const apply = () => {
-      P.chapter = nextChapter;
+      P.chapter = nextChapter; P.own = own; P.page.lang = own.lang; P.page.dir = own.dir;
       const marks = Map.groupBy(nextChapter.marks || [], (m) => m.target || m.block);
       const titleNorm = normHead(P.title);
       const first = nextChapter.blocks[0];
@@ -152,7 +155,7 @@ export function makeFlow(scroller, o) {
           P.blocks.delete(id);
         }
       }
-      const head = P.col.querySelector(':scope > .text-head');
+      const head = P.col.querySelector(':scope > .text-head'); if (head) turnBlock(head, {}, differing([P.title], own)[0]);
       let anchor = head;
       const nextMap = new Map();
       const els = [];
@@ -194,7 +197,8 @@ export function makeFlow(scroller, o) {
         before.length = 0; total = 0;
         for (const c of o.chapters) { before.push(total); total += c.chars || 1; }
       }
-      if (type.turned && P === active) P.sheets = count(P);
+      if (mirrored && P.page.isConnected) fill(P);
+      if (type.turned && P === active) { P.sheets = count(P); if (mirrored) { sheet = clamp(sheet, 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); } }   // the same sheet, on the other side
       settle(P);
     };
     if (fromScan) {
