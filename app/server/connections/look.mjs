@@ -34,6 +34,7 @@ const AGAIN_AFTER_DAYS = 30; // by then the archive holds other things, and the 
 const KEPT_STARTS = 2_000;
 const AGENT_TIMEOUT_MS = 90_000;
 const TENSE = new Set(['tension', 'argument']);
+const UNREADABLE = 'The agent’s answer could not be read.';
 
 const hashOf = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 export const startKey = (p) => `${p.ref}@${hashOf(p.text)}`;
@@ -66,27 +67,40 @@ const fit = (p) => countWords(p.text) >= MIN_START_WORDS && new Set(extractConte
 
 /** Words in a note that stand behind ">" are somebody else's. */
 const quoted = (p) => p.kind === 'linked-note' && /^[^\S\n]*>/.test(p.rawText.slice(p.rawText.lastIndexOf('\n', p.charOffset - 1) + 1));
+/** A paragraph of yours that goes on to quote: up to there. */
+const untilQuoted = (p) => {
+  const at = p.kind === 'linked-note' && !quoted(p) ? p.text.search(/\n[^\S\n]*>/) : -1;
+  return at < 0 ? p : { ...p, text: p.text.slice(0, at).trimEnd() };
+};
 
-/** What you wrote, newest first, a hundred notes at a time. */
-async function* yourWords(archiveDir, idx, cache, maybeYield) {
+/** What you wrote, newest first, a hundred notes at a time. `only`: of these alone. */
+async function* yourWords(archiveDir, idx, cache, maybeYield, only = null) {
   const when = new Map();
   const bare = new Set();
   for (const r of idx.db.prepare('SELECT id, date, note FROM annotations').all()) { when.set(r.id, r.date); if (!String(r.note || '').trim()) bare.add(r.id); }
   for (const r of idx.db.prepare('SELECT id, date FROM memories').all()) when.set(r.id, r.date);
   for (const r of idx.db.prepare('SELECT rel_path, mtime_ms FROM linked_notes').all()) when.set(`note:${r.rel_path}`, new Date(r.mtime_ms).toISOString());
-  const docs = [...cache.docs.values()].filter((d) => !isBookDoc(d) && !(d.kind === 'note' && bare.has(d.entity_id)))
+  const docs = [...cache.docs.values()].filter((d) => !isBookDoc(d) && (!only || only.has(d.entity_id)) && !(d.kind === 'note' && bare.has(d.entity_id)))
     .sort((a, b) => String(when.get(b.entity_id) || '').localeCompare(String(when.get(a.entity_id) || '')) || b.doc_id - a.doc_id);
   for (let i = 0; i < docs.length; i += AT_ONCE) {
     // Passages come grouped by kind: put them back in the order of the notes they are from.
     const order = new Map(docs.slice(i, i + AT_ONCE).map((d, n) => [d.entity_id, n]));
     const all = await loadPassages(archiveDir, idx, cache, docs.slice(i, i + AT_ONCE), maybeYield);
-    yield* all.filter((p) => p.provenance === 'human' && !quoted(p) && fit(p)).sort((a, b) => (order.get(a.ref) ?? 0) - (order.get(b.ref) ?? 0));
+    yield* all.filter((p) => p.provenance === 'human' && !quoted(p)).map(untilQuoted).filter(fit).sort((a, b) => (order.get(a.ref) ?? 0) - (order.get(b.ref) ?? 0));
   }
 }
 
+/** What you wrote in your drafts, as it was last saved, the chapter you were at last first. */
+async function* yourDrafts(archiveDir, idx, cache, maybeYield, only = null) {
+  const when = new Map(idx.db.prepare('SELECT id, last_edited FROM manuscript_chapters').all().map((r) => [r.id, r.last_edited]));
+  const docs = [...cache.drafts.values()].filter((d) => !only || only.has(d.entity_id))
+    .sort((a, b) => String(when.get(b.entity_id) || '').localeCompare(String(when.get(a.entity_id) || '')) || b.doc_id - a.doc_id);
+  for (const d of docs) yield* (await loadPassages(archiveDir, idx, cache, [d], maybeYield)).filter(fit);
+}
+
 /** The paragraphs you marked in books, newest first. */
-async function* yourMarks(archiveDir, idx, cache, maybeYield) {
-  const rows = idx.db.prepare("SELECT target, text_id, MAX(date) AS date FROM annotations WHERE target <> '' GROUP BY target ORDER BY date DESC, target").all();
+async function* yourMarks(archiveDir, idx, cache, maybeYield, only = null) {
+  const rows = idx.db.prepare("SELECT target, text_id, MAX(date) AS date FROM annotations WHERE target <> '' GROUP BY target ORDER BY date DESC, target").all().filter((r) => !only || only.has(r.target));
   for (let i = 0; i < rows.length; i += AT_ONCE) {
     const some = rows.slice(i, i + AT_ONCE);
     const texts = new Set(some.map((r) => r.text_id).filter(Boolean));
@@ -98,9 +112,10 @@ async function* yourMarks(archiveDir, idx, cache, maybeYield) {
 
 /**
  * Up to `count` passages to begin with that have never been one: your own words and your marks take turns,
- * and when there are none of the one kind left, the other. None at all, and nothing is asked.
+ * and when there are none of the one kind left, the other. None at all, and nothing is asked. Of your own words
+ * notes and drafts take turns too, so that a long draft does not keep your notes waiting.
  * Passages your agent has already read, whose idea is kept, come alone and first: they cost one call.
- * When there is nothing new, the one looked from longest ago, if that is a month.
+ * When there is nothing new, the one looked from (or given up) longest ago, if that is a month.
  * `inside(passage)` keeps to a part of the archive, `skip(key)` leaves passages out.
  */
 export async function chooseStarts(archiveDir, { count = 1, sync = true, date = todayIso(), inside = null, skip = null } = {}) {
@@ -115,29 +130,43 @@ export async function chooseStarts(archiveDir, { count = 1, sync = true, date = 
   return withArchiveIndex(archiveDir, async (idx) => {
     if (sync) await idx.sync();
     const cache = getIndexCache(idx);
-    const kinds = [['written', yourWords], ['marked', yourMarks]];
-    const fresh = [[], []];
+    const own = [['written', yourWords], ['written', yourDrafts]];
+    const marks = [['marked', yourMarks]];
+    const may = async (p, key) => all.get(key)?.failedOn !== date && !(inside && !inside(p)) && !skip?.(key)
+      && (await checkRefsPrivacy(archiveDir, [privacyEntryFor(p)])).allowed;
+    const fresh = new Map();
     let again = null;
-    for (const [n, [from, list]] of (ownFirst ? kinds : kinds.reverse()).entries()) {
+    for (const [from, list] of ownFirst ? [...own, ...marks] : [...marks, ...own]) {
+      const some = [];
+      fresh.set(list, some);
+      // Ideas of this kind that are kept and not yet looked from. Only where they came from is read: one whose
+      // words have changed since is not there any more, and nothing goes looking for it.
+      const kept = new Set([...all.values()].filter((s) => s.from === from && s.search?.idea && !over(s)).map((s) => s.key.slice(0, s.key.lastIndexOf('@'))));
+      if (kept.size) {
+        for await (const p of list(archiveDir, idx, cache, maybeYield, kept)) {
+          const known = all.get(startKey(p));
+          if (known?.search?.idea && !over(known) && await may(p, known.key)) return [{ ...p, from, read: true }];
+        }
+      }
       for await (const p of list(archiveDir, idx, cache, maybeYield)) {
         const key = startKey(p);
         const known = all.get(key);
-        const old = known?.done && known.search?.idea && known.date <= longAgo && known.date < (again?.date || '9');
-        if (known?.failedOn === date || (known && over(known) && !old) || (inside && !inside(p)) || skip?.(key)) continue;
-        if (!(await checkRefsPrivacy(archiveDir, [privacyEntryFor(p)])).allowed) continue;
-        if (known && over(known)) { again = { date: known.date, start: { ...p, from } }; continue; }
+        // An idea that is kept costs one call, so those given up come after them.
+        const turn = known && `${known.search?.idea ? 0 : 1} ${known.date}`;
+        const old = (known?.done ? known.search?.idea : known?.tries >= TRIES) && known.date <= longAgo && turn < (again?.turn || '9');
+        if ((known && over(known) && !old) || !(await may(p, key))) continue;
+        if (known && over(known)) { again = { turn, start: { ...p, from } }; continue; }
         if (known?.search?.idea) return [{ ...p, from, read: true }];
-        if (fresh[n].length < count) fresh[n].push({ ...p, from });
-        if (fresh[n].length >= count && !(ready(all, from, over))) break;
+        some.push({ ...p, from });
+        if (some.length >= count) break;
       }
     }
-    const turns = Array.from({ length: count }, (_, n) => [fresh[0][n], fresh[1][n]]).flat().filter(Boolean).slice(0, count);
+    const inTurns = (a, b) => Array.from({ length: count }, (_, n) => [a[n], b[n]]).flat().filter(Boolean).slice(0, count);
+    const written = inTurns(fresh.get(yourWords), fresh.get(yourDrafts)), marked = fresh.get(yourMarks);
+    const turns = ownFirst ? inTurns(written, marked) : inTurns(marked, written);
     return turns.length ? turns : again ? [{ ...again.start, read: true }] : [];
   });
 }
-
-/** Whether an idea of this kind is kept and not yet looked from: then it is worth going on until it comes. */
-const ready = (all, from, over) => [...all.values()].some((s) => s.from === from && s.search?.idea && !over(s));
 
 export const chooseStart = async (archiveDir, options = {}) => (await chooseStarts(archiveDir, options))[0] || null;
 
@@ -292,12 +321,14 @@ export async function readIdeas(archiveDir, starts, { agent = 'claude', runner =
   const raw = await ask(buildIdeasPrompt(texts), open.map((p, i) => itemOf(p, texts[i])));
   if (raw === null) return { calls: calls(), ...usedUp() };
   const got = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.passages));
+  let understood = 0;
   for (const [i, p] of open.entries()) {
     const said = got.ok ? got.value.passages.find((x) => x?.n === i + 1) : null;
     const search = said ? readSearchAnswer(JSON.stringify(said)) : null;
+    if (search) understood += 1;
     await keep(p, search ? { search, tries: 0, ...(search.idea ? {} : { done: true }) } : { tries: (before.find((s) => s.key === startKey(p))?.tries || 0) + 1 });
   }
-  return { calls: calls() };
+  return { calls: calls(), ...(understood ? {} : { reason: UNREADABLE }) };
 }
 
 /**
@@ -329,7 +360,7 @@ export async function lookFromStart(archiveDir, archive, start, {
     const raw = await ask(buildIdeaPrompt(startText), [itemOf(start, startText)]);
     if (raw === null) return usedUp();
     search = readSearchAnswer(raw);
-    if (!search) { await useless(); return none('The agent\'s answer could not be read.', { malformed: true }); }
+    if (!search) { await useless(); return none(UNREADABLE, { malformed: true }); }
     await remember({ search, date, tries: 0, ...(search.idea ? {} : { done: true }) });
   }
   if (!(await open(start))) return none(...PRIVATE);
@@ -346,7 +377,7 @@ export async function lookFromStart(archiveDir, archive, start, {
     && !own.has(p.workId) && !own.has(p.sourceWorkId)
     && !refsDone.has(canonicalPairKey(start.ref, p.ref))
     && !areTwoNotesDirectlyLinkedSync(archiveDir, archive, start.ref, p.ref);
-  const shortlist = (await withArchiveIndex(archiveDir, (idx) => findShortlist(archiveDir, idx, search, keep, createYieldBudget(10))))
+  const shortlist = (await withArchiveIndex(archiveDir, (idx) => findShortlist(archiveDir, idx, search, keep, createYieldBudget(10), { drafts: true })))
     .filter((x) => !sameWords(startText, x.p.text));
   if (shortlist.length === 0) { await remember({ done: true, date }); return none('Nothing in the archive comes near it.'); }
 
@@ -364,8 +395,8 @@ export async function findStart(archiveDir, ref, { at = null } = {}) {
     await idx.sync();
     const cache = getIndexCache(idx);
     const textId = /^(t-[^:]+):/.exec(ref)?.[1] || null;
-    const docs = [...cache.docs.values()].filter((d) => (textId ? isBookDoc(d) && d.text_id === textId : !isBookDoc(d) && d.entity_id === ref));
-    const all = (await loadPassages(archiveDir, idx, cache, docs, createYieldBudget(10))).filter((p) => p.ref === ref);
+    const docs = [...cache.docs.values(), ...cache.drafts.values()].filter((d) => (textId ? isBookDoc(d) && d.text_id === textId : !isBookDoc(d) && d.entity_id === ref));
+    const all = (await loadPassages(archiveDir, idx, cache, docs, createYieldBudget(10))).filter((p) => p.ref === ref).map(untilQuoted);
     const near = at === null ? null : all.find((p) => at >= p.charOffset && at <= p.charOffset + p.text.length);
     return near || all.sort((a, b) => b.text.length - a.text.length)[0] || null;
   });

@@ -2,7 +2,7 @@
    server keeps to in one look. */
 import { agentName } from './archive.js';
 
-const what = s => `read up to ${s.reads.own} things you wrote or marked, and up to ${s.reads.others} short passages from your books and notes, each time it looks`;
+const what = s => `read up to ${s.reads.own} things you wrote or marked, and up to ${s.reads.others} short passages from your books, notes and drafts, each time it looks`;
 export const question = s => `May ${agentName(s.agent)} ${what(s)}? Never private ones.`;
 export const statement = s => `${agentName(s.agent)} may ${what(s)}. Never private ones.`;
 /** What is on: whatever was chosen once, without a yes to this agent and this much nothing is sent. */
