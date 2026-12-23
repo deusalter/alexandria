@@ -173,28 +173,28 @@ try {
   });
   await runner.check('the edge by itself: names always stand, Enter goes beneath the day and Escape back, new days keep the chosen one, a held key asks once', async () => {
     const got = await page.evaluate(async () => {
-      const { edge } = await import('/ui/js/edge.js'), day = i => new Date(2026, 5, 20 - i, 9).toISOString(), wait = t => new Promise(r => setTimeout(r, t));
+      const { edge } = await import('/ui/js/edge.js'), day = i => new Date(2026, 5, 20 - i, 9).toISOString(), until = async is => { for (const t = performance.now(); !is() && performance.now() - t < 8000;) await new Promise(r => setTimeout(r, 10)); }; // what it never came to is said below
       const all = Array.from({ length: 300 }, (_, i) => ({ key: 'k' + i, at: day(i), words: 80000 - i * 40 + (i === 3 ? 900 : 0), name: { 4: 'Before Lena read it', 200: 'First whole draft' }[i] }));
       const asked = [], out = {}, box = document.createElement('div');
       box.style.cssText = 'position:fixed;inset:0 auto 0 0;width:300px;height:700px;display:flex;flex-direction:column;z-index:99';
       const e = edge(all, { chosen: 'k0', now: 80010, choose: k => asked.push(k) }); e.el.style.flex = '1';
-      box.append(e.el); document.body.append(box); await wait(60);
+      box.append(e.el); document.body.append(box);
       const list = box.querySelector('.eg-list'), key = (k, repeat = false) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, repeat, bubbles: true, cancelable: true }));
       const named = () => [...box.querySelectorAll('.eg-name')].filter(x => x.offsetHeight > 10 && x.getBoundingClientRect().bottom <= 701).map(x => x.textContent).join();
-      out.names = named();
+      await until(() => named().split(',').length === 2); out.names = named();
       out.marks = [0, 2, 3].map(i => box.querySelectorAll('.eg-row')[i].querySelector('u, s')?.tagName).join();
-      list.focus(); key('ArrowDown'); await wait(150); for (let i = 0; i < 19; i++) { key('ArrowDown', true); await wait(8); } await wait(160);
+      list.focus(); key('ArrowDown'); await until(() => asked.length); for (let i = 0; i < 19; i++) key('ArrowDown', true); await until(() => asked.length > 1);
       out.asked = [asked[0], asked.at(-1), asked.length];
-      const b = document.createElement('input'); b.style.height = '120px'; e.beneath(b); await wait(60);
-      const row = box.querySelector('[aria-selected=true]').getBoundingClientRect(), at = b.getBoundingClientRect(), next = box.querySelectorAll('.eg-row')[21].getBoundingClientRect();
-      out.room = at.top >= row.bottom - 1 && next.top >= at.bottom - 1; out.after = named();
+      const b = document.createElement('input'); b.style.height = '120px'; e.beneath(b);
+      const top = x => x.getBoundingClientRect(), fits = () => top(b).top >= top(box.querySelector('[aria-selected=true]')).bottom - 1 && top(box.querySelectorAll('.eg-row')[21]).top >= top(b).bottom - 1;
+      await until(() => fits() && named().split(',').length === 2); out.room = fits(); out.after = named();
       key('Enter'); out.inside = document.activeElement === b; key('Escape'); out.back = document.activeElement === list;
       e.set([{ key: 'new', at: day(-1), words: 5 }, ...all], 80010); out.kept = box.querySelector('[aria-selected=true]').id;
-      b.focus(); e.set(all.filter(x => x.key !== 'k20'), 80010); out.focus = document.activeElement === list; await wait(160); out.gone = asked.at(-1);
-      e.set([]); e.set(all.slice(0, 2)); await wait(160); out.filled = asked.at(-1);
+      b.focus(); e.set(all.filter(x => x.key !== 'k20'), 80010); out.focus = document.activeElement === list; await until(() => asked.at(-1) !== 'k20'); out.gone = asked.at(-1);
+      asked.push(null); e.set([]); e.set(all.slice(0, 2)); await until(() => asked.at(-1)); out.filled = asked.at(-1);
       const few = document.createElement('div'); few.style.cssText = 'position:fixed;top:0;left:400px;width:280px;height:300px;display:flex;flex-direction:column';
-      const small = edge(all.slice(0, 6).map((x, i) => ({ ...x, name: i % 3 ? undefined : 'Named ' + i }))); small.el.style.flex = '1'; few.append(small.el); document.body.append(few); await wait(60);
-      out.few = [...few.querySelectorAll('.eg-name')].filter(x => x.offsetHeight > 10).length; small.destroy(); few.remove();
+      const small = edge(all.slice(0, 6).map((x, i) => ({ ...x, name: i % 3 ? undefined : 'Named ' + i }))); small.el.style.flex = '1'; few.append(small.el); document.body.append(few);
+      const stand = () => [...few.querySelectorAll('.eg-name')].filter(x => x.offsetHeight > 10).length; await until(() => stand() === 2); out.few = stand(); small.destroy(); few.remove();
       const two = edge(all.slice(0, 3)), ink = getComputedStyle(box.querySelector('.eg-row:not(.open)')).color; box.append(two.el);
       out.ids = new Set([...box.querySelectorAll('[id]')].map(x => x.id)).size === box.querySelectorAll('[id]').length;
       box.style.setProperty('--eg-soft', 'rgb(1, 2, 3)'); out.ink = getComputedStyle(box.querySelector('.eg-row:not(.open)')).color === 'rgb(1, 2, 3)' && ink !== 'rgb(1, 2, 3)';
