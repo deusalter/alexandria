@@ -70,9 +70,9 @@ export function mount(host, route, ctx) {
   const date = () => { const d = new Date(); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
 
   // ---- what you want of it, if you want anything: a length, a day to have it by, so many words in a day ----
-  const goals = () => { const a = ctx.aim?.(ms.id), m = draft.meta; return { words: a?.words || m.targetWords || null, until: (a?.words ? a.until : m.targetDate) || null, day: a?.day || m.dayTarget || null, hand: a }; };
+  const goals = () => { const a = ctx.aim?.(ms.id), m = draft.meta; return { words: a?.words || m.targetWords || null, until: (a?.words && a.until) || m.targetDate || null, day: a?.day || m.dayTarget || null, hand: a }; };
   // What an agent laid here and you leave as it is becomes yours with what you change.
-  const want = (what) => { const { words, until, day, hand } = goals(); return draft.patch({ ...(hand && { targetWords: words, targetDate: until, dayTarget: day }), ...what }).then(() => { if (hand) ctx.aimed?.(); noteDay(); tell(); }); };
+  const want = (what) => { const { words, until, day, hand } = goals(); return draft.patch({ ...(hand && { targetWords: words, targetDate: until, dayTarget: day }), ...what }).then(() => { ctx.aimed?.(ms.id); noteDay(); tell(); }); };
   // What you wrote today by hand, as the archive counts it. It is asked only while somebody wants to know.
   let written = null, asking = 0; const counts = () => { const g = goals(); return !!(contents?.open || g.day || (g.words && g.until)); };
   function noteDay(wait = 0) { clearTimeout(asking); if (!dead && counts()) asking = setTimeout(async () => { const k = date(); try { const { days, words } = await draft.days(k), d = days.find((x) => x.day === k), came = Object.values(d?.came || {}).reduce((a, b) => a + b, d?.elsewhere || 0), hand = (d?.written || 0) + (d?.untold?.added || 0); written = { day: k, n: hand, began: words - (hand + came - (d?.out || 0) - (d?.untold?.out || 0)) }; } catch { written = null; } if (!dead) { tell(); contents?.sums(); } }, wait); }

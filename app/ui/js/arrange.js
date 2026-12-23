@@ -89,6 +89,10 @@ const GENERAL_ARRANGE_RE = new RegExp(
 // Place-specific short commands on non-reading surfaces (library, memory, discovery).
 const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
 
+// A target for a manuscript: "ninety thousand words by March", "500 words a day".
+const AIM_RE = /\b(?:target|goal)\b.*\bwords\b|\bwords\b.*\b(?:target|goal|(?:a|per|every|each) day|daily|by (?:the |next |new |end|\d|jan|feb|mar|apr|may|june|july|aug|sep|oct|nov|dec|spring|summer|autumn|fall|winter|christmas|easter))/i;
+const ASKS_RE = /^(?:how|what|which|who|when|where|why|did|do|does|have|has|is|are|am|was|were|will|can i|should)\b/i;
+
 /** True when a request is about how things are shown, not a question for an answer in words. */
 export function shouldArrange(request, place) {
   const line = withoutHandle(request);
@@ -97,6 +101,7 @@ export function shouldArrange(request, place) {
   if (STRONG_ARRANGE_RE.test(line)) return true;
   if (LITERARY_QUESTION_RE.test(line)) return false;
   if (GENERAL_ARRANGE_RE.test(line)) return true;
+  if (place === 'studio' && AIM_RE.test(line) && !ASKS_RE.test(line)) return true;
   return place !== 'reader' && place !== 'studio' && LIST_SURFACE_RE.test(line);
 }
 

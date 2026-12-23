@@ -63,7 +63,7 @@ const context = shell => ({
   chapters: () => hand.layout.chapters || null,
   // A target an agent has laid over your own: yours again as soon as you set one yourself.
   aim: id => (hand.layout.laid.aim?.manuscript === id ? hand.layout.laid.aim : null),
-  aimed: () => hand.userSuperseded('draft.aim', null, { noRender: true }),
+  aimed: id => hand.userSuperseded('draft.aim', null, { noRender: true, of: p => p.manuscript === id }),
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
