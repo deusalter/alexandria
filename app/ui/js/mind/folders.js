@@ -6,7 +6,7 @@ import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { iso, longDate } from './daybook.js';
+import { iso, longDate } from './dates.js';
 import { announce, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';

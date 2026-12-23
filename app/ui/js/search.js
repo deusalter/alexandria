@@ -6,7 +6,7 @@ import { emit, on } from './bus.js';
 import { commands, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
 import { COMMON, fold, holds, marked, seek, termsOf } from './match.js';
-import { longDate } from './mind/daybook.js';
+import { longDate } from './mind/dates.js';
 import { asRead, fileName, forget, isNote, lastNotes, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
 import { languageOf, runs } from './script.js';

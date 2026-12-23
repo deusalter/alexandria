@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Lazy startup (ui/js/loader.js): at open only the worn theme and the opening screen are fetched. No screen may
 // stand without a stylesheet it needs, and no change of theme may show a page whose sheet is not here yet.
+/* global CSSStyleSheet */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
