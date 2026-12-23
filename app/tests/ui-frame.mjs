@@ -220,6 +220,31 @@ try {
     await p.close();
   });
 
+  await runner.check('the lamp of Lucubration does not shine on the words of the bar, on one line, on two and at twice the text size', async () => {
+    const told = [];
+    for (const place of ['#library', '#reader']) for (const [width, text] of [[1280, '100%'], [700, '100%'], [1280, '200%']]) { // in the Reader the lamp stands behind Settings
+      const p = await ctx.newPage(); await p.setViewportSize({ width, height: 800 }); await open(p, place, '&theme=lucubration&light=night');
+      await p.evaluate(async (size) => { document.documentElement.style.fontSize = size; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); }, text);
+      const words = await p.evaluate(() => [...document.querySelectorAll('#head :is(.place, .tool:not([hidden]))')].map((w) => {
+        const line = document.createRange(); line.selectNodeContents(w); const b = line.getBoundingClientRect(), c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(w).color; c.fillRect(0, 0, 1, 1);
+        return { word: w.textContent.trim(), box: [b.left, b.top, b.width, b.height].map(Math.round), ink: [...c.getImageData(0, 0, 1, 1).data] };
+      }));
+      await p.addStyleTag({ content: '#head * { color: transparent !important; } #head *::after { background: none !important; }' });
+      const picture = (await p.screenshot({ animations: 'disabled' })).toString('base64');
+      told.push(...await p.evaluate(async ({ words, picture, at }) => {
+        const image = await createImageBitmap(new Blob([Uint8Array.from(atob(picture), (x) => x.charCodeAt(0))])), c = new OffscreenCanvas(image.width, image.height).getContext('2d'); c.drawImage(image, 0, 0);
+        const light = (rgb) => rgb.map((x) => ((x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [0.2126, 0.7152, 0.0722][i], 0.05);
+        return words.map(({ word, box, ink }) => {
+          const d = c.getImageData(...box).data; let least = 99;
+          for (let i = 0; i < d.length; i += 4) { const under = [d[i], d[i + 1], d[i + 2]], a = ink[3] / 255; least = Math.min(least, light(under.map((x, n) => ink[n] * a + x * (1 - a))) / light(under)); }
+          return { word, at, least: Math.round(least * 100) / 100 };
+        });
+      }, { words, picture, at: `${place} ${width} at ${text}` })); await p.close();
+    }
+    ok(told.length === 60, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < (w.at.endsWith('1280 at 100%') ? 5 : 6.2)); // on one line the veil thins behind the words, as it always did
+    ok(!faint.length, faint.map((w) => `${w.word} (${w.at}): ${w.least}`).join(', '));
+  });
+
   await runner.check('the light you chose stays when you change the theme, by its spine, by T and after a reload', async () => {
     const wear = async (id) => { await page.locator(`.look[data-id=${id}]`).click(); await page.waitForFunction((t) => document.documentElement.dataset.theme === t, id); return (await worn(page)).light; };
     await open(page, '#settings/look'); await wear('mordant'); await page.locator('.choice [data-id=night]').click();
