@@ -454,7 +454,7 @@ try {
     assert.deepEqual([...print.matchAll(/<sup class="fn-ref"([^>]*)>(\d+)</g)].map((m) => m[2] + (m[1] ? '' : ' again')), ['1', '1 again', '2', '1 again', '3', '1', '2', '1 again']);
 
     // Brought back in, also as another program writes the same: in one field, and with quotation marks
-    const simple = doc.replace(/<w:r>(?:(?!<\/w:r>).)*fldCharType="begin"\/><\/w:r>.*?NOTEREF (\w+) .*?fldCharType="end"\/><\/w:r>/g, '<w:fldSimple w:instr=" NOTEREF &quot;$1&quot; \\h "><w:r><w:t>1</w:t></w:r></w:fldSimple>');
+    const simple = doc.replace(/<w:r>(?:(?!<\/w:r>).)*fldCharType="begin"\/><\/w:r>.*?NOTEREF (\w+) .*?fldCharType="end"\/><\/w:r>/g, '<w:fldSimple w:instr=" NOTEREF &quot;$1&quot; \\h \\f "><w:r><w:t>1</w:t></w:r></w:fldSimple>');
     assert.equal(simple.split('fldSimple w:instr').length, 4);
     zip.updateFile('word/document.xml', Buffer.from(simple));
     for (const buffer of [docx.buffer, zip.toBuffer()]) {
@@ -463,6 +463,12 @@ try {
       assert.match(all, /Other\[\^1\] words\.\[\^2\] And these\.\[\^1\]/);
       assert.equal(all.split('Mine alone.').length, 2);
     }
+
+    // "See note 1 above" is a sentence with a number in it, and stays one
+    const field = (what, said) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> NOTEREF _RefNote1 ${what} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>${said}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+    const text = (t) => `<w:r><w:t xml:space="preserve">${t}</w:t></w:r>`, last = doc.lastIndexOf('<w:sectPr');
+    zip.updateFile('word/document.xml', Buffer.from(`${doc.slice(0, last)}<w:p>${text('See note ')}${field('\\h', '1')}${text(', or note ')}${field('\\p \\h', '1 above')}${text(', or ')}<w:fldSimple w:instr=" NOTEREF _RefNote1 \\h "><w:r><w:t>1</w:t></w:r></w:fldSimple>${text('.')}</w:p>${doc.slice(last)}`));
+    assert.match((await importDraftBuffer(archiveDir, zip.toBuffer(), 'said.docx')).chapters.map((c) => c.text).join('\n'), /See note 1, or note 1 above, or 1\./);
   });
 
   await check('All three formats and every style keep every citation across body, short footnotes, and long multi-paragraph footnotes with exact reference count', async () => {

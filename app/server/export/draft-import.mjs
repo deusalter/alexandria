@@ -352,7 +352,10 @@ function findDescendants(nodes, targetLocalName, out = []) {
   return out;
 }
 
-/** Where the text points again to a note it has (Word's NOTEREF), it is that note's reference once more, not a number. */
+/**
+ * Where the mark of a note stands a second time (Word's NOTEREF with \f, set as a note's number is), it is that note's
+ * reference once more. Without \f, or with \p, it is words of a sentence, "see note 3 above", and stays as written.
+ */
 function readNoteCrossReferences(bodyNodes) {
   const refOf = new Map(), open = new Set();
   const find = (nodes) => {
@@ -367,7 +370,8 @@ function readNoteCrossReferences(bodyNodes) {
   };
   find(bodyNodes);
   if (!refOf.size) return;
-  const target = (instruction) => refOf.get(/^\s*NOTEREF\s+"?([^\s"\\]+)/i.exec(instruction)?.[1]);
+  const target = (instruction) => /\\f\b/i.test(instruction) && !/\\p\b/i.test(instruction) && refOf.get(/^\s*NOTEREF\s+"?([^\s"\\]+)/i.exec(instruction)?.[1]);
+  const bare = (run) => !findChild(nodeChildren(run), 't');
   const kind = (run) => getAttr(findChild(nodeChildren(run), 'fldChar'), 'fldCharType');
   const put = (nodes) => {
     for (let i = 0; i < nodes.length; i++) {
@@ -377,7 +381,7 @@ function readNoteCrossReferences(bodyNodes) {
       } else if (kind(nodes[i]) === 'begin') {
         let end = i + 1;
         while (end < nodes.length && !['begin', 'end'].includes(kind(nodes[end]))) end += 1;
-        const ref = kind(nodes[end]) === 'end' && target(nodes.slice(i, end).flatMap((n) => findChildren(nodeChildren(n), 'instrText')).map((n) => collectPlainText(nodeChildren(n))).join(''));
+        const ref = kind(nodes[end]) === 'end' && bare(nodes[i]) && bare(nodes[end]) && target(nodes.slice(i, end).flatMap((n) => findChildren(nodeChildren(n), 'instrText')).map((n) => collectPlainText(nodeChildren(n))).join(''));
         if (ref) nodes.splice(i, end - i + 1, { 'w:r': [ref] });
       }
       put(nodeChildren(nodes[i]));
