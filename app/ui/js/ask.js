@@ -64,6 +64,29 @@ function rangeOf(el, words) {
   }
   return null;
 }
+/** Where pages are turned, a paragraph may have begun on the one before: a few of its words from the first on that stands on
+    the open page. Empty when it begins there. page: the edges of the open page. */
+function phraseHere(el, page) {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, n => (n.parentElement.closest('.pn') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)), words = [];
+  while (walk.nextNode()) { const n = walk.currentNode; for (const m of n.data.matchAll(/\S+/g)) words.push({ n, from: m.index, to: m.index + m[0].length }); }
+  const back = getComputedStyle(el).direction === 'rtl', range = document.createRange();
+  const before = ({ n, from, to }) => {
+    range.setStart(n, from);
+    range.setEnd(n, to);
+    const r = range.getClientRects()[0];
+    return !!r && (back ? r.left >= page.right - 1 : r.right <= page.left + 1);
+  };
+  if (!words.length || !before(words[0])) return '';
+  let low = 0, high = words.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (before(words[mid])) low = mid + 1;
+    else high = mid;
+  }
+  const rest = words[low] ? words[low].n.data.slice(words[low].from) : '';
+  // To the end of the sentence, or twelve words; more than a word or two, so that they are found again.
+  return (/^(?:\S+\s+){3,11}?\S*[.;:!?](?=\s|$)|^(?:\S+\s+){0,11}\S+/.exec(rest) || [''])[0].replace(/,$/, '');
+}
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {
   const said = el.cloneNode(true);
@@ -113,11 +136,11 @@ function passage() {
   // has no words to see: it is asked about only if nothing else is in sight.
   const scroller = P.col.closest('.scroller'), box = (scroller || document.documentElement).getBoundingClientRect(), top = scroller ? box.top : 60, side = P.col.getBoundingClientRect();
   const inSight = b => [...b.getClientRects()].some(r => r.bottom > top + 64 && r.top < (scroller ? box.bottom : innerHeight) - 24 && r.right > side.left + 1 && r.left < side.right - 1);
-  const blocks = [...P.col.querySelectorAll('[data-block]')], long = blocks.filter(b => b.textContent.trim().length > 20);
-  const pool = long.length ? long : blocks, seen = pool.filter(inSight);
-  const el = seen.find(b => !b.matches('.shut')) || seen[0] || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
+  const blocks = [...P.col.querySelectorAll('[data-block]')], says = b => b.textContent.trim().length, long = blocks.filter(b => says(b) > 20);
+  const pool = long.length ? long : blocks, seen = blocks.filter(inSight), open = seen.filter(b => !b.matches('.shut') && says(b));
+  const el = open.find(b => says(b) > 20) || open[0] || seen.find(b => pool.includes(b)) || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
   if (!el) return about(P.col.querySelector('.text-head') || P.col, '', null);
-  const phrase = openingPhrase(el);
+  const phrase = phraseHere(el, side) || openingPhrase(el);
   return about(el, phrase, rangeOf(el, phrase));
 }
 
@@ -391,6 +414,8 @@ const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
     .map((t, i) => ({ ...t, id: 'turn-' + (i + 1), status: 'done' })));
 
 const coming = new Set(); // the dialogues, open or closed, in which an answer of this window is on its way
+/** The paragraphs of a text that an answer is on its way about, also before its first word has come. */
+export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a.textId === textId && a.blockId).map(a => a.blockId);
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
 const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
