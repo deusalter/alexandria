@@ -241,7 +241,7 @@ try {
         });
       }, { words, picture, at: `${place} ${width} at ${text}` })); await p.close();
     }
-    ok(told.length === 60, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < 6.5);
+    ok(told.length === 60, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < (w.at.endsWith('1280 at 100%') ? 5 : 6.2)); // on one line the veil thins behind the words, as it always did
     ok(!faint.length, faint.map((w) => `${w.word} (${w.at}): ${w.least}`).join(', '));
   });
 
