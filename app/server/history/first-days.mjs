@@ -117,21 +117,22 @@ export async function draftsFromObsidian(archiveDir) {
   return dirs;
 }
 
+/** The folder of the draft a chapter stands in, else null. */
+const folderOf = (rel) => (rel.startsWith('manuscripts/') && CHAPTER.exec(rel)?.[1]) || null;
 const dayOf = (since) => since.slice(-10);
 const baseName = (rel) => rel.replace(/^.*\//, '');
 const inMemory = (rel) => /^memory\/.*\.md$/i.test(rel);
 export const printOf = (f) => (f.size === 0 || (f.words === 0 && /\.md$/i.test(f.path)) ? null : f.sha256);
 /** What a file is known by under another name. Those without words are all alike. A chapter stays in its draft. */
 function wordsOf(rel, sha) {
-  const dir = CHAPTER.exec(rel)?.[1];
   if (sha === null) return inMemory(rel) ? 'nothing' : null;
-  return sha ? `${dir || ''} ${sha}` : null;
+  return sha ? `${folderOf(rel) || ''} ${sha}` : null;
 }
 
 /** A chapter's file gets a new name with a new title, but its number is its own for good: the app gives it to no other. */
 const numbered = (rel) => {
-  const m = CHAPTER.exec(rel);
-  return m && chapterNumber(rel) !== null ? `${m[1]}/#${chapterNumber(rel)}` : rel;
+  const dir = folderOf(rel);
+  return dir && chapterNumber(rel) !== null ? `${dir}/#${chapterNumber(rel)}` : rel;
 };
 
 function groupBy(items, mark) {
@@ -157,7 +158,7 @@ export function daysOfCopies(renumbered) {
   let afterGap = false;
 
   const draftOf = (rel) => {
-    const dir = CHAPTER.exec(rel)?.[1];
+    const dir = folderOf(rel);
     return dir && (!renumbered || renumbered.has(dir)) ? dir : null;
   };
   /** The earliest day counts. What a copy says itself goes before what is only seen from where the copy stands. */
@@ -169,8 +170,8 @@ export function daysOfCopies(renumbered) {
   }
   /** Two chapters with one number were made on two computers: only the name tells them apart. */
   function namesOf(files) {
-    const many = groupBy(files.keys(), numbered);
-    return (rel, former) => [many.get(numbered(rel)).length > 1 ? rel : numbered(rel), ...(former?.get(rel) || [])];
+    const many = groupBy([...files.keys()].filter(folderOf), numbered);
+    return (rel, former) => [many.get(numbered(rel))?.length > 1 ? rel : numbered(rel), ...(former?.get(rel) || [])];
   }
   function known(names) {
     let best = null;
@@ -227,9 +228,14 @@ export function daysOfCopies(renumbered) {
         afterGap = true;
         return;
       }
-      const listed = rec.files.filter((f) => f && typeof f.path === 'string').map((f) => ({ ...f, path: f.path.normalize('NFC') }));
-      const files = new Map(listed.map((f) => [f.path, printOf(f)]));
-      const told = new Map(listed.filter((f) => SINCE.test(f.since)).map((f) => [f.path, f.since]));
+      const files = new Map();
+      const told = new Map();
+      for (const f of rec.files) {
+        if (!f || typeof f.path !== 'string') continue;
+        const rel = f.path.normalize('NFC');
+        files.set(rel, printOf(f));
+        if (SINCE.test(f.since)) told.set(rel, f.since);
+      }
       const day = realDay(rec.day) || realDay(name);
       const unsure = `before ${day || name.slice(0, 10)}`;
       const fresh = day && !afterGap && name.slice(0, 10) !== beginning ? day : unsure;
@@ -245,7 +251,8 @@ export function daysOfCopies(renumbered) {
           drafts.get(dir).origin.set(rel, since);
           continue;
         }
-        for (const x of new Set([rel, numbered(rel)])) take(x, since, told.has(rel));
+        take(rel, since, told.has(rel));
+        if (numbered(rel) !== rel) take(numbered(rel), since, told.has(rel));
       }
       // A draft that is not in this copy is not begun yet, or put away for a while.
       for (const [dir, now] of byDraft) drafts.get(dir).last = now;
@@ -284,7 +291,7 @@ export function daysOfCopies(renumbered) {
  */
 export async function namesWithoutNumber(archiveDir, rels) {
   const out = new Map();
-  const dirs = new Set([...rels].map((rel) => CHAPTER.exec(rel)?.[1]).filter(Boolean));
+  const dirs = new Set([...rels].map(folderOf).filter(Boolean));
   for (const dir of dirs) {
     let chapters = [];
     try {
