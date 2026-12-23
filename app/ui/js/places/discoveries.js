@@ -680,14 +680,14 @@ const clothOf = id => (isFolder(id) ? 'var(--p-you)' : (id && A.get(id) && A.get
 function choose(page) {
   const books = A.works.filter(w => !w.guide && (w.anchorTexts || []).length),
     sources = [...known.folders, ...books];
-  const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => String(c.rawText ?? (c.text || []).join('')).trim())).length;
+  const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => (c.rawText || (c.text || []).join('')).trim())).length;
   if (books.length + known.notes + drafts < 2) {
     page.append(
       h(
         'div',
         { class: 'mind-empty', 'data-empty': 'true' },
         h('h1', null, 'Discoveries'),
-        h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : 'Add two books'),
+        h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books'),
       ),
       foot(null),
     );

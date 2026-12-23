@@ -430,15 +430,14 @@ try {
     fs.rmSync(place, { recursive: true });
     await fetch(alone.baseUrl + '/api/notes/tree?sync=1', { headers: alone.headers });
     const send = (where, headers, body) => fetch(alone.baseUrl + where, { method: 'POST', headers: { ...alone.headers, ...headers }, body });
-    must((await send('/api/import', { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' }, createSampleEpub())).ok, 'import failed');
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, alone);
     const p = await ctx.newPage();
     await p.goto(`${alone.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#discovery`);
-    await p.waitForSelector('text=Add another book');
+    await p.waitForSelector('text=Add two books');
     const made = await (await send('/api/manuscripts', { 'Content-Type': 'application/json' }, JSON.stringify({ title: 'On counting', kind: 'essay' }))).json();
     await p.reload();
-    await p.waitForSelector('text=Add another book'); // nothing is written in it yet
+    await p.waitForSelector('text=Add two books'); // nothing is written in it yet
     const id = made.manuscript.id,
       sheet = await (await fetch(`${alone.baseUrl}/api/manuscripts/${id}/draft`, { headers: alone.headers })).json();
     const [n] = Object.keys(sheet.texts).concat('01');
@@ -448,6 +447,9 @@ try {
       body: JSON.stringify({ base: { [n]: sheet.texts[n]?.rev ?? null }, order: [{ n: Number(n), title: 'One' }], texts: { [n]: 'Counting is not a guard against anything.' } }),
     });
     must(kept.ok, 'the draft is not kept: ' + (await kept.text()));
+    await p.reload();
+    await p.waitForSelector('text=Add a book');
+    must((await send('/api/import', { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' }, createSampleEpub())).ok, 'import failed');
     await p.reload();
     await p.waitForSelector('text=Look between them');
     await ctx.close();
