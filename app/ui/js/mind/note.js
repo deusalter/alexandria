@@ -25,8 +25,10 @@ function picture(path, more) {
   return img;
 }
 const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks: [], embeds: [], backlinks: [] };
+/* P.beside, when it stands beside another page (mind/note-beside.js): what is told there and not in the address. */
 export async function note(P, at) {
   let n;
+  const lead = (path, how) => (P.beside ? P.beside.to(path) : go(toNote(path), how));
   // A slow one has its name already.
   const name = P.path && h('h1', { class: 'ns-title' }, stem(P.path)),
     slow = setTimeout(() => name && P.leaf.append(name), 300);
@@ -36,6 +38,7 @@ export async function note(P, at) {
   } catch (e) {
     arrived();
     if (!P.page.isConnected) return;
+    if (P.beside && e.status === 404) return P.beside.none();
     const gone = e.status === 404,
       said = h(
         'div',
@@ -99,13 +102,13 @@ export async function note(P, at) {
     try {
       const x = l ? null : await ask('/api/notes/resolve', { target, from: from || P.path || '' });
       const path = x && x.resolvedPath;
-      if (path) return go(toNote(path));
+      if (path) return lead(path);
       const to = target.split('#')[0].replace(/^\/+/, ''),
         home = from ? parent(from) : P.folder,
         folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
-      go(toNote(made.note.path));
+      lead(made.note.path);
     } catch (e) {
       failed(e);
     }
@@ -146,7 +149,7 @@ export async function note(P, at) {
     'data-kept': 'yes',
     spellcheck: 'true',
   });
-  title.value = untitled ? '' : stem(P.path);
+  title.value = untitled ? P.called || '' : stem(P.path);
   const heading = h('h1', { class: 'sr-only' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
     title.style.height = '0';
@@ -238,7 +241,7 @@ export async function note(P, at) {
         saved = text;
         forget();
         toast('This note changed somewhere else. What you wrote is beside it.', 8000);
-        if (nowOpen() === P) go(toNote(mine.path), { replace: true });
+        if (P.beside || nowOpen() === P) lead(mine.path, { replace: true });
       } catch (x) {
         toast('Not saved. Copy your words before you leave.', 12000);
       }
@@ -325,6 +328,7 @@ export async function note(P, at) {
     learn(made.note);
     aside.say(made.note);
     forget(P.folder);
+    if (P.beside) return P.beside.named(P.path);
     if (nowOpen() !== P) return nowOpen()?.redrawColumn?.(true);
     replace(toNote(P.path));
     P.redrawColumn(true);
@@ -388,9 +392,15 @@ export async function note(P, at) {
       failed(e);
       refused = true;
     }
-    if (nowOpen() === P) replace(toNote(P.path));
+    if (P.beside) P.beside.named(P.path);
+    else if (nowOpen() === P) replace(toNote(P.path));
     nowOpen()?.redrawColumn?.(true);
     return !refused;
+  }
+  /** The name it had, before you wrote another. */
+  function unnamed() {
+    title.value = P.path ? stem(P.path) : '';
+    fit();
   }
   title.addEventListener('input', fit);
   title.addEventListener('keydown', e => {
@@ -398,8 +408,7 @@ export async function note(P, at) {
       e.preventDefault();
       body.start();
     } else if (e.key === 'Escape') {
-      title.value = P.path ? stem(P.path) : '';
-      fit();
+      unnamed();
       title.blur();
     }
   });
@@ -412,7 +421,7 @@ export async function note(P, at) {
       { class: 'ns-head' },
       heading,
       title,
-      h(
+      !P.beside && h(
         'button',
         {
           type: 'button',
@@ -453,6 +462,8 @@ export async function note(P, at) {
     heads = outline(P.col, scroll, body);
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
+  P.words = body;
+  P.leave = () => (document.activeElement === title ? unnamed() : body.close()); // Esc, wherever you are in it
   if (!P.path) title.focus({ preventScroll: true });
   if (at) {
     const t = placeIn(body.el, body.text(), at);
