@@ -241,6 +241,65 @@ try {
 
     const when = renderTemplateText('{{date:Do [of] MMMM}}', { date: '2026-12-22' }).text;
     assert.equal(when, '22nd of December');
+    assert.equal(renderTemplateText('{{date}}', { date: '2024-02-29' }).text, '2024-02-29', 'leap day renders verbatim');
+    assert.equal(renderTemplateText('{{date}} ({{date:YYYY-MM-DD}})', { date: '0050-03-10' }).text, '0050-03-10 (0050-03-10)');
+    for (const badDate of ['2026-02-31', '2026-02-29', '2026-04-31', '2026-13-01', '2026-00-10', '2026-01-00', 'not-a-date']) {
+      assert.throws(
+        () => renderTemplateText('{{date}}', { date: badDate }),
+        err => err && err.statusCode === 400,
+        `impossible date ${badDate} should be rejected with 400`,
+      );
+    }
+  });
+
+  await check("a page's own default: false and for: day properties survive becoming a template, default toggle, and render", async () => {
+    const dir = path.join(tmpDir, 'own-props');
+    const page = '---\nfor: day\ndefault: false\ntags: [work]\n---\n\n# Meeting {{date}}\n';
+    const made = await createTemplate(dir, { name: 'Meeting', kind: 'note', content: page });
+    assert.equal(made.kind, 'note');
+    assert.equal(made.isDefault, false);
+    assert.equal(made.content, page, 'copied byte for byte without dropping default: false');
+    assert.equal(made.page, page, 'folder template page view keeps both for: day and default: false');
+    const rendered = await renderSavedTemplate(dir, { id: made.id, vars: { date: '2026-05-01' } });
+    assert.equal(rendered.text, '---\nfor: day\ndefault: false\ntags: [work]\n---\n\n# Meeting 2026-05-01\n');
+
+    // Also with fromPage: true (stripping only identity properties like id/created) and default: no / 0.
+    const fromPageSrc = '---\nid: note-1\ncreated: 2026-01-01\nfor: book\ndefault: no\n---\n\n# Outline\n';
+    const expectedClean = '---\nfor: book\ndefault: no\n---\n\n# Outline\n';
+    const copied = await createTemplate(dir, { name: 'Outline', kind: 'chapter', content: fromPageSrc, fromPage: true });
+    assert.equal(copied.kind, 'chapter');
+    assert.equal(copied.isDefault, false);
+    assert.equal(copied.content, expectedClean);
+    assert.equal(copied.page, expectedClean);
+    assert.equal((await renderSavedTemplate(dir, { id: copied.id })).text, expectedClean);
+
+    // Toggling isDefault on and back off preserves the page's own default: false and for: day byte for byte.
+    const asDef = await saveTemplate(dir, made.id, { isDefault: true });
+    assert.equal(asDef.isDefault, true);
+    assert.equal(asDef.kind, 'note');
+    assert.equal(asDef.page, page);
+    assert.equal((await renderSavedTemplate(dir, { kind: 'note', vars: { date: '2026-05-02' } })).text, '---\nfor: day\ndefault: false\ntags: [work]\n---\n\n# Meeting 2026-05-02\n');
+    const edited = '---\nfor: day\ndefault: false\ntags: [work]\n---\n\n# Edited {{date}}\n';
+    const savedPage = await saveTemplate(dir, made.id, { page: edited });
+    assert.equal(savedPage.isDefault, true);
+    assert.equal(savedPage.page, edited);
+    const unset = await saveTemplate(dir, made.id, { isDefault: false });
+    assert.equal(unset.isDefault, false);
+    assert.equal(unset.content, edited, 'unsetting default restores the page front matter cleanly');
+    assert.equal(unset.page, edited);
+
+    // Flat template keeps its own kind even when the page has colliding for:/default: properties.
+    await fs.writeFile(path.join(dir, 'templates', 'Flat.md'), '---\nfor: day\ndefault: false\n---\nBody\n');
+    const flatDef = await saveTemplate(dir, 'Flat.md', { isDefault: true });
+    assert.equal(flatDef.kind, 'day');
+    assert.equal(flatDef.isDefault, true);
+    assert.equal(flatDef.page, '---\ndefault: false\n---\nBody\n');
+    assert.equal((await renderSavedTemplate(dir, { id: 'Flat.md' })).text, '---\ndefault: false\n---\nBody\n');
+    const flatSaved = await saveTemplate(dir, 'Flat.md', { page: '---\nfor: book\ndefault: false\n---\nNew\n' });
+    assert.equal(flatSaved.kind, 'day');
+    assert.equal(flatSaved.isDefault, true);
+    assert.equal(flatSaved.page, '---\nfor: book\ndefault: false\n---\nNew\n');
+    assert.equal((await renderSavedTemplate(dir, { id: 'Flat.md' })).text, '---\nfor: book\ndefault: false\n---\nNew\n');
   });
 
   await check('a sync copy starts nothing, and a name of emoji is short enough to be a file', async () => {
@@ -294,6 +353,12 @@ try {
     });
     assert.equal(rendered.status, 200);
     assert.equal(rendered.data.text, '# Moby-Dick by Herman Melville\n\nStarted 2026-05-01.\n');
+
+    const badDateRes = await req('POST', '/api/templates/render', {
+      kind: 'book',
+      vars: { book: 'Moby-Dick', date: '2026-02-31' },
+    });
+    assert.equal(badDateRes.status, 400);
 
     // What is refused over HTTP says why, and a stale save says what is there now.
     const again = await req('POST', '/api/templates', { name: 'Book Log', kind: 'book', content: 'x' });

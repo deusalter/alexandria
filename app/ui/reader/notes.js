@@ -57,21 +57,25 @@ export function makeNotes(o) {
   }
   function items(page) {
     if (failed.size) { sweep(); setTimeout(left); }
-    if (behind) for (const w of safe.drafts(page.id)) if (!(page.chapter.marks || []).some((m) => m.block === w.block && m.start === w.start && m.end === w.end)) add(page, { id: w.id, draft: true, note: '', block: w.block, start: w.start, end: w.end, quote: w.quote });
-    for (const m of page.chapter.marks || []) {
+    if (behind) for (const w of safe.drafts(page.id)) putBack(page, w);
+    for (const m of page.chapter.marks || []) stand(page, m);
+  }
+  // A new note the archive has refused, put back at its words. Gives it back, unless it stands there.
+  function putBack(page, w) { return (page.chapter.marks || []).some((m) => m.block === w.block && m.start === w.start && m.end === w.end) ? null : add(page, { id: w.id, draft: true, note: '', block: w.block, start: w.start, end: w.end, quote: w.quote }); }
+  function stand(page, m) {
       const held = safe.find(m.id, m.rev);
-      if (!m.note && !held) continue;
+      if (!m.note && !held) return;
+      if (isEmptied(m)) { m.note = ''; return; }   // you emptied it: only the archive does not know yet
       flow().add(page, 'right', item(page, m));
-      if (!held) continue;
+      if (!held) return;
       const { key, entry: w } = held;
-      if (w.note === (m.note || '')) { safe.drop(m.id, key); continue; }
+      if (w.note === (m.note || '')) { safe.drop(m.id, key); return; }
       m._keepKey = key;
       m.baseRev = w.rev || m.rev || null;
       m._words.textContent = w.note; if (behind) m._words.setAttribute('data-unsaved', '');
       if (w.conflict || (w.rev && m.rev && w.rev !== m.rev)) {
         showConflict(page, m, { note: m.note, kind: m.kind, rev: m.rev }, { mine: w.note, quiet: page !== P() });
       }
-    }
   }
 
   // Writes follow each other, one note at a time. What could not be written stays on the page and says so.
@@ -85,21 +89,24 @@ export function makeNotes(o) {
       try {
         if (!text.trim()) {                          // emptied: the mark stays, the note goes, once you have left it
           if (!done) return; if (m.draft) return discard(page, m);
-          if (m.note) { const { annotation } = await ctx.api('PATCH', url(m), { note: '', kind: 'mark', ...rev }); if (other()) return; m.note = ''; m.rev = annotation.rev; memory(m, { note: '', kind: 'mark', rev: annotation.rev }); }
+          if (m.note || isEmptied(m)) { const { annotation } = await safe.fly(ctx.api('PATCH', url(m), { note: '', kind: 'mark', ...rev })); if (other()) return; m.note = ''; m.rev = annotation.rev; memory(m, { note: '', kind: 'mark', rev: annotation.rev }); }
           return drop(page, m);
         }
-        if (m.draft) await create(page, m, text); else { const { annotation } = await ctx.api('PATCH', url(m), { note: text, kind: 'note', ...rev }); if (other()) return; m.rev = annotation.rev; safe.arrived(annotation); memory(m, { note: text, kind: 'note', rev: annotation.rev }); }
+        if (m.draft) await create(page, m, text); else { const { annotation } = await safe.fly(ctx.api('PATCH', url(m), { note: text, kind: 'note', ...rev })); if (other()) return; m.rev = annotation.rev; memory(m, { note: text, kind: 'note', rev: annotation.rev }); }
         m.note = text; m.baseRev = null; m._words?.removeAttribute('data-unsaved'); clearConflict(m); kept(page, m, was, text);
       } catch (e) {
         if (other()) return;
         const cur = e.status === 409 && e.data?.annotation;
-        if (cur && safe.own(cur) && cur.rev !== m.rev) { Object.assign(m, { rev: cur.rev, note: cur.note || '', baseRev: null }); save(page, m, m._words ? m._words.innerText.replace(/\n$/, '') : text, done); return; }   // sent from here a moment ago: these are the later words of the same note
+        if (cur && cur.rev !== rev.rev && await safe.own(cur)) { Object.assign(m, { rev: cur.rev, note: cur.note || '', baseRev: null }); save(page, m, m._words ? m._words.innerText.replace(/\n$/, '') : text, done); return; }   // sent from here a moment ago: these are the later words of the same note
         if (cur) { showConflict(page, m, cur); return; }
+        if (!text.trim() && !m.draft && !m.gone) emptied(page, m);
         m._words?.setAttribute('data-unsaved', ''); refused(page, m, e, () => m._words && save(page, m, m._words.innerText.replace(/\n$/, ''), document.activeElement !== m._words));
       }
     }));
     return m.chain;
   }
+  const isEmptied = (m) => { const w = safe.find(m.id)?.entry; return !!w && !w.note && !w.conflict; };
+  const emptied = (page, m) => { m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: '', ...(m.rev ? { rev: m.rev } : {}) }, m._keepKey); };   // that it is empty is kept too, until the archive knows
   function clearConflict(m) { m.conflict = false; m._words?.parentElement?.querySelector('.note-conflict')?.remove(); }
   // Changed elsewhere: keep the person's own words untouched and show the newer text beside them, never choosing for them.
   function showConflict(page, m, cur, opts = {}) {
@@ -109,19 +116,27 @@ export function makeNotes(o) {
     clearConflict(m); m.conflict = true; taken(m); m._words.setAttribute('data-unsaved', '');
     const mineNow = opts.mine !== undefined ? opts.mine : (m._words.isConnected ? m._words.innerText.replace(/\n$/, '') : m._words.textContent);
     m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: mineNow, ...(m.baseRev ? { rev: m.baseRev } : {}), conflict: true }, m._keepKey);
-    const useNewer = () => { if (m.draft) return discard(page, m); m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id, m._keepKey); m._keepKey = null; if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
-    let choosing = false;
+    // While Keep both is on its way the choice is made: the three words wait for it.
+    const useNewer = () => { if (m.choosing) return; if (m.draft) return discard(page, m); m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id, m._keepKey); m._keepKey = null; if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
+    const written = () => m._words ? m._words.innerText.replace(/\n$/, '') : null;
     const keepBoth = async () => {
-      if (choosing) return;
-      choosing = true;
-      const mine = m._words.innerText.replace(/\n$/, '');
+      if (m.choosing) return;
+      const mine = written();
       if (!mine.trim()) return useNewer();
+      m.choosing = true;
       const extra = { id: fresh(), draft: true, note: '', block: m.block, start: m.start, end: m.end, quote: m.quote };
       add(page, extra);
-      try { await create(page, extra, mine); } catch (e) { choosing = false; discard(page, extra); o.say(why(e, 'Your note could not be saved. It is still here.')); return; }
-      flow().add(page, 'right', item(page, extra)); useNewer();
+      try { await create(page, extra, mine); } catch (e) { m.choosing = false; discard(page, extra); o.say(why(e, 'Your note could not be saved. It is still here.')); return; }
+      const late = written(), typing = document.activeElement === m._words;
+      flow().add(page, 'right', item(page, extra)); m.choosing = false; useNewer();
+      if (!late?.trim() || late === mine) return;
+      // Written while your copy was on its way: it goes on in the copy, and so do you.
+      extra._words.textContent = late;
+      extra._keepKey = safe.put(extra.id, { ...text(extra), textId: page.id, note: late, ...(extra.rev ? { rev: extra.rev } : {}) });
+      save(page, extra, late, true);
+      if (typing) begin(page, extra);
     };
-    const replaceMine = () => { m.baseRev = null; clearConflict(m); save(page, m, m._words.innerText.replace(/\n$/, ''), true); };
+    const replaceMine = () => { if (m.choosing) return; m.baseRev = null; clearConflict(m); save(page, m, m._words.innerText.replace(/\n$/, ''), true); };
     hostEl.append(h('div', { class: 'note-conflict', role: 'region', 'aria-label': 'Changed elsewhere' },
       h('div', { class: 'nc-head' }, 'Changed elsewhere'),
       h('div', { class: 'nc-body' }, m.note || '(emptied)'),
@@ -142,13 +157,13 @@ export function makeNotes(o) {
   const url = (m) => '/api/annotations/' + encodeURIComponent(m.id);
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
   async function create(page, m, note) {
-    let { annotation } = await ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}), ...(m.motifs?.length ? { motifs: m.motifs } : {}), ...(m.links?.length ? { links: m.links } : {}), key: safe.name(m.id) });
+    let { annotation } = await safe.fly(ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}), ...(m.motifs?.length ? { motifs: m.motifs } : {}), ...(m.links?.length ? { links: m.links } : {}), key: safe.name(m.id) }));
     // It was there already: sent before, and only the answer was lost. It has the words of that time.
     if ((annotation.note || '') !== (note || '')) {
-      const patched = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note, kind: note ? 'note' : 'mark', ...(annotation.rev ? { rev: annotation.rev } : {}) });
+      const patched = await safe.fly(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note, kind: note ? 'note' : 'mark', ...(annotation.rev ? { rev: annotation.rev } : {}) }));
       annotation = patched.annotation || { ...annotation, note, kind: note ? 'note' : 'mark' };
     }
-    safe.arrived(annotation); rename(page, m, annotation.id); m.draft = false; m.note = note || ''; m.date = annotation.date; m.rev = annotation.rev || null;
+    rename(page, m, annotation.id); m.draft = false; m.note = note || ''; m.date = annotation.date; m.rev = annotation.rev || null;
     ctx.remember?.('add', annotation);
   }
   function memory(m, patch) { if (m.gone && !leaving.has(m)) return; ctx.remember?.('change', { id: m.id, ...patch }); }
@@ -166,7 +181,7 @@ export function makeNotes(o) {
   function follow(page, there) {
     const here = page.chapter.marks ||= [], byId = new Map(there.map((m) => [m.id, m])); let moved = false;
     const written = (m) => m._words ? m._words.innerText.replace(/\n$/, '') : '';
-    const yours = (m) => m.draft || m.conflict || unsent.has(m) || !!m._words && (m._words === document.activeElement || written(m) !== m.note);
+    const yours = (m) => m.draft || m.conflict || unsent.has(m) || isEmptied(m) || !!m._words && (m._words === document.activeElement || written(m) !== m.note);
     const spot = (m) => m.block + ' ' + m.start + ' ' + m.end;
     for (const m of [...here]) {
       const n = byId.get(m.id), stays = n && spot(n) === spot(m); if (stays && n.note === m.note) { m.rev = n.rev || m.rev; continue; }
@@ -373,7 +388,7 @@ export function makeNotes(o) {
 
   // What was left behind by a closed window goes into the archive, and stands on its page.
   async function recover() {
-    const { done, refused: n } = await safe.recover(); const had = behind; behind = n; if (n) { ctx.unsaved?.(); later(); } else if (had) rest();
+    const { done, refused: n } = await safe.recover(); const had = behind; behind = n; if (n) { ctx.unsaved?.(); later(); if (!dead) for (const w of safe.drafts()) { const page = flow().pageOf?.(w.textId), m = page && putBack(page, w); if (m) { stand(page, m); flow().settle(page); } } } else if (had) rest();
     for (const a of done) {
       const page = !dead && flow().pageOf?.(a.textId); if (!page) continue;
       if (a.conflict) {
@@ -390,6 +405,7 @@ export function makeNotes(o) {
       }
       const here = page.chapter.marks || [], m = here.find((x) => x.id === a.id) || here.find((x) => x.draft && x.block === a.target && x.start === a.start && x.end === a.end);
       if (m?.draft) { rename(page, m, a.id); Object.assign(m, { draft: false, date: a.date }); }
+      if (!a.note) { if (m) { const now = m._words?.innerText.replace(/\n$/, ''), as = !now?.trim() || now === m.note; Object.assign(m, { note: '', kind: a.kind, rev: a.rev || m.rev, baseRev: null }); if (m._words && as) drop(page, m); } else add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: '', date: a.date, rev: a.rev || null }); flow().settle(page); continue; }
       if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date, rev: a.rev || null }); flow().add(page, 'right', item(page, n)); }
       else if (m.conflict) { m.note = a.note; m.rev = a.rev || m.rev; m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); save(page, m, m._words.innerText.replace(/\n$/, ''), true); }   // it was no longer so
       else {   // what you have written since stays: only where it begins from is new
