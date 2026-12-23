@@ -14,7 +14,7 @@ import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
-import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
+import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
@@ -429,13 +429,26 @@ async function rulesBeside(archiveDir, current, ref, marking) {
     };
   }
   const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
-  const items = rulesOfOthers(current.items, ref, ids, { strip: !marking, wait: true });
+  let items = rulesOfOthers(current.items, ref, ids, { strip: !marking, wait: true });
+  const written = ids.given.get(ref)?.says;
+  if (!marking && written) {
+    // The others that have the same id written in them were private with it, and may be the one you meant: from now
+    // on each has a rule that names its file.
+    const shut = (rules, id) => matchExclusion({ items: rules.filter((x) => x.ref.startsWith('h-')), allow: current.allow }, id, { kind: 'memory' }, { entries: ids });
+    for (const [id, { file, says }] of ids.given) {
+      if (says !== written || id === ref || !shut(current.items, id)) continue;
+      const its = items.find((x) => x.ref === id);
+      if (its ? its.files?.includes(file) : items.some((x) => x.files?.includes(file))) continue;
+      items = items.filter((x) => x !== its);
+      items.push({ ref: id, kind: 'memory', label: file.replace(/\.md$/i, ''), added: todayIso(), ...its, files: [...(its?.files || []), file] });
+    }
+  }
   return {
-    items,
+    items: items.map((x) => withIdOfFile(x, ids)),
     allow: rulesOfOthers(current.allow, ref, ids),
-    its: (rules) => filesFor(rules, ref, ids),
+    its: (rules, mark = false) => (mark ? withIdOfFile(filesFor(rules, ref, ids), ids) : filesFor(rules, ref, ids)),
     // The mark of another entry may still hold for this one. All your days private is no such mark.
-    held: !items.some((x) => x.ref === 'all:memory') && heldByOthers(items, current.items, ref, ids) && { files: [ids.given.get(ref).file] },
+    held: !items.some((x) => x.ref === 'all:memory') && (heldByOthers(items, current.items, ref, ids) || ruleOfTwin(items, ref, ids)) && { files: [ids.given.get(ref).file] },
   };
 }
 
@@ -561,7 +574,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
         kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
         label: typeof label === 'string' ? label.trim() : '',
         added: todayIso(),
-        ...beside.its(current.items),
+        ...beside.its(current.items, true),
       });
     }
     items.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -733,6 +746,7 @@ export function noteIdsBefore(ref) {
  *   which of them has it changes as files come and go. So a rule for the shorter id holds for all of them, one for
  *   a longer id also for the entry that would have it, and one that names a file for that file under any id.
  *   While that file cannot be found, the rule holds for all of that day that you did not open;
+ * - an entry that has the `id` of a private one written in it, because one is a copy of the other (`ruleOfTwin`);
  * - an entry that says no date, when there is a rule for a day that names no file and that no entry has;
  * - an entry beside a private one of nearly the same name ("Rome 2" beside "Rome").
  * One page too many stays private, rather than one too few. A rule of its own always comes first.
@@ -753,6 +767,8 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
   const { carried, besides, given: files } = archiveMap?.entries || {};
   const mine = files?.get(ref);
   if (mine) {
+    const twin = ruleOfTwin(items, ref, archiveMap.entries);
+    if (twin) return twin;
     const its = !mine.long || files.has(mine.long) || carried.has(mine.long) ? null : findExcluded(mine.long);
     if (its) return its;
     // It had the day on which it was read once. A mark on an id that no entry has may be its own.
