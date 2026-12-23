@@ -88,7 +88,16 @@ export function createLabels(host, S) {
         [gap + 12, -m.h / 2, 'r2'], [-m.w - gap - 12, -m.h / 2, 'l2'],
         [-m.w / 2, -m.h - 17, 'a2'], [-m.w / 2, 17, 'b2'],
       ];
-      case 'record': { const r = item.focus ? 13 : 9; if (item.rot) return [[r, -9], [-m.w - r, -9], [r, -m.h + 9], [-m.w - r, -m.h + 9]]; return [[r, -m.h / 2], [-m.w - r, -m.h / 2], [-m.w / 2, -m.h - r + 2], [-m.w / 2, r - 2]]; }
+      case 'record': {
+        const r = item.focus ? 13 : 9;
+        if (item.rot) return [[r, -9], [-m.w - r, -9], [r, -m.h + 9], [-m.w - r, -m.h + 9]];
+        return [
+          [r, -m.h / 2], [-m.w - r, -m.h / 2],
+          [-m.w / 2, -m.h - r + 2], [-m.w / 2, r - 2],
+          [-m.w + r, -m.h - r + 2], [-m.w + r, r - 2],
+          [-r, -m.h - r + 2], [-r, r - 2],
+        ];
+      }
       case 'pass': return [[-m.w / 2, -m.h / 2]];
       case 'aname':
         if (item.sub === 'sea') return [[-m.w / 2, -m.h / 2], [-m.w * 0.64, -m.h / 2], [-m.w * 0.36, -m.h / 2], [-m.w / 2, -m.h * 0.9], [-m.w / 2, -m.h * 0.1]];
@@ -157,7 +166,9 @@ export function createLabels(host, S) {
     lastMode = S.mode;
     let made = 0;
     const padB = S.portolanBorder ? 16 : 3;
-    const X0 = S.vl + padB, Y0 = S.vt + padB, X1 = S.vr - padB, Y1 = S.vb - padB;
+    const f = S.free;
+    const X0 = (f ? Math.max(S.vl, f.x) : S.vl) + padB, Y0 = (f ? Math.max(S.vt, f.y) : S.vt) + padB;
+    const X1 = (f ? Math.min(S.vr, f.x + f.w) : S.vr) - padB, Y1 = (f ? Math.min(S.vb, f.y + f.h) : S.vb) - padB;
     const occ = [];
     const CELL = 24, gw = Math.ceil(S.W / CELL) + 2, lg = new Map();
     for (let k = 0; k < linePts.length; k += 2) { const key = Math.floor(linePts[k] / CELL) + 1 + gw * (Math.floor(linePts[k + 1] / CELL) + 1); let a = lg.get(key); if (!a) lg.set(key, (a = [])); a.push(linePts[k], linePts[k + 1]); }

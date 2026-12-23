@@ -12,10 +12,10 @@
   --f-text: "Libre Caslon Text", serif; --f-you: "Alegreya", serif; --f-display: "Instrument Serif", serif;
   --f-label: "IBM Plex Sans", sans-serif; --f-mono: "Commit Mono", monospace;
   --f-claude: "Spectral", serif; --f-codex: "Commit Mono", monospace; --f-antigravity: "Bricolage Grotesque", sans-serif;
-  --label-size: 12px; --label-case: none; --label-track: 0;
+  --label-size: 0.75rem; --label-case: none; --label-track: 0;
   /* measure and rhythm (an agent may move these within the contract's limits) */
-  --text-size: 19px; --leading: 1.6; --measure: 64ch; --margin-w: 300px; --gutter: 52px;
-  --title-size: 54px; --title-weight: 400; --title-style: normal;
+  --text-size: 1.1875rem; --leading: 1.6; --measure: 64ch; --margin-w: 300px; --gutter: 52px;
+  --title-size: 3.375rem; --title-weight: 400; --title-style: normal;
   /* line character */
   --rule-w: 1px; --rule-style: solid;
   /* motion character */
@@ -384,4 +384,21 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 .summon.changed .ch-act { display: flex; align-items: center; gap: 6px; flex: none; }
 .summon.changed .ask-undo { min-height: 28px; padding: 4px 10px; border: 1px solid var(--ink); font: 12.5px var(--f-label); color: var(--ink); }
 .summon.changed .ask-undo:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+
+/* Names and announcements for screen readers: never visible words on the screen. */
+.sr-only { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip-path: inset(50%) !important; white-space: nowrap !important; border: 0 !important; }
+
+/* Windows High Contrast / forced-colors: keep focus, active place, highlights and panels clear. */
+@media (forced-colors: active) {
+  #ornament { display: none; }
+  :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; box-shadow: none !important; }
+  .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after { background: Highlight; forced-color-adjust: none; }
+  html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
+  ::highlight(page-find), ::highlight(page-line) { background-color: Mark; color: MarkText; }
+  .primary { border: 2px solid ButtonText; }
+  .menu, .menu-list, #hand, #toast, .dlg, .page-panel, .desk-panel, .gc, .summon.composer, .summon.changed { border: 2px solid CanvasText; }
+  .mi.on, .dl.on, .menu-list .on, .pp-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  #skip:focus { border: 2px solid Highlight; }
+  .tether { stroke: CanvasText; }
+}
 
