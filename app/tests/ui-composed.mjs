@@ -88,13 +88,13 @@ async function wears(name) {
     must(first.apart > 12, `worn, it looks as before: ${first.apart}`);
     must(first.mean[0] > first.mean[1] * 1.3, `not the colours that were asked for: ${first.mean.map(Math.round)}`);
 
-    const no = await wear({ sky: { colour: 'wave(' }, pane: { colour: 'wave(' } });
+    const [part, some] = Object.keys(red),
+      no = await wear({ ...red, [part]: { colour: 'wave(' } });
     must(/ends too early/.test(no), `not refused in words: ${no}`);
     const other = await page.evaluate(m => window.graph.wear(m).catch(e => e.message), { graph: 'nowhere', sky: { colour: '#112233' } });
     must(/^graph: /.test(other), `not refused as another graph's: ${other}`);
-    must(/says nothing/.test(await wear({ sky: {}, pane: {} })), 'one that says nothing was worn');
+    must(/says nothing/.test(await wear({ [part]: {} })), 'one that says nothing was worn');
     must((await compare(worn, await picture())).apart < 0.5, 'a composition that was refused changed the picture');
-    const some = Object.keys(red)[1];
     must((await wear({ ...red, [some]: {} })) === true, 'a part with nothing in it');
     await picture();
     must((await wear(red)) === true, 'it was not worn again');
