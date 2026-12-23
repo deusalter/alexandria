@@ -87,7 +87,7 @@ export async function unfinishedPair(archiveDir, id) {
 }
 
 // Whole as JSON, these are still nothing when they hold a list, a number or null instead of a record.
-const RECORD = /^(?:state\.json|books\/[^/]+\/meta\.json|manuscripts\/[^/]+\/manuscript\.json|summons\/[^/.][^/]*\.json|scholar\/sources\/[^/]+\.json)$/;
+const RECORD = /^(?:state\.json|books\/[^/]+\/meta\.json|manuscripts\/[^/]+\/manuscript\.json|summons\/[^/.][^/]*\.json|scholar\/(?:sources|quotations)\/[^/]+\.json|scholar\/projects\/[^/]+\/project\.json|manuscripts\/[^/]+\/people\.json|(?:discoveries|errands|compositions)\/[^/.][^/]*\.json|privacy\/exclusions\.json)$/;
 const isRecord = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /** What is wrong with these bytes: a code of KINDS, or nothing. Your own notes may be in any lettering. */
@@ -425,14 +425,16 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   let books = before.books || {};
   let arriving = false;
   let spoiled = before.spoiled || {};
-  const bare = { ...before.bare, ...own };
+  let written = { ...before.written, ...own };
   let was = new Map();
   let history = before.past;
   if (!restoring && !(await restoresUnderway(base))) {
     const settled = (rel) => [rel, rel.replace(/\/meta\.json$/, '')].some((r) => itemId('gone', r) in left);
     const past = await readPast(base, { known: gone, settled, since: before.checkedAt, inCloud });
     gone = await findGone(base, { files: all, unread, past, known: gone, settled, wasRead: (rel) => rel in before.files, inCloud, now });
-    spoiled = await findSpoiled(base, { files: all, past, known: spoiled, own: bare, inCloud });
+    spoiled = await findSpoiled(base, { files: all, past, known: spoiled, own: written, inCloud });
+    // What a day of the history holds as it was written says no more than the day does.
+    written = Object.fromEntries(Object.entries(written).filter(([rel, [, , when]]) => all.has(rel) && !(when < Date.parse(past.versions.get(rel)?.at(-1).at))));
     // A program that saves by moving files about may be in the middle of it.
     if (Object.keys(gone).length && retryMs > 0 && !doubtful.length) await new Promise((done) => setTimeout(done, retryMs));
     for (const rel of Object.keys(gone)) if (await statOrNull(path.join(base, rel))) delete gone[rel];
@@ -499,10 +501,10 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   const items = open.map((i) => ({ ...i, since: since.get(i.id) || new Date(now).toISOString() })).sort(byRisk);
 
   const caches = full ? await checkCaches(base, databases, inCloud) : { databases: [], files: [] };
-  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, spoiled, bare: Object.fromEntries(Object.entries(bare).filter(([rel]) => all.has(rel))), books, backups: backups.map((b) => b.file), past: history, left: settledNow };
+  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, spoiled, written, books, backups: backups.map((b) => b.file), past: history, left: settledNow };
   const again = untried ? RETRY_MS : arriving || (inCloud && Object.values(gone).some((g) => now - g.seen < ARRIVING_MS)) ? ARRIVING_MS : 0;
   const signs = (list) => list.map((i) => `${i.id} ${i.stamp} ${i.fix.kind}`).join();
   // On a full disk the list is still a list: it is kept in memory until there is room.
-  const written = await writeState(base, state).then(() => true, () => false);
-  return { items, fullAt: state.fullAt, checkedAt: now, changed: signs(items) !== signs(before.items), caches, ...(again ? { again } : {}), ...(written ? {} : { state }) };
+  const saved = await writeState(base, state).then(() => true, () => false);
+  return { items, fullAt: state.fullAt, checkedAt: now, changed: signs(items) !== signs(before.items), caches, ...(again ? { again } : {}), ...(saved ? {} : { state }) };
 }
