@@ -304,6 +304,34 @@ try {
     await call('PUT', '/api/discoveries/settings', { mode: 'ask' });
   });
 
+  await runner.check('a double click is no yes to a question you have not read', async () => {
+    const settings = () => call('GET', '/api/discoveries/settings'),
+      puts = [];
+    const kept = JSON.parse(fs.readFileSync(file('discoveries/settings.json'), 'utf8'));
+    fs.writeFileSync(file('discoveries/settings.json'), JSON.stringify({ ...kept, mode: 'ask', yes: null }));
+    await at('discovery/look');
+    await page.click('text=Look between them');
+    const yes = page.locator('.asking').getByRole('button', { name: 'Yes', exact: true });
+    await yes.click({ trial: true }); // it can be pressed now
+    const box = await yes.boundingBox();
+    // The first yes is refused, as when another agent was chosen meanwhile, and the question stands there anew.
+    await page.route(/\/api\/discoveries\/settings$/, async route => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      puts.push(route.request().postDataJSON());
+      return puts.length === 1 ? route.fulfill({ status: 409, json: { error: 'Another agent has been chosen since you were asked.' } }) : route.fallback();
+    });
+    await page.evaluate(() => (document.querySelector('.asking').dataset.old = 'true'));
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.click(x, y);
+    await page.waitForSelector('.asking:not([data-old])');
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(150);
+    must(puts.length === 1 && (await settings()).asks, 'the second click said yes to the new question');
+    await yes.click();
+    await page.waitForSelector('.th-working.ended, .join .th-title');
+    must(puts.length === 2 && !(await settings()).asks, 'the yes that was meant was not kept');
+  });
+
   await runner.check('coming back from your notes, what you changed there is seen here', async () => {
     const offered = () => page.locator('.pick').nth(0).getByRole('radio').allInnerTexts();
     const away = async () => {
@@ -387,6 +415,34 @@ try {
     await p.waitForSelector('.pick');
     must((await p.locator('.pick').nth(0).innerText()).includes('Essays'), 'your folder is not offered');
     await other.close();
+  });
+
+  await runner.check('one book and one draft are enough to look between', async () => {
+    const place = path.join(alone.archiveDir, 'memory/notes/Essays');
+    fs.rmSync(place, { recursive: true });
+    await fetch(alone.baseUrl + '/api/notes/tree?sync=1', { headers: alone.headers });
+    const send = (where, headers, body) => fetch(alone.baseUrl + where, { method: 'POST', headers: { ...alone.headers, ...headers }, body });
+    must((await send('/api/import', { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' }, createSampleEpub())).ok, 'import failed');
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, alone);
+    const p = await ctx.newPage();
+    await p.goto(`${alone.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#discovery`);
+    await p.waitForSelector('text=Add another book');
+    const made = await (await send('/api/manuscripts', { 'Content-Type': 'application/json' }, JSON.stringify({ title: 'On counting', kind: 'essay' }))).json();
+    await p.reload();
+    await p.waitForSelector('text=Add another book'); // nothing is written in it yet
+    const id = made.manuscript.id,
+      sheet = await (await fetch(`${alone.baseUrl}/api/manuscripts/${id}/draft`, { headers: alone.headers })).json();
+    const [n] = Object.keys(sheet.texts).concat('01');
+    const kept = await fetch(`${alone.baseUrl}/api/manuscripts/${id}/draft`, {
+      method: 'PUT',
+      headers: { ...alone.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ base: { [n]: sheet.texts[n]?.rev ?? null }, order: [{ n: Number(n), title: 'One' }], texts: { [n]: 'Counting is not a guard against anything.' } }),
+    });
+    must(kept.ok, 'the draft is not kept: ' + (await kept.text()));
+    await p.reload();
+    await p.waitForSelector('text=Look between them');
+    await ctx.close();
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
