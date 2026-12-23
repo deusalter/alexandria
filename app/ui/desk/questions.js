@@ -8,11 +8,11 @@ const SIDES = [['supports', 'For'], ['contradicts', 'Against']];
 /** Which side a piece of evidence is on. What contradicts anything is against. */
 export const sideOf = (n) => (n.links || []).some((l) => l.relation === 'contradicts') ? 'contradicts' : 'supports';
 /** Notes as they belong together: [{ …question, claims: [{ …claim, supports: [], contradicts: [] }], supports: [], contradicts: [], undecided: [] }]. Nothing is left out: a claim without a question, or evidence without a claim, stands under what is missing.
-    A passage may answer a question itself, with no claim; until it is said to be for or against, it is undecided. */
+    Until a passage is said to be for or against, it is undecided. */
 const kept = (all) => all.filter((n) => n.status !== 'proposed'); // what an agent found is weighed once you have taken it
 const undecided = (n) => (n.links || []).some((l) => l.relation === 'answers' || l.relation === 'context');
 export function tree(notes) {
-  const by = (kind) => notes.filter((n) => n.kind === kind), has = (kind, id) => notes.some((n) => n.kind === kind && n.id === id), all = by('claim').map((c) => ({ ...c, supports: [], contradicts: [] }));
+  const by = (kind) => notes.filter((n) => n.kind === kind), has = (kind, id) => notes.some((n) => n.kind === kind && n.id === id), all = by('claim').map((c) => ({ ...c, supports: [], contradicts: [], undecided: [] }));
   const qs = by('question').map((q) => ({ ...q, claims: [], supports: [], contradicts: [], undecided: [] }));
   const lost = { id: '', kind: 'claim', title: '', parentId: null, supports: [], contradicts: [] };
   for (const e of by('evidence')) {
@@ -52,7 +52,7 @@ export async function makeQuestions(o) {
   const offer = (text) => { tell(text); say.querySelector('button')?.focus(); };
   async function remove(n) {
     const was = { ...open }, taken = []; let failed = '';
-    try { await run(async () => { for (const x of [n, ...under(n.id)].reverse()) { if (!notes.some((y) => y.id === x.id)) continue; await o.api('DELETE', url(x.id)); notes = notes.filter((y) => y.id !== x.id); taken.unshift(x); } }); } catch (e) { failed = 'Not all of it could be taken away. ' + e.message; }
+    try { await run(async () => { for (const x of [n, ...under(n.id)].reverse()) { if (!notes.some((y) => y.id === x.id)) continue; await o.api('DELETE', url(x.id)); notes = notes.filter((y) => y.id !== x.id); taken.unshift(x); } }); } catch (e) { failed = 'Not all of it could be taken away. ' + e.message; if (!dead && !taken.length) tell('It could not be taken away. ' + e.message); }
     if (dead || !taken.length) return; gone = { all: taken, was }; draw(); offer(failed);
   }
   async function undo() {
@@ -108,7 +108,7 @@ export async function makeQuestions(o) {
   function draw() {
     const kept = [...root.querySelectorAll('textarea')].filter((t) => !t.readOnly && t.value !== t.defaultValue).map((t) => ({ key: t.dataset.key, value: t.value })), at = document.activeElement, key = at?.dataset?.key, sel = key && [at.selectionStart, at.selectionEnd];
     drawing = true; lay(); drawing = false; for (const k of kept) { const t = root.querySelector(`textarea[data-key="${CSS.escape(k.key)}"]`); if (t) t.value = k.value; else lost.set(k.key, k.value); }
-    for (const [key, value] of lost) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t && t.value === t.defaultValue) { t.value = value; lost.delete(key); } }
+    for (const [key, value] of lost) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t && t.value === t.defaultValue) { t.value = value; lost.delete(key); if (!say.textContent) tell('It could not be kept.'); } }
     if (key) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(...sel); } }
   }
   function lay() {
@@ -117,9 +117,10 @@ export async function makeQuestions(o) {
     const most = Math.max(3, ...all.flatMap((x) => [x.supports.length, x.contradicts.length, ...x.claims.flatMap((y) => [y.supports.length, y.contradicts.length])])), asked = all.some((x) => x.id), top = list.scrollTop, on = (x) => ({ 'aria-current': x ? 'true' : null, tabindex: x ? '0' : '-1' });
     list.replaceChildren(h('h1', null, heading()), asked ? h('div', { class: 'ask-ways' }, h('button', { type: 'button', class: 'word', onclick: over }, 'Table')) : '', h('div', { class: 'ask-list' }, all.map((x) => h('section', null, h('button', { type: 'button', class: 'ask-q' + (x === q && !c ? ' on' : ''), ...on(x === q && !c), 'data-id': x.id, onclick: () => goto(x, null) }, h('span', null, x.title || 'No question'), x.supports.length + x.contradicts.length ? balance(x, most) : null), x.claims.map((y) => h('button', { type: 'button', class: 'ask-c' + (y === c ? ' on' : ''), ...on(y === c), 'data-id': y.id, onclick: () => goto(x, y) }, h('span', null, y.title || 'No claim'), balance(y, most)))))), newQuestion('')); side.replaceChildren(...[list, otherLinks(), say].filter(Boolean)); list.scrollTop = top;
     const label = (v) => { const b = side.querySelector(`[data-id="${CSS.escape((c || q).id)}"]`); if (b) (b.querySelector('span') || b).textContent = v; };
+    const open_ = (x) => x.undecided?.length ? h('section', { class: 'ask-undecided', 'aria-label': 'Undecided' }, h('ul', null, x.undecided.map((n) => evidence(n, 'Undecided')))) : null;
     const both = (parent) => h('div', { class: 'ask-both' }, SIDES.map(([key, name]) => h('section', { class: 'ask-' + key, 'aria-label': name }, h('h2', null, name, h('span', null, kept(parent[key]).length || '')), h('ul', null, parent[key].map((n) => evidence(n, name))), parent.id ? field(name === 'For' ? 'What speaks for it' : 'What speaks against it', async (title, stay) => { await add({ kind: 'evidence', title, parentId: parent.id, links: [{ ref: parent.id, relation: key }] }); again('.new-' + key, stay); }, 'new-' + key) : null)));
-    if (!c) { main.replaceChildren(...[h('div', { class: 'ask-claim' }, words(q, 'big', 'Question', label), q.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(q) }, 'Remove')) : null), h('div', { class: 'ask-claims' }, q.claims.map((y) => h('button', { type: 'button', class: 'ask-c', onclick: () => goto(q, y) }, h('span', null, y.title || 'No claim'), balance(y, most))), newClaim(q)), q.undecided.length ? h('section', { class: 'ask-undecided', 'aria-label': 'Undecided' }, h('ul', null, q.undecided.map((n) => evidence(n, 'Undecided')))) : null, q.supports.length || q.contradicts.length ? both(q) : null].filter(Boolean)); return; }
-    main.replaceChildren(h('div', { class: 'ask-claim' }, q.title ? h('button', { type: 'button', class: 'ask-up', onclick: () => goto(q, null) }, q.title) : null, words(c, 'big', 'Claim', label), c.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(c) }, 'Remove')) : null), both(c));
+    if (!c) { main.replaceChildren(...[h('div', { class: 'ask-claim' }, words(q, 'big', 'Question', label), q.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(q) }, 'Remove')) : null), h('div', { class: 'ask-claims' }, q.claims.map((y) => h('button', { type: 'button', class: 'ask-c', onclick: () => goto(q, y) }, h('span', null, y.title || 'No claim'), balance(y, most))), newClaim(q)), open_(q), q.supports.length || q.contradicts.length ? both(q) : null].filter(Boolean)); return; }
+    main.replaceChildren(...[h('div', { class: 'ask-claim' }, q.title ? h('button', { type: 'button', class: 'ask-up', onclick: () => goto(q, null) }, q.title) : null, words(c, 'big', 'Claim', label), c.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(c) }, 'Remove')) : null), open_(c), both(c)].filter(Boolean));
   }
   side.addEventListener('keydown', (e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by || !e.target.matches('.ask-q, .ask-c')) return; e.preventDefault(); const all = [...side.querySelectorAll('.ask-q, .ask-c')], to = all[all.indexOf(e.target) + by]; to?.click(); });
   try {

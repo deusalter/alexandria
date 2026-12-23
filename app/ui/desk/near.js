@@ -123,8 +123,8 @@ export function makeNear(room) {
   }
 
   // ---- how it stands ----
-  const from = () => (it.provenance === 'human' && it.relation === 'earlier' ? ['You have written this already', it.title] : [it.author, it.title]).filter(Boolean).join(', '), word = (name, fn) => h('button', { type: 'button', class: 'word', onclick: (e) => { e.stopPropagation(); fn(); } }, name);
-  const mine = () => it.provenance === 'human' || !it.title, named = () => (mine() ? [from(), ...(it.relation === 'earlier' ? ['You have written this already'] : [])] : names(it.author, it.title));
+  const from = () => [it.author, it.title].filter(Boolean).join(', '), word = (name, fn) => h('button', { type: 'button', class: 'word', onclick: (e) => { e.stopPropagation(); fn(); } }, name);
+  const mine = () => it.provenance === 'human' || !it.title, named = () => (mine() ? [from()] : names(it.author, it.title));
   // After the update that is going on, never inside it.
 
   function line(yes) { const x = yes && it?.said; queueMicrotask(() => { const view = room.view(); if (dead || !view || (x && (!whole || it?.said !== x)) || (!x && !view.state.field(said, false)?.size)) return; view.dispatch({ effects: setSaid.of(x && x.to <= view.state.doc.length ? x : null) }); }); }

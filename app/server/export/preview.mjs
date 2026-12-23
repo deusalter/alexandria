@@ -187,12 +187,12 @@ p.cont-para { text-indent: 0; margin-top: 0; } p.split-para { margin-bottom: 0; 
 
 // ---- Markdown: the text as it is in the file ----
 async function markdown(archiveDir, msId, options, night) {
-  const { content, warnings } = await exportManuscriptMarkdown(archiveDir, msId, { ...options, layout: 'single' }), title = /^title:\s*"?(.*?)"?\s*$/m.exec(content)?.[1] || '';
+  const { content, files, warnings } = await exportManuscriptMarkdown(archiveDir, msId, options), all = files ? Object.entries(files) : [['', content]], title = /^title:\s*"?(.*?)"?\s*$/m.exec(all[0][1])?.[1] || '';
   const css = `${face('Commit Mono', 'commit-mono/commit-mono-latin-400-normal.woff2', 'normal', '400')} .doc { width: 620px; height: 780px; columns: 620px; column-gap: 40px; column-fill: auto; font: 13px/20px "Commit Mono", monospace; color: #1d1a16; white-space: pre-wrap; overflow-wrap: anywhere; } .doc b { font-weight: 400; color: #8b5a2b; }
-.screen { position: relative; width: 740px; height: 900px; overflow: hidden; } .screen > .doc { position: absolute; left: 60px; top: 60px; }`;
-  const set = esc(content).replace(/^(#{1,6} .*|---|\[\^[^\]]+\]:)/gm, '<b>$1</b>');
-  const script = `async function lay() { const d = document.querySelector('#hold .doc'), n = Math.max(1, Math.round((d.scrollWidth + 40) / 660)); document.getElementById('hold').remove(); return { single: true, count: n, w: 740, h: 900, starts: [], sheet(k) { const s = document.createElement('div'), c = d.cloneNode(true); s.className = 'screen'; c.style.left = 60 - (k - 1) * 660 + 'px'; c.style.clipPath = 'inset(0 ' + -(k - 1) * 660 + 'px 0 ' + (k - 1) * 660 + 'px)'; s.append(c); return s; } }; }`;
-  return page({ title, css, body: `<div id="hold"><div class="doc">${set}</div></div>`, script, night, warnings });
+.screen { position: relative; width: 740px; height: 900px; overflow: hidden; } .screen > .doc { position: absolute; left: 60px; top: 60px; } .screen > .file { position: absolute; left: 60px; top: 24px; font: 13px/20px "Commit Mono", monospace; color: #6b6256; }`;
+  const set = (text) => esc(text).replace(/^(#{1,6} .*|---|\[\^[^\]]+\]:)/gm, '<b>$1</b>');
+  const script = `async function lay() { let n = 0; const starts = [], docs = [...document.querySelectorAll('#hold .doc')].map((d) => { const from = n; n += Math.max(1, Math.round((d.scrollWidth + 40) / 660)); if (d.dataset.file) starts.push({ page: from + 1, title: d.dataset.file }); return { d, from, to: n }; }); document.getElementById('hold').remove(); return { single: true, count: n, w: 740, h: 900, starts, sheet(page) { const { d, from } = docs.find((x) => page <= x.to), k = page - from, s = document.createElement('div'), c = d.cloneNode(true); s.className = 'screen'; if (d.dataset.file) { const f = document.createElement('div'); f.className = 'file'; f.textContent = d.dataset.file; s.append(f); } c.style.left = 60 - (k - 1) * 660 + 'px'; c.style.clipPath = 'inset(0 ' + -(k - 1) * 660 + 'px 0 ' + (k - 1) * 660 + 'px)'; s.append(c); return s; } }; }`;
+  return page({ title, css, body: `<div id="hold">${all.map(([name, text]) => `<div class="doc" data-file="${esc(name)}">${set(text)}</div>`).join('')}</div>`, script, night, warnings });
 }
 
 const KINDS = { pdf: book, epub: ebook, docx: word, markdown };
