@@ -73,12 +73,13 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   const page = await context.newPage(), sent = [], errors = [];
   let asked = performance.now();
   const open = new Set(); // sent and not answered; the stream of changes is never answered to the end
-  const done = (r) => { if (open.delete(r)) asked = performance.now(); };
+  const done = (r) => { asked = performance.now(); open.delete(r); };
   page.on('request', (r) => {
     const at = new URL(r.url()).pathname;
     asked = performance.now(); sent.push(`${r.method()} ${at}`);
     if (r.resourceType() !== 'eventsource' && at !== '/api/events') open.add(r);
   });
+  page.on('response', (r) => done(r.request())); // an answer nobody reads is never finished
   page.on('requestfinished', done); page.on('requestfailed', done);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day${address}`, { waitUntil: 'load' });
