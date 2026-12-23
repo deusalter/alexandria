@@ -9,6 +9,7 @@ import {
   setExclusion,
   listOutbound,
   listAgentMemory,
+  recordOutbound,
 } from '../server/memory/index.mjs';
 import {
   classifyCliError,
@@ -23,7 +24,7 @@ import {
   previewConversationOutbound,
 } from '../server/agents.mjs';
 import { createActionStreamSplitter } from '../server/agents/stream-splitter.mjs';
-import { buildAgentInvocation } from '../server/agents/cli.mjs';
+import { buildAgentInvocation, streamAgentReply } from '../server/agents/cli.mjs';
 import { startServer } from '../server/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -597,6 +598,27 @@ async function main() {
       const ledger = await listOutbound(archiveDir, { limit: 20 });
       assert.ok(ledger.length >= 1);
       assert.ok(ledger.every((r) => !JSON.stringify(r.items).includes('TOPSECRET-CANARY-7744')));
+    });
+
+    await check('the list of what was sent says so when the agent never started, and only then', async () => {
+      const quits = path.join(archiveDir, '..', `quits-${path.basename(archiveDir)}.mjs`);
+      await fs.writeFile(quits, 'process.exit(1);');
+      try {
+        const tried = async (bin, more = {}) => {
+          const { id } = await recordOutbound(archiveDir, { agent: 'claude', items: [{ ref: 't-sea-log-1:1', text: 'Words.' }] });
+          await assert.rejects(streamAgentReply({ agent: 'claude', prompt: 'Hello', archiveDir, outboundId: id, useMcp: false, bin, ...more }));
+          return (await listOutbound(archiveDir, { limit: 1 }))[0];
+        };
+        const absent = { executable: path.join(archiveDir, 'no-such-program'), prefixArgs: [] };
+        assert.ok((await tried(absent)).unsent, 'a program that is not there');
+        assert.ok((await tried(absent, { signal: AbortSignal.abort() })).unsent, 'stopped before it began');
+        const started = await tried({ executable: process.execPath, prefixArgs: [quits] });
+        assert.equal(started.unsent, undefined, 'it had begun, and may have read the question');
+        assert.equal(started.items[0].text, 'Words.');
+        assert.equal((await listOutbound(archiveDir, { limit: 3 })).filter((r) => r.unsent).length, 2);
+      } finally {
+        await fs.rm(quits, { force: true });
+      }
     });
 
     await check('CLI error classification: plain-English actionable messages for all failure modes', () => {

@@ -225,12 +225,12 @@ export async function lookFromStart(archiveDir, archive, start, {
     let sent = false;
     try {
       if (signal?.aborted) throw Object.assign(new Error('Search was cancelled.'), { aborted: true });
-      await recordOutbound(archiveDir, { agent, purpose: 'discovery-judge', place: 'discoveries', items, excluded: [], promptChars: prompt.length });
+      const rec = await recordOutbound(archiveDir, { agent, purpose: 'discovery-judge', place: 'discoveries', items, excluded: [], promptChars: prompt.length });
       sent = true;
       calls += 1;
       return await (typeof runner === 'function'
         ? runner({ agent, prompt, signal, timeoutMs, purpose: 'judge' })
-        : runIsolatedAgentPrompt({ agent, prompt, archiveDir, signal, timeoutMs }));
+        : runIsolatedAgentPrompt({ agent, prompt, archiveDir, outboundId: rec.id, signal, timeoutMs }));
     } catch (err) {
       if (!sent || err?.dispatched === false) await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
       else if (!signal?.aborted) await useless();

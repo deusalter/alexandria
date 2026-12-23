@@ -354,11 +354,11 @@ async function askAgent(archiveDir, ctx, prompt, items) {
   let sent = false;
   try {
     await stopIfNotAllowed();
-    await recordOutbound(archiveDir, { agent, purpose: WHILE_WRITING, place: 'studio', items, excluded: [], promptChars: prompt.length });
+    const rec = await recordOutbound(archiveDir, { agent, purpose: WHILE_WRITING, place: 'studio', items, excluded: [], promptChars: prompt.length });
     sent = true;
     const raw = typeof runner === 'function'
       ? await runner({ agent, prompt, signal: entry.ac.signal, timeoutMs, purpose: WHILE_WRITING })
-      : await runIsolatedAgentPrompt({ agent, prompt, archiveDir, signal: entry.ac.signal, timeoutMs });
+      : await runIsolatedAgentPrompt({ agent, prompt, archiveDir, outboundId: rec.id, signal: entry.ac.signal, timeoutMs });
     await stopIfNotAllowed();
     troubles.delete(path.resolve(archiveDir));
     return raw;

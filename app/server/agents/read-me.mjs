@@ -387,7 +387,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
     const allExistingClaims = existingEntries.map((e) => e.claim).filter(Boolean);
 
     // Record exact passages AND visible prior claims leaving the machine BEFORE invoking the agent.
-    await recordOutbound(resolvedArchiveDir, {
+    const sent = await recordOutbound(resolvedArchiveDir, {
       agent,
       purpose: 'agent-memory:read',
       place: 'agent-memory',
@@ -439,6 +439,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
       agent,
       prompt,
       archiveDir: resolvedArchiveDir,
+      outboundId: sent.id,
       signal: controller.signal,
       useMcp: false,
       timeoutMs: 90_000,

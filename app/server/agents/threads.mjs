@@ -1054,7 +1054,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     );
   }
 
-  await recordOutbound(resolvedArchiveDir, {
+  const sent = await recordOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     purpose: 'conversation:crux',
     threadId: thread.id,
@@ -1080,6 +1080,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     agent: judgeAgent,
     prompt: cruxPrompt,
     archiveDir: resolvedArchiveDir,
+    outboundId: sent.id,
     signal,
     useMcp: false,
     timeoutMs: 30_000,
@@ -1636,6 +1637,7 @@ export async function runConversationTurn(
       prompt: fullPrompt,
       typed: effectivePrompt,
       archiveDir: resolvedArchiveDir,
+      outboundId: outboundRecord.id,
       signal: controller.signal,
       onDelta: (chunk) => splitter.push(chunk),
       useMcp,

@@ -12,6 +12,7 @@ import {
   loadArchiveExclusionMap,
   matchExclusion,
   recordOutbound,
+  markUnsent,
 } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import {
@@ -387,6 +388,7 @@ export async function runIsolatedAgentPrompt({
   allowContestAgents = false,
   model = null,
   typed = '',
+  outboundId = null,
 }) {
   const agentId = normalizeAgentId(agent);
   if (!agentId) {
@@ -408,6 +410,7 @@ export async function runIsolatedAgentPrompt({
   const resolvedBin = activeRunner ? null : (bin || await resolveInstalledJudgeBin(agentId));
   if (!activeRunner && !resolvedBin) {
     const err = new Error(`Agent ${agentId} is not installed.`);
+    if (archiveDir && outboundId) await markUnsent(archiveDir, outboundId, err.message).catch(() => {});
     err.statusCode = 503;
     throw err;
   }
@@ -422,6 +425,7 @@ export async function runIsolatedAgentPrompt({
       onDelta,
       useMcp: false,
       timeoutMs,
+      outboundId,
       bin: resolvedBin,
       model,
     });
@@ -1141,6 +1145,7 @@ async function invokeAgentWithAudit({
         useMcp: false,
         timeoutMs,
         runner: globalRunner,
+        outboundId,
         typed,
       });
     } else {
@@ -1154,6 +1159,7 @@ async function invokeAgentWithAudit({
         onDelta,
         allowContestAgents,
         typed,
+        outboundId,
       });
     }
   } catch (err) {

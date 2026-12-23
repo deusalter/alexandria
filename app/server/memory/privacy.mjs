@@ -1193,6 +1193,18 @@ export async function recordOutbound(
   });
 }
 
+/** What was written down as sent never left, because the agent did not start: the record says so, and why. */
+export async function markUnsent(archiveDir, id, why) {
+  return withArchiveLock(archiveDir, 'privacy', async () => {
+    const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
+    const lines = await readOutboundLines(filePath);
+    const at = lines.findLastIndex((line) => { try { return JSON.parse(line)?.id === id; } catch { return false; } });
+    if (at < 0) return;
+    lines[at] = JSON.stringify({ ...JSON.parse(lines[at]), unsent: String(why || 'The agent did not start.').slice(0, 500) });
+    await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+  });
+}
+
 /**
  * List outbound transmission records, newest first.
  */

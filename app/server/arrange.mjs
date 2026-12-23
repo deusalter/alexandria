@@ -94,7 +94,7 @@ function enqueueSave(archiveDir, fn) {
 
 // ---------- CLI execution (delegated to the single isolated launcher in agents/cli.mjs) ----------
 
-async function runCliAgent({ agent, bin, prompt, typed, archiveDir, signal, onProgress, useMcp = true }) {
+async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, signal, onProgress, useMcp = true }) {
   let notifiedReceiving = false;
   const fullText = await streamAgentReply({
     agent,
@@ -102,6 +102,7 @@ async function runCliAgent({ agent, bin, prompt, typed, archiveDir, signal, onPr
     prompt,
     typed,
     archiveDir,
+    outboundId,
     signal,
     useMcp,
     timeoutMs: ARRANGE_TIMEOUT_MS,
@@ -1023,7 +1024,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       text: promptState.archiveContext,
     });
   }
-  await recordOutbound(resolvedArchiveDir, {
+  const sent = await recordOutbound(resolvedArchiveDir, {
     agent,
     purpose: 'arrange',
     place,
@@ -1116,6 +1117,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       prompt,
       typed: rawRequest.trim(),
       archiveDir: resolvedArchiveDir,
+      outboundId: attempt === 1 ? sent.id : null, // asked again, the first has left
       signal: abortController.signal,
       onProgress,
       useMcp: useMcpForArrange,

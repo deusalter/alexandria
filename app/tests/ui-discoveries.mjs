@@ -94,6 +94,8 @@ try {
   let items = [make(1), make(2), make(3, { agent: 'codex' })];
   const told = [];
   let slow = null; // what an answer to a verdict waits for
+  let late = null; // what a list that was read already waits for
+  let lists = 0;
   let looksEnd = null; // what a look says instead of finding something
   await page.route(/\/api\/discoveries/, async route => {
     const req = route.request(),
@@ -119,7 +121,10 @@ try {
         body: say('looking', { left: words[0], right: words[1] }) + say('found', { discovery: found }),
       });
     }
-    return json({ items, nextCursor: null, total: items.length });
+    const read = JSON.parse(JSON.stringify(items));
+    lists += 1;
+    if (late) await late;
+    return json({ items: read, nextCursor: null, total: read.length });
   });
   const title = () => page.textContent('.th-title');
   const pause = () => page.waitForTimeout(760); // letters closer together than this are somebody typing
@@ -174,6 +179,30 @@ try {
       ['d-2', 'dismissed', ''],
     ];
     must(JSON.stringify(told) === JSON.stringify(want), `sent: ${JSON.stringify(told)}`);
+  });
+
+  await runner.check('what you contest stays contested, though a list from before it comes in late', async () => {
+    items = [make(1), make(2)];
+    await at('discovery/d-1');
+    await page.waitForSelector('.th-title');
+    let letGo;
+    late = new Promise(r => { letGo = r; });
+    const before = lists;
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }));
+    while (lists === before) await page.waitForTimeout(20);
+    await pause();
+    await page.keyboard.press('c');
+    await page.keyboard.type('Not so.');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.th-reply');
+    while (items[0].status !== 'contested') await page.waitForTimeout(20);
+    await page.evaluate(() => { window.__lost = false; new MutationObserver(() => { window.__lost ||= !document.querySelector('.th-reply'); }).observe(document.body, { childList: true, subtree: true }); });
+    late = null;
+    letGo();
+    const lost = () => page.evaluate(() => window.__lost);
+    for (let i = 0; i < 100 && lists < before + 2 && !(await lost()); i++) await page.waitForTimeout(20); // the list is read again, or the old one is shown
+    await page.waitForTimeout(100);
+    must(!(await lost()) && (await page.innerText('.th-reply')) === 'Not so.', 'it went back to new');
   });
 
   await runner.check('a long exchange scrolls in its place: the thought and the buttons stay in sight', async () => {

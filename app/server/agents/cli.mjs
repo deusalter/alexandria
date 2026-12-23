@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { buildInvocationMcpConfig, prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
-import { getArchiveSensitivity } from '../memory/privacy.mjs';
+import { getArchiveSensitivity, markUnsent } from '../memory/privacy.mjs';
 import { hideClosedNames } from '../memory/closed-names.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
@@ -714,7 +714,18 @@ export function createStreamParser(agentId, onDelta, onCliError) {
  * - Never passes the archive's path in cwd, CLI arguments, environment variables, or MCP flags.
  * - Disables all built-in filesystem/shell tools on Claude Code and Codex.
  */
-export async function streamAgentReply({
+export async function streamAgentReply(asked) {
+  const run = { started: false };
+  try {
+    return await reply(asked, run);
+  } catch (err) {
+    // `outboundId`: the record of what was to be sent. With no agent started, nothing was.
+    if (!run.started && asked.archiveDir && asked.outboundId) await markUnsent(asked.archiveDir, asked.outboundId, err?.message).catch(() => {});
+    throw err;
+  }
+}
+
+async function reply({
   agent,
   prompt,
   archiveDir = null,
@@ -726,7 +737,7 @@ export async function streamAgentReply({
   bin = null,
   model = null,
   typed = '',
-}) {
+}, run) {
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
     // The one way a prompt leaves: what you closed is not named in it.
@@ -743,6 +754,7 @@ export async function streamAgentReply({
         if (typeof onDelta === 'function') onDelta(chunk);
       }
     };
+    run.started = true;
     try {
       const returned = await activeRunner({
         agent,
@@ -778,6 +790,7 @@ export async function streamAgentReply({
         throw stopErr;
       }
       if (err?.errorCode) throw err;
+      if (err?.installed === false) run.started = false;
       const info = classifyCliError(agent, {
         installed: err?.installed !== false,
         code: err?.exitCode ?? 1,
@@ -886,6 +899,8 @@ export async function streamAgentReply({
         reject(wrapped);
         return;
       }
+
+      run.started = child.pid !== undefined;
 
       let settled = false;
       let timedOut = false;

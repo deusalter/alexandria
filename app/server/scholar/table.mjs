@@ -1351,7 +1351,7 @@ export async function runTableProposals(
       }
 
       // Log outbound disclosure before calling the agent
-      await recordOutbound(archiveDir, {
+      const sent = await recordOutbound(archiveDir, {
         agent: plan.agent,
         purpose: 'reading-table',
         place: 'questions',
@@ -1377,6 +1377,7 @@ export async function runTableProposals(
             prompt: cell.prompt,
             typed: cell.questionTitle,
             archiveDir,
+            outboundId: sent.id,
             signal: controller.signal,
             useMcp: false,
             timeoutMs: PROPOSE_TIMEOUT_MS,

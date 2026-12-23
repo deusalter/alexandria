@@ -38,8 +38,19 @@ async function readAll() {
   }
   return items;
 }
+let saving = Promise.resolve();
+let answered = 0; // how often you answered one: a list read meanwhile may not know of it
+/** All of it, as it stands once what you answered is kept. */
+async function readNow() {
+  for (;;) {
+    await saving;
+    const before = answered;
+    const all = await Promise.all([readAll(), api('GET', '/api/discoveries/settings').catch(() => null), readFolders()]);
+    if (before === answered) return all;
+  }
+}
 function load() {
-  known.loading ||= Promise.all([readAll(), api('GET', '/api/discoveries/settings').catch(() => null), readFolders()])
+  known.loading ||= readNow()
     .then(
       ([items, settings]) => {
         known.items = A.discoveries = items;
@@ -102,7 +113,6 @@ on('archive:changed', () => {
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
-let saving = Promise.resolve();
 
 async function answer(d, verdict, reason) {
   d = current(d);
@@ -110,6 +120,7 @@ async function answer(d, verdict, reason) {
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   redraw();
+  answered += 1;
   const req = api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
   saving = saving.then(() => req).catch(() => {});
   try {

@@ -176,14 +176,16 @@ export function sent(host) {
 
   function entry(r) {
     const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '')).map(titled).filter(Boolean))];
+    const no = (r.excluded || []).filter(x => r.tool && x.ref === r.tool), kept = (r.excluded || []).filter(x => !no.includes(x)); // a call that was refused holds nothing back: it was never let in
+    const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...names].filter(Boolean);
     const body = h('div', { class: 'see-sent', hidden: true });
     const say = h('button', { type: 'button', class: 'see-row see-open', 'aria-expanded': 'false', onclick: () => show(body.hidden) },
       h('span', { class: 'see-agent voice', 'data-agent': id }, agentName(id)),
-      h('span', { class: 'see-name' }, names.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages')),
+      h('span', { class: 'see-name' }, what.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages')),
       h('span', { class: 'see-when' }, date(dayOf(r)) + '  ' + clock(r.at)));
     const show = on => {
       body.hidden = !on; say.setAttribute('aria-expanded', String(on)); if (on) open.add(r.id); else open.delete(r.id);
-      if (on && !body.firstChild) body.append(...items.map(passage), ...((r.excluded || []).length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(r.excluded.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []));
+      if (on && !body.firstChild) body.append(...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(why => h('p', { class: 'see-under' }, why)), ...items.map(passage), ...(kept.length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []));
       if (on && !body.firstChild) body.append(h('p', { class: 'see-under' }, 'No passages'));
     };
     if (open.has(r.id)) show(true);
