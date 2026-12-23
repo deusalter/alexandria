@@ -1,6 +1,9 @@
-/* What stands beside a note: the notes it leads to and the sentences that lead to it. */
+/* What stands beside a note: the notes it leads to, the sentences that lead to it, and those that only name it. */
+import { api } from '../archive.js';
+import { emit } from '../bus.js';
 import { h } from '../dom.js';
-import { b, isNote, opening, stem, toNote } from './folders.js';
+import { ask, b, isNote, opening, stem, toNote } from './folders.js';
+import { failed, sayUndo } from './undo.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
     together where there is room for them. A thread runs from the edge of the page, never over your words. */
@@ -14,6 +17,8 @@ export function margin(P, n, scroll, body) {
   const later = () => (frame ||= requestAnimationFrame(place));
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
+    last = now;
+    if (body && P.path && P.path !== asked) mentions(); // a new name is named in other places
     const seen = new Set();
     out = [];
     for (const l of body ? now.outgoingLinks || [] : []) {
@@ -40,7 +45,7 @@ export function margin(P, n, scroll, body) {
         h(
           'span',
           { class: 'mg-say' },
-          l.start == null ? plainLinks(l.text) : [plainLinks(l.text.slice(0, l.start)), h('u', null, plainLink(l.text.slice(l.start, l.end))), plainLinks(l.text.slice(l.end))],
+          l.start == null ? plainLinks(l.text) : quoted(l.text, l.start, l.end),
         ),
       ),
     }));
@@ -54,10 +59,69 @@ export function margin(P, n, scroll, body) {
           box.querySelectorAll('.mg-from')[FEW]?.focus();
         }, 'mg-more'),
       });
+    const some = named.length > FEW + 1 && !allNamed ? named.slice(0, FEW) : named;
+    if (some.length) into.push({ el: h('h3', null, 'Mentioned in') });
+    for (const m of some)
+      into.push({
+        el: h(
+          'div',
+          { class: 'mg-named' },
+          h('a', { class: 'mg-at', href: toNote(m.path) }, h('span', { class: 'mg-by' }, m.title || stem(m.path)), h('span', { class: 'mg-say' }, quoted(m.text, m.start, m.stop))),
+          b('Link', () => link(m), 'mg-link', { 'aria-label': 'Link “' + m.words + '” in ' + (m.title || stem(m.path)) }),
+        ),
+      });
+    if (some.length < named.length)
+      into.push({
+        el: b(`${named.length - FEW} more`, () => {
+          allNamed = true;
+          say(last);
+          place();
+          box.querySelectorAll('.mg-at')[FEW]?.focus();
+        }, 'mg-more'),
+      });
+    // Drawn again, the keyboard stays where it was.
+    const at = [...box.querySelectorAll('a, button')].indexOf(document.activeElement);
     box.replaceChildren(lines, ...into.map(x => x.el), ...out.map(x => x.el)); // Tab goes to what leads here first
+    if (at >= 0) box.querySelectorAll('a, button')[at]?.focus({ preventScroll: true });
     later();
   }
-  let more = false;
+  let more = false,
+    allNamed = false,
+    named = [], // where its name is written in other notes without a link
+    asked = null,
+    last = n;
+  async function mentions() {
+    const path = (asked = P.path),
+      got = await ask('/api/notes/mentions', { path }).catch(() => null);
+    if (!got || path !== P.path) return;
+    named = got.mentions;
+    say(last);
+  }
+  /** Puts the brackets around the name where it stands. Only if that note is still as it was when it was quoted. */
+  async function link(m) {
+    try {
+      const { note } = await ask('/api/notes/file', { path: m.path });
+      if (note.rev !== m.rev || note.content.slice(m.at, m.end) !== m.words) return mentions();
+      const content = note.content.slice(0, m.at) + m.link + note.content.slice(m.end),
+        { note: now } = await api('PUT', '/api/notes/file', { path: m.path, content, expectedRev: m.rev });
+      await changed();
+      sayUndo('Linked.', async () => {
+        await api('PUT', '/api/notes/file', { path: m.path, content: note.content, expectedRev: now.rev });
+        await changed();
+      });
+    } catch (e) {
+      failed(e.status === 409 ? new Error('That note has changed since, so it was left as it is.') : e);
+    }
+  }
+  /** What leads here, and what only names it, as they are now. */
+  async function changed() {
+    emit('notes:changed');
+    const path = P.path,
+      { note } = await ask('/api/notes/file', { path });
+    if (path !== P.path || !box.isConnected) return;
+    asked = null;
+    say({ ...last, backlinks: note.backlinks });
+  }
   const linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => a.getAttribute('href').split('?')[0] === href) : []);
   function place() {
     frame = 0;
@@ -189,6 +253,8 @@ function headings(P, list, scroll, body) {
   scroll.addEventListener('scroll', mark, { passive: true });
   mark();
 }
+/** A sentence with the words in it that lead here, or could. */
+const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, plainLink(text.slice(start, stop))), plainLinks(text.slice(stop))];
 const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);

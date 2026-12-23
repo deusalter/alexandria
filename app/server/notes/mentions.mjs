@@ -31,23 +31,31 @@ const finder = (name) =>
 /** An ordinary word is meant as a name where it has its capital in the middle of a sentence: "I met Mark". */
 const named = (text, at) => /^\p{Lu}/u.test(text.slice(at)) && /[\p{Ll}\p{N},;]["“‘(]?[ \t]+["“‘(]?$/u.test(text.slice(Math.max(0, at - 6), at));
 
-/** The note with everything no link may be made in blanked out, letter for letter. */
+/** What no link may be made in: links and their addresses, tags, HTML, sums and headings. */
+const SHUT = [
+  /<!--[\s\S]*?-->/g,
+  /\$\$[\s\S]*?\$\$/g,
+  /\$(?!\s)[^$\n]*?(?<!\s)\$(?!\d)/g,
+  /<[^<>\n]*>/g, // a tag, or an address in angle brackets
+  /!?\[\[[^\n[\]]*\]\]/g,
+  /!?\[[^\n[\]]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\n[\]]*\]|:.*)?/g, // links, their addresses, anything else in brackets
+  /\b(?:https?|file|obsidian):\S+|\bwww\.\S+/g,
+  /(?<![\p{L}\p{N}])#[\p{L}\p{N}_/-]+/gu, // a tag
+  /^[ \t>]*#{1,6}[ \t].*$/gm, // a heading, which other links may name word for word
+  /^.*(?=\n[ \t>]*(?:=+|-{2,})[ \t]*\r?$)/gm, // and one underlined
+];
+const blank = (s) => s.replace(/[^\n]/g, '\0');
+
+/** The note with all of that and its front matter, code and comments blanked out, letter for letter. */
 function written(content) {
-  let out = content;
-  const blank = (from, to) => (out = out.slice(0, from) + out.slice(from, to).replace(/[^\n]/g, '\0') + out.slice(to));
-  for (const r of unlinkable(content)) blank(r.start, r.end);
-  for (const re of [
-    /<!--[\s\S]*?-->/g,
-    /\$\$[\s\S]*?\$\$/g,
-    /\$(?!\s)[^$\n]*?(?<!\s)\$(?!\d)/g,
-    /<[^<>\n]*>/g, // a tag, or an address in angle brackets
-    /!?\[\[[^\n[\]]*\]\]/g,
-    /!?\[[^\n[\]]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\n[\]]*\]|:.*)?/g, // links, their addresses, anything else in brackets
-    /\b(?:https?|file|obsidian):\S+|\bwww\.\S+/g,
-    /(?<![\p{L}\p{N}])#[\p{L}\p{N}_/-]+/gu, // a tag
-    /^[ \t>]*#{1,6}[ \t].*$/gm, // a heading, which other links may name word for word
-    /^.*(?=\n[ \t>]*(?:=+|-{2,})[ \t]*\r?$)/gm, // and one underlined
-  ]) for (const m of out.matchAll(re)) blank(m.index, m.index + m[0].length);
+  let out = '',
+    from = 0;
+  for (const r of unlinkable(content)) {
+    out += content.slice(from, r.start) + blank(content.slice(r.start, r.end));
+    from = r.end;
+  }
+  out += content.slice(from);
+  for (const re of SHUT) out = out.replace(re, blank);
   return out;
 }
 

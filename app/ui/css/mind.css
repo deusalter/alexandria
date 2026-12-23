@@ -304,8 +304,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* beside a note: the notes it leads to, level with the line that names them, and the sentences that lead here */
 .nts:has(.mg) .nt-side { overflow-y: clip; }
 .mg { position: absolute; left: 0; right: 0; top: 0; }
-.mg > a, .mg > button, .mg > h3 { position: absolute; left: 0; right: 0; }
-.mg > a { text-decoration: none; color: inherit; }
+.mg > a, .mg > button, .mg > h3, .mg > div { position: absolute; left: 0; right: 0; }
+.mg a { text-decoration: none; color: inherit; }
 .mg span { display: block; }
 .mind .mg h3 { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); margin: 0; }
 .mg-title { padding-bottom: calc(3 * var(--u)); font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); }
@@ -316,7 +316,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mg .short .mg-title { font-size: var(--t-3); }
 .mg-say u { color: var(--ground-ink); text-decoration-color: var(--p-you); text-underline-offset: 3px; }
 .mg > a:hover :is(.mg-title, .mg-by) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.mg-more { justify-content: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+.mg-more, .mg-link { justify-content: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+.mg-named > a { display: block; }
+.mg-named > a:hover .mg-by { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mg svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .mg path { fill: none; stroke: var(--p-you); stroke-width: 1; opacity: .7; }
 .wl.lit { background: var(--wash-2); text-decoration-thickness: 2px; }

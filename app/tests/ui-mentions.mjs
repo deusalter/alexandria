@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+// UI test: beside a note, the places that name it without a link, and the press that makes one a link and takes it back.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+let srv = null,
+  browser = null;
+
+try {
+  srv = await startRealServer();
+  const root = path.join(srv.archiveDir, 'memory', 'notes');
+  fs.mkdirSync(root, { recursive: true });
+  const put = (name, text) => fs.writeFileSync(path.join(root, name), text);
+  const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+  put('Moby Dick.md', 'A whale.\n');
+  put('Shelf.md', 'Start with [[Moby Dick]].\n');
+  const diary = 'Rain. I have not finished Moby Dick yet.\n\nTomorrow.\n';
+  put('Diary.md', diary);
+
+  must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+
+  await runner.check('a note that names this one stands under it, and one press makes the name a link', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Moby%20Dick.md`);
+    await page.waitForSelector('.mg-named');
+    must((await page.locator('.mg-named').count()) === 1, 'more than the one stands there');
+    must((await page.textContent('.mg-named .mg-say')).trim() === 'I have not finished Moby Dick yet.', await page.textContent('.mg-named .mg-say'));
+    must((await page.textContent('.mg-named u')) === 'Moby Dick', 'the name is not marked');
+    await page.locator('.mg-link').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('.mg-named') && document.querySelectorAll('.mg-from').length === 2);
+    must(read('Diary.md') === diary.replace('Moby Dick', '[[Moby Dick]]'), read('Diary.md'));
+  });
+
+  await runner.check('Undo takes the brackets away again, and leaves the words', async () => {
+    await page.click('#toast button');
+    await page.waitForSelector('.mg-named');
+    await waitForCondition(() => read('Diary.md') === diary, 'the note is not as it was');
+    must((await page.locator('.mg-from').count()) === 1, 'it still stands among what leads here');
+  });
+
+  await runner.check('a note that changed since it was quoted is not written into', async () => {
+    const changed = 'Sun. I have not finished Moby Dick yet.\n';
+    put('Diary.md', changed);
+    await page.click('.mg-link');
+    await page.waitForFunction(() => document.querySelector('.mg-named .mg-say').textContent.startsWith('I have'));
+    must(read('Diary.md') === changed, read('Diary.md'));
+  });
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);
