@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { MAX_JSON_BYTES, MAX_UPLOAD_BYTES } from '../http.mjs';
+import { chapterFilesOf } from '../manuscripts/paths.mjs';
 import {
   createSource,
   deleteSource,
@@ -141,54 +142,6 @@ function formatInlineAuthorForNote(source) {
   return [person['non-dropping-particle'], person.family].filter(Boolean).join(' ') || person.given || '';
 }
 
-async function resolveManuscriptChapters(msDir, meta) {
-  let dirEntries = [];
-  try {
-    dirEntries = await fs.readdir(msDir, { withFileTypes: true });
-  } catch (err) {
-    if (err && err.code !== 'ENOENT') throw err;
-  }
-  const mdFiles = dirEntries
-    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-    .map((d) => d.name)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-
-  const byNum = new Map();
-  for (const f of mdFiles) {
-    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(f);
-    if (m) {
-      const n = parseInt(m[1], 10);
-      if (!byNum.has(n)) byNum.set(n, f);
-    }
-  }
-
-  const chapters = [];
-  const used = new Set();
-  for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
-    if (!ch || typeof ch !== 'object') continue;
-    const file = (ch.file && mdFiles.includes(ch.file))
-      ? ch.file
-      : (ch.n != null ? byNum.get(Number(ch.n)) : null);
-    if (file) used.add(file);
-    chapters.push({
-      id: ch.id || null,
-      n: ch.n != null ? Number(ch.n) : null,
-      file: file || null,
-    });
-  }
-  for (const f of mdFiles) {
-    if (used.has(f)) continue;
-    const m = /^(\d+)/.exec(f);
-    const n = m ? parseInt(m[1], 10) : null;
-    chapters.push({
-      id: `${path.basename(msDir)}/${n != null ? String(n).padStart(2, '0') : f}`,
-      n,
-      file: f,
-    });
-  }
-  return chapters;
-}
-
 async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, httpError) {
   assertSafeId(manuscriptId, 'manuscriptId');
   const msDir = safeResolve(archiveDir, 'manuscripts', manuscriptId);
@@ -209,7 +162,7 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
     getCachedSourcesMap(archiveDir),
     loadFallbackSourcesMap(archiveDir),
     getStyleXml(archiveDir, styleId),
-    resolveManuscriptChapters(msDir, meta),
+    chapterFilesOf(archiveDir, manuscriptId, meta),
   ]);
   const { sourceMap: scholarSourceMap, version: sourcesVersion } = cachedSources;
   const sourceMap = new CaseInsensitiveSourceMap(fallbackSources);
