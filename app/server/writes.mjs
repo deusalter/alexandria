@@ -349,16 +349,16 @@ async function findAnnotationFile(archiveDir, id) {
   return null;
 }
 
-// Notes that named themselves when they were sent, so that one whose answer was lost is not made twice: key -> { id, note }.
-// One whose words were changed since is somebody's by now. What is sent again is then a note of its own beside it.
+// Notes that named themselves when they were sent, so that one whose answer was lost is not made twice: key -> { id, note },
+// the words as this sender last wrote them. One that has others is somebody's by now, and what is sent again is then a note
+// of its own beside it.
 const madeNotes = new Map();
 const MADE_NOTES_KEPT = 1000;
+const madeKeyOf = (archiveDir, { key }) => (typeof key === 'string' && key && key.length <= 128 ? `${path.resolve(archiveDir)}\n${key}` : null);
 
 export async function createAnnotation(archiveDir, body) {
   assertObject(body);
-  const madeKey = typeof body.key === 'string' && body.key && body.key.length <= 128
-    ? `${path.resolve(archiveDir)}\n${body.key}`
-    : null;
+  const madeKey = madeKeyOf(archiveDir, body);
 
   const textId = body.textId !== undefined && body.textId !== null && body.textId !== ''
     ? String(body.textId).trim()
@@ -402,7 +402,10 @@ export async function createAnnotation(archiveDir, body) {
     const quote = String(body.quote);
     const start = typeof body.start === 'number' && Number.isFinite(body.start) ? body.start : 0;
     const end = typeof body.end === 'number' && Number.isFinite(body.end) ? body.end : quote.length;
-    const id = await nextAnnotationId(archiveDir);
+    // Beside a note that these words were in, it is named after that one, so that it is private when that is.
+    let id = await nextAnnotationId(archiveDir);
+    const beside = made?.id || (/^a-[a-z0-9-]{1,120}$/i.test(body.beside) ? body.beside : null);
+    if (beside) do id = idBeside(beside, crypto.randomUUID()); while (await findAnnotationFile(archiveDir, id));
 
     const annotation = {
       id,
@@ -511,6 +514,8 @@ export async function updateAnnotation(archiveDir, id, body) {
       await safeUnlink(trashBackupPath);
       throw writeErr;
     }
+    const made = madeNotes.get(madeKeyOf(archiveDir, body));
+    if (made?.id === id) made.note = String(updated.note ?? '');
 
     return { annotation: { ...updated, rev: annotationRevision(updated, workKey) } };
   });

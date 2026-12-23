@@ -5,6 +5,7 @@ const sending = new Set();   // saves on their way, also those of a book you hav
 const known = new Set();     // what this page itself has kept: it knows whether it was sent
 const ours = new Map();      // the last revision of each note that this window itself has put into the archive
 const flying = new Set();    // what has been sent and not been answered: the archive may have it already
+const said = new Map();      // a print of all the words that each new note of this window was sent with
 const me = Math.random().toString(36).slice(2);   // this window, until it is closed or loaded again
 let locked = false, last = Promise.resolve();
 // It holds a lock with its name for as long as it is there.
@@ -15,7 +16,12 @@ async function gone() { try { const open = new Set((await navigator.locks.query(
 // A note that is gone leaves its id to the next one made, so an id alone does not say which note some words belong to.
 // Its quote does, since the page may find it elsewhere in the paragraph than the archive has it written down.
 const sameNote = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && (w.quote && a.quote ? w.quote === a.quote : a.start === w.start && a.end === w.end);
+const isNew = (id) => !/^a-/.test(id);
+function print(words) { let a = 7, b = 11; for (let i = 0; i < words.length; i++) { const c = words.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2654435761); } return [words.length, a >>> 0, b >>> 0].join(' '); }
 const sameSpot = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && a.start === w.start && a.end === w.end;
+// Whether a note in the archive may be the new one that some words were kept for: it has words that were sent for it. If it
+// has others, somebody has written in it since. An older version of this page did not keep what it had sent.
+const itsOwn = (w, a) => sameSpot(w, a) && (w.sent ? w.sent.includes(print(a.note || '')) || (a.note || '') === w.note : w.note.startsWith(a.note || ''));
 
 export function makeKeep(ctx) {
   const { local } = ctx;
@@ -32,9 +38,15 @@ export function makeKeep(ctx) {
     if (replaceKey && replaceKey !== k) delete all[replaceKey];
     aside(all, id, words);
     known.add(k);
-    all[k] = { ...words, id, from: me, at: Date.now() };
+    all[k] = { ...words, id, from: me, at: Date.now(), ...(isNew(id) ? { sent: said.get(k) || [] } : {}) };
     write(all);
     return k;
+  }
+  // Told before a new note is sent, for the answer may never come.
+  function sends(id, note) {
+    const k = mine(id), sent = [...new Set([...(said.get(k) || []), print(note || '')])], all = local ? read() : {};
+    said.set(k, sent);
+    if (all[k]) { all[k] = { ...all[k], sent }; write(all); }
   }
   function drop(id, extraKey, spot) {
     if (!local) return;
@@ -74,19 +86,23 @@ export function makeKeep(ctx) {
     for (let [key, w] of left) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
       const held = read(), taken = held[key]?.at !== w.at && [key, mine(w.id)].find((k) => held[k]?.conflict && held[k].note === w.note); if (taken) { key = taken; w = held[taken]; }
-      const same = (list) => list.find((a) => a.id === w.id && sameNote(w, a)) || list.find((a) => sameSpot(w, a) && w.note.startsWith(a.note || ''));
+      const same = (list) => list.find((a) => a.id === w.id && sameNote(w, a)) || list.find((a) => itsOwn(w, a));
       if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
       const was = same(there);
       if (!w.note && !was) { const all = read(); delete all[key]; write(all); continue; }   // emptied, and gone since
       try {
-        let a = was;
-        if (!was) a = (await fly(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: w.rev ? `${key} ${w.at}` : key }))).annotation;
+        let a = was; const named = w.rev ? `${key} ${w.at}` : key;
+        if (!was) {
+          const beside = (w.sent ? w.sent.length : isNew(w.id)) && there.find((x) => sameSpot(w, x))?.id;   // it may have been in that one, until somebody wrote in it
+          if (w.from === me && isNew(w.id)) sends(w.id, w.note);
+          a = (await fly(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: named, ...(beside ? { beside } : {}) }))).annotation;
+        }
         if ((a.note || '') !== w.note) {
           const kind = w.note ? 'note' : 'mark', id = a.id;
-          const patch = (rev) => fly(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(id), { note: w.note, kind, ...(rev ? { rev } : {}) })).catch(async (e) => {
+          const patch = (rev) => fly(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(id), { note: w.note, kind, key: named, ...(rev ? { rev } : {}) })).catch(async (e) => {
             const cur = e.status === 409 && e.data?.annotation; if (cur && cur.rev !== rev && w.from === me && !w.conflict && await own(cur) && read()[key]?.at === w.at) return patch(cur.rev); throw e;   // its own later words; those of another window wait for you
           });
-          a = (await patch(was ? w.rev : a.rev)).annotation || { ...a, note: w.note, kind };
+          a = (await patch((was && w.rev) || a.rev)).annotation || { ...a, note: w.note, kind };
         }
         ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push(a);
         const all = read(); if (all[key]?.at === w.at) { delete all[key]; write(all); }
@@ -103,5 +119,5 @@ export function makeKeep(ctx) {
     }
     return { done, refused };
   }
-  return { put, drop, find, drafts, fly, own, during, recover, name: mine };
+  return { put, drop, sends, find, drafts, fly, own, during, recover, name: mine };
 }
