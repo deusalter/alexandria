@@ -526,7 +526,7 @@ export function orderClustersInReadingOrder(markdown, clusters) {
   const ofLabel = new Map();
   places.forEach(({ label, entry }, i) => { if (entry) entry.noteInChapter = i + 1; else ofLabel.set(label, i + 1); });
   for (const entry of ordered) if (entry.inFootnote) entry.noteInChapter = ofLabel.get(entry.fnDef.label) ?? null;
-  return { existingLabels, defRanges, firstRefOffset, ordered };
+  return { existingLabels, defRanges, firstRefOffset, ordered, noteCount: places.length };
 }
 
 /**
@@ -722,6 +722,7 @@ export function renderManuscriptCitationsSync(
     localeXml = null,
     firstNote = 1,
     priorClusters = [],
+    notesBefore = null, // how many notes come before this text where they are numbered through; else each chapter begins again
     allManuscriptCitedIds = null,
     bibCacheScope = null,
   } = {}
@@ -791,8 +792,8 @@ export function renderManuscriptCitationsSync(
   });
 
   // Replay prior chapter citation history so subsequent / ibid / first-reference-note-number state carries across chapters
-  for (const pc of priorClusters) processor.recordClusterHistory(pc.items || []);
-  processor.startChapter();
+  for (const pc of priorClusters) processor.recordClusterHistory(pc.items || [], { noteNumber: notesBefore == null ? null : pc.noteNumber });
+  if (notesBefore == null) processor.startChapter();
 
   const isNoteStyle = processor.style.isNoteStyle;
   const missingSet = new Set();
@@ -815,7 +816,7 @@ export function renderManuscriptCitationsSync(
     const inUserFootnote = Boolean(fnDef);
     const formatted = processor.formatCitationCluster(itemsWithStatus, {
       inText: cluster.inText,
-      noteNumber: noteInChapter,
+      noteNumber: noteInChapter == null ? null : noteInChapter + (notesBefore || 0),
       unread,
     });
 

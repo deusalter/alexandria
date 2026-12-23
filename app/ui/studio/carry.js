@@ -3,7 +3,7 @@
 // Markdown, out of the chapter they were cut from, and to the end of the one they come into, under a number that is free.
 // And a footnote whose number stays is never cut with the hidden end of its chapter.
 import { ChangeSet, EditorState } from '../vendor/codemirror/state.js';
-import { copied, indexAt, section, sections, structural } from './text.js';
+import { BREAK, change, copied, indexAt, scenes, section, sections, structural } from './text.js';
 import { gapBefore } from './sides.js';
 
 const REF = /\[\^([^\]\s]+)\]/g, DEF = /^\[\^([^\]\s]+)\]:/, slice = (doc, a, b) => doc.sliceString(a, b, '\n');
@@ -29,7 +29,7 @@ export function leaving(text, state) {
   for (let i = first; i <= last; i++) {                // two chapters may each have a footnote 1
     const s = section(state, i), all = apart(s.kind === 'chapter' ? slice(state.doc, s.body, s.end) : ''), as = new Map();
     let part = first === last ? text : slice(state.doc, Math.max(s.pos, r.from), Math.min(i < last ? s.end + 1 : s.end, r.to)); const here = apart(part);
-    for (const n of here.notes.toReversed()) if (!here.shown.has(n.id) && all.shown.has(n.id)) part = part.slice(0, n.from) + part.slice(n.to + 1);   // chosen unseen, and its number was not
+    for (const n of here.notes.toReversed()) if (!here.shown.has(n.id) && all.shown.has(n.id)) part = part.slice(0, n.from) + (/(^|\n\n)$/.test(part.slice(0, n.from)) ? part.slice(n.to).replace(/^\n+/, '') : part.slice(n.to + 1));   // chosen unseen, and its number was not
     const own = apart(part), ids = new Set([...own.shown, ...own.notes.map((n) => n.id)]);
     for (const id of ids) { if (used.has(id)) as.set(id, free(new Set([...used, ...ids, ...as.values()]))); used.add(as.get(id) || id); }
     for (const id of own.shown) if (!own.notes.some((n) => n.id === id)) { const n = all.notes.find((x) => x.id === id); if (n) notes.push(sign(n.text, as.get(id) || id)); }
@@ -58,7 +58,7 @@ function settle(doc, a, b, { body, end }, more, notes, came) {
 // Footnotes that stand one under the other are a run: what is left of it stays a run, and nothing of it leaves no gap.
 function runs(text, notes) { const out = []; for (const n of notes) { const last = out.at(-1)?.at(-1); if (last && !text.slice(last.to, n.from).trim()) out.at(-1).push(n); else out.push([n]); } return out; }
 function without(text, run, goes, at, more) {
-  if (run.every(goes)) { let { from } = run[0]; while (text[from - 1] === '\n') from--; if (from < run.at(-1).to) more.push({ from: at + from, to: at + run.at(-1).to }); return; }
+  if (run.every(goes)) { let { from } = run[0], { to } = run.at(-1); while (text[from - 1] === '\n') from--; if (!from) while (text[to] === '\n') to++; if (from < to) more.push({ from: at + from, to: at + to }); return; }
   let kept = false; run.forEach((n, i) => { if (!goes(n)) kept = true; else more.push(kept ? { from: at + run[i - 1].to, to: at + n.to } : { from: at + n.from, to: at + run[i + 1].from }); });
 }
 // Runs when everything else has had its say about a change, and adds to it, so one undo takes all of it back.
@@ -85,3 +85,22 @@ export const follow = EditorState.transactionFilter.of((tr) => {
   const last = ends.map(({ body, end, notes }) => { const at = first.mapPos(end, 1); return { from: at, insert: (caret === at && !text.lineAt(at).text.trim() ? '\n\n' : gapBefore(text, first.mapPos(body, -1), at)) + notes.join('\n') }; });   // where you write on is never the footnote's line
   return [tr, { changes: first, sequential: true }, { changes: last, sequential: true }];
 });
+
+// ---- a scene to another chapter ----
+// Scene i of the chapter s goes to the place `at` among the scenes of the chapter t, with one of the breaks beside it and
+// with its footnotes. A footnote another scene shows as well stays there too, and one that nothing here can be sure of is
+// rather there twice than gone.
+export function carryScene(state, s, i, t, at) {
+  const own = scenes(state, s), its = scenes(state, t), doc = state.doc; if (!own[i] || t.kind !== 'chapter' || t.i === s.i || at < 0 || at > its.length) return null;
+  const { from, to } = own[i], next = own[i + 1], A = next || !i ? from : own[i - 1].to, B = next ? next.from : to;       // what goes, and what is cut
+  const text = slice(doc, s.body, s.end), raw = slice(doc, from, to), scene = apart(raw), still = apart(slice(doc, s.body, A) + '\n\n' + slice(doc, B, s.end)).shown, there = slice(doc, t.body, t.end), theirs = apart(there);
+  const ids = new Set([...scene.shown, ...scene.notes.filter((n) => n.loose).map((n) => n.id)]), taken = new Set([...theirs.shown, ...theirs.notes.map((n) => n.id)]), used = new Set([...taken, ...ids]), as = new Map(); for (const id of ids) if (taken.has(id)) as.set(id, free(used));
+  let words = '', last = 0; for (const n of scene.notes) if (!n.loose) { words += raw.slice(last, n.from).replace(/\n+$/, ''); last = n.to; } words = renamed((words + raw.slice(last)).replace(/^\n+/, ''), as);
+  const inside = (n) => s.body + n.from >= A && s.body + n.to <= B, held = (n) => n.loose && s.body + n.from >= from && s.body + n.to <= to, goes = (n) => (!n.loose || (inside(n) && !held(n))) && scene.shown.has(n.id) && !still.has(n.id), notes = apart(text).notes, more = [{ from: A, to: B }];
+  const come = notes.filter((n) => !held(n) && scene.shown.has(n.id)).map((n) => sign(n.text, as.get(n.id) || n.id)), stay = notes.filter((n) => inside(n) && (held(n) ? still.has(n.id) : !goes(n))).map((n) => n.text);
+  for (const run of runs(text, notes.filter((n) => !inside(n)))) if (run.some(goes)) without(text, run, goes, s.body, more);
+  const sort = [slice(doc, A, B), there, text].map((x) => x.split('\n').find((l) => BREAK.test(l))).find(Boolean)?.trim() || '***', gap = '\n\n' + sort + '\n\n', into = !its.length ? t.body : at < its.length ? its[at].from : its.at(-1).to;
+  more.push({ from: into, insert: state.toText(!its.length ? words + (there.trim() ? '\n\n' : '') : at < its.length ? words + gap : gap + words) });
+  const first = ChangeSet.of(more, doc.length), now = first.apply(doc), ends = [[s, stay], [t, come]].filter(([, l]) => l.length).map(([c, l]) => { const end = first.mapPos(c.end, 1); return { from: end, insert: state.toText(gapBefore(now, first.mapPos(c.body, -1), end) + l.join('\n')) }; }), second = ChangeSet.of(ends, now.length);
+  return change(state, first.compose(second), { selection: { anchor: second.mapPos(first.mapPos(into, -1) + (its.length && at === its.length ? gap.length : 0), -1) }, scrollIntoView: true });
+}
