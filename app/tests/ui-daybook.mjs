@@ -156,6 +156,38 @@ try {
     fs.unlinkSync(path.join(yours, other));
   });
 
+  await runner.check('today, emptied again: the first letters are kept when the window closes at once, or its file is gone', async () => {
+    const name = newest()[0],
+      { id } = (await call('GET', '/api/corpus.json')).body.memories.find(m => !/^2025/.test(m.date)),
+      empty = async () => {
+        must((await call('PUT', '/api/memory/' + id, { body: '\n' })).status === 200, 'it cannot be emptied'); // with the line end another program leaves
+        await at();
+        await page.waitForSelector('.today .db-write');
+      };
+    // Whatever is asked of the file meanwhile is answered later and later.
+    let slow = 0;
+    const entry = /\/api\/memory\/[^/?]+$/;
+    await page.route(entry, async r => {
+      if (r.request().method() === 'GET') await new Promise(done => setTimeout(done, (slow += 700)));
+      await r.continue().catch(() => {});
+    });
+    await empty();
+    await page.locator('.today .db-write').pressSequentially('Fog');
+    await page.reload(); // the window goes, long before the pause after which words are saved
+    await file(name, t => t.endsWith('Fog'));
+    must(newest().length === 1, 'today was given a second file: ' + newest());
+    await empty();
+    slow = 0;
+    fs.unlinkSync(path.join(yours, name));
+    await page.locator('.today .db-write').pressSequentially('Two');
+    for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
+    await page.locator('.today .db-write').pressSequentially(' lamps.');
+    await file(newest()[0], t => t.endsWith('Two lamps.'));
+    await page.waitForTimeout(slow);
+    must(newest().length === 1, 'today has two files: ' + newest());
+    await page.unroute(entry);
+  });
+
   await runner.check('an older day opens where you press it, and only what you type changes', async () => {
     await page.goto(page.url().replace(/#.*/, '#human-memory/h-2025-03-04'));
     await page.waitForSelector('.db-day.found');

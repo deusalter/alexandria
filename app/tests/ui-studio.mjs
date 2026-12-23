@@ -17,6 +17,15 @@ const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at
 
 // Four at a time: each opens the whole app.
 const checks = [
+  () => check('undoing all of a new piece leaves its chapter, so that what you type next is kept', async () => {
+    const a = await t.archive(null), p = await open(a); await p.fill('.begin-title', 'Ebb'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    await p.keyboard.type('Name'); await p.keyboard.press('Enter'); await p.keyboard.type('One line.'); for (let i = 0; i < 12; i++) await p.keyboard.press('Control+z');
+    equal((await words(p)).length, 1, 'the chapter is still there'); await p.keyboard.press('Control+End'); await p.keyboard.type('Typed after it.');
+    const kept = () => { try { const d = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0]; return fs.readdirSync(d).filter((f) => /\.(md|json)$/.test(f)).map((f) => fs.readFileSync(d + '/' + f, 'utf8')).join(); } catch { return ''; } };
+    await within(() => kept().includes('Typed after it.'), 'the words on disk'); await p.reload(); await here(p); equal(await p.evaluate(() => AX.state.page.view.state.doc.toString().includes('Typed after it.')), true, 'and after a reload');
+    await p.evaluate(() => { const v = AX.state.page.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length }, filter: false }); }); await p.waitForFunction(() => document.querySelector('.cm-content .unnamed, .cm-content .cm-line')); equal((await words(p)).length, 1, 'a chapter also when an older history takes it away');
+    await p.locator('.cm-content').focus(); await p.keyboard.press('Control+End'); await p.keyboard.type('Once more.'); await within(() => kept().includes('Once more.'), 'those words on disk too');
+  }),
   () => check('nothing written yet: a title begins a manuscript, and what you type is a file', async () => {
     const a = await t.archive(null), p = await open(a); equal(await p.getAttribute('.begin-bring', 'href'), '#bring-in', 'the way in for a draft'); await p.fill('.begin-title', 'The Salt Bench'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
     await p.keyboard.type('Low Water'); await p.keyboard.press('Enter'); await p.keyboard.type('The "tide" went out.'); await p.keyboard.press('Enter'); await p.keyboard.type('Nobody saw it.');
@@ -171,9 +180,9 @@ const checks = [
   () => check('a finger that taps where something is hidden brings it back and presses nothing: what you type stays in your text', async () => {
     const mark = '<!-- ask about the tide -->', text = 'The lorries came down before light.\n\nNobody spoke' + mark + '.', a = await t.archive({ title: 'The Salt Road', parts: [{ n: 1, title: 'Out' }], chapters: [{ n: 1, title: 'The Weighbridge', part: 1, text }, { n: 2, title: 'Toll', part: 1, text: 'First.' }, { n: 3, title: 'Sea', part: 1, text: 'The sea.' }] });
     const p = await open(a, `/${t.MS}/01`, null, { hasTouch: true }); await here(p); await p.waitForSelector('.margin .note .nt'); const cdp = await p.context().newCDPSession(p), touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y]) => ({ x, y })) });
-    const tap = async ([x, y], by) => { await touch('touchStart', [x, y]); await touch('touchMove', [x + by, y]); await touch('touchEnd'); }; /* no finger is quite still */ const spot = (s) => p.evaluate((s) => { const e = [...document.querySelectorAll(s[0])].find((x) => !s[1] || x.textContent.trim() === s[1]), r = e.getBoundingClientRect(); return [r.left + r.width * (s[0] === '.read-thread' ? .9 : .5), r.top + r.height / 2]; }, s);
+    const tap = ([x, y], by) => Promise.all([touch('touchStart', [x, y]), touch('touchMove', [x + by, y]), touch('touchEnd')]); /* no finger is quite still */ const spot = (s) => p.evaluate((s) => { const e = [...document.querySelectorAll(s[0])].find((x) => !s[1] || x.textContent.trim() === s[1]), r = e.getBoundingClientRect(); return [r.left + r.width * (s[0] === '.read-thread' ? .9 : .5), r.top + r.height / 2]; }, s);
     let n = 0; for (const [where, twice] of [[['.read-foot button', 'Note']], [['.read-foot button', 'Footnote']], [['.read-foot button', 'Contents'], true], [['.read-thread']], [['.margin .note .nt'], true], [['#places .place', 'Library'], true]]) {
-      const at = await spot(where); await put(p, 'before light'); await p.keyboard.type(' x'); n++; await p.waitForFunction(() => document.querySelector('.desk-host.away')); await tap(at, 1 + n % 3); if (twice) await tap(at, 0); await p.waitForFunction(() => !document.querySelector('.desk-host.away')); await p.keyboard.type('y'); n++;
+      const at = await spot(where); await put(p, 'before light'); await p.keyboard.type(' x'); n++; await p.waitForFunction(() => document.querySelector('.desk-host.away')); await Promise.all([tap(at, 1 + n % 3), twice && tap(at, 0)]); await p.waitForFunction(() => !document.querySelector('.desk-host.away')); await p.keyboard.type('y'); n++;
       const now = await p.evaluate(() => ({ at: location.hash, focus: document.activeElement.className, open: !!document.querySelector('.desk-panel:not([hidden])') })); ok(/cm-content/.test(now.focus) && !now.open && now.at.endsWith('/01'), where.join(' ') + ' ' + JSON.stringify(now));
       await p.waitForFunction(() => !document.querySelector('.desk-host.waking')); 
     }
