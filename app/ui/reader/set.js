@@ -16,7 +16,7 @@ export function h(tag, attrs, ...kids) {
 
 // Some blocks say what they are in `type` and call themselves a plain paragraph in `kind`: the more exact one counts.
 const NAMES = { para: 'p', heading: 'h', stanza: 'verse', blockquote: 'quote' }, named = (k) => NAMES[k] || k || 'p';
-const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
+export const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
 export const textOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
 
 // Styled runs of text[from, to). `spans` are { s, e, tag, cls, data }, `points` are { at, el } put between letters.

@@ -2,7 +2,7 @@
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
 import { h, setBlock, setOpening, setNote, markOpening, opening, textOf } from './set.js';
 import { hyphenatorFor } from './hyphenate.js';
-import { fold, layoutMargins } from './margin.js';
+import { fold, layoutMargins, move } from './margin.js';
 import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
 
 const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
@@ -252,8 +252,8 @@ export function makeFlow(scroller, o) {
       const below = geo.narrow || (side === 'right' && o.notesUnder?.());
       for (const it of P.items[side]) {
         const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
-        if (blk) { if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; it.el.hidden = false; last.after(it.el); moved = true; } }
-        else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); P[side].append(it.el); moved = true; }
+        if (blk) { if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; it.el.hidden = false; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
+        else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
       }
     }
     if (moved && type.turned && P === active) P.sheets = count(P);
@@ -372,10 +372,7 @@ export function makeFlow(scroller, o) {
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
     hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at });
-    if (switched && momentum) {
-      carrying = true;
-      carryTimer = setTimeout(() => { carrying = false; wheeling = false; clearTimeout(wheelTimer); }, 800);
-    }
+    if (switched && momentum) carry();
     tell(); return P;
   }
 
@@ -422,10 +419,16 @@ export function makeFlow(scroller, o) {
   const cut = () => { const y = scroller.scrollTop; scroller.classList.toggle('cut', !type.turned && y > 2 && ![...pages.values()].some((P) => P.page?.isConnected && Math.abs(P.page.offsetTop - y) < 40)); };
   // Wheel momentum started on a chapter you are leaving must not drag the chapter you jumped to off its passage. The browser
   // may say the jump's own scroll has ended before the last of it arrives, so only time or your own hand ends the holding.
-  let wheeling = false, wheelTimer = 0, carrying = false, carryTimer = 0;
-  const endCarry = () => { carrying = false; clearTimeout(carryTimer); };
+  // The time is counted in frames: while the computer is busy setting the page, what the wheel left has not arrived either.
+  let wheeling = false, wheelTimer = 0, carrying = false, carryFrame = 0;
+  const endCarry = () => { carrying = false; cancelAnimationFrame(carryFrame); };
+  function carry() {
+    let left = 800, last = performance.now(); carrying = true;
+    const on = (t) => { left -= clamp(t - last, 0, 50); last = t; if (left > 0) carryFrame = requestAnimationFrame(on); else { endCarry(); wheeling = false; clearTimeout(wheelTimer); } };
+    cancelAnimationFrame(carryFrame); carryFrame = requestAnimationFrame(on);
+  }
   const onWheel = () => { if (carrying) endCarry(); wheeling = true; clearTimeout(wheelTimer); wheelTimer = setTimeout(() => { wheeling = false; }, 3000); };
-  const onScrollEnd = () => { wheeling = false; clearTimeout(wheelTimer); };
+  const onScrollEnd = () => { clearTimeout(wheelTimer); wheelTimer = setTimeout(() => { wheeling = false; }, 250); };   // not at once: it may be the end of another scroll than the wheel's
   scroller.addEventListener('wheel', onWheel, { passive: true });
   scroller.addEventListener('scrollend', onScrollEnd, { passive: true });
   for (const ev of ['pointerdown', 'touchstart']) scroller.addEventListener(ev, endCarry, { passive: true });

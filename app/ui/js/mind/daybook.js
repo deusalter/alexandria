@@ -7,7 +7,7 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
-import { direct, directionOf } from '../script.js';
+import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
@@ -184,10 +184,10 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // elsewhere meanwhile, a quick note for one, goes under it.
   const address = location.hash,
     held = cursor === address,
-    mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : held || fresh.text.trim()) ? fresh : null;
+    mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : fresh.making || held || fresh.text.trim()) ? fresh : null;
   const writing = !book && only !== 'notes',
     own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)) && (!mine || m.id === mine.id));
-  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), 1);
+  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), (own?.text || []).join(' ').length);
   // Your words on their way: what the server may already have of them is not set beside them.
   const paragraphs = s => s.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean).join('\n\n'),
     coming = m => mine && !mine.id && mine.making && m?.date === today && paragraphs((m.text || []).join('\n\n')) === paragraphs(mine.sent);
@@ -219,7 +219,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
     import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
   }
-  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
+  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at.filter(x => x.size)); // a day with nothing on it yet has no line
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
     if (row) {
@@ -405,7 +405,7 @@ function inBook(a, alone) {
     .join(' · ');
   const row = h(
     'div',
-    { class: 'db-note', dir: directionOf(a.note || quote || '') },
+    { class: 'db-note', ...runs(a.note || quote || '') },
     quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );
@@ -519,7 +519,8 @@ export function toToday(P) {
 
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
 function foreEdge(P, scroll, at) {
-  const edge = h('div', { class: 'fe' }),
+  const to = row => (scroll.scrollTop = row === at[0].row ? 0 : row.offsetTop - 60),
+    edge = h('div', { class: 'fe' }),
     draw = () => {
       if (!edge.isConnected) return;
       edge.replaceChildren();
@@ -533,10 +534,10 @@ function foreEdge(P, scroll, at) {
             type: 'button',
             class: cls,
             onclick: e => {
-              scroll.scrollTop = row.offsetTop - 60;
+              to(row);
               if (e.detail) return; // by keyboard you go there too, and to the day itself where there is nothing to press
-              const to = row.querySelector('a[href], button, textarea, [tabindex="0"]') || Object.assign(row, { tabIndex: -1, role: 'group', ariaLabel: longDate(row.dataset.date) });
-              to.focus({ preventScroll: true });
+              const first = row.querySelector('a[href], button, textarea, [tabindex="0"]') || Object.assign(row, { tabIndex: -1, role: 'group', ariaLabel: longDate(row.dataset.date) });
+              first.focus({ preventScroll: true });
             },
           }, say),
         most = Math.max(...at.map(x => x.size), 1);
@@ -592,7 +593,7 @@ function foreEdge(P, scroll, at) {
     tip.textContent = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
     tip.hidden = false;
     tip.style.top = n.r.top - P.side.getBoundingClientRect().top + 'px';
-    if (e.buttons) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+    if (e.buttons) to(n.l.some[0].row);
   });
   edge.addEventListener('pointerleave', () => {
     tip.hidden = true;
@@ -600,7 +601,7 @@ function foreEdge(P, scroll, at) {
   edge.addEventListener('pointerdown', e => {
     if (e.target.closest('.fe-year')) return;
     const n = nearest(e.clientY);
-    if (n) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+    if (n) to(n.l.some[0].row);
   });
   scroll.addEventListener('scroll', where, { passive: true });
   if (at.length < 2) return;
