@@ -71,7 +71,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 
 /* Margins */
 .book .margin > * { font-size-adjust: .47; } :is(.book, .writing-page) .margin > *, .book .under { zoom: var(--ax-scale, 1); } /* what stands beside the words grows with them */
-.book .margin.right > * { left: 0; right: 0; }
+.book .margin.right > *, .book .margin.left > .fnote { left: 0; right: 0; } .book .margin.left > .fnote { color: inherit; }   /* on a spread, the book's notes to the left page: in the ink of what they stand on */
 .book .note { font-size: var(--t-3); line-height: var(--l-3); cursor: text; }
 .book .note .nt { font-size: inherit; line-height: inherit; font-style: italic; text-wrap: pretty; }
 /* What you marked elsewhere, come back beside words that speak of the same (reader/returns.js). */
@@ -87,10 +87,10 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .note-conflict .nc-acts button:hover, .book .note-conflict .nc-acts button:focus-visible { color: var(--ink); }
 .book .note:has(.note-conflict) .note-acts { display: none; } .book .note:focus-within .note-acts { position: static; }   /* while you write, the next note makes room for it */
 .book .fnote { font-family: var(--f-text); font-size: var(--t-2); line-height: 1.45; color: var(--ink); font-variant-numeric: oldstyle-nums; }
-.book .fpara { margin: 0; } .book .fpara + .fpara { text-indent: 1.2em; }
+.book .fpara { margin: 0; text-wrap: pretty; } .book .fpara + .fpara { text-indent: 1.2em; }
 .book .fnmark { color: var(--accent); }
 .book .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
-.book .folded.fnote { max-height: 7.3em; -webkit-mask-image: linear-gradient(#000 74%, transparent 99%); mask-image: linear-gradient(#000 74%, transparent 99%); }
+.book .folded.fnote:not([hidden]) { max-height: none; -webkit-mask-image: none; mask-image: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 5); }
 /* An agent's folded note keeps its name and its first words, and what comes back where it is from; so the number beside it stays too. */
 .book :is(.gloss, .cf).folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .book .cf.folded { overflow: visible; } .book .cf.folded :is(.cf-quote, .cf-note) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
@@ -195,7 +195,7 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .turner.prev { left: 0; } .turner.next { right: 0; } .turning > .turner { display: grid; } .turner:hover { opacity: 1; background: var(--wash-1); }
 
 /* Your notes: written where they stand. */
-.book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; }
+.book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; } .book .margin > .folded { cursor: pointer; }
 .book .note .nt { outline: none; white-space: pre-wrap; min-height: 1.4em; min-width: 1ch; cursor: text; } .book .note:is(:focus-within, .held) { z-index: 5; }
 /* Where you write, the caret and a line show the focus. The text of the page takes it only so that keys work there. */
 .book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; } .book .column:focus-visible, .book .text-title:focus-visible, .book .blk:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
