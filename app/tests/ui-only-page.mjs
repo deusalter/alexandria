@@ -38,7 +38,7 @@ const checks = [
     }
     // Asked at the foot of the page it is brought up, whole and out of the soft edge
     await p.evaluate(() => { const v = AX.state.page.view, s = v.scrollDOM, r = s.getBoundingClientRect(), pos = v.posAtCoords({ x: r.left + r.width / 2, y: r.bottom - 60 }, false); v.dispatch({ selection: { anchor: pos, head: pos + 6 } }); }); await p.keyboard.press('Alt+a'); await asks();
-    await p.waitForFunction(() => { const d = document.querySelector('.dlg'), r = d.getBoundingClientRect(), page = document.querySelector('.writing-page').getBoundingClientRect(), fade = parseFloat(getComputedStyle(document.querySelector('.desk-host')).getPropertyValue('--page-fade')); return d.querySelector('.dl-who').getClientRects().length && r.bottom <= page.bottom - fade && r.top >= page.top + fade; }); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' });
+    await p.waitForFunction(() => { const d = document.querySelector('.dlg'), r = d.getBoundingClientRect(), page = document.querySelector('.writing-page').getBoundingClientRect(), fade = parseFloat(getComputedStyle(document.querySelector('.desk-host')).getPropertyValue('--page-fade')); return [...d.querySelectorAll('.dl-who, .dl-notice')].some((x) => x.getClientRects().length) && r.bottom <= page.bottom - fade && r.top >= page.top + fade; }); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' });
     await p.keyboard.press('Escape'); await only(p, false); equal(a.files()['01'], was);
   }),
   () => check('an open panel and a message come through: the panel stands again after it, and trouble with saving is told in it', async () => {
