@@ -232,7 +232,12 @@ function validateOrder(rawOrder, existingParts = []) {
   return { normalizedOrder, chapterItems, seenNs: seenChapterNs, parts };
 }
 
-async function computeNextN(archiveDir, msId, meta, extraNs = [], dirEntries = null) {
+/**
+ * The number the next new chapter gets: one that no chapter ever had, for its marks and earlier versions are found by it.
+ * `opening`: the draft is being opened, which is where a new chapter's number comes from. The trash is asked then too, as
+ * an older `manuscript.json` may have been put back, and knows nothing of the chapters that came after it.
+ */
+async function computeNextN(archiveDir, msId, meta, extraNs = [], dirEntries = null, { opening = false } = {}) {
   let maxN = 0;
   const hasRecordedNextN =
     typeof meta.nextN === 'number' && Number.isInteger(meta.nextN) && meta.nextN >= 1;
@@ -251,7 +256,7 @@ async function computeNextN(archiveDir, msId, meta, extraNs = [], dirEntries = n
   for (const n of diskNs) {
     if (n > maxN) maxN = n;
   }
-  if (!hasRecordedNextN) {
+  if (!hasRecordedNextN || opening) {
     const trashedNs = await listTrashedChapterNs(archiveDir, msId);
     for (const n of trashedNs) {
       if (n > maxN) maxN = n;
@@ -450,7 +455,8 @@ async function buildDraftResponse(archiveDir, msId) {
     msId,
     meta,
     unlisted.map((u) => u.n),
-    dirEntries
+    dirEntries,
+    { opening: true }
   );
   const undo = await readUndoCache(archiveDir, msId);
 
