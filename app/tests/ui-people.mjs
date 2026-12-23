@@ -13,13 +13,8 @@ const STORY = [
   'In Porto Vale the bells rang. Mrs. Hale stood in the door with Will. The Marigold came in without a light. Ines put the lantern on the table. “Where is he?” said Mrs. Hale. Ines laughed.',
 ];
 const book = (texts = STORY) => ({ title: 'Salt', kind: 'novel', chapters: texts.map((text, i) => ({ n: i + 1, title: ['The Quay', 'The Inn', 'Salt', 'Bells'][i], text })) });
-<<<<<<< HEAD
 async function open(texts, how = {}, theme = 'mordant', before, first) {
-  const a = await t.archive(book(texts)), p = t.watch(await (await t.context(how)).newPage()); before?.(a.at); await first?.(p); await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => AX.state.page?.view); await p.evaluate(() => AX.state.page.view.focus());
-=======
-async function open(texts, how = {}, theme = 'mordant') {
-  const a = await t.archive(book(texts)), p = t.watch(await (await t.context(how)).newPage()); await p.addInitScript(() => { window.heard = []; new MutationObserver((l) => { for (const m of l) if (m.target.classList?.contains('read-status')) heard.push(m.target.textContent); }).observe(document, { childList: true, subtree: true }); }); await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => AX.state.page?.view); await p.evaluate(() => AX.state.page.view.focus());
->>>>>>> page/people-screen
+  const a = await t.archive(book(texts)), p = t.watch(await (await t.context(how)).newPage()); before?.(a.at); await first?.(p); await p.addInitScript(() => { window.heard = []; new MutationObserver((l) => { for (const m of l) if (m.target.classList?.contains('read-status')) heard.push(m.target.textContent); }).observe(document, { childList: true, subtree: true }); }); await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => AX.state.page?.view); await p.evaluate(() => AX.state.page.view.focus());
   a.said = () => { try { return JSON.parse(fs.readFileSync(path.join(a.at, 'people.json'), 'utf8')); } catch { return null; } }; return [a, p];
 }
 const people = async (p) => { await p.keyboard.press('Alt+p'); await p.waitForSelector('.pl-name'); }, names = (p, kind) => p.$$eval(`.pl-line.is-${kind} .pl-name`, (l) => l.map((x) => x.textContent)), spoken = (p) => p.evaluate(() => document.getElementById(document.querySelector('.pl-list').getAttribute('aria-activedescendant'))?.getAttribute('aria-label') || document.querySelector('.pl-small.here')?.textContent || null);
