@@ -74,7 +74,7 @@ export function mount(host, route, ctx) {
   let sayTimer = 0;
   function say(text, act) {
     clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); wake();
-    sayTimer = setTimeout(hush, act ? 9000 : 2200);
+    sayTimer = setTimeout(hush, act ? 9000 : Math.max(2200, 80 * String(text).length));
   }
   function hush() { clearTimeout(sayTimer); foot.classList.remove('saying'); status.replaceChildren(); }
 
@@ -134,7 +134,7 @@ export function mount(host, route, ctx) {
   const refocus = (from) => (from?.isConnected && root.contains(from) ? from : flow.active?.col)?.focus({ preventScroll: true });
   function togglePanel(what, by) { aloud?.line.close(); if (panel.open) return panel.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
   const line = makeTypeLine({ host: root, get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); panel.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
-  const [near, , far] = foot.children, spoken = ctx.voice && !scan && bookText(book, store), aloud = spoken ? makeReading({ voice: ctx.voice, text: spoken, key: 'L', page: bookPage({ voice: ctx.voice, text: spoken, store, scroller, foot, flow: () => flow, chosen: () => notes.current()?.parts[0] }), root, near, far, refocus: (from) => refocus(from), onLine: () => { panel.close(); line.close(); notes.hide(); } }) : null;
+  const [near, , far] = foot.children, spoken = ctx.voice && !scan && bookText(book, store), aloud = spoken ? makeReading({ voice: ctx.voice, text: spoken, say, key: 'L', page: bookPage({ voice: ctx.voice, text: spoken, store, scroller, foot, flow: () => flow, chosen: () => notes.current()?.parts[0] }), root, near, far, refocus: (from) => refocus(from), onLine: () => { panel.close(); line.close(); notes.hide(); } }) : null;
   function toggleType(by) { aloud?.line.close(); if (line.open) return line.close(); panel.close(); notes.hide(); line.show(by); press(buttons.type, true); }
 
   // ---- the number of a printed page brings that page ----

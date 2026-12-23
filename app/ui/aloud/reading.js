@@ -2,7 +2,7 @@
 import { h } from '../js/dom.js';
 import { makeVoiceLine } from './line.js';
 
-// o: { voice, text, key: 'L', root, near, far, page, refocus(from), onLine() }
+// o: { voice, text, say(what): at the foot, key: 'L', root, near, far, page, refocus(from), onLine() }
 // page: { show(now) → { said, word, seen } | null: ranges on the page, and whether the word is in sight; follow(now): brings it there;
 //         begin(): reads from where you are; free?(): you want to be taken along; stays?: when you come back to it, it is where you left it and not where the voice is }
 export function makeReading(o) {
@@ -28,9 +28,10 @@ export function makeReading(o) {
   function press() { free(); if (here()) voice.toggle(); else page.begin(); }
   const gone = (e) => { if (!near.parentElement.contains(e.target) && !line.open && !(e.type === 'keydown' && (e.altKey || /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key)))) moved = true; }, KINDS = ['wheel', 'pointerdown', 'keydown'];
   for (const k of KINDS) o.root.addEventListener(k, gone, { capture: true, passive: true });
+  voice.mouth = o.say;
   return {
     press, line, draw() { dress(); draw(false); }, away() { moved = true; },
     start() { dress(); if (!here()) return; moved = !!page.stays && voice.came !== text.key; voice.came = null; draw(true); },
-    destroy() { dead = true; off(); if (voice.shown === text.key) voice.show(null); line.destroy(); for (const k of KINDS) o.root.removeEventListener(k, gone, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
+    destroy() { dead = true; off(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); line.destroy(); for (const k of KINDS) o.root.removeEventListener(k, gone, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
   };
 }
