@@ -76,6 +76,14 @@ try {
     const { texts } = await book('Letters', `<h2 id="c1">CHAPTER I</h2>${letter('“I', 'hope, my dear, that you hope so too.”')}<p>They all hope.</p><h2 id="c2">CHAPTER II</h2>${letter('I', 't was so, and it was late.')}`, [['CHAPTER I', 'c1'], ['CHAPTER II', 'c2']]);
     assert.deepEqual(texts.map((t) => t.blocks.find((b) => b.kind === 'p').text), ['“I hope, my dear, that you hope so too.”', 'It was so, and it was late.']);
   });
+  await check('A book that says “CHAPTER I” in a plain line, and has no heading and no contents, has its chapters all the same', async () => {
+    const line = (n, name) => `<div class="chapter">CHAPTER ${n}</div>${name}`, side = (name) => `<div class="sidenote"><i>${name}</i></div>`, names = ['Down the Stair', 'The Long Table', 'A Lamp Goes Out'], roman = ['I', 'II', 'III'];
+    const list = roman.map((n) => `<p>CHAPTER ${n}</p>`).join(''), of = async (name, body) => (await book(name, `<h1 id="t">${name}</h1><p>For the winter.</p>${body}`, [[name, 't']])).texts.filter((t) => t.title !== name).map((t) => [t.label, t.title, t.blocks.length]);
+    assert.deepEqual(await of('Plain Lines', list + roman.map((n, i) => line(n, side(names[i])) + LONG).join('')), names.map((name, i) => [`Chapter ${i + 1}`, name, 9]), 'with their names, and the list of them is none');
+    assert.deepEqual((await of('No Names', roman.map((n) => line(n, '') + LONG).join(''))).map(([, , n]) => n), [9, 9, 9], 'without');
+    assert.deepEqual((await of('One Name', line('I', side(names[0])) + LONG + line('II', '') + LONG + line('III', '') + LONG)).map(([, , n]) => n), [10, 9, 9], 'what stands after one of them only is no name');
+    for (const [name, body] of [['A Gap', ['I', 'II', 'IV']], ['Two', ['I', 'II']], ['Not from One', ['II', 'III', 'IV']]].map(([name, ns]) => [name, ns.map((n) => `<p>CHAPTER ${n}</p>${LONG}`).join('')]).concat([['Only a List', list + LONG]])) assert.deepEqual(await of(name, body), [], name);
+  });
 } finally {
   await fs.rm(archive, { recursive: true, force: true }).catch(() => {});
 }

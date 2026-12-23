@@ -902,6 +902,25 @@ function captionsUnderPictures(docs) {
   }
 }
 
+/**
+ * A book whose chapters begin with a plain line, "CHAPTER I", and nowhere with a heading: such lines are its headings, when they
+ * count from one without a gap, each with a chapter's words after it. A list of the chapters at the front has no words between its lines.
+ * What follows every one of them, short and all in italics, is the chapter's name.
+ */
+function chaptersInPlainLines(docs) {
+  const items = docs.flatMap((d) => d.items); let lines = [];
+  if (items.some((it) => it.kind === 'h' && parseExplicitChapterInfo(it.text))) return;
+  items.forEach((it, i) => {
+    const line = it.kind === 'p' && /^(?:chapter|letter|book|part|canto|stave)\s+(?:\d{1,3}|[ivxlc]+)\.?$/i.test(it.text.trim()) ? parseExplicitChapterInfo(it.text) : null;
+    if (line) lines.push({ ...line, it, i, words: 0 }); else if (lines.length) lines.at(-1).words += countTextWords(it.text);
+  });
+  lines = lines.filter((l) => l.words >= 100); lines = lines.slice(Math.max(0, lines.findLastIndex((l) => l.number === 1)));
+  if (lines.length < 3 || lines.some((l, n) => l.number !== n + 1 || l.unit !== lines[0].unit)) return;
+  const names = lines.map(({ i }) => { do i++; while (items[i]?.kind === 'break'); const it = items[i]; return it?.kind === 'p' && it.text.length <= 90 && (it.em || []).some(([a, b]) => a === 0 && b >= it.text.length) ? it : null; });
+  for (const { it } of lines) Object.assign(it, { kind: 'h', tag: 'h2', level: 2, begins: true });
+  if (names.every(Boolean)) for (const it of names) Object.assign(it, { kind: 'h', tag: 'h3', level: 3, em: [], begins: false });
+}
+
 function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFlags) {
   const { items, footnoteEntries, footnoteById } = docData;
 
@@ -917,9 +936,9 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
 
   const hasChapterMarkers = items.some((it) => it.kind === 'chapter-marker');
   const hasMultipleTocAnchors = tocByFrag.size >= 2;
-  const h12Count = items.filter((it) => it.kind === 'h' && (it.tag === 'h1' || it.tag === 'h2')).length;
+  const h12Count = items.filter((it) => it.kind === 'h' && it.begins === undefined && (it.tag === 'h1' || it.tag === 'h2')).length;
   const splitOnH12 = !hasMultipleTocAnchors && !hasChapterMarkers && h12Count >= 2;
-  const h3Count = items.filter((it) => it.kind === 'h' && it.tag === 'h3').length;
+  const h3Count = items.filter((it) => it.kind === 'h' && it.begins === undefined && it.tag === 'h3').length;
   const splitOnH3 = !hasMultipleTocAnchors && !hasChapterMarkers && h12Count === 0 && h3Count >= 2;
 
   const rawSections = [];
@@ -980,7 +999,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
     if (matchedTocFrag && current.hasContent) {
       shouldSplit = true;
     } else if (it.kind === 'h' && current.hasContent) {
-      if (splitOnH12 && (it.tag === 'h1' || it.tag === 'h2')) {
+      if (it.begins || (splitOnH12 && (it.tag === 'h1' || it.tag === 'h2'))) {
         shouldSplit = true;
       } else if (splitOnH3 && it.tag === 'h3') {
         shouldSplit = true;
@@ -1468,6 +1487,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const ownWords = new Map();
   for (const { spineItem, docData } of extractedDocs) for (const it of docData.items) if (it.captioned) for (const id of it.ids || []) ownWords.set(`${spineItem.fullPath.toLowerCase()}#${id}`, it.text);
   captionsUnderPictures(extractedDocs.map((d) => d.docData));
+  chaptersInPlainLines(extractedDocs.map((d) => d.docData));
 
   // 4. Split documents into sections, merging spine-chunk continuations
   const rawSections = [];
