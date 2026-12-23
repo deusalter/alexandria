@@ -143,7 +143,7 @@ html[data-theme=lucubration] body {
   font-variation-settings: "opsz" 16;
   text-rendering: optimizeLegibility;
 }
-html[data-theme=lucubration] ::selection { background: rgba(233, 169, 91, .28); color: inherit; }
+html[data-theme=lucubration] ::selection { background: rgba(233, 169, 91, .19); color: inherit; }
 html[data-theme=lucubration][data-light=day] ::selection { background: rgba(162, 85, 28, .20); }
 
 html[data-theme=lucubration] .label {
