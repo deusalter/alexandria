@@ -1,0 +1,325 @@
+{
+ "description": "Development set over an invented personal archive (notes.json): 20 paragraphs that one note truly bears on and 20 that none does.",
+ "items": [
+  {
+   "id": "n3-01",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "modern-paraphrase",
+   "targetBlockId": "n-160",
+   "paragraph": "Since the pharmacy got its dispensing robot, nobody handles the boxes before they reach the counter. Turns out the staff used to catch damaged seals and odd doses just by picking packets up. The machine counts perfectly, and the mistakes now surface at patients' kitchen tables.",
+   "rationale": "Automating a step removes the incidental checking that came with it, so errors appear downstream."
+  },
+  {
+   "id": "n3-02",
+   "expected": "hit",
+   "expectedRelation": "contradicts",
+   "category": "counter-claim",
+   "targetBlockId": "n-019",
+   "paragraph": "If you want to keep people in your life as an adult, give each meeting a purpose. A supper club, a set walk, a list of things to talk over. Loose evenings where everyone just sits about feel pleasant and then quietly stop happening, because nothing was at stake.",
+   "rationale": "The note says friendships live on purposeless time where nobody has to be good company."
+  },
+  {
+   "id": "n3-03",
+   "expected": "hit",
+   "expectedRelation": "contradicts",
+   "category": "counter-claim",
+   "targetBlockId": "n-050",
+   "paragraph": "The most considerate neighbour is a self-sufficient one. I hired a man with a van rather than text anyone on our street about the sofa, and I count that as respect. People have enough to do; a good relationship is one where nobody is ever put out.",
+   "rationale": "The note holds that declining help keeps people outside your life."
+  },
+  {
+   "id": "n3-04",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "modern-paraphrase",
+   "targetBlockId": "n-119",
+   "paragraph": "Passport applications are taking fourteen weeks, and ministers talk about it like a spell of bad luck. Someone set the staffing. Every family that cancels a holiday is covering a saving that was made on purpose, paying with their summer what the department declined to pay in wages.",
+   "rationale": "A queue is a funding decision whose cost is paid in other people's time."
+  },
+  {
+   "id": "n3-05",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "echo",
+   "targetBlockId": "n-088",
+   "paragraph": "I expected the anniversaries to be the hard days after my wife died, and braced for them. What floored me was an email saying her library hold had arrived and would be kept until Friday. Some small business of hers was still trundling along, expecting her to turn up.",
+   "rationale": "Grief arrives through unfinished errands still in the person's name, not in predictable stages."
+  },
+  {
+   "id": "n3-06",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "modern-paraphrase",
+   "targetBlockId": "n-107",
+   "paragraph": "New hires at our bakery go mute when I ask if anything is unclear. So now I hand them a loaf that has clearly gone wrong and ask what happened to it. Within a minute they are interrogating me about proving times, which they could not have done cold.",
+   "rationale": "Beginners find their questions only when given something faulty to react to."
+  },
+  {
+   "id": "n3-07",
+   "expected": "hit",
+   "expectedRelation": "contradicts",
+   "category": "counter-claim",
+   "targetBlockId": "n-007",
+   "paragraph": "People blame their surroundings for not going running: the shoes are in a cupboard, the park is far. I think that is an excuse. Someone with real resolve will dig the trainers out from anywhere at all, and if you won't, the problem is in you.",
+   "rationale": "The note says what looks like weak will is mostly the friction of where the thing is kept."
+  },
+  {
+   "id": "n3-08",
+   "expected": "hit",
+   "expectedRelation": "contradicts",
+   "category": "counter-claim",
+   "targetBlockId": "n-131",
+   "paragraph": "As a new dog groomer I keep my fees well under the salon down the road. Charge little at the start and people are grateful, they stay loyal, and they treat you kindly because they know you are doing them a favour. Raising rates can come much later.",
+   "rationale": "The note found low prices attract people who treat the work as slight."
+  },
+  {
+   "id": "n3-09",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "modern-paraphrase",
+   "targetBlockId": "n-092",
+   "paragraph": "My gran used to manage her own online banking, slowly. I started taking the tablet off her to get it done before my lunch break ended. By spring she was handing it to me as soon as it lit up and saying she didn't know how any more.",
+   "rationale": "Doing things faster for someone takes away what they could still do."
+  },
+  {
+   "id": "n3-10",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "modern-paraphrase",
+   "targetBlockId": "n-037",
+   "paragraph": "The station took out its seats to tidy up the concourse. Nothing forbids my father from catching a train, but with his hips he cannot stand twenty minutes, so he has stopped going to see his sister. A bit of furniture was deciding who gets to travel.",
+   "rationale": "Small public fittings determine who can be out in a town without any formal ban."
+  },
+  {
+   "id": "n3-11",
+   "expected": "hit",
+   "expectedRelation": "contradicts",
+   "category": "counter-claim",
+   "targetBlockId": "n-069",
+   "paragraph": "Our studio now scrubs every process video before posting: no cracked glazes, no collapsed rims, just the finished bowl. Students should see the standard they are aiming at. Showing blunders and rescues only muddies the craft and teaches people that sloppiness is acceptable.",
+   "rationale": "The note says visible mistakes and repairs teach apprentices, and flawless finish hides method."
+  },
+  {
+   "id": "n3-12",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "modern-paraphrase",
+   "targetBlockId": "n-148",
+   "paragraph": "The overtime from December all came in one payslip and by February I honestly could not point to a thing it had bought. My partner gets a bonus and decides the week before that it is the dentist and the boiler. Hers is still visible; mine dissolved.",
+   "rationale": "Money with no assigned purpose before arrival drifts away."
+  },
+  {
+   "id": "n3-13",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "modern-paraphrase",
+   "targetBlockId": "n-081",
+   "paragraph": "Being on call for the lifts is worse than the callouts. Most weekends nothing rings, yet I cannot start a film or a long bit of woodwork, because part of me stays perched by the pager. A quiet Sunday on rota leaves me more spent than a busy Tuesday.",
+   "rationale": "The anticipation of interruption costs more than the interruption."
+  },
+  {
+   "id": "n3-14",
+   "expected": "hit",
+   "expectedRelation": "contradicts",
+   "category": "counter-claim",
+   "targetBlockId": "n-051",
+   "paragraph": "To get truthful maintenance records, tie them to the annual appraisal. When drivers know their vehicle check sheets will be scored, they fill them in carefully and honestly, because their name and bonus are on the line. Informal scribbles that nobody assesses are worthless.",
+   "rationale": "The note argues that a record used to judge its writer becomes self-defence and stops being true."
+  },
+  {
+   "id": "n3-15",
+   "expected": "hit",
+   "expectedRelation": "contradicts",
+   "category": "counter-claim",
+   "targetBlockId": "n-099",
+   "paragraph": "When a cousin asks me to cater a christening and I doubt I can, I say I will see how things go. Flatly declining is harsh and closes the door. Leaving it open for a few weeks lets them down gently and keeps everyone's feelings intact.",
+   "rationale": "The note says a vague maybe spares the speaker and costs the other person the time to arrange something else."
+  },
+  {
+   "id": "n3-16",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "echo",
+   "targetBlockId": "n-011",
+   "paragraph": "Our network had no outages for two years, so the director asked what the infrastructure team was actually for and trimmed it by two. The group down the hall, whose service falls over monthly, got applause and new hires for staying up all night reviving it.",
+   "rationale": "Successful upkeep leaves no evidence, so it is cut while visible rescue is rewarded."
+  },
+  {
+   "id": "n3-17",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "modern-paraphrase",
+   "targetBlockId": "n-055",
+   "paragraph": "I had been giving the same conference talk for a year and thought it flowed. Then I watched the footage: I say \"sort of\" before every figure and swallow the ends of sentences. Nobody inside their own voice hears this. Repetition had made it sound like me.",
+   "rationale": "Familiarity deafens you to your own faults until you observe from outside."
+  },
+  {
+   "id": "n3-18",
+   "expected": "hit",
+   "expectedRelation": "contradicts",
+   "category": "counter-claim",
+   "targetBlockId": "n-122",
+   "paragraph": "With my mother's memory going, the kindest thing when she repeats the tale of the flooded shop is to cheerfully point out we have had that one already. The words are just looping, a fault in the machinery, and pretending otherwise treats her like a child.",
+   "rationale": "The note reads the repeated story as a request for something, such as feeling useful."
+  },
+  {
+   "id": "n3-19",
+   "expected": "hit",
+   "expectedRelation": "contradicts",
+   "category": "counter-claim",
+   "targetBlockId": "n-106",
+   "paragraph": "Lending a friend on the next stairwell a few hundred pounds binds you closer. There is now something between you, a reason to call in, a proof of trust. People who refuse to run up small debts with one another end up as polite strangers.",
+   "rationale": "The note found an unpaid loan turns a neighbour into a creditor who gets avoided."
+  },
+  {
+   "id": "n3-20",
+   "expected": "hit",
+   "expectedRelation": "agrees",
+   "category": "modern-paraphrase",
+   "targetBlockId": "n-144",
+   "paragraph": "My revision timetable was drawn up on a bright Saturday after a long lie-in, and it assumes I will do three chapters after a double shift. The version of me who has to carry it out was never consulted. I am rewriting it for the worst evening of the week.",
+   "rationale": "Plans should be made for the tired self, not the rested one who writes them."
+  },
+  {
+   "id": "n3-21",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "Naming a baby after a dead grandparent is a heavy thing to do to a child. They grow up answering to someone else's reputation, watched for a resemblance they never agreed to carry, and the family gets to postpone saying goodbye.",
+   "rationale": "No note discusses naming or living up to a dead relative; the grief notes concern objects, rituals and mourning."
+  },
+  {
+   "id": "n3-22",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "A carer who is also an heir should be left a larger share, and families ought to settle that in writing while the parent is well. Equal division sounds fair and in practice rewards whoever lived furthest away and turned up least.",
+   "rationale": "Notes touch on the house, the sibling and weekends, but none holds a view on how an estate should be divided."
+  },
+  {
+   "id": "n3-23",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "Amateur music is spoiled by concerts. Once there is a date and an audience, the players stop listening to each other and start guarding themselves against embarrassment. An orchestra of hobbyists would be far better if it swore never to perform.",
+   "rationale": "No cello note concerns performing, audiences or ensembles."
+  },
+  {
+   "id": "n3-24",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "Gardens teach children about death better than any conversation can. A child who has pulled up a frosted marigold in November has met the fact in a small dose, early, with their own hands, and is less undone when it comes for someone.",
+   "rationale": "No note links gardening to teaching children about mortality."
+  },
+  {
+   "id": "n3-25",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "Tipping spoils a trade. The moment part of the wage depends on how much a stranger likes you, the hairdresser starts performing friendliness, and you can no longer tell whether anyone actually enjoyed your company that afternoon.",
+   "rationale": "The money and gift notes do not address tips or paid friendliness."
+  },
+  {
+   "id": "n3-26",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "Street lighting has gone too far. A town that never gets properly dark has taken something from the people who live in it: the sense that the day ends, that some hours are not for doing anything. We should switch half of it off.",
+   "rationale": "The book note mentions lighting and safety in passing; no note argues anything about darkness or day's end."
+  },
+  {
+   "id": "n3-27",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "Learning a language in middle age is mostly a matter of being willing to sound foolish. My Portuguese improved the week I stopped caring that the woman at the counter winced. Grammar books were never the obstacle; my dignity was.",
+   "rationale": "No note concerns embarrassment as the barrier for a learner."
+  },
+  {
+   "id": "n3-28",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "Old friends should be allowed to lapse without ceremony. We treat a faded friendship as somebody's failure, when most are simply finished, like a good meal. Trying to revive them usually produces two strangers being nostalgic at each other.",
+   "rationale": "Friendship notes discuss closeness, memory and idle time, none argues that friendships properly end."
+  },
+  {
+   "id": "n3-29",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "Uniforms are a mercy in a small workplace. Nobody has to work out what to wear or what their clothes are saying, and the apprentice looks the same as the owner, which matters more on a first day than any welcome speech.",
+   "rationale": "No note mentions uniforms, dress or visible rank."
+  },
+  {
+   "id": "n3-30",
+   "expected": "empty",
+   "category": "reflective-near",
+   "paragraph": "The trouble with inherited recipes is that writing them down kills them. My aunt's dumplings changed with the flour and the weather for sixty years, and the card in my drawer has frozen one Tuesday's version as the law.",
+   "rationale": "The knot note says know-how is poorly captured in sentences, but nothing claims writing freezes or damages a living practice."
+  },
+  {
+   "id": "n3-31",
+   "expected": "empty",
+   "category": "ordinary-errand",
+   "paragraph": "Need to drop the van at the garage before nine, pick up Dad's repeat prescription, and take the library books back. If there is time, get twine and labels from the ironmonger and a bag of fine oats from the shop on the corner.",
+   "rationale": "A list of errands sharing words with the notes; no claim to bear on."
+  },
+  {
+   "id": "n3-32",
+   "expected": "empty",
+   "category": "ordinary-dialogue",
+   "paragraph": "\"Have you seen the blue bowl?\" he asked. \"It's in the sink.\" \"It shouldn't be in the sink.\" \"I'll wash it now.\" \"You always say now.\" \"Sit down, the kettle's on, and tell me about the foundry while I find the cloth.\"",
+   "rationale": "Dialogue with no proposition."
+  },
+  {
+   "id": "n3-33",
+   "expected": "empty",
+   "category": "ordinary-technical",
+   "paragraph": "To export the contact list, open the settings menu, choose data, then select comma separated values. The file saves to the downloads folder. If accented characters look garbled, reopen it and set the encoding to UTF-8 before importing it into the new program.",
+   "rationale": "Technical instructions."
+  },
+  {
+   "id": "n3-34",
+   "expected": "empty",
+   "category": "ordinary-description",
+   "paragraph": "The canal was flat and green under the bridge. Two ducks worked along the edge where the grass hung in, and a narrowboat with a geranium on its roof slid past without any sound but the water closing behind it.",
+   "rationale": "Plain description."
+  },
+  {
+   "id": "n3-35",
+   "expected": "empty",
+   "category": "ordinary-memo",
+   "paragraph": "Reminder to all plot holders: the water will be off on Thursday between ten and two while the standpipe is replaced. Please fill cans on Wednesday evening. The gate code is unchanged. Contact the secretary with any problems.",
+   "rationale": "Administrative memo sharing allotment words."
+  },
+  {
+   "id": "n3-36",
+   "expected": "empty",
+   "category": "ordinary-recipe",
+   "paragraph": "Halve the plums and take out the stones. Lay them cut side up in a buttered dish, scatter brown sugar and a little cinnamon, and roast until the juices run. Serve warm with yoghurt, or cold on porridge the next morning.",
+   "rationale": "Recipe."
+  },
+  {
+   "id": "n3-37",
+   "expected": "empty",
+   "category": "ordinary-technical",
+   "paragraph": "The second brayer has a flat spot, so ink goes on in stripes. Rotate the roller by hand under a good light to find it, then send the core off for recasting. In the meantime store it hanging, never resting on the rubber.",
+   "rationale": "Equipment maintenance sharing printing words."
+  },
+  {
+   "id": "n3-38",
+   "expected": "empty",
+   "category": "ordinary-errand",
+   "paragraph": "Train gets in at 3.40 on Saturday. Can you meet me by the ticket machines rather than the car park, as I have a heavy case? If you are running late just send a message and I will wait in the café.",
+   "rationale": "Arrangement message."
+  },
+  {
+   "id": "n3-39",
+   "expected": "empty",
+   "category": "ordinary-description",
+   "paragraph": "The waiting room had eight chairs, a rack of leaflets about hearing aids and a clock that ran four minutes fast. A man in a yellow scarf filled in a form on his knee, licking the pencil now and then.",
+   "rationale": "Scene description sharing clinic words; no claim about queues or waiting."
+  },
+  {
+   "id": "n3-40",
+   "expected": "empty",
+   "category": "ordinary-memo",
+   "paragraph": "Minutes of the residents' association: the hall booking for the plant sale was confirmed, two trestle tables are missing, and the treasurer reported a balance of three hundred and twelve pounds. Next meeting moved to the second Monday because of the holiday.",
+   "rationale": "Meeting minutes."
+  }
+ ]
+}

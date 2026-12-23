@@ -129,8 +129,10 @@ export function createDiscoveryScheduler({
           signal: ac.signal,
           shouldContinue: async () => (await evaluateGate()).mayCall,
         });
-        lastOutcome = { at: nowFn(), status: morning.status, reason: morning.reason || null, morning: day };
-        return { ran: true, morning };
+        if (morning.status !== 'empty') { // nobody was asked: a discovery may still be looked for
+          lastOutcome = { at: nowFn(), status: morning.status, reason: morning.reason || null, morning: day };
+          return { ran: true, morning };
+        }
       }
       if (!gate.eligible) {
         return { ran: false, skippedReason: gate.pausedReason };

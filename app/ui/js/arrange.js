@@ -90,8 +90,9 @@ const GENERAL_ARRANGE_RE = new RegExp(
 
 // Place-specific short commands on non-reading surfaces (library, memory, discovery).
 const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
-// On the morning page: what leads it, and what stands on it.
+// On the morning page: what leads it, and what stands on it. A question is answered in words, unless it only asks politely.
 const MORNING_RE = /\b(?:page|leads?|begins?|starts?|compose|another|instead|without|leave\s+out|put)\b/i;
+const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:is|are|was|were|am|do|does|did|have|has|had|should|which|what|whose|how)\b)/is;
 
 /** True when a request is about how things are shown, not a question for an answer in words. */
 export function shouldArrange(request, place) {
@@ -100,7 +101,7 @@ export function shouldArrange(request, place) {
   if (place === 'graph') return true;
   if (STRONG_ARRANGE_RE.test(line)) return true;
   if (LITERARY_QUESTION_RE.test(line)) return false;
-  if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line))) return true;
+  if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line) && !QUESTION_RE.test(line))) return true;
   return place !== 'reader' && place !== 'studio' && LIST_SURFACE_RE.test(line);
 }
 
@@ -191,7 +192,6 @@ export function arrangeState(place) {
   };
   const text = openText(place);
   if (text) now.openText = text;
-  if (place === 'morning' && standing) now.morningPage = standing;
   const recent = lastOpenContext(place);
   if (recent) now.lastOpen = recent;
   if (graph) {
@@ -315,32 +315,35 @@ async function carryOut(S, done) {
 
 // ---------- the morning page ----------
 let coming = null; // what a page was asked for with, until it comes
+const AWAY = new Set(['morning.compose', 'theme.switch']); // what is still wanted when you have gone on: the rest was about what was in front of you
 /** Nobody watches a page being made. The one you have stands, and the other takes its place when it comes. If you have
     gone on by then, it stands there when you come back; if none comes, nothing changes. */
-function composeAnew(agent, request) {
+function composeAnew(agent, request, lost) {
   if (coming) coming.abort();
   const ctrl = coming = new AbortController(), here = () => state.route.surface === 'morning', name = agentName(agent);
-  const say = () => toast(name + ' made no page.'), none = () => { if (coming === ctrl) { coming = null; say(); } };
+  const say = said => toast(said ? `${name}: “${said}”` : name + ' made no page.', said ? 9000 : undefined), none = () => { if (coming === ctrl) { coming = null; lost?.(); say(); } };
   toast('Asked ' + name + '.');
-  askServer('/api/arrange', { agent, request, ...arrangeState('morning') }, {
+  const now = arrangeState('morning');
+  if (standing) now.state.morningPage = standing;
+  askServer('/api/arrange', { agent, request, ...now }, {
     ctrl, otherwise: 'progress', onFail: none, unfinished: none,
     onEvent(kind, data) {
       if (kind !== 'done') return false;
       if (coming !== ctrl) return true;
-      const list = ((data && Array.isArray(data.do) && data.do) || []).filter(d => d && (here() || d.verb === 'morning.compose')).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
+      const list = ((data && Array.isArray(data.do) && data.do) || []).filter(d => d && (here() || AWAY.has(d.verb))).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
       const lay = () => hand.direct(list, { stay: true });
       coming = null;
-      Promise.resolve(here() ? travel(lay) : lay()).then(did => { if (!did.some(r => r.status === 'applied')) say(); });
+      Promise.resolve(here() ? travel(lay) : lay()).then(did => { if (!did.some(r => r.status === 'applied')) say(String(data?.say || '').trim()); });
       return true;
     },
   });
 }
 
 // ---------- asking ----------
-export function startArrange({ agent, request, place, blockId = null }) {
+export function startArrange({ agent, request, place, blockId = null, lost = null }) { // lost(): no agent took the request, and no card says so
   closeArrange();
   store.set('lastAgent', agent);
-  if (place === 'morning') { composeAnew(agent, request); return; }
+  if (place === 'morning') { composeAnew(agent, request, lost); return; }
   const now = arrangeState(place);
   const S = active = { agent, request, place, graph: now.graph, blockId, ctrl: new AbortController(), at: null };
   const card = arrangeCard(S, 'arranging'), wait = waiting('arranging…');

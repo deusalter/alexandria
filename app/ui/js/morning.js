@@ -284,7 +284,7 @@ function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, p
   const a = s && A.annotations.find(x => x.target === s.ref && x.quote && (x.quote.includes(s.quote) || s.quote.includes(x.quote)));
   if (a) things.push(marked((page.marked || []).find(m => m.id === a.id && m.work === a.workId) || { id: a.id, work: a.workId }));
   else if (s) things.push(Object.assign(open('shelf', workOf(s.ref), chapterOf(s.ref), { block: s.ref, quote: s.quote }), { href: hrefFor(s.ref) }));
-  if (q) things.push({ kind: 'question', agent: by, words: q.text, href: hrefFor(q.about), part: w.short || w.title || about.title || date(about.date) || '' });
+  if (q) things.push({ kind: 'question', agent: by, about: q.about, words: q.text, href: hrefFor(q.about), part: w.short || w.title || about.title || date(about.date) || '' });
   const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && (t.kind === k || (k === 'passage' && /^(shelf|marked)$/.test(t.kind))))).filter(Boolean).slice(0, 4);
   return stand.length ? { page: { lead: stand[0].kind, side: side ? side[0] : page.side, ...(id ? { found: id } : {}) }, things: stand } : null;
 }
@@ -293,12 +293,13 @@ export function keepMark(t, change) {
   const kept = store.get('morning', null), m = kept?.page?.marked?.find(x => x.id === t.id && x.work === t.work.id);
   if (m) { Object.assign(m, change); store.set('morning', kept); }
 }
-/** What stands on the page now, for an agent that is asked to change it. */
+/** What stands on the page now, for an agent that is asked to change it: which things, and only of an agent's own what and which. Not a
+    word of yours or of a book is in it: what an agent may read of them, the server gives it (server/morning.mjs). */
 export let standing = null;
 /** Today's page with every word on it. by: how an agent composed it, if one did. */
 export async function today(now = new Date(), by = null) {
   const made = plan(now, by, await comingBack(dayOf(now)));
   if (made) await Promise.all(made.things.map(t => t.load && t.load()));
-  standing = made && { day: made.page.day, lead: made.page.lead, side: made.page.side, things: made.things.map(t => ({ kind: /^(shelf|marked)$/.test(t.kind) ? 'passage' : t.kind, ...(t.id ? { id: t.id } : {}), of: t.name || '', words: String(t.words || t.thought || t.a?.quote || '').slice(0, 200) })) };
+  standing = made && { side: made.page.side, things: made.things.map(t => ({ kind: /^(shelf|marked)$/.test(t.kind) ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
   return made && { ...made.page, things: made.things };
 }

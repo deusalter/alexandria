@@ -74,6 +74,17 @@ try {
     assert.equal(got.status, 'made', got.reason); assert.ok(!sent.includes('the tides') && !sent.includes('slate') && !sent.includes('Two books'), 'a private thing was sent');
   });
 
+  await check('with nothing an agent may see nobody is asked for a page, and a discovery is still looked for', async () => {
+    const { dir, put } = archive(), state = { 'last.studio': 'ms-salt/01' }; put('state.json', state); fs.rmSync(path.join(dir, 'memory'), { recursive: true }); fs.rmSync(path.join(dir, 'notes'), { recursive: true }); await setExclusion(dir, 'ms-salt', true); await updateDiscoverySettings(dir, { mode: 'daily', idleSeconds: 60 });
+    const k = keeper(dir, []), ran = await k.sched.tick(); assert.ok(ran.ran && ran.result && !ran.morning, JSON.stringify(ran)); assert.equal(k.calls.filter((c) => c.purpose === 'morning').length, 0);
+  });
+
+  await check('a question about a discovery made of something private is not told again', async () => {
+    const { dir, put } = archive(), node = (ref, quote) => ({ ref, quote, type: 'block' }); put('discoveries/d-7.json', { id: 'd-7', status: 'new', title: 'Two shores', thesis: 'They count.', nodes: [node('t-shore-1:1', MARKED), node('t-sea-1:1', QUOTE)] });
+    put('mornings/2026-12-22.json', { day: '2026-12-22', agent: 'claude', do: [{ verb: 'morning.compose', params: { day: '2026-12-22', lead: 'found', question: { text: 'Who counts the shells?', about: 'd-7' } } }] }); let sent = '';
+    const made = () => composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { sent = prompt; return reply(); } }); await made(); assert.match(sent, /Who counts the shells/); await setExclusion(dir, 'w-shore', true); await made(); assert.ok(!/shells|They count/.test(sent), 'told');
+  });
+
   await check('a page that quotes wrongly, asks nothing, repeats itself or leads as yesterday is not kept', async () => {
     const { dir, put } = archive(), state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')); put('state.json', { ...state, morning: { page: { day: '2026-12-22', lead: 'reading' }, past: [] } });
     const made = async (day, ...answers) => { const told = []; const got = await composeMorning(dir, { day, runner: async ({ prompt }) => { told.push(prompt); return answers.shift(); } }); return { ...got, told }; }, good = { lead: 'writing', order: ['reading', 'question'] };
@@ -81,6 +92,7 @@ try {
     assert.equal(r.status, 'none'); assert.match(r.told[0], /Not reading: it led the last page/); assert.match(r.told[1], /could not be used.*led the last page/); assert.match(r.reason, /exact substring/); assert.equal(await readMorning(dir, '2026-12-23'), null);
     r = await made('2026-12-23', reply({ ...good, question: { text: 'You should write more.', about: 'ms-salt/01' } }), reply({ ...good, question: { text: 'And who is that?', about: 'ms-other/01' } })); assert.equal(r.status, 'none'); assert.match(r.told[1], /question mark/); assert.match(r.reason, /ms-other/);
     r = await made('2026-12-23', reply({ ...good, order: ['passage', 'question'], passage: { ref: 't-sea-1:1', quote: QUOTE } }), reply({ ...good, order: ['question', 'passage'] })); assert.equal(r.status, 'none', 'a passage from the page they are reading'); assert.match(r.told[1], /not one of those they marked/); assert.match(r.reason, /not one of those they marked/);
+    for (const quote of ['It is warm.', 'body ever counted the shells', 'Nobody ever counted the she']) { r = await composeMorning(archive().dir, { day: '2026-12-23', runner: async () => reply({ ...good, order: ['passage', 'question'], passage: { ref: 't-shore-1:1', quote } }) }); assert.equal(r.status, 'none', quote); assert.match(r.reason, /what they marked there/); }
     r = await made('2026-12-23', 'Good morning! {"lead":', reply(good)); assert.equal(r.status, 'made', r.reason);
     r = await made('2026-12-24', reply(good), reply({ ...good, question: { text: 'What did the lamp cost him?', about: 'ms-salt/01' } })); assert.equal(r.status, 'made', r.reason); assert.match(r.told[0], /Not again[\s\S]*Which of the two books/); assert.match(r.told[1], /asked before/);
   });
@@ -96,9 +108,13 @@ try {
     const { dir } = archive(); await setExclusion(dir, 'ms-salt', true); let told = '';
     setAgentRunner(async ({ prompt }) => { told = prompt; return JSON.stringify({ say: '', do: [{ verb: 'morning.compose', target: { surface: 'morning' }, params: { lead: 'question', order: ['reading'], question: { text: 'What do you see from up there?', about: 't-sea-1:1' } }, why: 'You are at the top.' }] }); });
     const srv = await startServer({ archiveDir: dir, port: 0 }); try {
-      const ask = async (place) => (await fetch(`http://127.0.0.1:${srv.port}/api/arrange`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'codex', request: 'Compose this page anew', place, state: { supportedVerbs: ['morning.compose'] } }) })).text();
+      const ask = async (place, state = {}) => (await fetch(`http://127.0.0.1:${srv.port}/api/arrange`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'codex', request: 'Compose this page anew', place, state: { supportedVerbs: ['morning.compose'], ...state } }) })).text();
       assert.match(await ask('morning'), /morning\.compose/); assert.ok(told.includes('How to choose') && told.includes(QUOTE) && told.includes(MARKED) && !told.includes('the tides'), 'not the same brief, or a private thing in it');
       const sent = fs.readFileSync(path.join(dir, 'privacy', 'outbound.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1); assert.ok(sent.items.some((i) => i.ref === 't-sea-1' && i.text.includes(QUOTE)), 'not in what was sent');
+      // What stands on the page is told as kinds of things: no words, whatever comes with it, and an agent's question only when what it is about may be read.
+      const things = [{ kind: 'writing', of: 'The Salt Year', words: DRAFT, ref: 'ms-salt/01' }, { kind: 'question', ref: 'ms-salt/01', words: 'Why did he burn the tides?' }, { kind: 'reading', ref: 't-sea-1', words: 'SECRET' }, { kind: 'nothing', words: 'SECRET' }], last = () => fs.readFileSync(path.join(dir, 'privacy', 'outbound.jsonl'), 'utf8').trim().split('\n').at(-1);
+      for (const [request, place] of [['page', 'morning'], ['elsewhere', 'library']]) { await ask(place, { morningPage: { lead: 'writing', things, note: 'SECRET' } }); for (const [what, all] of [['the prompt', told], ['the record', last()]]) assert.ok(!/Salt|tides|burn|SECRET|morningPage/.test(all), `${request}: a private thing in ${what}`); }
+      await ask('morning', { morningPage: { things: [{ kind: 'reading' }, { kind: 'question', ref: 't-sea-1:1', words: 'What do you see from up there?' }] } }); assert.match(told, /leads: reading\nunder it: question \[t-sea-1:1\], asked by an agent: “What do you see from up there\?”/); assert.match(last(), /asked by an agent/);
       await ask('library'); assert.ok(!told.includes('How to choose'), 'sent where it is not asked about');
     } finally { resetAgentRunner(); await srv.close(); }
   });
