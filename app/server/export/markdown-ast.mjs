@@ -105,17 +105,21 @@ export function smartenText(input) {
 
   // Opening double quotes: after start/whitespace/open-bracket before non-whitespace,
   // or after em/en-dash only when starting a word (so "What the--"? and (he cried "No--") close properly).
-  rule(`(^|[\\s(\\[{\\u2018\\uE000])"(?=${S}[^\\s\\uE000])`, '$1\u201C');
-  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018'])`, '$1\u201C');
+  // Where one run of a paragraph ends and the next begins is not a start: the letter before it decides.
+  // A single mark that itself opens may stand between the start and the double one.
+  rule(`((?:^|[\\s(\\[{\\u2018])'?${S})"(?=${S}[^\\s\\uE000])`, '$1\u201C');
+  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018\\u2026'])`, '$1\u201C');
+  // half-*"truth"*: a quotation that begins with its italics, straight after a hyphen or a stroke.
+  rule(`([-/]\\uE000+)"(?=${S}[\\p{L}\\p{N}\\u2026])`, '$1\u201C');
   // Remaining double quotes are closing.
   rule(`(?<!${HE}\\p{M}*${S})"|"(?!${S}${HE})`, '\u201D');
 
   // Apostrophe inside words (don't, l'homme, O'Connor)
   rule(`([\\p{L}\\p{M}\\p{N}]${S})'(?=${S}[\\p{L}\\p{N}])`, '$1\u2019');
   // Leading apostrophe for elided years or words ('90s, 'tis, 'twas, 'em)
-  rule(`(^|[\\s(\\[{\\u2014\\u2013\\u201C\\uE000])'(?=${S}(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, '$1\u2019', 'gi');
+  rule(`((?:^|[\\s(\\[{\\u2014\\u2013\\u201C])${S})'(?=${S}(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, '$1\u2019', 'gi');
   // Opening single quotes (same dash rule)
-  rule(`(^|[\\s(\\[{\\u201C\\uE000])'(?=${S}[^\\s\\uE000])`, '$1\u2018');
+  rule(`((?:^|[\\s(\\[{\\u201C])${S})'(?=${S}[^\\s\\uE000])`, '$1\u2018');
   rule(`([\\u2014\\u2013]${S})'(?=${S}[\\p{L}\\p{N}\\u201C"])`, '$1\u2018');
   // Remaining single quotes are closing / apostrophes
   return s.replace(/'/g, '\u2019');
@@ -163,12 +167,12 @@ function applySmartTypographyToInlines(nodes) {
   const collect = (list) => {
     for (const node of list || []) {
       if (node.type === 'text') leaves.push(node);
-      else if (node.type === 'code' || node.type === 'lineBreak') {
-        // Act as a word/boundary separator without mutating code text.
-        leaves.push(null);
-      } else if (node.children) {
-        collect(node.children);
-      }
+      else if (node.type === 'lineBreak') leaves.push(null);
+      else if (node.children) collect(node.children);
+      // Code, a picture, a note mark or a citation stands where a word would: a mark after it closes.
+      // The stand-in is only read; what it stands for is never changed. A note mark or picture that
+      // begins a paragraph stands for no word: what follows it opens.
+      else if (node.type === 'code' || leaves.at(-1)) leaves.push({ text: 'a' });
     }
   };
   collect(nodes);
@@ -1062,7 +1066,42 @@ export function parseMarkdown(raw, { smartTypography = true, pictures = null } =
     footnotes.set(label, parseBlocksFromLines(fnText.split('\n'), { smartTypography }));
   }
 
-  return { blocks, footnotes };
+  return { blocks, footnotes: foldNestedNotes(footnotes) };
+}
+
+const NOTE_MARKS = ['*', '\u2020', '\u2021', '\u00a7'];
+const noteMark = (n) => ({
+  type: 'superscript',
+  children: [{ type: 'text', text: NOTE_MARKS[n % 4].repeat(Math.floor(n / 4) + 1) }],
+});
+
+// Word and print cannot hang a note on a note. One referred to from inside another is set after it,
+// in the same note, under a mark of its own; `folds` on the note lists the labels it took in.
+function foldNestedNotes(footnotes) {
+  const out = new Map();
+  for (const [label, blocks] of footnotes) {
+    const folds = [];
+    const copy = (value) => {
+      if (Array.isArray(value)) return value.map(copy);
+      if (!value || typeof value !== 'object') return value;
+      if (value.type === 'footnoteRef' && value.label !== label && footnotes.has(value.label)) {
+        if (!folds.includes(value.label)) folds.push(value.label);
+        return noteMark(folds.indexOf(value.label));
+      }
+      return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, copy(v)]));
+    };
+    const whole = copy(blocks);
+    // The list grows while it is read, so a note inside a note inside a note is taken in too.
+    for (let n = 0; n < folds.length; n++) {
+      const [first, ...rest] = copy(footnotes.get(folds[n]));
+      const lead = [noteMark(n), { type: 'text', text: ' ' }];
+      if (first?.type === 'paragraph') whole.push({ ...first, inlines: [...lead, ...first.inlines] }, ...rest);
+      else whole.push({ type: 'paragraph', inlines: lead }, ...(first ? [first] : []), ...rest);
+    }
+    whole.folds = folds;
+    out.set(label, whole);
+  }
+  return out;
 }
 
 /**
