@@ -1117,12 +1117,14 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 
     await assertNoLinkMetaOnNewSegments(root, relPath);
     const absPath = await assertNoSymlinkEscape(root, relPath);
-    if (await pathStat(absPath)) {
-      throw httpError(409, `A note already exists at "${relPath}".`);
-    }
+    const taken = async () => {
+      if (await pathStat(absPath)) throw httpError(409, `A note already exists at "${relPath}".`);
+    };
+    await taken();
 
     markInAppPath(archiveDir, relPath);
-    await atomicWriteFile(absPath, content, 'utf8');
+    // Looked at again as the words go into place: another program may have made the file meanwhile.
+    await atomicWriteFile(absPath, content, 'utf8', { beforeRename: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);

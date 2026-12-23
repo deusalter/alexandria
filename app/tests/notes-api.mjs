@@ -205,6 +205,20 @@ async function run() {
       assert.equal((await find('μυθος')).length, 0);
     });
 
+    await check('in a long note the words are found as quickly as in a short one, also where two pieces of it meet', async () => {
+      const filler = 'Παλιὰ χαρτιὰ καὶ ὄνειρα. ';
+      const add = (title, content) => apiJson(base, 'POST', '/api/notes/file', { folder: 'Long', title, content });
+      await add('Near', 'Ἐν ἀρχῇ ἦν ὁ λόγος. ' + filler.repeat(7000));
+      await add('Deep', filler.repeat(5000) + 'Ἐν ἀρχῇ ἦν ὁ μῦθος. ' + filler.repeat(1000));
+      // Each of these stands across another place, so one of them stands on a cut.
+      for (let i = 0; i < 4; i++) await add(`Cut ${i}`, 'ἄλφα '.repeat(797 + i) + 'ὁ καλὸς κἀγαθὸς ' + filler.repeat(20));
+      const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Long&q=${encodeURIComponent(q)}`)).json.notes;
+      const said = (n) => n.match.text.slice(n.match.start, n.match.end);
+      assert.deepEqual((await find('λογος')).map(said), ['λόγος']);
+      assert.deepEqual((await find('μυθος')).map(said), ['μῦθος']);
+      assert.deepEqual((await find('"ο καλος καγαθος"')).map(said), Array(4).fill('ὁ καλὸς κἀγαθὸς'));
+    });
+
     await check('issue #38 fix: moving note into existing C#/ or Papers [2024]/ folder never writes broken wiki-links', async () => {
       const notesDir = path.join(tmpArchive, 'memory', 'notes');
       await fsp.mkdir(path.join(notesDir, 'C#'), { recursive: true });
