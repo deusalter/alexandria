@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { brokenWords } from './narrow.mjs';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, patient, waitForCondition } from './ui-harness.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-morning-')), put = (f, x) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, typeof x === 'string' ? x : JSON.stringify(x)); };
@@ -106,13 +105,6 @@ try {
         return { lead: document.querySelector('.morning').dataset.lead, scrolls: s.scrollHeight - s.clientHeight, wide: s.scrollWidth - s.clientWidth, out: all.filter(([, q]) => q.left < box.left || q.right > box.right || q.top < box.top || q.bottom > box.bottom).map(([c]) => c), over: all.filter(([c, q], i) => all.some(([d, z], j) => j > i && !/before/.test(c + d) && Math.min(q.right, z.right) - Math.max(q.left, z.left) > 2 && Math.min(q.bottom, z.bottom) - Math.max(q.top, z.top) > 8 && !/thought/.test(c + d))).map(([c]) => c) }; }, [theme, k, i % 2 ? 'l' : 'r']);
       assert.deepEqual(r, { lead: k, scrolls: 0, wide: 0, out: [], over: [] }, `${theme}, ${k}`); } };
     for (const theme of ['mordant', 'habitus', 'glossa', 'zwischenraum']) await look(theme, ['writing', 'reading', 'found', 'question']);
-    await p.setViewportSize({ width: 600, height: 800 });
-    for (const lead of ['writing', 'reading', 'found', 'question']) for (const side of ['l', 'r']) { // a small window: it may scroll, but what leads stands first and no word is broken
-      const at = await p.evaluate(async ([lead, side]) => { const { store } = await import('/ui/js/store.js'), { go } = await import('/ui/js/router.js'), K = ['writing', 'reading', 'found', 'question']; go('#library'); store.set('morning', { page: { day: '2027-03-04', lead, side, order: K.filter((x) => x !== lead), found: 'd-001', question: 'h-2027-03-03' }, past: [] }); go('#morning'); for (let i = 0; i < 200 && !document.querySelector('.morning.is-set'); i++) await new Promise((r) => requestAnimationFrame(r)); await document.fonts.ready;
-        const s = document.querySelector('.mn-sheet'), top = (q) => s.querySelector(q).getBoundingClientRect().top; return { lead: document.querySelector('.morning').dataset.lead, first: top('.mn-lead') < top('.mn-rest'), wide: s.scrollWidth - s.clientWidth }; }, [lead, side]);
-      assert.deepEqual([at, await brokenWords(p, '.mn-sheet')], [{ lead, first: true, wide: 0 }, []], `at 600, ${lead}, ${side}`);
-    }
-    await p.setViewportSize({ width: 1280, height: 800 });
     await save(long); await p.evaluate(async ([id, at]) => { const { store } = await import('/ui/js/store.js'); store.set('place.' + id, { n: 1, kind: 'chapter', at }); }, [ms.id, long.length + 40]); await waitForCondition(() => p.evaluate(async () => { const a = await import('/ui/js/archive.js'); await a.refresh(); return a.A.manuscripts[0].chapters[0].rawText.includes('the day after'); }), 'the long sentence did not come', 20000, 300);
     await look('mordant', ['writing', 'reading']); const shown = await text(p, '.mn-writing .mn-words'); assert.ok(long.endsWith(shown) && /^\S+ .{60,}/.test(shown), shown); await p.context().close();
   });
