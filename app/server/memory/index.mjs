@@ -21,9 +21,13 @@ export {
 export {
   inferKindFromRef,
   resolveAnchorRef,
+  entriesForRules,
+  entriesAsked,
   loadArchiveExclusionMap,
   ancestorChainOf,
   getExclusions,
+  listAlike,
+  noteIdsBefore,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,

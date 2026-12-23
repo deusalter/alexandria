@@ -1,0 +1,224 @@
+// Which pages of yours are only a copy that a sync program made of another one. Those wait side by side under
+// "two versions" and are left out of lists, Find and the graph; so nothing may be taken for one by a likely name alone.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { slugify, todayIso } from '../fs-atomic.mjs';
+import { parseFrontMatter } from '../front-matter.mjs';
+import { buildSiblingLookup, isStructuredArchiveDir, originalNameOf, parseConflictFilename } from './names.mjs';
+
+const HEAD_BYTES = 16 * 1024;
+
+export function naturalSort(a, b) {
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/**
+ * A linked note (`memory/notes/`) that is a sync copy of a note beside it, as `parseConflictFilename` gives it,
+ * else null. Only names no person gives count, and a copy whose note is gone is the note.
+ */
+export function copyOfNote(name, siblingNames) {
+  const copy = parseConflictFilename(name, siblingNames);
+  return copy && copy.matchedSibling ? copy : null;
+}
+
+/**
+ * The `id`, `date` and `title` at the head of an entry's file, each null where there is none, and the `day` the
+ * file was last changed: an entry that says no date has that one, here and in the index.
+ */
+async function entryHead(filePath) {
+  let file = null;
+  try {
+    file = await fs.open(filePath, 'r');
+    const { bytesRead, buffer } = await file.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
+    const text = (raw) => raw.replace(/^\uFEFF/, '');
+    let start = text(buffer.toString('utf8', 0, bytesRead));
+    // The head may be longer than what was read.
+    if (bytesRead === HEAD_BYTES && /^---\r?\n/.test(start) && !/\n---\r?\n/.test(start)) start = text(await fs.readFile(filePath, 'utf8'));
+    const { fm } = parseFrontMatter(start);
+    const said = (key) => (typeof fm[key] === 'string' && fm[key] ? fm[key] : null);
+    return {
+      id: said('id'),
+      date: said('date'),
+      title: typeof fm.title === 'string' ? fm.title : null,
+      day: todayIso((await file.stat()).mtime),
+    };
+  } catch {
+    return { id: null, date: null, title: null, day: null };
+  } finally {
+    await file?.close().catch(() => {});
+  }
+}
+
+/**
+ * The same for an entry (`memory/yours/`). "Rome 2", "Rome (1)" and "Rome - Copy" may well be entries of their
+ * own: they are copies only when both files carry the same `id`, which a sync program copies and a new entry
+ * never gets.
+ */
+export async function copyOfEntry(dirAbs, name, siblingNames) {
+  const sure = copyOfNote(name, siblingNames);
+  if (sure) return sure;
+  const maybe = parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+  if (!maybe || !maybe.matchedSibling) return null;
+  const { id } = await entryHead(path.join(dirAbs, name));
+  return id && id === (await entryHead(path.join(dirAbs, maybe.matchedSibling))).id ? maybe : null;
+}
+
+/** The entry a name like "Rome 2" or "Rome (1)" was perhaps copied from: the one beside it, or null. */
+const lookedLike = (name, siblings) => parseConflictFilename(name, siblings, { allowAmbiguous: true })?.matchedSibling || null;
+
+/**
+ * Entries in the order in which they get their ids. Two without an `id` of the same day want the same one, and
+ * the first has it: "Walk 2.md" sorts before "Walk.md", so whatever looks like a copy comes after its original.
+ */
+export function entriesInOrder(rels) {
+  const dirs = new Map();
+  for (const rel of rels) {
+    const dir = path.posix.dirname(rel);
+    if (!dirs.has(dir)) dirs.set(dir, []);
+    dirs.get(dir).push(path.posix.basename(rel));
+  }
+  for (const [dir, names] of dirs) dirs.set(dir, buildSiblingLookup(names));
+  const steps = new Map();
+  for (const rel of rels) {
+    const siblings = dirs.get(path.posix.dirname(rel));
+    let n = 0;
+    for (let at = lookedLike(path.posix.basename(rel), siblings); at; at = lookedLike(at, siblings)) n += 1;
+    steps.set(rel, n);
+  }
+  return [...rels].sort((a, b) => steps.get(a) - steps.get(b) || naturalSort(a, b));
+}
+
+/**
+ * The ids entries are known by: `Map(id -> entry)`, for `[{ rel, raw, long }]`. The first has the id it asks for
+ * (`raw`), any other that asks for the same one its `long` id.
+ */
+export function giveIds(entries) {
+  const byRel = new Map(entries.map((e) => [e.rel, e]));
+  const given = new Map();
+  for (const rel of entriesInOrder([...byRel.keys()])) {
+    const e = byRel.get(rel);
+    let id = e.raw;
+    if (given.has(id)) id = e.long;
+    for (let n = 2; given.has(id); n++) id = `${e.long}-${n}`;
+    given.set(id, e);
+  }
+  return given;
+}
+
+/**
+ * What the entries of a folder say about their ids: `carried`, every id a file has written in it;
+ * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
+ * `given`, by the id an entry has now, its file, when that has no id in it its long id, and whether it says no
+ * date: `{ file, long, undated }`;
+ * `names`, the names of all the files.
+ */
+export async function idsOfEntries(dirAbs) {
+  const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => n.toLowerCase().endsWith('.md'));
+  const siblings = buildSiblingLookup(names);
+  const heads = new Map();
+  for (let i = 0; i < names.length; i += 32) {
+    await Promise.all(names.slice(i, i + 32).map(async (n) => heads.set(n, await entryHead(path.join(dirAbs, n)))));
+  }
+  const stem = (name) => name.replace(/\.md$/i, '');
+  const own = (name) => heads.get(name)?.id || (stem(name).startsWith('h-') ? stem(name) : null);
+  const carried = new Set();
+  const besides = new Map();
+  for (const name of names) {
+    const id = own(name);
+    if (!id) continue;
+    carried.add(id);
+    const first = lookedLike(name, siblings);
+    if (!first) continue;
+    const date = heads.get(first)?.date || /^\d{4}-\d{2}-\d{2}/.exec(first)?.[0];
+    const of = own(first) || (date ? `h-${date}` : null);
+    if (of && of !== id) besides.set(id, of);
+  }
+  const shown = [];
+  for (const name of names) {
+    const copy = copyOfNote(name, names) || (own(name) && own(lookedLike(name, siblings) || '') === own(name));
+    if (copy) continue;
+    const { date: said, title, day } = heads.get(name);
+    const dated = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(stem(name));
+    const date = said || dated?.[1] || day || todayIso();
+    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
+  }
+  const given = new Map();
+  for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated });
+  return { carried, besides, given, names: new Set(names) };
+}
+
+/** The notes a sync program's copy was made from, by its path alone, nearest first; [] for any other note. */
+export function originalsOfNote(rel) {
+  const slash = rel.lastIndexOf('/') + 1;
+  const out = [];
+  for (let name = originalNameOf(rel.slice(slash)); name; name = originalNameOf(name)) out.push(rel.slice(0, slash) + name);
+  return out;
+}
+
+// What the import from Obsidian calls a chapter it keeps beside yours, because both had changed.
+const FROM_OBSIDIAN_RE = /^(.+) \((from Obsidian \d{4}-\d{2}-\d{2})(?:, \d+)?\)(?: \d+)?(\.md)$/i;
+export const isKeptFromObsidian = (name) => FROM_OBSIDIAN_RE.test(name);
+
+/** The file beside which a chapter was kept, by its name; and the name it has beside another file. */
+export const besideWhichKept = (name) => name.replace(FROM_OBSIDIAN_RE, '$1$3');
+export const keptBeside = (file, name) => file.replace(/\.md$/i, '') + name.slice(besideWhichKept(name).length - '.md'.length);
+
+/**
+ * The same for a file in a draft's folder. A chapter kept from Obsidian is the other version of yours that has its
+ * number. The Studio never changes a chapter's number, only the rest of its file's name, and a move that changes
+ * the numbers takes what was kept along. Titles say nothing: many chapters may share one. When no chapter has
+ * its number, it is a chapter itself.
+ */
+export function copyOfChapter(name, siblingNames) {
+  const m = FROM_OBSIDIAN_RE.exec(name);
+  if (!m) return parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+  const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
+  const numberOf = (file) => /^(\d+)[-.]/.exec(file)?.[1].replace(/^0+(?=\d)/, '');
+  const n = numberOf(named);
+  const its = siblingNames.filter((s) => n && numberOf(s) === n && /\.md$/i.test(s) && !isKeptFromObsidian(s)
+    && !parseConflictFilename(s, siblingNames, { allowAmbiguous: true }));
+  const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (its.length === 1 ? its[0] : null);
+  if (!mine) return null;
+  return {
+    provider: 'obsidian',
+    originalName: mine,
+    matchedSibling: mine,
+    device: 'Obsidian',
+    timestamp: null,
+    unambiguous: true,
+    detail: `Kept ${m[2]}`,
+  };
+}
+
+/** What a file in the folder `rel` of the archive is a copy of, by the rule of that folder; null when of nothing. */
+export async function copyIn(rel, dirAbs, name, siblingNames) {
+  if (rel === 'memory/yours' || rel === 'memory/her') return copyOfEntry(dirAbs, name, siblingNames);
+  if (`${rel}/`.startsWith('memory/notes/')) return copyOfNote(name, siblingNames);
+  if (/^manuscripts\/[^/]+$/.test(rel)) return copyOfChapter(name, siblingNames);
+  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel) });
+}
+
+/**
+ * Pages that were left out as copies of one that is gone now: they are to be shown from here on. `rels` are
+ * the changed paths below `rootAbs`; gives the paths of those copies.
+ */
+export async function copiesLeftAlone(rootAbs, rels) {
+  const gone = new Map(); // folder -> names that are no longer there
+  for (const rel of rels) {
+    if (await fs.stat(path.join(rootAbs, ...rel.split('/'))).catch(() => null)) continue;
+    const dir = path.posix.dirname(rel);
+    if (!gone.has(dir)) gone.set(dir, []);
+    gone.get(dir).push(path.posix.basename(rel));
+  }
+  const out = [];
+  for (const [dir, names] of gone) {
+    const there = await fs.readdir(path.join(rootAbs, ...dir.split('/'))).catch(() => []);
+    const missing = new Set(names);
+    const all = [...there, ...names];
+    for (const name of there) {
+      const copy = parseConflictFilename(name, all, { allowAmbiguous: true });
+      if (copy && missing.has(copy.matchedSibling)) out.push(dir === '.' ? name : `${dir}/${name}`);
+    }
+  }
+  return out;
+}
