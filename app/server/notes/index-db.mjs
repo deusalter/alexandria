@@ -1324,8 +1324,9 @@ export function isFullSyncDone(db) {
  * avoiding a full filesystem walk on every folder open or search keystroke.
  * On first open of an existing saved index after startup, triggers one coalesced
  * background sync so external edits are picked up without blocking the first screen.
+ * `upToDate` waits for that sync: for what must know every note, not only those of the last time.
  */
-export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
+export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate = false } = {}) {
   const db = await openNoteIndex(archiveDir);
   if (force || !isFullSyncDone(db)) {
     const res = await syncNoteIndex(archiveDir);
@@ -1337,6 +1338,7 @@ export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
   if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
     triggerWatcherSync(archiveDir, key, cached);
   }
+  if (upToDate) await cached?.bgSync;
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
   return { db, folders };
