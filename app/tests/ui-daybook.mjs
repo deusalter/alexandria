@@ -272,7 +272,9 @@ try {
     must((await row.locator('.mk-you').count()) === 0, 'it has a note nobody wrote');
     const order = await page.locator('.db-note').evaluateAll(rows => rows.map(r => [!!r.querySelector('.db-from'), !!r.querySelector('.mk-you')]));
     must(JSON.stringify(order) === '[[true,true],[false,false]]', 'they do not stand as you read them, under the name of their chapter: ' + JSON.stringify(order));
-    must((await page.innerText('.db-from')).length > 3, 'it does not say which book they are from');
+    const named = await page.evaluate(() => ALEXANDRIA.works[0].title);
+    must((await page.textContent('.db-note .db-from')).startsWith(named), 'it does not say which book they are from');
+    await page.locator('.db-from', { hasText: named }).waitFor(); // and you can see it
     await row.locator('.db-quote').click();
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });
