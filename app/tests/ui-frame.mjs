@@ -77,6 +77,19 @@ try {
     await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
   });
 
+  await runner.check('in the smallest window the translator of a book is named whole or not at all', async () => {
+    await page.setViewportSize({ width: 600, height: 800 }); await page.evaluate(async () => { const { A } = await import('/ui/js/archive.js'); A.works.forEach((w) => Object.assign(w, { author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' })); }); const seen = [];
+    for (const t of themes) {
+      await page.evaluate((t) => { window.AX.userSetTheme(t); location.hash = '#settings/look'; }, t); await page.waitForSelector('.page.settings'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library .lib-by span + span'); await page.evaluate(() => document.fonts.ready);
+      seen.push(await page.evaluate((t) => {
+        const by = document.querySelector('.lib-by'), book = by.closest('.lib-book'); by.closest('.page').dataset.shelf = 'case'; book.querySelector('.lib-title').className = 'lib-title longest'; book.style.width = '300px'; // as many books make it
+        const box = by.getBoundingClientRect(), [who, more] = [...by.children].map((e) => { const r = e.getBoundingClientRect(); return r.top >= box.bottom - 1 ? 'left out' : r.right <= box.right + 1 && r.bottom <= box.bottom + 1 && e.scrollWidth <= e.clientWidth + 1 ? 'whole' : 'cut'; });
+        return `${t}: ${who}, ${more}`;
+      }, t));
+    }
+    await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(seen.every((x) => / whole, left out$/.test(x)), seen.join('; '));
+  });
+
   await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
     const direct = (list) => page.evaluate((l) => window.alexandria.direct(l), list), by = (agent, verb, params, target = { surface: 'library' }) => ({ agent, verb, target, params, reason: 'Because.' });
     const steps = [[by('claude', 'library.order', { by: 'author' })], [by('codex', 'tokens.tune', { leading: 1.7 }, {})], [by('antigravity', 'tokens.tune', { size: 21 }, {})]];
