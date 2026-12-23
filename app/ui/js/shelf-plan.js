@@ -39,10 +39,10 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
 
   function lay(mode, rowH, growth, base, facing = new Set(), big = 1) {
     const top = Math.min((air < 100 ? 560 : 420) * u, rowH - growth - base), k = top / 250;
-    let row = { books: [], names: [], runs: [] }, x = 0, named = -Infinity, owed = null;
+    let row = { books: [], names: [], runs: [] }, x = 0, named = -Infinity;
     const rows = [row], wide = (mode === 'faces' ? 28 : 12) * u;
     for (const g of sets) {
-      let first = true;
+      const wideName = groups.length > 1 && g.name ? nameWide(g.name) : 0; let first = true;
       for (const b of g.books) {
         const face = mode === 'faces' || facing.has(b.id);
         let h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
@@ -60,22 +60,18 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
         }
         const last = row.books.at(-1); // and a group is at least as wide as its name, or a thin one would seem to belong to its neighbour
         const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
-        if (mode !== 'row' && last && x + gap + w > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else { x += gap; if (first) owed = null; }
+        if (mode !== 'row' && last && x + gap + Math.max(w, first ? wideName : 0) > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else x += gap;
         // A group that runs on is named again only in a row that would otherwise name nothing.
-        const runsOn = first && b !== g.books[0] && !owed;
-        if (runsOn) row.later = g.name;
-        if (first && !runsOn && g.name) owed = g.name;
-        const call = (at) => { row.names.push({ x: at, name: owed }); named = at + nameWide(owed) + 14 * u; owed = null; };
-        if (first && owed && x > named) call(x);
+        if (first && b !== g.books[0]) row.later = g.name;
+        else if (first && g.name) { row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
         if (first) row.runs.push({ x });
         first = false;
         row.books.push({ id: b.id, x, w, h, px, lines, face });
         x += w; row.end = row.runs.at(-1).end = x;
-        if (owed && x > named + nameWide(owed)) call(named); // the name before it was in the way: a little further on
       }
     }
     for (const r of rows) { if (r.later && !r.names.length) r.names.push({ x: 0, name: r.later }); delete r.later; }
-    return { mode, rows, rowH, growth, base, width: Math.max(0, ...rows.map((r) => r.end || 0)) };
+    return { mode, rows, rowH, growth, base, width: Math.max(0, ...rows.map((r) => Math.max(r.end || 0, r.wide || 0))) }; // the last name may be wider than its books
   }
 
   if (books.length <= 6) { const p = lay('faces', H, Math.min(air, 120) * u, 40 * u); if (p.rows.length === 1) return p; }
@@ -176,7 +172,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   const known = new Set(books.map((b) => b.id)), sets = groups.map((g) => ({ name: g.name, ids: g.ids.filter((id) => known.has(id)) })).filter((g) => g.ids.length);
   const n = sets.reduce((a, g) => a + g.ids.length, 0), top = (head + (sets.length > 1 ? 24 : 0)) * u, gy = down * u, over = 10 * u;
   let gx = across * u;
-  const under = (c) => (c >= n ? 14 * u : 0); // a row alone does not stand on the line below it
+  let foot = 0; const under = (c) => (c >= n ? 14 * u : foot); // a row alone does not stand on the line below it
   const fits = (c, w, room) => Math.ceil(n / c) * (top + tall(w / u) * u + gy) - gy <= room - under(c);
   const high = (c, w, room) => Math.min(tall(w / u) * grow * u, (room - under(c) + gy) / Math.ceil(n / c) - gy - top);
   function best(room) {
@@ -192,6 +188,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   }
   let room = H - over, at = best(room); const roomy = at.w >= least * 1.3 * u;
   if (!roomy) at = best(room = caseH - over);
+  if (at.w && at.c < n) { foot = 14 * u; const clear = best(room); if (clear.w) at = clear; else foot = 0; } // nor does the last of several, while there is room
   const tight = !at.w;
   let whole = 0; // how many rows go into the window when not all do
   if (tight) {
@@ -208,7 +205,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [];
   // What is left over goes between the rows and the columns, up to a limit.
   if (n > at.c && at.c > 1) gx = Math.max(gx, Math.min(at.w * .7, (W - at.c * at.w) / (at.c - 1)));
-  const rowH = whole ? caseH / whole : tight ? top + h + gy : Math.min(top + h * 1.3 + gy, (room + gy) / count);
+  const rowH = whole ? caseH / whole : tight ? top + h + gy : Math.min(top + h * 1.3 + gy, (room - (count > 1 ? foot : 0) + gy) / count);
   let i = 0;
   for (const g of sets) g.ids.forEach((id, k) => {
     const x = (i % at.c) * (at.w + gx);

@@ -13,7 +13,6 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .nt-leaf .mbt.main { background: var(--ink); color: var(--leaf); }
 .nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--ink) 86%, var(--leaf)); }
 .mbt.big { height: var(--action-h); font-size: var(--t-3); padding: 0 var(--s-5); }
-.mb-more { white-space: pre; }
 .mind-empty { grid-area: 1 / 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); }
 .mind-empty h1 { font: var(--title-weight, 400) var(--t-7)/1 var(--f-display); font-style: var(--title-style); }
 .mind-empty p { font: var(--t-4)/1.4 var(--f-body, var(--f-text)); }
@@ -34,6 +33,7 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 a.lf-head:hover .lf-book { text-decoration: underline; text-underline-offset: 3px; }
 .leaf.r .lf-head { flex-direction: row-reverse; }
 .leaf.r .lf-chapter { text-align: left; }
+.leaf.r:not(.ga-row > *, .dk-pile > *) .lf-book { text-align: right; } /* a long name on two lines still ends at the page's edge */
 .lf-view { overflow: hidden; margin: 0 var(--s-5) var(--s-4); }
 .lf-text { font-size: var(--t-2); line-height: 1.6; color: var(--ink-soft); }
 .mind .lf-p { text-indent: 1.4em; hyphens: auto; }
@@ -185,12 +185,13 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-write::placeholder { color: var(--ink-soft); opacity: 1; }
 .today .db-text { min-height: calc(96 * var(--u)); }
 .db-day:has(+ .today) { margin-bottom: 0; }
+.db-day:has(> .db-note):has(+ .today) { margin-bottom: var(--s-5); }
 .db-day:has(+ .today) :is(.db-write, .db-text) { min-height: calc(56 * var(--u)); }
 .db-text { font: var(--t-3)/1.55 var(--f-you); }
 .mind .db-text h3 { font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); margin: 0 0 var(--s-1); }
 .mind .db-text .sheet > * + *, .mind .db-text p + p { margin-top: .7em; }
 .db-note .mk-you { font-size: var(--t-3); line-height: 1.55; }
-.db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-2); }
+.db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-1); }
 .db-quote q { display: block; quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ink-soft); }
 .db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
 .db-from:hover { text-decoration: underline; }
@@ -202,6 +203,10 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (hover: none) { .nts .db-do button { opacity: 1; } }
 .nts .db-do button:hover { color: inherit; text-decoration: underline; }
 .db-day.found .db-date b { color: var(--accent); }
+/* everything you marked: the words lead, your note stands in from them, and what can be done stands in the space between two */
+.marks .db-day { margin: 0; contain-intrinsic-size: auto calc(90 * var(--u)); } .marks .db-day + .db-day:has(.db-from) { margin-top: var(--s-4); }
+.marks .db-from { display: block; margin-bottom: var(--s-2); } .marks .db-quote { margin: 0; } .marks .db-quote q { color: var(--ink); } .marks .db-quote:hover q { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.marks .db-note > .mk-you { margin-top: var(--s-1); padding-inline-start: var(--s-4); }
 /* its fore-edge */
 .fe { position: absolute; inset: calc(28 * var(--u)) 0 0 0; overflow: clip; overflow-clip-margin: 6px; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; cursor: pointer; touch-action: none; }
 .fe i { height: 1px; flex: none; background: var(--ground-soft); opacity: .5; transition: opacity var(--m-1); }
@@ -223,10 +228,11 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-edit:focus { outline: none; } .md-edit.both, .sheet .both { unicode-bidi: plaintext; text-align: start; } /* each line in it runs its own way */
 .md-edit.is-code, .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }
 .mind .sheet h2, .md-edit.n1 { font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); }
-.mind .sheet h3, .md-edit.n2 { font: 600 var(--t-4)/1.3 var(--f-you); }
+.mind .sheet h3, .md-edit.n2 { font: 600 var(--t-4)/1.3 var(--f-you); margin-bottom: 0; }
 .mind .sheet :is(h4, h5, h6), .md-edit:is(.n3, .n4, .n5, .n6) { font: 600 1em/1.5 var(--f-you); margin: 0; }
 .mind .sheet > :is(h2, h3, .n1, .n2):not(:first-child) { margin-top: var(--s-5); }
-.mind .sheet > :is(h2, h3, h4, .md-edit.is-head) + * { margin-top: var(--s-2); }
+.mind .sheet > :is(h4, h5, h6, .n3, .n4, .n5, .n6):not(:first-child) { margin-top: calc(26 * var(--u)); } /* nearer to its own words than to those above it */
+.mind .sheet > :is(h2, h3, h4, h5, h6, .md-edit.is-head) + * { margin-top: var(--s-2); }
 .wl { color: inherit; text-decoration: underline; text-decoration-color: var(--p-you); text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .wl.new, .md-embed[data-kind="missing"] > .wl { text-decoration-style: dotted; }
 .wl:hover { text-decoration-thickness: 2px; }
@@ -261,8 +267,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-call-head { display: flex; align-items: center; }
 .md-call-toggle { display: inline-flex; align-items: center; min-height: calc(28 * var(--u)); gap: var(--s-2); padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: start; }
 .md-call-chev { font-size: .85em; color: var(--ink-soft); }
-.md-call-toggle[aria-expanded="false"] .md-call-chev::after { content: '▸'; }
-.md-call-toggle[aria-expanded="true"] .md-call-chev::after { content: '▾'; }
+.md-call-chev::after { content: ""; display: inline-block; width: .42em; height: .42em; margin-inline-end: .2em; border: solid currentColor; border-width: 0 1.25px 1.25px 0; transform: translateY(-.12em) rotate(-45deg); }
+.md-call-toggle[aria-expanded="true"] .md-call-chev::after { transform: translateY(-.2em) rotate(45deg); }
 .sheet .md-call-body > * + * { margin-top: .6em; }
 .md-call.is-folded > .md-call-body { display: none; }
 .sheet pre { margin: 0; font: var(--t-2)/1.55 var(--f-mono); overflow-x: auto; padding: var(--s-3) 0; border-block: 1px solid var(--rule); }
@@ -322,8 +328,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* beside a note: the notes it leads to, level with the line that names them, and the sentences that lead here */
 .nts:has(.mg) .nt-side { overflow-y: clip; }
 .mg { position: absolute; left: 0; right: 0; top: 0; }
-.mg > a, .mg > button, .mg > h3 { position: absolute; left: 0; right: 0; }
-.mg > a { text-decoration: none; color: inherit; }
+.mg > a, .mg > button, .mg > h3, .mg > div { position: absolute; left: 0; right: 0; }
+.mg a { text-decoration: none; color: inherit; }
 .mg span { display: block; }
 .mind .mg h3 { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); margin: 0; }
 .mg-title { padding-bottom: calc(3 * var(--u)); font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); }
@@ -334,7 +340,12 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mg .short .mg-title { font-size: var(--t-3); }
 .mg-say u { color: var(--ground-ink); text-decoration-color: var(--p-you); text-underline-offset: 3px; }
 .mg > a:hover :is(.mg-title, .mg-by) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.mg-more { justify-content: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+.mg-more, .mg-link { justify-content: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+/* What only names this note is not a link yet: the line is under what you press, and goes to the words after. */
+.mg-named u { text-decoration: none; }
+.mg-link { text-decoration-line: underline; text-decoration-color: var(--p-you); text-underline-offset: 3px; }
+.mg-named > a { display: block; }
+.mg-named > a:hover .mg-by { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mg svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .mg path { fill: none; stroke: var(--p-you); stroke-width: 1; opacity: .7; }
 .wl.lit { background: var(--wash-2); text-decoration-thickness: 2px; }
@@ -499,11 +510,20 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-foot { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 var(--edge); }
 /* What an agent just did is said above the row of kinds, not over it. */
 .fd-kinds { display: flex; gap: var(--s-4); font: var(--t-2)/1.35 var(--f-label); }
-.fd-kinds a { text-decoration: none; color: var(--ground-soft); }
+.fd-kinds a { text-decoration: none; color: var(--ground-soft); white-space: nowrap; }
 .fd-kinds a.on, .fd-kinds a:hover { color: var(--ground-ink); }
 .fd-kinds a.on { box-shadow: 0 2px 0 var(--accent); }
 .fd-kinds .n, .fd-step { font-variant-numeric: tabular-nums; }
-.fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; }
+.fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; }
+.fd-what { margin-right: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+/* A narrower window: what can be pressed comes first, and then the foot takes two lines. */
+@media (min-width: 900px) and (max-width: 1099px) { .fd-kinds ~ .fd-look .fd-what { display: none; } }
+@media (max-width: 899px) {
+  .finds { grid-template-rows: minmax(0, 1fr) auto; }
+  .finds > .fd-foot { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--s-2); }
+  .finds > .fd-foot > .fd-kinds { flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
+  .finds > .fd-foot > .fd-look { grid-column: 1 / -1; }
+}
 .fd-step { display: flex; align-items: center; }
 .fd-step a { color: var(--ground-soft); }
 .choosing .thought, .looking .thought { align-self: center; }
@@ -673,7 +693,7 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-notice { font: var(--t-2)/1.4 var(--f-label); }
 .gloss .mk-asked { font-family: var(--f-you); font-size: var(--t-2); }
 /* Where there is no margin: a slip at the right edge. */
-.dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); background: var(--leaf); pointer-events: auto; }
+.dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent); background: var(--leaf); pointer-events: auto; }
 /* Opened out over the page. */
 .dl-out { z-index: 6; background: var(--ground); overflow: auto; }
 #main:has(> .dl-out) > :not(.dl-out, .path) { visibility: hidden; }
@@ -830,6 +850,7 @@ html .dk-pile .leaf p { text-decoration: none; }
 .mind .cl-reply { margin: var(--s-3) 0 0; padding-left: var(--s-3); border-left: 2px solid var(--p-you); font-family: var(--f-you); font-size: var(--t-3); line-height: 1.45; color: var(--ground-ink); white-space: pre-wrap; }
 .vc .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
 .vc .mbt:not(.main):hover { color: var(--ground-ink); }
+.vc-read { height: auto; min-height: var(--control-h); max-width: calc(100% + var(--s-3)); padding-block: var(--s-1); line-height: 1.25; text-align: left; white-space: normal; text-wrap: balance; }
 .l > .ev > .vc-more { justify-self: end; margin-right: calc(-1 * var(--s-3)); }
 .vc-more { display: flex; margin-bottom: var(--s-4); }
 .vc-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-3); font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
@@ -841,6 +862,8 @@ html .dk-pile .leaf p { text-decoration: none; }
 .voices.none { align-content: center; padding-bottom: var(--s-6); }
 .voices.none .vc { text-align: center; padding: 0 var(--s-4); border: 0; }
 .mind.voices.none .vc h2 { font-size: var(--t-6); line-height: 1.1; }
+.voices.none .mbt.big { justify-content: center; box-sizing: border-box; max-width: 100%; height: auto; min-height: var(--action-h); padding-block: var(--s-2); line-height: 1.25; white-space: normal; text-wrap: balance; }
+@media (max-width: 859px) { .voices.none { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); } .mind.voices.none .vc h2 { margin-bottom: var(--s-3); } }
 /* one claim */
 .claimed { display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
 .claimed .fd-foot > a { justify-self: start; margin-left: calc(-1 * var(--s-3)); }
