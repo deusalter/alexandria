@@ -378,6 +378,7 @@ export async function note(P, at) {
         if (!same) body.set(now.content);
         saved = now.content;
       }
+      aside.say(now);
     } catch (e) {
       if (title.value === asked) title.value = stem(P.path);
       fit();
