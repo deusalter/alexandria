@@ -287,7 +287,7 @@ export function readScan(pages, pdfLabels) {
       while (words.length && noWord(words[0])) words.shift();
       while (words.length && noWord(words.at(-1))) words.pop();
       const text = words.join(' ').replace(/[\s.,:;*^'"]+$/, ''), letters = lettersOf(text);
-      if (letters && likeness(letters, own) >= 0.7 && Math.abs(letters.length - own.length) <= Math.max(1, own.length * 0.1)) said.set(letters, { text, n: (said.get(letters)?.n || 0) + 1 });
+      if (letters && (likeness(letters, own) >= 0.7 || oneOff(letters, own)) && Math.abs(letters.length - own.length) <= Math.max(1, own.length * 0.1)) said.set(letters, { text, n: (said.get(letters)?.n || 0) + 1 });
     }
     const best = [...said].sort((a, b) => b[1].n - a[1].n)[0];
     if (best && !borneOut && best[0] !== own && best[1].n >= 3 && best[1].n > (said.get(own)?.n || 0)) o.title = upperShare(o.title) >= 0.85 ? best[1].text.toUpperCase() : best[1].text;
