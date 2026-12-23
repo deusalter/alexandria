@@ -158,6 +158,8 @@ async function seedTestArchive(archiveDir) {
     text: 'Drafting a paragraph about harbor soundings.',
   });
 
+  await createMemoryEntry(archiveDir, { title: 'Signs', body: 'Παλιὰ χαρτιά. '.repeat(40) + 'Ἐν ἀρχῇ ἦν ὁ λόγος. هٰذَا كِتَابٌ قَدِيمٌ.', date: '2026-12-19' });
+
   await createMemoryEntry(archiveDir, {
     title: 'Private Journal',
     body: 'PRIVATE-JOURNAL-CANARY never send to agents.',
@@ -225,6 +227,13 @@ async function main() {
 
       const ledger = await listOutbound(archiveDir, { agent: 'claude' });
       assert.ok(ledger.some((r) => r.purpose === 'mcp:search_archive'));
+    });
+
+    await check('MCP stdio: search_archive finds words without their accents and vowel signs, and quotes them as written', async () => {
+      for (const [query, said] of [['ην ο λογος', 'ἦν ὁ λόγος'], ['ΛΟΓΟΣ', 'λόγος'], ['كتاب قديم', 'كِتَابٌ قَدِيمٌ'], ['ἀρχῇ', 'ἀρχῇ']]) {
+        const res = await client.request('tools/call', { name: 'search_archive', arguments: { query, kind: 'memory' } });
+        assert.ok(res.result.content[0].text.includes(said), query);
+      }
     });
 
     await check('MCP stdio: read_passage wraps hostile book text as untrusted material and blocks excluded refs', async () => {
