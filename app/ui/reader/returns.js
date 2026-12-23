@@ -1,20 +1,19 @@
 // What you marked in one place comes back beside another that speaks of the same: in your margin, at the word the two
-// share, as a scholar writes “cf.”. A few at most, only when there is room, and nothing in the book is touched.
+// share, as a scholar writes “cf.”. A few at most, only when there is room, and nothing in the book is touched. There it
+// stays, like anything written in a margin, until you let it go: so the archive is not told that you have seen it, which
+// would put it to rest.
 import { h } from './set.js';
 import { rangeOf } from './offsets.js';
 
-const MOST = 2, SETTLED = 900, SEEN = 2500;   // how many; how long you are in a chapter before they are asked for; how long one stands in view before it counts as seen
+const MOST = 2, SETTLED = 900;   // how many; how long you are in a chapter before they are asked for
 
 // o: { ctx, flow(), book, say(text, act) }
 export function makeReturns(o) {
-  const { ctx, book } = o, flow = () => o.flow(), done = new Map(), lit = typeof Highlight === 'function' ? new Highlight() : null; if (lit) CSS.highlights.set('page-cf', lit);
-  let timer = 0, dead = false; const waits = new Map();
-  const seen = new IntersectionObserver((l) => { for (const e of l) { clearTimeout(waits.get(e.target)); waits.delete(e.target); if (e.isIntersecting && !e.target._seen) waits.set(e.target, setTimeout(() => shown(e.target), SEEN)); } }, { threshold: .8 });
+  const { ctx, book } = o, flow = () => o.flow(), done = new WeakSet(), lit = typeof Highlight === 'function' ? new Highlight() : null; if (lit) CSS.highlights.set('page-cf', lit);
+  let timer = 0, dead = false;
 
   // The words in this chapter that answer the mark, as the archive found them; a paragraph you linked yourself is meant as a whole.
-  function placeIn(P, at) { const b = at && P.blocks.get(at.blockId); return b && { id: at.blockId, el: b.el, at: at.words?.length ? at.words : [], whole: [at.start, at.end] }; }
-  function shown(el) { if (!el.offsetWidth) return; el._seen = true;   // where there is no room for it, nobody has seen it
-    seen.unobserve(el); const x = el._item; ctx.api('POST', '/api/scholar/returns/shown', { surface: 'chapter', contextRef: el._in, items: [{ annotationId: x.annotationId, workId: x.work.id, lead: false, reasonKind: x.reason.kind }] }).catch(() => { el._seen = false; }); }
+  function placeIn(P, at) { const b = at && P.blocks.get(at.blockId); return b && { id: at.blockId, el: b.el, at: at.words || [] }; }
   const light = (place, yes) => { if (!lit) return; lit.clear(); if (yes) for (const [a, b] of place.at) { const r = rangeOf(place.el, a, b); if (r) lit.add(r); } };
 
   function item(P, x, place) {
@@ -23,18 +22,18 @@ export function makeReturns(o) {
     const el = h('div', { class: 'cf', role: 'note', 'aria-label': `You marked this in ${x.work.title}`, style: `--cloth:${ctx.A.get(x.work.id)?.spineColor || 'transparent'}` },
       h('a', { class: 'cf-from', href: x.place.route }, 'cf. ', h('cite', null, here ? where : x.work.title), !here && where ? ', ' + where : ''), h('p', { class: 'cf-quote', dir: 'auto' }, x.quote), x.note ? h('p', { class: 'cf-note', dir: 'auto' }, x.note) : '', acts);
     const it = { el, get anchor() { return (place.at[0] && rangeOf(place.el, ...place.at[0])) || place.el; }, block: place.id, kind: 'back', beside: true, order: 1 };
-    Object.assign(el, { _item: x, _in: P.id }); for (const [ev, yes] of [['pointerenter', true], ['pointerleave', false], ['focusin', true], ['focusout', false]]) el.addEventListener(ev, () => light(place, yes));
+    for (const [ev, yes] of [['pointerenter', true], ['pointerleave', false], ['focusin', true], ['focusout', false]]) el.addEventListener(ev, () => light(place, yes));
     return it;
   }
   async function bring(P) {
-    if (done.has(P.id)) return; done.set(P.id, true); let r; try { r = await ctx.api('GET', `/api/scholar/returns?for=chapter&limit=${MOST}&textId=${encodeURIComponent(P.id)}`); } catch { done.delete(P.id); return; }
+    if (done.has(P)) return; done.add(P); let r; try { r = await ctx.api('GET', `/api/scholar/returns?for=chapter&limit=${MOST}&textId=${encodeURIComponent(P.id)}`); } catch { done.delete(P); return; }
     if (dead || !P.page.isConnected || !r.items?.length) return; const mine = r.items.map((x) => [x, placeIn(P, x.at)]).filter(([, p]) => p); if (!mine.length) return;
-    flow().stay(() => { for (const [x, p] of mine) { const it = item(P, x, p); flow().add(P, 'right', it); seen.observe(it.el); } flow().settle(P); });
+    flow().stay(() => { for (const [x, p] of mine) flow().add(P, 'right', item(P, x, p)); flow().settle(P); });
   }
   async function letGo(P, it, x) {
     const act = (action) => ctx.api('POST', `/api/scholar/returns/${encodeURIComponent(x.annotationId)}/action`, { action, workId: x.work.id });
-    try { await act('let-go'); } catch { o.say('It could not be let go.'); return; } seen.unobserve(it.el); flow().drop(P, it.el); flow().settle(P);
+    try { await act('let-go'); } catch { o.say('It could not be let go.'); return; } flow().drop(P, it.el); flow().settle(P);
     o.say('It will not come back.', { word: 'Undo', fn: async () => { try { await act('restore'); flow().add(P, 'right', it); flow().settle(P); } catch { o.say('It could not be brought back.'); } } });
   }
-  return { opened(P) { clearTimeout(timer); timer = setTimeout(() => bring(P), SETTLED); }, destroy() { dead = true; clearTimeout(timer); for (const t of waits.values()) clearTimeout(t); seen.disconnect(); if (lit) CSS.highlights.delete('page-cf'); } };
+  return { opened(P) { clearTimeout(timer); timer = setTimeout(() => bring(P), SETTLED); }, destroy() { dead = true; clearTimeout(timer); if (lit) CSS.highlights.delete('page-cf'); } };
 }
