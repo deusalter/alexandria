@@ -4,6 +4,7 @@
 .lib-lead h1 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; white-space: nowrap; }
 .lib-lead h1 button { font: inherit; letter-spacing: inherit; } .lib-lead .menu-word + .menu-word { margin-left: var(--s-3); }
 .lib-do { margin-left: auto; display: flex; gap: var(--s-5); }
+@media (max-width: 859px) { .lib-lead, .lib-do { gap: var(--s-4); } } @media (max-width: 699px) { .lib-lead h1 { font-size: var(--t-4); } }
 .page.library > .shelf { flex: 1; min-height: 0; margin: var(--s-3) 0 0; position: relative; outline-offset: calc(-3 * var(--u)) !important; }
 
 /* The letters or years beside a shelf that scrolls. */
@@ -27,6 +28,7 @@
 .page.library[data-shelf=case] .lib-title { order: -1; margin: 0; overflow-wrap: break-word; text-wrap: nowrap; font-size: var(--t-5); line-height: var(--l-5); } .page.library[data-shelf=case] .lib-book > p { flex: none; }
 .page.library[data-shelf=case] .lib-title.long { font-size: var(--t-4); line-height: var(--l-4); } .page.library[data-shelf=case] .lib-title.longer { font-size: var(--t-3); line-height: var(--l-3); text-wrap: balance; white-space: normal; }
 .page.library[data-shelf=case] .lib-title.longest { flex: 0 0 100%; font-size: var(--t-2); line-height: var(--l-2); text-wrap: wrap; white-space: normal; } .page.library[data-shelf=case] .lib-book:has(.longest) { flex-wrap: wrap; row-gap: 0; }
+.page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by { max-width: 100%; height: 1lh; white-space: normal; overflow: hidden; } .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by > span { display: inline-block; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
 .page.library[data-shelf=case] .lib-said { display: none; }
 .page.library[data-shelf=case] .lib-go { flex-direction: row-reverse; align-items: center; gap: var(--s-5); }
 
