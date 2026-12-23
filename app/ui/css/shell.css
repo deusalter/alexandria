@@ -26,8 +26,8 @@
 * { box-sizing: border-box; }
 /* Square by default (form controls included); a theme may round what it draws. */
 :where(button, input, select, textarea, mark, kbd) { border-radius: 0; }
-/* Words you have chosen, in every place as in the Reader; a theme may have its own colour for them. */
-::selection { background: color-mix(in srgb, var(--p-you) 26%, transparent); }
+/* Words you have chosen, in every place. A theme says how strong the tint is (--chosen), so that its softest ink stays readable. */
+::selection { background: color-mix(in srgb, var(--p-you) var(--chosen, 18%), transparent); }
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body { background: var(--ground); color: var(--ground-ink); --soft: var(--ground-soft); font-family: var(--f-text); font-kerning: normal; font-variant-ligatures: common-ligatures; -webkit-font-smoothing: antialiased; }
 a { color: inherit; }
