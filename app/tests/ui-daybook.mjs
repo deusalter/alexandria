@@ -99,7 +99,7 @@ try {
   await runner.check('the first words of today make its file, and it goes on in the same one', async () => {
     let fail = 1;
     await page.route('**/api/memory', r => (r.request().method() === 'POST' && fail-- > 0 ? r.abort() : r.continue()));
-    await page.keyboard.press('n');
+    await page.locator('.today .db-write').click();
     await page.waitForSelector('.db-write:focus');
     await page.keyboard.type('Rain all day. ', { delay: 5 });
     await page.waitForFunction(() => !document.getElementById('toast').hidden); // the first try did not get through
@@ -109,11 +109,22 @@ try {
     await file(newest()[0], t => t.endsWith('\n\nRain all day. Then it stopped.'));
     await at();
     must((await page.textContent('.today .sheet')).includes('Then it stopped.'), 'today is not shown again');
-    await page.keyboard.press('n');
+    await page.locator('.today .sheet-end').click();
     await page.waitForSelector('.today .md-edit:focus');
     await page.keyboard.type('Stars.');
     await file(newest()[0], t => t.endsWith('Rain all day. Then it stopped.\n\nStars.'));
     must(newest().length === 1, 'today was given a second file');
+  });
+
+  await runner.check('N makes a note from the Daybook, and leaves today as it was', async () => {
+    const before = read(newest()[0]);
+    await at();
+    await page.locator('.db').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('n');
+    await page.waitForSelector('.ns-title');
+    must((await page.evaluate(() => location.hash)).startsWith('#human-memory/new'), await page.evaluate(() => location.hash));
+    must(read(newest()[0]) === before, 'today was written in');
+    await at();
   });
 
   await runner.check('a box is ticked on a day that is not open, and a press between paragraphs opens the one above', async () => {
@@ -154,6 +165,38 @@ try {
     const other = newest().find(n => n !== name);
     must(other && read(other).endsWith('Once more. And more.'), 'your words are gone');
     fs.unlinkSync(path.join(yours, other));
+  });
+
+  await runner.check('today, emptied again: the first letters are kept when the window closes at once, or its file is gone', async () => {
+    const name = newest()[0],
+      { id } = (await call('GET', '/api/corpus.json')).body.memories.find(m => !/^2025/.test(m.date)),
+      empty = async () => {
+        must((await call('PUT', '/api/memory/' + id, { body: '\n' })).status === 200, 'it cannot be emptied'); // with the line end another program leaves
+        await at();
+        await page.waitForSelector('.today .db-write');
+      };
+    // Whatever is asked of the file meanwhile is answered later and later.
+    let slow = 0;
+    const entry = /\/api\/memory\/[^/?]+$/;
+    await page.route(entry, async r => {
+      if (r.request().method() === 'GET') await new Promise(done => setTimeout(done, (slow += 700)));
+      await r.continue().catch(() => {});
+    });
+    await empty();
+    await page.locator('.today .db-write').pressSequentially('Fog');
+    await page.reload(); // the window goes, long before the pause after which words are saved
+    await file(name, t => t.endsWith('Fog'));
+    must(newest().length === 1, 'today was given a second file: ' + newest());
+    await empty();
+    slow = 0;
+    fs.unlinkSync(path.join(yours, name));
+    await page.locator('.today .db-write').pressSequentially('Two');
+    for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
+    await page.locator('.today .db-write').pressSequentially(' lamps.');
+    await file(newest()[0], t => t.endsWith('Two lamps.'));
+    await page.waitForTimeout(slow);
+    must(newest().length === 1, 'today has two files: ' + newest());
+    await page.unroute(entry);
   });
 
   await runner.check('an older day opens where you press it, and only what you type changes', async () => {
@@ -209,6 +252,9 @@ try {
     must((await page.locator('.db-day').count()) === 1, 'more than the notes in books are shown');
     must((await page.textContent('.db-note .mk-you')) === 'Compare the tide tables.', 'the note is not there');
     must((await page.textContent('.db-note q')) === words.text.slice(0, 30), 'the words it was written beside are not there');
+    await page.locator('.db-note').first().hover();
+    const [edit, del] = await page.locator('.db-note').first().locator('.live-note-act').evaluateAll(all => all.map(e => e.getBoundingClientRect()).map(r => [r.left, r.right]));
+    must(del[0] - edit[1] >= 10, `Edit and Delete stand ${del[0] - edit[1]} apart`);
     await page.click('.db-quote');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });

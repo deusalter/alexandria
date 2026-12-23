@@ -175,6 +175,7 @@ try {
     assert.equal(imported.manuscript.subtitle, 'Notes from the Firth');
     assert.equal(imported.manuscript.byline, 'Clara Fenwick');
     assert.equal(imported.manuscript.author, 'Clara Fenwick');
+    assert.equal(imported.manuscript.targetWords, null, 'nobody has said how long it is to be');
     assert.equal(imported.chapters.length, 2);
 
     const ch1 = imported.chapters[0];
@@ -274,7 +275,7 @@ try {
     assert.ok(parsed.warnings.some((w) => /comment/i.test(w)), `Missing comments warning: ${parsed.warnings}`);
     assert.ok(parsed.warnings.some((w) => /image/i.test(w)), `Missing image warning: ${parsed.warnings}`);
     assert.ok(parsed.warnings.some((w) => /text box/i.test(w)), `Missing text box warning: ${parsed.warnings}`);
-    assert.ok(parsed.warnings.some((w) => /table/i.test(w)), `Missing table warning: ${parsed.warnings}`);
+    assert.ok(parsed.chapters.some((c) => c.text.includes('| Col A | Col B |')), 'Missing table');
   });
 
   await check('Word (.docx) preserves footnotes on Heading 1, formatted Heading 2 with footnotes, and Parts above Heading 2 chapters', async () => {
@@ -391,6 +392,12 @@ try {
       'utf8'
     );
     assert.equal(diskText, imported.chapters[0].text);
+  });
+
+  await check('Markdown (.md) keeps a line under a part title that is the author’s name', async () => {
+    const md = '---\nauthor: Clara Fenwick\n---\n# The Salt Road\n\n# Part One\n\nClara Fenwick\n\n## Arrival\n\nThe lorries came.\n';
+    const parsed = await parseDraftBuffer(Buffer.from(md), 'road.md');
+    assert.deepEqual(parsed.chapters.map((c) => [c.title, c.text.trim()]), [['Opening', 'Clara Fenwick'], ['Arrival', 'The lorries came.']]);
   });
 
   await check('Markdown (.md) does not drop prose between opening --- rules and redistributes footnotes across split chapters', async () => {
