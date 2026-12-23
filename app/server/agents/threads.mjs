@@ -372,10 +372,7 @@ export async function restoreConversation(archiveDir, id) {
   const resolvedArchiveDir = path.resolve(archiveDir);
   return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
     const destPath = safeResolve(resolvedArchiveDir, 'summons', `${cleanId}.json`);
-    const existing = await readJsonIfExists(destPath, null);
-    if (existing) {
-      return hydrateThread(existing);
-    }
+    if (await readJsonIfExists(destPath, null)) return readThread(resolvedArchiveDir, cleanId);
 
     const trashDir = safeResolve(resolvedArchiveDir, 'trash', 'summons');
     const files = await fs.readdir(trashDir).catch(() => []);
@@ -388,7 +385,7 @@ export async function restoreConversation(archiveDir, id) {
       const record = { ...snap.conversation, id: cleanId };
       await atomicWriteJson(destPath, record);
       await fs.unlink(snapPath).catch(() => {});
-      return hydrateThread(record);
+      return readThread(resolvedArchiveDir, cleanId);
     }
 
     throw httpError(404, `Conversation "${cleanId}" not found in archive or trash.`);

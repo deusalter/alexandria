@@ -381,6 +381,10 @@ try {
     await rests();
 
     // 3. Opened again while it answers, it can be stopped, and it stays stopped while the archive does not know it yet.
+    //    One that was refused before it stands here and not in the archive.
+    slow = 1;
+    await ask('This is refused.');
+    await page.waitForSelector('.dl-failed');
     next = { text: 'It begins once more at the harbour, and would go on for a long while from there.', hold: true };
     await ask('And this one?');
     await says('It begins once more');
@@ -438,7 +442,7 @@ try {
     // 6. What you stopped can be asked for again, once the archive has said what was asked in it.
     await says('Asked elsewhere?', false);
     next = { text: 'This time it comes to its end.' };
-    await page.click('.dl-again');
+    await page.click('.dl-again button');
     await says('This time it comes to its end.');
     await rests();
     await page.click('.dlg .dl-close');

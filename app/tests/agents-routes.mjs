@@ -505,6 +505,7 @@ async function main() {
         await fetch(`${base}/api/privacy/exclusions?ref=w-sea-log`, { method: 'DELETE' });
 
         // DELETE /api/conversations/:id moves to trash; GET returns 404; POST /api/conversations/restore brings it back
+        await fs.writeFile(convFile, JSON.stringify(broken));
         const delConv = await fetch(`${base}/api/conversations/s-01`, { method: 'DELETE' });
         assert.equal(delConv.status, 200);
         assert.equal((await delConv.json()).trashed.id, 's-01');
@@ -518,6 +519,8 @@ async function main() {
         assert.equal(restoreConv.status, 200);
         const restoredConv = (await restoreConv.json()).conversation;
         assert.equal(restoredConv.id, 's-01');
+        assert.equal(restoredConv.turns.at(-1).status, 'stopped');
+        await fs.writeFile(convFile, asKept);
         assert.equal(restoredConv.turns.length, 5);
 
         // DELETE while streaming must return 409

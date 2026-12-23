@@ -622,6 +622,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 /* On the bare ground, not on a leaf. */
 :is(.margin, .dl-talk) > .dlg, .dl-between { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); --own: var(--ground-you, var(--ink-you)); }
 .margin > .dlg { position: absolute; }
+.reading-body:has(> .margin > .dlg) { z-index: 2; } /* it can reach down beside the next chapter, whose margin would lie over it */
 .dlg [hidden] { display: none; }
 .dlg:focus, .dlg:focus-visible { outline: none !important; box-shadow: none !important; }
 .dlg p { margin: 0; }
