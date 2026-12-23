@@ -125,7 +125,7 @@ try {
       return window.alexandria.direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
     });
     must(yes.status === 'applied', JSON.stringify(yes));
-    must(/Codex/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed by who put it on');
+    must(/Codex\s*put on “Embers/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed by who put it on, or signed as if Codex had painted it');
     must((await painter()) === 'Claude Code', `Codex put it on, and ${await painter()} is said to have painted it`);
     const covered = await page.evaluate(() => {
       const [t, f] = ['#toast', '.gfoot'].map(q => document.querySelector(q).getBoundingClientRect());
