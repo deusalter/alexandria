@@ -10,6 +10,7 @@ import {
   atomicWriteFile,
   atomicWriteJson,
 } from './common.mjs';
+import { enterArchiveRequest } from '../archive-gate.mjs';
 import { readJsonIfExists } from '../fs-atomic.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { findDuplicateWork, buildDuplicateWorkIndex } from './works.mjs';
@@ -780,12 +781,15 @@ export class ImportQueue extends EventEmitter {
   _kickWorker() {
     if (this.processing || this.closed) return;
     this.processing = true;
-    setImmediate(() => {
+    setImmediate(async () => {
+      // Held while books come in, so the archive is not restored under them.
+      const leave = await enterArchiveRequest(this.archiveDir);
       this._drain().finally(async () => {
         this.dupIndex = null;
         if (!this.closed && this.persistDirtyCount > 0) {
           await this._persist().catch(() => {});
         }
+        leave();
         this.processing = false;
         if (!this.closed && this.records.some((r) => r.state === 'waiting')) {
           this._kickWorker();

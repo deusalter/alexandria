@@ -108,7 +108,7 @@ export async function withExclusiveArchiveAccess(archiveDir, fn, { drainTimeoutM
       });
     }
     if (gate.activeShared > 0) {
-      const busy = new Error('Alexandria is still busy with something else, perhaps an answer from an agent. Try again when it has finished.');
+      const busy = new Error('Alexandria is still busy with something else, perhaps an answer from an agent or books still coming in. Try again when it has finished.');
       busy.statusCode = 409;
       throw busy;
     }
