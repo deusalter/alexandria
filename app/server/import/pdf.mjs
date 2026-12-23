@@ -1340,12 +1340,21 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
   const prevFnText = prevPageLastFn && prevPageLastFn.paragraphs?.length
     ? prevPageLastFn.paragraphs[prevPageLastFn.paragraphs.length - 1]
     : '';
+  const prevRawLines = Array.isArray(prevPageLastFn?._rawLines) ? prevPageLastFn._rawLines : [];
+  const prevFirstLine = prevRawLines[0] || null;
+  const prevLastLine = prevRawLines.length ? prevRawLines[prevRawLines.length - 1] : null;
   const prevFnEndedHyphen = Boolean(prevFnText && /\p{L}[-\u2010\u2011]$/u.test(prevFnText) && !/--$/.test(prevFnText));
+  const prevLastColW = prevLastLine ? Math.max(1, (prevLastLine.colX1 || pg.width) - (prevLastLine.colX0 || 0)) : pg.width;
+  const prevLastFill = prevLastLine ? (prevLastLine.x1 - (prevLastLine.colX0 || 0)) / prevLastColW : 0;
+  const prevEndsInUrlOrNum = /(?:https?:\/\/\S+|www\.\S+|[\d)\]])$/i.test(prevFnText);
+  // Only consider a footnote unfinished across a page break when its last line ends hyphenated OR
+  // fills most of its column width and ends mid-sentence on a word/comma/semicolon (never a short citation or URL).
   const prevFnUnfinished = Boolean(
     prevPageLastFn &&
-      Array.isArray(prevPageLastFn._rawLines) &&
+      prevLastLine &&
       prevFnText &&
-      (prevFnEndedHyphen || !/[.!?]["'”’)\]]*$/.test(prevFnText))
+      !prevEndsInUrlOrNum &&
+      (prevFnEndedHyphen || (prevLastFill >= 0.72 && /[\p{L},;]$/u.test(prevFnText)))
   );
 
   // Collect all superscript marks appearing mid-line in body text on this page
@@ -1444,15 +1453,19 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     }
 
     // Cross-page footnote continuation: if the previous page's last footnote ended mid-sentence or hyphenated,
-    // attach leading smaller-font continuation lines in the bottom footnote band of this page back onto it.
+    // attach leading smaller-font continuation lines in the bottom footnote band of this page back onto it,
+    // requiring matching footnote font size and left margin (never stealing indented verse, code, or contact lines).
     if (
       prevFnUnfinished &&
       !activeFn &&
       !crossPageUsed &&
       line.y >= lowerY &&
       line.height <= maxSupFnSize &&
+      (!prevFirstLine || Math.abs(line.height - prevFirstLine.height) <= bodyFontSize * 0.14) &&
+      (!prevLastLine || line.x0 <= prevLastLine.x0 + bodyFontSize * 2) &&
       !CAPTION_START_RE.test(line.text) &&
-      !looksLikeNonFootnoteContent(line.text, line.text)
+      !looksLikeNonFootnoteContent(line.text, line.text) &&
+      !/^\s*(?:def\s+\w+\(|function\s+\w+\(|return\s+|contact\s*:|email\s*:)/i.test(line.text)
     ) {
       const hasVerticalGap = !prevLine || prevLine.col !== line.col || line.y - prevLine.y >= bodyFontSize * 1.45;
       if (hasVerticalGap && (/^\p{Ll}/u.test(line.text) || prevFnEndedHyphen)) {
@@ -1732,12 +1745,21 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     );
 
     // Secondary rule: standalone chapter/part/section heading (e.g. "Chapter 2: Gears and Counterweights" at top of page)
-    // Never trigger mid-sentence across a page break, on TOC dot-leader rows, or on long non-bold prose sentences.
+    // Never trigger mid-sentence across a page break, on TOC dot-leader rows (or wrapped lines above them), or on long non-bold prose sentences.
+    const nextIsTocDots = Boolean(
+      nextLine &&
+        nextLine.col === line.col &&
+        nextLine.y - line.y <= normalLeading * 1.6 &&
+        TOC_DOT_LEADER_RE.test(nextLine.text)
+    );
+    const endsDanglingWord = /\b(?:and|or|of|for|the|to|in|with)$/i.test(text);
     if (
       text.length <= (line.allBold ? 120 : 70) &&
       line.height >= bodyFontSize * 0.95 &&
       !/[.!?,;]$/.test(text) &&
       !TOC_DOT_LEADER_RE.test(text) &&
+      !nextIsTocDots &&
+      !endsDanglingWord &&
       (line.allBold || separatedAbove) &&
       !wrapsLowerNext &&
       EXPLICIT_CHAPTER_HEADING_RE.test(text)

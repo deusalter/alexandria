@@ -1278,6 +1278,48 @@ try {
     const bodyAll = fnContCh.blocks.map((b) => b.text).join(' ');
     assert.ok(!bodyAll.includes('former is often referred'), `Cross-page footnote leaked into page 2 body: ${bodyAll}`);
 
+    // 11f2. Negative cross-page footnote tests: citation ending in "p. 12" or URL must NEVER steal verse/code/contact from page 2
+    const fnNoStealPdf = buildPdf({
+      info: { Title: 'Citation Footnote Safety' },
+      pages: [
+        {
+          ops: [
+            { text: 'Archival charts from the nineteenth century remain accurate along the channel.', x: 72, yTop: 100, size: 11, font: 'F1' },
+            { text: '1', x: 460, yTop: 96, size: 7, font: 'F1' },
+            { text: '1', x: 72, yTop: 686, size: 6.5, font: 'F1' },
+            { text: 'J. Harrow, Coastal Charts (London, 1871), p. 12', x: 80, yTop: 690, size: 8, font: 'F1' },
+          ],
+        },
+        {
+          ops: [
+            { text: 'The sailors recited a short stanza before leaving port at dawn.', x: 72, yTop: 100, size: 11, font: 'F1' },
+            { text: 'o sea that knows no harbour,', x: 108, yTop: 690, size: 9, font: 'F1' },
+            { text: 'o wind that has no name,', x: 108, yTop: 704, size: 9, font: 'F1' },
+          ],
+        },
+        {
+          ops: [
+            { text: 'Digital copies of the charts are hosted online for public study.', x: 72, yTop: 100, size: 11, font: 'F1' },
+            { text: '2', x: 400, yTop: 96, size: 7, font: 'F1' },
+            { text: '2', x: 72, yTop: 686, size: 6.5, font: 'F1' },
+            { text: 'See the archive at https://example.org/charts', x: 80, yTop: 690, size: 8, font: 'F1' },
+          ],
+        },
+        {
+          ops: [
+            { text: 'Conversion from chains to feet uses a simple helper function below.', x: 72, yTop: 100, size: 11, font: 'F1' },
+            { text: 'def measure(chain):', x: 72, yTop: 690, size: 8, font: 'F1' },
+            { text: 'return chain * 66', x: 84, yTop: 702, size: 8, font: 'F1' },
+          ],
+        },
+      ],
+    });
+    const fnNoStealRes = await importPdfBuffer(tmpDir, fnNoStealPdf, 'fn-no-steal.pdf');
+    const fnNoStealCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', fnNoStealRes.work.id, 'text', '001.json'), 'utf8'));
+    const noStealBody = fnNoStealCh.blocks.map((b) => b.text).join('\n');
+    assert.ok(noStealBody.includes('o sea that knows no harbour'), `Indented verse stolen into citation footnote: ${noStealBody}`);
+    assert.ok(noStealBody.includes('def measure(chain):'), `Code block stolen into URL footnote: ${noStealBody}`);
+
     // 11g. Narrow-margin unseparated bold heading & repeated bottom "Note:" table note are preserved,
     //      while larger (13pt) standalone top page numbers and separated running heads are still stripped.
     const narrowPdf = buildPdf({
