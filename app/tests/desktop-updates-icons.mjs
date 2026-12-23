@@ -14,6 +14,7 @@ import { RecoveryStore } from '../desktop/recovery.mjs';
 import {
   checkForUpdates,
   compareSemver,
+  createUpdater,
   downloadAndVerifyUpdate,
   isAllowedDownloadUrl,
   isAllowedUpdateFeedUrl,
@@ -21,6 +22,7 @@ import {
   parseSha256Sums,
   sanitizeAssetFilename,
   selectReleaseAsset,
+  tidyUpdates,
 } from '../desktop/updates.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
@@ -138,6 +140,7 @@ try {
       },
     });
     assert.equal(disabled.status, 'disabled');
+    assert.doesNotMatch(JSON.stringify(disabled), /config|json/i, 'no word about a file of the program');
     assert.equal(fetched, false);
 
     // Reject insecure remote http:// feed.
@@ -298,8 +301,133 @@ try {
     }
   });
 
+  await runner.check('updates: a download may be slow but not silent, and what stops it is said in plain words', async () => {
+    const bytes = Buffer.from('ALEXANDRIA-'.repeat(20));
+    const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+    let asked = 0;
+    const server = http.createServer(async (req, res) => {
+      asked++;
+      res.writeHead(200, { 'Content-Length': String(bytes.length) });
+      const part = bytes.length / 4;
+      for (let i = 0; i < 4; i++) {
+        res.write(bytes.subarray(i * part, (i + 1) * part));
+        if (req.url.startsWith('/silent')) return;
+        if (req.url.startsWith('/cut') && i === 1) { res.destroy(); return; }
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      res.end();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const take = (kind, base = origin) => downloadAndVerifyUpdate({
+      assetUrl: `${base}/${kind}`, assetName: 'Alexandria-Setup-0.2.0-x64.exe', expectedSha256: sha, feedUrl: base, destDir: path.join(tempRoot, `updates-${kind}`), stallMs: 1200,
+    });
+    try {
+      const [slow, silent, cut, nobody] = await Promise.allSettled([take('slow'), take('silent'), take('cut'), take('nobody', 'http://127.0.0.1:9')]);
+      assert.equal(slow.status, 'fulfilled', `longer than the wait for a silent one: ${slow.reason}`);
+      assert.equal(silent.reason?.message, 'The download stopped. Check your internet connection and try again.');
+      assert.equal(cut.reason?.message, silent.reason.message);
+      assert.match(nobody.reason?.message, /^The new version could not be reached\. Check your internet connection/);
+      for (const kind of ['silent', 'cut', 'nobody']) assert.deepEqual(await fsp.readdir(path.join(tempRoot, `updates-${kind}`)), [], kind);
+
+      const before = asked;
+      assert.equal((await take('slow')).sha256, sha);
+      assert.equal(asked, before, 'what is there already is not downloaded again');
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  await runner.check('updates: one version is known to Settings and to the menu, is opened only when asked, and only if it is still the same file', async () => {
+    const dir = path.join(tempRoot, 'updates-one');
+    const name = (v) => `Alexandria-Setup-${v}-x64.exe`;
+    const bytes = Buffer.from('NEW-VERSION');
+    const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+    let newest = '0.3.0';
+    let go = null;
+    const server = http.createServer(async (req, res) => {
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      if (req.url === '/latest.json') {
+        if (!newest) { res.writeHead(500); res.end(); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ tag_name: newest, sha256: sha, assets: [{ name: name(newest), browser_download_url: `${origin}/file`, size: bytes.length }] }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Length': String(bytes.length) });
+      res.write(bytes.subarray(0, 4));
+      await new Promise((r) => { go = r; });
+      res.end(bytes.subarray(4));
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const opened = [];
+    const phases = [];
+    const updater = createUpdater({
+      version: '0.1.0',
+      dir,
+      configure: () => ({ env: { ALEXANDRIA_UPDATE_URL: `http://127.0.0.1:${server.address().port}/latest.json` }, platform: 'win32', arch: 'x64', isPortable: false }),
+      openPath: async (f) => { opened.push(path.basename(f)); return ''; },
+      showItem: () => {},
+      onState: (s) => { if (phases.at(-1) !== s.phase) phases.push(s.phase); },
+    });
+    const started = async () => { for (let i = 0; i < 400 && !go; i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(go, 'the download has begun'); };
+    try {
+      await fsp.mkdir(dir, { recursive: true });
+      await fsp.writeFile(path.join(dir, name('0.2.0')), 'an older one');
+      assert.equal(updater.state().phase, 'idle');
+      await updater.check();
+      assert.deepEqual([updater.state().phase, updater.state().version, updater.state().canTake, updater.state().size], ['available', '0.3.0', true, bytes.length]);
+
+      const taking = updater.take();
+      await started();
+      newest = '';
+      assert.equal((await updater.check()).status, 'downloading', 'a check in the middle of it asks nothing');
+      assert.deepEqual([updater.state().phase, updater.state().version], ['downloading', '0.3.0']);
+      const twice = updater.take();
+      go();
+      assert.equal((await taking).ok, true);
+      assert.equal(await twice, await taking, 'asked twice, downloaded once');
+      assert.deepEqual([updater.state().phase, updater.state().version], ['ready', '0.3.0']);
+      assert.deepEqual(phases, ['checking', 'available', 'downloading', 'ready']);
+      assert.deepEqual(opened, [], 'nothing opens by itself');
+      assert.deepEqual(await fsp.readdir(dir), [name('0.3.0')], 'the older installer is gone');
+
+      await updater.check(); // no connection now
+      assert.equal(updater.state().phase, 'ready', 'and what you have is still yours to open');
+      assert.match(updater.state().message, /Could not check/);
+      assert.equal((await updater.open()).ok, true);
+      assert.deepEqual(opened, [name('0.3.0')]);
+
+      await fsp.appendFile(path.join(dir, name('0.3.0')), 'x');
+      assert.equal((await updater.open()).ok, false);
+      assert.equal(opened.length, 1, 'a changed file is not opened');
+      assert.deepEqual([updater.state().phase, updater.state().message], ['available', 'The installer is no longer as it was downloaded. Take it again.']);
+      go = null;
+      const again = updater.take();
+      await started();
+      go();
+      assert.equal((await again).ok, true);
+      assert.deepEqual(await fsp.readFile(path.join(dir, name('0.3.0'))), bytes);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  await runner.check('updates: installers you no longer need are taken away, and nothing else', async () => {
+    const dir = path.join(tempRoot, 'updates-tidy');
+    await fsp.mkdir(dir);
+    const old = ['Alexandria-Setup-0.1.0-x64.exe', 'Alexandria-0.2.0-arm64.dmg', '.Alexandria-Setup-0.2.0-x64.exe.1.1.part'];
+    const stay = ['.Alexandria-Setup-0.3.0-x64.exe.2.2.part', 'Alexandria-Portable-0.1.0-x64.exe', 'Alexandria-Setup-0.3.0-x64.exe', 'my notes 0.1.0.exe'];
+    for (const f of [...old, ...stay]) await fsp.writeFile(path.join(dir, f), '');
+    await fsp.utimes(path.join(dir, old[2]), new Date(0), new Date(0));
+    assert.deepEqual((await tidyUpdates(dir, { upTo: '0.2.0' })).sort(), [...old].sort());
+    assert.deepEqual((await fsp.readdir(dir)).sort(), [...stay].sort());
+    assert.deepEqual(await tidyUpdates(path.join(tempRoot, 'no-such-folder'), { upTo: '0.2.0' }), []);
+  });
+
   if (hasElectronBinary()) {
-    await runner.check('updates live: Settings -> About never checks on its own, then checks and verifies SHA-256 on click', async () => {
+    await runner.check('updates live: Settings -> About never checks on its own, goes on when you leave, and opens the installer only when asked', async () => {
       const archiveDir = path.join(tempRoot, 'live-upd-arch');
       const udDir = path.join(tempRoot, 'live-upd-ud');
       await ensureArchiveLayout(archiveDir);
@@ -311,6 +439,8 @@ try {
         : 'Alexandria-Setup-0.9.0-x64.exe';
 
       let feedHits = 0;
+      let arrive = null;
+      const arrived = new Promise((r) => { arrive = r; });
       const server = http.createServer((req, res) => {
         const origin = `http://127.0.0.1:${server.address().port}`;
         if (req.url === '/latest.json') {
@@ -333,7 +463,8 @@ try {
         }
         if (req.url === `/${assetName}`) {
           res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(payload.length) });
-          res.end(payload);
+          res.write(payload.subarray(0, 9));
+          void arrived.then(() => res.end(payload.subarray(9)));
           return;
         }
         res.writeHead(404);
@@ -373,23 +504,35 @@ try {
         assert.equal((await checkBtn.textContent()).trim(), 'Check for a new version');
         assert.equal(feedHits, 0, 'Alexandria must never contact the update feed before the person clicks');
 
-        // Press Check for a new version -> offers Take 0.9.0.
-        await checkBtn.click();
+        const says = (label) => page.waitForFunction((t) => document.querySelector('.set-about button.word')?.textContent.trim() === t, label, { timeout: 20000, polling: 25 });
+        const onButton = () => page.evaluate(() => document.activeElement === document.querySelector('.set-about button.word'));
+
+        // By keyboard: Check for a new version -> offers Take 0.9.0.
+        await checkBtn.focus();
+        await page.keyboard.press('Enter');
         await page.waitForFunction(
           () => document.querySelector('.set-about button.word')?.textContent.trim() === 'Take 0.9.0',
           null,
           { timeout: 20000, polling: 25 }
         );
         assert.equal(feedHits, 1);
+        const expectOpened = async () => { for (let i = 0; i < 400 && !await appInst.evaluate(() => globalThis.__openedUpdatePaths.length); i++) await new Promise((r) => setTimeout(r, 25)); };
 
-        // Press Take 0.9.0 -> downloads, verifies SHA-256, and opens verified file.
+        // Take 0.9.0 -> it downloads; leaving Settings and coming back finds it still coming.
+        assert.equal(await onButton(), true, 'the keyboard is still on the button');
+        await page.keyboard.press('Enter');
+        await says('Downloading 0.9.0…');
+        assert.equal(await onButton(), true, 'and while it downloads');
+        await page.evaluate(() => { window.location.hash = '#library'; });
+        await page.waitForSelector('.set-about', { state: 'detached' });
+        await page.evaluate(() => { window.location.hash = '#settings/about'; });
+        await says('Downloading 0.9.0…');
+        arrive();
+        await says('Open installer');
+        assert.deepEqual(await appInst.evaluate(() => globalThis.__openedUpdatePaths), [], 'nothing opens by itself');
+
         await checkBtn.click();
-        await page.waitForFunction(
-          () => document.querySelector('.set-about [role="status"]')?.textContent.includes('Verified (SHA-256'),
-          null,
-          { timeout: 20000, polling: 25 }
-        );
-
+        await expectOpened();
         const opened = await appInst.evaluate(() => globalThis.__openedUpdatePaths);
         assert.equal(opened.length, 1);
         assert.equal(path.basename(opened[0]), assetName);
