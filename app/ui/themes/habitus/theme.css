@@ -111,7 +111,7 @@ html[data-theme=habitus][data-light=night] {
 }
 
 html[data-theme=habitus] ::selection {
-  background: var(--hb-carmine-wash);
+  background: color-mix(in srgb, var(--hb-carmine-wash) 85%, transparent);
   color: inherit;
 }
 
