@@ -302,7 +302,9 @@ try {
     // Neither a title nor long quotations turn an English book round.
     const about = await write('البيان: A Study', [['The translator', EN]], { language: 'en' }), quoting = await write('Between two houses', [['The translator', `${EN}\n\n${AR.replaceAll('*', '')}\n\n`.repeat(6)]], { language: 'en' });
     const opening = await write('Twenty houses', Array.from({ length: 20 }, (_, k) => ['House ' + k, `> ${k % 2 ? AR : HE} ${JA}\n\n${(EN + ' ').repeat(30)}`]), { language: 'en' });
-    for (const x of [about, quoting, opening]) { assert.match(x.get('OEBPS/content.opf'), /<dc:language>en<[\s\S]*<spine>/); assert.match(x.get('OEBPS/ch001.xhtml'), /<html[^>]* lang="en">/); }
+    const sung = await write('In the beginning', [['One', 'וְהָאָ֗רֶץ הָיְתָ֥ה תֹ֙הוּ֙ וָבֹ֔הוּ וְחֹ֖שֶׁךְ עַל־פְּנֵ֣י תְה֑וֹם\n\nAnd the earth was without form, and void; and darkness was upon the deep.']], { language: 'en' });
+    for (const x of [about, quoting, opening, sung]) { assert.match(x.get('OEBPS/content.opf'), /<dc:language>en<[\s\S]*<spine>/); assert.match(x.get('OEBPS/ch001.xhtml'), /<html[^>]* lang="en">/); }
+    const code = await write('本', [['一', `${JA}\n\n\`\`\`js\n${'const reader = await openTheBook();\n'.repeat(20)}\`\`\`\n\n[橋](https://example.org/${'bridge/'.repeat(20)})`]]); assert.match(code.get('OEBPS/content.opf'), /<dc:language>ja</, 'code and addresses are not counted');
     const parted = await write('كتاب', [['المترجم', AR]], { parts: [{ n: 1, title: 'بين بيتين' }], chapters: [{ n: 1, title: 'المترجم', part: 1, file: '01-c.md', status: 'drafting' }] });
     assert.match(parted.get('OEBPS/nav.xhtml'), /<li><a href="[^"]*">Part 1: بين بيتين/, 'a part in the contents runs as its own name');
     assert.match(en.get('OEBPS/ch002.xhtml'), /<p class="first-para" lang="ja" xml:lang="ja">私は/);

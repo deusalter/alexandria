@@ -93,12 +93,14 @@ const LATIN = /\p{Script=Latin}+/gu, SCRIPTS = [
   [/\p{Script=Arabic}+/gu], [/\p{Script=Hebrew}+/gu], [/\p{Script=Greek}+/gu], [/\p{Script=Cyrillic}+/gu], [/\p{Script=Devanagari}+/gu], [/\p{Script=Thai}+/gu],
   [/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu, 2], [/\p{Script=Thaana}+/gu, 1, 'dv'], [/\p{Script=Syriac}+/gu, 1, 'syr'],
 ];
+// Code, tags, and where a link leads.
+const NOT_WORDS = /^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\2[`~]*[ \t]*$|(?![\s\S]))|`[^`\n]*`|<\/?[a-z][^<>\n]*>|(?<=\])\([^()\s]*(?:\s[^()\n]*)?\)|(?:https?:\/\/|www\.)[^\s<>)\]]+/gim;
 /** The language and direction of the whole book: what it is said to be in, unless most of its letters are of another script.
-    All of it is counted, so that neither its title nor what its chapters open with nor long quotations decide it. A
+    All its words are counted, letters without their signs, so that neither its title nor what its chapters open with nor long quotations decide it. A
     character of the East says more than a letter, and counts for two. */
 export function bookWay(ms) {
-  const said = normalizeBcp47(ms.language), all = [ms.title, ...(ms.chapters || []).map((c) => c.rawText)].map((x) => String(x || ''));
-  const count = (re, weight = 1) => { let n = 0; for (const t of all) for (const m of t.match(re) || []) n += m.length; return n * weight; };
+  const said = normalizeBcp47(ms.language), all = [ms.title, ...(ms.chapters || []).map((c) => c.rawText)].map((x) => String(x || '').replace(NOT_WORDS, ' ')), letters = all.map((t) => t.replace(/\p{M}+/gu, ''));
+  const count = (re, weight = 1) => { let n = 0; for (const t of letters) for (const m of t.match(re) || []) n += m.length; return n * weight; };
   const latin = count(LATIN); let most = [latin, null], leftward = 0;
   for (const [re, weight, lang] of SCRIPTS) {
     const n = count(re, weight), left = /Arabic|Hebrew|Thaana|Syriac/.test(re.source); if (left) leftward += n;
