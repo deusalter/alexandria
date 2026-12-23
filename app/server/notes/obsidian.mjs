@@ -43,6 +43,7 @@ import {
   validateFolderChoices,
   walkVaultReadOnly,
   readManifest,
+  recordImportedFile,
   writeManifest,
   appendManifestJournal,
   clearManifestJournal,
@@ -853,7 +854,7 @@ export async function importObsidianVault(
     });
 
     const journalFile = async (relPath, entry) => {
-      vaultEntry.files[relPath] = entry;
+      recordImportedFile(vaultEntry, relPath, entry);
       await appendManifestJournal(archiveDir, {
         type: 'file',
         vaultKey,
