@@ -17,6 +17,8 @@ const inFlight = new Set();         // keys currently being sent, so a closing t
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
 let seqFloor = typeof META.seq === 'number' && Number.isSafeInteger(META.seq) && META.seq > 0 ? META.seq : 0;
 let sending = Promise.resolve();    // one after the other, so that an older value never arrives last
+const edits = Object.create(null);  // changes made here that the server has not confirmed it saved
+const restored = new Set();         // keys brought back from the browser's copy, not yet on the server
 
 function readPending() {
   try {
@@ -80,6 +82,7 @@ async function send(key, opts) {
   inFlight.add(key);
   try {
     await api('PUT', '/api/state', payload, reqOpts);
+    restored.delete(key);
     if (seq) clearPending(key, seq);
   } catch (err) {
     if (err && (err.status === 400 || err.status === 413)) {
@@ -115,11 +118,23 @@ if (!FRESH) {
       else delete memory[k];
       keySeq[k] = entry.s;
       unsent.add(k);
+      restored.add(k);
       replay.push(k);
     }
   }
   if (changed) writePending(pending);
   for (const k of replay) sending = sending.then(() => send(k)).catch(() => {});
+}
+
+// A new value, remembered here and kept in the browser until the server has it.
+function hold(key, value) {
+  const seq = nextSeq();
+  if (value === undefined) delete memory[key];
+  else memory[key] = value;
+  keySeq[key] = seq;
+  savePending(key, value, seq);
+  unsent.add(key);
+  clearTimeout(timers[key]);
 }
 
 export const store = {
@@ -130,24 +145,36 @@ export const store = {
   hasPlace(textId) { return Object.entries(memory).some(([k, v]) => k.startsWith('place.') && v && v.textId === textId); },
   set(key, value, { immediate = false } = {}) {
     if (FORBIDDEN.has(key)) return;
-    const seq = nextSeq();
-    if (value === undefined) delete memory[key];
-    else memory[key] = value;
-    keySeq[key] = seq;
-    savePending(key, value, seq);
-    unsent.add(key);
-    clearTimeout(timers[key]);
+    hold(key, value);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
       return;
     }
     timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
   },
+  /** Changes a value that another window may have changed too: change(old) makes only your own change
+      (and may be run twice), here at once and then on what the archive has now. Resolves when that is done. */
+  change(key, change) {
+    if (FORBIDDEN.has(key)) return Promise.resolve();
+    (edits[key] ||= []).push(change);
+    hold(key, change(memory[key])); // at once: for the screen, and for a window that closes now
+    return (sending = sending.then(async () => {
+      const mine = edits[key];
+      if (!mine?.length) return;
+      // A value brought back after a reload holds changes the server never had: yours go on top of that.
+      const there = restored.has(key) ? null : await api('GET', '/api/state').then(r => r.state, () => null), count = mine.length;
+      hold(key, there ? mine.reduce((value, f) => f(value), there[key]) : memory[key]);
+      await send(key);
+      mine.splice(0, count); // only now: a save that failed is laid on again with your next change
+    }).catch(() => {}));
+  },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     memory = {};
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
+    for (const k of Object.keys(edits)) delete edits[k];
+    restored.clear();
     for (const k of Object.keys(keySeq)) delete keySeq[k];
   },
 };

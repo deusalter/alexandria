@@ -178,6 +178,7 @@ html[data-theme=legenda] ::selection {
   background: color-mix(in srgb, var(--lg-yolk) 48%, transparent);
   color: inherit;
 }
+html[data-theme=legenda][data-light=night] ::selection { background: color-mix(in srgb, var(--lg-yolk) 14%, transparent); }
 html[data-theme=legenda] .k {
   font-size: max(10px, .92em);
 }

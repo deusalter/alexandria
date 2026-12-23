@@ -244,7 +244,7 @@ html[data-theme=engine] .shelf {
 }
 
 /* Shelf slot: books in outline on a graduated arc */
-html[data-theme=engine] .page.library .shelf.stand { padding: 0 calc(var(--edge) + 14 * var(--u)); }
+html[data-theme=engine] .page.library .shelf.stand { --side: calc(var(--edge) + 14 * var(--u)); }
 html[data-theme=engine] .st-book { box-sizing: border-box; --wash: color-mix(in oklab, var(--cloth, var(--leaf)) 20%, var(--leaf)); border: 1px solid var(--ink); background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 13%, transparent) 0 .7px, transparent .7px 3px), var(--wash); color: var(--ink); backface-visibility: hidden; transition: translate var(--m-2); }
 html[data-theme=engine] .stand.live .st-stage > .st-book { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2); }
 html[data-theme=engine] .st-book::before, html[data-theme=engine] .st-book::after { content: ""; position: absolute; left: 0; right: 0; height: calc(3 * var(--u)); border: solid var(--ink); border-width: .7px 0; opacity: .55; } html[data-theme=engine] .st-book::before { top: calc(3 * var(--u)); } html[data-theme=engine] .st-book::after { bottom: calc(3 * var(--u)); }

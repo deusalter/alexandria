@@ -13,6 +13,9 @@ export function directionOf(text, was = null) {
   return tag ? way(tag) : was;
 }
 
+/** Whether these lines run both ways. A line you began with a single Enter is one of its own, and runs the way of its first letter. */
+export const bothWays = (text) => text.includes('\n') && new Set(text.split('\n').map((l) => directionOf(l)).filter(Boolean)).size > 1;
+
 /** What was drawn, in its order: one that has no letters of its own (el.runs is empty) runs as the one before it. Code
     runs from the left and tells the others nothing. */
 export function direct(els) {
