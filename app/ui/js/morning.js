@@ -243,16 +243,17 @@ function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, p
   const things = own.filter(t => t.kind !== 'shelf' && !(t.kind === 'found' && id) && !(t.kind === 'question' && q)), about = q && (A.get(q.about) || {}), w = q && workOf(q.about);
   if (id) things.push(found(id, shown));
   if (s) things.push(Object.assign(open('shelf', workOf(s.ref), chapterOf(s.ref), { block: s.ref, quote: s.quote }), { href: hrefFor(s.ref) }));
-  if (q) things.push({ kind: 'question', agent: by, words: q.text, href: hrefFor(q.about), part: w.short || w.title || about.title || date(about.date) || '' });
+  if (q) things.push({ kind: 'question', agent: by, about: q.about, words: q.text, href: hrefFor(q.about), part: w.short || w.title || about.title || date(about.date) || '' });
   const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && t.kind === (k === 'passage' ? 'shelf' : k))).filter(Boolean).slice(0, 4);
   return stand.length ? { page: { lead: stand[0].kind, side: side ? side[0] : page.side, ...(id ? { found: id } : {}) }, things: stand } : null;
 }
-/** What stands on the page now, for an agent that is asked to change it. */
+/** What stands on the page now, for an agent that is asked to change it: which things, and only of an agent's own what and which. Not a
+    word of yours or of a book is in it: what an agent may read of them, the server gives it (server/morning.mjs). */
 export let standing = null;
 /** Today's page with every word on it. by: how an agent composed it, if one did. */
 export async function today(now = new Date(), by = null) {
   const made = plan(now, by);
   if (made) await Promise.all(made.things.map(t => t.load && t.load()));
-  standing = made && { day: made.page.day, lead: made.page.lead, side: made.page.side, things: made.things.map(t => ({ kind: t.kind === 'shelf' ? 'passage' : t.kind, ...(t.id ? { id: t.id } : {}), of: t.name || '', words: String(t.words || t.thought || '').slice(0, 200) })) };
+  standing = made && { side: made.page.side, things: made.things.map(t => ({ kind: t.kind === 'shelf' ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
   return made && { ...made.page, things: made.things };
 }

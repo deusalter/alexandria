@@ -275,8 +275,8 @@ function send(o, words) {
   o.view.draw({ agent, notice: '' });
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
-    closeAsk();
-    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId });
+    closeAsk(); draft = ''; // it has been sent
+    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => { draft = draft || words.trim(); } });
   } else ask(o, { agent, prompt: say });
   return true;
 }

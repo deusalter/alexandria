@@ -924,7 +924,9 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   const place = typeof payload.place === 'string' && payload.place.trim() ? payload.place.trim() : 'reader';
   const graph = typeof payload.graph === 'string' && payload.graph.trim() ? payload.graph.trim().toLowerCase() : null;
-  const state = payload.state && typeof payload.state === 'object' && !Array.isArray(payload.state) ? payload.state : null;
+  // What stands on the morning page goes through the brief (morning.mjs), which knows what is kept from agents, and never into the prompt as it came.
+  const given = payload.state && typeof payload.state === 'object' && !Array.isArray(payload.state) ? payload.state : null, { morningPage = null, ...told } = given || {};
+  const state = given && told;
 
   const injectedRunner = typeof opts?.runner === 'function' ? opts.runner : customAgentRunner;
   let agentBin = null;
@@ -987,7 +989,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     }
   }
 
-  const morning = place === 'morning' && cleanState?.supportedVerbs?.includes('morning.compose') ? await morningBrief(resolvedArchiveDir) : null;
+  const morning = place === 'morning' && cleanState?.supportedVerbs?.includes('morning.compose') ? await morningBrief(resolvedArchiveDir, { standing: morningPage }) : null;
 
   const useMcpForArrange = opts?.useMcp !== undefined ? Boolean(opts.useMcp) : !injectedRunner;
 

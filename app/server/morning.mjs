@@ -54,7 +54,8 @@ const stands = (state) => JSON.stringify([state['last.studio'] ?? null, state['l
 
 /** Everything the page can be made of, as { kind, ref, title, text }: nothing you keep from agents is in it. */
 async function gather(archiveDir, archive, state, day) {
-  const privacy = await buildPrivacyChecker(archiveDir, archive), open = (ref) => !!ref && !privacy.isExcluded({ ref });
+  const privacy = await buildPrivacyChecker(archiveDir, archive), all = await loadAllDiscoveries(archiveDir);
+  const open = (ref) => { const d = ref && all.find((x) => x.id === ref); return d ? (d.nodes || []).every((n) => open(n.ref)) : !!ref && !privacy.isExcluded({ ref }); };
   const items = [], kinds = [];
   const [msId, nn] = String(state['last.studio'] || '').split('/'), ms = (archive.manuscripts || []).find((m) => m.id === msId);
   if (ms) {
@@ -74,14 +75,14 @@ async function gather(archiveDir, archive, state, day) {
     const blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.findIndex((b) => b.id === place?.block));
     if (open(text.id) && open(work.id)) items.push({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, text: blocks.slice(Math.max(0, i - 4), i + 1).map((b) => `[${b.id}] ${b === blocks[i] ? round(b.text, place?.at || 0, 900) : cut(b.text, 700)}`).join('\n'), what: `The page they stopped reading at, in [${blocks[i]?.id}]` });
   }
-  const finds = (await loadAllDiscoveries(archiveDir)).filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
+  const finds = all.filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
   if (finds.length) kinds.push('found');
-  for (const d of finds.filter((x) => x.nodes.every((n) => open(n.ref))).slice(0, 4)) items.push({ kind: 'found', ref: d.id, title: 'A discovery', text: `${d.thesis || d.title}\n${d.nodes.slice(0, 2).map((n) => `“${n.quote}”`).join('\n')}`, what: 'Found since, by an agent' });
+  for (const d of finds.filter((x) => open(x.id)).slice(0, 4)) items.push({ kind: 'found', ref: d.id, title: 'A discovery', text: `${d.thesis || d.title}\n${d.nodes.slice(0, 2).map((n) => `“${n.quote}”`).join('\n')}`, what: 'Found since, by an agent' });
   // The newest marks, and others that take turns.
   const byBlock = new Map((archive.texts || []).flatMap((t) => (t.blocks || []).map((b) => [b.id, b.text || ''])));
   const marks = (archive.annotations || []).filter((a) => (a.quote || '').split(/\s+/).length > 5 && byBlock.get(a.target)?.includes(a.quote) && open(a.id) && open(a.target)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1));
   const older = marks.slice(6), turn = older.length ? hash(day) % older.length : 0;
-  for (const a of [...marks.slice(0, 6), ...older.slice(turn), ...older.slice(0, turn)].slice(0, 14)) items.push({ kind: 'passage', ref: a.target, title: archive.works.find((w) => w.id === a.workId)?.title || '', text: cut(a.quote, 600) + (a.note ? `\n(They wrote beside it: ${cut(a.note, 300)})` : ''), what: 'Marked by them in a book' });
+  for (const a of [...marks.slice(0, 6), ...older.slice(turn), ...older.slice(0, turn)].slice(0, 14)) items.push({ kind: 'passage', ref: a.target, title: archive.works.find((w) => w.id === a.workId)?.title || '', marked: a.quote, text: cut(a.quote, 600) + (a.note ? `\n(They wrote beside it: ${cut(a.note, 300)})` : ''), what: 'Marked by them in a book' });
   const notes = (archive.memories || []).filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && open(m.id)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1)).slice(0, 5);
   for (const m of notes) items.push({ kind: 'note', ref: m.id, title: `${m.title || ''}, ${m.date}`, text: cut([].concat(m.text || []).join('\n'), 700), what: 'From their own notes' });
   return { items, kinds, open };
@@ -92,7 +93,7 @@ const SAYS = {
   passage: 'passage: a sentence or two they once marked, word for word, with the paragraph it stands in.', question: 'question: one question of your own.',
 };
 /** What can stand on the page, how to choose, and what there is to choose from: the same for a page made while you are away and for one you ask for. */
-function brief({ items, kinds, before, lastLed = null }) {
+function brief({ items, kinds, before, lastLed = null, now = '' }) {
   let tag;
   do tag = `material-${Math.random().toString(36).slice(2, 10)}`; while (items.some((i) => i.text.includes(tag)));
   const can = kinds.filter((k) => k !== 'found' || items.some((i) => i.kind === 'found')), passages = items.some((i) => i.kind === 'passage');
@@ -100,6 +101,7 @@ function brief({ items, kinds, before, lastLed = null }) {
     '--- What can stand on it ---',
     `${[...can, passages ? 'passage' : null, 'question'].filter(Boolean).join(', ')}. One of them leads and gives the page its form, at most three stand under it. What you do not name is left off.`,
     [...can, passages ? 'passage' : null, 'question'].filter(Boolean).map((k) => SAYS[k]).join(' '),
+    now ? `\n--- What stands on it now ---\n${now}` : null,
     '',
     '--- How to choose ---',
     '- Lead with what is most alive in what follows, and let the rest answer it. Three things that belong together are better than four that do not.',
@@ -128,6 +130,8 @@ function promptFor({ day, wrong, ...what }) {
   ].filter((x) => x !== null).join('\n');
 }
 
+/** Whether these words stand in what was marked, and neither begin nor end inside a word. */
+const whole = (marked, words) => { const at = words ? marked.indexOf(words) : -1; return at >= 0 && !/[\p{L}\p{N}]{2}/u.test(marked.slice(Math.max(0, at - 1), at + 1)) && !/[\p{L}\p{N}]{2}/u.test(marked.slice(at + words.length - 1, at + words.length + 1)); };
 /** The reply as a directive the page can carry out, or why not. */
 async function check(raw, { agent, day, archive, items, kinds, before, lastLed }) {
   const got = extractJsonObjectWithPredicate(raw, (o) => typeof o.lead === 'string');
@@ -142,6 +146,7 @@ async function check(raw, { agent, day, archive, items, kinds, before, lastLed }
   const gone = [...shown].find((k) => k !== 'passage' && k !== 'question' && !kinds.includes(k));
   if (gone) return { wrong: `there is no “${gone}” today.` };
   if (shown.has('passage') && !items.some((i) => i.kind === 'passage' && i.ref === passage?.ref)) return { wrong: 'the passage is not one of those they marked.' };
+  if (shown.has('passage') && !items.some((i) => i.kind === 'passage' && i.ref === passage.ref && whole(i.marked, String(passage.quote || '').trim()))) return { wrong: 'the passage is not an exact substring of what they marked there, from word to word.' };
   if (lead === lastLed && kinds.length) return { wrong: `“${lead}” led the last page. Let something else lead.` };
   const params = { day, lead, ...(['left', 'right'].includes(side) ? { side } : {}), order: [...shown].slice(1, 4), ...(shown.has('found') ? { found } : {}), ...(shown.has('passage') ? { passage: { ref: passage.ref, quote: passage.quote } } : {}), question: { text: question.text.trim(), about: question.about } };
   if (!shown.has('question')) params.order = [...params.order.slice(0, 2), 'question'];
@@ -162,17 +167,26 @@ export async function morningDue(archiveDir, { now = Date.now(), date } = {}) {
 /** What stood on the pages before: the questions asked and the passages chosen, so that none comes twice. */
 const stood = async (archiveDir, day, open) => (await earlier(archiveDir, day)).map((p) => p.do[0].params).flatMap((p) => [open(p.question?.about) && p.question.text, open(p.passage?.ref) && `${p.passage.ref} “${cut(p.passage.quote, 80)}”`]).filter(Boolean);
 
+/** What stands on the page, as the page itself tells it: the kinds of things. Which one, and an agent's own question, only where they are about something in the brief,
+    so nothing kept from agents is told here either. Whatever else is sent along is left out. */
+function standsNow(standing, items) {
+  const known = (ref) => typeof ref === 'string' && !!ref && items.some((i) => i.ref === ref || i.text.includes(`[${ref}]`));
+  const things = (Array.isArray(standing?.things) ? standing.things : []).filter((t) => t && Object.hasOwn(SAYS, t.kind)).slice(0, 4);
+  return things.map(({ kind, ref, words }, i) => `${i ? 'under it' : 'leads'}: ${kind}${known(ref) && ['found', 'question'].includes(kind) ? ` [${ref}]${kind === 'question' && typeof words === 'string' ? `, asked by an agent: “${words.slice(0, 200)}”` : ''}` : ''}`).join('\n');
+}
+
 /** For an agent that is asked for a page (server/arrange.mjs): the same brief, so that it need not go and look, and what is in it for the record of what was sent. */
-export async function morningBrief(archiveDir, now = Date.now()) {
+export async function morningBrief(archiveDir, { now = Date.now(), standing = null } = {}) {
   const day = dayOf(now), { items, kinds, open } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day);
   if (!items.length) return null;
-  return { text: `${brief({ items, kinds, before: await stood(archiveDir, day, open) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, items: items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text })) };
+  const has = standsNow(standing, items);
+  return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, open) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text }))] };
 }
 
 /** Makes the page for a day and keeps it. Every call counts towards the daily limit; a reply that cannot be used is asked for once more. */
 export async function composeMorning(archiveDir, { day, agent = 'claude', date, now = Date.now(), runner = null, signal = null, shouldContinue = null } = {}) {
   const state = await theState(archiveDir), archive = await loadArchive(archiveDir), { items, kinds, open } = await gather(archiveDir, archive, state, day);
-  if (!items.length) return { status: 'none', reason: 'There is nothing an agent may see.' };
+  if (!items.length) return { status: 'empty', reason: 'There is nothing an agent may see.' };
   const before = await stood(archiveDir, day, open);
   const shown = state.morning?.page, led = shown && shown.day < day ? (shown.theirs || shown).lead : null, lastLed = led === 'shelf' ? 'passage' : led;
   let wrong = null;

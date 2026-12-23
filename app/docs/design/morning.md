@@ -46,7 +46,7 @@ An agent chooses the same things that the app chooses by rule: what leads, the s
 
 It is made while you are away, only where *A few a day* is chosen for unasked looking, within the same limit. Nothing waits for it: if it is not there, the app's own page is. On a day with nothing new, when the app alone would open where you stopped, an agent's page still opens.
 
-You can also ask for a page, on the page itself: "lead with the lake". The agent gets the same brief at once, so that it need not go through your archive first, and the last page made for the day is the one that is signed. Nobody watches it being made: the page you have stands, and the other takes its place when it comes. If you have gone on by then you are not called back, and it stands there when you return. If none comes, nothing changes.
+You can also ask for a page, on the page itself: "lead with the lake". The agent gets the same brief at once, so that it need not go through your archive first, and the last page made for the day is the one that is signed. Of the page that stands it is told which things are on it, not the words; what you keep from agents is in neither. Nobody watches it being made: the page you have stands, and the other takes its place when it comes. If you have gone on by then you are not called back, and it stands there when you return. A change of light or theme is made wherever you are; anything else that was asked for is let be. If none comes, nothing changes. A question typed there is answered in words, like anywhere else.
 
 An agent's straight quotes are drawn as a book sets them. What is stored stays as the agent wrote it.
 

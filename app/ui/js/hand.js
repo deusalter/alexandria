@@ -18,7 +18,7 @@ import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import { lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
+import { followsComputer, lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
 
 const AGENT_ALIAS = { 'claude-code': 'claude', claude: 'claude', codex: 'codex', antigravity: 'antigravity' };
 
@@ -840,7 +840,7 @@ hand.start = function () {
     if (hasActive) {
       const b = saved.base;
       hand.base = b && themes[b.theme]
-        ? { theme: b.theme, light: themes[b.theme].conditions.includes(b.light) ? b.light : themes[b.theme].conditions[0] }
+        ? { theme: b.theme, light: followsComputer() ? lightFor(b.theme) : themes[b.theme].conditions.includes(b.light) ? b.light : themes[b.theme].conditions[0] }
         : { theme: state.theme, light: state.light };
       apply(derive(), { noRender: true });
     } else {
