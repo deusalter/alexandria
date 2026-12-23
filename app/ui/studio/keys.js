@@ -13,7 +13,7 @@ function around(st, pos) {
 }
 const start = (x) => x.line.from + (x.e?.len || 0);
 
-function enter({ state: st, dispatch }) {
+export function enter({ state: st, dispatch }) {
   const r = st.selection.main, { here, lead } = around(st, r.from);
   if (here.e) { const s = section(st, indexAt(st, r.from)); const l = st.field(places)[s.i + 1]; dispatch(st.update(caret(s.kind === 'chapter' ? s.body : l ? l.pos + l.len : s.head))); return true; }
   if (r.empty && here.kind === 'q' && !here.line.text.slice(lead).trim()) { dispatch(st.update({ changes: { from: here.line.from, to: here.line.to }, userEvent: 'delete', scrollIntoView: true })); return true; }
