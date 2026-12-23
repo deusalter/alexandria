@@ -10,6 +10,7 @@ import {
   restoreVersion,
   saveDraft,
   saveUndo,
+  writingDays,
 } from '../manuscripts/index.mjs';
 
 async function readOptionalJsonBody(req, readRawBody, maxBytes = MAX_JSON_BYTES) {
@@ -81,6 +82,15 @@ export const routes = [
         }
         throw err;
       }
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/manuscripts/:id/days',
+    paramLabels: { id: 'manuscript id' },
+    async handler(_req, res, { archiveDir, params, query, sendJson }) {
+      const draft = await getDraft(archiveDir, params.id);
+      sendJson(res, 200, await writingDays(archiveDir, params.id, draft, { from: query.get('from'), to: query.get('to') }));
     },
   },
   {

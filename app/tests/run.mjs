@@ -23,7 +23,7 @@ import {
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(DIR, '..');
 // Helpers, a capture tool, and the one suite that spends real agent calls.
-const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ui-capture.mjs', 'ui-summon-live.mjs']);
+const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ear.mjs', 'ui-capture.mjs', 'ui-summon-live.mjs']);
 let listOnly = false;
 let repeat = 1;
 let reportPath = '';

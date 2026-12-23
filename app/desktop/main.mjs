@@ -42,6 +42,7 @@ import { getSecureWebPreferences, hardenSession, hardenWebContents } from './sec
 import { applySpellcheckSettings } from './spelling.mjs';
 import { checkForUpdates, downloadAndVerifyUpdate } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
+import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2402,6 +2403,9 @@ function registerInProcessPdfPrinter() {
         applyAndRefreshSpellcheck();
         rebuildMenu();
       }
+
+      // The person's own agents start Alexandria through a small file; after an update it points here.
+      if (!smokeTest) void refreshStableMcpLauncher({ packaged: app.isPackaged }).catch(() => {});
 
       if (!smokeTest) {
         applyQuickNoteShortcutConfig(desktopConfig ? desktopConfig.quickNote : null);
