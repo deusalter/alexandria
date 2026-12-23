@@ -153,6 +153,9 @@ try {
     await page.route(/js\/mind\/movein\.js/, route => (down ? route.abort() : route.continue()));
     await page.evaluate(() => window.AX.go('#human-memory'));
     await page.waitForSelector('#main > .err');
+    await page.evaluate(() => { window.blank = 0; const main = document.getElementById('main'); new MutationObserver(() => { if (!main.firstChild) window.blank++; }).observe(main, { childList: true }); });
+    await page.evaluate(() => new Promise(r => setTimeout(r, 4500)));
+    assert.equal(await page.evaluate(() => window.blank), 0, 'what it says stays while it is asked for again');
     down = false;
     await page.waitForSelector('.page.mind');
     await ctx.close();

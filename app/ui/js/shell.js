@@ -88,9 +88,9 @@ function whenHere(main, name, coming, options) {
     console.error(e);
     if (mine !== drawing) return;
     main.replaceChildren(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
-    setTimeout(() => { if (mine === drawing) render(options); }, 2000); // the server may only have been away
+    setTimeout(() => { if (mine === drawing) render({ ...options, retrying: true }); }, 2000); // the server may only have been away; what it says stays meanwhile
   });
-  if (drawn !== name) { leave(main); drawn = null; state.place = { arriving: done }; drawHead(); }
+  if (drawn !== name) { if (!options.retrying) leave(main); drawn = null; state.place = { arriving: done }; drawHead(); }
   return done;
 }
 function render(options = {}) {

@@ -15,7 +15,7 @@ export const places = {
   export: { load: () => import('./export.js'), css: ['press'] },
   'bring-in': { load: () => import('./bring-in.js'), css: ['bringin'] },
   sources: { load: () => import('./sources.js'), css: ['page', 'desk', 'sources'] },
-  questions: { load: () => import('./questions.js'), css: ['questions', 'table'] },
+  questions: { load: () => import('./questions.js'), css: ['page', 'suggesting', 'questions', 'table'] }, // page, suggesting: the Ask strip on the table
   versions: { load: () => import('./versions.js'), css: ['versions'] }, // two versions of one page: no place of its own in the bar
   days: { load: () => import('./days.js'), css: ['versions', 'edge'] }, // one page on an earlier day: no place of its own in the bar
 };
