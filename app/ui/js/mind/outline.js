@@ -34,6 +34,13 @@ export function moveSection(src, i, at) {
     [, two, end] = part(m, z);
   return src.slice(0, a) + two + gap + one + end + src.slice(z);
 }
+/** Whether every heading is still one after a move: where words that stay code or a comment to the end of the note stand, it may not be. */
+const names = src =>
+  sectionsOf(src)
+    .map(x => /^.*/.exec(src.slice(x.from))[0])
+    .sort()
+    .join('\n');
+export const holds = (src, i, at) => names(moveSection(src, i, at)) === names(src);
 
 /* list: the column. sheet: the page you write on. */
 export function outline(list, scroll, sheet) {
@@ -60,8 +67,9 @@ export function outline(list, scroll, sheet) {
     rows = [];
     if (shown.length < 3 || !here) return;
     rows = shown.map(head => {
+      const n = all.indexOf(head);
       const el = h('button', { type: 'button', class: +head.tagName[1] > top ? 'deep' : null, 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' }, head.textContent);
-      return { el, head, i: +head.dataset.i };
+      return { el, head, n };
     });
     box = h('div', { class: 'nc-heads', role: 'group', 'aria-label': 'In this note' }, rows.map(r => r.el));
     box.addEventListener('click', e => {
@@ -74,25 +82,49 @@ export function outline(list, scroll, sheet) {
     mark();
   }
 
+  /* Which block of the note a row names. It is asked for each time: what you write above it moves it on. */
+  const blockOf = row => +row.head.dataset.i;
+  /** The outline as the page is now. */
+  function fresh() {
+    const all = heads();
+    if (all.map(x => x.tagName + x.textContent).join('\n') !== reads) draw();
+    else for (const r of rows) r.head = all[r.n];
+  }
+  /** Ends what you are writing. → the row that was pressed, or stands in its place. */
+  function settled(el) {
+    const k = rows.findIndex(r => r.el === el),
+      name = el.textContent,
+      many = rows.length;
+    if (k < 0) return null;
+    sheet.close();
+    fresh();
+    return near(name, k) || (rows.length === many ? rows[k] : null); // its name is what you were writing
+  }
+  /** The row with this name that is nearest to where one stood. */
+  const near = (name, k) =>
+    rows.filter(r => r.el.textContent === name).reduce((a, b) => (a && Math.abs(rows.indexOf(a) - k) <= Math.abs(rows.indexOf(b) - k) ? a : b), null);
+
   /** The places where the section of a row can land, and the row each is above. */
   const landings = (src, row) => {
     const all = sectionsOf(src);
-    return placesFor(src, row.i)
-      .map(at => ({ at, row: rows.find(r => r.i === all.find(x => x.from === at)?.i) }))
+    return placesFor(src, blockOf(row))
+      .map(at => ({ at, row: rows.find(r => blockOf(r) === all.find(x => x.from === at)?.i) }))
       .filter(p => p.row || p.at === src.length);
   };
   /** Moves the section of a row to a place, and goes along. */
   function move(row, at) {
     const src = sheet.text(),
-      all = sectionsOf(src),
-      me = all.find(x => x.i === row.i),
+      i = blockOf(row);
+    if (!holds(src, i, at)) return;
+    const all = sectionsOf(src),
+      me = all.find(x => x.i === i),
       was = new Map(rows.map(r => [r.el.textContent, r.el.getBoundingClientRect().top])),
-      next = moveSection(src, row.i, at),
+      next = moveSection(src, i, at),
       above = all.filter(x => x.from < at && (x.from < me.from || x.from >= me.to)).length,
       to = sectionsOf(next)[above];
     sheet.fill(next);
     draw();
-    const now = rows.find(r => r.i === to.i);
+    const now = rows.find(r => blockOf(r) === to.i);
     if (!now) return;
     now.el.focus({ preventScroll: true });
     now.el.scrollIntoView({ block: 'nearest' });
@@ -104,41 +136,47 @@ export function outline(list, scroll, sheet) {
       }
   }
   function key(e) {
-    const row = rows.find(r => r.el === e.target);
+    let row = rows.find(r => r.el === e.target);
     if (!row || e.isComposing) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)) {
-      const i = rows.indexOf(row);
+      const i = rows.indexOf(row),
+        name = row.el.textContent;
       e.preventDefault();
       sheet.undo(/y/i.test(e.key) || e.shiftKey);
       draw();
-      rows[Math.min(i, rows.length - 1)]?.el.focus({ preventScroll: true });
+      (near(name, i) || rows[Math.min(i, rows.length - 1)])?.el.focus({ preventScroll: true });
       return;
     }
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !/^Arrow(Up|Down)$/.test(e.key)) return;
     e.preventDefault();
     e.stopPropagation();
+    row = settled(row.el);
+    if (!row) return;
     const src = sheet.text(),
-      me = sectionsOf(src).find(x => x.i === row.i),
+      me = sectionsOf(src).find(x => x.i === blockOf(row)),
       all = landings(src, row).map(p => p.at),
       at = e.key === 'ArrowUp' ? all.findLast(x => x < me.from) : all.find(x => x > me.from);
     if (at != null) move(row, at);
   }
   function drag(e) {
-    const row = rows.find(r => r.el === e.target.closest('button'));
-    if (!row || e.button || e.pointerType === 'touch') return;
+    const el = e.target.closest('button');
+    if (!el || e.button || e.pointerType === 'touch') return;
+    const row = settled(el);
+    if (!row) return;
     const src = sheet.text(),
       all = sectionsOf(src),
-      me = all.find(x => x.i === row.i),
+      me = all.find(x => x.i === blockOf(row)),
       y = e.clientY;
     let places = null,
       land = null,
       line = null;
     const over = f => {
+      if (!(f.buttons & 1)) return stop(); // it was let go where nobody saw it
       if (!places) {
         if (Math.abs(f.clientY - y) < 5) return;
         const last = rows.at(-1).el;
         places = landings(src, row).map(p => ({ at: p.at, y: p.row ? p.row.el.offsetTop : last.offsetTop + last.offsetHeight }));
-        for (const r of rows) r.el.classList.toggle('moving', all.some(x => x.i === r.i && x.from >= me.from && x.from < me.to));
+        for (const r of rows) r.el.classList.toggle('moving', all.some(x => x.i === blockOf(r) && x.from >= me.from && x.from < me.to));
         line = h('i', { class: 'nc-land' + (row.el.classList.contains('deep') ? ' deep' : ''), hidden: true });
         box.append(line);
       }
@@ -156,10 +194,10 @@ export function outline(list, scroll, sheet) {
     };
     const up = () => {
       stop();
-      if (!places) return;
+      if (!places) return void (el.isConnected || see(row.head)); // drawn anew under the press: no click comes
       carried = true;
       setTimeout(() => (carried = false));
-      if (land) move(row, land.at);
+      if (land && sheet.text() === src) move(row, land.at);
     };
     const esc = f => {
       if (f.key !== 'Escape') return;
@@ -173,8 +211,7 @@ export function outline(list, scroll, sheet) {
 
   // A heading you write, change or take out is there when you leave the line.
   const watch = new MutationObserver(() => {
-    if (!body.querySelector(':scope > .md-edit') && heads().map(x => x.tagName + x.textContent).join('\n') !== reads) draw();
-    else for (const r of rows) if (!r.head.isConnected) (r.head = heads().find(x => x.id === r.head.id && x.tagName === r.head.tagName) || r.head), (r.i = +r.head.dataset.i);
+    if (!body.querySelector(':scope > .md-edit')) fresh();
   });
   watch.observe(body, { childList: true });
   scroll.addEventListener('scroll', mark, { passive: true });
