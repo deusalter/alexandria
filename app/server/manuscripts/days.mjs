@@ -64,16 +64,26 @@ async function keep(archiveDir, msId, line) {
 const computer = async (archiveDir) => crypto.createHash('sha256').update((await getMachineHistoryTag(archiveDir)) + '\n' + os.hostname()).digest('hex').slice(0, 8);
 
 // ---- while you write ----
-const MUCH = 20_000, sittings = new Map(), OPEN = 24;     // manuscript folder -> { line, base: Map(n -> text when you sat down), now: Map(n -> text), done, went, counted }: went, the words that went in this sitting; counted, those of them that `done.out` has already
+const MUCH = 20_000, sittings = new Map(), OPEN = 24;     // manuscript folder -> { line, base: Map(n -> text when you sat down), now: Map(n -> text), done, went, counted }: went, the words that went in this sitting; counted, those of them that `done.out` has already; laid, what came in whole { how: runs }, and left, what of it went again
 const keyOf = (archiveDir, msId) => { const dir = manuscriptDir(archiveDir, msId); return process.platform === 'win32' ? dir.toLowerCase() : dir; };
 /** For tests: as after the app was closed. */
 export function forgetSitting(archiveDir, msId) { sittings.delete(keyOf(archiveDir, msId)); }
 
 const plus = (a, b) => { for (const [k, n] of Object.entries(b || {})) if (whole(n)) a[k] = (a[k] || 0) + whole(n); return a; };
 const measured = (s) => tally([...s.base.values()], [...s.now.values()]);
-function settle(s, t = measured(s)) { s.done.written += t.added; s.done.out += t.out; s.counted.add(t.gone); s.base = new Map(s.now); }
+function settle(s, t = measured(s)) { s.done.written += t.added; s.done.out += t.out; s.counted.add(t.gone); s.base = new Map(s.now); s.laid = {}; }
 // Laid under the text of this sitting, so that they are not counted. A few words within a line would not be known again there: they are taken off the count.
-const lay = (s, runs) => { const few = runs.filter((r) => !r.line && r.length < PHRASE), more = runs.filter((r) => !few.includes(r)); s.done.written -= sum(few); if (more.length) s.base.set(Symbol('came'), more.map((r) => r.line ?? r.join(' ')).join('\n')); };
+const lay = (s, runs, how = 'again') => { const few = runs.filter((r) => !r.line && r.length < PHRASE), more = runs.filter((r) => !few.includes(r)); s.done.written -= sum(few); if (more.length) under(s, how, [...(s.laid[how] || []), ...more]); };
+const under = (s, how, runs) => { s.laid[how] = runs; s.base.set(how, runs.map((r) => r.line ?? r.join(' ')).join('\n')); };
+// What came in whole and goes again in the same sitting has not come. -> what else went
+function leave(s, gone) {
+  for (const how of CAME) if (s.laid[how]?.length) {
+    const here = makePool(); here.add(s.laid[how]); const { back, rest } = here.take(gone); if (!back.length) continue; gone = rest;
+    s.done.came[how] = Math.max(0, (s.done.came[how] || 0) - sum(back)); if (!s.done.came[how]) delete s.done.came[how];
+    (s.left[how] ||= makePool()).add(back); const off = makePool(); off.add(back); under(s, how, off.take(s.laid[how]).rest);
+  }
+  return gone;
+}
 // So many of the words of these runs, which are changed: the run that is just as long if there is one, else the longest.
 function pick(runs, n) {
   const out = []; while (n > 0 && runs.length) {
@@ -107,7 +117,7 @@ async function note(archiveDir, msId, key, { changes = [], came = [], restored =
   const day = dayOf(now); let s = sittings.get(key); if (s?.line.day !== day) s = null;       // over midnight: the new day begins with the text as it stands
   if (!s) {
     const all = await readAll(archiveDir, msId), id = day + '-' + await computer(archiveDir), line = all.filter((l) => l.id === id).sort((a, b) => (a.at < b.at ? 1 : -1))[0] || { id, day, ...(all.length ? {} : { before: whole(await stood?.()) }), from: new Date(now).toISOString() };
-    s = { line, base: new Map(), now: new Map(), done: { written: whole(line.written), out: whole(line.out), came: plus({}, line.came), elsewhere: whole(line.elsewhere) }, went: makePool(), counted: makePool() };
+    s = { line, base: new Map(), now: new Map(), done: { written: whole(line.written), out: whole(line.out), came: plus({}, line.came), elsewhere: whole(line.elsewhere) }, went: makePool(), counted: makePool(), laid: {}, left: {} };
   }
   sittings.delete(key); sittings.set(key, s); if (sittings.size > OPEN) sittings.delete(sittings.keys().next().value);
   // The text is not as this sitting left it: what happened between was not typed here.
@@ -116,10 +126,11 @@ async function note(archiveDir, msId, key, { changes = [], came = [], restored =
   for (const c of changes) s.now.set(c.n, c.after);
   const step = tally(changes.map((c) => c.before), changes.map((c) => c.after)), apart = (runs, others) => { const p = makePool(); p.add(others); return p.take(runs).rest; }, come = apart(step.come, step.gone), gone = apart(step.gone, step.come);
   if (restored) came = [{ how: 'restored', words: sum(come), kept: true }];
-  const { back, rest } = s.went.take(come); s.went.add(gone);
+  const known = s.went.take(come), { back } = known; let { rest } = known; s.went.add(leave(s, gone));
   if (came.length) {
     const again = s.counted.take(back).back; s.done.out = Math.max(0, s.done.out - sum(again)); lay(s, again);
-    for (const c of came) { const n = Math.min(c.words, sum(rest)); if (n > (SMALL_IS_YOURS.has(c.how) && !c.kept ? PAGE_WORDS : 0)) { plus(s.done.came, { [c.how]: n }); lay(s, pick(rest, n)); } }
+    for (const how of CAME) if (s.left[how]) { const it = s.left[how].take(rest); rest = it.rest; if (it.back.length) { plus(s.done.came, { [how]: sum(it.back) }); lay(s, it.back, how); } }
+    for (const c of came) { const n = Math.min(c.words, sum(rest)); if (n > (SMALL_IS_YOURS.has(c.how) && !c.kept ? PAGE_WORDS : 0)) { plus(s.done.came, { [c.how]: n }); lay(s, pick(rest, n), c.how); } }
   }
   s.done.elsewhere += whole(elsewhere);
   const t = measured(s), { id, before, from } = s.line;
