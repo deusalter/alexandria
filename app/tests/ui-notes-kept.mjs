@@ -30,7 +30,14 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
-  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`).then(() => page.reload());
+  // The app may change the address while we are on the way, and Playwright can take that for the arrival: the reload
+  // then comes back to where we were. So the address is the one asked for before the page is reloaded.
+  const at = async place => {
+    const to = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`;
+    await page.goto(to);
+    await page.waitForURL(to);
+    await page.reload();
+  };
   const open = name => page.waitForFunction(n => decodeURIComponent(location.hash) === '#human-memory/n/' + n, name);
   const row = (kind, words) => page.locator(kind, { hasText: words }).first();
 
@@ -281,6 +288,38 @@ try {
     await page.locator('.sheet .wl').nth(1).click();
     await open('Kitchen/Jam.md');
     must(has('Kitchen/Jam.md') && !has('Garden/Jam.md'), 'it was made in the wrong folder');
+  });
+
+  await runner.check('words written elsewhere while a note gets a new name, or in another encoding, are never written over', async () => {
+    const kept = said => fs.readdirSync(path.join(root, 'Garden')).some(n => /\(yours/.test(n) && read('Garden/' + n).includes(said));
+    put('Garden/Pond.md', 'Mine.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Pond.md');
+    let typed;
+    const written = new Promise(done => (typed = done));
+    await page.route('**/api/notes/move', async r => {
+      put('Garden/Pond.md', 'Theirs.\n');
+      await written;
+      await r.continue();
+    });
+    await page.click('.ns-title');
+    await page.keyboard.type('side');
+    await page.click('.sheet-end');
+    await page.keyboard.type('Said meanwhile.');
+    typed();
+    await waitForCondition(() => kept('Said meanwhile.'), 'what you wrote is not beside it');
+    must(!has('Garden/Pond.md') && read('Garden/Pondside.md') === 'Theirs.\n', 'the other words are gone');
+    await page.unroute('**/api/notes/move');
+    const latin = Buffer.from('Caf\xe9.\n', 'latin1');
+    put('Garden/Shelf.md', 'Mine.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Shelf.md');
+    await page.click('.sheet-end');
+    put('Garden/Shelf.md', latin);
+    await page.keyboard.type('Said on the shelf.');
+    await waitForCondition(() => kept('Said on the shelf.'), 'what you wrote is not kept');
+    must(fs.readFileSync(path.join(root, 'Garden/Shelf.md')).equals(latin), 'the other bytes are gone');
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('(yours')); // it goes to what it kept
   });
 
   await runner.check('while your words are on their way slowly, the menu opens where you pressed and a name you write stays', async () => {
